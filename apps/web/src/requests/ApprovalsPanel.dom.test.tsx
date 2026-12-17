@@ -1,5 +1,5 @@
 import { placeNative } from "../shell/place-native";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import type { FileChange } from "../diff/model";
 import { showView } from "../history/history";
@@ -180,7 +180,7 @@ describe("hidden characters", () => {
   const name = (code: number) => `U+${code.toString(16).toUpperCase().padStart(4, "0")}`;
 
   test.each([0x202e])(
-    "U+%i is marked in each field of an approval and a trust request",
+    "U+%i is marked in each field of an approval, a trust request and a secret request, whose label stays plain",
     async (code) => {
       const hidden = String.fromCodePoint(code);
       const edit: FileChange = {
@@ -204,6 +204,14 @@ describe("hidden characters", () => {
       await open();
       expect(marked()).toEqual([name(code), "U+200B"]);
       expect(queryPanel()!.querySelector("p.font-code")!.textContent).toBe(folder);
+      cleanup();
+      const what = `**key**${hidden}`;
+      start([asking({ ...secretRequest(), what, why: "Why\u200b" })]);
+      await open();
+      const region = panel("Secret requested");
+      expect(within(region).getByLabelText(what)).toBeTruthy();
+      expect(marked()).toEqual([name(code), "U+200B"]);
+      expect(region.querySelector("strong")).toBeNull();
     },
   );
 });
@@ -235,7 +243,8 @@ describe("a question", () => {
     expect(send.getAttribute("aria-disabled") ?? String(send.hasAttribute("disabled"))).toBe(
       "true",
     );
-    await user.type(within(region).getByRole("textbox", { name: "Your answer" }), "Ports first");
+    await user.click(within(region).getByRole("textbox", { name: "Your answer" }));
+    await user.paste("Ports first");
     expect(send.getAttribute("aria-disabled")).toBe("true");
     await user.click(within(region).getByRole("checkbox", { name: /Tests/ }));
     await user.click(within(region).getByRole("checkbox", { name: /Lint/ }));
@@ -261,16 +270,6 @@ describe("a secret", () => {
     expect(input.value === "").toBe(true);
     expect(input.type).toBe("password");
   };
-
-  test("plain label and reason mark hidden characters", async () => {
-    const what = "**key**\u202e";
-    start([asking({ ...secretRequest(), what, why: "Why\u200b" })]);
-    await open();
-    const region = panel("Secret requested");
-    expect(within(region).getByLabelText(what)).toBeTruthy();
-    expect(region.querySelectorAll("[data-hidden-character]")).toHaveLength(2);
-    expect(region.querySelector("strong")).toBeNull();
-  });
 
   test("paste checks internal and trailing line breaks before insertion", async () => {
     start([asking(secretRequest())]);
@@ -380,7 +379,8 @@ describe("a secret", () => {
     expect(input.type).toBe("password");
     const provide = within(region).getByRole("button", { name: "Provide" });
     expect(provide.getAttribute("aria-disabled")).toBe("true");
-    await user.type(input, "hunter2-key");
+    await user.click(input);
+    await user.paste("hunter2-key");
     expect(provide.getAttribute("aria-disabled")).not.toBe("true");
     await user.type(input, "{Enter}");
     expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "secret", value: "hunter2-key" });
@@ -542,12 +542,17 @@ describe("loading the request", () => {
 });
 
 describe("a failed answer", () => {
-  test("shows its message at the bottom of the panel, announced, with the buttons enabled again", async () => {
-    const { user, source } = start([asking(approvalRequest())]);
-    vi.spyOn(source, "answer").mockResolvedValue({
-      ok: false,
-      failure: { message: "The server refused.", code: errorCode.invalidParams },
-    });
+  test("shows its message at the bottom of the panel, announced, with the buttons enabled again, except after request_closed until the source reports another request", async () => {
+    const { user, source } = start([asking(approvalRequest("r1"))]);
+    vi.spyOn(source, "answer")
+      .mockResolvedValueOnce({
+        ok: false,
+        failure: { message: "The server refused.", code: errorCode.invalidParams },
+      })
+      .mockResolvedValue({
+        ok: false,
+        failure: { message: requestClosedText, code: errorCode.requestClosed },
+      });
     await open();
     const region = panel("Run a command");
     await user.click(within(region).getByRole("button", { name: "Deny" }));
@@ -559,18 +564,10 @@ describe("a failed answer", () => {
         "true",
       );
     }
-  });
-
-  test("after request_closed the buttons stay disabled until the source reports another request", async () => {
-    const { user, source } = start([asking(approvalRequest("r1"))]);
-    vi.spyOn(source, "answer").mockResolvedValue({
-      ok: false,
-      failure: { message: requestClosedText, code: errorCode.requestClosed },
-    });
-    await open();
-    const region = panel("Run a command");
     await user.click(within(region).getByRole("button", { name: "Deny" }));
-    expect((await within(region).findByRole("alert")).textContent).toBe(requestClosedText);
+    await waitFor(() =>
+      expect(within(region).getByRole("alert").textContent).toBe(requestClosedText),
+    );
     for (const button of within(region).getAllByRole("button")) {
       expect(button.getAttribute("aria-disabled")).toBe("true");
       expect(button.getAttribute("aria-busy")).toBeNull();
