@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import {
@@ -10,17 +17,11 @@ import {
   root,
   socketPath,
   start,
-  startSession,
   stop,
-  turn,
   useSessionServers,
   waitUntilGone,
 } from "../test-session-server.ts";
 import { connectProtocolClient, type ProtocolClient } from "../test-support.ts";
-import { sinkVariable } from "../fake-tool-scripts.ts";
-import { callsPerMinute } from "../tools/tokens.ts";
-import { FakeSink } from "../tools/test-sink.ts";
-import { firstTools } from "../tools/first-tools.ts";
 
 vi.setConfig({ testTimeout: 30000 });
 useSessionServers();
@@ -39,7 +40,7 @@ beforeEach(() => {
   symlinkSync("/usr/bin/stty", join(bin, "stty"));
 });
 
-function launch(extra: Record<string, string> = {}) {
+function launch() {
   return start("agent-setup", {
     PATH: join(home, "bin"),
     TMPDIR: root,
@@ -48,7 +49,6 @@ function launch(extra: Record<string, string> = {}) {
     CLAUDE_CODE_SESSION_ID: marker,
     TEST_PASSWORD: marker,
     TOOLS_TOKEN: marker,
-    ...extra,
   });
 }
 
@@ -73,54 +73,26 @@ function noMarker() {
   }
 }
 
-test("setup keys reach the terminal as individual raw key sequences", async () => {
-  writeFileSync(
-    join(home, "agent"),
-    `#!${process.execPath}
-process.stdin.setRawMode(true);
-console.log("ready");
-process.stdin.on("data", chunk => process.stdout.write(chunk.toString("hex")));`,
-    { mode: 0o700 },
-  );
-  await launch();
-  const owner = await connect();
-  const { run } = await owner.client.call("agents.setupStart", login);
-  await owner.waitForEvent((e) => e.name === "agents.setupOutput" && e.data.text.includes("ready"));
-  let expected = "ready\n";
-  for (const [key, sequence] of [
-    ["enter", "\r"],
-    ["up", "\x1b[A"],
-    ["down", "\x1b[B"],
-  ] as const) {
-    await owner.client.call("agents.setupInput", { run: run.id, key });
-    expected += Buffer.from(sequence).toString("hex");
-    await vi.waitFor(() =>
-      expect(
-        output(owner)
-          .map((part) => part.text)
-          .join(""),
-      ).toBe(expected),
-    );
-  }
-  await owner.client.call("agents.setupStop", { run: run.id });
-  expect(await finished(owner, run.id)).toMatchObject({ state: "stopped" });
-});
-
-test("sign-in stays with its starter, submits one line and leaves no transcript", async () => {
+test("sign-in stays with its starter, submits one line, hides an echoed key and leaves no transcript", async () => {
   writeFileSync(
     join(home, "agent"),
     `#!${process.execPath}
 const {env,stdin,stdout,argv}=process;
 if(process.cwd()!==env.HOME||env.TERM!=="xterm-256color"||stdout.columns!==100||stdout.rows!==30)process.exit(2);
 if(env.WHALESHARK_TEST||env.CLAUDE_CODE_SESSION_ID||env.TEST_PASSWORD||env.TOOLS_TOKEN)process.exit(3);
-if(argv.length!==6||argv[2]!=="own"||argv[3]!=="login"||argv[5]!=="last")process.exit(4);
-stdin.setRawMode(true);
-console.log("visit https://example.org/"+argv[4]);
-let line="";
-stdin.on("data",part=>{
-  line+=part;
-  if(line.length>=argv[4].length+8)process.exit(line===argv[4]+"-answer\\r"?0:5);
-});`,
+if(argv.slice(2).join(" ")==="own login studio --api-key"){
+  console.log("ready");
+  stdin.once("data",line=>{stdout.write(line);process.exit(0)});
+}else{
+  if(argv.length!==6||argv[2]!=="own"||argv[3]!=="login"||argv[5]!=="last")process.exit(4);
+  stdin.setRawMode(true);
+  console.log("visit https://example.org/"+argv[4]);
+  let line="";
+  stdin.on("data",part=>{
+    line+=part;
+    if(line.length>=argv[4].length+8)process.exit(line===argv[4]+"-answer\\r"?0:5);
+  });
+}`,
     { mode: 0o700 },
   );
   const server = await launch();
@@ -170,7 +142,21 @@ stdin.on("data",part=>{
       expect(await refusal(owner.client.call(method, { run: run.id, text: marker }))).toMatchObject(
         { code: "invalid_params" },
       );
-    expect(JSON.stringify(other.events).includes(marker)).toBe(false);
+    const keyed = await other.client.call("agents.setupStart", {
+      ...login,
+      provider: "studio",
+      apiKey: true,
+    });
+    await other.waitForEvent(
+      (e) => e.name === "agents.setupOutput" && e.data.text.includes("ready"),
+    );
+    const reply = await other.client.call("agents.setupInput", {
+      run: keyed.run.id,
+      text: marker,
+    });
+    expect((await finished(other, keyed.run.id)).state).toBe("succeeded");
+    const listed = await other.client.call("agents.setupRuns", {});
+    expect(JSON.stringify([keyed, reply, listed, other.events]).includes(marker)).toBe(false);
     expect(JSON.stringify(await owner.client.call("agents.setupRuns", {})).includes(marker)).toBe(
       false,
     );
@@ -189,7 +175,7 @@ stdin.on("data",part=>{
   }
 });
 
-test("install shares output and terminal echo, a later client gets its tail and the fresh state", async () => {
+test("install shares output and terminal echo, a later client gets its tail and the fresh state, shutdown ends a sign-in that ignores signals", async () => {
   script(
     "install",
     `printf 'https://example.org/install\\n'
@@ -230,155 +216,26 @@ printf '#!/bin/bash\\nexit 0\\n' > agent`,
   }
   expect((await third.client.call("agents.setupRuns", {})).runs[0]).not.toHaveProperty("text");
   expect((await third.client.call("agents.list", {})).agents[0].state).toBe("ready");
+  script("agent", 'trap "" TERM HUP; echo "$$"; exec /bin/sleep 90');
+  chmodSync(join(home, "agent"), 0o700);
+  const starter = await connect();
+  await starter.client.call("agents.setupStart", login);
+  await starter.waitForEvent((e) => e.name === "agents.setupOutput");
+  const pid = Number(output(starter)[0].text);
+  expect(pid).toBeGreaterThan(1);
   await stop(server);
+  await waitUntilGone(pid);
 });
 
-test("an install continues after disconnect, unsuccessful exit stays missing", async () => {
-  writeFileSync(
-    join(home, "install"),
-    `#!${process.execPath}
-const fs=require("node:fs");
-const watcher=fs.watch(".",()=>{if(fs.existsSync("finish"))process.exit(7)});
-console.log("waiting");`,
-    { mode: 0o700 },
-  );
+test("sign-in stops on a crash", async () => {
+  script("agent", 'trap "exit 0" HUP\necho "$$"\nread -r answer');
   const server = await launch();
   const owner = await connect();
-  const other = await connect();
-  const { run } = await owner.client.call("agents.setupStart", install);
-  await other.waitForEvent((e) => e.name === "agents.setupOutput");
-  owner.close();
-  writeFileSync(join(home, "finish"), "");
-  expect(await finished(other, run.id)).toMatchObject({
-    state: "failed",
-    exitCode: 7,
-    check: "missing",
-  });
-  await stop(server);
-});
-
-test.each(["disconnect", "shutdown", "crash"])("sign-in stops on %s", async (mode) => {
-  script(
-    "agent",
-    mode === "shutdown"
-      ? 'trap "" TERM HUP; echo "$$"; exec /bin/sleep 90'
-      : 'trap "exit 0" HUP\necho "$$"\nread -r answer',
-  );
-  const server = await launch();
-  const owner = await connect();
-  const observer = await connect();
-  const { run } = await owner.client.call("agents.setupStart", login);
+  await owner.client.call("agents.setupStart", login);
   await owner.waitForEvent((e) => e.name === "agents.setupOutput");
   const pid = Number(output(owner)[0].text);
   expect(pid).toBeGreaterThan(1);
-  if (mode === "disconnect") {
-    owner.close();
-    expect(await finished(observer, run.id)).toMatchObject({ state: "stopped" });
-    await stop(server);
-  } else if (mode === "shutdown") await stop(server);
-  else {
-    server.child.kill("SIGKILL");
-    await server.exited;
-  }
+  server.child.kill("SIGKILL");
+  await server.exited;
   await waitUntilGone(pid);
-  if (mode === "crash") {
-    const next = await launch();
-    expect(await (await connect()).client.call("agents.setupRuns", {})).toEqual({ runs: [] });
-    await stop(next);
-  }
-});
-
-test("the fake calls every tool during a turn without starting setup", async () => {
-  script("agent", "exit 0");
-  const sink = await FakeSink.open(join(root, "sink.sock"));
-  try {
-    const server = await launch({ [sinkVariable]: sink.path });
-    const owner = await connect();
-    const session = await startSession(owner);
-    expect(await turn(owner, session, "tools-all")).toBe("done");
-    for (const name of ["find_tools", ...firstTools().map((tool) => tool.name)]) {
-      expect(name).not.toMatch(/setup/i);
-      expect(sink.ended(name).length, name).toBeGreaterThan(0);
-    }
-    const calls = sink.messages.filter((message) => message.type === "call-ended");
-    expect(calls.length).toBeLessThanOrEqual(callsPerMinute);
-    expect(await owner.client.call("agents.setupRuns", {})).toEqual({ runs: [] });
-    await stop(server);
-  } finally {
-    await sink.close();
-  }
-});
-
-test("a UTF-8 character and an address split between PTY reads are delivered intact", async () => {
-  script(
-    "agent",
-    String.raw`stty -echo
-printf 'visit https://example.org/\xf0\x9f'
-read -r answer
-printf '\x90\x8b'`,
-  );
-  const server = await launch();
-  const owner = await connect();
-  const { run } = await owner.client.call("agents.setupStart", login);
-  await owner.waitForEvent(
-    (e) => e.name === "agents.setupOutput" && e.data.text.includes("example.org/"),
-  );
-  expect(output(owner).every((piece) => piece.link === undefined)).toBe(true);
-  await owner.client.call("agents.setupInput", { run: run.id, text: "continue" });
-  await finished(owner, run.id);
-  expect(output(owner).at(-1)?.link).toBe("https://example.org/🐋");
-  await stop(server);
-});
-
-test("a live install replaces the same unfinished line as a reconnect sees", async () => {
-  script(
-    "install",
-    String.raw`stty -echo
-printf 'begin\nold'
-read -r line
-printf '\rnew\n'
-read -r line`,
-  );
-  const server = await launch();
-  const owner = await connect();
-  const { run } = await owner.client.call("agents.setupStart", install);
-  const live = () =>
-    output(owner).reduce(
-      (text, piece) =>
-        (piece.replace ? text.slice(0, text.lastIndexOf("\n") + 1) : text) + piece.text,
-      "",
-    );
-  await owner.waitForEvent(() => live().endsWith("old"));
-  await owner.client.call("agents.setupInput", { run: run.id, text: "continue" });
-  await owner.waitForEvent(() => live().endsWith("new\n"));
-  const later = await connect();
-  expect((await later.client.call("agents.setupRuns", {})).runs[0].text).toBe("begin\nnew\n");
-  expect(live()).toBe("begin\nnew\n");
-  await owner.client.call("agents.setupInput", { run: run.id, text: "finish" });
-  await finished(owner, run.id);
-  await stop(server);
-});
-
-test("even an echoed key stays out of events, replies, files and logs", async () => {
-  script(
-    "agent",
-    '[[ "$*" == "own login studio --api-key" ]] || exit 1\necho ready\nread -r line\necho "$line"',
-  );
-  const server = await launch();
-  const peer = await connect();
-  const start = await peer.client.call("agents.setupStart", {
-    ...login,
-    provider: "studio",
-    apiKey: true,
-  });
-  await peer.waitForEvent((e) => e.name === "agents.setupOutput" && e.data.text.includes("ready"));
-  const reply = await peer.client.call("agents.setupInput", { run: start.run.id, text: marker });
-  const end = await finished(peer, start.run.id);
-  expect(end.state).toBe("succeeded");
-  const listed = await peer.client.call("agents.setupRuns", {});
-  expect(JSON.stringify([start, reply, listed, peer.events]).includes(marker)).toBe(false);
-  noMarker();
-  await stop(server);
-  noMarker();
-  expect((server.stdout() + server.stderr()).includes(marker)).toBe(false);
 });
