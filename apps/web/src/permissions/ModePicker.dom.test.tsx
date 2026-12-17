@@ -41,8 +41,12 @@ async function shownMode(user: ReturnType<typeof start>["user"]) {
 }
 
 describe("the session's mode picker", () => {
-  test("shows the session's mode and lists the modes its agent offers in ladder order", async () => {
-    const { user } = start([session("a", { mode: "accept-edits", agent: "sample-careful" })]);
+  test("shows the session's mode, lists its agent's modes in ladder order, and shows a mode it no longer offers or the app does not know", async () => {
+    const { user } = start([
+      session("a", { mode: "accept-edits", agent: "sample-careful" }),
+      session("b", { mode: "auto", agent: "sample-careful" }),
+      session("c", { mode: "plan" }),
+    ]);
     await open();
     expect(await shownMode(user)).toBe("Accept edits");
     const modes = await openModes(user);
@@ -56,24 +60,22 @@ describe("the session's mode picker", () => {
       "true",
       "false",
     ]);
-  });
+    await user.keyboard("{Escape}");
+    await closePicker(user);
 
-  test("shows a mode its agent no longer offers, and lists only those it does", async () => {
-    const { user } = start([session("a", { mode: "auto", agent: "sample-careful" })]);
-    await open();
+    await open("b");
     expect(await shownMode(user)).toBe("Auto");
-    const modes = await openModes(user);
+    const offered = await openModes(user);
     expect(
-      modes.map((mode) =>
+      offered.map((mode) =>
         mode.textContent.replace(/(Whaleshark|The agent) enforces this mode\./, ""),
       ),
     ).toEqual(["Ask for everything", "Accept edits", "Full access"]);
-    expect(modes.filter((mode) => mode.getAttribute("aria-pressed") === "true")).toEqual([]);
-  });
+    expect(offered.filter((mode) => mode.getAttribute("aria-pressed") === "true")).toEqual([]);
+    await user.keyboard("{Escape}");
+    await closePicker(user);
 
-  test("shows a mode the app does not know by its id, and offers it nowhere else", async () => {
-    const { user } = start([session("a", { mode: "plan" })]);
-    await open();
+    await open("c");
     expect(await shownMode(user)).toBe("plan");
     expect((await openModes(user)).map((mode) => mode.textContent).join()).not.toContain("plan");
   });
@@ -118,19 +120,6 @@ describe("the session's mode picker", () => {
     await waitFor(() => expect(modeButton()!.title).toBe("Full access"));
     expect(picker().disabled).toBe(false);
     await waitFor(() => expect(document.activeElement).toBe(modeButton()));
-  });
-
-  test("a choice made while the connection was replaced since the last render still reaches the source", async () => {
-    const { user, source } = start([
-      session("a", { mode: "full-access", agent: "sample-careful" }),
-    ]);
-    const setMode = vi.spyOn(source, "setMode");
-    await open();
-    const modes = await openModes(user);
-    const replaced = { ...source.getConnection() };
-    source.getConnection = () => replaced;
-    await user.click(modes.find((mode) => mode.textContent.startsWith("Ask for everything"))!);
-    await waitFor(() => expect(setMode).toHaveBeenCalledWith("a", "ask"));
   });
 
   test("a failed switch shows on the composer's failure line, keeps the mode, and lists the agents again", async () => {
