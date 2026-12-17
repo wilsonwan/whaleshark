@@ -107,20 +107,31 @@ test("a drop waits for the upload, follows its session, and sends the returned i
   expect(screen.queryByRole("article", { name: "You" })).toBeNull();
 });
 
-test("removing a pasted file drops its upload and a late result stays gone", async () => {
+test("removing a pasted file or forgetting its session cancels the upload, and a late result stays gone", async () => {
   const { source, user } = start();
   const reply = deferred<Outcome<Attachment>>();
-  const upload = vi.spyOn(source, "upload").mockReturnValue(reply.promise);
+  const upload = vi
+    .spyOn(source, "upload")
+    .mockReturnValueOnce(reply.promise)
+    .mockReturnValue(new Promise(() => {}));
   await openSession();
+  expect(field().maxLength).toBe(maxMessageLength * 2);
   paste(note());
   await waitFor(() => expect(upload).toHaveBeenCalledOnce());
-  const signal = upload.mock.calls[0]![2];
   button("Remove notes.txt").focus();
   await user.keyboard("{Enter}");
-  expect(signal.aborted).toBe(true);
+  expect(upload.mock.calls[0]![2].aborted).toBe(true);
   await act(async () => reply.resolve(ok(stored)));
   expect(screen.queryByText("notes.txt")).toBeNull();
   expect(document.activeElement).toBe(field());
+
+  drop(note());
+  await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+  act(() => source.remove({ sessions: ["a"] }));
+  expect(upload.mock.calls[1]![2].aborted).toBe(true);
+  act(() => source.put({ sessions: [session("a")] }));
+  await openSession();
+  expect(screen.queryByText("notes.txt")).toBeNull();
 });
 
 test("a failed upload explains itself and blocks Send until removed and attached again", async () => {
@@ -252,25 +263,6 @@ test("a drop keeps the first ten chips and explains the eleventh", async () => {
   expect(screen.getAllByRole("group", { name: /ready/ })).toHaveLength(maxMessageAttachments);
 });
 
-test("files that changed, disappeared, or were removed during the read never upload", async () => {
-  const { source, user } = start();
-  const upload = vi.spyOn(source, "upload");
-  await openSession();
-  const changed = note("changed"),
-    gone = note("gone"),
-    removed = note("removed");
-  vi.spyOn(changed, "arrayBuffer").mockResolvedValue(new ArrayBuffer(4));
-  vi.spyOn(gone, "arrayBuffer").mockRejectedValue(new Error("gone"));
-  const read = deferred<ArrayBuffer>();
-  vi.spyOn(removed, "arrayBuffer").mockReturnValue(read.promise);
-  drop(changed, gone, removed);
-  await chip(/changed.*failed/);
-  await chip(/gone.*failed/);
-  await user.click(button("Remove removed"));
-  await act(async () => read.resolve(new ArrayBuffer(3)));
-  expect(upload).not.toHaveBeenCalled();
-});
-
 test("a failed send restores chips and text in an empty draft and marks the expired chips", async () => {
   const { source, user } = start();
   vi.spyOn(source, "upload")
@@ -302,8 +294,9 @@ test("a failed send restores chips and text in an empty draft and marks the expi
   expect(screen.queryAllByRole("group", { name: /ready/ })).toHaveLength(0);
 });
 
-test("a new chip prevents an earlier failed send replacing the draft", async () => {
+test("a new chip prevents an earlier failed send replacing the draft, and files that changed, disappeared or were removed during the read never upload", async () => {
   const { source, user } = start();
+  const upload = vi.spyOn(source, "upload");
   const reply = deferred<Outcome<void>>();
   source.send.mockReturnValue(reply.promise);
   await openSession();
@@ -313,6 +306,20 @@ test("a new chip prevents an earlier failed send replacing the draft", async () 
   await act(async () => reply.resolve(failed("Busy")));
   expect(field().value).toBe("");
   expect(button("Remove notes.txt")).toBeTruthy();
+
+  const changed = note("changed"),
+    gone = note("gone"),
+    removed = note("removed");
+  vi.spyOn(changed, "arrayBuffer").mockResolvedValue(new ArrayBuffer(4));
+  vi.spyOn(gone, "arrayBuffer").mockRejectedValue(new Error("gone"));
+  const read = deferred<ArrayBuffer>();
+  vi.spyOn(removed, "arrayBuffer").mockReturnValue(read.promise);
+  drop(changed, gone, removed);
+  await chip(/changed.*failed/);
+  await chip(/gone.*failed/);
+  await user.click(button("Remove removed"));
+  await act(async () => read.resolve(new ArrayBuffer(3)));
+  expect(upload).toHaveBeenCalledOnce();
 });
 
 function withMachines() {
@@ -333,7 +340,7 @@ function withMachines() {
   return { source, change };
 }
 
-test("a machine switch drops an upload and keeps the same session id's drafts apart", async () => {
+test("a machine switch drops uploads, including one whose read ends before the switch is announced, and keeps the same session id's drafts and refusals apart", async () => {
   const { source, change } = withMachines();
   const upload = vi.spyOn(source, "upload").mockReturnValue(new Promise(() => {}));
   await openSession();
@@ -360,6 +367,17 @@ test("a machine switch drops an upload and keeps the same session id's drafts ap
   expect(screen.queryByText(/huge:.*20 MiB/)).toBeNull();
   change("local");
   expect(screen.getByText(/huge:.*20 MiB/)).toBeTruthy();
+
+  const late = note("late.txt");
+  const read = deferred<ArrayBuffer>();
+  vi.spyOn(late, "arrayBuffer").mockReturnValue(read.promise);
+  await screen.findByLabelText("Choose files or images");
+  drop(late);
+  change("remote", false);
+  await act(async () => read.resolve(new ArrayBuffer(3)));
+  expect(upload).toHaveBeenCalledOnce();
+  change("local");
+  await chip(/late.txt.*failed/);
 });
 
 test("a first message can be attachment-only, waits for its upload, starts once, and a failed start moves its chips to the session", async () => {
@@ -503,37 +521,8 @@ test("while an edit is being taken a second edit and a drop cannot replace its c
   await chip(/dot.png.*ready/);
 });
 
-test("forgetting a session cancels work and forgets the bounded draft", async () => {
-  const { source } = start();
-  const upload = vi.spyOn(source, "upload").mockReturnValue(new Promise(() => {}));
-  await openSession();
-  expect(field().maxLength).toBe(maxMessageLength * 2);
-  drop(note());
-  await waitFor(() => expect(upload).toHaveBeenCalledOnce());
-  act(() => source.remove({ sessions: ["a"] }));
-  expect(upload.mock.calls[0]![2].aborted).toBe(true);
-  act(() => source.put({ sessions: [session("a")] }));
-  await openSession();
-  expect(screen.queryByText("notes.txt")).toBeNull();
-});
-
 const announcements = (message: string) =>
   screen.getAllByText(message).filter((element) => element.closest('[aria-live="polite"]'));
-
-test("a file read that ends before the machine change notification cannot upload to the new machine", async () => {
-  const { source, change } = withMachines();
-  const upload = vi.spyOn(source, "upload");
-  const read = deferred<ArrayBuffer>();
-  const file = note();
-  vi.spyOn(file, "arrayBuffer").mockReturnValue(read.promise);
-  await openSession();
-  drop(file);
-  change("remote", false);
-  await act(async () => read.resolve(new ArrayBuffer(3)));
-  expect(upload).not.toHaveBeenCalled();
-  change("local");
-  await chip(/notes.txt.*failed/);
-});
 
 test("a late first send failure keeps a newer draft of one uploading chip and leaves the first in New session", async () => {
   const { source } = start();
