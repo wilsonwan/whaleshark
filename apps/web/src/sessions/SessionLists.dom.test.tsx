@@ -642,7 +642,7 @@ describe("row actions", () => {
   });
 
   describe("rename", () => {
-    test("Escape, empty or unchanged text call no action and the row keeps focus, and F2 starts it with the title selected, and Enter saves the trimmed text", async () => {
+    test("Escape, empty or unchanged text call no action and the row keeps focus, F2 starts it with the title selected, Enter saves the trimmed text, and moving focus away saves no more than the longest title a session can have", async () => {
       const { user, source } = start([session("a", { title: "Old name" })]);
       const rename = vi.spyOn(source, "rename");
       row("Old name").focus();
@@ -662,16 +662,10 @@ describe("row actions", () => {
       expect(rename).toHaveBeenCalledWith("a", "New name");
       expect(screen.queryByRole("textbox", { name: "Session title" })).toBeNull();
       expect(document.activeElement).toBe(row("New name"));
-    });
-
-    test("moving focus away saves, taking no more than the longest title a session can have", async () => {
-      const { user, source } = start([session("a", { title: "Old" })]);
-      const rename = vi.spyOn(source, "rename");
-      row("Old").focus();
       await user.keyboard("{F2}");
       await user.paste("x".repeat(maxTitleLength + 20));
       await user.click(screen.getByRole("button", { name: "Search" }));
-      expect(rename).toHaveBeenCalledWith("a", "x".repeat(maxTitleLength));
+      expect(rename).toHaveBeenLastCalledWith("a", "x".repeat(maxTitleLength));
       expect(screen.queryByRole("textbox", { name: "Session title" })).toBeNull();
     });
   });
