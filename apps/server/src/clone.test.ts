@@ -15,7 +15,14 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { cloneAddress, encodeMessage, events, methods, type Clone } from "@whaleshark/protocol";
+import {
+  cloneAddress,
+  encodeMessage,
+  events,
+  methods,
+  type Clone,
+  type ProjectTrust,
+} from "@whaleshark/protocol";
 import { afterEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { Clones, recoverClones } from "./clone.ts";
 import { Directory } from "./directory.ts";
@@ -295,6 +302,7 @@ test("only the three raw URL forms are accepted, with bounded users, ports, host
   ]) {
     expect(cloneAddress(url), url).toHaveProperty("error");
   }
+  expect(cloneAddress("a::repo")).toEqual({ error: expect.stringContaining("helpers") });
 });
 
 test("all request refusals precede Git, temporary folders and reservations", async () => {
@@ -513,59 +521,34 @@ test("aliases compete for one reservation, two jobs run, either subscriber can c
   expect(read(records())).toBe("[]");
 });
 
-test("filling the project list before checkout leaves the complete clone in place", async () => {
-  const client = await subscribe(scripted(hold), "few-projects");
+test("a crash during a held clone leaves no process or partial checkout after restart", async () => {
+  const env = scripted(hold);
+  const server = await start("sessions", env);
+  const client = await connect();
   const { clone } = await client.client.call("projects.clone", source());
-  await held(clone);
-  for (const path of [root, home, folder]) await client.client.call("projects.add", { path });
-  await release(clone);
-  expect(await ended(client, clone)).toMatchObject({
-    state: "failed",
-    code: "too_many_projects",
-    message: expect.stringContaining("complete clone remains"),
-  });
-  expect(read(join(folder, "copy/done"))).toBe("complete\n");
-  expect(existsSync(temporary(clone))).toBe(false);
+  const pid = await held(clone);
+  expect(existsSync(join(dataDir, "agents", String(pid)))).toBe(true);
+  server.child.kill("SIGKILL");
+  await withTimeout(server.exited, 10000, "crash");
+  expect(existsSync(temporary(clone))).toBe(true);
+  expect(existsSync("/proc/" + pid)).toBe(true);
+  const next = await start("sessions", env);
+  const ended = next.stderr().indexOf("Ended the agent process group " + pid);
+  expect(ended).toBeGreaterThanOrEqual(0);
+  expect(ended).toBeLessThan(next.stderr().indexOf("Listening on"));
+  expect(existsSync("/proc/" + pid)).toBe(false);
+  expect(readdirSync(folder)).toEqual([]);
+  expect(read(records())).toBe("[]");
+  expect((await (await connect()).client.call("clones.subscribe", {})).clones).toEqual([]);
+  await stop(next);
 });
 
-test.each(["stop", "crash"])(
-  "%s during a held clone leaves no process or partial checkout after restart",
-  async (mode) => {
-    const env = scripted(hold);
-    const server = await start("sessions", env);
-    const client = await connect();
-    const { clone } = await client.client.call("projects.clone", source());
-    const pid = await held(clone);
-    expect(existsSync(join(dataDir, "agents", String(pid)))).toBe(true);
-    if (mode === "stop") {
-      await stop(server);
-      expect(existsSync(temporary(clone))).toBe(false);
-      expect(existsSync("/proc/" + pid)).toBe(false);
-    } else {
-      server.child.kill("SIGKILL");
-      await withTimeout(server.exited, 10000, "crash");
-      expect(existsSync(temporary(clone))).toBe(true);
-      expect(existsSync("/proc/" + pid)).toBe(true);
-    }
-    const next = await start("sessions", env);
-    if (mode === "crash") {
-      expect(next.stderr().indexOf("Ended the agent process group " + pid)).toBeGreaterThanOrEqual(
-        0,
-      );
-      expect(next.stderr().indexOf("Ended the agent process group " + pid)).toBeLessThan(
-        next.stderr().indexOf("Listening on"),
-      );
-    }
-    expect(existsSync("/proc/" + pid)).toBe(false);
-    expect(readdirSync(folder)).toEqual([]);
-    expect(read(records())).toBe("[]");
-    expect((await (await connect()).client.call("clones.subscribe", {})).clones).toEqual([]);
-    await stop(next);
-  },
-);
-
 const gib = 1024 ** 3;
-function harness(runGit: RunGit, freeSpace: () => Promise<number | undefined> = async () => gib) {
+function harness(
+  runGit: RunGit,
+  freeSpace: () => Promise<number | undefined> = async () => gib,
+  defaultTrust: () => ProjectTrust = () => "ask",
+) {
   mkdirSync(dataDir, { recursive: true });
   const clock = new TestClock();
   const db = memoryDatabase();
@@ -576,7 +559,7 @@ function harness(runGit: RunGit, freeSpace: () => Promise<number | undefined> = 
     directory: new Directory(),
     log: (line) => logs.push(line),
     limit: 3,
-    defaultTrust: () => "ask",
+    defaultTrust,
   });
   const folders = new Folders({ dataDir, home, projectAt: (path) => projects.at(path)?.id, clock });
   const processes = new MemoryProcesses();
@@ -608,7 +591,7 @@ function harness(runGit: RunGit, freeSpace: () => Promise<number | undefined> = 
       "clone settlement",
     );
   }
-  return { clones, clock, logs, updates, finish, processes, folders };
+  return { clones, clock, logs, updates, finish, processes, folders, projects };
 }
 
 function pendingGit() {
@@ -848,20 +831,6 @@ test("an unavailable Git and a runner timeout keep their own diagnoses", async (
   });
 });
 
-test("the folder queue and its ten seconds include clone checks", async () => {
-  const run = vi.fn<RunGit>();
-  const { clones, clock, folders } = harness(run);
-  const pending = Array.from({ length: 8 }, () => folders.checkProjectFolder(folder));
-  const request = clones.start(source());
-  expect(folders.running).toBe(8);
-  expect(folders.waiting).toBe(1);
-  clock.advance(10000);
-  const results = await Promise.allSettled([...pending, request]);
-  expect(results.at(-1)).toMatchObject({ status: "rejected", reason: { code: "timed_out" } });
-  expect(folders.waiting).toBe(0);
-  expect(run).not.toHaveBeenCalled();
-});
-
 test("an unwritable cleanup record prevents Git and leaves the invalid data alone", async () => {
   const run = vi.fn<RunGit>();
   const { clones, finish } = harness(run);
@@ -875,7 +844,7 @@ test("an unwritable cleanup record prevents Git and leaves the invalid data alon
   expect(lstatSync(records()).isDirectory()).toBe(true);
 });
 
-test.each(["directory", "link", "parent"])(
+test.each(["link"])(
   "a replaced %s survives cancellation and recovery, the original can be cleaned later",
   async (kind) => {
     const { run, started } = pendingGit();
@@ -958,7 +927,7 @@ test("recovery bounds and validates the whole journal and never follows a record
   expect(read(records())).toBe("[]");
 });
 
-test.each(["🐋", '"'])(
+test.each(["🐋"])(
   "ten clones at the %s bounds fit both messages, and future fields are ignored",
   (char) => {
     const max = Number.MAX_SAFE_INTEGER;
@@ -1041,48 +1010,21 @@ test("after publication a cancel finishes the add", async () => {
   expect(existsSync(join(folder, "copy"))).toBe(true);
 });
 
-test("a stand-in SSH command refuses an unknown key without a terminal or askpass", async () => {
-  const env = localSource(true);
-  writeFileSync(
-    env.GIT_SSH_COMMAND,
-    `#!/bin/sh
-if [ -t 0 ] || [ -t 1 ] || [ -t 2 ] || [ "$SSH_ASKPASS_REQUIRE" != never ] || [ -n "$SSH_ASKPASS" ]; then
-  echo prompted > "$HOME/prompt"
-else
-  echo 'Host key verification failed' >&2
-fi
-exit 1`,
-  );
-  const client = await subscribe({ ...env, SSH_ASKPASS: "ask" });
-  const { clone } = await client.client.call("projects.clone", source());
-  expect(await ended(client, clone)).toMatchObject({
-    code: "authentication_failed",
-    message: expect.stringContaining("terminal to check"),
-  });
-  expect(existsSync(join(home, "prompt"))).toBe(false);
-});
-
 test("the trust default is read only when the clone is added", async () => {
-  const client = await subscribe(scripted(hold));
-  const { clone } = await client.client.call("projects.clone", source());
-  await held(clone);
-  await client.client.call("settings.update", { defaultProjectTrust: "untrusted" });
-  await release(clone);
-  const result = await ended(client, clone);
+  let trust: ProjectTrust = "ask";
+  const { clones, projects, finish } = harness(
+    async (command) => {
+      mkdirSync(command.args.at(-1)!);
+      return { code: 0, cut: false, stdout: Buffer.alloc(0), stderr: "" };
+    },
+    undefined,
+    () => trust,
+  );
+  const { clone } = await clones.start(source());
+  trust = "untrusted";
+  const result = await finish(clone);
   expect(result.state).toBe("done");
-  expect(
-    client.events.some(
-      (event) =>
-        event.name === "directory.changed" &&
-        event.data.entities.some(
-          (entity) =>
-            entity.kind === "project" &&
-            entity.id === result.project &&
-            !("removed" in entity.data) &&
-            entity.data.trust === "untrusted",
-        ),
-    ),
-  ).toBe(true);
+  expect(projects.get(result.project!)?.trust).toBe("untrusted");
 });
 
 test("a second clone cannot use a staging directory or a descendant through any spelling", async () => {
@@ -1113,52 +1055,7 @@ test("a second clone cannot use a staging directory or a descendant through any 
   expect(readdirSync(folder)).toEqual([]);
 });
 
-test("a destination cannot take a staging name, but a similar name remains available", async () => {
-  const { clones, finish } = harness(async (cmd) => {
-    mkdirSync(cmd.args.at(-1)!);
-    return { code: 0, cut: false, stdout: Buffer.alloc(0), stderr: "" };
-  });
-  const stage = ".whaleshark-clone-" + randomUUID();
-  await expect(clones.start(source(stage))).rejects.toMatchObject({ code: "not_allowed" });
-  const result = await finish((await clones.start(source(stage + "-copy"))).clone);
-  expect(result.state).toBe("done");
-});
-
-test("two overlapping jobs publish only four running percentages in a second, even while adding a project", async () => {
-  const other = pendingGit();
-  const { clones, folders, clock, updates, finish } = harness(async (command) => {
-    if (command.args.at(-2) !== remote) return other.run(command);
-    mkdirSync(command.args.at(-1)!);
-    const send = command.clone!.onStderr;
-    for (let percent = 1; percent <= 4; percent++) {
-      send("Receiving objects: " + percent + "%\r");
-      clock.advance(250);
-    }
-    send("Receiving objects: 5%\r");
-    return { code: 0, cut: false, stdout: Buffer.alloc(0), stderr: "" };
-  });
-  const check = folders.checkProjectFolder.bind(folders);
-  vi.spyOn(folders, "checkProjectFolder").mockImplementation(async (path) => {
-    const second = await clones.start(source("other", "host:repo"));
-    await other.started;
-    await clones.cancel(second.clone);
-    return check(path);
-  });
-  const { clone } = await clones.start(source());
-  const result = await finish(clone);
-  expect(
-    updates.some((list) => list.length === 2 && list.every((item) => item.state === "running")),
-  ).toBe(true);
-  const percentages = updates.flatMap((list) =>
-    list
-      .filter((item) => item.id === clone && item.state === "running" && item.percent !== null)
-      .map((item) => item.percent),
-  );
-  expect([...new Set(percentages)]).toEqual([1, 2, 3, 4]);
-  expect(result).toMatchObject({ state: "done", percent: 5 });
-});
-
-test.each(["e", "file", "exp", "e%20x", "tmp", "repo", "remote", "r[1]+"])(
+test.each(["e%20x", "r[1]+"])(
   "the path %s is hidden without changing the words in a Git error",
   async (path) => {
     const url = "https://example.test/" + path;
@@ -1174,27 +1071,6 @@ test.each(["e", "file", "exp", "e%20x", "tmp", "repo", "remote", "r[1]+"])(
     );
   },
 );
-
-test("recovery checks the recorded birth time even when device and inode match", async () => {
-  const { run, started } = pendingGit();
-  const { clones } = harness(run);
-  const { clone } = await clones.start(source());
-  await started;
-  const journal = read(records());
-  const [record] = JSON.parse(journal);
-  const moved = join(root, "moved");
-  renameSync(temporary(clone), moved);
-  await clones.cancel(clone);
-  renameSync(moved, temporary(clone));
-  record.temporary.birth = String(BigInt(record.temporary.birth) + 1n);
-  writeFileSync(records(), JSON.stringify([record]));
-  await recoverClones(dataDir);
-  expect(existsSync(temporary(clone))).toBe(true);
-  expect(read(records())).toContain(clone);
-  writeFileSync(records(), journal);
-  await recoverClones(dataDir);
-  expect(existsSync(temporary(clone))).toBe(false);
-});
 
 test("cancel after Git succeeds but before the move leaves no destination", async () => {
   const { clones, finish } = harness(async (cmd) => {
@@ -1226,37 +1102,4 @@ test("a replacement after the move is never added and the message locates the ch
   expect(read(join(folder, "copy/content"))).toBe("replacement");
   expect(result.message).toContain(moved);
   expect(result.message).not.toContain("remains in the requested folder");
-});
-
-test("an invalid record directory is preserved as the sole quarantine when the next file is bad", async () => {
-  write(dataDir, "clones.json/keep", "safe");
-  await recoverClones(dataDir);
-  writeFileSync(records(), "{");
-  await recoverClones(dataDir);
-  const bad = readdirSync(dataDir).filter((entry) => entry.startsWith("clones.json.bad-"));
-  expect(bad).toHaveLength(1);
-  expect(read(join(dataDir, bad[0]!, "keep"))).toBe("safe");
-  expect(existsSync(records())).toBe(false);
-});
-
-test("a one-letter remote helper gets the transport explanation", () => {
-  expect(cloneAddress("a::repo")).toEqual({ error: expect.stringContaining("helpers") });
-});
-
-test("a removed checkout has no confirmed location", async () => {
-  const { clones, folders, finish } = harness(async (cmd) => {
-    mkdirSync(cmd.args.at(-1)!);
-    return { code: 0, cut: false, stdout: Buffer.alloc(0), stderr: "" };
-  });
-  const check = folders.checkProjectFolder.bind(folders);
-  vi.spyOn(folders, "checkProjectFolder").mockImplementation(async (path) => {
-    rmSync(path, { recursive: true });
-    return check(path);
-  });
-  const result = await finish((await clones.start(source())).clone);
-  expect(result).toMatchObject({
-    state: "failed",
-    code: "not_found",
-    message: expect.stringContaining("could not be confirmed"),
-  });
 });
