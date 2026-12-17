@@ -1116,3 +1116,75 @@ test.each(["session.step.failed", "session.execution.failed"])(
     await f.session.close();
   },
 );
+
+test.each(["string", "multiselect"])(
+  "a single-value %s answer with both a selection and text deletes the form and explains why",
+  async (type) => {
+    const { session, begin, send, events, logs, raw } = transport();
+    await session.startTurn("test");
+    begin();
+    send("form.created", {
+      form: {
+        ...form,
+        fields: [
+          {
+            type,
+            maxItems: 1,
+            key: "name",
+            custom: true,
+            options: [{ label: "Blue", value: "b" }],
+          },
+        ],
+      },
+    });
+    await waitFor(() => expect(events.at(-1)).toMatchObject({ type: "request" }));
+    session.answer(events.filter((e) => e.type === "request")[0].key, {
+      kind: "question",
+      answers: [{ chosen: ["Blue"], written: "green" }],
+    });
+    expect(logs).toEqual(["OpenCode asked a question Whaleshark cannot show."]);
+    expect(events.at(-1)).toMatchObject({ content: { kind: "notice" } });
+    expect(raw.join(" ")).toContain("DELETE /api/session/ses_a/form/frm_1");
+    send("session.execution.succeeded");
+    await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
+    await session.close();
+  },
+);
+
+test("recovered compactions recognise live replay by id and older durable events without ids", async () => {
+  const f = transport({
+    page: (id) =>
+      Response.json({
+        data: [
+          {
+            type: "compaction",
+            id: "msg_a",
+            status: "completed",
+            reason: "auto",
+            durable: { seq: 10 },
+          },
+          { type: "user", id },
+        ],
+      }),
+  });
+  await f.session.startTurn("start");
+  f.begin();
+  await f.reconnect();
+  await waitFor(() => expect(f.events.some((e) => e.type === "item-changed")).toBe(true));
+  f.send(
+    "session.compaction.started",
+    { reason: "auto" },
+    { id: "old", created: 1, durable: { seq: 9 } },
+  );
+  f.send(
+    "session.compaction.ended",
+    { reason: "auto" },
+    { id: "old2", created: 2, durable: { seq: 10 } },
+  );
+  f.send("session.compaction.started", { reason: "auto", inputID: "msg_a" });
+  f.send("session.compaction.ended", { reason: "auto", inputID: "msg_a" });
+  f.send("session.execution.succeeded");
+  await waitFor(() => expect(f.events.at(-1)?.type).toBe("turn-ended"));
+  expect(f.events.filter((e) => e.type === "item-added")).toHaveLength(1);
+  await f.session.close();
+});
