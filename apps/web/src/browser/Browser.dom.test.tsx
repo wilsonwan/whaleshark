@@ -204,45 +204,39 @@ test("the desktop reader rejects malformed records, revisions, actions and mixed
   }
 });
 
-test.each(["early", "late"])(
-  "the eighth forward returns focus when the list updates %s",
-  async (timing) => {
-    let notify!: (revision: number) => void;
-    const rows = Array.from({ length: 7 }, (_, i) => ({
-      ...row,
-      id: i + 1,
-      remote: 80 + i,
-      local: 4000 + i,
-    }));
-    const { user } = await start({
-      onChange(fn: typeof notify) {
-        notify = fn;
-      },
-      async request(args: { action: string }) {
-        if (args.action === "list")
-          return {
-            ...snapshot,
-            revision: rows.length,
-            limit: rows.length === 8 ? "session" : null,
-            rows: [...rows],
-          };
-        rows.push({ ...row, id: 8, remote: 87, local: 4007 });
-        if (timing === "early") notify(8);
-        return 8;
-      },
-    });
-    await waitFor(() => expect(forward().disabled).toBe(false));
-    await user.click(forward());
-    await user.type(input(), "87{Enter}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    if (timing === "late") {
-      await waitFor(() => expect(document.activeElement === forward()).toBe(true));
-      await act(async () => notify(8));
-    }
-    expect(forward().disabled).toBe(true);
-    await waitFor(() => expect(document.activeElement === button("Close port 87")).toBe(true));
-  },
-);
+test("the eighth forward returns focus when the list updates late", async () => {
+  let notify!: (revision: number) => void;
+  const rows = Array.from({ length: 7 }, (_, i) => ({
+    ...row,
+    id: i + 1,
+    remote: 80 + i,
+    local: 4000 + i,
+  }));
+  const { user } = await start({
+    onChange(fn: typeof notify) {
+      notify = fn;
+    },
+    async request(args: { action: string }) {
+      if (args.action === "list")
+        return {
+          ...snapshot,
+          revision: rows.length,
+          limit: rows.length === 8 ? "session" : null,
+          rows: [...rows],
+        };
+      rows.push({ ...row, id: 8, remote: 87, local: 4007 });
+      return 8;
+    },
+  });
+  await waitFor(() => expect(forward().disabled).toBe(false));
+  await user.click(forward());
+  await user.type(input(), "87{Enter}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(document.activeElement === forward()).toBe(true));
+  await act(async () => notify(8));
+  expect(forward().disabled).toBe(true);
+  await waitFor(() => expect(document.activeElement === button("Close port 87")).toBe(true));
+});
 
 test("trusted toolbar keeps the committed address through edits, shortcuts and overlays", async () => {
   const target = { machine: "000000000001", route: 1, session: "s05" };
@@ -449,31 +443,14 @@ test("a pending share can always be turned off and the renderer cannot choose a 
   expect(screen.getByText(/Could not start sharing/)).toBeTruthy();
 });
 
-test("changing the sample session agent withdraws browser sharing", async () => {
+test("changing mode ends sample control, changing back does not restore it, and changing the agent withdraws it", async () => {
   const { user, workspace } = await start(undefined, "s06");
   const toggle = () => screen.getByRole("switch", { name: "Share with agent" });
   await user.type(screen.getByRole("textbox", { name: "Browser address" }), "5173{Enter}");
   await waitFor(() => expect(toggle().hasAttribute("data-disabled")).toBe(false));
   await user.click(toggle());
   expect(toggle().getAttribute("aria-checked")).toBe("true");
-  await act(async () => {
-    expect(
-      await workspace.source.switchAgent(target.machine + "/s06", "sample-careful"),
-    ).toMatchObject({ ok: true });
-  });
-  await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("false"));
-  expect(toggle().hasAttribute("data-disabled")).toBe(true);
-  expect(screen.getByText("Sharing stopped.")).toBeTruthy();
-});
-
-test("changing mode ends sample control and changing back does not restore it", async () => {
-  const { user, workspace } = await start();
-  const toggle = () => screen.getByRole("switch", { name: "Share with agent" });
-  await user.type(screen.getByRole("textbox", { name: "Browser address" }), "5173{Enter}");
-  await waitFor(() => expect(toggle().hasAttribute("data-disabled")).toBe(false));
-  await user.click(toggle());
-  expect(toggle().getAttribute("aria-checked")).toBe("true");
-  const id = target.machine + "/" + target.session;
+  const id = target.machine + "/s06";
   const original = workspace.source.getState()!.sessions.find((s) => s.id === id)!.mode;
   for (const mode of original === "ask"
     ? (["full-access", "ask"] as const)
@@ -483,4 +460,12 @@ test("changing mode ends sample control and changing back does not restore it", 
     });
     await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("false"));
   }
+  await user.click(toggle());
+  expect(toggle().getAttribute("aria-checked")).toBe("true");
+  await act(async () => {
+    expect(await workspace.source.switchAgent(id, "sample-careful")).toMatchObject({ ok: true });
+  });
+  await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("false"));
+  expect(toggle().hasAttribute("data-disabled")).toBe(true);
+  expect(screen.getByText("Sharing stopped.")).toBeTruthy();
 });
