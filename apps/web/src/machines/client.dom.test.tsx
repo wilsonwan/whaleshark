@@ -1,7 +1,9 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vite-plus/test";
 import { readDesktop } from "../desktop/desktop";
 import { noMachine } from "../desktop/server";
+import { SetupDialog } from "./SetupDialog";
 import { createWorkspace } from "./workspace";
 import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
@@ -138,3 +140,29 @@ test("an unreadable list cannot switch the client to sample or local data", asyn
   expect(workspace.source.getConnection()).toMatchObject({ source: "server", state: noMachine });
   expect(workspace.source.getState()).toMatchObject({ machines: [], sessions: [], projects: [] });
 });
+
+test.each([true, false])(
+  "Cancel gets focus and Escape closes the setup dialog with sharing %s",
+  async (sshMultiplexing) => {
+    const user = userEvent.setup();
+    const close = vi.fn(),
+      choose = vi.fn();
+    render(
+      <SetupDialog
+        name="Box"
+        sshMultiplexing={sshMultiplexing}
+        action="update"
+        local={false}
+        exception={false}
+        info={{ current: "1.0.0", version: "2.0.0" }}
+        close={close}
+        choose={choose}
+      />,
+    );
+    const cancel = await screen.findByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(document.activeElement).toBe(cancel));
+    await user.keyboard("{Escape}");
+    expect(close).toHaveBeenCalledOnce();
+    expect(choose).not.toHaveBeenCalled();
+  },
+);
