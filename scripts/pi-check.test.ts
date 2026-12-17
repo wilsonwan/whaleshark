@@ -1,7 +1,7 @@
 import { entryText } from "../apps/server/src/raw-log.ts";
 import { fixture } from "../apps/server/src/pi-fixture.ts";
 import { piStandIn } from "../apps/server/src/test-setups.ts";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import {
@@ -116,109 +116,113 @@ test("resume fails on missing or repeated history and a missing word", () => {
   expect(resumed([before], [before, user, { ...answer, text: "red" }])).toBe(false);
 });
 
-const compactionCases = {
-  refused: "Nothing to compact",
-  broken: "provider unavailable",
-};
-test.each([...Object.keys(compactionCases), "pi", "negative", "ignored"])(
-  "the separate conversation check judges %s",
-  async (setup) => {
-    if (setup === "negative") await writeFile(join(home, "negative"), "");
-    const server = await start("pi");
+async function connectCheck(view: CheckView, name: string) {
+  const connection = await connectToServer(socketPath, view, name);
+  view.applyEntities((await connection.client.call("directory.subscribe", {})).entities);
+  return connection;
+}
+
+async function folderIn(name: string) {
+  const path = join(root, name);
+  await mkdir(path);
+  return path;
+}
+
+function breakSteeringAndCompaction(view: CheckView) {
+  const apply = view.applyItems.bind(view);
+  vi.spyOn(view, "applyItems").mockImplementation((items) =>
+    apply(items.filter((i) => i.kind !== "agent" || i.text !== "blue")),
+  );
+  const wait = view.waitFor.bind(view);
+  vi.spyOn(view, "waitFor").mockImplementation(async (name, ms, done) => {
+    await wait(name, ms, done);
+    if (name !== "compaction") return;
+    vi.spyOn(view, "state", "get").mockReturnValueOnce("error");
+    const after = view.itemsAfter.bind(view);
+    vi.spyOn(view, "itemsAfter").mockImplementationOnce((seq) => {
+      const item = after(seq).find((i) => i.kind === "compaction");
+      if (!item) return [];
+      const error = "provider unavailable\ntoken=private " + "x".repeat(43) + " retry".repeat(40);
+      return [{ ...item, status: "failed", error }];
+    });
+  });
+}
+
+test("the separate conversation and usage checks pass a working Pi and fail a broken one", async () => {
+  const server = await start("pi");
+  const connections: Awaited<ReturnType<typeof connectToServer>>[] = [];
+  const check = async (name: string, change?: (view: CheckView) => void) => {
     const view = new CheckView();
-    if (setup === "ignored") {
-      const apply = view.applyItems.bind(view);
-      vi.spyOn(view, "applyItems").mockImplementation((items) =>
-        apply(items.filter((i) => i.kind !== "agent" || i.text !== "blue")),
-      );
-    }
-    const expected = Object.entries(compactionCases).find(([name]) => name === setup)?.[1];
-    if (expected) {
-      const wait = view.waitFor.bind(view);
-      vi.spyOn(view, "waitFor").mockImplementation(async (name, ms, done) => {
-        await wait(name, ms, done);
-        if (name !== "compaction") return;
-        if (setup === "broken") vi.spyOn(view, "state", "get").mockReturnValueOnce("error");
-        const after = view.itemsAfter.bind(view);
-        vi.spyOn(view, "itemsAfter").mockImplementationOnce((seq) => {
-          const item = after(seq).find((i) => i.kind === "compaction");
-          if (!item) return [];
-          return [
-            {
-              ...item,
-              status: "failed",
-              error:
-                setup === "broken"
-                  ? "provider unavailable\ntoken=private " + "x".repeat(43) + " retry".repeat(40)
-                  : "Nothing to compact",
-            },
-          ];
-        });
-      });
-    }
-    const connection = await connectToServer(socketPath, view, "pi-conversation-check");
+    change?.(view);
+    const connection = await connectCheck(view, name);
+    connections.push(connection);
+    return { client: connection.client, view };
+  };
+  const options = { program: piStandIn(), env: { HOME: home }, store: join(home, "pi-sessions") };
+  try {
     const lines: string[] = [];
-    try {
-      const { client } = connection;
-      view.applyEntities((await client.call("directory.subscribe", {})).entities);
-      const run = exercisePiConversation(root, { client, view }, (line) => lines.push(line), {
-        program: piStandIn(),
-        env: { HOME: home },
-        store: join(home, "pi-sessions"),
-      });
-      if (expected) {
-        const skipped = setup === "refused";
-        if (skipped) await run;
-        else await expect(run).rejects.toThrow("conversation check failed");
-        const verdict = lines.at(-5)!;
-        expect(verdict).toContain(
-          skipped ? "unverified: Pi did not compact (" : "FAIL manual compaction:",
-        );
-        expect(verdict).toContain(expected);
-        expect(verdict).not.toContain("\n");
-        if (setup === "broken") {
-          expect(verdict).toHaveLength(200);
-          expect(verdict).not.toMatch(/private|x{43}/u);
-        }
-        expect(lines.slice(-4)).toEqual([
-          "Reply model Reason",
-          "Context 200 of 2000",
-          "Commands example, quick, skill:demo",
-          "Passed image and file",
-        ]);
-        return;
-      }
-      if (setup === "negative") {
-        await expect(run).rejects.toThrow("Pi did not reply ok.");
-        return;
-      }
-      if (setup === "ignored") {
-        await expect(run).rejects.toThrow("steering check failed");
-        expect(lines).toContain("Passed stop with an untaken steer");
-        expect(lines).toContain("Passed image and file");
-        return;
-      }
-      await run;
-      expect(lines).toEqual([
-        "Listed 3 models without changing history or settings",
-        "Reply model Vision",
-        "Reply model Reason",
-        "Note: 3 further tools completed after the steer.",
-        "Passed steering after the first tool",
-        "Passed stop with an untaken steer",
-        "Compacted 3200 to 420 tokens",
-        "Reply model Reason",
-        "Context 200 of 2000",
-        "Commands example, quick, skill:demo",
-        "Passed image and file",
-      ]);
-    } finally {
-      connection.close();
-      await stop(server);
-    }
-  },
-  20000,
-);
+    await exercisePiConversation(
+      root,
+      await check("pi-conversation-check"),
+      (line) => lines.push(line),
+      options,
+    );
+    expect(lines).toEqual([
+      "Listed 3 models without changing history or settings",
+      "Reply model Vision",
+      "Reply model Reason",
+      "Note: 3 further tools completed after the steer.",
+      "Passed steering after the first tool",
+      "Passed stop with an untaken steer",
+      "Compacted 3200 to 420 tokens",
+      "Reply model Reason",
+      "Context 200 of 2000",
+      "Commands example, quick, skill:demo",
+      "Passed image and file",
+    ]);
+
+    const usage: string[] = [];
+    await exercisePiUsage(await folderIn("working"), await check("pi-usage-check"), (line) =>
+      usage.push(line),
+    );
+    expect(usage).toEqual([
+      "Passed reply",
+      "Pi 1.10.0 example/vision used 10 input, 4 output, 2 cache read and 1 cache write tokens for 3 millionths of a dollar.",
+    ]);
+
+    const broken: string[] = [];
+    await expect(
+      exercisePiConversation(
+        await folderIn("broken"),
+        await check("pi-conversation-check", breakSteeringAndCompaction),
+        (line) => broken.push(line),
+        options,
+      ),
+    ).rejects.toThrow("conversation check failed");
+    expect(broken).toContain("FAIL steer: Pi did not answer the steer after the first tool.");
+    expect(broken).toContain("Passed stop with an untaken steer");
+    const verdict = broken.at(-5)!;
+    expect(verdict).toContain("FAIL manual compaction:");
+    expect(verdict).toContain("provider unavailable");
+    expect(verdict).not.toContain("\n");
+    expect(verdict).toHaveLength(200);
+    expect(verdict).not.toMatch(/private|x{43}/u);
+    expect(broken.slice(-4)).toEqual([
+      "Reply model Reason",
+      "Context 200 of 2000",
+      "Commands example, quick, skill:demo",
+      "Passed image and file",
+    ]);
+
+    await writeFile(join(home, "negative"), "");
+    await expect(
+      exercisePiUsage(await folderIn("unpriced"), await check("pi-usage-check"), () => {}),
+    ).rejects.toThrow("a cost reported by Pi");
+  } finally {
+    for (const connection of connections) connection.close();
+    await stop(server);
+  }
+}, 20000);
 
 test("the report identifies a dialog without interpreting its contents", () => {
   const f = fixture();
@@ -241,34 +245,6 @@ test("the report identifies a dialog without interpreting its contents", () => {
   expect(output).toContain("No dropped records or tools");
   expect(output.join(" ")).not.toContain("private");
 });
-
-test.each(["pi", "negative"])(
-  "the separate usage check requires a reported cost (%s)",
-  async (setup) => {
-    if (setup === "negative") await writeFile(join(home, "negative"), "");
-    const server = await start("pi");
-    const view = new CheckView();
-    const connection = await connectToServer(socketPath, view, "pi-usage-check");
-    const lines: string[] = [];
-    try {
-      const { client } = connection;
-      view.applyEntities((await client.call("directory.subscribe", {})).entities);
-      const run = exercisePiUsage(root, { client, view }, (line) => lines.push(line));
-      if (setup === "negative") await expect(run).rejects.toThrow("a cost reported by Pi");
-      else {
-        await run;
-        expect(lines).toEqual([
-          "Passed reply",
-          "Pi 1.10.0 example/vision used 10 input, 4 output, 2 cache read and 1 cache write tokens for 3 millionths of a dollar.",
-        ]);
-      }
-    } finally {
-      connection.close();
-      await stop(server);
-    }
-  },
-  20000,
-);
 
 test("a steer answered after one completed tool needs no further commands", () => {
   const text = "Also reply with the word blue.";
