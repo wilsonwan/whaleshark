@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -20,6 +21,7 @@ import { writeTestShell } from "./test-shell.ts";
 import { terminalsLogName, terminalsSocketName, type HostTerminal } from "./host-protocol.ts";
 import {
   HostClient,
+  isAlive,
   killProcessesWith,
   processesWith,
   startHost,
@@ -445,6 +447,60 @@ describe("a host the server lost its connection to", () => {
     } finally {
       proxy.close();
     }
+  });
+});
+
+describe("what a starting server finds on the host's socket", () => {
+  test("a host of another protocol is stopped with its terminals, and a create starts a new one", async () => {
+    const dataDir = join(root, "data");
+    const env = { HOME: join(root, "home"), PATH: "/usr/bin:/bin" };
+    const host = startHost(dataDir, env, 2);
+    const old = await HostClient.connect(join(dataDir, terminalsSocketName), 2);
+    const { terminal } = await old.result<{ terminal: HostTerminal }>({
+      op: "create",
+      target: { project: "p1" },
+      name: "Terminal 1",
+      folder: root,
+      shell: writeTestShell(join(root, "bin")),
+      env,
+      startedBy: "user",
+      cols: 80,
+      rows: 24,
+    });
+    await old.waitForText(terminal.number, "ws$ ");
+    const pid = Number(/pid (\d+)/.exec(old.text(terminal.number))?.[1]);
+    old.close();
+
+    const module = start();
+    await module.settled();
+    expect(log).toContain(
+      `Stopped the terminal host, pid ${host.pid}, of version 2; 1 terminals ended`,
+    );
+    await until(() => !isAlive(host.pid!) && !isAlive(pid), "the old host and its shell to end");
+    expect(module.list()).toEqual([]);
+    await module.create({ project: "p1" }, { cols: 80, rows: 24 }, "user");
+    expect(log.some((line) => /^Started the terminal host, pid \d+/.test(line))).toBe(true);
+  });
+
+  test("a leftover socket with no host is removed, and a create starts a host", async () => {
+    const socket = join(root, "data", terminalsSocketName);
+    const owner = spawn(
+      process.execPath,
+      [
+        "-e",
+        "require('node:net').createServer().listen(process.argv[1], () => process.kill(process.pid, 'SIGKILL'))",
+        socket,
+      ],
+      { stdio: "ignore" },
+    );
+    await new Promise((resolve) => owner.once("exit", resolve));
+    expect(existsSync(socket)).toBe(true);
+
+    const module = start();
+    await module.settled();
+    expect(log).toContain("Removed the terminal host's socket, which no host answered on");
+    const terminal = await module.create({ project: "p1" }, { cols: 80, rows: 24 }, "user");
+    await module.waitFor(terminal.id, { kind: "text", text: "ws$ ", after: 0 }, 10_000);
   });
 });
 

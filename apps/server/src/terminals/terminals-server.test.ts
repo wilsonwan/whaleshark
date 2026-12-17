@@ -1,22 +1,19 @@
-import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { dataDir, folder, home, refusal, root, stop } from "../test-session-server.ts";
-import { isolatedEnvironment, withTimeout } from "../test-support.ts";
-import { terminalsSocketName, type HostTerminal } from "./host-protocol.ts";
+import { dataDir, folder, refusal, root, stop } from "../test-session-server.ts";
+import { isolatedEnvironment } from "../test-support.ts";
 import {
   addProject,
   attach,
   createTerminal,
   input,
-  shell,
   startTerminalServer,
   terminalClient,
   useTerminalServers,
 } from "./test-terminal-server.ts";
-import { HostClient, isAlive, startHost, until } from "./test-terminals.ts";
+import { isAlive } from "./test-terminals.ts";
 
 vi.setConfig({ testTimeout: 120_000 });
 
@@ -170,66 +167,6 @@ describe("terminals on the server", () => {
     expect(server.stderr()).toContain(
       `Adopted the terminal host, pid ${hostPid}, with 1 terminals`,
     );
-  });
-
-  test("a host of another protocol is stopped with its terminals, and a create starts a new one", async () => {
-    mkdirSync(dataDir, { mode: 0o700 });
-    const host = startHost(dataDir, { HOME: home, PATH: "/usr/bin:/bin" }, 2);
-    const old = await HostClient.connect(join(dataDir, terminalsSocketName), 2);
-    const { terminal } = await old.result<{ terminal: HostTerminal }>({
-      op: "create",
-      target: { project: "p1" },
-      name: "Terminal 1",
-      folder,
-      shell,
-      env: { HOME: home, PATH: "/usr/bin:/bin" },
-      startedBy: "user",
-      cols: 80,
-      rows: 24,
-    });
-    await old.waitForText(terminal.number, "ws$ ");
-    const pid = shellPid(old.text(terminal.number));
-    old.close();
-
-    const server = await startTerminalServer();
-    await server.waitForLog(
-      new RegExp(`Stopped the terminal host, pid ${host.pid}, of version 2; 1 terminals ended`),
-    );
-    await until(() => !isAlive(host.pid!) && !isAlive(pid), "the old host and its shell to end");
-    const client = await terminalClient();
-    expect((await client.client.call("terminals.list", {})).terminals).toEqual([]);
-
-    const project = await addProject(client, folder);
-    const fresh = await createTerminal(client, { project });
-    await attach(client, fresh.id, 1);
-    expect(server.stderr()).toMatch(/Started the terminal host, pid \d+/);
-  });
-
-  test("a leftover socket with no host is removed, and a create starts a host", async () => {
-    mkdirSync(dataDir, { mode: 0o700 });
-    const socket = join(dataDir, terminalsSocketName);
-    const leaver = spawn(
-      process.execPath,
-      [
-        "-e",
-        "require('node:net').createServer().listen(process.argv[1], () => process.kill(process.pid, 'SIGKILL'))",
-        socket,
-      ],
-      { stdio: "ignore" },
-    );
-    await withTimeout(
-      new Promise((resolve) => leaver.once("exit", resolve)),
-      10_000,
-      "the socket's owner to end",
-    );
-    expect(existsSync(socket)).toBe(true);
-
-    const server = await startTerminalServer();
-    await server.waitForLog(/Removed the terminal host's socket, which no host answered on/);
-    const client = await terminalClient();
-    const project = await addProject(client, folder);
-    const terminal = await createTerminal(client, { project });
-    await attach(client, terminal.id, 1);
   });
 
   test("two clients attached to one terminal see the same output, and one leaving changes nothing for the other", async () => {
