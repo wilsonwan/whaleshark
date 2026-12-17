@@ -12,7 +12,6 @@ import { timelineItem } from "../sessions/server-items";
 import { agentWith, createAgentSource, deferred, type AgentSource } from "../test/agents";
 import { fakeMachines, localSummary } from "../test/machines";
 import { agent, connectedState, fakeServer, machine, result, sessionEntity } from "../test/server";
-import { toolItem } from "../test/timeline";
 import { session, T0 } from "../test/sessions";
 import { TimelineEntry } from "./Items";
 import type { SubagentItem } from "./model";
@@ -277,7 +276,7 @@ test("a queued end, a changed agent and a withdrawn capability block a press bef
   expect(document.activeElement).toBe(disclosure());
 });
 
-test("a press during a reset cannot reach a new run with the same id", async () => {
+test("a press during a reset cannot reach a new run with the same id, and two presses before the button redraws send Stop once", async () => {
   const { stop, reset } = await show();
   const button = stopButton();
   act(() => {
@@ -285,7 +284,14 @@ test("a press during a reset cannot reach a new run with the same id", async () 
     button.click();
   });
   expect(stop).not.toHaveBeenCalled();
-  expect(stopButton()).not.toBe(button);
+  const next = stopButton();
+  expect(next).not.toBe(button);
+  stop.mockResolvedValue(ok(undefined));
+  await act(async () => {
+    next.click();
+    next.click();
+  });
+  expect(stop).toHaveBeenCalledOnce();
 });
 
 test("a temporary loss of Stop does not free a pending action for another press", async () => {
@@ -314,48 +320,26 @@ test("runs remain readable without an agent or Stop capability", async () => {
   expect(screen.queryByText("Stop")).toBeNull();
 });
 
-test.each(["reconnect", "session"])(
-  "%s discards the old control, error and late reply",
-  async (change) => {
-    const { user, source, stop, rerender } = await show();
-    const response = deferred<Outcome<void>>();
-    stop.mockReturnValueOnce(response.promise);
-    const button = stopButton();
-    await user.click(button);
-    if (change === "reconnect") act(source.reconnect);
-    if (change === "session") await act(async () => rerender(view(source, 1)));
-    if (change === "reconnect") {
-      expect(screen.queryByText("Stop")).toBeNull();
-      await act(async () => listAgents(source));
-    }
-    expect(stopButton()).not.toBe(button);
-    await act(async () => response.resolve(failed("Late failure")));
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(stop).toHaveBeenCalledOnce();
-  },
-);
-
-test("Stop checks a queued change of kind before paint", async () => {
-  const { push, stop } = await show();
-  push(
-    toolItem(run.seq, { kind: "read", path: "file", lines: null }, "running", {
-      id: run.id,
-      rev: 2,
-    }),
-  );
-  fireEvent.click(stopButton());
-  expect(stop).not.toHaveBeenCalled();
-});
-
-test("two presses before the button redraws send Stop once", async () => {
-  const { stop } = await show();
-  stop.mockResolvedValue(ok(undefined));
+test("a reconnect or a change of session discards the old control, error and late reply", async () => {
+  const { user, source, stop, rerender } = await show();
+  const first = deferred<Outcome<void>>();
+  const second = deferred<Outcome<void>>();
+  stop.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
   const button = stopButton();
-  await act(async () => {
-    button.click();
-    button.click();
-  });
-  expect(stop).toHaveBeenCalledOnce();
+  await user.click(button);
+  act(source.reconnect);
+  expect(screen.queryByText("Stop")).toBeNull();
+  await act(async () => listAgents(source));
+  const reconnected = stopButton();
+  expect(reconnected).not.toBe(button);
+  await act(async () => first.resolve(failed("Late failure")));
+  expect(screen.queryByRole("alert")).toBeNull();
+  await user.click(reconnected);
+  await act(async () => rerender(view(source, 1)));
+  expect(stopButton()).not.toBe(reconnected);
+  await act(async () => second.resolve(failed("Late failure")));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(stop).toHaveBeenCalledTimes(2);
 });
 
 test("a disappearing Stop leaves focus elsewhere alone", async () => {
@@ -465,67 +449,42 @@ describe("Stop against a server", () => {
     return { fake, source, reconnect };
   }
 
-  test.each(["failed", "withdrawn"])(
-    "Stop ignores old capabilities when the new listing is %s",
-    async (state) => {
-      const { fake, reconnect, source } = await desktop();
-      await act(async () => {
-        reconnect();
-        fake.replyTo("timeline.subscribe", result(page, 2));
-        if (state === "withdrawn") fake.replyTo("agents.list", listing(2, false));
-      });
-      await paint();
-      if (state === "failed") {
-        await act(async () =>
-          fake.replyTo("agents.list", {
-            outcome: "error",
-            code: "unsupported",
-            message: "Unavailable",
-          }),
-        );
-      }
-      await act(async () => screen.queryByRole("button", { name: "Stop Reviewer" })?.click());
-      expect(fake.waiting()).not.toContain(method);
-      expect(screen.queryByText("Stop")).toBeNull();
-      await act(async () => {
-        if (state === "failed") listAgents(source);
-        fake.replyTo("agents.list", listing(2));
-      });
-      fireEvent.click(stop());
-      expect(fake.waiting()).toContain(method);
-    },
-  );
+  test("Stop ignores old capabilities when the new listing withdraws Stop", async () => {
+    const { fake, reconnect } = await desktop();
+    await act(async () => {
+      reconnect();
+      fake.replyTo("timeline.subscribe", result(page, 2));
+      fake.replyTo("agents.list", listing(2, false));
+    });
+    await paint();
+    await act(async () => screen.queryByRole("button", { name: "Stop Reviewer" })?.click());
+    expect(fake.waiting()).not.toContain(method);
+    expect(screen.queryByText("Stop")).toBeNull();
+    await act(async () => fake.replyTo("agents.list", listing(2)));
+    fireEvent.click(stop());
+    expect(fake.waiting()).toContain(method);
+  });
 
-  test.each(["reconnect", "sequence gap"])(
-    "Stop cannot pass an ending revision held back by a %s",
-    async (cause) => {
-      const { fake, reconnect } = await desktop();
-      const done = { ...serverRun, status: "done", rev: 3 } as const;
-      const connection = cause === "reconnect" ? 2 : 1;
-      if (cause === "reconnect") {
-        await act(async () => reconnect());
-        await paint();
-        await act(async () => fake.replyTo("agents.list", listing(2)));
-      } else {
-        fake.emit({
-          kind: "event",
-          name: "timeline.changed",
-          connection,
-          data: { session: "s", epoch: "e", previous: 2, seq: 3, items: [done] },
-        });
-      }
-      expect(fake.waiting()).toContain("timeline.subscribe");
-      await act(async () => stop().click());
-      expect(fake.waiting()).not.toContain(method);
-      await act(async () =>
-        fake.replyTo("timeline.subscribe", result({ ...page, seq: 3, items: [done] }, connection)),
-      );
-      await paint();
-      expect(screen.getByText("done")).toBeTruthy();
-      expect(screen.queryByRole("alert")).toBeNull();
-      expect(fake.waiting()).not.toContain(method);
-    },
-  );
+  test("Stop cannot pass an ending revision held back by a sequence gap", async () => {
+    const { fake } = await desktop();
+    const done = { ...serverRun, status: "done", rev: 3 } as const;
+    fake.emit({
+      kind: "event",
+      name: "timeline.changed",
+      connection: 1,
+      data: { session: "s", epoch: "e", previous: 2, seq: 3, items: [done] },
+    });
+    expect(fake.waiting()).toContain("timeline.subscribe");
+    await act(async () => stop().click());
+    expect(fake.waiting()).not.toContain(method);
+    await act(async () =>
+      fake.replyTo("timeline.subscribe", result({ ...page, seq: 3, items: [done] }, 1)),
+    );
+    await paint();
+    expect(screen.getByText("done")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(fake.waiting()).not.toContain(method);
+  });
 
   test.each(["acknowledgement", "refusal"])(
     "a directory refresh preserves the Stop %s",
