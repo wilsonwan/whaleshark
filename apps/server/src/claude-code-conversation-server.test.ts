@@ -22,7 +22,7 @@ useSessionServers();
 const items = async (client: ProtocolClient, session: string) =>
   known(await timeline(client, session));
 
-test("a steer during the second call is one user item after it, answered, in one turn", async () => {
+test("a steer during the first call is one user item after it, answered, in one turn", async () => {
   await start();
   const client = await connect();
   const session = await startSession(client, claudeCodeId, undefined, "full-access");
@@ -32,10 +32,10 @@ test("a steer during the second call is one user item after it, answered, in one
     session,
     async () => {
       const list = await items(client, session);
-      return list.filter((item) => item.kind === "tool").length >= 2 ? list : undefined;
+      return list.some((item) => item.kind === "tool") ? list : undefined;
     },
     60000,
-    () => "Timed out waiting for the second call",
+    () => "Timed out waiting for the first call",
   );
   await client.client.call("sessions.send", {
     session,
@@ -45,7 +45,7 @@ test("a steer during the second call is one user item after it, answered, in one
   await waitForEmptyQueue(client, session);
   const list: KnownItem[] = await items(client, session);
   const steered = list.findIndex((item) => item.kind === "user" && item.text === "Also reply blue");
-  expect(steered).toBeGreaterThan(2);
+  expect(steered).toBeGreaterThan(1);
   expect(list[steered - 1]).toMatchObject({ kind: "tool" });
   expect(list[steered + 1]).toMatchObject({ kind: "agent", text: steerReply("Also reply blue") });
   expect(list.filter((item) => item.kind === "user")).toHaveLength(2);

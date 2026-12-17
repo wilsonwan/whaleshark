@@ -1657,7 +1657,7 @@ export const standInScripts: Record<string, StandInScript> = {
     const id = await message.tool(askCall.name, askCall.input);
     await message.end();
     const { id: request } = await asked(player, id, askCall, false, {});
-    await player.sleep(1000);
+    await player.sleep(100);
     await player.cancel(request);
     await toolResult(player, id, { text: withdrawnResultText, isError: true });
     await closeWith(player, withdrawText);
@@ -1745,7 +1745,7 @@ export const standInScripts: Record<string, StandInScript> = {
       const id = await message.tool(call.name, call.input);
       await message.end();
       await settleCall(player, id, call, bypass);
-      await player.sleep(500);
+      await player.sleep(200);
     }
     const replies = player.takeSteers().map((steered) => steerReply(steered.text));
     await closeWith(player, [...replies, steerClosingText].join("\n"));
