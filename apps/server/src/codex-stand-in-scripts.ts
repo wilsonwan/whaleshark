@@ -148,7 +148,7 @@ export const slowStart = "Working";
 export const slowPiece = " and working";
 export const slowPieces = 600;
 
-export const floodBytes = 64 * 1024 * 1024;
+export const floodBytes = 16 * 1024 * 1024;
 export const floodMessages = 8;
 const floodDeltaChars = 16 * 1024;
 

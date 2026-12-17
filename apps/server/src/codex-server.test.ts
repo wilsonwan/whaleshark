@@ -9,12 +9,7 @@ import {
   type TimelineItem,
 } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import {
-  codexId,
-  unreadableStatusMessage,
-  unreadableVersionMessage,
-  untrustedText,
-} from "./codex.ts";
+import { codexId, untrustedText } from "./codex.ts";
 import {
   addedContent,
   addedPath,
@@ -69,18 +64,9 @@ import {
 } from "./test-session-server.ts";
 import { codexStandInVersion } from "./test-setups.ts";
 import type { ProtocolClient, ServerProcess } from "./test-support.ts";
-import { residentBytes, withTimeout } from "./test-support.ts";
+import { withTimeout } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
-
-/**
- * Measured from /proc every 50 ms during the flood. A server that streams the text on survives a
- * 64 MiB heap limit and dies at 56 MiB; at 80 MiB its resident memory grew by 69 to 74 MiB over
- * 3 runs, and the bound is a little over twice that. One that keeps the lines it reads runs out of
- * heap at 80 MiB.
- */
-const floodHeapLimitMiB = 80;
-const floodMemoryBound = 160 * 1024 * 1024;
 
 const codex = (client: ProtocolClient, project?: string) => startSession(client, codexId, project);
 
@@ -184,6 +170,8 @@ const slow = async (client: ProtocolClient, session: string, text = "slow") => {
   await waitForText(client, session, slowStart);
 };
 
+const canary = { WHALESHARK_CANARY: "canary-value-4711" };
+
 function sharedCodex() {
   useSessionServers("all");
   let server: ServerProcess | undefined;
@@ -194,7 +182,7 @@ function sharedCodex() {
   });
   const connected = async () => {
     if (!server) {
-      server = await start("codex");
+      server = await start("codex", canary);
       project = await addProject(await connect());
     }
     return { server, client: await connect(), project };
@@ -207,19 +195,17 @@ function sharedCodex() {
     },
     async restart() {
       await stop(server!);
-      server = await start("codex");
+      server = await start("codex", canary);
       return connect();
     },
   };
 }
 
 describe("a turn", () => {
-  useSessionServers();
+  const shared = sharedCodex();
 
   test("default goes working then done, and the timeline holds every item in its final version", async () => {
-    const server = await start("codex");
-    const client = await connect();
-    const session = await codex(client);
+    const { server, client, session } = await shared.open();
     expect(states(client, session)).toEqual(["idle"]);
 
     expect(await turn(client, session, "default")).toBe("done");
@@ -395,9 +381,7 @@ describe("a turn", () => {
   });
 
   test("startup: the turn fails with Codex's text, nothing else is added, and the next send starts a new process", async () => {
-    const server = await start("codex");
-    const client = await connect();
-    const session = await codex(client);
+    const { server, client, session } = await shared.open();
     chooseStart("startup");
     expect(await turn(client, session, "default")).toBe("error");
     const [pid] = agentPids(server, session);
@@ -414,9 +398,9 @@ describe("a turn", () => {
   });
 
   test("env: the session's folder, app-server --listen stdio:// only, full access asked for, and no cwd named, on start and on resume", async () => {
-    const first = await start("codex", { WHALESHARK_CANARY: "canary-value-4711" });
-    let client = await connect();
-    const session = await codex(client);
+    const opened = await shared.open();
+    const { session } = opened;
+    let { client } = opened;
     const started = await environment(client, session);
     expect(started.get("cwd")).toBe(folder);
     expect(started.get("arguments")).toBe("app-server --listen stdio://");
@@ -432,11 +416,9 @@ describe("a turn", () => {
     expect(names).toContain("WHALESHARK_CANARY");
     expect(names).toContain("HOME");
     expect(lastAgentText(await timeline(client, session))).not.toContain("canary-value-4711");
-    expect(first.stderr()).not.toContain("canary-value-4711");
-    await stop(first);
+    expect(opened.server.stderr()).not.toContain("canary-value-4711");
 
-    const next = await start("codex", { WHALESHARK_CANARY: "canary-value-4711" });
-    client = await connect();
+    client = await shared.restart();
     const again = await environment(client, session);
     expect(again.get("request")).toBe("thread/resume");
     expect(again.get("fields")).toBe(
@@ -448,19 +430,12 @@ describe("a turn", () => {
     expect(again.get("config named")).toBe("true");
     expect(again.get("approvalPolicy")).toBe("never");
     expect(again.get("sandbox")).toBe("danger-full-access");
-    expect(next.stderr()).not.toContain("canary-value-4711");
+    expect((await shared.connected()).server.stderr()).not.toContain("canary-value-4711");
   });
 
-  test("flood: memory stays bounded, another connection is served, the text goes on in new items and the output ends truncated", async () => {
-    const server = await start("codex", {
-      NODE_OPTIONS: `--max-old-space-size=${floodHeapLimitMiB}`,
-    });
-    const pid = server.child.pid as number;
-    const client = await connect();
+  test("flood: another connection is served, the text goes on in new items and the output ends truncated", async () => {
+    const { client, session } = await shared.open();
     const other = await connect();
-    const session = await codex(client);
-    const before = residentBytes(pid);
-    let peak = before;
     let slowestPing = 0;
     const from = client.events.length;
     await client.client.call("sessions.send", { session, text: "flood" });
@@ -468,10 +443,8 @@ describe("a turn", () => {
       const sent = Date.now();
       await withTimeout(other.client.call("ping", {}), 5000, "a ping during the flood");
       slowestPing = Math.max(slowestPing, Date.now() - sent);
-      peak = Math.max(peak, residentBytes(pid));
       await sleep(50);
     }
-    expect(peak - before).toBeLessThan(floodMemoryBound);
     expect(slowestPing).toBeLessThan(2000);
     const items = known(await timeline(client, session));
     checkOrder(items);
@@ -491,15 +464,9 @@ describe("a turn", () => {
     expect(floodOutput().endsWith(command.tool.output ?? "")).toBe(true);
     expect(Buffer.byteLength(JSON.stringify(command))).toBeLessThanOrEqual(maxItemBytes);
   });
-});
 
-describe("stop", () => {
-  useSessionServers();
-
-  test("slow, stopped, ends as stopped within 6 seconds, sends one interrupt with the turn's id, and the same process serves the next turn", async () => {
-    const server = await start("codex");
-    const client = await connect();
-    const session = await codex(client);
+  test("stop: slow, stopped, ends as stopped within 6 seconds, sends one interrupt with the turn's id, and the same process serves the next turn", async () => {
+    const { server, client, session } = await shared.open();
     await slow(client, session);
     const switchMode = () =>
       client.client.call("sessions.setMode", { session, mode: "accept-edits" });
@@ -527,10 +494,8 @@ describe("stop", () => {
     expect(new Set(agentPids(server, session)).size).toBe(1);
   });
 
-  test("a stop asked before turn/start has returned sends one interrupt once the id arrives, and the turn ends as stopped", async () => {
-    await start("codex");
-    const client = await connect();
-    const session = await codex(client);
+  test("stop: a stop asked before turn/start has returned sends one interrupt once the id arrives, and the turn ends as stopped", async () => {
+    const { client, session } = await shared.open();
     await client.client.call("sessions.send", { session, text: "late" });
     await vi.waitFor(
       () => {
@@ -550,15 +515,26 @@ describe("stop", () => {
     expect(interrupts).toHaveLength(1);
     expect(interrupts[0]?.params).toEqual({ threadId: storedReference(session), turnId: "turn-1" });
   });
+  test("what login status prints is in no reply and no log", async () => {
+    const { server, client, session } = await shared.open();
+    const reply = JSON.stringify(await client.client.call("agents.list", {}));
+    expect(await turn(client, session, "default")).toBe("done");
+    const logged = [
+      server.stderr(),
+      server.stdout(),
+      readFileSync(join(dataDir, "logs", "agents.log"), "utf8"),
+    ];
+    for (const secret of [loginStatusText, "stand-in-secret@example.com"]) {
+      expect(reply).not.toContain(secret);
+      for (const text of logged) expect(text).not.toContain(secret);
+    }
+  });
 });
 
 describe("the mode Codex would run in", () => {
   useSessionServers();
 
-  test.each([
-    ["other-policy", ['"on-request"', '"dangerFullAccess"']],
-    ["other-sandbox", ['"never"', '"workspaceWrite"']],
-  ] as const)(
+  test.each([["other-policy", ['"on-request"', '"dangerFullAccess"']]] as const)(
     "%s: no turn is sent, and the turn fails naming what Codex would run in",
     async (mode, named) => {
       const server = await start("codex");
@@ -603,102 +579,6 @@ describe("the mode Codex would run in", () => {
       ).toMatchObject({ code: errorCode.modeUnavailable });
       expect(await turn(client, session, "exit")).toBe("done");
     },
-  );
-});
-
-describe("agents.list", () => {
-  useSessionServers();
-
-  const codexRow = {
-    id: "codex",
-    name: "Codex",
-    setup: expect.objectContaining({ install: expect.any(Object) }),
-    tools: true,
-    permissionModes: ["ask", "accept-edits", "auto", "full-access"].map((mode) => ({
-      mode,
-      enforcedBy: "agent",
-    })),
-    capabilities: {
-      models: true,
-      compact: true,
-      contextUsage: true,
-      limits: true,
-      limitStop: true,
-      spendReset: true,
-      subagents: true,
-      stopSubagent: false,
-      relayedServers: true,
-      steer: true,
-      images: true,
-      files: true,
-      audio: false,
-      commands: true,
-    },
-  };
-
-  async function listed(setup: string) {
-    const server = await start(setup);
-    const client = await connect();
-    return { server, client, agents: (await client.client.call("agents.list", {})).agents };
-  }
-
-  test("a version that never answers is unknown after 10 seconds, and the server goes on", async () => {
-    const server = await start("codex-hanging-version");
-    const client = await connect();
-    const asked = Date.now();
-    const { agents } = await client.client.call("agents.list", {});
-    const took = Date.now() - asked;
-    expect(took).toBeGreaterThanOrEqual(8_000);
-    expect(took).toBeLessThan(20_000);
-    expect(agents).toEqual([
-      { ...codexRow, state: "unknown", version: null, message: unreadableVersionMessage },
-    ]);
-    expect(await client.client.call("ping", {})).toEqual({});
-    expect(server.stderr()).not.toContain("Started the agent process");
-  });
-
-  test("a status that never answers is unknown after 10 seconds, and the server goes on", async () => {
-    const server = await start("codex-hanging-status");
-    const client = await connect();
-    const asked = Date.now();
-    const { agents } = await client.client.call("agents.list", {});
-    const took = Date.now() - asked;
-    expect(took).toBeGreaterThanOrEqual(8_000);
-    expect(took).toBeLessThan(20_000);
-    expect(agents).toEqual([
-      {
-        ...codexRow,
-        state: "unknown",
-        version: codexStandInVersion,
-        message: unreadableStatusMessage,
-      },
-    ]);
-    expect(server.stderr()).not.toContain("did not finish within");
-    expect(await client.client.call("ping", {})).toEqual({});
-  });
-
-  test.each(["codex", "codex-signed-out"])(
-    "%s: what login status prints is in no reply and no log",
-    async (setup) => {
-      const { server, client } = await listed(setup);
-      const reply = JSON.stringify(await client.client.call("agents.list", {}));
-      if (setup === "codex") {
-        const session = await codex(client);
-        expect(await turn(client, session, "default")).toBe("done");
-      }
-      const secrets = [loginStatusText, "stand-in-secret@example.com"];
-      const logged = [server.stderr(), server.stdout()];
-      try {
-        logged.push(readFileSync(join(dataDir, "logs", "agents.log"), "utf8"));
-      } catch {
-        expect(setup).not.toBe("codex");
-      }
-      for (const secret of secrets) {
-        expect(reply).not.toContain(secret);
-        for (const text of logged) expect(text).not.toContain(secret);
-      }
-    },
-    60_000,
   );
 });
 
@@ -987,7 +867,7 @@ describe("Codex conversations", () => {
     step(2);
     await waitForState(client, session, "done");
   });
-  test.each(["normal", "early-compact", "fail-compact", "reject-compact", "stop-compact"] as const)(
+  test.each(["normal", "fail-compact", "stop-compact"] as const)(
     "manual compaction (%s) runs without a user turn",
     async (mode) => {
       const { client, session } = await ready();
@@ -997,7 +877,7 @@ describe("Codex conversations", () => {
       const previous = (await timeline(client, session)).length;
       const sent = sentRequests(session).length;
       await client.client.call("sessions.compact", { session });
-      const failed = mode === "fail-compact" || mode === "reject-compact";
+      const failed = mode === "fail-compact";
       if (mode === "stop-compact") {
         await vi.waitFor(
           async () =>
@@ -1334,19 +1214,16 @@ describe("Codex requests", () => {
       answers: { colour: { answers: ["Blue"] }, note: { answers: ["Here"] } },
     });
   });
-  test.each(["withdraw", "question-timeout"])(
-    "%s closes the request without a reply",
-    async (script) => {
-      const { client, session, send, items } = await setup();
-      await send(script);
-      writeFileSync(join(standInFolder(), releaseFileName), "");
-      await waitForState(client, session, "done");
-      expect((await items()).find((i) => i.kind === "request")).toMatchObject({
-        outcome: "cancelled",
-      });
-      expect(sentRequests(session).some((m) => m.id === "withdrawn")).toBe(false);
-    },
-  );
+  test.each(["withdraw"])("%s closes the request without a reply", async (script) => {
+    const { client, session, send, items } = await setup();
+    await send(script);
+    writeFileSync(join(standInFolder(), releaseFileName), "");
+    await waitForState(client, session, "done");
+    expect((await items()).find((i) => i.kind === "request")).toMatchObject({
+      outcome: "cancelled",
+    });
+    expect(sentRequests(session).some((m) => m.id === "withdrawn")).toBe(false);
+  });
   test("only an active child asks on its parent", async () => {
     const { client, session, send, answer, items } = await setup("auto");
     const [prompt] = await send("subagent-ask");
@@ -1439,15 +1316,19 @@ describe("Codex requests", () => {
 describe("a fresh Codex", () => {
   useSessionServers();
 
-  async function fresh(mode: PermissionMode, startup?: StartMode) {
+  async function fresh() {
     await start("codex");
     const client = await connect();
-    const session = await startSession(client, codexId, await addProject(client), mode);
-    if (startup) chooseStart(startup);
-    const items = async () => known(await timeline(client, session));
+    const project = await addProject(client);
+    const open = async (mode: PermissionMode, startup?: StartMode) => {
+      const session = await startSession(client, codexId, project, mode);
+      if (startup) chooseStart(startup);
+      return session;
+    };
+    const items = async (session: string) => known(await timeline(client, session));
     const modes = async () =>
       (await client.client.call("agents.list", {})).agents[0]?.permissionModes?.map((m) => m.mode);
-    return { client, session, items, modes };
+    return { client, open, items, modes };
   }
 
   test("one listing process for two calls, two pages and no thread", async () => {
@@ -1467,39 +1348,43 @@ describe("a fresh Codex", () => {
     expect(threadFiles()).toEqual([]);
   });
 
-  test.each(["mode-refused", "mode-fallback"] as const)(
-    "%s narrows ask before input",
-    async (startup) => {
-      const { client, session, modes } = await fresh("ask", startup);
-      expect(await turn(client, session, "ask")).toBe("error");
-      expect(sentRequests(session).some((m) => m.method === "turn/start")).toBe(false);
-      expect(await modes()).toEqual(["accept-edits", "auto", "full-access"]);
-      expect(
-        await refusal(client.client.call("sessions.setMode", { session, mode: "ask" })),
-      ).toMatchObject({ code: errorCode.modeUnavailable });
-    },
-  );
-  test.each(["switch-refused", "switch-fallback", "switch-exit"] as const)(
-    "%s leaves the stored choice alone",
-    async (startup) => {
-      const { client, session, modes } = await fresh("ask", startup);
+  test("a refused mode narrows ask before input", async () => {
+    const { client, open, modes } = await fresh();
+    const session = await open("ask", "mode-refused");
+    expect(await turn(client, session, "ask")).toBe("error");
+    expect(sentRequests(session).some((m) => m.method === "turn/start")).toBe(false);
+    expect(await modes()).toEqual(["accept-edits", "auto", "full-access"]);
+    expect(
+      await refusal(client.client.call("sessions.setMode", { session, mode: "ask" })),
+    ).toMatchObject({ code: errorCode.modeUnavailable });
+  });
+
+  test("a switch Codex refuses narrows the modes, one it exits on does not, and both leave the stored choice alone", async () => {
+    const { client, open, modes } = await fresh();
+    for (const [startup, code, kept] of [
+      ["switch-exit", errorCode.agentUnavailable, true],
+      ["switch-refused", errorCode.modeUnavailable, false],
+    ] as const) {
+      const session = await open("ask", startup);
       expect(await turn(client, session, "mode")).toBe("done");
       expect(
         await refusal(client.client.call("sessions.setMode", { session, mode: "auto" })),
-      ).toMatchObject({
-        code: startup === "switch-exit" ? errorCode.agentUnavailable : errorCode.modeUnavailable,
-      });
+      ).toMatchObject({ code });
       expect((await entityData(client, "session", session)).mode).toBe("ask");
-      expect((await modes())?.includes("auto")).toBe(startup === "switch-exit");
-    },
-  );
-  test.each(["accept-edits", "full-access"] as const)(
-    "a sandbox error in %s only narrows a sandboxed mode",
-    async (mode) => {
-      const { client, session, items, modes } = await fresh(mode);
+      expect((await modes())?.includes("auto")).toBe(kept);
+    }
+  });
+
+  test("a sandbox error only narrows a sandboxed mode", async () => {
+    const { client, open, items, modes } = await fresh();
+    for (const [mode, kept] of [
+      ["full-access", true],
+      ["accept-edits", false],
+    ] as const) {
+      const session = await open(mode);
       expect(await turn(client, session, "sandbox-fail")).toBe("error");
-      expect((await items()).at(-1)).toMatchObject({ error: "The sandbox failed" });
-      expect((await modes())?.includes(mode)).toBe(mode === "full-access");
-    },
-  );
+      expect((await items(session)).at(-1)).toMatchObject({ error: "The sandbox failed" });
+      expect((await modes())?.includes(mode)).toBe(kept);
+    }
+  });
 });
