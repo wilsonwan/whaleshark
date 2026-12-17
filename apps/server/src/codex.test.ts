@@ -32,7 +32,7 @@ import {
   untrustedText,
   type CodexProgram,
 } from "./codex.ts";
-import { samplePrompt, sampleTimeoutMs } from "./codex-suggestions.ts";
+import { sampleRefusedText, samplePrompt, sampleTimeoutMs } from "./codex-suggestions.ts";
 import { TestClock } from "./test-sessions.ts";
 
 let root: string;
@@ -120,12 +120,13 @@ if (args[0] === "--version") {
     note("received", message);
     const { id, method } = message;
     if (method === "initialize") {
-      if (env.FAKE_APP !== "deaf") send({ id, result: { userAgent: "fake" } });
+      if (env.FAKE_APP !== "deaf") send({ id, result: { userAgent: env.FAKE_USER_AGENT ?? "fake" } });
     }
     else if (method === "thread/sample") {
       const mode = env.FAKE_SAMPLE ?? "text";
       const answer = (text) => send({id,result:{sourceTurnId:message.params.expectedTurnId,responseId:"response",text,inputTokens:null,cachedInputTokens:null,outputTokens:null}});
-      if (mode === "wait") {
+      if (mode === "unsupported") send({id,error:{code:-32600,message:"Invalid request: unknown variant \`thread/sample\`, expected one of \`initialize\`"}});
+      else if (mode === "wait") {
         const released = setInterval(() => {
           if (!fs.existsSync(env.FAKE_SAMPLE_WAIT)) return;
           clearInterval(released);
@@ -486,6 +487,27 @@ describe("open", () => {
       await vi.waitFor(() => expect(samples(h)).toHaveLength(3), wait);
       await vi.waitFor(() => expect(suggestions(events)).toHaveLength(1), wait);
       expect(samples(h)[2]).toMatchObject({ params: { expectedTurnId: "turn-2" } });
+    });
+
+    test("a Codex that refuses sampling is logged once and not asked again for its version", async () => {
+      const h = harness();
+      const env = { FAKE_SAMPLE: "unsupported", FAKE_USER_AGENT: "refusing/0.1.0 (test)" };
+      const first = await open(h, env, { promptSuggestions: true });
+      await first.session.startTurn("one", []);
+      await vi.waitFor(
+        () => expect(first.logs).toContain(sampleRefusedText("refusing/0.1.0")),
+        wait,
+      );
+      await first.session.startTurn("two", []);
+      await ended(first.events, 2);
+      const second = await open(h, env, { promptSuggestions: true });
+      await second.session.startTurn("three", []);
+      await ended(second.events);
+      expect(samples(h)).toHaveLength(1);
+      expect(
+        [...first.logs, ...second.logs].filter((line) => line.includes("cannot sample")),
+      ).toHaveLength(1);
+      expect(suggestions([...first.events, ...second.events])).toEqual([]);
     });
 
     test("with suggestions off no sample is asked for", async () => {
