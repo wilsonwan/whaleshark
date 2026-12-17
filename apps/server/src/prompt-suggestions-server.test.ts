@@ -1,9 +1,10 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { begin, lastAgentText } from "./acp-server-support.ts";
 import { claudeCodeId } from "./claude-code.ts";
 import { suggestedPrompt } from "./fake-scripts.ts";
 import {
+  addProject,
   connect,
   entityData,
   known,
@@ -19,7 +20,6 @@ import {
 import type { ProtocolClient } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
-useSessionServers();
 
 const suggestionOf = async (client: ProtocolClient, session: string) =>
   (await entityData(client, "session", session)).suggestion;
@@ -46,11 +46,19 @@ const sessionEvents = (client: ProtocolClient, session: string, from: number) =>
         : [],
     );
 
-describe("the server", () => {
-  test("shows a turn's suggestion once the turn ends, and a new turn clears it", async () => {
+describe("the server, with the fake and Claude Code", () => {
+  useSessionServers("all");
+
+  let project: string;
+
+  beforeAll(async () => {
     await start();
+    project = await addProject(await connect());
+  });
+
+  test("shows a turn's suggestion once the turn ends, a new turn clears it, and an empty suggestion withdraws the one before", async () => {
     const client = await connect();
-    const session = await startSession(client);
+    const session = await startSession(client, "fake", project);
     expect(await turn(client, session, "suggest")).toBe("done");
     expect(await suggestionOf(client, session)).toBe(suggestedPrompt);
     const from = client.events.length;
@@ -62,64 +70,39 @@ describe("the server", () => {
     ]);
     expect(seen.filter((data) => data.state === "working" && data.suggestion)).toEqual([]);
     expect(await suggestionOf(client, session)).toBeUndefined();
-  });
-
-  test("an empty suggestion withdraws the one before", async () => {
-    await start();
-    const client = await connect();
-    const session = await startSession(client);
     expect(await turn(client, session, "suggest-withdraw")).toBe("done");
     expect(await suggestionOf(client, session)).toBeUndefined();
   });
 
-  test("an approval in the turn clears its suggestion", async () => {
-    await start();
+  test("an approval in the turn clears its suggestion, and so does switching the model", async () => {
     const client = await connect();
-    const session = await startSession(client, "fake", undefined, "ask");
-    await client.client.call("sessions.send", { session, text: "suggest-ask" });
-    const [request] = await waitForOpenRequests(client, session);
-    expect((await entityData(client, "session", session)).suggestion).toBeUndefined();
+    const asking = await startSession(client, "fake", project, "ask");
+    await client.client.call("sessions.send", { session: asking, text: "suggest-ask" });
+    const [request] = await waitForOpenRequests(client, asking);
+    expect(await suggestionOf(client, asking)).toBeUndefined();
     const from = client.events.length;
     await client.client.call("sessions.answer", {
-      session,
+      session: asking,
       request: request!.request,
       answer: { kind: "approval", choice: "once" },
     });
-    await waitForState(client, session, "done", from);
-    expect(await suggestionOf(client, session)).toBeUndefined();
-  });
+    await waitForState(client, asking, "done", from);
+    expect(await suggestionOf(client, asking)).toBeUndefined();
 
-  test("switching the model clears the suggestion", async () => {
-    await start();
-    const client = await connect();
-    const session = await startSession(client);
-    expect(await turn(client, session, "suggest")).toBe("done");
+    const switching = await startSession(client, "fake", project);
+    expect(await turn(client, switching, "suggest")).toBe("done");
+    expect(await suggestionOf(client, switching)).toBe(suggestedPrompt);
     await client.client.call("sessions.setModel", {
-      session,
+      session: switching,
       model: "fake-small",
       thinkingLevel: null,
     });
-    expect(await suggestionOf(client, session)).toBeUndefined();
+    expect(await suggestionOf(client, switching)).toBeUndefined();
   });
 
-  test("switching suggestions off withdraws the shown ones and shows no new ones", async () => {
-    await start();
+  test("Claude Code is asked for suggestions while the setting is on, and its suggestion after a turn is shown", async () => {
     const client = await connect();
-    const session = await startSession(client);
-    expect(await turn(client, session, "suggest")).toBe("done");
-    await switchSuggestions(client, false);
-    expect((await entityData(client, "settings", "machine")).promptSuggestions).toBe(false);
-    expect(await suggestionOf(client, session)).toBeUndefined();
-    expect(await turn(client, session, "suggest")).toBe("done");
-    expect(await suggestionOf(client, session)).toBeUndefined();
-  });
-});
-
-describe("Claude Code", () => {
-  test("is asked for suggestions while the setting is on, and its suggestion after a turn is shown", async () => {
-    await start();
-    const client = await connect();
-    const session = await startSession(client, claudeCodeId);
+    const session = await startSession(client, claudeCodeId, project);
     for (const _ of [1, 2]) {
       expect(await turn(client, session, "suggest")).toBe("done");
       expect(lastAgentText(known(await timeline(client, session)))).toBe("Suggestions asked.");
@@ -128,36 +111,41 @@ describe("Claude Code", () => {
     expect(states(client, session).at(-1)).toBe("done");
   });
 
-  test("is not asked for suggestions while the setting is off", async () => {
-    await start();
+  test("switching suggestions off withdraws the shown ones and shows no new ones, and Claude Code is no longer asked", async () => {
     const client = await connect();
-    await switchSuggestions(client, false);
-    const session = await startSession(client, claudeCodeId);
+    const session = await startSession(client, "fake", project);
     expect(await turn(client, session, "suggest")).toBe("done");
-    expect(lastAgentText(known(await timeline(client, session)))).toBe("Suggestions not asked.");
+    await switchSuggestions(client, false);
+    expect((await entityData(client, "settings", "machine")).promptSuggestions).toBe(false);
     expect(await suggestionOf(client, session)).toBeUndefined();
+    expect(await turn(client, session, "suggest")).toBe("done");
+    expect(await suggestionOf(client, session)).toBeUndefined();
+
+    const claude = await startSession(client, claudeCodeId, project);
+    expect(await turn(client, claude, "suggest")).toBe("done");
+    expect(lastAgentText(known(await timeline(client, claude)))).toBe("Suggestions not asked.");
+    expect(await suggestionOf(client, claude)).toBeUndefined();
   });
 });
 
 describe("an ACP agent", () => {
-  test("is offered suggestions while the setting is on, and the first text-only one is shown", async () => {
+  useSessionServers();
+
+  test("is offered suggestions while the setting is on, and the first text-only one is shown, and is not offered them while it is off", async () => {
     await begin();
     const client = await connect();
-    const session = await startSession(client, "acptest");
+    const project = await addProject(client);
+    const session = await startSession(client, "acptest", project);
     expect(await turn(client, session, "suggest")).toBe("done");
     expect(lastAgentText(known(await timeline(client, session)))).toBe("suggestions offered");
     expect(await suggestionOf(client, session)).toBe("Run the tests");
     expect(await turn(client, session, "suggest later Fix the build")).toBe("done");
     await waitForSuggestion(client, session, "Fix the build");
-  });
 
-  test("is not offered suggestions while the setting is off", async () => {
-    await begin();
-    const client = await connect();
     await switchSuggestions(client, false);
-    const session = await startSession(client, "acptest");
-    expect(await turn(client, session, "suggest")).toBe("done");
-    expect(lastAgentText(known(await timeline(client, session)))).toBe("suggestions not offered");
-    expect(await suggestionOf(client, session)).toBeUndefined();
+    const off = await startSession(client, "acptest", project);
+    expect(await turn(client, off, "suggest")).toBe("done");
+    expect(lastAgentText(known(await timeline(client, off)))).toBe("suggestions not offered");
+    expect(await suggestionOf(client, off)).toBeUndefined();
   });
 });
