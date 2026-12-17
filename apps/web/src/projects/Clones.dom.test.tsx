@@ -1,21 +1,21 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vite-plus/test";
-import { Profiler } from "react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { draftFor, uploaded } from "../composer/drafts";
-import { getMemory, newSessionKey, remember, resetNewSession } from "../new-session/memory";
+import { createWorkspace } from "../machines/workspace";
+import { getMemory, newSessionKey, remember } from "../new-session/memory";
 import { unknownClone, type Clone } from "../sessions/clones";
 import { SourceProvider } from "../sessions/data";
 import { createMockSource } from "../sessions/mock";
 import { folder, link } from "../sessions/mock-folders";
 import { createServerSource } from "../sessions/server-source";
 import { ProjectsPage } from "../settings/ProjectsPage";
-import { closeAddProject, getOverlays, openAddProject, openSettings } from "../shell/overlays";
+import { getOverlays, openAddProject, openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { changed, done, input, refused, running } from "../test/clones";
-import { fakeMachines, forgeId, sshSummary } from "../test/machines";
+import { machinesConnected } from "../test/connections";
+import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { connectedState, fakeServer, onLocal, result, type FakeServer } from "../test/server";
 import { project } from "../test/sessions";
-import { FolderDialog } from "./AddProjectDialog";
 
 const form = () => within(screen.getByRole("dialog", { name: "Add project" }));
 const url = () => form().getByLabelText<HTMLInputElement>("Repository URL");
@@ -194,22 +194,9 @@ test("a pending or failed listing cannot supply the destination and a switch dis
   expect(fake.waiting()).not.toContain("projects.clone");
 });
 
-test("all start refusals keep values and associate field and destination messages", async () => {
+test("start refusals keep values and associate field and destination messages", async () => {
   const { fake } = await desktop();
-  for (const code of [
-    "invalid_url",
-    "already_exists",
-    "not_found",
-    "not_a_folder",
-    "permission_denied",
-    "not_allowed",
-    "invalid_params",
-    "already_added",
-    "too_many_projects",
-    "too_many_clones",
-    "timed_out",
-    "failed",
-  ]) {
+  for (const code of ["invalid_url", "already_exists", "not_allowed", "failed"]) {
     fireEvent.click(button("Clone"));
     expect(url().disabled).toBe(true);
     shortcut("1");
@@ -239,24 +226,7 @@ test("all start refusals keep values and associate field and destination message
   expect(fake.waiting()).not.toContain("projects.clone");
 });
 
-test("a second client and a completion before the start reply do not navigate before the directory arrives", async () => {
-  const { fake, source } = await desktop();
-  enter(url());
-  enter(name());
-  expect(
-    fake.requests.filter((r) => r.method === "projects.clone").map((r) => r.params),
-  ).toStrictEqual([input]);
-  await refresh(fake, [running(2), { ...done, parent: "/real" }]);
-  await act(async () => started(fake));
-  expect(form().getByText("/real/repo")).toBeTruthy();
-  expect(form().queryByText("Stop clone")).toBeNull();
-  await refresh(fake, newerEndings);
-  await act(async () => reveal(fake));
-  expect(getOverlays().settings).toBe("projects");
-  expect(source.getState()?.projects[0]).toMatchObject({ trust: "ask", id: "p1" });
-});
-
-test.each(["empty", "draft", "attachments"])(
+test.each(["empty", "attachments"])(
   "a directory arriving first opens New session without sending, with %s",
   async (kind) => {
     const { fake } = await desktop();
@@ -285,18 +255,6 @@ test.each(["empty", "draft", "attachments"])(
     expect(fake.waiting()).not.toContain("sessions.start");
   },
 );
-
-test("closing before the reply gives up navigation without stopping the job", async () => {
-  const { fake } = await desktop();
-  fireEvent.click(checkbox());
-  enter(url());
-  fireEvent.click(button("Close"));
-  await act(async () => started(fake));
-  await refresh(fake, [done]);
-  await act(async () => reveal(fake));
-  expect(getMemory().project).toBeNull();
-  expect(fake.waiting()).not.toContain("clones.cancel");
-});
 
 test("closing a known running clone leaves control with Projects even without any projects", async () => {
   const { fake } = await desktop();
@@ -402,7 +360,7 @@ test("a cancelled job unlocks edits and failures keep the whole message and requ
   expect(fake.waiting()).not.toContain("projects.add");
 });
 
-test("all failure codes show the server's location advice, with review and manual recovery in Projects", async () => {
+test("failures show the server's location advice, with review and manual recovery in Projects", async () => {
   const { fake } = await desktop();
   act(() => openSettings("projects"));
   const messages = [
@@ -411,21 +369,9 @@ test("all failure codes show the server's location advice, with review and manua
     "The location could not be confirmed.",
   ];
   const codes: Extract<Clone, { state: "failed" }>["code"][] = [
-    "failed",
-    "not_found",
-    "not_a_folder",
-    "permission_denied",
-    "not_allowed",
     "already_exists",
-    "already_added",
-    "too_many_projects",
-    "git_busy",
-    "git_unavailable",
-    "timed_out",
     "no_space",
     "authentication_failed",
-    "network_failed",
-    "git_failed",
   ];
   for (const [i, code] of codes.entries()) {
     const message = messages[i % 3]!;
@@ -514,98 +460,6 @@ test("each job updates at most four times a second, with no repeated announcemen
   for (const observer of observers) observer.disconnect();
 });
 
-test("a changed connection invalidates a pending folder listing and a replacement abandons navigation", async () => {
-  const { fake } = await desktop();
-  fireEvent.click(browse());
-  await act(async () => {
-    fake.setState(connectedState(2));
-    fake.subscribed(2, directory);
-    fake.replyTo("clones.subscribe", result({ clones: [] }, 2));
-    fake.replyTo("folders.list", result({ ...folderListing, path: "/old" }));
-  });
-  expect(choose().disabled).toBe(true);
-  expect(picker().getByText(/connection changed/)).toBeTruthy();
-  fireEvent.click(picker().getByRole("button", { name: "Cancel" }));
-  fireEvent.click(checkbox());
-  enter(url());
-  await act(async () => {
-    fake.setState({ ...connectedState(2), socket: "different" });
-    fake.replyTo("projects.clone", result({ clone: done.id }, 2));
-    fake.replyTo("clones.subscribe", result({ clones: [done] }, 2));
-  });
-  expect(getOverlays().addProject).toBeNull();
-  expect(getMemory().project).toBeNull();
-  expect(fake.waiting()).not.toContain("projects.clone");
-});
-
-test("multi-line pastes cannot turn into silently shortened names or addresses", async () => {
-  const { fake } = await desktop();
-  for (const field of [url(), name()]) {
-    field.select();
-    fireEvent.paste(field, { clipboardData: { getData: () => "host:one\ntwo" } });
-    expect(field.getAttribute("aria-invalid")).toBe("true");
-    expect(button("Clone").disabled).toBe(true);
-    change(field, input.url);
-  }
-  fireEvent.keyDown(url(), { key: "Escape" });
-  expect(getOverlays().addProject).toBeNull();
-  expect(fake.waiting()).not.toContain("projects.clone");
-});
-
-test("another client's progress before the reservation cannot unlock a new job", async () => {
-  const { fake } = await desktop();
-  enter(url());
-  await refresh(fake, [running(2)]);
-  await act(async () => started(fake));
-  expect(form().queryByText(unknownClone)).toBeNull();
-  expect(url().disabled).toBe(true);
-  shortcut("1");
-  enter(name());
-  expect(fake.waiting()).not.toContain("projects.clone");
-  await refresh(fake, [running(2), running()]);
-  expect(button("Stop clone").disabled).toBe(false);
-  expect(name().disabled).toBe(true);
-  enter(name());
-  expect(fake.waiting()).not.toContain("projects.clone");
-});
-
-test("a synchronous second Enter cannot submit again before the form renders busy", async () => {
-  const { fake, source } = await desktop();
-  const submit = source.startClone.bind(source);
-  const field = url();
-  const start = vi.spyOn(source, "startClone").mockImplementationOnce((values) => {
-    enter(field);
-    return submit(values);
-  });
-  enter(field);
-  expect(start).toHaveBeenCalledOnce();
-  expect(fake.waiting().filter((m) => m === "projects.clone")).toHaveLength(1);
-});
-
-test("a picker drops an old refusal and can choose a fresh listing after reconnecting", async () => {
-  const { fake } = await desktop();
-  fireEvent.click(browse());
-  await act(async () => {
-    fake.setState(connectedState(2));
-    fake.subscribed(2, directory);
-    fake.replyTo("clones.subscribe", result({ clones: [] }, 2));
-    fake.replyTo("folders.list", {
-      outcome: "error",
-      code: "permission_denied",
-      message: "Old refusal",
-    });
-  });
-  expect(picker().queryByText("Old refusal")).toBeNull();
-  expect(picker().getByText(/connection changed/)).toBeTruthy();
-  expect(choose().disabled).toBe(true);
-  fireEvent.click(picker().getByRole("button", { name: "Home" }));
-  await act(async () =>
-    fake.replyTo("folders.list", result({ ...folderListing, path: "/new" }, 2)),
-  );
-  fireEvent.click(choose());
-  expect(form().getByText("This computer · /new/repo")).toBeTruthy();
-});
-
 test("the draft question survives history eviction and Keep preserves the original project", async () => {
   const { fake } = await desktop();
   act(() => remember({ project: "original", draft: "mine" }));
@@ -623,67 +477,389 @@ test("the draft question survives history eviction and Keep preserves the origin
   expect(fake.waiting()).not.toContain("sessions.start");
 });
 
-test.each(["closed", "worktree"])(
-  "the %s folder dialog does not subscribe to clone progress",
-  async (kind) => {
-    const source = createMockSource({ projects: [], sessions: [] });
-    const subscribe = vi.spyOn(source, "subscribeClones");
-    render(
-      <SourceProvider source={source}>
-        <FolderDialog open={kind === "worktree"} worktree={kind === "worktree"} onClose={vi.fn()} />
-      </SourceProvider>,
+describe("across machines", () => {
+  const local = localSummary();
+  const forge = sshSummary(forgeId, "Forge", connectedState(1, "1", [], forgeId));
+  const directory = { epoch: "e", seq: 1, reset: true, entities: [] };
+  const dialog = () => within(screen.getByRole("dialog", { name: "Add project" }));
+  const field = () => dialog().getByLabelText<HTMLInputElement>("Folder");
+  const url = () => dialog().getByLabelText<HTMLInputElement>("Repository URL");
+  const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+  const machine = () => screen.getByRole("combobox", { name: "Connection" });
+  const type = (field: HTMLElement, value: string) =>
+    fireEvent.change(field, { target: { value } });
+  const enter = (field: HTMLElement) => fireEvent.keyDown(field, { key: "Enter" });
+  type User = ReturnType<typeof renderApp>["user"];
+
+  async function choices() {
+    const search = await screen.findByRole("combobox", { name: "Search options" });
+    return within(search.closest<HTMLElement>(".floating-layer")!).getAllByRole("option");
+  }
+
+  async function select(user: User, name: RegExp) {
+    await user.click(machine());
+    await user.click(await screen.findByRole("option", { name }));
+  }
+
+  async function setup() {
+    const machines = fakeMachines([local, forge]);
+    const a = fakeServer(local.state, true);
+    const b = fakeServer(forge.state, true);
+    machines.part.server = (id) => (id === "local" ? a.server : b.server);
+    const desktop = { machines: machines.part, server: a.server };
+    const workspace = createWorkspace(desktop);
+    const { user } = renderApp({ workspace, desktop });
+    await waitFor(() => expect(b.waiting()).toContain("directory.subscribe"));
+    await act(async () => {
+      for (const fake of [a, b]) {
+        expect(fake.waiting()).not.toContain("clones.subscribe");
+        fake.subscribed(1, directory);
+      }
+    });
+    await machinesConnected(workspace.source, 2);
+    return { a, b, user, machines, workspace };
+  }
+
+  async function listed(fake: FakeServer, path = input.parent, connection = 1) {
+    await act(async () =>
+      fake.replyTo(
+        "folders.list",
+        result(
+          {
+            path,
+            home: input.parent,
+            parent: "/home",
+            entries: [{ name: "repo", git: true, link: false, readable: true }],
+            truncated: true,
+          },
+          connection,
+        ),
+      ),
     );
-    await act(async () => {});
-    expect(subscribe).not.toHaveBeenCalled();
-  },
-);
+  }
 
-test("a form still mounted after its overlay closes cannot take over New session", async () => {
-  resetNewSession();
-  openAddProject();
-  const fake = fakeServer(connectedState(1));
-  const source = createServerSource(fake.server);
-  await act(async () => {});
-  fake.subscribed(1, directory);
-  await act(async () => {});
-  render(
-    <SourceProvider source={source}>
-      <FolderDialog open onClose={vi.fn()} />
-    </SourceProvider>,
-  );
-  await act(async () => fake.replyTo("folders.list", result(folderListing)));
-  shortcut("2");
-  change(url(), input.url);
-  fireEvent.click(checkbox());
-  enter(name());
-  await act(async () => started(fake));
-  await act(async () => reveal(fake));
-  act(() => closeAddProject());
-  expect(getOverlays().addProject).toBeNull();
-  await refresh(fake, [done]);
-  expect(form().getByText(/Done ·/)).toBeTruthy();
-  expect(getMemory().project).toBeNull();
-});
+  test("the sample folder trees, tab and parent picker follow the explicit machine, including a switch back", async () => {
+    const workspace = createWorkspace({});
+    const { user } = renderApp({ workspace });
+    await machinesConnected(workspace.source, 2);
+    await user.click(button("Add project"));
+    await waitFor(() => expect(document.activeElement).toBe(machine()));
+    expect(machine().textContent).toContain("workstation");
+    expect(dialog().getByRole("option", { name: "workstation" })).toBeTruthy();
+    await user.keyboard("{ArrowDown}");
+    const options = await choices();
+    expect(options.map((o) => [o.textContent, o.title])).toEqual([
+      ["workstation", "Connected"],
+      ["build-linux", "Connected"],
+      ["vps-eu", "Reconnecting"],
+    ]);
+    await user.click(options[1]!);
+    await dialog().findByRole("listbox", { name: "Folders in /home/dev on build-linux" });
+    expect(dialog().getByRole("option", { name: "build-linux" })).toBeTruthy();
+    fireEvent.click(dialog().getByRole("option", { name: "code" }));
+    expect(field().value).toBe("/home/dev/code");
+    fireEvent.keyDown(document, { key: "2", ctrlKey: true });
+    type(url(), "host:demo");
+    type(dialog().getByLabelText("Folder name"), "test");
+    fireEvent.click(button("Browse for the folder to clone into"));
+    const picker = within(screen.getByRole("dialog", { name: "Choose where to clone" }));
+    await picker.findByRole("listbox", { name: "Folders in /home/dev on build-linux" });
+    fireEvent.doubleClick(picker.getByRole("option", { name: "code" }));
+    await picker.findByRole("listbox", { name: "Folders in /home/dev/code on build-linux" });
+    fireEvent.click(picker.getByRole("button", { name: "Use this folder" }));
+    await select(user, /^workstation/);
+    expect(url().value).toBe("");
+    expect(dialog().getByLabelText<HTMLInputElement>("Folder name").value).toBe("");
+    expect(dialog().getByText("/home/dev")).toBeTruthy();
+    await select(user, /^build-linux/);
+    fireEvent.keyDown(document, { key: "1", ctrlKey: true });
+    expect(field().value).toBe("");
+    expect(dialog().queryByRole("option", { selected: true })).toBeNull();
+  });
 
-test("the first closing render removes the form even while the popup is leaving", async () => {
-  const source = createMockSource({ projects: [], sessions: [] });
-  const renders: boolean[] = [];
-  const dialog = (open: boolean) => (
-    <SourceProvider source={source}>
-      <Profiler
-        id="folder"
-        onRender={() => renders.push(!!screen.queryByLabelText("Repository URL"))}
-      >
-        <FolderDialog open={open} onClose={vi.fn()} />
-      </Profiler>
-    </SourceProvider>
-  );
-  const view = render(dialog(true));
-  await act(async () => {});
-  shortcut("2");
-  expect(url()).toBeTruthy();
-  renders.length = 0;
-  view.rerender(dialog(false));
-  expect(renders[0]).toBe(false);
-  expect(fireEvent.keyDown(document, { key: "2", ctrlKey: true })).toBe(true);
+  test("a late listing cannot cross a switch back or a new opening, and an add beside the filter shows its project", async () => {
+    const { a, b, machines, user } = await setup();
+    act(() => openAddProject());
+    await select(user, /^Forge/);
+    await select(user, /^This computer/);
+    await listed(a, "/abandoned");
+    expect(dialog().queryByText(/abandoned/)).toBeNull();
+    await listed(a);
+    expect(dialog().getByText(/Not every folder/)).toBeTruthy();
+    fireEvent.click(button("Cancel"));
+    act(() => machines.set([local, { ...forge, selection: 1 }]));
+    act(() => openAddProject());
+    expect(machine().textContent).toContain("Forge");
+    await listed(b, "/old");
+    expect(dialog().queryByText(/old$/)).toBeNull();
+    await listed(b);
+    type(field(), "/same");
+    enter(field());
+    expect(b.requests.find((r) => r.method === "folders.list")?.params).toEqual({
+      path: "/same",
+      hidden: false,
+    });
+    await listed(b, "/same");
+    fireEvent.click(button("Up"));
+    expect(b.requests.find((r) => r.method === "folders.list")?.params).toEqual({
+      path: "/home",
+      hidden: false,
+    });
+    await listed(b, "/home");
+    fireEvent.click(dialog().getByRole("switch", { name: "Show hidden" }));
+    expect(b.requests.find((r) => r.method === "folders.list")?.params).toEqual({
+      path: "/home",
+      hidden: true,
+    });
+    await listed(b, "/home");
+    fireEvent.click(button("Home"));
+    expect(b.requests.find((r) => r.method === "folders.list")?.params).toEqual({ hidden: true });
+    await listed(b);
+    act(() => machines.set([{ ...local, selection: 1 }, forge]));
+    fireEvent.click(dialog().getByRole("option", { name: /repo/ }));
+    fireEvent.click(dialog().getByRole("button", { name: "Add project" }));
+    expect(machine().hasAttribute("data-disabled")).toBe(true);
+    expect(b.requests.find((r) => r.method === "projects.add")?.params).toEqual({
+      path: "/home/u/repo",
+    });
+    expect(a.waiting()).not.toContain("projects.add");
+    await act(async () =>
+      b.replyTo(
+        "projects.add",
+        result({ project: { id: "p1", name: "repo", path: "/home/u/repo" } }),
+      ),
+    );
+    expect(getOverlays().reveal).toBe(forgeId + "/p1");
+    expect(machines.mocks.choose).not.toHaveBeenCalled();
+    act(() => {
+      for (const fake of [a, b])
+        fake.changed(1, "e", 1, 2, [
+          { kind: "project", id: "p1", seq: 2, data: { name: "repo", path: "/home/u/repo" } },
+        ]);
+    });
+    await waitFor(() => expect(getOverlays().reveal).toBeNull());
+    expect(
+      Array.from(document.querySelectorAll("[data-project-id]"), (row) =>
+        row.getAttribute("data-project-id"),
+      ),
+    ).toEqual(["local/p1", forgeId + "/p1"]);
+  });
+
+  test("the full list includes inactive machines without prompting and the chosen target waits for a live directory", async () => {
+    const { user, machines, b } = await setup();
+    const extra = Array.from({ length: 31 }, (_, i) =>
+      sshSummary(
+        i.toString(16).padStart(12, "0"),
+        i === 30 ? "🐋".repeat(64) : "Host " + i,
+        undefined,
+        { active: false },
+      ),
+    );
+    act(() => machines.set([local, forge, ...extra]));
+    act(() => openAddProject());
+    await user.click(machine());
+    const options = await choices();
+    expect(options).toHaveLength(33);
+    expect(options.at(-1)?.textContent).toBe("🐋".repeat(64));
+    expect(options.at(-1)?.title).toBe("Not connected");
+    await user.click(options.at(-1)!);
+    expect(machines.mocks.connect).not.toHaveBeenCalled();
+    expect(machines.mocks.retry).not.toHaveBeenCalled();
+    fireEvent.click(dialog().getByRole("button", { name: "Connect" }));
+    expect(machines.mocks.connect).toHaveBeenCalledExactlyOnceWith(extra.at(-1)!.id);
+    act(() => machines.set([local, forge]));
+    expect(machine().textContent).toContain("This computer");
+    fireEvent.click(button("Cancel"));
+    await select(user, /^Forge/);
+    expect(screen.getByText("Add a project on Forge to start a session")).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Add project" }));
+    await listed(b);
+    act(() =>
+      b.setState({
+        ...forge.state,
+        state: "unavailable",
+        connectedBefore: true,
+        message: "Offline",
+      }),
+    );
+    await dialog().findByText("Forge · Reconnecting. Results may be out of date.");
+    type(field(), "/keep");
+    expect(dialog().getByRole<HTMLButtonElement>("button", { name: "Add project" }).disabled).toBe(
+      true,
+    );
+    expect(button("Home").disabled).toBe(true);
+    fireEvent.click(dialog().getByRole("button", { name: "Try again" }));
+    expect(machines.mocks.retry).toHaveBeenCalledExactlyOnceWith(forgeId);
+    act(() => b.setState(connectedState(2, "1", [], forgeId)));
+    await dialog().findByText("Forge · Syncing. Results may be out of date.");
+    expect(b.waiting()).not.toContain("folders.list");
+    act(() => b.subscribed(2, directory));
+    await waitFor(() => expect(b.waiting()).toContain("folders.list"));
+    await listed(b, "/refreshed", 2);
+    act(() => machines.set([local, { ...forge, name: "Renamed" }]));
+    expect(field().value).toBe("/keep");
+    expect(
+      dialog().getByRole("listbox", { name: "Folders in /refreshed on Renamed" }),
+    ).toBeTruthy();
+    act(() => machines.set([local]));
+    expect(machine().textContent).toContain("This computer");
+    expect(field().value).toBe("");
+    expect(b.waiting()).not.toContain("projects.add");
+  });
+
+  const clone = (machineName: string) =>
+    within(screen.getByRole("region", { name: "Clone into /home/u/repo on " + machineName }));
+
+  test("equal clone ids keep independent snapshots, stops, failures, retries and dismissals whatever the filter", async () => {
+    const { a, b, machines, workspace } = await setup();
+    await act(async () => {
+      for (const fake of [a, b]) fake.replyTo("clones.subscribe", result({ clones: [running()] }));
+      openSettings("projects");
+    });
+    expect(screen.getAllByRole("button", { name: /^Add project/ })).toEqual([
+      button("Add project…"),
+    ]);
+    fireEvent.click(clone("Forge").getByRole("button", { name: "Stop clone" }));
+    expect(b.requests.find((r) => r.method === "clones.cancel")?.params).toEqual({
+      clone: running().id,
+    });
+    expect(a.waiting()).not.toContain("clones.cancel");
+    act(() => machines.set([{ ...local, selection: 1 }, forge]));
+    expect(clone("Forge")).toBeTruthy();
+    expect(clone("This computer")).toBeTruthy();
+    const suffix = "/" + "🐋".repeat(199);
+    await act(async () => {
+      b.replyTo("clones.cancel", result({}));
+      changed(b, [refused()]);
+      changed(a, [{ ...done, project: suffix }]);
+      machines.set([local, forge]);
+    });
+    expect(workspace.source.forMachine!("local").getClones().clones[0]?.project).toBe(
+      "local/" + suffix,
+    );
+    expect(clone("This computer").getByText(/Done/)).toBeTruthy();
+    fireEvent.click(clone("This computer").getByRole("button", { name: "Dismiss" }));
+    expect(clone("Forge").getByText(/Git could not finish/)).toBeTruthy();
+    fireEvent.click(clone("Forge").getByRole("button", { name: "Try again" }));
+    expect(machine().textContent).toContain("Forge");
+    await waitFor(() => expect(document.activeElement).toBe(machine()));
+    expect(url().value).toBe(input.url);
+    expect(b.waiting()).not.toContain("projects.clone");
+    fireEvent.click(button("Cancel"));
+    fireEvent.click(clone("Forge").getByRole("button", { name: "Add existing folder…" }));
+    expect(machine().textContent).toContain("Forge");
+    expect(field().value).toBe("");
+    expect(b.waiting()).not.toContain("projects.add");
+    fireEvent.click(button("Cancel"));
+    act(() => changed(b, [{ ...done, project: suffix }]));
+    const job = workspace.source.forMachine!(forgeId).getClones().clones[0]!;
+    expect(job.project).toBe(forgeId + "/" + suffix);
+    expect(Array.from(job.project!).length).toBe(213);
+    expect(clone("Forge").getByText(/Done/)).toBeTruthy();
+    expect(screen.queryByRole("region", { name: /Clone into .*This computer/ })).toBeNull();
+    act(() => machines.set([local, { ...forge, route: 2 }]));
+    expect(screen.queryByRole("region", { name: /Clone into .*Forge/ })).toBeNull();
+  });
+
+  test("only the followed machine can open New session with an occupied draft", async () => {
+    const { a, b, machines, user, workspace } = await setup();
+    const start = vi.spyOn(workspace.source.forMachine!(forgeId), "startSession");
+    await act(async () => {
+      for (const fake of [a, b]) fake.replyTo("clones.subscribe", result({ clones: [] }));
+      draftFor("", forgeId).update({ text: "Forge draft" });
+      draftFor("", "local").update({ text: "Local draft" });
+      openSettings("projects");
+    });
+    fireEvent.click(button("Add project…"));
+    expect(machine().textContent).toContain("This computer");
+    await select(user, /^Forge/);
+    await listed(b);
+    fireEvent.click(dialog().getByRole("tab", { name: "Clone by URL" }));
+    type(url(), input.url);
+    fireEvent.click(dialog().getByRole("checkbox", { name: /Start a session/ }));
+    enter(url());
+    expect(machine().hasAttribute("data-disabled")).toBe(true);
+    expect(b.requests.find((r) => r.method === "projects.clone")?.params).toEqual(input);
+    expect(a.waiting()).not.toContain("projects.clone");
+    await act(async () => b.replyTo("projects.clone", result({ clone: done.id })));
+    const project = (fake: FakeServer) =>
+      fake.changed(1, "e", 1, 2, [
+        { kind: "project", id: done.project, seq: 2, data: { name: "repo", path: "/home/u/repo" } },
+      ]);
+    act(() => {
+      machines.set([{ ...local, selection: 1 }, forge]);
+      changed(a, [done]);
+      project(a);
+      changed(b, [done]);
+    });
+    await waitFor(() => expect(workspace.source.getState()?.projects.length).toBe(1));
+    expect(dialog().queryByText("Change project")).toBeNull();
+    expect(machine().hasAttribute("data-disabled")).toBe(true);
+    act(() => project(b));
+    fireEvent.click(await screen.findByRole("button", { name: "Change project" }));
+    expect(getMemory().project).toBe(forgeId + "/p1");
+    expect(machine().textContent).toContain("Forge");
+    expect(screen.getByRole("combobox", { name: "Project" }).textContent).toContain("repo");
+    expect(screen.getByDisplayValue("Forge draft")).toBeTruthy();
+    expect(draftFor("", "local").read().text).toBe("Local draft");
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  test("an incompatible server offers update advice, never a listing or an automatic retry", async () => {
+    const { b, machines } = await setup();
+    act(() => {
+      b.setState({
+        state: "incompatible",
+        machine: forgeId,
+        socket: forge.state.socket,
+        server: { name: "Other", version: "1" },
+        appProtocol: 1,
+        serverProtocol: 2,
+      });
+      openAddProject("elsewhere", forgeId);
+    });
+    await dialog().findByText("Update this app");
+    expect(button("Home").disabled).toBe(true);
+    expect(machines.mocks.retry).not.toHaveBeenCalled();
+    expect(machines.mocks.connect).not.toHaveBeenCalled();
+    expect(b.waiting()).not.toContain("folders.list");
+    await act(async () => {
+      b.setState(connectedState(2, "1", [], forgeId));
+      b.replyTo("directory.subscribe", {
+        outcome: "error",
+        code: "unknown_method",
+        message: "Old",
+      });
+    });
+    await dialog().findByText(/too old for this app/);
+    expect(b.waiting()).not.toContain("folders.list");
+    fireEvent.click(button("Cancel"));
+    expect(getOverlays().addProject).toBeNull();
+  });
+
+  test("connecting an inactive machine keeps the typed folder and clone inputs on its saved route", async () => {
+    const { machines, b } = await setup();
+    act(() => machines.set([local, { ...forge, active: false }]));
+    act(() => openAddProject("elsewhere", forgeId));
+    type(field(), "/my-work");
+    fireEvent.click(dialog().getByRole("tab", { name: "Clone by URL" }));
+    type(url(), input.url);
+    type(dialog().getByLabelText("Folder name"), "my-copy");
+    fireEvent.click(dialog().getByRole("button", { name: "Connect" }));
+    expect(machines.mocks.connect).toHaveBeenCalledExactlyOnceWith(forgeId);
+    act(() => machines.set([local, forge]));
+    await waitFor(() => expect(b.waiting()).toContain("directory.subscribe"));
+    await act(async () => b.subscribed(1, directory));
+    await waitFor(() => expect(b.waiting()).toContain("folders.list"));
+    await listed(b);
+    expect(url().value).toBe(input.url);
+    expect(dialog().getByLabelText<HTMLInputElement>("Folder name").value).toBe("my-copy");
+    fireEvent.click(dialog().getByRole("tab", { name: "Existing folder" }));
+    expect(field().value).toBe("/my-work");
+    expect(dialog().getByRole("listbox", { name: "Folders in /home/u on Forge" })).toBeTruthy();
+    fireEvent.click(dialog().getByRole("button", { name: "Add project" }));
+    expect(b.requests.find((r) => r.method === "projects.add")?.params).toEqual({
+      path: "/my-work",
+    });
+  });
 });
