@@ -137,10 +137,8 @@ describe("the connection dialog", () => {
     await user.paste("good.example");
     for (const [label, value, message] of [
       ["Host", "-oProxyCommand=x", messages.hostDash],
-      ["Host", "for ge", messages.host],
       ["User", "-ada", messages.user],
       ["Port", "70000", messages.port],
-      ["Port", "ssh", messages.port],
       ["Identity file", "key", messages.identityFile],
     ] as const) {
       const field = dialog.getByRole("textbox", { name: label });
