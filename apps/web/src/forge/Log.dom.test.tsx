@@ -165,6 +165,21 @@ test("short tail, lost and cut lines, a contiguous earlier range, later pages an
   expect(copy.mock.lastCall![0].split("\n")).toHaveLength(1005);
   expect(region().querySelectorAll("[data-log-line]").length).toBeLessThan(60);
 });
+test("10,000 held lines evict the far end in both directions", async () => {
+  const { log } = setup();
+  await open();
+  await click("Open log of Build");
+  for (let i = 0; i < 10; i++) await click("Load earlier");
+  expect(content()).toContain("Lines 39801–49800");
+  await click("Load later");
+  expect(log).toHaveBeenLastCalledWith({ job: "51", from: 49801, count: 200 });
+  expect(content()).toContain("Lines 40001–50000");
+  const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  await click("Copy lines");
+  expect(copy.mock.lastCall![0].split("\n")).toEqual(
+    Array.from({ length: 10000 }, (_, i) => "Build step " + (40001 + i)),
+  );
+});
 test("search commands, 200 literal code points, match focus, backwards and forwards, and fresh tail", async () => {
   const { log, search } = setup();
   await open();
