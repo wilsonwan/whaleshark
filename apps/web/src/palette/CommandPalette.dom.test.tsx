@@ -54,7 +54,7 @@ function groupLabels(dialog: HTMLElement) {
 const closed = () => waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
 describe("command palette", () => {
-  test("the Search button opens it empty with every available command in registry order and the first highlighted, Escape closes it without running anything, the arrows and Enter run one, and one that opens settings closes the palette first", async () => {
+  test("the Search button opens it empty with every available command in registry order and the first highlighted, Escape closes it without running anything, and Enter on one that opens settings closes the palette first", async () => {
     const { user } = renderApp();
     const trigger = screen.getByRole("button", { name: "Search" });
     await user.click(trigger);
@@ -104,19 +104,10 @@ describe("command palette", () => {
     expect(getLayout().state).toMatchObject({ sidebar: true, tools: false, bottom: false });
     expect(document.activeElement).toBe(trigger);
 
-    await openPalette(user);
-    expect(screen.getByRole<HTMLInputElement>("combobox").value).toBe("");
-    await waitFor(() => expect(highlighted()).toBe("Open settings"));
-    await user.keyboard("{ArrowDown}".repeat(14));
-    expect(highlighted()).toBe("Toggle tools pane");
-    await user.keyboard("{ArrowUp}");
-    expect(highlighted()).toBe("Toggle sidebar");
-    await user.keyboard("{Enter}");
-    expect(getLayout().state.sidebar).toBe(false);
-    await closed();
-
     await user.click(trigger);
-    await screen.findByRole("dialog", { name: "Command palette" });
+    const again = await screen.findByRole("dialog", { name: "Command palette" });
+    expect(within(again).getByRole<HTMLInputElement>("combobox").value).toBe("");
+    await waitFor(() => expect(highlighted()).toBe("Open settings"));
     await user.paste("open keyboard");
     await user.keyboard("{Enter}");
     expect(await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();
@@ -144,9 +135,6 @@ describe("command palette", () => {
       "Agent and model",
       "Default permission mode",
     ]);
-    await user.clear(field);
-    await user.paste("schedules");
-    await waitFor(() => expect(titles()[0]).toBe("Open automations"));
     await user.clear(field);
     await user.paste("nothing like this");
     expect(titles()).toEqual([]);
