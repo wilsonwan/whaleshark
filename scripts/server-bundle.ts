@@ -388,6 +388,7 @@ export interface BuildOptions {
   maxBytes?: number;
   log?: (line: string) => void;
   strip?: (path: string) => Promise<void>;
+  pack?: typeof packRelease;
 }
 
 export interface BuildResult {
@@ -456,7 +457,7 @@ export async function buildServerBundle(options: BuildOptions): Promise<BuildRes
     chmodSync(partial, folderMode);
     replaceFolder(partial, options.outDir);
     log("Packing the release file");
-    const tarball = await packRelease({
+    const tarball = await (options.pack ?? packRelease)({
       bundleDir: options.outDir,
       version,
       arch: platform.arch,

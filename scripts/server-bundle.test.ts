@@ -37,6 +37,7 @@ import {
   writeManifest,
   type BuiltFile,
 } from "./server-bundle.ts";
+import type { PackOptions } from "./server-tarball.ts";
 
 let root: string;
 beforeEach(() => {
@@ -471,6 +472,8 @@ describe("building the whole bundle", () => {
     const outDir = join(root, "dist", "bundle", "linux-x64");
     const node = runtimeIn(cacheDir);
     const stripped: string[] = [];
+    const packed: PackOptions[] = [];
+    const packedPath = join(root, "dist", "bundle", "packed.tar.gz");
     const result = await buildServerBundle({
       checkout: checkoutRoot,
       outDir,
@@ -481,6 +484,10 @@ describe("building the whole bundle", () => {
       strip: (path) => {
         stripped.push(readFileSync(path, "utf8"));
         return Promise.resolve();
+      },
+      pack: (options) => {
+        packed.push(options);
+        return Promise.resolve(packedPath);
       },
     });
     expect(stripped).toEqual(["#!/bin/sh\necho v1.2.3\n"]);
@@ -494,9 +501,11 @@ describe("building the whole bundle", () => {
       "node_modules",
       "package.json",
     ]);
-    const tarball = `whaleshark-server-${result.version}-linux-x64.tar.gz`;
-    expect(result.tarball).toBe(join(root, "dist", "bundle", tarball));
-    expect(readdirSync(join(root, "dist", "bundle")).sort()).toEqual(["linux-x64", tarball]);
+    expect(packed).toEqual([
+      { bundleDir: outDir, version: result.version, arch: "x64", mtime: expect.any(Number) },
+    ]);
+    expect(result.tarball).toBe(packedPath);
+    expect(readdirSync(join(root, "dist", "bundle"))).toEqual(["linux-x64"]);
     expect(readFileSync(join(outDir, "DOUBLE-METAPHONE-LICENSE"))).toEqual(
       readFileSync(join(checkoutRoot, "apps/server/node_modules/double-metaphone/license")),
     );
