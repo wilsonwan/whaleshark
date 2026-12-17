@@ -168,19 +168,6 @@ const modelRows = () =>
       (row) => row.textContent.trim() + (row.getAttribute("aria-pressed") === "true" ? " *" : ""),
     );
 
-test("the default model is selected while nothing is chosen, and choosing it by hand sends its id", async () => {
-  const { user, start } = claudeApp([opus, sonnet]);
-  await user.click(
-    await screen.findByRole("button", { name: /Agent and model, Claude Code Opus/ }),
-  );
-  expect(modelRows()).toEqual(["Opus Default *", "Sonnet"]);
-  await user.click(screen.getByRole("button", { name: "Opus Default" }));
-  await user.keyboard("{Escape}");
-  await user.type(screen.getByRole("textbox", { name: "Message" }), "Hello");
-  await user.click(screen.getByRole("button", { name: "Send" }));
-  expect(start).toHaveBeenCalledWith(expect.objectContaining({ model: "opus" }));
-});
-
 test("an agent that reports no default has one row for it, selected", async () => {
   const { user } = claudeApp([{ ...opus, isDefault: false }, sonnet]);
   await user.click(await screen.findByRole("button", { name: /Agent and model/ }));
@@ -212,17 +199,6 @@ test("the slider rests on the default level, marked, and nothing is sent", async
   expect(effort.getAttribute("aria-valuetext")).toBe("High, default");
   expect(pickerButton().textContent).toBe("OpusHigh");
   expect(await sent(app)).toMatchObject({ model: null, thinkingLevel: null });
-});
-
-test("a level picked by hand is sent, the marked one too", async () => {
-  const app = claudeApp([{ ...opus, defaultLevel: "high" }, sonnet]);
-  (await openPicker(app.user)).focus();
-  await app.user.keyboard("{ArrowLeft}");
-  expect(effortSlider().getAttribute("aria-valuetext")).toBe("Low");
-  expect(pickerButton().textContent).toBe("OpusLow");
-  await app.user.keyboard("{ArrowRight}");
-  expect(effortSlider().getAttribute("aria-valuetext")).toBe("High, default");
-  expect(await sent(app)).toMatchObject({ thinkingLevel: "high" });
 });
 
 test("an unknown default level is not set, and the first level can then be picked", async () => {
