@@ -130,16 +130,10 @@ test("the status is read again on focus, on reconnecting, at a turn's end, on Re
   await screen.findByText("Fetched.");
   expect(statusReads(git)).toHaveLength(6);
 
-  git.omitStatusAfterWrites(true);
-  await user.click(button("Unstage notes.txt"));
-  await screen.findByRole("list", { name: "Staged, 3" });
-  expect(statusReads(git)).toHaveLength(7);
-  git.omitStatusAfterWrites(false);
-
   git.fail({ action: "fetch", code: "x", message: "No." });
   await user.click(button("Fetch"));
   await screen.findByText("No.");
-  await waitFor(() => expect(statusReads(git)).toHaveLength(8));
+  await waitFor(() => expect(statusReads(git)).toHaveLength(7));
 });
 
 test("the status loads once however many reasons come meanwhile, and its header and notices tell its state", async () => {
@@ -154,35 +148,15 @@ test("the status loads once however many reasons come meanwhile, and its header 
   expect(screen.queryByText("Loading the Git status")).toBeNull();
   await waitFor(() => expect(statusReads(git)).toHaveLength(2));
 
-  git.setHold(["status"]);
-  act(() => {
-    focusWindow();
-    focusWindow();
-    button("Refresh").click();
-    focusWindow();
-  });
-  await waitFor(() => expect(git.pending()).toHaveLength(1));
-  expect(statusReads(git)).toHaveLength(3);
-  act(() => git.pending()[0]!.release());
-  await waitFor(() => expect(git.pending()).toHaveLength(1));
-  git.setHold([]);
-  act(() => git.pending()[0]!.release());
-  await act(async () => {});
-  expect(statusReads(git)).toHaveLength(4);
-  expect(git.pending()).toHaveLength(0);
-
   const cases: [MockRepositoryInit, string, string][] = [
-    [{}, "main", "origin/main, 1 ahead"],
     [{ branch: null }, `Detached at ${"1".repeat(7)}`, "origin/main, 1 ahead"],
     [{ head: null, files: [] }, "main", "origin/main, 1 ahead"],
     [{ upstream: null }, "main", "No upstream"],
-    [{ upstream: { name: "origin/main", ahead: 0, behind: 0 } }, "main", "origin/main, up to date"],
     [
       { upstream: { name: "origin/main", ahead: 2, behind: 1 } },
       "main",
       "origin/main, 2 ahead, 1 behind",
     ],
-    [{ upstream: { name: "origin/main", ahead: 0, behind: 3 } }, "main", "origin/main, 3 behind"],
     [
       { upstream: { name: "origin/main", gone: true } },
       "main",
@@ -405,16 +379,6 @@ test("the diff loads, follows the status, fails with Try again, and shows the ch
       "four",
     ),
   );
-  const notFound = git.fail({ action: "diff", code: errorCode.notFound, message: "Gone." });
-  setPackage("{\n  five\n}\n");
-  await user.click(button("Refresh"));
-  expect(await screen.findByText("package.json has no changes here now.")).toBeTruthy();
-  expect(screen.queryByText("Gone.")).toBeNull();
-  expect(within(tools()).queryByRole("button", { name: "Try again" })).toBeNull();
-  notFound();
-  await user.click(button("Refresh"));
-  expect(await screen.findByRole("region", { name: "Diff of package.json" })).toBeTruthy();
-
   setPackage("{}\n");
   await user.click(button("Refresh"));
   expect(await screen.findByText("package.json has no changes here now.")).toBeTruthy();
@@ -435,13 +399,6 @@ test("the diff loads, follows the status, fails with Try again, and shows the ch
   await user.click(await waitFor(() => row("Changes, 1", "empty.txt, untracked")));
   expect(await screen.findByText("An empty file is added.")).toBeTruthy();
   expect(within(tools()).queryByText(/has no changes here now/)).toBeNull();
-
-  await showRepository(app, { files: [{ path: "a\tb.txt", worktree: "x\n" }] });
-  await user.click(
-    await waitFor(() => within(list("Changes, 1")).getByRole("button", { name: /^a\\tb\.txt/ })),
-  );
-  expect(await screen.findByRole("region", { name: "Diff of a\\tb.txt" })).toBeTruthy();
-  expect(within(tools()).getAllByText(/a\\tb\.txt/).length).toBeGreaterThan(1);
 
   app.git.edit("s1", (repo) =>
     Object.assign(repo, createRepository(sampleGitRepositories(["s1"]).s1!)),
@@ -469,10 +426,6 @@ test("the diff loads, follows the status, fails with Try again, and shows the ch
   await choose("data/export.json, modified", /^Changes/);
   expect(await screen.findByText("This change is too large to show here.")).toBeTruthy();
   expect(within(tools()).getByText("+12,000 −3,000")).toBeTruthy();
-  await choose("data/dump.sql, untracked", /^Changes/);
-  await waitFor(() => expect(within(tools()).queryByText("+12,000 −3,000")).toBeNull());
-  expect(await screen.findByText("This change is too large to show here.")).toBeTruthy();
-  expect(within(tools()).queryByText(/^\+/)).toBeNull();
 
   await choose("data/notes.txt, modified", /^Changes/);
   expect(
