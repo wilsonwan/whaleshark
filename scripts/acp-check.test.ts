@@ -872,9 +872,10 @@ describe("the tools and titles check", () => {
   });
 });
 
-test.each(["base", "approvals", "unknown", "listing-failed"])(
+test.concurrent.for(["base", "approvals", "unknown", "listing-failed"])(
   "Antigravity check with the stand-in: %s",
-  async (scenario) => {
+  { timeout: 30000 },
+  async (scenario, { expect }) => {
     const home = mkdtempSync(join(tmpdir(), "a-"));
     try {
       const shell = join(home, "shell");
@@ -950,5 +951,4 @@ test.each(["base", "approvals", "unknown", "listing-failed"])(
       rmSync(home, { recursive: true, force: true });
     }
   },
-  30000,
 );
