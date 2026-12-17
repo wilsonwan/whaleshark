@@ -51,11 +51,19 @@ function closedFor(server: ServerProcess, session: string, owner: "agent" | "pro
     );
 }
 
+function contentsIfPresent(path: string) {
+  try {
+    return lstatSync(path).isFile() ? readFileSync(path) : undefined;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
 function storedFilesWith(value: string) {
-  return readdirSync(dataDir, { recursive: true, encoding: "utf8" }).filter((file) => {
-    const path = join(dataDir, file);
-    return lstatSync(path).isFile() && readFileSync(path).includes(value);
-  });
+  return readdirSync(dataDir, { recursive: true, encoding: "utf8" }).filter(
+    (file) => contentsIfPresent(join(dataDir, file))?.includes(value) === true,
+  );
 }
 
 async function newProject(client: ProtocolClient) {
