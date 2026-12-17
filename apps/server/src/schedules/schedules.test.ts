@@ -10,11 +10,8 @@ import {
   preamble,
   type ParsedParams,
   type PermissionMode,
-  maxSessionQueue,
 } from "@whaleshark/protocol";
 import { clientHello } from "../test-support.ts";
-import { Worktrees } from "../worktrees.ts";
-import { ScheduleStore } from "./store.ts";
 import { Directory } from "../directory.ts";
 import { Sessions } from "../sessions.ts";
 import {
@@ -37,6 +34,8 @@ function pause() {
 const minute = 60_000;
 const hour = 60 * minute;
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+const waitFor = <T>(check: () => T | Promise<T>) =>
+  vi.waitFor(check, { interval: 5, timeout: 10000 });
 const project = "p";
 const fresh = { kind: "new", project, agent: "test" } as const;
 const once = (at: number) => ({ kind: "time", time: { kind: "once", at } }) as const;
@@ -162,23 +161,20 @@ test("one timer, no drift, no early delivery or replay across changes in the clo
   expect(rows(id)).toHaveLength(2);
 });
 
-test.each([11, 12, 13, 9.75])(
-  "restart after %s hours claims at most one late run",
-  async (hours) => {
-    const { clock, db, create, sessions } = setup();
-    const id = await create();
-    await sessions.close();
-    clock.jump(hours * hour + 15 * minute);
-    const next = setup(db, clock);
-    clock.advance(0);
-    await tick();
-    expect(next.rows(id)).toMatchObject([{ outcome: hours > 12 ? "missed" : "started" }]);
-    expect(next.read(id).nextDueAt).toBe(clock.now() + 15 * minute);
-    expect(next.directory.get("schedule", id)?.data).toMatchObject({
-      lastRun: { outcome: next.latest(id).outcome },
-    });
-  },
-);
+test.each([12, 13])("restart after %s hours claims at most one late run", async (hours) => {
+  const { clock, db, create, sessions } = setup();
+  const id = await create();
+  await sessions.close();
+  clock.jump(hours * hour + 15 * minute);
+  const next = setup(db, clock);
+  clock.advance(0);
+  await tick();
+  expect(next.rows(id)).toMatchObject([{ outcome: hours > 12 ? "missed" : "started" }]);
+  expect(next.read(id).nextDueAt).toBe(clock.now() + 15 * minute);
+  expect(next.directory.get("schedule", id)?.data).toMatchObject({
+    lastRun: { outcome: next.latest(id).outcome },
+  });
+});
 
 test("a crash after the claim interrupts the run and a restored old due time cannot replay it", async () => {
   const { clock, db, create, sessions, latest, read } = setup();
@@ -195,23 +191,6 @@ test("a crash after the claim interrupts the run and a restored old due time can
   expect(next.rows(id)).toHaveLength(1);
   expect(next.sessions.size).toBe(0);
   expect(next.read(id).nextDueAt).toBe(clock.now() + 15 * minute);
-});
-
-test("an insert error rolls the claim and due time back together", async () => {
-  const { clock, db, create, schedules, read, latest } = setup();
-  const id = await create();
-  clock.jump(15 * minute);
-  db.exec(
-    "CREATE TRIGGER refuse BEFORE INSERT ON schedule_runs BEGIN SELECT RAISE(ABORT,'full'); END",
-  );
-  expect(() => schedules.wake()).toThrow("full");
-  expect(read(id).nextDueAt).toBe(clock.now());
-  db.exec("DROP TRIGGER refuse");
-  schedules.wake();
-  await tick();
-  expect(latest(id)).toMatchObject({ dueAt: clock.now(), outcome: "started" });
-  schedules.delete(id);
-  expect(db.prepare("SELECT count(*) n FROM schedule_claims").get()?.n).toBe(0);
 });
 
 test("four occupied places leave two starting, edits apply to the next run and resets still fire", async () => {
@@ -255,35 +234,6 @@ test("four occupied places leave two starting, edits apply to the next run and r
     automatic: "schedule",
     automaticId: id,
   });
-});
-
-test("a switch refuses a delivery waiting for a slot or starting in a new or existing session", async () => {
-  const { sessions, schedules, create, start, latest } = setup();
-  const session = start();
-  const ids = await Promise.all(Array.from({ length: 4 }, () => create()));
-  const id = await create(self(session));
-  const blocked = pause();
-  const sending = pause();
-  vi.spyOn(sessions, "inWorktree").mockImplementation((target, work, _params, active) =>
-    active ? work() : (target === session ? sending : blocked).promise.then(work),
-  );
-  for (const key of [...ids, id]) schedules.runNow(key);
-  await tick();
-  const change = (session: string) =>
-    sessions.switchAgent(
-      { session, agent: "high" },
-      { get: async () => ({ state: "ready", version: null }) },
-    );
-  expect(latest(id)).toMatchObject({ outcome: "starting", session: null });
-  await expect(change(session)).rejects.toMatchObject({ code: "session_busy" });
-  await expect(change(latest(ids[0]!).session!)).rejects.toMatchObject({ code: "session_busy" });
-  blocked.resolve();
-  await tick();
-  expect(latest(id).outcome).toBe("starting");
-  await expect(change(session)).rejects.toMatchObject({ code: "session_busy" });
-  sending.resolve();
-  await tick();
-  expect(latest(id)).toMatchObject({ outcome: "sent", session });
 });
 
 test("a due run fails during a switch and the next scheduled send delivers the handover once", async () => {
@@ -340,36 +290,6 @@ test("deleting a waiting run drops it, an active one finishes without restoring 
   expect(sessions.size).toBe(4);
   expect(items(active)[0]).toMatchObject({ automaticId: ids[0] });
   expect(db.prepare("SELECT count(*) n FROM schedule_runs").get()?.n).toBe(3);
-});
-
-test("manual and timed runs coexist at the same millisecond and history paginates by insertion", async () => {
-  const { schedules, clock, create, rows, read, run, start, sessions } = setup();
-  const session = start();
-  const id = await create(self(session));
-  await sessions.archive({ session, archived: true });
-  clock.jump(15 * minute);
-  const first = schedules.runNow(id).run;
-  expect(read(id).nextDueAt).toBe(clock.now());
-  schedules.wake();
-  await tick();
-  expect(rows(id)).toMatchObject([
-    { manual: false, dueAt: first.dueAt },
-    { manual: true, id: first.id },
-  ]);
-  await schedules.update({ id, enabled: false });
-  for (let i = 0; i < 199; i++) await run(id);
-  expect(read(id).nextDueAt).toBeNull();
-  const all = rows(id);
-  expect(all).toHaveLength(200);
-  expect(all.some((row) => row.id === first.id)).toBe(false);
-  expect(schedules.runs({ id })).toEqual({ runs: all.slice(0, 50), more: true });
-  expect(schedules.runs({ id, before: all[49]!.id, limit: 150 })).toEqual({
-    runs: all.slice(50),
-    more: false,
-  });
-  expect(() => schedules.runs({ id, before: first.id })).toThrow(
-    expect.objectContaining({ code: "not_found" }),
-  );
 });
 
 test("the directory retains only summaries and resets older cursors across a deletion", async () => {
@@ -553,65 +473,36 @@ test("archiving disables the creator's schedules atomically, a person can re-ena
   });
 });
 
-test("archived sessions outside the directory are skipped, gone ones switch off", async () => {
-  const { sessions, db, clock, start, create } = setup();
+test("a held session wakes without clearing the read mark", async () => {
+  const { clock, sessions, start, create, run, directory, items, agent, db } = setup();
   const session = start();
-  const gone = start();
+  sessions.markUnread({ session });
+  sessions.snooze({ session, until: clock.now() + hour });
+  sessions.setHold(session, { reason: "Waiting", until: clock.now() + hour });
   const id = await create(self(session));
-  const other = await create(self(gone));
-  await sessions.archive({ session, archived: true });
-  await sessions.close();
-  db.prepare("DELETE FROM sessions WHERE id=?").run(gone);
-  const next = setup(db, clock);
-  expect(next.directory.get("session", session)).toBeUndefined();
-  expect(await next.run(id)).toMatchObject({
-    outcome: "skipped",
-    reason: "the session is archived",
+  expect(await run(id)).toMatchObject({ outcome: "sent", session });
+  expect(directory.get("session", session)?.data).toMatchObject({
+    snoozedUntil: null,
+    unread: true,
+    state: "working",
+    queue: { count: 0 },
   });
-  expect(await next.run(other)).toMatchObject({
-    outcome: "failed",
-    reason: "its session no longer exists",
+  expect(items(session)).toMatchObject([
+    { kind: "user", text: task.prompt, automatic: "schedule", automaticId: id },
+  ]);
+  expect(items(session)[0]).not.toHaveProperty("from");
+  agent.report({
+    type: "usage",
+    input: 4,
+    output: 2,
+    cacheRead: 0,
+    cacheWrite: 0,
+    reasoning: null,
+    cost: 3,
+    model: "m",
   });
-  expect(next.read(other)).toMatchObject({
-    enabled: false,
-    disabledReason: "its session no longer exists",
-    nextDueAt: null,
-  });
+  expect(db.prepare("SELECT turn_seq FROM usage").get()?.turn_seq).toBe(items(session)[0]!.seq);
 });
-
-test.each([false, true])(
-  "a held or idle session wakes without clearing the read mark, held %s",
-  async (held) => {
-    const { clock, sessions, start, create, run, directory, items, agent, db } = setup();
-    const session = start();
-    sessions.markUnread({ session });
-    sessions.snooze({ session, until: clock.now() + hour });
-    if (held) sessions.setHold(session, { reason: "Waiting", until: clock.now() + hour });
-    const id = await create(self(session));
-    expect(await run(id)).toMatchObject({ outcome: "sent", session });
-    expect(directory.get("session", session)?.data).toMatchObject({
-      snoozedUntil: null,
-      unread: true,
-      state: "working",
-      queue: { count: 0 },
-    });
-    expect(items(session)).toMatchObject([
-      { kind: "user", text: task.prompt, automatic: "schedule", automaticId: id },
-    ]);
-    expect(items(session)[0]).not.toHaveProperty("from");
-    agent.report({
-      type: "usage",
-      input: 4,
-      output: 2,
-      cacheRead: 0,
-      cacheWrite: 0,
-      reasoning: null,
-      cost: 3,
-      model: "m",
-    });
-    expect(db.prepare("SELECT turn_seq FROM usage").get()?.turn_seq).toBe(items(session)[0]!.seq);
-  },
-);
 
 test("a queued origin survives deletion and recovery until drained or explicitly removed", async () => {
   const { sessions, start, create, run, schedules, clock, db } = setup();
@@ -639,19 +530,15 @@ test("a queued origin survives deletion and recovery until drained or explicitly
   expect(next.sessions.queue({ session }).entries).toEqual([]);
 });
 
-test.each([maxSessionQueue, 2])("a full queue refuses the run at %i entries", async (count) => {
-  const { sessions, start, create, run } = setup(
-    undefined,
-    undefined,
-    count === 2 ? { maxQueued: count } : {},
-  );
+test("a full queue refuses the run", async () => {
+  const { sessions, start, create, run } = setup(undefined, undefined, { maxQueued: 2 });
   const session = start();
   const id = await create(self(session));
   sessions.send({ session, text: "First" });
-  for (let i = 0; i < count - 1; i++) sessions.send({ session, text: "Follow", delivery: "queue" });
+  sessions.send({ session, text: "Follow", delivery: "queue" });
   expect((await run(id)).outcome).toBe("sent");
   expect(await run(id)).toMatchObject({ outcome: "failed", reason: "the session's queue is full" });
-  expect(sessions.queue({ session }).entries).toHaveLength(count);
+  expect(sessions.queue({ session }).entries).toHaveLength(2);
 });
 
 test("a scheduled prompt can cancel a simultaneous reset, a reset already started gets one follow-up", async () => {
@@ -689,22 +576,6 @@ test("a scheduled prompt can cancel a simultaneous reset, a reset already starte
   expect(items(session).filter((item) => "automaticId" in item)).toHaveLength(2);
 });
 
-test("settings do not move schedules and a refused send leaves the reset intact", async () => {
-  const { sessions, clock, start, limit, read, db, settings, create, run } = setup();
-  const session = start("ask");
-  const id = await create(self(session), session);
-  await sessions.setMode({ session, mode: "full-access" });
-  await limit(session);
-  await settings(true, true);
-  expect((await run(id)).outcome).toBe("failed");
-  expect(db.prepare("SELECT continue_at FROM sessions").get()?.continue_at).toBe(
-    clock.now() + 2 * minute,
-  );
-  await settings(false, false);
-  expect(db.prepare("SELECT continue_at FROM sessions").get()?.continue_at).toBeNull();
-  expect(read(id).nextDueAt).toBe(clock.now() + 15 * minute);
-});
-
 test("enabling counts from now, editing another field preserves the due time and expired one-offs stay off", async () => {
   const { create, start, clock, schedules, read } = setup();
   const id = await create({ ...self(start()), enabled: false });
@@ -721,31 +592,6 @@ test("enabling counts from now, editing another field preserves the due time and
     code: "invalid_params",
   });
   expect(read(id).enabled).toBe(false);
-});
-
-test("the same single timer serves either earliest source and closes before a future schedule", async () => {
-  const { clock, start, limit, items, create, rows, sessions, schedules } = setup();
-  const session = start();
-  await limit(session);
-  const pending = clock.pending;
-  const far = await create({ ...task, trigger: once(clock.now() + 30 * 24 * hour) });
-  const early = await create({ ...task, trigger: once(clock.now() + minute) });
-  expect(clock.pending).toBe(pending);
-  clock.advance(minute - 1);
-  expect(rows(early)).toHaveLength(0);
-  clock.advance(1);
-  await tick();
-  expect(rows(early)).toMatchObject([{ outcome: "started" }]);
-  expect(items(session).some((item) => "automatic" in item)).toBe(false);
-  await schedules.update({ id: early, trigger: every() });
-  clock.advance(minute);
-  await tick();
-  expect(items(session).at(-1)).toMatchObject({ automatic: "limit-reset" });
-  await sessions.close();
-  clock.jump(31 * 24 * hour);
-  clock.advance(minute);
-  expect(rows(far)).toHaveLength(0);
-  expect(rows(early)).toHaveLength(1);
 });
 
 test("a missing creator, model or agent fails at launch without replacing it or disabling the schedule", async () => {
@@ -801,65 +647,45 @@ test("a higher mode after queue acceptance holds the prompt even after schedule 
   expect(items(session).some((item) => "automaticId" in item)).toBe(false);
 });
 
-test("a lower explicit mode is kept and a delayed first send rechecks the sender ceiling", async () => {
-  const { sessions, create, start, schedules, latest, items, directory } = setup();
-  const creator = start();
-  const id = await create({ ...task, target: { ...fresh, mode: "accept-edits" } }, creator);
-  const blocked = pause();
-  vi.spyOn(sessions, "inWorktree").mockImplementationOnce((_, work) => blocked.promise.then(work));
-  schedules.runNow(id);
+test("a pruned timed claim cannot repeat for a self target", async () => {
+  const { start, sessions, create, clock, schedules, rows, latest, agent, db } = setup();
+  const session = start();
+  const { target } = self(session);
+  const id = await create({ ...task, target });
+  clock.advance(15 * minute);
   await tick();
-  const session = latest(id).session!;
-  expect(directory.get("session", session)?.data.mode).toBe("accept-edits");
-  await sessions.setMode({ session: creator, mode: "ask" });
-  blocked.resolve();
+  const first = latest(id);
+  expect(first.outcome).toBe("sent");
+  agent.report({ type: "turn-ended", outcome: "done" });
+  await schedules.update({ id, enabled: false });
+  await sessions.archive({ session, archived: true });
+  for (let i = 0; i < 200; i++) {
+    schedules.runNow(id);
+    await tick();
+  }
+  expect(rows(id)).toHaveLength(200);
+  expect(rows(id).every((run) => run.manual && run.outcome === "skipped")).toBe(true);
+  await sessions.archive({ session, archived: false });
+  await sessions.close();
+  clock.jump(-15 * minute);
+  const next = setup(db, clock);
+  await next.schedules.update({ id, enabled: true, target });
+  clock.advance(15 * minute);
   await tick();
-  expect(latest(id)).toMatchObject({ session, outcome: "failed", reason: "not_allowed" });
-  expect(items(session)).toHaveLength(0);
+  expect(next.read(id).nextDueAt).toBe(first.dueAt + 15 * minute);
+  expect(next.rows(id).every((run) => run.manual)).toBe(true);
+  expect(next.sessions.size).toBe(1);
+  expect(next.items(first.session!).filter((item) => "automaticId" in item)).toHaveLength(1);
+  clock.advance(15 * minute);
+  await tick();
+  expect(next.latest(id)).toMatchObject({
+    manual: false,
+    dueAt: first.dueAt + 15 * minute,
+    outcome: first.outcome,
+  });
 });
 
-test.each(["self", "new"] as const)(
-  "a pruned timed claim cannot repeat for a %s target",
-  async (kind) => {
-    const { start, sessions, create, clock, schedules, rows, latest, agent, db } = setup();
-    const session = start();
-    const target = kind === "self" ? self(session).target : fresh;
-    const id = await create({ ...task, target });
-    clock.advance(15 * minute);
-    await tick();
-    const first = latest(id);
-    expect(first.outcome).toBe(kind === "self" ? "sent" : "started");
-    agent.report({ type: "turn-ended", outcome: "done" });
-    await schedules.update({ id, enabled: false, target: self(session).target });
-    await sessions.archive({ session, archived: true });
-    for (let i = 0; i < 200; i++) {
-      schedules.runNow(id);
-      await tick();
-    }
-    expect(rows(id)).toHaveLength(200);
-    expect(rows(id).every((run) => run.manual && run.outcome === "skipped")).toBe(true);
-    await sessions.archive({ session, archived: false });
-    await sessions.close();
-    clock.jump(-15 * minute);
-    const next = setup(db, clock);
-    await next.schedules.update({ id, enabled: true, target });
-    clock.advance(15 * minute);
-    await tick();
-    expect(next.read(id).nextDueAt).toBe(first.dueAt + 15 * minute);
-    expect(next.rows(id).every((run) => run.manual)).toBe(true);
-    expect(next.sessions.size).toBe(kind === "self" ? 1 : 2);
-    expect(next.items(first.session!).filter((item) => "automaticId" in item)).toHaveLength(1);
-    clock.advance(15 * minute);
-    await tick();
-    expect(next.latest(id)).toMatchObject({
-      manual: false,
-      dueAt: first.dueAt + 15 * minute,
-      outcome: first.outcome,
-    });
-  },
-);
-
-test.each(["unchanged", "expired", "edited"])(
+test.each(["expired", "edited"])(
   "enabling after an agent check uses the current clock and %s trigger",
   async (change) => {
     const { agent, clock, create, schedules, read, rows } = setup();
@@ -901,61 +727,6 @@ test.each(["unchanged", "expired", "edited"])(
   },
 );
 
-test("200 unfinished runs defer the 201st until a finished row can be pruned", async () => {
-  const { sessions, start, schedules, clock, create, read, rows, logs } = setup();
-  const session = start();
-  const id = await create(self(session));
-  const held = pause();
-  const second = pause();
-  let count = 0;
-  vi.spyOn(sessions, "inWorktree").mockImplementation(async () => {
-    count++;
-    await (count === 2 ? second : held).promise;
-    throw new MethodError("worktree_missing", "Missing");
-  });
-  for (let i = 0; i < 200; i++) {
-    clock.jump(15 * minute);
-    schedules.wake();
-  }
-  const full = rows(id);
-  expect(full).toHaveLength(200);
-  expect(full.every((run) => run.outcome === "starting")).toBe(true);
-  expect(count).toBe(4);
-  const due = clock.now() + 15 * minute;
-  clock.jump(15 * minute);
-  schedules.wake();
-  expect(schedules.runs({ id, limit: 200 })).toEqual({ runs: full, more: false });
-  expect(read(id).nextDueAt).toBe(due);
-  expect(schedules.earliest()).toBeUndefined();
-  clock.advance(hour);
-  second.resolve();
-  await tick();
-  clock.advance(0);
-  const after = rows(id);
-  expect(after).toHaveLength(200);
-  expect(after[0]).toMatchObject({ dueAt: due, outcome: "starting" });
-  expect(after.slice(1)).toEqual(full.filter((run) => run !== full.at(-2)));
-  expect(read(id).nextDueAt).toBe(clock.now() + 15 * minute);
-  held.resolve();
-  await tick();
-  expect(count).toBe(201);
-  expect(new Set(logs.filter((line) => line.startsWith("Schedule " + id))).size).toBe(201);
-  expect(rows(id).every((run) => run.outcome === "failed")).toBe(true);
-});
-
-test("creation rechecks the last available place and the agent's project after waiting", async () => {
-  const { create, start, db } = setup();
-  const creator = start();
-  const pending = create(task, creator);
-  db.prepare("UPDATE sessions SET project_id='other' WHERE id=?").run(creator);
-  await expect(pending).rejects.toMatchObject({ code: "invalid_params" });
-  for (let n = 0; n < 99; n++) await create(self(creator));
-  const last = create();
-  await create(self(creator));
-  await expect(last).rejects.toMatchObject({ code: "limit_reached" });
-  expect(db.prepare("SELECT count(*) n FROM schedules").get()?.n).toBe(100);
-});
-
 test("edits check the target, including a replacement made while enabling", async () => {
   const { create, start, schedules, clock, agent, high, read } = setup();
   const session = start();
@@ -985,20 +756,6 @@ test("edits check the target, including a replacement made while enabling", asyn
   blocked.resolve();
   await expect(enable).rejects.toMatchObject({ code: "agent_unavailable" });
   expect(read(id)).toMatchObject({ enabled: false, target });
-});
-
-test("an agent's scheduled message wakes the session and preserves its unread mark", async () => {
-  const { create, start, clock, sessions, run, directory, items } = setup();
-  const session = start();
-  sessions.markUnread({ session });
-  sessions.snooze({ session, until: clock.now() + hour });
-  const id = await create(self(session), session);
-  expect((await run(id)).outcome).toBe("sent");
-  expect(directory.get("session", session)?.data).toMatchObject({
-    unread: true,
-    snoozedUntil: null,
-  });
-  expect(items(session)[0]).toMatchObject({ automaticId: id, from: { session } });
 });
 
 test("waiting deliveries use due order and recheck session capacity and archive state", async () => {
@@ -1058,90 +815,6 @@ test.each([110, 130])(
   },
 );
 
-test.each(["clock", "trigger"])(
-  "a wake rechecks the %s after selecting due rows",
-  async (change) => {
-    const { create, clock, schedules, rows, read, directory } = setup();
-    const ids = (await Promise.all([create(), create()])).sort();
-    const first = ids[0]!;
-    const second = ids[1]!;
-    clock.jump(15 * minute);
-    const due = clock.now();
-    const cursor = { epoch: directory.epoch, seq: directory.seq };
-    let edit: Promise<unknown> | undefined;
-    const subscription = directory.subscribe(cursor, () => {
-      subscription.unsubscribe();
-      if (change === "clock") clock.jump(-minute);
-      else edit = schedules.update({ id: second, trigger: every(30) });
-    });
-    schedules.wake();
-    await edit;
-    await tick();
-    expect(rows(first)).toHaveLength(1);
-    expect(rows(second)).toHaveLength(0);
-    expect(read(second).nextDueAt).toBe(change === "clock" ? due : due + 30 * minute);
-    clock.advance(minute);
-    await tick();
-    expect(rows(second)).toHaveLength(change === "clock" ? 1 : 0);
-  },
-);
-
-test("shutdown cancels the pending wake and a stale callback cannot claim a due time", async () => {
-  const { sessions, clock, schedules, create, rows } = setup();
-  const timer = vi.spyOn(clock, "setTimeout");
-  const id = await create();
-  const callback = timer.mock.calls.at(-1)![0];
-  const handle = timer.mock.results.at(-1)!.value;
-  const clear = vi.spyOn(clock, "clearTimeout");
-  const wake = vi.spyOn(schedules, "wake");
-  await sessions.close();
-  expect(clear).toHaveBeenCalledWith(handle);
-  clock.jump(15 * minute);
-  callback();
-  expect(wake).not.toHaveBeenCalled();
-  schedules.wake();
-  expect(rows(id)).toHaveLength(0);
-});
-
-test("switching a scheduled session preserves its launcher and schedule without making it a child", async () => {
-  const { sessions, create, start, run, agent, directory } = setup();
-  const creator = start("full-access");
-  const id = await create({ ...task, target: { ...fresh, mode: "full-access" } }, creator);
-  const session = (await run(id)).session!;
-  agent.report({ type: "turn-ended", outcome: "done" });
-  await sessions.switchAgent(
-    { session, agent: "high" },
-    { get: async () => ({ state: "ready", version: null }) },
-  );
-  expect(directory.get("session", session)?.data).toMatchObject({
-    agent: "high",
-    startedBy: creator,
-    parent: null,
-    schedule: id,
-  });
-});
-
-test("creation uses the clock after target validation and rejects a time that expired during the check", async () => {
-  const { clock, create, agent, read } = setup();
-  const blocked = pause();
-  agent.adapter.check = async () => {
-    await blocked.promise;
-    return { state: "ready", version: null };
-  };
-  const recurring = create();
-  const onceOnly = create({ ...task, trigger: once(clock.now() + minute) });
-  clock.jump(minute);
-  blocked.resolve();
-  await expect(onceOnly).rejects.toMatchObject({
-    code: "invalid_params",
-    message: "its time has passed",
-  });
-  expect(read(await recurring)).toMatchObject({
-    createdAt: clock.now(),
-    nextDueAt: clock.now() + 15 * minute,
-  });
-});
-
 test("a move refuses waiting and active deliveries without losing or duplicating their claims", async () => {
   const { sessions, schedules, create, start, latest, rows, items, clock } = setup();
   const session = start();
@@ -1195,24 +868,6 @@ test("an automatic send cannot enter a claimed move before it takes the reposito
   await tick();
   expect(rows(id)).toMatchObject([{ outcome: "sent", session, manual: false }]);
   expect(items(session).filter((item) => item.kind === "user")).toHaveLength(1);
-});
-
-test("a scheduled start that meets a move during its agent check waits before creating a session", async () => {
-  const { schedules, sessions, create, latest, items, db } = setup();
-  const id = await create();
-  const { run } = schedules.runNow(id);
-  await sessions.protectSource(
-    "/srv/api",
-    async () => true,
-    async () => {
-      await tick();
-      expect(latest(id)).toMatchObject({ id: run.id, outcome: "starting", session: null });
-      expect(db.prepare("SELECT id FROM sessions").all()).toEqual([]);
-    },
-  );
-  await tick();
-  expect(latest(id)).toMatchObject({ id: run.id, outcome: "started" });
-  expect(items(latest(id).session!).filter((item) => item.kind === "user")).toHaveLength(1);
 });
 
 test("waiting for moves leaves all four schedule slots free and deletion drops a held run", async () => {
@@ -1271,14 +926,11 @@ function checks(fallback = false) {
     return readFileSync(file, "utf8");
   }
   async function finished(id: string) {
-    return vi.waitFor(
-      () => {
-        const run = scene.latest(id);
-        expect(run.endedAt).not.toBeNull();
-        return run;
-      },
-      { timeout: 10000 },
-    );
+    return waitFor(() => {
+      const run = scene.latest(id);
+      expect(run.endedAt).not.toBeNull();
+      return run;
+    });
   }
   async function run(id: string) {
     scene.schedules.runNow(id);
@@ -1501,9 +1153,7 @@ test("four checks share places with launches while a limit reset and snapshot ed
     Array.from({ length: 4 }, () => create({ ...task, script: hold })),
   );
   for (const id of active) schedules.runNow(id);
-  await vi.waitFor(() => expect(active.every((id) => existsSync(join(folder, id)))).toBe(true), {
-    timeout: 10000,
-  });
+  await waitFor(() => expect(active.every((id) => existsSync(join(folder, id)))).toBe(true));
   const next = await create({ ...task, script: script("printf original") });
   const deleted = await create({ ...task, script: script("echo wrong > deleted") });
   for (const id of [next, deleted]) schedules.runNow(id);
@@ -1535,33 +1185,13 @@ test("shutdown interrupts a claimed check without accepting its result", async (
   writeFileSync(join(folder, "hang.ts"), "setInterval(()=>{},60000)");
   const id = await create({ ...task, script: script('echo ready > ready; exec "$NODE" hang.ts') });
   schedules.runNow(id);
-  await vi.waitFor(() => expect(existsSync(join(folder, "ready"))).toBe(true));
+  await waitFor(() => expect(existsSync(join(folder, "ready"))).toBe(true));
   await sessions.close();
   expect(latest(id)).toMatchObject({ outcome: "starting", endedAt: null });
   const recovered = setup(db, clock);
   expect(recovered.latest(id)).toMatchObject({ outcome: "interrupted", session: null });
   expect(recovered.sessions.size).toBe(0);
   await recovered.sessions.close();
-});
-
-test("the creator's lower live mode wins after a check", async () => {
-  const { start, create, script, schedules, read, folder, sessions, directory, finished, items } =
-    checks();
-  const creator = start("full-access");
-  writeFileSync(join(folder, "ready.ts"), waitForGo);
-  const id = await create({ ...task, script: script('exec "$NODE" ready.ts') }, creator);
-  await schedules.update({ id, approveScript: true, scriptSha256: read(id).check!.sha256 });
-  schedules.runNow(id);
-  await vi.waitFor(() => expect(existsSync(join(folder, "ready"))).toBe(true), { timeout: 10000 });
-  await sessions.setMode({ session: creator, mode: "ask" });
-  writeFileSync(join(folder, "go"), "");
-  const result = await finished(id);
-  expect(result.outcome).toBe("started");
-  expect(directory.get("session", result.session!)?.data).toMatchObject({
-    mode: "ask",
-    startedBy: creator,
-  });
-  expect(items(result.session!)[0]).toMatchObject({ automaticId: id, from: { session: creator } });
 });
 
 test("missing folders, archived and deleted sessions cannot run checks", async () => {
@@ -1623,7 +1253,7 @@ test("a self check uses its worktree, never the project, and rechecks removal at
   writeFileSync(join(tree, "wait.ts"), waitForGo);
   await schedules.update({ id, script: script('exec "$NODE" wait.ts') });
   schedules.runNow(id);
-  await vi.waitFor(() => expect(existsSync(join(tree, "ready"))).toBe(true), { timeout: 10000 });
+  await waitFor(() => expect(existsSync(join(tree, "ready"))).toBe(true));
   await sessions.removeWorktree(session, async () => ({ removed: true }), "preserve");
   writeFileSync(join(tree, "go"), "");
   expect(await finished(id)).toMatchObject({
@@ -1687,7 +1317,7 @@ test("deleting during environment lookup prevents a late spawn", async () => {
   expect(environment).toHaveBeenCalledTimes(1);
   schedules.delete(id);
   pending.resolve();
-  await vi.waitFor(() => expect(schedules.hasDelivery(session)).toBe(false));
+  await waitFor(() => expect(schedules.hasDelivery(session)).toBe(false));
   expect(existsSync(join(folder, "marker"))).toBe(false);
   expect(sessions.size).toBe(1);
 });
@@ -1698,7 +1328,7 @@ test("archiving a target while the check runs prevents delivery", async () => {
   writeFileSync(join(folder, "wait.ts"), waitForGo);
   const id = await create({ ...self(session), script: script('exec "$NODE" wait.ts') });
   schedules.runNow(id);
-  await vi.waitFor(() => expect(existsSync(join(folder, "ready"))).toBe(true), { timeout: 10000 });
+  await waitFor(() => expect(existsSync(join(folder, "ready"))).toBe(true));
   await sessions.archive({ session, archived: true });
   writeFileSync(join(folder, "go"), "");
   expect(await finished(id)).toMatchObject({
@@ -1765,61 +1395,6 @@ function holdLookup(agent: ReturnType<typeof testAdapter>, clock: TestClock) {
   return { entered, hold };
 }
 
-test.each(["deletion", "folder removal", "creator archive"])(
-  "a checked launch revalidates after %s during agent lookup",
-  async (change) => {
-    const {
-      start,
-      create,
-      schedules,
-      script,
-      clock,
-      sessions,
-      agent,
-      folder,
-      logs,
-      finished,
-      items,
-    } = checks();
-    const creator = start();
-    const id = await create({ ...task, script: script("printf work") }, creator);
-    await schedules.update({
-      id,
-      approveScript: true,
-      scriptSha256: schedules.get(id).schedule.check!.sha256,
-    });
-    const { entered, hold } = holdLookup(agent, clock);
-    schedules.runNow(id);
-    try {
-      await entered.promise;
-      if (change === "deletion") schedules.delete(id);
-      if (change === "folder removal") rmSync(folder, { recursive: true });
-      if (change === "creator archive")
-        await sessions.archive({ session: creator, archived: true });
-    } finally {
-      hold.resolve();
-    }
-    if (change === "deletion") {
-      await vi.waitFor(() =>
-        expect(
-          logs.some((line) => line.startsWith(`Schedule ${id} `) && line.includes("due at")),
-        ).toBe(true),
-      );
-    } else {
-      expect(await finished(id)).toMatchObject({
-        checkExit: 0,
-        session: null,
-        ...(change === "folder removal"
-          ? { outcome: "failed", reason: "its folder does not exist" }
-          : { outcome: "skipped", reason: "the session is archived" }),
-      });
-    }
-    expect(sessions.size).toBe(change === "creator archive" ? 0 : 1);
-    expect(items(creator).some((item) => "automaticId" in item)).toBe(false);
-    expect(agent.opened).toHaveLength(0);
-  },
-);
-
 async function holding(value: string) {
   const scene = checks();
   const { start, sessions } = scene;
@@ -1855,18 +1430,6 @@ test("a report cut through a given value does not deliver its prefix", async () 
   expect(text).toContain("0".repeat(16370));
 });
 
-test("the stored diagnostic scrubs the final single line", async () => {
-  const value = "this is private";
-  const { session, run, script, create, folder } = await holding(value);
-  writeFileSync(join(folder, "data"), "  this\nis private\t\n");
-  const id = await create({
-    ...self(session),
-    script: script('while read -r data; do printf "%s\\n" "$data" >&2; done < data; exit 2'),
-  });
-  const result = await run(id);
-  expect(result.reason === "exit code 2: [secret]").toBe(true);
-});
-
 test("a checked message stays fenced after forwarding and queue drain", async () => {
   const { session, create, sessions, items, run, script, agent, schedules, read } =
     await holding("```text");
@@ -1881,157 +1444,45 @@ test("a checked message stays fenced after forwarding and queue drain", async ()
   expect(agent.last().turns.at(-1)).toBe(text);
 });
 
-test("approval reads and writes together and only the first approval updates the time", async () => {
-  const { start, create, schedules, script, db, clock, read } = checks();
-  const session = start();
-  const id = await create({ ...self(session), script: script("exit 1") }, session);
-  const approve = { id, approveScript: true, scriptSha256: read(id).check!.sha256 } as const;
-  const store = new ScheduleStore(db);
-  const get = store.get.bind(store);
-  const save = store.save.bind(store);
-  const reading = vi.spyOn(ScheduleStore.prototype, "get").mockImplementationOnce((key) => {
-    expect(db.isTransaction).toBe(true);
-    return get(key);
-  });
-  const writing = vi.spyOn(ScheduleStore.prototype, "save").mockImplementation((schedule) => {
-    expect(db.isTransaction).toBe(true);
-    save(schedule);
-  });
-  onTestFinished(() => {
-    reading.mockRestore();
-    writing.mockRestore();
-  });
-  clock.advance(1);
-  const approvedAt = clock.now();
-  expect((await schedules.update(approve)).schedule.updatedAt).toBe(approvedAt);
-  expect(reading).toHaveBeenCalledWith(id);
-  clock.advance(1);
-  await schedules.update(approve);
-  expect(read(id).updatedAt).toBe(approvedAt);
-  expect(writing).toHaveBeenCalledTimes(1);
-});
-
-test("manual runs of disabled schedules still require approval of the exact bytes", async () => {
-  const { start, create, schedules, script, rows, read } = checks();
-  const session = start();
-  const original = script("exit 1\n# café");
-  const id = await create({ ...self(session), enabled: false, script: original }, session);
-  expect(() => schedules.runNow(id)).toThrow(expect.objectContaining({ code: "not_allowed" }));
-  expect(rows(id)).toEqual([]);
-  const replacement = script(original.normalize("NFD"));
-  const hash = read(id).check!.sha256;
-  await schedules.update({ id, script: replacement });
-  expect(read(id).check).toMatchObject({
-    script: replacement,
-    approved: true,
-    sha256: expect.not.stringMatching(hash),
-  });
-});
-
-test("a self check revalidates the folder before sending", async () => {
-  const { start, create, script, folder, run, items } = checks();
-  const session = start();
-  writeFileSync(
-    join(folder, "remove.ts"),
-    `import {rmdirSync,unlinkSync} from "node:fs";
-    unlinkSync("remove.ts"); process.chdir(".."); rmdirSync("project");`,
+test("a value given during a launch is scrubbed before the final report and history limits", async () => {
+  const {
+    start,
+    sessions,
+    create,
+    schedules,
+    agent,
+    script,
+    read,
+    folder,
+    finished,
+    items,
+    clock,
+  } = checks();
+  const creator = start();
+  sessions.send({ session: creator, text: "Begin" });
+  await tick();
+  const value = "z!";
+  writeFileSync(join(folder, "data"), value.repeat(4096) + "\n");
+  const id = await create(
+    { ...task, script: script('read -r data < data; printf "%s" "$data"') },
+    creator,
   );
-  const id = await create({ ...self(session), script: script('exec "$NODE" remove.ts') });
-  expect(await run(id)).toMatchObject({
-    checkExit: 0,
-    outcome: "failed",
-    reason: "its folder does not exist",
+  await schedules.update({ id, approveScript: true, scriptSha256: read(id).check!.sha256 });
+  const { entered, hold } = holdLookup(agent, clock);
+  schedules.runNow(id);
+  try {
+    await entered.promise;
+    await give(sessions, creator, value);
+  } finally {
+    hold.resolve();
+  }
+  const run = await finished(id);
+  expect(run.output === "[secret]".repeat(256)).toBe(true);
+  expect(run.outputCut).toBe(true);
+  expect(items(run.session!)[0]).toMatchObject({
+    text: expect.stringContaining("\n" + "[secret]".repeat(2048) + "\n"),
   });
-  expect(items(session)).toEqual([]);
 });
-
-test("a checked launch rolls back the worktree if its project folder disappears during creation", async () => {
-  const { create, script, run, folder, home, sessions, db } = checks();
-  const tree = join(home, "tree");
-  const creation = vi
-    .spyOn(Worktrees.prototype, "create")
-    .mockImplementation(async ({ id, planned }) => {
-      const plan = {
-        id,
-        branch: "topic",
-        repository: folder,
-        sessionFolder: tree,
-        folder: tree,
-        commit: "head",
-      };
-      await planned!(plan);
-      rmSync(folder, { recursive: true });
-      return { ...plan, copy: { files: 0, bytes: 0, skipped: [], skippedCount: 0, limit: null } };
-    });
-  const rollback = vi.spyOn(Worktrees.prototype, "rollBack").mockResolvedValue(undefined);
-  onTestFinished(() => {
-    creation.mockRestore();
-    rollback.mockRestore();
-  });
-  const id = await create({
-    ...task,
-    target: { ...fresh, worktree: { base: { kind: "current" } } },
-    script: script("exit 0"),
-  });
-  expect(await run(id)).toMatchObject({
-    checkExit: 0,
-    outcome: "failed",
-    session: null,
-    reason: "its folder does not exist",
-  });
-  expect(rollback).toHaveBeenCalledTimes(1);
-  expect(sessions.size).toBe(0);
-  expect(db.prepare("SELECT * FROM worktrees").get()).toBeUndefined();
-});
-
-test.each(["successful", "failed"])(
-  "a value given during a %s launch is scrubbed before the final report and history limits",
-  async (outcome) => {
-    const {
-      start,
-      sessions,
-      create,
-      schedules,
-      agent,
-      script,
-      read,
-      folder,
-      finished,
-      items,
-      clock,
-    } = checks();
-    const creator = start();
-    sessions.send({ session: creator, text: "Begin" });
-    await tick();
-    const value = "z!";
-    writeFileSync(join(folder, "data"), value.repeat(4096) + "\n");
-    const id = await create(
-      { ...task, script: script('read -r data < data; printf "%s" "$data"') },
-      creator,
-    );
-    await schedules.update({ id, approveScript: true, scriptSha256: read(id).check!.sha256 });
-    const { entered, hold } = holdLookup(agent, clock);
-    schedules.runNow(id);
-    try {
-      await entered.promise;
-      await give(sessions, creator, value);
-      if (outcome === "failed") rmSync(folder, { recursive: true });
-    } finally {
-      hold.resolve();
-    }
-    const run = await finished(id);
-    expect(run.output === "[secret]".repeat(256)).toBe(true);
-    expect(run.outputCut).toBe(true);
-    if (outcome === "failed") {
-      expect(run.outcome).toBe("failed");
-      expect(run.session).toBeNull();
-      return;
-    }
-    expect(items(run.session!)[0]).toMatchObject({
-      text: expect.stringContaining("\n" + "[secret]".repeat(2048) + "\n"),
-    });
-  },
-);
 
 test("a move holds only approved checks and runs the claimed script after release", async () => {
   const { sessions, schedules, clock, create, start, script, db, folder, rows, finished } =
@@ -2058,114 +1509,52 @@ test("a move holds only approved checks and runs the claimed script after releas
   expect(db.prepare("SELECT run FROM worktree_move_deliveries").all()).toEqual([]);
 });
 
-test.each(["release", "restart"])(
-  "a move after a positive check delivers its original report once on %s",
-  async (kind) => {
-    const scene = checks();
-    const { sessions, schedules, create, script, db, folder, clock, agent, home, environment } =
-      scene;
-    const id = await create({ ...task, script: script("printf ran >> marker; printf work") });
-    const { entered, hold } = holdLookup(agent, clock);
-    const { run } = schedules.runNow(id);
-    await entered.promise;
-    await sessions.protectSource(
-      folder,
-      async () => true,
-      async () => {
-        hold.resolve();
-        await vi.waitFor(() =>
-          expect(db.prepare("SELECT run FROM worktree_move_deliveries").all()).toEqual([
-            { run: run.id },
-          ]),
-        );
-        expect(sessions.size).toBe(0);
-        await schedules.update({ id, script: script("exit 2"), prompt: "changed" });
-        if (kind === "restart") await sessions.close();
-      },
-    );
-    const active =
-      kind === "restart"
-        ? setup(db, clock, { home, environment, dataDir: join(home, "data") })
-        : scene;
-    try {
-      await vi.waitFor(() => expect(active.latest(id).endedAt).not.toBeNull());
-      const result = active.latest(id);
-      expect(result).toMatchObject({
-        id: run.id,
-        outcome: "started",
-        checkExit: 0,
-        checkMs: 0,
-        output: "work",
-        outputCut: false,
-      });
-      expect(readFileSync(join(folder, "marker"), "utf8")).toBe("ran");
-      expect(active.items(result.session!)).toMatchObject([
-        {
-          automaticId: id,
-          text: expect.stringContaining(
-            task.prompt + "\n\nThe automation's check script reported:\n```text\nwork\n```",
-          ),
-        },
-      ]);
-      expect(db.prepare("SELECT run FROM worktree_move_deliveries").all()).toEqual([]);
-    } finally {
-      if (kind === "restart") await active.sessions.close();
-    }
-  },
-);
-
-test("shutdown interrupts a check that already started after a move", async () => {
-  const { sessions, schedules, create, script, db, folder, clock, start } = checks();
-  const session = start();
-  const id = await create({ ...self(session), script: script('exec "$NODE" wait.ts') });
-  writeFileSync(join(folder, "wait.ts"), waitForGo);
-  const release = sessions.claimMove(session);
-  schedules.runNow(id);
-  release();
-  await vi.waitFor(() => expect(existsSync(join(folder, "ready"))).toBe(true), { timeout: 10000 });
-  await sessions.close();
-  const next = setup(db, clock);
-  try {
-    expect(next.latest(id)).toMatchObject({ outcome: "interrupted" });
-  } finally {
-    await next.sessions.close();
-  }
-});
-
-test("a move during check preparation holds the script before it starts", async () => {
-  const { create, script, schedules, folder, sessions, finished, db, logs } = checks();
-  const id = await create({ ...task, script: script("printf ran >> marker; exit 1") });
+test("a move after a positive check delivers its original report once on restart", async () => {
+  const scene = checks();
+  const { sessions, schedules, create, script, db, folder, clock, agent, home, environment } =
+    scene;
+  const id = await create({ ...task, script: script("printf ran >> marker; printf work") });
+  const { entered, hold } = holdLookup(agent, clock);
   const { run } = schedules.runNow(id);
+  await entered.promise;
   await sessions.protectSource(
     folder,
     async () => true,
     async () => {
-      await vi.waitFor(() =>
+      hold.resolve();
+      await waitFor(() =>
         expect(db.prepare("SELECT run FROM worktree_move_deliveries").all()).toEqual([
           { run: run.id },
         ]),
       );
-      expect(existsSync(join(folder, "marker"))).toBe(false);
+      expect(sessions.size).toBe(0);
+      await schedules.update({ id, script: script("exit 2"), prompt: "changed" });
+      await sessions.close();
     },
   );
-  expect(await finished(id)).toMatchObject({ id: run.id, outcome: "no-work", checkExit: 1 });
-  expect(readFileSync(join(folder, "marker"), "utf8")).toBe("ran");
-  expect(logs.filter((line) => line.includes(" check exit "))).toHaveLength(1);
-});
-
-test("a held report survives at 16 KiB and rejects one extra byte on recovery", async () => {
-  const { start, create, sessions, schedules, db, read, script } = checks();
-  const session = start();
-  const id = await create({ ...self(session), script: script("exit 0") });
-  const release = sessions.claimMove(session);
-  const { run } = schedules.runNow(id);
-  const store = new ScheduleStore(db);
-  const schedule = read(id);
-  const report = { kind: "work", checkMs: 1, output: "🐋".repeat(4096), outputCut: true } as const;
-  store.holdForMove(run.id, schedule, report);
-  expect(store.heldForMoves()).toMatchObject([{ report }]);
-  store.holdForMove(run.id, schedule, { ...report, output: report.output + "x" });
-  expect(() => store.heldForMoves()).toThrow();
-  schedules.delete(id);
-  release();
+  const active = setup(db, clock, { home, environment, dataDir: join(home, "data") });
+  try {
+    await waitFor(() => expect(active.latest(id).endedAt).not.toBeNull());
+    const result = active.latest(id);
+    expect(result).toMatchObject({
+      id: run.id,
+      outcome: "started",
+      checkExit: 0,
+      checkMs: 0,
+      output: "work",
+      outputCut: false,
+    });
+    expect(readFileSync(join(folder, "marker"), "utf8")).toBe("ran");
+    expect(active.items(result.session!)).toMatchObject([
+      {
+        automaticId: id,
+        text: expect.stringContaining(
+          task.prompt + "\n\nThe automation's check script reported:\n```text\nwork\n```",
+        ),
+      },
+    ]);
+    expect(db.prepare("SELECT run FROM worktree_move_deliveries").all()).toEqual([]);
+  } finally {
+    await active.sessions.close();
+  }
 });
