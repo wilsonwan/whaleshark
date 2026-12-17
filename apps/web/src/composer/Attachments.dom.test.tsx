@@ -51,7 +51,7 @@ const start = () => startApp({ sessions: [session("a"), session("b")] });
 const chip = (name: RegExp) => screen.findByRole("group", { name });
 const enter = () => fireEvent.keyDown(field(), { key: "Enter" });
 
-test("the chooser takes several files, announces readiness, and the server decides the kind", async () => {
+test("the chooser takes several files, announces readiness, and the server decides the kind; the timeline shows sent chips without controls", async () => {
   const { source, user } = start();
   const upload = vi
     .spyOn(source, "upload")
@@ -76,6 +76,24 @@ test("the chooser takes several files, announces readiness, and the server decid
   expect(screen.queryByRole("group", { name: /false.png/ })).toBeNull();
   enter();
   expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "", "start", ["second"]);
+
+  act(() => {
+    source.write("a", {
+      kind: "user",
+      text: "Look",
+      id: "one",
+      time: 1,
+      attachments: [{ ...stored, name: "a\u202eb" }],
+    });
+    source.write("a", { kind: "user", text: "", id: "two", time: 2, attachments: [picture] });
+  });
+  await chip(/dot.png.*image/);
+  const [first, second] = screen.getAllByRole("article", { name: "You" });
+  expect(first!.textContent).toContain("Look");
+  expect(first!.querySelector('[data-hidden-character="U+202E"]')).toBeTruthy();
+  expect(second!.textContent).toMatch(/^dot\.png68 bytes/);
+  expect(second!.querySelector("[data-quote-body]")!.textContent).toBe("");
+  expect(second!.querySelector("button,img,p")).toBeNull();
 });
 
 test("a drop waits for the upload, follows its session, and sends the returned id once", async () => {
@@ -221,7 +239,7 @@ function sized(size: number, name: string, type = "text/plain") {
   return file;
 }
 
-test("oversize files, images, names and totals are refused before reading, exact limits upload", async () => {
+test("oversize files, images, names, totals and an eleventh file are refused before reading, exact limits upload", async () => {
   const { source } = start();
   const upload = vi
     .spyOn(source, "upload")
@@ -249,18 +267,14 @@ test("oversize files, images, names and totals are refused before reading, exact
   expect(upload.mock.calls.map(([, bytes]) => bytes.length)).toEqual(
     accepted.map((file) => file.size),
   );
-});
 
-test("a drop keeps the first ten chips and explains the eleventh", async () => {
-  const { source } = start();
-  const upload = vi
-    .spyOn(source, "upload")
-    .mockImplementation(async (name) => ok({ ...stored, name }));
-  await openSession();
+  await openSession("b");
   drop(...Array.from({ length: maxMessageAttachments + 1 }, (_, i) => note(`file${i + 1}`)));
   expect(screen.getByText(/file11:.*10 attachments/)).toBeTruthy();
-  await waitFor(() => expect(upload).toHaveBeenCalledTimes(maxMessageAttachments));
-  expect(screen.getAllByRole("group", { name: /ready/ })).toHaveLength(maxMessageAttachments);
+  await waitFor(() => expect(upload).toHaveBeenCalledTimes(4 + maxMessageAttachments));
+  expect(screen.getAllByRole("group", { name: /file\d+.*ready/ })).toHaveLength(
+    maxMessageAttachments,
+  );
 });
 
 test("a failed send restores chips and text in an empty draft and marks the expired chips", async () => {
@@ -426,9 +440,11 @@ test("a steer and a queued message carry uploaded ids", async () => {
 });
 
 const queued = { ...queueEntry("first", "follow-up", "Follow"), attachments: [stored, picture] };
-test("Edit puts ready chips back without uploading, and they block another Edit or Send now", async () => {
+test("Edit reserves the field while it takes the entry, puts its ready chips back without uploading, and they block another Edit or Send now", async () => {
   const { source, user } = start();
   const upload = vi.spyOn(source, "upload");
+  const waiting = deferred<Outcome<void>>();
+  source.unqueue.mockReturnValueOnce(waiting.promise);
   source.setQueue("a", [
     { ...queueEntry("steer", "steer"), attachments: [picture] },
     queueEntry("another"),
@@ -438,9 +454,17 @@ test("Edit puts ready chips back without uploading, and they block another Edit 
   await screen.findByText("+2 attachments");
   expect(screen.getByText("+1 attachment")).toBeTruthy();
   await user.click(screen.getAllByRole("button", { name: "Edit" })[1]!);
+  await user.click(button("Add files, images or a saved prompt"));
+  const item = await screen.findByRole("menuitem", { name: attach });
+  expect(item.hasAttribute("data-disabled")).toBe(true);
+  await user.keyboard("{Escape}");
+  drop(note());
+  fireEvent.keyDown(field(), { key: "ArrowUp", altKey: true });
+  await user.type(field(), "t");
+  await act(async () => waiting.resolve(done()));
+  expect(field().value).toBe("Follow\nt");
   await chip(/dot.png.*ready/);
   await chip(/notes.txt.*ready/);
-  expect(field().value).toBe("Follow");
   await user.clear(field());
   expect(screen.getAllByRole("button", { name: "Edit" })[0]!.hasAttribute("data-disabled")).toBe(
     true,
@@ -453,28 +477,6 @@ test("Edit puts ready chips back without uploading, and they block another Edit 
   expect(upload).not.toHaveBeenCalled();
   enter();
   expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "", "start", ["notes", "dot"]);
-});
-
-test("timeline chips show hidden marks without controls, with or without text", async () => {
-  const { source } = start();
-  await openSession();
-  act(() => {
-    source.write("a", {
-      kind: "user",
-      text: "Look",
-      id: "one",
-      time: 1,
-      attachments: [{ ...stored, name: "a\u202eb" }],
-    });
-    source.write("a", { kind: "user", text: "", id: "two", time: 2, attachments: [picture] });
-  });
-  await chip(/dot.png.*image/);
-  const [first, second] = screen.getAllByRole("article", { name: "You" });
-  expect(first!.textContent).toContain("Look");
-  expect(first!.querySelector('[data-hidden-character="U+202E"]')).toBeTruthy();
-  expect(second!.textContent).toMatch(/^dot\.png68 bytes/);
-  expect(second!.querySelector("[data-quote-body]")!.textContent).toBe("");
-  expect(second!.querySelector("button,img,p")).toBeNull();
 });
 
 test("changing the chosen agent keeps ready chips but cannot start an unsupported message", async () => {
@@ -497,28 +499,6 @@ test("changing the chosen agent keeps ready chips but cannot start an unsupporte
   expect(start).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ agent: "second", text: "go" }),
   );
-});
-
-test("while an edit is being taken a second edit and a drop cannot replace its chips", async () => {
-  const { source, user } = start();
-  const waiting = deferred<Outcome<void>>();
-  source.unqueue.mockReturnValue(waiting.promise);
-  source.setQueue("a", [queued, queueEntry("another")]);
-  const upload = vi.spyOn(source, "upload");
-  await openSession();
-  await user.click((await screen.findAllByRole("button", { name: "Edit" }))[0]!);
-  await user.click(button("Add files, images or a saved prompt"));
-  const item = await screen.findByRole("menuitem", { name: attach });
-  expect(item.hasAttribute("data-disabled")).toBe(true);
-  await user.keyboard("{Escape}");
-  drop(note());
-  fireEvent.keyDown(field(), { key: "ArrowUp", altKey: true });
-  await user.type(field(), "afterwards");
-  await act(async () => waiting.resolve(done()));
-  expect(source.unqueue).toHaveBeenCalledExactlyOnceWith("a", "first");
-  expect(upload).not.toHaveBeenCalled();
-  expect(field().value).toBe("Follow\nafterwards");
-  await chip(/dot.png.*ready/);
 });
 
 const announcements = (message: string) =>
