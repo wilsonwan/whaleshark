@@ -855,6 +855,34 @@ function grokClockSetup(): ServerSetup {
   };
 }
 
+const agentsByCheckState: Record<string, readonly AgentAdapter[]> = {
+  outdated: [
+    codexAdapter({ locate: () => codexStandIn(oldCodexVersion) }),
+    openCodeAdapter({ locate: () => openCodeStandIn("normal", "1.9.0") }),
+    ...acpAgents(() => acpStandIn({ version: acpOldStandInVersion })),
+    claudeCodeAdapter({ locate: () => standIn(oldStandInVersion) }),
+    piAdapter(() => piStandIn("1.8.0")),
+  ],
+  missing: [
+    codexAdapter({ locate: () => undefined }),
+    openCodeAdapter({ locate: () => undefined }),
+    ...acpAgents(() => undefined),
+    claudeCodeAdapter({ locate: () => undefined }),
+    piAdapter(() => undefined),
+  ],
+  unknown: [
+    codexAdapter({ locate: () => codexStandIn("unreadable") }),
+    openCodeAdapter({ locate: () => openCodeStandIn("normal", "unreadable") }),
+    ...acpAgents(() => acpStandIn({ version: "unreadable" })),
+    claudeCodeAdapter({ locate: () => standIn("unreadable") }),
+  ],
+  "signed-out": [
+    codexAdapter({ locate: () => codexStandIn(codexStandInVersion, "signed-out") }),
+    ...acpAgents((version) => acpStandIn({ version, signInExit: 1 })),
+    claudeCodeAdapter({ locate: () => standIn(standInVersion, "signed-out") }),
+  ],
+};
+
 export const testSetups: Record<string, ServerSetup> = {
   "worktree-cleanup": {
     migrations,
@@ -1311,4 +1339,30 @@ export const testSetups: Record<string, ServerSetup> = {
   "acp-title-no-model": withAcpTitle("normal", { ...titleHooks, titleModel: undefined }),
   "acp-title-no-setup": withAcpTitle("normal", { ...titleHooks, titleSetup: undefined }),
   "acp-title-no-removal": withAcpTitle("normal", { ...titleHooks, titleDelete: undefined }),
+  "every-agent": withAdapters([
+    codexAdapter({ locate: () => codexStandIn(codexStandInVersion) }),
+    openCodeAdapter({ locate: () => openCodeStandIn() }),
+    acpAdapter(antigravity, { locate: () => acpStandIn() }),
+    acpAdapter(conversationHooks, {
+      versions: acpVersions,
+      locate: () =>
+        acpStandIn({ capabilities: ["resume", "close", "conversation", "delete", "image"] }),
+    }),
+    acpAdapter(copilot, {
+      locate: () =>
+        acpStandIn({
+          version: copilotStandInVersion,
+          capabilities: ["resume", "close", "conversation", "image", "http", "delete"],
+        }),
+    }),
+    acpAdapter(grok, { locate: () => acpStandIn({ version: grokStandInVersion }) }),
+    claudeCodeAdapter({ locate: () => standIn(standInVersion) }),
+    piAdapter(() => piStandIn()),
+  ]),
+  ...Object.fromEntries(
+    Object.entries(agentsByCheckState).map(([state, adapters]) => [
+      `agents-${state}`,
+      withAdapters(adapters),
+    ]),
+  ),
 };

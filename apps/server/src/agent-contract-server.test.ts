@@ -33,7 +33,6 @@ import {
 vi.setConfig({ testTimeout: 60_000 });
 
 interface Check {
-  readonly setup: string;
   readonly version?: string;
 }
 
@@ -54,8 +53,6 @@ const says = (text: string) => ({ kind: "agent", text });
 interface AgentCase {
   readonly agent: string;
   readonly name: string;
-  readonly setup: string;
-  readonly env?: Readonly<Record<string, string>>;
   readonly mode?: PermissionMode;
   readonly reply: { readonly send: string; readonly text: string | RegExp };
   readonly tool: { readonly send: string; readonly kind: string };
@@ -82,7 +79,6 @@ const cases: readonly AgentCase[] = [
   {
     agent: "codex",
     name: "Codex",
-    setup: "codex",
     reply: { send: "history", text: "Earlier turns: 0" },
     tool: { send: "default", kind: "command" },
     failure: { send: "fail", error: "The stand-in failed on purpose\nIt was told to fail." },
@@ -96,17 +92,15 @@ const cases: readonly AgentCase[] = [
     },
     context: { send: "usage", used: 50, limit: 4096 },
     models: ["codex-stand-in", "small", "large"],
-    ready: { setup: "codex", version: codexStandInVersion },
-    outdated: { setup: "codex-old", version: oldCodexVersion },
-    missing: { setup: "codex-missing" },
-    unknown: { setup: "codex-unreadable" },
-    signedOut: { setup: "codex-signed-out" },
+    ready: { version: codexStandInVersion },
+    outdated: { version: oldCodexVersion },
+    missing: {},
+    unknown: {},
+    signedOut: {},
   },
   {
     agent: "opencode",
     name: "OpenCode",
-    setup: "opencode",
-    env: detached,
     mode: "full-access",
     reply: { send: "hello", text: "Hello" },
     tool: { send: "default", kind: "command" },
@@ -121,16 +115,14 @@ const cases: readonly AgentCase[] = [
     },
     context: { send: "usage", used: 321, limit: 4096 },
     models: ["test/example", "test/plain"],
-    ready: { setup: "opencode", version: "2.5.1" },
-    outdated: { setup: "opencode-old", version: "1.9.0" },
-    missing: { setup: "opencode-missing" },
-    unknown: { setup: "opencode-unknown" },
+    ready: { version: "2.5.1" },
+    outdated: { version: "1.9.0" },
+    missing: {},
+    unknown: {},
   },
   {
     agent: "antigravity",
     name: "Antigravity",
-    setup: "acp",
-    env: detached,
     reply: { send: "history", text: "Earlier turns in this session: 0." },
     tool: { send: "default", kind: "command" },
     failure: { send: "prompt-error", error: "The stand-in failed on purpose" },
@@ -142,17 +134,15 @@ const cases: readonly AgentCase[] = [
       allowed: says("The permission was answered with allow_once."),
       denied: says("The permission was answered with reject_once."),
     },
-    ready: { setup: "acp", version: acpStandInVersion },
-    outdated: { setup: "acp-old", version: acpOldStandInVersion },
-    missing: { setup: "acp-missing" },
-    unknown: { setup: "acp-unreadable" },
-    signedOut: { setup: "acp-signed-out" },
+    ready: { version: acpStandInVersion },
+    outdated: { version: acpOldStandInVersion },
+    missing: {},
+    unknown: {},
+    signedOut: {},
   },
   {
     agent: "acptest",
     name: "ACP",
-    setup: "acp-conversation",
-    env: detached,
     reply: { send: "history", text: "Earlier turns in this session: 0." },
     tool: { send: "default", kind: "command" },
     failure: { send: "prompt-error", error: "The stand-in failed on purpose" },
@@ -166,13 +156,11 @@ const cases: readonly AgentCase[] = [
     },
     context: { send: "usage", used: 3, limit: 2 },
     models: ["one", "two", "three", "four"],
-    ready: { setup: "acp-conversation" },
+    ready: {},
   },
   {
     agent: "copilot",
     name: "GitHub Copilot",
-    setup: "copilot-conversation",
-    env: detached,
     reply: { send: "history", text: "Earlier turns in this session: 0." },
     tool: { send: "default", kind: "command" },
     failure: { send: "prompt-error", error: "The stand-in failed on purpose" },
@@ -185,15 +173,13 @@ const cases: readonly AgentCase[] = [
       denied: says("The permission was answered with reject_once."),
     },
     models: ["one", "two", "three", "four", "auto"],
-    ready: { setup: "acp", version: copilotStandInVersion },
-    outdated: { setup: "acp-old", version: acpOldStandInVersion },
-    missing: { setup: "acp-missing" },
+    ready: { version: copilotStandInVersion },
+    outdated: { version: acpOldStandInVersion },
+    missing: {},
   },
   {
     agent: "grok",
     name: "Grok Build",
-    setup: "grok",
-    env: detached,
     mode: "full-access",
     reply: { send: "history", text: "Earlier turns in this session: 0." },
     tool: { send: "default", kind: "command" },
@@ -206,12 +192,11 @@ const cases: readonly AgentCase[] = [
       allowed: says("The permission was answered with allow_once."),
       denied: says("The permission was answered with reject_once."),
     },
-    ready: { setup: "grok" },
+    ready: {},
   },
   {
     agent: "claudecode",
     name: "Claude Code",
-    setup: "sessions",
     reply: { send: "recall", text: "Asked to resume none" },
     tool: { send: "default", kind: "command" },
     failure: { send: "fail", error: "The stand-in failed on purpose" },
@@ -225,16 +210,15 @@ const cases: readonly AgentCase[] = [
     },
     context: { send: "models", used: 50_000, limit: 200_000 },
     models: ["stand-in-large", "stand-in-small", "stand-in-refused"],
-    ready: { setup: "sessions", version: standInVersion },
-    outdated: { setup: "claude-code-old", version: oldStandInVersion },
-    missing: { setup: "claude-code-missing" },
-    unknown: { setup: "claude-code-unreadable" },
-    signedOut: { setup: "claude-code-signed-out" },
+    ready: { version: standInVersion },
+    outdated: { version: oldStandInVersion },
+    missing: {},
+    unknown: {},
+    signedOut: {},
   },
   {
     agent: "pi",
     name: "Pi",
-    setup: "pi",
     reply: { send: "Reply", text: "ok" },
     tool: { send: "Run", kind: "command" },
     failure: { send: "fail", error: "Provider has no credentials" },
@@ -242,9 +226,9 @@ const cases: readonly AgentCase[] = [
     resume: { exit: "exit", history: "history", resumed: /^[1-9]/ },
     context: { send: "context", used: 300, limit: 2000 },
     models: ["example/vision", "other/reason/v2", "example/plain"],
-    ready: { setup: "pi", version: "1.10.0" },
-    outdated: { setup: "pi-old", version: "1.8.0" },
-    missing: { setup: "pi-missing" },
+    ready: { version: "1.10.0" },
+    outdated: { version: "1.8.0" },
+    missing: {},
   },
 ];
 
@@ -259,149 +243,176 @@ function choose(item: RequestItem, allows: boolean): Answer {
   return { kind: "approval", choice: choice.id };
 }
 
-describe.each(cases)("$name", (agent) => {
+describe("every agent", () => {
   useSessionServers("all");
 
   let server: ServerProcess | undefined;
   let client: ProtocolClient;
   let project: string;
 
-  async function open(mode = agent.mode): Promise<string> {
-    if (!server) {
-      server = await start(agent.setup, { ...agent.env });
-      client = await connect();
-      project = await addProject(client);
-    }
-    return startSession(client, agent.agent, project, mode);
+  async function serve(): Promise<void> {
+    if (server) return;
+    server = await start("every-agent", detached);
+    client = await connect();
+    project = await addProject(client);
   }
 
   async function items(session: string) {
     return known(await timeline(client, session));
   }
 
-  test("a turn streams the agent's reply and ends done", async () => {
-    const session = await open();
-    expect(await turn(client, session, agent.reply.send)).toBe("done");
-    const reply = lastOf(await items(session), "agent");
-    expect(reply).toMatchObject({ streaming: false });
-    expect(reply?.text).toMatch(agent.reply.text);
-  });
+  describe.each(cases)("$name", (agent) => {
+    async function open(mode = agent.mode): Promise<string> {
+      await serve();
+      return startSession(client, agent.agent, project, mode);
+    }
 
-  test("a tool the agent calls is shown and finishes", async () => {
-    const session = await open();
-    expect(await turn(client, session, agent.tool.send)).toBe("done");
-    const tools = (await items(session)).filter((item) => item.kind === "tool");
-    expect(tools).toContainEqual(
-      expect.objectContaining({
-        status: "done",
-        tool: expect.objectContaining({ kind: agent.tool.kind }),
-      }),
+    test("the agent's check is ready", async () => {
+      await serve();
+      const { agents } = await client.client.call("agents.list", {});
+      const row = agents.find((each) => each.id === agent.agent);
+      expect(row).toMatchObject({ state: "ready" });
+      if (agent.ready.version) expect(row).toMatchObject({ version: agent.ready.version });
+    });
+
+    test("a turn streams the agent's reply and ends done", async () => {
+      const session = await open();
+      expect(await turn(client, session, agent.reply.send)).toBe("done");
+      const reply = lastOf(await items(session), "agent");
+      expect(reply).toMatchObject({ streaming: false });
+      expect(reply?.text).toMatch(agent.reply.text);
+    });
+
+    test("a tool the agent calls is shown and finishes", async () => {
+      const session = await open();
+      expect(await turn(client, session, agent.tool.send)).toBe("done");
+      const tools = (await items(session)).filter((item) => item.kind === "tool");
+      expect(tools).toContainEqual(
+        expect.objectContaining({
+          status: "done",
+          tool: expect.objectContaining({ kind: agent.tool.kind }),
+        }),
+      );
+    });
+
+    test("an error the agent reports fails the turn with its text", async () => {
+      const session = await open();
+      expect(await turn(client, session, agent.failure.send)).toBe("error");
+      const end = lastOf(await items(session), "turn-end");
+      expect(end).toMatchObject({ outcome: "failed" });
+      expect(end?.error).toMatch(agent.failure.error);
+    });
+
+    test("a stop during a turn ends it as stopped, and the next turn is served", async () => {
+      const session = await open();
+      const from = client.events.length;
+      await client.client.call("sessions.send", { session, text: agent.slow });
+      await waitForAgentItem(client, session);
+      expect(await client.client.call("sessions.stop", { session })).toEqual({});
+      await waitForState(client, session, "stopped", from);
+      expect(lastOf(await items(session), "turn-end")).toMatchObject({ outcome: "stopped" });
+      expect(await turn(client, session, agent.reply.send)).toBe("done");
+    });
+
+    test("after the agent's process exits, the next turn resumes the conversation", async () => {
+      const session = await open();
+      expect(await turn(client, session, agent.resume.exit)).toBe("done");
+      await server?.waitForLog(
+        new RegExp(`^The agent process \\d+ of session ${session} ended`, "m"),
+      );
+      expect(await turn(client, session, agent.resume.history)).toBe("done");
+      expect(lastOf(await items(session), "agent")?.text).toMatch(agent.resume.resumed);
+    });
+
+    test.runIf(agent.approval)(
+      "an approval the person allows lets the call run, and one they deny does not",
+      async () => {
+        const approval = agent.approval!;
+        const session = await open(approval.mode);
+        for (const allows of [true, false]) {
+          const from = client.events.length;
+          await client.client.call("sessions.send", { session, text: approval.send });
+          const [request] = await waitForOpenRequests(client, session);
+          await client.client.call("sessions.answer", {
+            session,
+            request: request!.request,
+            answer: choose(request!, allows),
+          });
+          await waitForState(client, session, "done", from);
+          const answered = (await items(session)).find(
+            (item) => item.kind === "request" && item.request === request!.request,
+          );
+          expect(answered).toMatchObject({ outcome: "answered", choice: { allows } });
+          expect((await items(session)).at(-1)).toMatchObject(
+            allows ? approval.allowed : approval.denied,
+          );
+        }
+      },
     );
-  });
 
-  test("an error the agent reports fails the turn with its text", async () => {
-    const session = await open();
-    expect(await turn(client, session, agent.failure.send)).toBe("error");
-    const end = lastOf(await items(session), "turn-end");
-    expect(end).toMatchObject({ outcome: "failed" });
-    expect(end?.error).toMatch(agent.failure.error);
-  });
+    test.runIf(agent.context)("the context the agent reports is the session's", async () => {
+      const context = agent.context!;
+      const session = await open();
+      expect(await turn(client, session, context.send)).toBe("done");
+      await waitForSession(client, session, (data) => data.context !== null, "the context");
+      expect((await entityData(client, "session", session)).context).toEqual({
+        used: context.used,
+        limit: context.limit,
+      });
+    });
 
-  test("a stop during a turn ends it as stopped, and the next turn is served", async () => {
-    const session = await open();
-    const from = client.events.length;
-    await client.client.call("sessions.send", { session, text: agent.slow });
-    await waitForAgentItem(client, session);
-    expect(await client.client.call("sessions.stop", { session })).toEqual({});
-    await waitForState(client, session, "stopped", from);
-    expect(lastOf(await items(session), "turn-end")).toMatchObject({ outcome: "stopped" });
-    expect(await turn(client, session, agent.reply.send)).toBe("done");
-  });
-
-  test("after the agent's process exits, the next turn resumes the conversation", async () => {
-    const session = await open();
-    expect(await turn(client, session, agent.resume.exit)).toBe("done");
-    await server?.waitForLog(
-      new RegExp(`^The agent process \\d+ of session ${session} ended`, "m"),
-    );
-    expect(await turn(client, session, agent.resume.history)).toBe("done");
-    expect(lastOf(await items(session), "agent")?.text).toMatch(agent.resume.resumed);
-  });
-
-  test.runIf(agent.approval)(
-    "an approval the person allows lets the call run, and one they deny does not",
-    async () => {
-      const approval = agent.approval!;
-      const session = await open(approval.mode);
-      for (const allows of [true, false]) {
-        const from = client.events.length;
-        await client.client.call("sessions.send", { session, text: approval.send });
-        const [request] = await waitForOpenRequests(client, session);
-        await client.client.call("sessions.answer", {
-          session,
-          request: request!.request,
-          answer: choose(request!, allows),
-        });
-        await waitForState(client, session, "done", from);
-        const answered = (await items(session)).find(
-          (item) => item.kind === "request" && item.request === request!.request,
-        );
-        expect(answered).toMatchObject({ outcome: "answered", choice: { allows } });
-        expect((await items(session)).at(-1)).toMatchObject(
-          allows ? approval.allowed : approval.denied,
-        );
-      }
-    },
-  );
-
-  test.runIf(agent.context)("the context the agent reports is the session's", async () => {
-    const context = agent.context!;
-    const session = await open();
-    expect(await turn(client, session, context.send)).toBe("done");
-    await waitForSession(client, session, (data) => data.context !== null, "the context");
-    expect((await entityData(client, "session", session)).context).toEqual({
-      used: context.used,
-      limit: context.limit,
+    test.runIf(agent.models)("the agent's models are listed", async () => {
+      await open();
+      const { models } = await client.client.call("agents.models", { agent: agent.agent });
+      expect(models.map((model) => model.id)).toEqual(agent.models);
     });
   });
 
-  test.runIf(agent.models)("the agent's models are listed", async () => {
-    await open();
-    const { models } = await client.client.call("agents.models", { agent: agent.agent });
-    expect(models.map((model) => model.id)).toEqual(agent.models);
-  });
-
-  test("a server that stops ends its agents, and after its restart the next turn resumes the conversation", async () => {
-    const session = await open();
-    expect(await turn(client, session, agent.reply.send)).toBe("done");
-    const pids = agentPids(server!, session);
-    expect(pids).not.toHaveLength(0);
+  test("a server that stops ends every agent, and after its restart each next turn resumes the conversation", async () => {
+    await serve();
+    const sessions = new Map<AgentCase, string>();
+    for (const agent of cases) {
+      const session = await startSession(client, agent.agent, project, agent.mode);
+      expect(await turn(client, session, agent.reply.send), agent.name).toBe("done");
+      sessions.set(agent, session);
+    }
+    const pids = [...sessions.values()].flatMap((session) => agentPids(server!, session));
+    expect(pids.length).toBeGreaterThanOrEqual(cases.length);
     await stop(server!);
     for (const pid of pids) await waitUntilGone(pid);
-    server = await start(agent.setup, { ...agent.env });
+    server = await start("every-agent", detached);
     client = await connect();
-    expect(await turn(client, session, agent.resume.history)).toBe("done");
-    expect(lastOf(await items(session), "agent")?.text).toMatch(agent.resume.resumed);
+    for (const [agent, session] of sessions) {
+      expect(await turn(client, session, agent.resume.history), agent.name).toBe("done");
+      expect(lastOf(await items(session), "agent")?.text, agent.name).toMatch(agent.resume.resumed);
+    }
   });
 });
 
-describe.each(cases)("the check of $name", (agent) => {
-  useSessionServers();
+const checkStates = ["outdated", "missing", "unknown", "signed-out"] as const;
 
-  const states = [
-    ["ready", agent.ready],
-    ["outdated", agent.outdated],
-    ["missing", agent.missing],
-    ["unknown", agent.unknown],
-    ["signed-out", agent.signedOut],
-  ] as const;
+const checkOf = (agent: AgentCase, state: (typeof checkStates)[number]) =>
+  state === "signed-out" ? agent.signedOut : agent[state];
 
-  test.each(states.filter(([, check]) => check !== undefined))("is %s", async (state, check) => {
-    await start(check!.setup, { ...agent.env });
+describe.each(checkStates)("an agent whose check is %s", (state) => {
+  useSessionServers("all");
+
+  const checked = cases.flatMap((agent) => {
+    const check = checkOf(agent, state);
+    return check ? [{ ...agent, check }] : [];
+  });
+
+  async function listAgents() {
+    await start(`agents-${state}`, detached);
     const client = await connect();
-    const { agents } = await client.client.call("agents.list", {});
-    const row = agents.find((each) => each.id === agent.agent);
+    return (await client.client.call("agents.list", {})).agents;
+  }
+
+  let listing: ReturnType<typeof listAgents> | undefined;
+
+  test.each(checked)("is listed so for $name", async ({ agent, check }) => {
+    const row = (await (listing ??= listAgents())).find((each) => each.id === agent);
     expect(row).toMatchObject({ state });
-    if (check!.version) expect(row).toMatchObject({ version: check!.version });
+    if (check.version) expect(row).toMatchObject({ version: check.version });
   });
 });
