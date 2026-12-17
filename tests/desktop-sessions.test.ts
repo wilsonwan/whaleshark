@@ -61,7 +61,7 @@ describe("sessions through a real server", () => {
     await mkdir(projectFolder, { recursive: true });
     const startServer = async (): Promise<ServerProcess> => {
       const started = startTestServer("sessions", ["run", "--data-dir", dataDir], {
-        env: { HOME: home },
+        env: { HOME: home, WHALESHARK_FAKE_PACED: "0" },
       });
       await started.waitForLog(/^Listening on /m);
       return started;
