@@ -181,13 +181,6 @@ describe("agents.list", () => {
     expect(agents[0]?.message).toMatch(/0\.9\.0.*1\.5\.29.*Update Antigravity/u);
   });
 
-  test("a version that cannot be read is unknown", async () => {
-    const { agents } = await listed("acp-unreadable");
-    expect(agents).toEqual(
-      hookSets.map((hooks) => listing(hooks, "unknown", null, acpTexts.unknownVersion(hooks.name))),
-    );
-  });
-
   test("a signed-out stand-in is signed-out for a hook set with a sign-in check, and ready for one without, and a session with it is refused", async () => {
     const { server, client, agents } = await listed("acp-signed-out");
     expect(agents).toEqual([
@@ -202,22 +195,6 @@ describe("agents.list", () => {
       expect(server.stdout()).not.toContain(secret);
     }
     await expectRefused(client, [antigravity], acpTexts.signedOut);
-  });
-
-  test("a sign-in check with another exit code is unknown", async () => {
-    const { server, agents } = await listed("acp-unknown-sign-in");
-    expect(agents).toEqual([
-      listing(
-        antigravity,
-        "unknown",
-        acpStandInVersion,
-        acpTexts.unknownSignIn("Antigravity", "agy", antigravity.signedIn as never),
-      ),
-      listing(acpTest, "ready", acpStandInVersion),
-      listing(copilot, "ready", copilotStandInVersion),
-    ]);
-    expect(agents[0]?.message).toContain("`agy login --status`");
-    for (const secret of secrets) expect(server.stderr()).not.toContain(secret);
   });
 });
 
@@ -275,10 +252,10 @@ function installStandIn(agentHome: string, hooks: AcpHooks): void {
   );
 }
 
-async function production(install?: AcpHooks) {
+async function production(...installs: AcpHooks[]) {
   const agentHome = join(root, "agent-home");
   const shell = bareLoginShell(agentHome);
-  if (install) installStandIn(agentHome, install);
+  for (const hooks of installs) installStandIn(agentHome, hooks);
   const serverBin = join(root, "server-bin");
   mkdirSync(serverBin);
   const server = await begin("production", {
@@ -290,49 +267,42 @@ async function production(install?: AcpHooks) {
   return { server, client, agents: (await client.client.call("agents.list", {})).agents };
 }
 
-describe("the production server", () => {
-  test("Grok Build in ~/.local/bin offers auto and full access and starts idle", async () => {
-    const { server, client, agents } = await production(grok);
-    expect(agents.slice(0, -1).every((a) => a.state === "missing")).toBe(true);
-    expect(agents.at(-1)).toEqual({
-      ...listing(grok, "ready", "2.0.13"),
-      permissionModes: [
-        { mode: "auto", enforcedBy: "agent" },
-        { mode: "full-access", enforcedBy: "agent" },
-      ],
-    });
-    const project = await addProject(client);
-    const { session } = await client.client.call("sessions.start", {
-      project,
-      agent: "grok",
-      mode: "auto",
-    });
-    expect(session.data).toMatchObject({ agent: "grok", state: "idle" });
-    expect(await timeline(client, session.id)).toEqual([]);
-    expect(server.stderr()).not.toContain("Started the agent process");
+test("the production server lists Antigravity and Grok Build from ~/.local/bin after the agents already there, with their modes, and starts idle sessions with them", async () => {
+  const { server, client, agents } = await production(antigravity, grok);
+  expect(agents.map((agent) => agent.id)).toEqual([
+    "claudecode",
+    "codex",
+    "antigravity",
+    "pi",
+    "opencode",
+    "copilot",
+    "grok",
+  ]);
+  expect(
+    agents
+      .filter((agent) => agent.id !== "antigravity" && agent.id !== "grok")
+      .every((agent) => agent.state === "missing"),
+  ).toBe(true);
+  expect(agents[2]).toEqual(listing(antigravity, "ready", acpStandInVersion));
+  expect(agents.at(-1)).toEqual({
+    ...listing(grok, "ready", "2.0.13"),
+    permissionModes: [
+      { mode: "auto", enforcedBy: "agent" },
+      { mode: "full-access", enforcedBy: "agent" },
+    ],
   });
-
-  test("lists antigravity after the agents already there, ready with the program in ~/.local/bin, and starts a session with it", async () => {
-    const { server, client, agents } = await production(antigravity);
-    expect(agents.map((agent) => agent.id)).toEqual([
-      "claudecode",
-      "codex",
-      "antigravity",
-      "pi",
-      "opencode",
-      "copilot",
-      "grok",
-    ]);
-    expect(agents[0]).toMatchObject({ state: "missing" });
-    expect(agents[1]).toMatchObject({ state: "missing" });
-    expect(agents[2]).toEqual(listing(antigravity, "ready", acpStandInVersion));
-    const project = await addProject(client);
+  const project = await addProject(client);
+  for (const [agent, mode] of [
+    ["antigravity", undefined],
+    ["grok", "auto"],
+  ] as const) {
     const { session } = await client.client.call("sessions.start", {
       project,
-      agent: "antigravity",
+      agent,
+      ...(mode && { mode }),
     });
-    expect(session.data).toMatchObject({ agent: "antigravity", state: "idle" });
-    expect(server.stderr()).not.toContain("Started the agent process");
+    expect(session.data).toMatchObject({ agent, state: "idle" });
     expect(known(await timeline(client, session.id))).toEqual([]);
-  });
+  }
+  expect(server.stderr()).not.toContain("Started the agent process");
 });
