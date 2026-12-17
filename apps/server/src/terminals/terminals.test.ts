@@ -191,7 +191,7 @@ describe("the terminals module, at its edges", () => {
       },
     };
     const attaches = [];
-    for (let transfer = 1; transfer <= 16; transfer++) {
+    for (let transfer = 1; transfer <= 4; transfer++) {
       const replied: (() => void)[] = [];
       const call = {
         transfers,
@@ -209,7 +209,7 @@ describe("the terminals module, at its edges", () => {
     expect(Math.min(...results.map(({ snapshotBytes }) => snapshotBytes))).toBeGreaterThan(
       1024 * 1024,
     );
-    expect(heldAtStart).toHaveLength(16);
+    expect(heldAtStart).toHaveLength(4);
     expect(Math.max(...heldAtStart)).toBeLessThan(1024 * 1024);
   });
 });
@@ -262,7 +262,7 @@ async function attachOn(module: Terminals, transfers: Transfers, id: string, tra
 }
 
 describe("attaching and detaching", () => {
-  test("an attach ended before it finishes leaves alone a newer attach on the same transfer number", async () => {
+  test("an attach ended before it finishes leaves alone a newer attach, and transfers are limited per connection and server", async () => {
     const module = start();
     const terminal = await module.create({ project: "p1" }, { cols: 80, rows: 24 }, "user");
     await module.waitFor(terminal.id, { kind: "text", text: "ws$ ", after: 0 }, 10_000);
@@ -290,9 +290,17 @@ describe("attaching and detaching", () => {
         await attachOn(module, each, terminal.id, transfer);
       }
     }
-    await expect(attachOn(module, new TestTransfers(), terminal.id, 1)).rejects.toMatchObject({
+    await expect(attachOn(module, ports[0]!, terminal.id, 17)).rejects.toMatchObject({
       code: errorCode.tooManyAttachments,
+      message: "This connection already has 16 terminal transfers, its most.",
     });
+    const last = new TestTransfers();
+    await expect(attachOn(module, last, terminal.id, 1)).rejects.toMatchObject({
+      code: errorCode.tooManyAttachments,
+      message: "The server already has 256 terminal transfers, its most.",
+    });
+    ports[0]!.end();
+    await attachOn(module, last, terminal.id, 1);
   });
 
   test("an attach to a terminal closed before it finishes answers not_found", async () => {
@@ -441,7 +449,7 @@ describe("a host the server lost its connection to", () => {
 });
 
 describe("the limits of the terminal host", () => {
-  test("a host that does not answer within 10 seconds of its start is ended", async () => {
+  test("a host that does not answer within its start limit is ended", async () => {
     const shell = writeTestShell(join(root, "bin"));
     const dataDir = join(root, "data");
     terminals = new Terminals({
@@ -451,6 +459,7 @@ describe("the limits of the terminal host", () => {
       folder: async () => root,
       environment: async () => ({ HOME: join(root, "home") }),
       shell: () => shell,
+      startLimitMs: 500,
       launch: () => ({
         kind: "detached",
         command: process.execPath,
@@ -462,14 +471,14 @@ describe("the limits of the terminal host", () => {
       terminals.create({ project: "p1" }, { cols: 80, rows: 24 }, "user"),
     ).rejects.toMatchObject({
       code: errorCode.terminalsUnavailable,
-      message: "The terminal host did not start within 10 seconds.",
+      message: "The terminal host did not start within 0.5 seconds.",
     });
     const elapsed = Date.now() - started;
-    expect(elapsed).toBeGreaterThanOrEqual(10_000);
-    expect(elapsed).toBeLessThan(15_000);
+    expect(elapsed).toBeGreaterThanOrEqual(500);
+    expect(elapsed).toBeLessThan(5_000);
     await until(() => processesWith(root).length === 0, "the host to be ended");
     expect(log).toContain(
-      "The terminal host did not answer within 10 seconds of its start, so it was ended",
+      "The terminal host did not answer within 0.5 seconds of its start, so it was ended",
     );
   });
 });

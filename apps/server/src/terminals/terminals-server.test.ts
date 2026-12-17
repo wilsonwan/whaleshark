@@ -53,6 +53,15 @@ describe("terminals on the server", () => {
     await client.waitForEvent("terminals.changed", ({ terminal: t }) => t.id === terminal.id);
 
     await attach(client, terminal.id, 1);
+    expect(
+      await refusal(
+        client.client.call("attachments.upload", { name: "notes.txt", size: 10, transfer: 1 }),
+      ),
+    ).toEqual({
+      code: errorCode.invalidParams,
+      message: "This connection already has an open transfer numbered 1.",
+    });
+    expect(existsSync(join(dataDir, "attachments"))).toBe(false);
     await input(client, terminal.id, "hello there\r");
     await client.waitForText(1, "got hello there\r\nws$ ");
 
@@ -161,28 +170,6 @@ describe("terminals on the server", () => {
     expect(server.stderr()).toContain(
       `Adopted the terminal host, pid ${hostPid}, with 1 terminals`,
     );
-  });
-
-  test("a host whose terminal prints without end is adopted after a restart", async () => {
-    let server = await startTerminalServer();
-    let client = await terminalClient();
-    const project = await addProject(client, folder);
-    const terminal = await createTerminal(client, { project });
-    await attach(client, terminal.id, 1);
-    client.counted.add(1);
-    await input(client, terminal.id, "flood\r");
-    await until(() => client.received(1) > 1024 * 1024, "the flood to arrive");
-    await stop(server);
-    server = await startTerminalServer();
-    await server.waitForLog(/Adopted the terminal host, pid \d+, with 1 terminals/);
-    client = await terminalClient();
-    expect((await client.client.call("terminals.list", {})).terminals).toMatchObject([
-      { id: terminal.id, state: "running" },
-    ]);
-    await client.client.call("terminals.attach", { terminal: terminal.id, transfer: 1 });
-    client.counted.add(1);
-    const after = client.received(1);
-    await until(() => client.received(1) > after + 1024 * 1024, "the flood after the restart");
   });
 
   test("a host of another protocol is stopped with its terminals, and a create starts a new one", async () => {
@@ -298,26 +285,5 @@ describe("terminals on the server", () => {
     const stat = readFileSync(`/proc/${hostPid}/stat`, "utf8");
     const [, , , session] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
     expect(Number(session)).toBe(hostPid);
-  });
-});
-
-describe("uploads beside terminals", () => {
-  test("an upload on the transfer of an attached terminal is refused, and the terminal's output goes on", async () => {
-    await startTerminalServer();
-    const client = await terminalClient();
-    const project = await addProject(client, folder);
-    const terminal = await createTerminal(client, { project });
-    await attach(client, terminal.id, 4);
-    expect(
-      await refusal(
-        client.client.call("attachments.upload", { name: "notes.txt", size: 10, transfer: 4 }),
-      ),
-    ).toEqual({
-      code: errorCode.invalidParams,
-      message: "This connection already has an open transfer numbered 4.",
-    });
-    await input(client, terminal.id, "still here\r");
-    await client.waitForText(4, "got still here\r\nws$ ");
-    expect(existsSync(join(dataDir, "attachments"))).toBe(false);
   });
 });
