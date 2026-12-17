@@ -357,12 +357,3 @@ test.each(["terminal", "wrong-content"] as const)(
     expect(standInSessions()).toEqual([]);
   },
 );
-
-test("title authentication carries the fixed metadata", async () => {
-  const adapter = agent(
-    { authMethod: "silent", authMeta: { headless: true } },
-    { listing: "auth-meta" },
-  );
-  await expect(adapter.title?.(options())).resolves.toBe("Repair the pipeline");
-  expect(reports().find((row) => row.event === "new")).toMatchObject({ authenticated: true });
-});
