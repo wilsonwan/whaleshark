@@ -28,7 +28,7 @@ function shellPid(text: string): number {
 }
 
 describe("terminals on the server", () => {
-  test("a project's and a session's terminal are created, attached, typed into, resized, exited and closed", async () => {
+  test("a project's and a session's terminal are created, attached, typed into, resized, exited and closed, and two clients share one", async () => {
     const server = await startTerminalServer();
     const client = await terminalClient();
     expect((await client.client.call("terminals.list", { watch: true })).terminals).toEqual([]);
@@ -140,6 +140,30 @@ describe("terminals on the server", () => {
     expect(lines).toContain(`Terminal ${terminal.id} of project "${project}" exited with code 3`);
     expect(lines).toContain(`Closed terminal ${terminal.id} of project "${project}"`);
     expect(lines.filter((line) => line.includes(root))).toEqual([]);
+
+    const other = await terminalClient();
+    const shared = await createTerminal(client, { project });
+    await attach(client, shared.id, 7);
+    await attach(other, shared.id, 7);
+    await attach(other, shared.id, 8);
+    expect(
+      (await refusal(other.client.call("terminals.attach", { terminal: shared.id, transfer: 8 })))
+        .code,
+    ).toBe(errorCode.invalidParams);
+    await input(client, shared.id, "shared\r");
+    for (const [each, transfer] of [
+      [client, 7],
+      [other, 7],
+      [other, 8],
+    ] as const) {
+      await each.waitForText(transfer, "got shared\r\n");
+    }
+    await other.client.call("terminals.detach", { transfer: 8 });
+    await other.client.call("terminals.detach", { transfer: 99 });
+    client.close();
+    await input(other, shared.id, "after\r");
+    await other.waitForText(7, "got after\r\n");
+    expect(other.text(8)).not.toContain("got after");
   });
 
   test("a terminal survives a restart of the server, with its screen and its shell", async () => {
@@ -167,39 +191,6 @@ describe("terminals on the server", () => {
     expect(server.stderr()).toContain(
       `Adopted the terminal host, pid ${hostPid}, with 1 terminals`,
     );
-  });
-
-  test("two clients attached to one terminal see the same output, and one leaving changes nothing for the other", async () => {
-    await startTerminalServer();
-    const first = await terminalClient();
-    const second = await terminalClient();
-    const project = await addProject(first, folder);
-    const terminal = await createTerminal(first, { project });
-    await attach(first, terminal.id, 7);
-    await attach(second, terminal.id, 7);
-    await attach(second, terminal.id, 8);
-    expect(
-      (
-        await refusal(
-          second.client.call("terminals.attach", { terminal: terminal.id, transfer: 8 }),
-        )
-      ).code,
-    ).toBe(errorCode.invalidParams);
-
-    await input(first, terminal.id, "shared\r");
-    for (const [client, transfer] of [
-      [first, 7],
-      [second, 7],
-      [second, 8],
-    ] as const) {
-      await client.waitForText(transfer, "got shared\r\n");
-    }
-    await second.client.call("terminals.detach", { transfer: 8 });
-    await second.client.call("terminals.detach", { transfer: 99 });
-    first.close();
-    await input(second, terminal.id, "after\r");
-    await second.waitForText(7, "got after\r\n");
-    expect(second.text(8)).not.toContain("got after");
   });
 
   test("a server under the service manager started through the test entry starts its host detached", async () => {

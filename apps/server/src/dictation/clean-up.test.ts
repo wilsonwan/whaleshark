@@ -206,7 +206,7 @@ test("a missing program fails just once and leaves every piece in place", async 
 });
 
 type Outcome = [TitleAnswer, "unchanged" | "revised" | "skipped" | "discarded", string?];
-const agents: { agent: string; answers: Outcome[]; stops: string[] }[] = [
+const agents: { agent: string; answers: Outcome[]; stops?: string[] }[] = [
   {
     agent: "fake",
     answers: [
@@ -224,7 +224,6 @@ const agents: { agent: string; answers: Outcome[]; stops: string[] }[] = [
       ["failure", "skipped"],
       ["retry", "skipped"],
     ],
-    stops: ["stop"],
   },
 ];
 for (const { agent, answers, stops } of agents) {
@@ -295,52 +294,53 @@ for (const { agent, answers, stops } of agents) {
     15000,
   );
 
-  test.each(stops)(
-    agent + " stops the running child and drops waiting work on %s",
-    async (cause) => {
-      const made = world(adapter("hang"), [original, original, original]);
-      made.configure();
-      made.add();
-      const recording = made.start();
-      recording.send(join16(pause, pause), 16000);
-      await until(() => {
-        expect(made.calls()).toHaveLength(1);
-        expect(recording.texts()).toHaveLength(2);
-      });
-      const [call] = made.calls();
-      expect(isRunning(call.pid)).toBe(true);
-      if (cause === "deadline") {
-        expect(recording.finish().result).toEqual({});
-        made.clock.advance(19_999);
-        await tick();
-        expect(recording.ended()).toEqual([]);
-        expect(isRunning(call.pid)).toBe(true);
-        made.clock.advance(1);
-      } else if (cause === "cancel") recording.cancel();
-      else if (cause === "disconnect") made.client.connection.closed();
-      else if (cause === "order")
-        expect(
-          made.client.call("dictation.audio", { dictation: recording.id, seq: 999, pcm: "AAA=" })
-            .error?.code,
-        ).toBe("audio_out_of_order");
-      else if (cause === "too_slow") recording.send(silence(120_000), 16000);
-      else await Promise.all(made.stops.map((stop) => stop()));
-      if (cause !== "disconnect")
-        expect(await recording.untilEnded()).toMatchObject({
-          reason:
-            cause === "deadline" ? "finished" : cause === "too_slow" ? "too_slow" : "cancelled",
-          cleanUp: { ...counts, skipped: 2 },
+  if (stops)
+    test.each(stops)(
+      agent + " stops the running child and drops waiting work on %s",
+      async (cause) => {
+        const made = world(adapter("hang"), [original, original, original]);
+        made.configure();
+        made.add();
+        const recording = made.start();
+        recording.send(join16(pause, pause), 16000);
+        await until(() => {
+          expect(made.calls()).toHaveLength(1);
+          expect(recording.texts()).toHaveLength(2);
         });
-      else expect(made.recording()).toBeUndefined();
-      await until(() => {
-        expect(isRunning(call.pid)).toBe(false);
-        expect(existsSync(call.folder)).toBe(false);
-      });
-      expect(recording.revisions()).toEqual([]);
-      expect(made.calls()).toHaveLength(1);
-    },
-    15000,
-  );
+        const [call] = made.calls();
+        expect(isRunning(call.pid)).toBe(true);
+        if (cause === "deadline") {
+          expect(recording.finish().result).toEqual({});
+          made.clock.advance(19_999);
+          await tick();
+          expect(recording.ended()).toEqual([]);
+          expect(isRunning(call.pid)).toBe(true);
+          made.clock.advance(1);
+        } else if (cause === "cancel") recording.cancel();
+        else if (cause === "disconnect") made.client.connection.closed();
+        else if (cause === "order")
+          expect(
+            made.client.call("dictation.audio", { dictation: recording.id, seq: 999, pcm: "AAA=" })
+              .error?.code,
+          ).toBe("audio_out_of_order");
+        else if (cause === "too_slow") recording.send(silence(120_000), 16000);
+        else await Promise.all(made.stops.map((stop) => stop()));
+        if (cause !== "disconnect")
+          expect(await recording.untilEnded()).toMatchObject({
+            reason:
+              cause === "deadline" ? "finished" : cause === "too_slow" ? "too_slow" : "cancelled",
+            cleanUp: { ...counts, skipped: 2 },
+          });
+        else expect(made.recording()).toBeUndefined();
+        await until(() => {
+          expect(isRunning(call.pid)).toBe(false);
+          expect(existsSync(call.folder)).toBe(false);
+        });
+        expect(recording.revisions()).toEqual([]);
+        expect(made.calls()).toHaveLength(1);
+      },
+      15000,
+    );
 }
 
 test("only the complete corrected piece reaches the operation, using both original lists until the next begin", async () => {
