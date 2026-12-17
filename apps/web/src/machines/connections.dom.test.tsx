@@ -2,7 +2,6 @@ import { placeNative } from "../shell/place-native";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { readDesktop, type Prompt } from "../desktop/desktop";
-import type { ServerState } from "../desktop/server";
 import { createServerSource } from "../sessions/server-source";
 import { resetOverlays } from "../shell/overlays";
 import { renderApp } from "../test/app";
