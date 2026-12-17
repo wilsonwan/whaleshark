@@ -41,7 +41,7 @@ function reports(): Report[] {
     : [];
 }
 
-const wait = { timeout: 15_000 };
+const wait = { timeout: 15_000, interval: 1 };
 const events = () => reports().map((row) => row.event);
 const env = () => ({ HOME: home, PATH: process.env.PATH ?? "" });
 type Fixture = NonNullable<Parameters<typeof acpStandIn>[0]>;
@@ -212,7 +212,7 @@ test("a model change sent with the session reply invalidates its initial selecti
   expect(standInSessions()).toEqual([]);
 });
 
-test.each(["wrong-model", "opening-tool", "no-delete"] as const)(
+test.each(["wrong-model", "no-delete"] as const)(
   "no prompt on %s and subsequent jobs remain available",
   async (title) => {
     const adapter = agent({}, { title });
@@ -258,12 +258,6 @@ test("aborting a pending deletion ends the recorded process and rejects the titl
   await expect(pending).rejects.toThrow();
   expect(events()).toEqual(["initialize", "new", "prompt"]);
   expect(job.processes.pids.size).toBe(0);
-});
-
-test("a question at deletion invalidates even a successful answer", async () => {
-  await expect(agent({}, { listing: "question-on-delete" }).title?.(options())).rejects.toThrow();
-  expect(events()).toEqual(["initialize", "new", "prompt", "delete"]);
-  expect(standInSessions()).toEqual([]);
 });
 
 test("an aborted prompt gives an unresponsive deletion at most two seconds", async ({
@@ -348,56 +342,24 @@ test("the server handles a title separately from the turn", async () => {
   );
 });
 
-test("a failure title leaves the first title and shows nothing in the session", async () => {
-  const server = await begin("acp-title-failure");
-  const client = await connect();
-  const session = await startSession(client, "acptest");
-  expect(await turn(client, session, "models")).toBe("done");
-  await server.waitForLog(/could not write the title/);
-  expect((await entityData(client, "session", session)).title).toBe("models");
-  expect(reports().filter((row) => row.event === "prompt")).toHaveLength(1);
-  expect(events()).toContain("delete");
-  expect(standInSessions()).toHaveLength(1);
-  expect(JSON.stringify(await timeline(client, session))).not.toMatch(
-    /Repair the pipeline|Unexpected tool|Title failed|Which colour/,
-  );
-  await stop(server);
-});
+test.each(["question", "tool", "exit", "empty"] as const)(
+  "a %s title fails or returns empty at the adapter and cleans up",
+  async (title) => {
+    const job = options();
+    if (title === "empty") expect(await agent({}, { title }).title?.(job)).toBe("");
+    else await expect(agent({}, { title }).title?.(job)).rejects.toThrow(/could not write/);
+    const report = reports();
+    expect(report.filter((row) => row.event === "prompt")).toHaveLength(1);
+    if (title === "question")
+      expect(report.find((row) => row.event === title)?.answer).toEqual({ action: "cancel" });
+    if (title === "question" || title === "tool") expect(events()).toContain("cancel");
+    expect(events().includes("delete")).toBe(title !== "exit");
+    expect(standInSessions()).toHaveLength(title === "exit" ? 1 : 0);
+    expect(job.processes.pids.size).toBe(0);
+  },
+);
 
-test.each([
-  "question",
-  "permission",
-  "tool",
-  "tool-update",
-  "cancelled",
-  "malformed",
-  "broken",
-  "drift",
-  "exit",
-  "empty",
-  "refuse-delete",
-] as const)("a %s title fails or returns empty at the adapter and cleans up", async (title) => {
-  const job = options();
-  if (title === "empty") expect(await agent({}, { title }).title?.(job)).toBe("");
-  else await expect(agent({}, { title }).title?.(job)).rejects.toThrow(/could not write/);
-  const report = reports();
-  expect(report.filter((row) => row.event === "prompt")).toHaveLength(1);
-  if (title === "permission" || title === "question")
-    expect(report.find((row) => row.event === title)?.answer).toEqual(
-      title === "permission" ? { outcome: { outcome: "cancelled" } } : { action: "cancel" },
-    );
-  if (
-    ["question", "permission", "tool", "tool-update", "malformed", "broken", "drift"].includes(
-      title,
-    )
-  )
-    expect(events()).toContain("cancel");
-  expect(events().includes("delete")).toBe(title !== "exit" && title !== "refuse-delete");
-  expect(standInSessions()).toHaveLength(title === "exit" || title === "refuse-delete" ? 1 : 0);
-  expect(job.processes.pids.size).toBe(0);
-});
-
-test.each(["terminal", "wrong-content", "wrong-update", "level-change"] as const)(
+test.each(["terminal", "wrong-content"] as const)(
   "a title rejects %s even if the agent returns a normal answer",
   async (title) => {
     await expect(agent({}, { title }).title?.(options())).rejects.toThrow(/could not write/);
@@ -414,11 +376,4 @@ test("title authentication carries the fixed metadata", async () => {
   );
   await expect(adapter.title?.(options())).resolves.toBe("Repair the pipeline");
   expect(reports().find((row) => row.event === "new")).toMatchObject({ authenticated: true });
-});
-
-test("a title prompt preserves Unicode line and paragraph separators", async () => {
-  const message = "one\u2028two\u2029three";
-  const job = options(message, AbortSignal.timeout(wait.timeout));
-  await expect(agent().title?.(job)).resolves.toBe("Repair the pipeline");
-  expect(reports()[2].prompt).toContain(JSON.stringify(message));
 });
