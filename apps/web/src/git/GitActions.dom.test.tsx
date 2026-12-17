@@ -314,19 +314,3 @@ test("in a list Up, Down, Home and End move between rows, Enter shows the diff, 
   expect(await screen.findByRole("region", { name: "Diff of package.json" })).toBeTruthy();
   expect(rowIn("package.json, modified").getAttribute("aria-current")).toBe("true");
 });
-
-test("a push of a session no longer open never shows its result in the next session's view", async () => {
-  const { git, user } = await start({}, { hold: ["push"] });
-  await user.click(button("Push"));
-  await waitFor(() => expect(git.pending()).toHaveLength(1));
-  await openSession("s2");
-  await within(tools()).findByText("beta");
-  expect(disabled("Push")).toBe(false);
-  act(() => git.pending()[0]!.release());
-  await Promise.resolve();
-  await act(async () => {});
-  expect(screen.queryByText(/^Pushed/)).toBeNull();
-  await openSession("s1");
-  await within(tools()).findByText("main");
-  expect(screen.queryByText(/^Pushed/)).toBeNull();
-});

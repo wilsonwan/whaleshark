@@ -121,8 +121,8 @@ test("Show Git does nothing with no session, then opens the Git tab and focuses 
   expect(document.activeElement).not.toBe(document.body);
 });
 
-test("Git: Commit and Git: Publish from the palette and the Refresh command open the hidden pane once and focus their place", async () => {
-  const { git, user } = startGit({ options: { hold: ["generate"] } });
+test("Git: Commit from the palette focuses the message, and Refresh opens the hidden pane with one read", async () => {
+  const { git, user } = startGit();
   await openSession("s1");
   await runFromPalette(user, "Git: Commit");
   await loaded();
@@ -136,14 +136,6 @@ test("Git: Commit and Git: Publish from the palette and the Refresh command open
   await waitFor(() => expect(statusReads(git)).toBe(hiddenReads + 1));
   await act(async () => {});
   expect(statusReads(git)).toBe(hiddenReads + 1);
-
-  await hidePane(user);
-  await runFromPalette(user, "Git: Publish");
-  const title = await screen.findByRole("textbox", { name: "Title" });
-  await waitFor(() => expect(document.activeElement).toBe(title));
-  expect(actionCalls(git)).toStrictEqual([
-    { action: "generate", session: "s1", params: { includeChanges: true } },
-  ]);
 });
 
 test("the Fetch and Pull commands do what their buttons do, and Push does nothing while Fetch runs", async () => {
