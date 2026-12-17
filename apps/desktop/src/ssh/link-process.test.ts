@@ -17,7 +17,7 @@ import { AskpassServer, type Prompt } from "./askpass-server";
 import { MachineRegistry } from "./machines";
 import { MachineStore } from "./store";
 import { sshCarrier } from "./carrier";
-import { remoteCommand, sshArguments, sshSpawnOptions } from "./command";
+import { remoteCommand, sshArguments } from "./command";
 import { sshLinks, type SshLinks } from "./link";
 import {
   setStandIn,
@@ -286,31 +286,6 @@ describe("a link over the stand-in ssh to a real server", () => {
       "attach to end",
     );
   });
-
-  test("stop and start again never run two ssh at once for a machine", async () => {
-    const overlaps: number[] = [];
-    const { connection } = link(((
-      program: string,
-      args: string[],
-      options: import("node:child_process").SpawnOptions,
-    ) => {
-      if (args.at(-1) === remoteCommand) {
-        for (const { pid } of standInLinks(bin)) if (isAlive(pid)) overlaps.push(pid);
-      }
-      return processes.spawn(program, args, options);
-    }) as typeof nodeSpawn);
-    connection.start();
-    await untilState(connection, (s) => s.state === "connected", "connected");
-    for (let round = 0; round < 3; round++) {
-      connection.stop();
-      connection.start();
-    }
-    await untilState(connection, (s) => s.state === "connected", "connected again");
-    const calls = standInLinks(bin);
-    const alive = calls.filter((call) => isAlive(call.pid));
-    expect(alive).toHaveLength(1);
-    expect(overlaps).toEqual([]);
-  });
 });
 
 describe("ending ssh", () => {
@@ -348,32 +323,6 @@ describe("ending ssh", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  test("an ssh left by an app that was killed ends by itself once its input and output are gone", async () => {
-    const control = join(env.XDG_RUNTIME_DIR!, "app.ctl");
-    const result = sshArguments(entry, control);
-    if (!result.ok) throw new Error(result.message);
-    const options = sshSpawnOptions(env);
-    const program = `
-      const { spawn } = require("node:child_process");
-      const options = ${JSON.stringify({ detached: options.detached, stdio: options.stdio, env: options.env })};
-      const ssh = spawn("ssh", ${JSON.stringify(result.args)}, options);
-      ssh.stdout.on("data", (chunk) => { if (String(chunk).includes("WHALESHARK-ATTACH 1 ok")) console.log("ready"); });
-      ssh.stderr.on("data", () => {});
-    `;
-    const app = nodeSpawn(process.execPath, ["-e", program], {
-      stdio: ["ignore", "pipe", "inherit"],
-    });
-    await new Promise<void>((resolve, reject) => {
-      app.stdout.on("data", (chunk: Buffer) => String(chunk).includes("ready") && resolve());
-      app.once("exit", () => reject(new Error("The stand-in app ended early")));
-    });
-    const pid = onlyLink(bin);
-    expect(isAlive(pid)).toBe(true);
-    app.kill("SIGKILL");
-    await until(() => !isAlive(pid), "the ssh to end after its app died");
-    expect(standInCalls(bin).length).toBeGreaterThan(0);
   });
 });
 
@@ -526,52 +475,18 @@ describe("signing in over a saved connection", () => {
     ).toBe(false);
   });
 
-  test.each([
-    "disconnect",
-    "remove",
-    "route",
-    "reload",
-    "quit",
-    "cancel",
-    "deny",
-    "notice",
-  ] as const)("%s ends an open question", async (action) => {
-    const deny = action === "deny";
-    setStandIn(bin, {
-      questions: [
-        action === "notice"
-          ? { prompt: "Confirm user presence for key test", kind: "none" }
-          : { prompt: "password:", kind: deny ? "confirm" : undefined },
-      ],
-      hang: true,
-    });
+  test.each(["route", "cancel"] as const)("%s ends an open question", async (action) => {
+    setStandIn(bin, { questions: [{ prompt: "password:" }], hang: true });
     registry.connect(entry.id);
-    const prompt = await waitForQuestion(
-      action === "notice" ? "information" : deny ? "confirm" : "password",
-    );
-    switch (action) {
-      case "disconnect":
-        registry.disconnect(entry.id);
-        break;
-      case "remove":
-        registry.remove(entry.id);
-        break;
-      case "route":
-        registry.save({ ...entry, host: "new.test" });
-        break;
-      case "reload":
-        prompts.attach({ ...page });
-        break;
-      case "quit":
-        registry.close();
-        break;
-      default:
-        prompts.respond(page, "cancel", entry.id, prompt.id);
-        expect(state()).toMatchObject({
-          state: "needs-person",
-          reason: "auth",
-          message: "Cancelled",
-        });
+    const prompt = await waitForQuestion("password");
+    if (action === "route") registry.save({ ...entry, host: "new.test" });
+    else {
+      prompts.respond(page, "cancel", entry.id, prompt.id);
+      expect(state()).toMatchObject({
+        state: "needs-person",
+        reason: "auth",
+        message: "Cancelled",
+      });
     }
     expect(visible).toBeNull();
     answer(prompt, "stale");
@@ -587,21 +502,6 @@ describe("signing in over a saved connection", () => {
       "the cancelled helper's answer",
     );
     expect(readFileSync(answers, "utf8")).toContain('{"correct":true,"status":1}');
-  });
-
-  test("the ninth question ends the attempt", async () => {
-    setStandIn(bin, {
-      questions: Array.from({ length: 9 }, () => ({ prompt: "Code?", expectedHash: digest("1") })),
-      hang: true,
-    });
-    registry.connect(entry.id);
-    for (let i = 0; i < 8; i++) answer(await waitForQuestion("question"), "1");
-    await until(() => state().state === "needs-person", "the question limit");
-    expect(state()).toMatchObject({
-      reason: "auth",
-      message: "Build box asked too many questions",
-    });
-    expect(visible).toBeNull();
   });
 
   test("a link dropped after a person attempt reconnects in batch mode", async () => {

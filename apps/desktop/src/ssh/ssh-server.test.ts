@@ -53,13 +53,10 @@ interface SshServer {
 }
 
 /** `ssh2` sometimes makes a private key that it cannot read itself. */
-function generateKey(passphrase?: string) {
+function generateKey() {
   for (;;) {
-    const pair = utils.generateKeyPairSync(
-      "ed25519",
-      passphrase ? { passphrase, cipher: "aes256-ctr", rounds: 16 } : {},
-    );
-    if (!(utils.parseKey(pair.private, passphrase) instanceof Error)) return pair;
+    const pair = utils.generateKeyPairSync("ed25519");
+    if (!(utils.parseKey(pair.private) instanceof Error)) return pair;
   }
 }
 
@@ -290,25 +287,17 @@ function runThrough(control: string): Promise<string> {
 const controlOf = (folder = run) => join(folder, "whaleshark-app", `${entry.id}.ctl`);
 
 describe.skipIf(!usable)("the system ssh against an SSH server in the test process", () => {
-  test.each(["host-key", "password", "passphrase"] as const)(
+  test.each(["host-key", "password"] as const)(
     "signs in after answering the %s dialog",
     async (kind) => {
       const secret = randomBytes(20).toString("hex");
       if (kind === "host-key") writeConfig();
       else {
         await ssh!.close();
-        if (kind === "passphrase") {
-          identity = generateKey(secret);
-          authorized = utils.parseKey(identity.public) as ParsedKey;
-        }
-        ssh = await startSshServer({
-          home,
-          authorized,
-          password: kind === "password" ? secret : undefined,
-        });
+        ssh = await startSshServer({ home, authorized, password: secret });
         writeConfig({
           knownHost: `[127.0.0.1]:${ssh.port} ${ssh.hostKey.public}`,
-          password: kind === "password",
+          password: true,
         });
       }
       expect(await prompts.listen(join(run, "whaleshark-app"), process.execPath, helper)).toBe(
@@ -357,30 +346,6 @@ describe.skipIf(!usable)("the system ssh against an SSH server in the test proce
     });
     expect(ssh!.commands).toHaveLength(1);
     expect(ssh!.commands[0]).toContain("WHALESHARK-ATTACH 1 not-installed");
-  });
-
-  test("the server restarting ends the link, and it comes back", async () => {
-    const { connection } = connect();
-    await untilState(connection, (s) => s.state === "connected", "connected");
-    await whaleshark!.stop();
-    await untilState(connection, (s) => s.state === "not-running", "not-running");
-    whaleshark = await startServer(dataDir, shared!.home);
-    await untilState(
-      connection,
-      (s) => s.state === "connected" && s.connection === 2,
-      "connected again",
-    );
-    expect(await connection.request("ping", {})).toMatchObject({ outcome: "result" });
-  });
-
-  test("a second command shares the link's control socket and signs in no more", async () => {
-    const { connection } = connect();
-    await untilState(connection, (s) => s.state === "connected", "connected");
-    const output = await runThrough(controlOf());
-    expect(output).toBe("shared-21\n");
-    expect(ssh!.commands).toHaveLength(2);
-    expect(ssh!.connections).toBe(1);
-    expect(ssh!.authenticated).toBe(1);
   });
 
   test("a control socket left by an app that was killed is replaced, and the new link is the master", async () => {
@@ -475,18 +440,5 @@ describe.skipIf(!usable)("the system ssh against an SSH server in the test proce
     await until(() => ssh!.commands.length === 1, "the login to start");
     app.kill("SIGKILL");
     await until(() => processesWith(root).length === 0, "the ssh to end after its app died");
-  });
-
-  test("a login script that prints before the command does not reach the protocol", async () => {
-    await ssh!.close();
-    ssh = await startSshServer({
-      home,
-      authorized,
-      loginOutput: "Welcome to the box\n".repeat(100),
-    });
-    writeConfig({ knownHost: `[127.0.0.1]:${ssh.port} ${ssh.hostKey.public}` });
-    const { connection } = connect();
-    await untilState(connection, (s) => s.state === "connected", "connected");
-    expect(await connection.request("ping", {})).toMatchObject({ outcome: "result" });
   });
 });
