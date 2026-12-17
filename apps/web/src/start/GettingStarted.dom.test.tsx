@@ -7,7 +7,6 @@ import { createServerSource } from "../sessions/server-source";
 import { renderApp } from "../test/app";
 import { agent, connectedState, fakeServer, flush, liveSource, result } from "../test/server";
 import { gettingStartedDone } from "./progress";
-import { getOverlays, openAddProject, resetOverlays, showAddedProject } from "../shell/overlays";
 
 beforeEach(() => localStorage.clear());
 
@@ -27,27 +26,9 @@ async function answerAgents(fake: ReturnType<typeof fakeServer>, ready = true) {
   await flush();
 }
 
-test("a fresh profile opens on Getting started, with the server step done and Start disabled", async () => {
+test("a fresh profile opens on Getting started with the server step done, the ready agents named with and, Start disabled, and Set up later finishes it until Help opens it again", async () => {
   const { fake, source } = await liveSource();
-  renderApp({ source, fresh: true });
-  await page();
-  await answerAgents(fake);
-  expect(within(section("This computer")).getByText(/Whaleshark is running/)).toBeTruthy();
-  expect(step("Agents")).toBe("false");
-  expect(step("First project")).toBe("true");
-  expect(screen.getByRole("button", { name: "Start" }).hasAttribute("disabled")).toBe(true);
-  expect(
-    within(section("First project")).getByRole("button", { name: "Open a folder" }),
-  ).toBeTruthy();
-  expect(
-    within(section("First project")).getByRole("button", { name: "Clone by URL" }),
-  ).toBeTruthy();
-  expect(gettingStartedDone()).toBe(false);
-});
-
-test("the ready agents are named with and, so a comma inside a name stays readable", async () => {
-  const { fake, source } = await liveSource();
-  renderApp({ source, fresh: true });
+  const { user } = renderApp({ source, fresh: true });
   await page();
   await waitFor(() => expect(fake.waiting()).toContain("agents.list"));
   fake.replyTo(
@@ -60,9 +41,27 @@ test("the ready agents are named with and, so a comma inside a name stays readab
     }),
   );
   await flush();
+  expect(within(section("This computer")).getByText(/Whaleshark is running/)).toBeTruthy();
   expect(
     within(section("Agents")).getByText("Fake agent and Other agent, no auto mode ready"),
   ).toBeTruthy();
+  expect(step("Agents")).toBe("false");
+  expect(step("First project")).toBe("true");
+  expect(screen.getByRole("button", { name: "Start" }).hasAttribute("disabled")).toBe(true);
+  expect(
+    within(section("First project")).getByRole("button", { name: "Open a folder" }),
+  ).toBeTruthy();
+  expect(
+    within(section("First project")).getByRole("button", { name: "Clone by URL" }),
+  ).toBeTruthy();
+  expect(gettingStartedDone()).toBe(false);
+  await user.click(screen.getByRole("button", { name: "Set up later" }));
+  expect(gettingStartedDone()).toBe(true);
+  expect(screen.queryByRole("heading", { name: "Getting started" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Help" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Getting started" }));
+  await page();
+  expect(within(section("This computer")).getByText("Done")).toBeTruthy();
 });
 
 test("someone who already has a project never sees it, and it is marked finished", async () => {
@@ -83,20 +82,6 @@ test("a server that is not installed opens it on the step that needs attention",
   await page();
   expect(step("This computer")).toBe("true");
   expect(within(section("This computer")).getByRole("region", { name: "Connection" })).toBeTruthy();
-});
-
-test("Set up later finishes it, and Help opens it again with the done steps ticked", async () => {
-  const { fake, source } = await liveSource();
-  const { user } = renderApp({ source, fresh: true });
-  await page();
-  await answerAgents(fake);
-  await user.click(screen.getByRole("button", { name: "Set up later" }));
-  expect(gettingStartedDone()).toBe(true);
-  expect(screen.queryByRole("heading", { name: "Getting started" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Help" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Getting started" }));
-  await page();
-  expect(within(section("This computer")).getByText("Done")).toBeTruthy();
 });
 
 test("once every step is done, Start opens the new session screen with the project and the other button closes", async () => {
@@ -129,14 +114,6 @@ test("the new session screen shows the connection notice when the server is not 
   const notice = screen.getByRole("region", { name: "Connection" });
   expect(notice.textContent).toContain("No Whaleshark server is running");
   expect(notice.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-});
-
-test("a project added from Getting started closes the dialog and stays on the page", () => {
-  resetOverlays();
-  openAddProject("start", "local", "clone");
-  expect(getOverlays()).toMatchObject({ addProject: "start", addTab: "clone" });
-  showAddedProject("p1", createServerSource(fakeServer().server));
-  expect(getOverlays()).toMatchObject({ addProject: null, settings: null });
 });
 
 test("adding a project from Getting started comes back to it with the step done", async () => {
