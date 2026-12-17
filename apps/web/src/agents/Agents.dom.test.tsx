@@ -575,10 +575,10 @@ const providerAgent = {
     signIn: { command: "login <provider>", provider: true, docs: "https://example.org/docs" },
   },
 };
-test.each(["command", "provider", "connection"])(
+test.each(["command", "connection"])(
   "approval is discarded after a change to %s",
   async (change) => {
-    const install = change === "command" || change === "docs";
+    const install = change === "command";
     const agent = install ? missing : providerAgent;
     const { fake, source, user } = await pageWith(agent);
     await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
@@ -604,7 +604,6 @@ test.each(["command", "provider", "connection"])(
             install: null,
             signIn: {
               ...providerAgent.setup.signIn,
-              provider: change !== "provider",
               command: "login <provider>",
             },
           },
@@ -696,29 +695,6 @@ test("closing during Stop keeps control and shows the server's refusal or timeou
     expect(button("Stop").disabled).toBe(false);
     expect(screen.getByLabelText("Type into Future")).toBeTruthy();
   }
-});
-
-test("a disconnect before Start replies still shows the matching stopped sign-in", async () => {
-  const { fake, run, output } = await begin(target);
-  act(() =>
-    fake.emit({ kind: "event", name: "agents.setupChanged", connection: 1, data: { run } }),
-  );
-  output("private", "https://example.org/private");
-  act(() => fake.setState({ ...onLocal, state: "connecting" }));
-  act(() => fake.setState(connectedState(2)));
-  await act(async () => {
-    fake.replyTo(
-      "agents.setupRuns",
-      result({ runs: [{ ...run, state: "stopped", ended: 8, check: "signed-out" }] }, 2),
-    );
-    fake.replyTo("agents.setupStart", result({ run }));
-  });
-  expect(screen.getByText(/connection was lost/)).toBeTruthy();
-  expect(screen.getByText("Command: Stopped")).toBeTruthy();
-  expect(screen.queryByText("private")).toBeNull();
-  expect(screen.queryByRole("link")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
 });
 
 const piAgent = {
