@@ -11,7 +11,7 @@ afterEach(() => {
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 
-test("Ctrl+/ opens the shortcuts sheet from anywhere, its search finds the terminal, and Esc closes it", async () => {
+test("Ctrl+/ opens the shortcuts sheet from anywhere, its search finds the terminal, and Esc closes it; a plain browser's help menu has no logs folder", async () => {
   const { user } = renderApp();
   act(() => {
     fireEvent.keyDown(document.body, { key: "/", code: "Slash", ctrlKey: true });
@@ -24,6 +24,9 @@ test("Ctrl+/ opens the shortcuts sheet from anywhere, its search finds the termi
   expect(within(sheet).getByRole("button", { name: "All shortcuts in Settings" })).toBeTruthy();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await user.click(await screen.findByRole("button", { name: /^Help/ }));
+  await screen.findByRole("menuitem", { name: "Getting started" });
+  expect(screen.queryByRole("menuitem", { name: "Open logs folder" })).toBeNull();
 });
 
 test("after an update the help icon has a dot and What's new is marked New until it is opened", async () => {
@@ -63,10 +66,10 @@ test("a report opens a filled-in new issue only when Open on GitHub is chosen", 
   expect(url.searchParams.get("body")).toContain(details);
 });
 
-test("the help menu opens the logs folder only where the app has one, and shows About with the reason when it fails", async () => {
+test("on a first install the help icon has no dot, and the help menu opens the logs folder, showing About with the reason when it fails", async () => {
   const open = vi.fn().mockResolvedValueOnce("").mockResolvedValueOnce("No such folder");
   const { user } = renderApp({ desktop: { app: { version: "1.2.3" }, logs: { open } } });
-  await user.click(await screen.findByRole("button", { name: /^Help/ }));
+  await user.click(await screen.findByRole("button", { name: "Help" }));
   await user.click(await screen.findByRole("menuitem", { name: "Open logs folder" }));
   expect(open).toHaveBeenCalledOnce();
   expect(screen.queryByRole("dialog", { name: "About" })).toBeNull();
@@ -79,11 +82,4 @@ test("the help menu opens the logs folder only where the app has one, and shows 
     ).toBe(true),
   );
   expect(within(about).getByText("No such folder")).toBeTruthy();
-});
-
-test("in a plain browser the help menu has no logs folder", async () => {
-  const { user } = renderApp();
-  await user.click(await screen.findByRole("button", { name: /^Help/ }));
-  await screen.findByRole("menuitem", { name: "Getting started" });
-  expect(screen.queryByRole("menuitem", { name: "Open logs folder" })).toBeNull();
 });
