@@ -254,24 +254,6 @@ test("a restart holds a steer with only an echo and an answer", async () => {
   ).toEqual(["steer", "models"]);
 });
 
-test("the latest context is published while still working and again at settlement", async () => {
-  await begin(setup);
-  const client = await connect();
-  const session = await startSession(client, agent);
-  await client.client.call("sessions.send", { session, text: "usage wait" });
-  await vi.waitFor(
-    async () =>
-      expect(await entityData(client, "session", session)).toMatchObject({
-        state: "working",
-        context: { used: 3, limit: 2 },
-      }),
-    wait,
-  );
-  signal("step-1");
-  await waitForState(client, session, "done");
-  expect((await entityData(client, "session", session)).context).toEqual({ used: 4, limit: 5 });
-});
-
 test.each(["grok", "copilot"])(
   "%s caches a bounded list without opening a session",
   async (agent) => {

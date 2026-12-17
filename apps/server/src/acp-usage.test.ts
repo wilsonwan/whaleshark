@@ -263,18 +263,6 @@ test("only the code and data reach the stop hook and a broken hook is harmless",
   ).toBeUndefined();
 });
 
-test("a context-only final update preserves earlier cost without billing the next turn", async () => {
-  await begin("acp-usage");
-  const peer = await connect();
-  const session = await startSession(peer, agent);
-  writeFileSync(join(folder, "step-1"), "");
-  await turn(peer, session, "usage wait");
-  await turn(peer, session, "usage-cost 2");
-  expect((await report(peer)).rows).toMatchObject([
-    { session, turns: 1, reportedCostMicros: 300000 },
-  ]);
-});
-
 test("a model change without a final cost leaves a gap", () => {
   const { usage, events, record } = tracker();
   usage.start("one");

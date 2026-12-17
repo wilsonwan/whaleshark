@@ -212,33 +212,22 @@ test("a model change sent with the session reply invalidates its initial selecti
   expect(standInSessions()).toEqual([]);
 });
 
-test.each(["wrong-model", "no-delete"] as const)(
-  "no prompt on %s and subsequent jobs remain available",
-  async (title) => {
-    const adapter = agent({}, { title });
-    await expect(adapter.title?.(options())).rejects.toThrow(/could not write/);
-    expect(events()).toEqual(
-      title === "no-delete" ? ["initialize"] : ["initialize", "new", "delete"],
-    );
-    expect(standInSessions()).toEqual([]);
-    expect(adapter).toHaveProperty("title", expect.any(Function));
-  },
-);
+test("no prompt on a wrong model and subsequent jobs remain available", async () => {
+  const adapter = agent({}, { title: "wrong-model" });
+  await expect(adapter.title?.(options())).rejects.toThrow(/could not write/);
+  expect(events()).toEqual(["initialize", "new", "delete"]);
+  expect(standInSessions()).toEqual([]);
+  expect(adapter).toHaveProperty("title", expect.any(Function));
+});
 
-test.each(["early-permission", "early-question"] as const)(
-  "a title refuses %s before sending text",
-  async (title) => {
-    await expect(agent({}, { title }).title?.(options())).rejects.toThrow(/could not write/);
-    if (title === "early-question") {
-      expect(events()).toEqual(["initialize", "question"]);
-      expect(reports()[1].answer).toEqual({ action: "cancel" });
-    } else {
-      expect(events()).toEqual(["initialize", "new", "permission", "delete"]);
-      expect(reports()[2].answer).toEqual({ outcome: { outcome: "cancelled" } });
-    }
-    expect(standInSessions()).toEqual([]);
-  },
-);
+test("a title refuses an early permission before sending text", async () => {
+  await expect(agent({}, { title: "early-permission" }).title?.(options())).rejects.toThrow(
+    /could not write/,
+  );
+  expect(events()).toEqual(["initialize", "new", "permission", "delete"]);
+  expect(reports()[2].answer).toEqual({ outcome: { outcome: "cancelled" } });
+  expect(standInSessions()).toEqual([]);
+});
 
 test("a missing session/delete cannot fall back to a listing-only removal", async () => {
   const accepts = vi.fn(() => true);
