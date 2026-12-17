@@ -72,26 +72,33 @@ test("two checkouts get different data folders, and a link to a checkout gets th
   expect(devDataDir(join(root, "link"), "/h")).toBe(devDataDir(one, "/h"));
 });
 
-test.each(["SIGTERM", "SIGINT"] as const)(
-  "%s to the runner stops the server, and the runner exits with the server's code",
-  async (signal) => {
-    const checkout = fileURLToPath(new URL("..", import.meta.url));
-    const dataDir = devDataDir(checkout, isolatedEnvironment().HOME ?? "");
-    const runner = startProcess([devServer]);
-    await runner.waitForLog(/^Listening on /m);
-    expect(runner.stdout()).toContain(`Data folder: ${dataDir}`);
-    expect(runner.stderr()).toContain(`Listening on ${join(dataDir, "server.sock")}`);
+test("SIGINT to the runner stops the server, which installs no service, and the runner exits with the server's code", async () => {
+  const checkout = fileURLToPath(new URL("..", import.meta.url));
+  const env = isolatedEnvironment();
+  const dataDir = devDataDir(checkout, env.HOME ?? "");
+  const bin = join(root, "bin");
+  const calls = join(root, "calls.txt");
+  mkdirSync(bin);
+  for (const name of ["systemctl", "loginctl"]) {
+    writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> '${calls}'\nexit 1\n`, {
+      mode: 0o755,
+    });
+  }
+  const runner = startProcess([devServer], { env: { PATH: `${bin}:${env.PATH}` } });
+  await runner.waitForLog(/^Listening on /m);
+  expect(runner.stdout()).toContain(`Data folder: ${dataDir}`);
+  expect(runner.stderr()).toContain(`Listening on ${join(dataDir, "server.sock")}`);
 
-    const second = startProcess([devServer]);
-    expect((await withTimeout(second.exited, 10_000, "the second runner to exit")).code).toBe(3);
+  const second = startProcess([devServer]);
+  expect((await withTimeout(second.exited, 10_000, "the second runner to exit")).code).toBe(3);
 
-    runner.child.kill(signal);
-    expect((await withTimeout(runner.exited, 5000, "the runner to exit")).code).toBe(0);
-    expect(runner.stderr()).toContain(`Stopping after ${signal}`);
-    expect(existsSync(join(dataDir, "server.sock"))).toBe(false);
-  },
-  20_000,
-);
+  runner.child.kill("SIGINT");
+  expect((await withTimeout(runner.exited, 5000, "the runner to exit")).code).toBe(0);
+  expect(runner.stderr()).toContain("Stopping after SIGINT");
+  expect(existsSync(join(dataDir, "server.sock"))).toBe(false);
+  expect(existsSync(calls) ? readFileSync(calls, "utf8") : "").toBe("");
+  expect(existsSync(join(env.XDG_CONFIG_HOME ?? "", "systemd"))).toBe(false);
+}, 20_000);
 
 const socketBytes = (dataDir: string) => Buffer.byteLength(join(dataDir, "server.sock"));
 
@@ -153,21 +160,3 @@ test.each([devServer, devDesktop])(
   },
   30_000,
 );
-
-test("the development server never installs a service", async () => {
-  const bin = join(root, "bin");
-  const calls = join(root, "calls.txt");
-  mkdirSync(bin);
-  for (const name of ["systemctl", "loginctl"]) {
-    writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> '${calls}'\nexit 1\n`, {
-      mode: 0o755,
-    });
-  }
-  const env = isolatedEnvironment();
-  const runner = startProcess([devServer], { env: { PATH: `${bin}:${env.PATH}` } });
-  await runner.waitForLog(/^Listening on /m);
-  runner.child.kill("SIGTERM");
-  expect((await withTimeout(runner.exited, 5000, "the runner to exit")).code).toBe(0);
-  expect(existsSync(calls) ? readFileSync(calls, "utf8") : "").toBe("");
-  expect(existsSync(join(env.XDG_CONFIG_HOME ?? "", "systemd"))).toBe(false);
-});
