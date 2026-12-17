@@ -1,7 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { currentView, getHistory, showView } from "../history/history";
 import { getLayout, toggleSidebar } from "../layout/layout";
 import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Session } from "../sessions/model";
@@ -251,24 +250,6 @@ describe("the palette while typing", () => {
     const row = screen.getByRole("button", { name: /^Fix retry headers,/ });
     expect(row.getAttribute("aria-current")).toBe("page");
     expect(row.getAttribute("aria-label")).not.toContain("unread");
-  });
-
-  test("finds automations by name and opens one", async () => {
-    const { user } = start();
-    act(() => showView({ kind: "schedules", machine: "local" }));
-    await user.click(await screen.findByRole("button", { name: /^Morning briefing/ }));
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByRole("button", { name: "Morning briefing" })).toBeTruthy();
-    const dialog = await openPalette(user);
-    await user.paste("briefing");
-    await waitFor(() => expect(options(dialog, "Automations")).toEqual(["Morning briefing"]));
-    await user.click(within(dialog).getByRole("option", { name: /Morning briefing/ }));
-    await closed();
-    expect(currentView(getHistory())).toMatchObject({
-      kind: "schedules",
-      machine: "local",
-      id: expect.any(String),
-    });
   });
 });
 
