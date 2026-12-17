@@ -188,6 +188,20 @@ describe("Projects page", () => {
       await user.click(await screen.findByRole("menuitem", { name: "Word list" }));
       expect(await screen.findByRole("dialog", { name: "Word list" })).toBeTruthy();
     });
+
+    test("says that MCP preview is unavailable only while its file is open", async () => {
+      const source = createMockSource({ projects: [project("a", "Alpha")], sessions: [] });
+      vi.spyOn(source, "getState").mockReturnValue({ ...source.getState()!, mcp: undefined });
+      const { user } = renderApp({ source });
+      const dialog = await showProjects();
+      const note = () => within(dialog).queryByText(/^MCP preview unavailable on /);
+      expect(note()).toBeNull();
+      for (const shown of [true, false]) {
+        await user.click(within(dialog).getByRole("button", { name: "Actions for Alpha" }));
+        await user.click(await screen.findByRole("menuitemcheckbox", { name: /^MCP file/ }));
+        expect(!!note()).toBe(shown);
+      }
+    });
   });
 
   describe("renaming a project", () => {
