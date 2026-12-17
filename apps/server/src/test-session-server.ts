@@ -12,7 +12,7 @@ import {
   type SessionState,
   type TimelineItem,
 } from "@whaleshark/protocol";
-import { afterAll, afterEach, beforeEach, expect } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect } from "vite-plus/test";
 import {
   connectProtocolClient,
   killStartedServers,
@@ -37,13 +37,15 @@ let removeRoot: () => Promise<void>;
 const clients: ProtocolClient[] = [];
 
 /**
- * Registers the hooks of a test file that starts servers: a fresh set of temporary folders before
- * each test, and after it every client closed, every server killed and the folders removed.
+ * Registers the hooks of a test file, or of a `describe`, that starts servers: a fresh set of
+ * temporary folders before each test, and after it every client closed, every server killed and
+ * the folders removed. With `"all"` the folders, clients and servers last for every test of the
+ * block instead, so that its tests can share one server.
  */
-export function useSessionServers(): void {
+export function useSessionServers(scope: "each" | "all" = "each"): void {
   afterAll(removeIsolatedEnvironment);
 
-  beforeEach(async () => {
+  const setUp = async () => {
     ({ path: root, remove: removeRoot } = await temporaryFolder());
     root = realpathSync(root);
     home = join(root, "home");
@@ -52,13 +54,20 @@ export function useSessionServers(): void {
     socketPath = join(dataDir, "server.sock");
     folder = join(root, "project");
     mkdirSync(folder);
-  });
-
-  afterEach(async () => {
+  };
+  const tearDown = async () => {
     for (const client of clients.splice(0)) client.close();
     killStartedServers();
     await removeRoot();
-  });
+  };
+
+  if (scope === "all") {
+    beforeAll(setUp);
+    afterAll(tearDown);
+  } else {
+    beforeEach(setUp);
+    afterEach(tearDown);
+  }
 }
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
