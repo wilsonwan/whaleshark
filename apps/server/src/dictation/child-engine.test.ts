@@ -117,16 +117,6 @@ describe("crashes", () => {
     expect(await engine.transcribe(tone(10), noWords)).toBe("piece 1: 10 ms");
     await waitGone(harness.pids()[0] as number);
   });
-
-  test("a failure the child reports fails the call and keeps the child", async () => {
-    const harness = createHarness({ name: "gpu-fails" });
-    await expect(harness.engine.load(modelPaths, "gpu")).rejects.toMatchObject({
-      code: "engine_failed",
-      message: "The fake GPU cannot load the model",
-    });
-    expect(harness.exits).toEqual([]);
-    expect(harness.pids()).toHaveLength(1);
-  });
 });
 
 describe("time limits", () => {

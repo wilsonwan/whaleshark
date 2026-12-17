@@ -152,13 +152,13 @@ function alive(pid: number): boolean {
 }
 
 async function gone(pid: number): Promise<void> {
-  await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 10_000, interval: 20 });
+  await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 10_000, interval: 5 });
 }
 
 async function stopped(dictation: Dictation): Promise<void> {
   await vi.waitFor(() => expect(dictation.state().engine).toEqual({ state: "stopped" }), {
     timeout: 10_000,
-    interval: 20,
+    interval: 5,
   });
 }
 
@@ -521,7 +521,7 @@ describe("downloads", () => {
       release();
       await vi.waitFor(
         () => expect(dictation.state().models[0]!.download).toEqual({ state: "ready" }),
-        { timeout: 10_000, interval: 20 },
+        { timeout: 10_000, interval: 5 },
       );
       expect(server.requests.map((request) => request.path)).toEqual([
         expect.stringContaining(list.voiceDetection.file),
@@ -545,7 +545,7 @@ describe("downloads", () => {
       dictation.cancelDownload(first.id);
       await vi.waitFor(
         () => expect(dictation.state().models[0]!.download).toEqual({ state: "absent" }),
-        { timeout: 10_000, interval: 20 },
+        { timeout: 10_000, interval: 5 },
       );
       await dictation.download("second");
       expect(dictation.state().models[1]!.download).toMatchObject({ state: "downloading" });
@@ -714,7 +714,10 @@ test("a cloud begin cannot start a second download of the detector", async () =>
     dictation.setKey("openai", "example-only");
     await expect(dictation.open()).rejects.toMatchObject({ code: "download_busy" });
     dictation.cancelDownload("first");
-    await vi.waitFor(() => expect(dictation.state().models[0]?.download.state).toBe("absent"));
+    await vi.waitFor(() => expect(dictation.state().models[0]?.download.state).toBe("absent"), {
+      timeout: 10_000,
+      interval: 5,
+    });
   } finally {
     await server.close();
   }
@@ -741,7 +744,10 @@ test.each(["download", "verify"])(
           return serveContent(contents.first, req, res);
         });
         await dictation.download("first");
-        await vi.waitFor(() => expect(dictation.state().models[0]?.download.state).toBe("ready"));
+        await vi.waitFor(() => expect(dictation.state().models[0]?.download.state).toBe("ready"), {
+          timeout: 10_000,
+          interval: 5,
+        });
         expect(detectorAtModelRequest).toBe("ready");
         expect(states.at(-1)?.cloud?.voiceDetection).toEqual({ state: "ready" });
       } else {

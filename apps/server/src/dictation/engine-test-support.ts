@@ -70,7 +70,7 @@ export function isGone(pid: number): boolean {
 }
 
 export function waitGone(pid: number): Promise<void> {
-  return vi.waitFor(() => expect(isGone(pid)).toBe(true), { timeout: 10_000 });
+  return vi.waitFor(() => expect(isGone(pid)).toBe(true), { timeout: 10_000, interval: 5 });
 }
 
 export interface EngineHarness {
