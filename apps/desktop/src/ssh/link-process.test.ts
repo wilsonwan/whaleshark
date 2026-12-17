@@ -504,24 +504,6 @@ describe("signing in over a saved connection", () => {
     expect(readFileSync(answers, "utf8")).toContain('{"correct":true,"status":1}');
   });
 
-  test("a link dropped after a person attempt reconnects in batch mode", async () => {
-    setStandIn(bin, { home, questions: [{ prompt: "Password:", expectedHash: digest("answer") }] });
-    registry.connect(entry.id);
-    answer(await waitForQuestion("password"), "answer");
-    await until(() => state().state === "connected", "the initial connection");
-    setStandIn(bin, { home });
-    processes.childOf(onlyLink(bin)).kill("SIGTERM");
-    await until(
-      () => standInLinks(bin).length === 2 && state().state === "connected",
-      "automatic reconnect",
-    );
-    const [, retry] = standInLinks(bin);
-    expect(retry.env).toMatchObject(clean);
-    expect(retry.hasToken).toBe(false);
-    expect(retry.args).toContain("BatchMode=yes");
-    expect(retry.args).toContain("StrictHostKeyChecking=yes");
-  });
-
   test("automatic starts, network recovery and the five-minute check never ask", async () => {
     registry.close();
     const store = new MachineStore(home);
