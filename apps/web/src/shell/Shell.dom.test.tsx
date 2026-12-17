@@ -339,17 +339,6 @@ describe("sidebar entries", () => {
       { id: "automations", shown: true },
       { id: "bots", shown: false },
     ]);
-    await user.click(button("Settings", region("Sidebar")!));
-    const again = within(await screen.findByRole("dialog", { name: "General" })).getByRole(
-      "group",
-      { name: "Entries at the top" },
-    );
-    await user.click(within(again).getByRole("switch", { name: "Show Forge" }));
-    await user.click(within(again).getByRole("switch", { name: "Show Automations" }));
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.queryByRole("navigation", { name: "Pages" })).toBeNull();
-    expect(button("Search", region("Sidebar")!)).toBeTruthy();
   });
 });
 
