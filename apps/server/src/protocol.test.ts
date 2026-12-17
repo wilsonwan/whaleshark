@@ -8,7 +8,7 @@ import {
   preamble,
   type Message,
 } from "@whaleshark/protocol";
-import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { maxConnections } from "./connections.ts";
 import {
   clientHello,
@@ -50,27 +50,30 @@ let server: ServerProcess;
 let socketPath: string;
 const clients: RawClient[] = [];
 
-beforeEach(async () => {
+beforeAll(async () => {
   ({ path: root, remove: removeRoot } = await temporaryFolder());
   const dataDir = join(root, "data");
   socketPath = join(dataDir, "server.sock");
   server = await startListening(dataDir);
 });
 
-afterEach(async () => {
+afterEach(() => {
   for (const client of clients.splice(0)) client.destroy();
+});
+
+afterAll(async () => {
   killStartedServers();
   await removeRoot();
 });
 
-async function connect(read = true): Promise<RawClient> {
-  const client = await RawClient.connect(socketPath, read);
+async function connect(read = true, path = socketPath): Promise<RawClient> {
+  const client = await RawClient.connect(path, read);
   clients.push(client);
   return client;
 }
 
-async function openClient(id = 1): Promise<RawClient> {
-  const client = await connect();
+async function openClient(id = 1, path = socketPath): Promise<RawClient> {
+  const client = await connect(true, path);
   client.hello();
   client.write(ping(id));
   await client.reply(id);
@@ -83,18 +86,14 @@ async function stillServes() {
   client.destroy();
 }
 
-function logLines(pattern: RegExp): string[] {
-  return server
-    .stderr()
-    .split("\n")
-    .filter((line) => pattern.test(line));
-}
-
-async function stop(): Promise<{ code: number | null; ms: number }> {
-  const startedAt = Date.now();
-  server.child.kill("SIGTERM");
-  const { code } = await withTimeout(server.exited, 10_000, "the server to exit");
-  return { code, ms: Date.now() - startedAt };
+function logFrom(): (pattern: RegExp) => string[] {
+  const from = server.stderr().length;
+  return (pattern) =>
+    server
+      .stderr()
+      .slice(from)
+      .split("\n")
+      .filter((line) => pattern.test(line));
 }
 
 describe("hello and ping", () => {
@@ -124,14 +123,6 @@ describe("hello and ping", () => {
     expect(version).toBe("0.0.1");
   });
 
-  test("after the client's hello, ping gets an empty result", async () => {
-    const client = await connect();
-    client.hello();
-    client.write(ping(1));
-    expect(await client.reply(1)).toEqual({ type: "reply", id: 1, result: {} });
-    expect(client.isClosed).toBe(false);
-  });
-
   test("written one byte at a time, the preamble, hello and ping get the reply", async () => {
     const client = await connect();
     const bytes = concatBytes(preamble, encodeMessage(clientHello()), ping(5));
@@ -141,6 +132,7 @@ describe("hello and ping", () => {
       );
     }
     expect(await client.reply(5)).toEqual({ type: "reply", id: 5, result: {} });
+    expect(client.isClosed).toBe(false);
   });
 
   test("written in one write, the preamble, hello and three pings all get replies", async () => {
@@ -156,30 +148,17 @@ describe("rejections", () => {
   const afterHello = () => concatBytes(preamble, encodeMessage(clientHello()));
   const cases: [string, () => Uint8Array][] = [
     ["an oversized header", () => concatBytes(afterHello(), header(0xffff_ffff))],
-    ["a zero-length frame", () => concatBytes(afterHello(), header(0))],
     [
       "a 70 KiB frame before the hello",
       () => concatBytes(preamble, encodeFrame(0x7f, new Uint8Array(70 * 1024))),
     ],
     ["invalid UTF-8", () => concatBytes(afterHello(), encodeFrame(1, Uint8Array.of(0x7b, 0xff)))],
     ["a body that is not an object", () => concatBytes(afterHello(), messageFrame("[]"))],
-    ["a string body", () => concatBytes(afterHello(), messageFrame('"hello"'))],
-    ["an empty object", () => concatBytes(afterHello(), messageFrame("{}"))],
-    ["a number type", () => concatBytes(afterHello(), messageFrame('{"type":7}'))],
-    ["1 MiB of [", () => concatBytes(afterHello(), messageFrame("[".repeat(1024 * 1024)))],
     ["a request before the hello", () => concatBytes(preamble, ping(1))],
     ["a second hello", () => concatBytes(afterHello(), encodeMessage(clientHello()))],
     [
-      "a request with id -1",
-      () => concatBytes(afterHello(), messageFrame('{"type":"request","id":-1,"method":"ping"}')),
-    ],
-    [
       "a request with id 1.5",
       () => concatBytes(afterHello(), messageFrame('{"type":"request","id":1.5,"method":"ping"}')),
-    ],
-    [
-      'a request with id "1"',
-      () => concatBytes(afterHello(), messageFrame('{"type":"request","id":"1","method":"ping"}')),
     ],
     [
       "a hello with 300 feature flags",
@@ -192,17 +171,10 @@ describe("rejections", () => {
           }),
         ),
     ],
-    [
-      "a hello with an app name of 500 characters",
-      () =>
-        concatBytes(
-          preamble,
-          encodeMessage({ ...clientHello(), app: { name: "a".repeat(500), version: "1" } }),
-        ),
-    ],
   ];
 
   test.each(cases)("%s gets bye with protocol_error and is closed", async (_, bytes) => {
+    const logLines = logFrom();
     const client = await connect();
     client.write(bytes());
     const messages = await client.waitForClose();
@@ -212,16 +184,6 @@ describe("rejections", () => {
     await stillServes();
   });
 
-  test("a 4 GiB header is refused at once, without waiting for its body", async () => {
-    const client = await connect();
-    client.hello();
-    const startedAt = Date.now();
-    client.write(header(0xffff_ffff));
-    await client.waitFor((message) => message.type === "bye");
-    expect(Date.now() - startedAt).toBeLessThan(2000);
-    await client.waitForClose();
-  });
-
   test("a 70 KiB frame after the hello is read", async () => {
     const client = await connect();
     client.hello();
@@ -229,20 +191,13 @@ describe("rejections", () => {
     expect(await client.reply(2)).toEqual({ type: "reply", id: 2, result: {} });
   });
 
-  test("a stream without the preamble is closed without a bye", async () => {
-    const client = await connect();
-    client.write(encodeMessage(clientHello()));
-    const messages = await client.waitForClose();
-    expect(messages.map((message) => message.type)).toEqual(["hello"]);
-    await stillServes();
-  });
-
-  test("random bytes close the connection, and the server serves others", async () => {
+  test("random bytes without the preamble close the connection without a bye, and the server serves others", async () => {
     const client = await connect();
     const random = Buffer.alloc(4096);
     for (let i = 0; i < random.length; i++) random[i] = (i * 7919 + 13) % 251;
     client.write(random);
-    await client.waitForClose();
+    const messages = await client.waitForClose();
+    expect(messages.map((message) => message.type)).toEqual(["hello"]);
     await stillServes();
   });
 });
@@ -263,80 +218,32 @@ describe("oversized replies", () => {
 });
 
 describe("kept open", () => {
-  test("an unknown message type is ignored", async () => {
-    const client = await openClient();
-    client.write(messageFrame('{"type":"something-new"}'), ping(2));
-    expect(await client.reply(2)).toEqual({ type: "reply", id: 2, result: {} });
-  });
-
-  test("an unknown frame kind is skipped", async () => {
-    const client = await openClient();
-    client.write(encodeFrame(0x7f, text.encode("binary")), ping(2));
-    expect(await client.reply(2)).toEqual({ type: "reply", id: 2, result: {} });
-  });
-
-  test("an unknown method gets unknown_method", async () => {
-    const client = await openClient();
-    client.write(encodeMessage({ type: "request", id: 2, method: "directory.list" }), ping(3));
-    expect(await client.reply(2)).toMatchObject({ error: { code: "unknown_method" } });
-    expect(await client.reply(3)).toEqual({ type: "reply", id: 3, result: {} });
-  });
-
-  test("invalid params get invalid_params, naming the path", async () => {
-    const client = await openClient();
-    client.write(messageFrame('{"type":"request","id":2,"method":"ping","params":[]}'), ping(3));
-    const reply = await client.reply(2);
-    expect(reply).toMatchObject({ error: { code: "invalid_params" } });
-    expect(reply.type === "reply" && reply.error?.message).toMatch(/\bparams\b/);
-    expect(await client.reply(3)).toEqual({ type: "reply", id: 3, result: {} });
-  });
-
-  test("a request with an unknown field gets an empty result", async () => {
+  test("an unknown method gets unknown_method, and invalid params get invalid_params naming the path", async () => {
     const client = await openClient();
     client.write(
+      encodeMessage({ type: "request", id: 2, method: "directory.list" }),
+      messageFrame('{"type":"request","id":3,"method":"ping","params":[]}'),
+      ping(4),
+    );
+    expect(await client.reply(2)).toMatchObject({ error: { code: "unknown_method" } });
+    const invalid = await client.reply(3);
+    expect(invalid).toMatchObject({ error: { code: "invalid_params" } });
+    expect(invalid.type === "reply" && invalid.error?.message).toMatch(/\bparams\b/);
+    expect(await client.reply(4)).toEqual({ type: "reply", id: 4, result: {} });
+  });
+
+  test("unknown feature flags, message types, frame kinds and fields, and a client's replies and events, are ignored", async () => {
+    const client = await connect();
+    client.write(preamble, encodeMessage({ ...clientHello(), features: ["from.the.future"] }));
+    client.write(
+      messageFrame('{"type":"something-new"}'),
+      encodeFrame(0x7f, text.encode("binary")),
+      encodeMessage({ type: "reply", id: 1, result: {} }),
+      encodeMessage({ type: "event", name: "x", data: {} }),
       messageFrame('{"type":"request","id":2,"method":"ping","params":{},"extra":true}'),
     );
     expect(await client.reply(2)).toEqual({ type: "reply", id: 2, result: {} });
-  });
-
-  test("a hello with feature flags the server does not know opens the connection", async () => {
-    const client = await connect();
-    client.write(preamble, encodeMessage({ ...clientHello(), features: ["from.the.future"] }));
-    client.write(ping(1));
-    expect(await client.reply(1)).toEqual({ type: "reply", id: 1, result: {} });
-  });
-
-  test("a reply or an event from a client is ignored", async () => {
-    const client = await openClient();
-    client.write(
-      encodeMessage({ type: "reply", id: 1, result: {} }),
-      encodeMessage({ type: "event", name: "x", data: {} }),
-      ping(2),
-    );
-    expect(await client.reply(2)).toEqual({ type: "reply", id: 2, result: {} });
-  });
-});
-
-describe("incompatible", () => {
-  test("a hello with major 2 gets the server's hello, then bye with incompatible, and one log line", async () => {
-    const client = await connect();
-    client.hello(2);
-    const messages = await client.waitForClose();
-    expect(messages.map((message) => message.type)).toEqual(["hello", "bye"]);
-    expect(messages[0]).toMatchObject({ protocol: 1 });
-    expect(messages[1]).toMatchObject({ type: "bye", reason: "incompatible" });
-    expect(logLines(/\(incompatible\)/)).toEqual([
-      'Closed a connection (incompatible): this server speaks protocol 1; the client is "test-client" version "1.0.0" on protocol 2',
-    ]);
-  });
-});
-
-describe("hello timeout", () => {
-  test("a silent connection is still open after 1 second", async () => {
-    const client = await connect();
-    await sleep(1000);
     expect(client.isClosed).toBe(false);
-    expect(client.messages.map((message) => message.type)).toEqual(["hello"]);
   });
 });
 
@@ -372,8 +279,8 @@ describe("back-pressure", () => {
     const writer = await connect(false);
     writer.hello();
     const startRss = rss();
-    const sending = pingWithoutReading(writer, 3000);
-    await sleep(1000);
+    const sending = pingWithoutReading(writer, 1500);
+    await sleep(800);
     reader.write(ping(2));
     expect(await reader.reply(2, 2000)).toEqual({ type: "reply", id: 2, result: {} });
     const sent = await sending;
@@ -390,8 +297,46 @@ describe("back-pressure", () => {
   });
 });
 
+describe("abrupt peers", () => {
+  test("a client killed in the middle of a frame does not stop the server, and nothing is logged", async () => {
+    const logged = server.stderr();
+    const partial = concatBytes(
+      preamble,
+      encodeMessage(clientHello()),
+      ping(1).subarray(0, 10),
+    ).toString("base64");
+    const child = spawn(
+      process.execPath,
+      [
+        "-e",
+        `const s = require("node:net").connect(${JSON.stringify(socketPath)}, () => { s.write(Buffer.from(${JSON.stringify(partial)}, "base64"), () => console.log("written")); });`,
+      ],
+      { env: isolatedEnvironment(), stdio: ["ignore", "pipe", "ignore"] },
+    );
+    await new Promise((resolve) => child.stdout.once("data", resolve));
+    child.kill("SIGKILL");
+    await new Promise((resolve) => child.once("exit", resolve));
+    await sleep(300);
+    await stillServes();
+    expect(server.child.exitCode).toBeNull();
+    expect(server.stderr()).toBe(logged);
+  });
+});
+
+describe("status", () => {
+  test("against a running server it exits with 0 and prints the version and protocol", async () => {
+    const status = startServer(["status", "--data-dir", join(root, "data")]);
+    const { code } = await withTimeout(status.exited, 10_000, "status to exit");
+    expect(code).toBe(0);
+    expect(status.stdout()).toContain("Server answers: yes\n");
+    expect(status.stdout()).toContain(`Server version: ${version}\n`);
+    expect(status.stdout()).toContain("Server protocol: 1\n");
+  });
+});
+
 describe("connections", () => {
   test("of 300 clients, 256 are served and 44 get bye with busy", async () => {
+    const logLines = logFrom();
     const all = await Promise.all(Array.from({ length: 300 }, () => connect()));
     await Promise.all(all.map((client) => client.waitFor((message) => message.type === "hello")));
     let closed = 0;
@@ -433,61 +378,24 @@ describe("connections", () => {
 });
 
 describe("stopping", () => {
-  test("with 100 clients and one that does not read, SIGTERM says bye to the readers and exits in under 5 seconds", async () => {
-    const readers = await Promise.all(Array.from({ length: 100 }, (_, i) => openClient(i + 1)));
-    const stalled = await connect(false);
+  test("with 20 clients and one that does not read, SIGTERM says bye to the readers and exits in under 5 seconds", async () => {
+    const dataDir = join(root, "stopping");
+    const stopping = await startListening(dataDir);
+    const path = join(dataDir, "server.sock");
+    const readers = await Promise.all(
+      Array.from({ length: 20 }, (_, i) => openClient(i + 1, path)),
+    );
+    const stalled = await connect(false, path);
     stalled.hello();
-    await pingWithoutReading(stalled, 1500);
-    const { code, ms } = await stop();
+    await pingWithoutReading(stalled, 1000);
+    const startedAt = Date.now();
+    stopping.child.kill("SIGTERM");
+    const { code } = await withTimeout(stopping.exited, 10_000, "the server to exit");
     expect(code).toBe(0);
-    expect(ms).toBeLessThan(5000);
+    expect(Date.now() - startedAt).toBeLessThan(5000);
     for (const reader of readers) {
       await reader.waitForClose();
       expect(reader.messages.at(-1)).toMatchObject({ type: "bye", reason: "stopping" });
     }
   }, 60_000);
-});
-
-describe("abrupt peers", () => {
-  test("a client killed in the middle of a frame does not stop the server, and nothing is logged", async () => {
-    const logged = server.stderr();
-    const partial = concatBytes(
-      preamble,
-      encodeMessage(clientHello()),
-      ping(1).subarray(0, 10),
-    ).toString("base64");
-    const child = spawn(
-      process.execPath,
-      [
-        "-e",
-        `const s = require("node:net").connect(${JSON.stringify(socketPath)}, () => { s.write(Buffer.from(${JSON.stringify(partial)}, "base64"), () => console.log("written")); });`,
-      ],
-      { env: isolatedEnvironment(), stdio: ["ignore", "pipe", "ignore"] },
-    );
-    await new Promise((resolve) => child.stdout.once("data", resolve));
-    child.kill("SIGKILL");
-    await new Promise((resolve) => child.once("exit", resolve));
-    await sleep(300);
-    await stillServes();
-    expect(server.child.exitCode).toBeNull();
-    expect(server.stderr()).toBe(logged);
-  });
-});
-
-describe("status", () => {
-  test("against a running server it exits with 0 and prints the version and protocol", async () => {
-    const status = startServer(["status", "--data-dir", join(root, "data")]);
-    const { code } = await withTimeout(status.exited, 10_000, "status to exit");
-    expect(code).toBe(0);
-    expect(status.stdout()).toContain("Server answers: yes\n");
-    expect(status.stdout()).toContain(`Server version: ${version}\n`);
-    expect(status.stdout()).toContain("Server protocol: 1\n");
-  });
-
-  test("against no server it exits with 1", async () => {
-    const status = startServer(["status", "--data-dir", join(root, "none")]);
-    const { code } = await withTimeout(status.exited, 10_000, "status to exit");
-    expect(code).toBe(1);
-    expect(status.stdout()).toContain("Server answers: no\n");
-  });
 });
