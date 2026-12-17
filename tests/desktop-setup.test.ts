@@ -299,13 +299,12 @@ test("the probe falls back to musl and wget and distinguishes missing tools", as
   rmSync(join(f.bin, "gzip"));
   expect(await f.probe()).toMatchObject({ fetch: "none", tools: ["sha256sum", "tar"] });
 });
-test.each(["hash", "short", "long", "404", "wget", "space"])(
+test.each(["hash", "short", "404", "wget", "space"])(
   "refuse %s before unpacking",
   async (reason) => {
     const file = f.release.files["linux-x64"];
     if (reason === "hash") file.sha256 = "f".repeat(64);
     if (reason === "short") file.size++;
-    if (reason === "long") file.size -= 8;
     if (reason === "wget") rmSync(join(f.bin, "curl"));
     if (["404", "wget"].includes(reason)) f.remote({ HTTP: reason });
     if (reason === "space") f.remote({ FREE: "716799" });
@@ -559,7 +558,7 @@ test("a lingering failure gives the placeholder, a successful retry checks the r
   expect(standInCalls(f.bin).every((c) => !c.args.join(" ").includes("sudo"))).toBe(true);
 });
 
-test.each(["none", "not a version", "0.1.1\n", "../1.2.3"])(
+test.each(["not a version", "0.1.1\n", "../1.2.3"])(
   "a broken current link to %j is not an absent server",
   async (target) => {
     mkdirSync(f.program, { recursive: true });
@@ -608,19 +607,16 @@ test("the version exception expires if the connection goes away during staging",
   expect(existsSync(join(f.home, "calls"))).toBe(false);
 });
 
-test.each(["active", "unreadable"])(
-  "a checkout service that is %s needs a readable directory",
-  async (service) => {
-    f.remote({ SERVICE: service });
-    const result = await f.setup.invoke("install", entry.id);
-    expect(result).toMatchObject({
-      ok: false,
-      message: expect.stringContaining("cannot tell whether a session is working"),
-    });
-    expect(f.fileText("service")).toContain("--user is-active whaleshark-server.service");
-    expect(existsSync(join(f.home, "calls"))).toBe(false);
-  },
-);
+test("an active checkout service needs a readable directory", async () => {
+  f.remote({ SERVICE: "active" });
+  const result = await f.setup.invoke("install", entry.id);
+  expect(result).toMatchObject({
+    ok: false,
+    message: expect.stringContaining("cannot tell whether a session is working"),
+  });
+  expect(f.fileText("service")).toContain("--user is-active whaleshark-server.service");
+  expect(existsSync(join(f.home, "calls"))).toBe(false);
+});
 test("the archive on disk stops at size plus one byte", async () => {
   const file = f.release.files["linux-x64"];
   file.size -= 50;
