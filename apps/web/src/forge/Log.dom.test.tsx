@@ -9,6 +9,7 @@ import { session, project } from "../test/sessions";
 import { createMockForgeSource } from "./mock-source";
 import { forgeActions } from "./navigation";
 import type { Reply } from "./source";
+import { extendLog } from "./log-range";
 import { showEverythingInForge, actionButton } from "../test/forge";
 
 beforeEach(showEverythingInForge);
@@ -266,4 +267,22 @@ test("search respects literal spaces, NUL, repeated and composing Enter, with no
   await act(() => vi.advanceTimersByTimeAsync(3600000));
   expect(search).toHaveBeenCalledExactlyOnceWith({ job: "51", text: "  " });
   expect(content()).toContain("Limited");
+});
+test("filling earlier lines stops on an empty, gapped, overlapping, dropped, failed, overrunning or retired page", async () => {
+  for (const reason of ["empty", "gap", "overlap", "dropped", "failure", "overrun", "retired"]) {
+    const f = createMockForgeSource("p1");
+    const reply = page(
+      reason === "gap" ? 4 : reason === "overlap" ? 2 : 3,
+      reason === "empty" ? 0 : reason === "overrun" ? 4 : 1,
+    );
+    if (reason === "dropped") reply.dropped++;
+    const log = vi
+      .spyOn(f, "log")
+      .mockResolvedValueOnce(ok(page(1, 2)))
+      .mockResolvedValueOnce(reason === "failure" ? failed("failed") : ok(reply));
+    const result = await extendLog(f, "51", page(6, 10), true, () => reason !== "retired", vi.fn());
+    expect(result.ok, reason).toBe(false);
+    expect(log, reason).toHaveBeenCalledTimes(reason === "retired" ? 1 : 2);
+    expect(log, reason).toHaveBeenNthCalledWith(1, { job: "51", from: 1, count: 5 });
+  }
 });
