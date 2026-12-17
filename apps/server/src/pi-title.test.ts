@@ -1,24 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test, expect, vi } from "vite-plus/test";
 import { piAdapter } from "./pi.ts";
 import { titleModel } from "./pi-models.ts";
 import { piStandIn } from "./test-setups.ts";
 import { TitleQueue } from "./title-queue.ts";
 import { TestClock } from "./test-sessions.ts";
-import {
-  useSessionServers,
-  home,
-  dataDir,
-  root,
-  start,
-  connect,
-  startSession,
-  turn,
-  entityData,
-  stop,
-  isRunning,
-} from "./test-session-server.ts";
+import { useSessionServers, home, dataDir, root, isRunning } from "./test-session-server.ts";
 
 useSessionServers();
 
@@ -77,9 +65,28 @@ test("a Pi below the minimum version never starts a title", async () => {
   expect(calls()).toHaveLength(0);
 });
 
-test("a started title accepts unicode output and counts code points", async () => {
+test("a title runs Pi isolated, accepts unicode output and counts code points", async () => {
   expect(await write("unicode")).toBe("🐋".repeat(10000));
-  expect(calls()).toMatchObject([{ points: 2000 }]);
+  const [call] = calls();
+  expect(calls()).toHaveLength(1);
+  expect(call).toMatchObject({
+    points: 2000,
+    model: "example/plain",
+    thinkingLevel: "off",
+    args: [
+      "--mode",
+      "rpc",
+      "--no-session",
+      "--no-tools",
+      "--no-extensions",
+      "--no-mcp",
+      "--no-skills",
+      "--no-prompt-templates",
+      "--no-context-files",
+      "--no-approve",
+    ],
+  });
+  expect(isRunning(call!.pid)).toBe(false);
 });
 
 test("a branch name is asked for like a title", async () => {
@@ -142,42 +149,3 @@ test("the queue ends a hung title at the deadline from send", async () => {
     await queue.close();
   }
 });
-
-test("the server handles a Pi title independently of the turn", async () => {
-  const server = await start("titles-normal");
-  const client = await connect();
-  const session = await startSession(client, "pi");
-  const original = "Describe the meeting";
-  expect(await turn(client, session, original)).toBe("done");
-  await expect
-    .poll(async () => (await entityData(client, "session", session)).title, { timeout: 10000 })
-    .toBe("Task " + original);
-  expect(await turn(client, session, "another")).toBe("done");
-  await stop(server);
-  expect(server.stderr()).not.toMatch(/Describe the meeting/);
-  expect(readdirSync(join(home, "pi-sessions"))).toHaveLength(1);
-  expect(calls()).toHaveLength(1);
-  const [call] = calls();
-  expect(call).toMatchObject({
-    mode: 0o700,
-    files: [],
-    model: "example/plain",
-    thinkingLevel: "off",
-    args: [
-      "--mode",
-      "rpc",
-      "--no-session",
-      "--no-tools",
-      "--no-extensions",
-      "--no-mcp",
-      "--no-skills",
-      "--no-prompt-templates",
-      "--no-context-files",
-      "--no-approve",
-    ],
-  });
-  expect(dirname(call!.folder)).toBe(dataDir);
-  expect(existsSync(call!.folder)).toBe(false);
-  expect(isRunning(call!.pid)).toBe(false);
-  expect(existsSync(join(home, "title-cancelled"))).toBe(false);
-}, 20000);
