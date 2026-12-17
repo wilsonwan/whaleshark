@@ -118,15 +118,25 @@ describe("sidebar", () => {
 describe("panes", () => {
   test("the tools pane toggle and Ctrl+Alt+B show and hide the tools pane, and the toggle's tooltip shows the shortcut", async () => {
     const { user } = renderApp();
-    const toggle = button("Tools pane", region("Main")!);
-    await user.hover(toggle);
+    const main = region("Main")!;
+    const toggle = button("Tools pane", main);
+    await user.tab();
+    act(() => toggle.focus());
     expect((await screen.findByText("Ctrl+Alt+B")).closest("kbd")).toBeTruthy();
-    await user.unhover(toggle);
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(button("Bottom pane", main)).toBeTruthy();
     await user.click(toggle);
     const tools = region("Tools")!;
     expect(within(tools).getByText("Open a session to see its Git status")).toBeTruthy();
     expect(button("Tools pane", tools).getAttribute("aria-pressed")).toBe("true");
+    expect(button("Bottom pane", tools)).toBeTruthy();
+    expect(within(main).queryByRole("button", { name: "Bottom pane" })).toBeNull();
+    expect(document.activeElement).toBe(button("Tools pane", tools));
+    await user.click(button("Tools pane", tools));
+    expect(button("Bottom pane", main)).toBeTruthy();
+    expect(document.activeElement).toBe(button("Tools pane", main));
+    await user.keyboard("{Control>}{Alt>}b{/Alt}{/Control}");
+    expect(region("Tools")).toBeTruthy();
     await user.keyboard("{Control>}{Alt>}b{/Alt}{/Control}");
     expect(region("Tools")).toBeNull();
     await user.keyboard("{Control>}{Alt>}b{/Alt}{/Control}");
@@ -180,14 +190,16 @@ describe("panes", () => {
     expect(handle.getAttribute("aria-valuenow")).toBe("680");
     expect(handle.getAttribute("aria-valuemin")).toBe("320");
     expect(handle.getAttribute("aria-valuemax")).toBe(String(1440 - 296 - 400));
-    handle.focus();
-    await user.keyboard("{ArrowLeft}");
+    const press = (key: string, times = 1) => {
+      for (let pressed = 0; pressed < times; pressed++) fireEvent.keyDown(handle, { key });
+    };
+    press("ArrowLeft");
     expect(handle.getAttribute("aria-valuenow")).toBe("696");
-    await user.keyboard("{ArrowRight}{ArrowRight}");
+    press("ArrowRight", 2);
     expect(handle.getAttribute("aria-valuenow")).toBe("664");
-    for (let press = 0; press < 30; press++) await user.keyboard("{ArrowLeft}");
+    press("ArrowLeft", 30);
     expect(handle.getAttribute("aria-valuenow")).toBe("744");
-    for (let press = 0; press < 40; press++) await user.keyboard("{ArrowRight}");
+    press("ArrowRight", 40);
     expect(handle.getAttribute("aria-valuenow")).toBe("320");
     expect(getLayout().state.toolsWidth).toBe(320);
     await user.dblClick(handle);
@@ -202,23 +214,6 @@ describe("panes", () => {
     await user.click(button("Sidebar"));
     expect(region("Sidebar")).toBeTruthy();
     expect(region("Tools")).toBeNull();
-  });
-});
-
-describe("control cluster", () => {
-  test("sits in the tools pane's top bar while the tools pane is shown, and in the centre top bar otherwise", async () => {
-    const { user } = renderApp();
-    const main = region("Main")!;
-    expect(button("Bottom pane", main)).toBeTruthy();
-    await user.click(button("Tools pane", main));
-    const tools = region("Tools")!;
-    expect(button("Bottom pane", tools)).toBeTruthy();
-    expect(button("Tools pane", tools)).toBeTruthy();
-    expect(within(main).queryByRole("button", { name: "Bottom pane" })).toBeNull();
-    expect(document.activeElement).toBe(button("Tools pane", tools));
-    await user.click(button("Tools pane", tools));
-    expect(button("Bottom pane", main)).toBeTruthy();
-    expect(document.activeElement).toBe(button("Tools pane", main));
   });
 });
 
