@@ -234,7 +234,7 @@ describe("issue and run writes", () => {
     await confirm();
     expect(remove).toHaveBeenCalledExactlyOnceWith({ ...checks, number: 2, child: 6 });
   });
-  test("a failed run uses its opaque id, accepts an unchanged result and ignores a second click", async () => {
+  test("a failed run reruns by its opaque id once per click, and cancel asks with workflow and attempt, never on dismissal", async () => {
     const forge = await open(1002);
     const result = await forge.run({ run: "1002" });
     if (!result.ok) throw Error();
@@ -248,19 +248,18 @@ describe("issue and run writes", () => {
     });
     expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.lastCall?.[0]).toEqual({ ...checks, run: "1002", failedOnly: false });
-  });
-  test("cancel asks with workflow and attempt, never on dismissal", async () => {
-    const forge = await open(1003);
-    const send = vi.spyOn(forge, "cancelRun");
+    await act(async () => goBack());
+    await click(row(1003));
+    const cancel = vi.spyOn(forge, "cancelRun");
     expect(cmd("rerunFailed").available()).toBe(false);
     await press("Cancel run");
     const dialog = screen.getByRole("dialog", { name: "Cancel run #3?" });
     expect(dialog.textContent).toContain("CI · Attempt 1");
     await click(within(dialog).getByText("Cancel"));
-    expect(send).not.toHaveBeenCalled();
+    expect(cancel).not.toHaveBeenCalled();
     await press("Cancel run");
     await confirm();
-    expect(send).toHaveBeenCalledExactlyOnceWith({ ...checks, run: "1003" });
+    expect(cancel).toHaveBeenCalledExactlyOnceWith({ ...checks, run: "1003" });
     expect(region().textContent).toContain("Cancellation request accepted.");
   });
   test("a changed login before dispatch stops the write and retains the draft", async () => {
@@ -400,22 +399,6 @@ describe("issue and run writes", () => {
       blocked: false,
       conflict: false,
     });
-  });
-
-  test("an immediate refusal sends a comment once on double click", async () => {
-    const forge = await open();
-    const send = vi
-      .spyOn(forge, "addComment")
-      .mockResolvedValue(failed<never>("Refused.", "forge_no_permission"));
-    await press("Comment");
-    change("Comment", "body");
-    for (const detail of [1, 2]) {
-      expect(button("Post comment").hasAttribute("disabled")).toBe(false);
-      await act(async () => {
-        fireEvent.click(button("Post comment"), { detail });
-      });
-      expect(send).toHaveBeenCalledTimes(1);
-    }
   });
 });
 

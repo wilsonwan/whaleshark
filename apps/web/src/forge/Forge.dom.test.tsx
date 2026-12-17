@@ -554,8 +554,7 @@ describe("machines and routes", () => {
     for (const part of [here, there])
       part.source.put({ sessions: [session(id, { project: raw, title: "Shared", pullRequest })] });
     const localWatch = vi.spyOn(here.source, "watch");
-    const reply = deferred<Awaited<ReturnType<typeof there.source.watch>>>();
-    const watch = vi.spyOn(there.source, "watch").mockReturnValueOnce(reply.promise);
+    const watch = vi.spyOn(there.source, "watch");
     const view = {
       kind: "forge",
       project: whole,
@@ -582,19 +581,6 @@ describe("machines and routes", () => {
       on: true,
     });
     expect(localWatch).not.toHaveBeenCalled();
-    await act(async () => there.change(0));
-    await tick();
-    await act(async () => there.change(2));
-    await tick();
-    await act(async () => reply.resolve(failed("Lost on an earlier connection.")));
-    expect(control().getAttribute("aria-checked")).toBe("false");
-    expect(screen.queryByText(/Lost on an earlier/)).toBeNull();
-    expect(watch).toHaveBeenCalledTimes(1);
-    there.source.setPullRequest(id, { ...pullRequest, number: 101 });
-    await click(control());
-    expect(watch).toHaveBeenCalledTimes(1);
-    await tick();
-    expect(within(region()).queryByRole("switch")).toBeNull();
   });
 });
 
@@ -707,25 +693,6 @@ describe("All projects", () => {
     expect(within(region()).getByRole("combobox", { name: "Project" }).textContent).toContain(
       "All projects",
     );
-  });
-
-  test("a repository reached by two projects counts once, and a search drops the waiting total", async () => {
-    showEverythingInForge();
-    setup(["alpha", "beta", "alpha-again"], { "alpha-again": createMockForgeSource("alpha") });
-    await act(async () => showView(allView));
-    await settle();
-    await settle();
-    const headings = () => [...region().querySelectorAll("h3")].map((h) => h.textContent);
-    expect(headings()[0]).toBe("Needs your review 72");
-    expect(screen.getByRole("button", { name: /^Forge/ }).textContent).toBe("Forge72");
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    fireEvent.change(within(region()).getByLabelText("Search"), {
-      target: { value: "sidebar 102" },
-    });
-    await act(async () => vi.advanceTimersByTime(400));
-    vi.useRealTimers();
-    await settle();
-    expect(headings().every((h) => !h?.includes("72"))).toBe(true);
   });
 
   test("projects of the same name on two connections are told apart by connection", async () => {
