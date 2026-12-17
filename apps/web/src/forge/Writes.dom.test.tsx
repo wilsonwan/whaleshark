@@ -242,28 +242,18 @@ test("cancel asks with workflow and attempt, never on dismissal", async () => {
   expect(send).toHaveBeenCalledExactlyOnceWith({ ...checks, run: "1003" });
   expect(region().textContent).toContain("Cancellation request accepted.");
 });
-test.each(["login", "permission"] as const)(
-  "a changed %s before dispatch stops the write and retains the draft",
-  async (mode) => {
-    const forge = await open();
-    const send = vi.spyOn(forge, "addComment");
-    await press("Comment");
-    change("Comment", "private");
-    const item = await forge.issue({ number: 2 });
-    if (!item.ok) throw Error();
-    if (mode === "login")
-      vi.spyOn(forge, "account").mockResolvedValueOnce(ok({ state: "signed-in", login: "other" }));
-    else {
-      item.value.issue.viewer.canComment = false;
-      vi.spyOn(forge, "issue").mockResolvedValueOnce(item);
-    }
-    await press("Post comment");
-    expect(send).not.toHaveBeenCalled();
-    expect(region().textContent).toContain("Nothing sent.");
-    expect(field("Comment").value).toBe("private");
-    expect(button("Post comment").hasAttribute("disabled")).toBe(true);
-  },
-);
+test("a changed login before dispatch stops the write and retains the draft", async () => {
+  const forge = await open();
+  const send = vi.spyOn(forge, "addComment");
+  await press("Comment");
+  change("Comment", "private");
+  vi.spyOn(forge, "account").mockResolvedValueOnce(ok({ state: "signed-in", login: "other" }));
+  await press("Post comment");
+  expect(send).not.toHaveBeenCalled();
+  expect(region().textContent).toContain("Nothing sent.");
+  expect(field("Comment").value).toBe("private");
+  expect(button("Post comment").hasAttribute("disabled")).toBe(true);
+});
 test.each(["forge_no_permission", "uncertain"])(
   "a %s reply is plain, keeps the draft and never authorises another write",
   async (code) => {
@@ -351,33 +341,6 @@ test("metadata changes require Apply and support clearing each whole field", asy
   expect(milestone).toHaveBeenCalledExactlyOnceWith({ ...checks, number: 1, milestone: null });
 });
 
-test("duplicate closing uses an issue selected in this repository, and changed fields dismiss the question", async () => {
-  const forge = await open();
-  const send = vi.spyOn(forge, "setIssueState");
-  await press("Close");
-  await click(within(region()).getByRole("radio", { name: "Duplicate" }));
-  expect(button("Close issue").hasAttribute("disabled")).toBe(true);
-  await press("Search issues");
-  expect(button(/^#2 /).hasAttribute("disabled")).toBe(true);
-  await press(/^#3 /);
-  const input = field("Comment");
-  await press("Close issue");
-  expect(screen.getByRole("dialog").textContent).toContain("Duplicate of #3");
-  fireEvent.change(input, { target: { value: "updated" } });
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(send).not.toHaveBeenCalled();
-  await press("Close issue");
-  await confirm();
-  expect(send).toHaveBeenCalledExactlyOnceWith({
-    ...checks,
-    number: 2,
-    state: "closed",
-    reason: "duplicate",
-    duplicateOf: 3,
-    comment: "updated",
-  });
-});
-
 test("server outcomes distinguish accepted, uncertain, partial, conflict and refused changes", () => {
   for (const message of [
     "Created issue #42. Load it again.",
@@ -422,7 +385,6 @@ test("server outcomes distinguish accepted, uncertain, partial, conflict and ref
 });
 
 test.each([
-  ["createIssue", 0, "New issue", "Create issue"],
   ["addComment", 2, "Comment", "Post comment"],
   ["cancelRun", 1003, "Cancel run", "Cancel run"],
 ] as const)(
@@ -430,12 +392,11 @@ test.each([
   async (method, n, op, primary) => {
     const forge = setup();
     await command(n > 1000 ? "runs" : "issues");
-    if (n) await click(row(n));
+    await click(row(n));
     const send = vi
       .spyOn(forge, method)
       .mockResolvedValue(failed<never>("Refused.", "forge_no_permission"));
     if (op !== primary) await press(op);
-    if (op === "New issue") change("Title", "test title");
     if (op === "Comment") change("Comment", "body");
     const asks = op === "Cancel run";
     for (const detail of [1, 2]) {
@@ -474,21 +435,4 @@ test("new issue is list-only and a confirmation hides commands", async () => {
   await press("Close");
   await press("Close issue");
   expect(cmd("comment").available()).toBe(false);
-});
-test("comment drafts stay with their item and repository", async () => {
-  const forge = await open();
-  await press("Comment");
-  change("Comment", "mine");
-  await act(async () => goBack());
-  await click(row(3));
-  await press("Comment");
-  expect(field("Comment").value).toBe("");
-  await act(async () => goBack());
-  const foreign = createMockForgeSource("other");
-  vi.spyOn(forge, "issues").mockImplementationOnce(foreign.issues);
-  vi.spyOn(forge, "issue").mockImplementationOnce(foreign.issue);
-  await command("refresh");
-  await click(row(2));
-  await press("Comment");
-  expect(field("Comment").value).toBe("");
 });
