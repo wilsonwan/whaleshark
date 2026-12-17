@@ -2,8 +2,9 @@ import { mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Interface } from "node:readline/promises";
-import { expect, test, vi } from "vite-plus/test";
+import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
 import type { AgentLimits, Result } from "../packages/protocol/src/index.ts";
 import { copilot as copilotHooks } from "../apps/server/src/copilot.ts";
 import { antigravity } from "../apps/server/src/antigravity.ts";
@@ -247,15 +248,23 @@ test("the usage selection is separate from approvals and other agents", async ()
   }
 });
 
-test.each([agent, "copilot", "refused"])(
+const shownByRun = new AsyncLocalStorage<string[]>();
+
+beforeAll(() => {
+  vi.spyOn(Interface.prototype, "question").mockImplementation(async (text) => {
+    shownByRun.getStore()?.push(text);
+    return text.includes("Enter a choice number") ? "1" : "yes";
+  });
+});
+
+afterAll(() => vi.restoreAllMocks());
+
+test.concurrent.for([agent, "copilot", "refused"])(
   "the %s usage check keeps terminal prompts and summaries bounded and private",
-  async (chosen) => {
+  { timeout: 30000 },
+  async (chosen, { expect }) => {
     const copilot = chosen !== agent;
     const shown: string[] = [];
-    const question = vi.spyOn(Interface.prototype, "question").mockImplementation(async (text) => {
-      shown.push(text);
-      return text.includes("Enter a choice number") ? "1" : "yes";
-    });
     const home = await mkdtemp(join(tmpdir(), "quota-"));
     try {
       const shell = join(home, "shell");
@@ -288,20 +297,22 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" ${copilot ? "1.0.125 0
           }),
         );
       const lines: string[] = [];
-      const code = await runAcpCheck({
-        agent: copilot ? "copilot" : agent,
-        usage: true,
-        root: home,
-        env: {
-          HOME: home,
-          PATH: home,
-          SHELL: shell,
-          TMPDIR: home,
-          STAND_IN_USAGE: "1",
-          ...(copilot && { CHECK_MODEL: "one" }),
-        },
-        out: (line) => lines.push(line),
-      });
+      const code = await shownByRun.run(shown, () =>
+        runAcpCheck({
+          agent: copilot ? "copilot" : agent,
+          usage: true,
+          root: home,
+          env: {
+            HOME: home,
+            PATH: home,
+            SHELL: shell,
+            TMPDIR: home,
+            STAND_IN_USAGE: "1",
+            ...(copilot && { CHECK_MODEL: "one" }),
+          },
+          out: (line) => lines.push(line),
+        }),
+      );
       expect(code, lines.join("\n")).toBe(0);
       if (chosen === "refused") {
         expect(lines.join("\n")).toContain(
@@ -330,11 +341,9 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" ${copilot ? "1.0.125 0
       expect(await readdir(join(home, ".acp-stand-in"))).toHaveLength(1);
       expect((await readdir(home)).some((name) => name.startsWith("ws-acp-"))).toBe(false);
     } finally {
-      question.mockRestore();
       await rm(home, { recursive: true, force: true });
     }
   },
-  30000,
 );
 
 test("the usage check compares all 33 models through 32 folded rows", () => {
