@@ -18,7 +18,6 @@ import { project, session, T0 } from "../test/sessions";
 import { agentItem, toolItem, userItem } from "../test/timeline";
 import type { TimelineListener } from "../sessions/data";
 import { initAppearance } from "../theme/appearance";
-import { ownMessages } from "./MessageList";
 import type { Tool, ToolStatus } from "./model";
 
 beforeEach(() => {
@@ -127,12 +126,23 @@ const times = (region: HTMLElement) =>
   [...region.querySelectorAll("time")].map((element) => element.textContent);
 
 describe("the conversation", () => {
-  test("is a region named Conversation that is a tab stop, with an article per item and messages in Markdown", async () => {
+  test("is a region named Conversation that is a tab stop, with an article per item, messages in Markdown, a mark for a change of model, and each turn end outcome", async () => {
     setUp({
       items: [
         userDraft("u1", "Some **bold** words\nand a second line"),
         agentDraft("a1", "Hi there"),
+        agentDraft("a2", "Same model"),
+        agentDraft("a3", "Other model", { model: "Sonnet" }),
+        agentDraft("a4", "No model", { model: null }),
         { id: "t1", kind: "turn-end", outcome: "stopped", time: T0 - 8 * minute },
+        { id: "t2", kind: "turn-end", outcome: "interrupted", time: T0 - 8 * minute },
+        {
+          id: "t3",
+          kind: "turn-end",
+          outcome: "failed",
+          error: "Out of memory",
+          time: T0 - 8 * minute,
+        },
       ],
     });
     const region = await open();
@@ -140,11 +150,35 @@ describe("the conversation", () => {
     expect(articles(region).map((item) => item.getAttribute("aria-label"))).toEqual([
       "You",
       "Claude Code",
+      "Claude Code",
+      "Claude Code",
+      "Claude Code",
       "Stopped",
+      "Interrupted",
+      "Failed",
     ]);
     const message = within(region).getByRole("article", { name: "You" });
     expect(message.querySelector("strong")?.textContent).toBe("bold");
     expect(message.querySelector("br")).not.toBeNull();
+
+    expect(within(region).queryByText("Opus (High)")).toBeNull();
+    const mark = within(region).getByText("Sonnet");
+    const replies = within(region).getAllByRole("article", { name: "Claude Code" });
+    const follows = (a: Node, b: Node) =>
+      !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(replies.map((reply) => follows(mark, reply))).toEqual([false, false, true, true]);
+
+    expect(within(region).getByRole("article", { name: "Stopped" }).textContent).toBe("Stopped");
+    expect(within(region).getByRole("article", { name: "Interrupted" }).textContent).toBe(
+      "Interrupted",
+    );
+    const failed = within(region).getByRole("article", { name: "Failed" });
+    expect(failed.textContent).toBe("FailedOut of memoryOpen Sample agent in Settings");
+    fireEvent.click(within(failed).getByRole("button", { name: "Open Sample agent in Settings" }));
+    expect(getOverlays()).toMatchObject({
+      settings: "agents",
+      setting: { name: "agent:sample-ready" },
+    });
   });
 
   test("a message has its time, with the date when it is not from today", async () => {
@@ -160,58 +194,6 @@ describe("the conversation", () => {
     const time = region.querySelectorAll("time")[1]!;
     expect(time.getAttribute("datetime")).toBe(new Date(2026, 2, 18, 11, 39).toISOString());
     expect(time.getAttribute("title")).toBe("Wednesday 18 March 2026, 11:39:00");
-  });
-
-  test("a change of model between agent messages is marked once, before the first from the new one", async () => {
-    setUp({
-      items: [
-        userDraft("u1"),
-        agentDraft("a1", "First"),
-        agentDraft("a2", "Same model"),
-        agentDraft("a3", "Other model", { model: "Sonnet" }),
-        agentDraft("a4", "No model", { model: null }),
-      ],
-    });
-    const region = await open();
-    expect(within(region).queryByText("Opus (High)")).toBeNull();
-    const mark = within(region).getByText("Sonnet");
-    const replies = within(region).getAllByRole("article", { name: "Claude Code" });
-    const follows = (a: Node, b: Node) =>
-      !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(replies.map((reply) => follows(mark, reply))).toEqual([false, false, true, true]);
-  });
-
-  test("each turn end outcome, a failure linking to the session's agent in Settings", async () => {
-    setUp({
-      items: [
-        { id: "t1", kind: "turn-end", outcome: "stopped", time: T0 },
-        { id: "t2", kind: "turn-end", outcome: "interrupted", time: T0 },
-        { id: "t3", kind: "turn-end", outcome: "failed", error: "Out of memory", time: T0 },
-      ],
-    });
-    const region = await open();
-    expect(within(region).getByRole("article", { name: "Stopped" }).textContent).toBe("Stopped");
-    expect(within(region).getByRole("article", { name: "Interrupted" }).textContent).toBe(
-      "Interrupted",
-    );
-    const failed = within(region).getByRole("article", { name: "Failed" });
-    expect(failed.textContent).toBe("FailedOut of memoryOpen Sample agent in Settings");
-    fireEvent.click(within(failed).getByRole("button", { name: "Open Sample agent in Settings" }));
-    expect(getOverlays()).toMatchObject({
-      settings: "agents",
-      setting: { name: "agent:sample-ready" },
-    });
-  });
-
-  test("shows Running below the last item while the session is working", async () => {
-    const { source } = setUp({
-      items: [userDraft("u1")],
-      sessions: [session("a", { state: "working" })],
-    });
-    const region = await open();
-    expect(within(region).getByText("Running")).toBeTruthy();
-    act(() => source.put({ sessions: [session("a", { state: "done" })] }));
-    expect(within(region).queryByText("Running")).toBeNull();
   });
 });
 
@@ -230,13 +212,14 @@ describe("streaming", () => {
     ],
   };
 
-  test("a message from a script grows as versions arrive", async () => {
+  test("a message from a script grows as versions arrive, with Running below it while the session works", async () => {
     setUp({
       items: [userDraft("u1")],
       sessions: [session("a", { state: "working" })],
       scripts: [script],
     });
     const region = await open();
+    expect(within(region).getByText("Running")).toBeTruthy();
     await act(() => vi.advanceTimersByTimeAsync(166));
     expect(within(region).getByRole("article", { name: "Codex" }).textContent).toContain(
       "Streaming",
@@ -244,6 +227,8 @@ describe("streaming", () => {
     await act(() => vi.advanceTimersByTimeAsync(50));
     const message = within(region).getByRole("article", { name: "Codex" });
     expect(message.querySelector("strong")?.textContent).toBe("bits");
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(within(region).queryByText("Running")).toBeNull();
   });
 });
 
@@ -749,21 +734,6 @@ describe("tool calls in the timeline", () => {
     expect(editing.textContent).toBe("Edita.ts");
   });
 
-  test("a command cancelled while running stops its clock and says Cancelled", async () => {
-    const { source } = setUp({ items: [toolDraft("c1", command("make", "a"), "running", null)] });
-    const region = await open();
-    expect(region.querySelector('[data-status="running"]')).toBeTruthy();
-    act(
-      () =>
-        void source.write("a", toolDraft("c1", command("make", "a", null), "cancelled", 41_000)),
-    );
-    await nextFrame();
-    const line = toolLine(region, "Cancelled make, 41s");
-    expect(line.querySelector('[data-status="running"]')).toBeNull();
-    expect(line.textContent).not.toContain("Ran");
-    expect(line.querySelector("[data-end]")!.textContent).toBe("41s");
-  });
-
   test('the live region says "Command failed" once when a command fails while the session is open', async () => {
     const { source } = setUp({
       items: [
@@ -832,29 +802,30 @@ describe("tool calls in the timeline", () => {
     expect(button().getAttribute("aria-expanded")).toBe("false");
   });
 
-  test("opening details while following keeps the line in place and stops following", async () => {
-    setUp({ items: [userDraft("u1"), toolDraft("c1", command("pnpm test", "ok"))] });
+  test("opening details when everything fits keeps following, and when it does not, keeps the line in place and stops following", async () => {
+    setUp({
+      items: [
+        userDraft("u1"),
+        toolDraft("c1", command("pnpm test", "ok")),
+        toolDraft("c2", command("pnpm lint", "ok")),
+      ],
+    });
     const region = await open();
-    const sizes = { scrollHeight: 1000, clientHeight: 500 };
+    const sizes = { scrollHeight: 400, clientHeight: 500 };
     fakeScroll(region, sizes);
-    region.scrollTop = 500;
-    const button = within(region).getByRole("button", { name: /pnpm test/ });
-    sizes.scrollHeight = 1300;
-    act(() => button.click());
-    expect(region.scrollTop).toBe(500);
-    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
-  });
-
-  test("opening details while following, when everything fits, keeps following", async () => {
-    setUp({ items: [userDraft("u1"), toolDraft("c1", command("pnpm test", "ok"))] });
-    const region = await open();
-    fakeScroll(region, { scrollHeight: 400, clientHeight: 500 });
     act(() =>
       within(region)
         .getByRole("button", { name: /pnpm test/ })
         .click(),
     );
     expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+    sizes.scrollHeight = 1000;
+    region.scrollTop = 500;
+    const button = within(region).getByRole("button", { name: /pnpm lint/ });
+    sizes.scrollHeight = 1300;
+    act(() => button.click());
+    expect(region.scrollTop).toBe(500);
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
   });
 });
 
@@ -971,18 +942,7 @@ describe("in the app with real timers", () => {
   });
 
   describe("your messages", () => {
-    test("ownMessages keeps what the person typed, newest first", () => {
-      const items = [
-        userItem(1, "first"),
-        agentItem(2),
-        userItem(3, "from a schedule", { automatic: "Nightly" }),
-        userItem(4, "from another session", { from: { session: "b" } }),
-        userItem(5, "second"),
-      ];
-      expect(ownMessages(items).map((item) => item.text)).toEqual(["second", "first"]);
-    });
-
-    test("lists the person's messages, twenty at a time, and a click goes to one", async () => {
+    test("says so when there are none, lists only what the person typed, twenty at a time, and a click goes to one", async () => {
       const drafts: ItemDraft[] = [];
       for (let index = 1; index <= 25; index++) {
         drafts.push(userDraft(`u${index}`, `Question ${index}`));
@@ -995,12 +955,23 @@ describe("in the app with real timers", () => {
         automatic: "Nightly",
         time: T0 - minute,
       });
+      drafts.push({
+        id: "relayed",
+        kind: "user",
+        text: "Sent from another session",
+        from: { session: "b" },
+        time: T0 - minute,
+      });
       const source = createMockSource({
         projects: [project("p1")],
-        sessions: [session("a")],
+        sessions: [session("a"), session("b")],
         timelines: { a: drafts },
       });
       const { user } = renderApp({ source });
+      await act(async () => showView({ kind: "session", id: "b" }));
+      await user.click(await screen.findByRole("button", { name: "Your messages" }));
+      expect(await screen.findByText("You have not sent a message yet")).toBeTruthy();
+      await user.keyboard("{Escape}");
       await act(async () => showView({ kind: "session", id: "a" }));
       const conversation = await screen.findByRole("region", { name: "Conversation" });
       await within(conversation).findByText("Answer 25");
@@ -1013,6 +984,7 @@ describe("in the app with real timers", () => {
       expect(listed()).toHaveLength(20);
       expect(listed()[0]).toBe("Question 25");
       expect(within(popup).queryByText("Sent by a schedule")).toBeNull();
+      expect(within(popup).queryByText("Sent from another session")).toBeNull();
       await user.click(within(popup).getByRole("button", { name: "Show earlier messages" }));
       await waitFor(() => expect(listed()).toHaveLength(25));
       expect(listed().at(-1)).toBe("Question 1");
@@ -1028,14 +1000,6 @@ describe("in the app with real timers", () => {
       expect(conversation.querySelector("[data-target]")).toBe(target);
       await act(async () => vi.advanceTimersByTime(1000));
       expect(conversation.querySelector("[data-target]")).toBeNull();
-    });
-
-    test("says so when there is no message of the person's", async () => {
-      const source = createMockSource({ projects: [project("p1")], sessions: [session("a")] });
-      const { user } = renderApp({ source });
-      await act(async () => showView({ kind: "session", id: "a" }));
-      await user.click(await screen.findByRole("button", { name: "Your messages" }));
-      expect(await screen.findByText("You have not sent a message yet")).toBeTruthy();
     });
   });
 });

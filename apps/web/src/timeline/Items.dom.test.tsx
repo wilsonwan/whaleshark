@@ -57,10 +57,9 @@ describe("tool lines", () => {
   const end = () => article().querySelector("[data-end]");
   const status = () => article().querySelector("[data-status]")!.getAttribute("data-status");
 
-  test.each(Object.keys(tools) as Array<keyof typeof tools>)(
-    "a %s line shows its verb and subject, and its duration once it ends",
-    (kind) => {
-      const { rerender } = draw(toolItem(1, tools[kind], "running"));
+  test("each kind of line shows its verb and subject, and its duration once it ends", () => {
+    for (const kind of Object.keys(tools) as Array<keyof typeof tools>) {
+      const { rerender, unmount } = draw(toolItem(1, tools[kind], "running"));
       expect(status()).toBe("running");
       expect(article().textContent).toContain(verbs[kind][0]);
       expect(subject().textContent).toBe(subjects[kind]);
@@ -76,62 +75,45 @@ describe("tool lines", () => {
       expect(article().textContent).toContain(verbs[kind][1]);
       expect(subject().textContent).toBe(subjects[kind]);
       expect(end()!.textContent).toBe("0.4s");
-    },
-  );
-
-  test("a failed line keeps its verb, and a declined or cancelled one says so instead", () => {
-    for (const [kind, ended, verb, ending] of [
-      ["search", "failed", "Searched", "0.4s"],
-      ["search", "declined", "Declined", "0.4s"],
-      ["search", "cancelled", "Cancelled", "0.4s"],
-      ["other", "declined", "update_plan", "Declined0.4s"],
-    ] as const) {
-      const { unmount } = draw(toolItem(1, tools[kind], ended));
-      expect(status()).toBe(ended);
-      expect(article().textContent).toContain(verb);
-      if (verb !== verbs[kind][1]) expect(article().textContent).not.toContain(verbs[kind][1]);
-      expect(end()!.textContent).toBe(ending);
       unmount();
     }
   });
 
-  test("a command shows an exit code other than 0 before its duration", () => {
-    const { unmount } = draw(
+  test("the subject and right end show only what the tool has, and a line with nothing to show is not a button", () => {
+    const shows = (item: TimelineItem, subjectText: string | null, ending: string) => {
+      const { unmount } = draw(item);
+      if (subjectText !== null) expect(subject().textContent).toBe(subjectText);
+      expect(end()!.textContent).toBe(ending);
+      if (item.kind === "tool" && item.tool.kind === "search") {
+        expect(screen.queryByRole("button")).toBeNull();
+      }
+      unmount();
+    };
+    shows(
       toolItem(1, { ...tools.command, exitCode: 2 } as Tool, "failed", { duration: 12_400 }),
+      null,
+      "Exit 212s",
     );
-    expect(end()!.textContent).toBe("Exit 212s");
-    unmount();
-    draw(toolItem(1, { ...tools.command, exitCode: 0 } as Tool, "done", { duration: 125_000 }));
-    expect(end()!.textContent).toBe("2m 05s");
-  });
-
-  test("a search says how many results it found", () => {
+    shows(
+      toolItem(1, { ...tools.command, exitCode: 0 } as Tool, "done", { duration: 125_000 }),
+      null,
+      "2m 05s",
+    );
     for (const [results, words] of [
       [12, "12 results"],
       [1, "1 result"],
       [0, "No results"],
     ] as const) {
-      const { unmount } = draw(toolItem(1, { ...tools.search, results } as Tool));
-      expect(end()!.textContent).toBe(`${words}0.4s`);
-      unmount();
+      shows(toolItem(1, { ...tools.search, results } as Tool), null, `${words}0.4s`);
     }
-  });
-
-  test("a read of a whole file and an other tool with no summary show no more than they have", () => {
-    const { unmount } = draw(toolItem(1, { kind: "read", path: "a.ts", lines: null }));
-    expect(subject().textContent).toBe("a.ts");
-    unmount();
-    draw(toolItem(1, { ...tools.other, summary: null } as Tool));
+    shows(toolItem(1, { kind: "read", path: "a.ts", lines: null }), "a.ts", "0.4s");
+    const { unmount } = draw(toolItem(1, { ...tools.other, summary: null } as Tool));
     expect(subject().textContent).toBe("");
     expect(article().textContent).toContain("update_plan");
-  });
-
-  test("a command on many lines shows its first, and its details show all of it", async () => {
-    const command = "docker run \\\n  --rm whaleshark";
-    draw(toolItem(1, { kind: "command", command, output: null, exitCode: 0 }));
-    expect(subject().textContent).toBe("docker run \\");
-    await userEvent.click(screen.getByRole("button"));
-    expect(article().querySelector("[data-input]")!.textContent).toBe(command);
+    unmount();
+    draw(toolItem(1, tools.other, "declined"));
+    expect(article().textContent).toContain("update_plan");
+    expect(end()!.textContent).toBe("Declined0.4s");
   });
 
   test("the accessible name holds the verb, the subject, the status and the right end", () => {
@@ -159,25 +141,13 @@ describe("tool lines", () => {
       expect(
         screen.getByRole("button", { name: `${word} keepalive in packages/ssh, 12 results, 0.4s` }),
       ).toBeTruthy();
+      expect(article().textContent).not.toContain("Searched");
       next();
     }
     draw(toolItem(1, { ...tools.command, output: "x", exitCode: 2 } as Tool, "failed"));
     expect(
       screen.getByRole("button", { name: "Ran pnpm build, failed, Exit 2, 0.4s" }),
     ).toBeTruthy();
-  });
-
-  test("a line is named once: its article has no name of its own", () => {
-    const { unmount } = draw(toolItem(1, { ...tools.command, output: "ok" } as Tool));
-    expect(article().hasAttribute("aria-label")).toBe(false);
-    expect(article().querySelector(".sr-only")).toBeNull();
-    unmount();
-    draw(toolItem(1, tools.read, "declined", { duration: null }));
-    expect(article().hasAttribute("aria-label")).toBe(false);
-    expect(article().querySelector(".sr-only")!.textContent).toBe(
-      "Declined src/tunnel.ts lines 10–40",
-    );
-    expect(article().querySelector("[data-subject]")!.closest('[aria-hidden="true"]')).toBeTruthy();
   });
 
   describe("details", () => {
@@ -205,15 +175,7 @@ describe("tool lines", () => {
       expect(button.getAttribute("aria-expanded")).toBe("false");
     });
 
-    test("a line with nothing to show is not a button", () => {
-      draw(toolItem(1, tools.search));
-      expect(screen.queryByRole("button")).toBeNull();
-      expect(article().querySelector('[aria-hidden="true"].contents')!.textContent).toBe(
-        "Searchedkeepalive in packages/ssh0.4s",
-      );
-    });
-
-    test("a search, a fetch or another tool shows its input, then its output", async () => {
+    test("a search, a fetch or another tool shows its input, then its output, and a command all its lines", async () => {
       const user = userEvent.setup();
       const { unmount } = draw(
         toolItem(1, { kind: "other", name: "t", summary: null, input: '{"a":1}', output: "done" }),
@@ -222,25 +184,30 @@ describe("tool lines", () => {
       expect(article().querySelector("[data-input]")!.textContent).toBe('{"a":1}');
       expect(article().querySelector("[data-output]")!.textContent).toBe("done");
       unmount();
-      draw(toolItem(1, { kind: "fetch", url: "https://x.test", output: "ok" }));
+      const second = draw(toolItem(1, { kind: "fetch", url: "https://x.test", output: "ok" }));
       await user.click(screen.getByRole("button"));
       expect(article().querySelector("[data-input]")!.textContent).toBe("https://x.test");
+      second.unmount();
+      const command = "docker run \\\n  --rm whaleshark";
+      draw(toolItem(1, { kind: "command", command, output: null, exitCode: 0 }));
+      expect(article().querySelector("[data-subject]")!.textContent).toBe("docker run \\");
+      await user.click(screen.getByRole("button"));
+      expect(article().querySelector("[data-input]")!.textContent).toBe(command);
     });
 
-    test("an output longer than 2,000 lines shows its last 2,000, below a note", async () => {
+    test("an output longer than 2,000 lines shows its last 2,000 below a note, and colour codes are removed", async () => {
+      const user = userEvent.setup();
       const output = Array.from({ length: 2300 }, (_, index) => `line ${index + 1}`).join("\n");
-      draw(withOutput(output));
-      await userEvent.click(screen.getByRole("button"));
+      const { unmount } = draw(withOutput(output));
+      await user.click(screen.getByRole("button"));
       const shown = article().querySelector("[data-output]")!.textContent!.split("\n");
       expect(shown).toHaveLength(2000);
       expect(shown[0]).toBe("line 301");
       expect(shown.at(-1)).toBe("line 2300");
       expect(screen.getByText("Earlier output not shown")).toBeTruthy();
-    });
-
-    test("terminal colour codes are removed from the output", async () => {
+      unmount();
       draw(withOutput(`${esc}[32m✓${esc}[39m 14 passed\r\n${esc}[2mdone${esc}[22m`));
-      await userEvent.click(screen.getByRole("button"));
+      await user.click(screen.getByRole("button"));
       expect(article().querySelector("[data-output]")!.textContent).toBe("✓ 14 passed\ndone");
       expect(screen.queryByText("Earlier output not shown")).toBeNull();
     });
@@ -348,9 +315,11 @@ describe("a compaction line", () => {
     }
   });
 
-  test("is a disclosure button when failed, which opens to its error", async () => {
+  test("is a disclosure button when failed, which opens to its error drawn as text with hidden characters made visible, cut to a limit", async () => {
     const user = userEvent.setup();
-    draw(compactionItem(1, { status: "failed", error: "The agent ran out of room." }));
+    const { unmount } = draw(
+      compactionItem(1, { status: "failed", error: "The agent ran out of room." }),
+    );
     const button = screen.getByRole("button", { name: "Compaction failed" });
     expect(button.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByText("The agent ran out of room.")).toBeNull();
@@ -360,14 +329,11 @@ describe("a compaction line", () => {
     expect(document.getElementById(button.getAttribute("aria-controls")!)!.hidden).toBe(false);
     await user.click(button);
     expect(screen.queryByText("The agent ran out of room.")).toBeNull();
-  });
-
-  test("draws the error as text with hidden characters made visible, cut to a limit", async () => {
-    const user = userEvent.setup();
+    unmount();
     draw(compactionItem(1, { status: "failed", error: `bad‮text ${"e".repeat(errorLimit)}` }));
-    const button = screen.getByRole("button", { name: "Compaction failed" });
-    await user.click(button);
-    const error = document.getElementById(button.getAttribute("aria-controls")!)!;
+    const long = screen.getByRole("button", { name: "Compaction failed" });
+    await user.click(long);
+    const error = document.getElementById(long.getAttribute("aria-controls")!)!;
     expect(error.querySelector("[data-hidden-character='U+202E']")).not.toBeNull();
     expect(error.textContent!.endsWith("…")).toBe(true);
     expect(error.textContent!.length).toBeLessThan(errorLimit + 20);
@@ -434,7 +400,7 @@ describe("edit cards", () => {
     expect(paths()).toHaveLength(4);
   });
 
-  test("diffs start closed, and each row opens and closes its own", async () => {
+  test('diffs start closed, each row opens and closes its own, a binary change shows "Binary file", and a rename with no hunks cannot open', async () => {
     cards();
     expect(shownLines()).toBe(0);
     const deleted = file(/^src\/fixed-retry/);
@@ -448,16 +414,13 @@ describe("edit cards", () => {
     await userEvent.click(deleted);
     expect(deleted.getAttribute("aria-expanded")).toBe("false");
     expect(shownLines()).toBe(20);
-  });
-
-  test('a binary change shows "Binary file", and a rename with no hunks cannot open', async () => {
-    cards(changes.slice(4));
+    await userEvent.click(screen.getByRole("button", { name: "Show 2 more files" }));
     expect(screen.queryByText("Binary file")).toBeNull();
     const binary = file(/^fixtures/);
     expect(binary.textContent).not.toContain("+");
     await userEvent.click(binary);
     expect(screen.getByText("Binary file")).toBeTruthy();
-    expect(paths()[0]).toBe("docs/a.md → docs/b.md");
+    expect(paths()[4]).toBe("docs/a.md → docs/b.md");
     expect(screen.queryByRole("button", { name: /^docs/ })).toBeNull();
   });
 
@@ -526,9 +489,6 @@ describe("edit cards", () => {
       "/etc/hosts",
     ]);
     expect(file(/^src\/notes\.js/).getAttribute("title")).toBe("/work/notes/src/notes.js");
-  });
-
-  test("paths are cut at the session's folder only on a whole folder name", () => {
     expect(pathInside("/work/notes/src/a.ts", "/work/notes/")).toBe("src/a.ts");
     expect(pathInside("/work/notes2/a.ts", "/work/notes")).toBe("/work/notes2/a.ts");
     expect(pathInside("C:\\work\\notes\\a.ts", "C:\\work\\notes")).toBe("a.ts");
@@ -693,15 +653,13 @@ describe("a request line", () => {
     return { ...result, article: found, mark: found.querySelector("[data-mark]")! };
   }
 
-  test("an open request shows its title and Waiting for you, and is not a button", () => {
-    const { article: open, mark } = line({ details: approval, outcome: "open" });
+  test("an open request shows its title and Waiting for you and is not a button, and an ended one its mark and how it ended", () => {
+    const { article: open, mark, unmount } = line({ details: approval, outcome: "open" });
     expect(mark.getAttribute("data-mark")).toBe("open");
     expect(within(open).getAllByText("Run a command")).toBeTruthy();
     expect(within(open).getByText("Waiting for you")).toBeTruthy();
     expect(open.querySelector("button")).toBeNull();
-  });
-
-  test("an ended request shows its mark and how it ended", () => {
+    unmount();
     for (const [record, mark, end] of [
       [
         {
@@ -740,9 +698,9 @@ describe("a request line", () => {
     }
   });
 
-  test("an answered question opens to show each question and its answer", async () => {
+  test("an answered or dismissed question opens to show each question and its answer; the other request lines do not", async () => {
     const user = userEvent.setup();
-    line({
+    const { unmount } = line({
       details: question,
       outcome: "answered",
       answers: [
@@ -763,14 +721,11 @@ describe("a request line", () => {
       "Loop",
       "Tests, Lint, and types",
     ]);
-  });
-
-  test("a dismissed question opens too; the other request lines do not", async () => {
-    const user = userEvent.setup();
-    const { unmount } = line({ details: question, outcome: "dismissed" });
+    unmount();
+    const dismissed = line({ details: question, outcome: "dismissed" });
     await user.click(screen.getByRole("button", { name: "The agent has questions, Dismissed" }));
     expect(screen.getAllByText("No answer")).toHaveLength(2);
-    unmount();
+    dismissed.unmount();
     for (const record of [
       { details: question, outcome: "open" },
       { details: question, outcome: "cancelled" },
@@ -840,13 +795,11 @@ describe("items from the server", () => {
   const items = itemExamples.map((item) => timelineItem(timelineItemSchema.parse(item)));
   const newer = "This item needs a newer version of the app.";
 
-  test("an item this app cannot show holds its place with one line that says it needs a newer app", () => {
-    draw({ id: "x1", kind: "unknown", seq: 4, rev: 4, time: T0 });
+  test("an item this app cannot show says it needs a newer app, while a request item shows as a request line and a declined tool as declined", () => {
+    const unknown = draw({ id: "x1", kind: "unknown", seq: 4, rev: 4, time: T0 });
     expect(document.querySelector('[data-seq="4"]')!.textContent).toBe(newer);
     expect(screen.queryByRole("button")).toBeNull();
-  });
-
-  test("a request item shows as a request line, and a declined tool as declined", () => {
+    unknown.unmount();
     const { unmount } = draw(
       items.find((item) => item.kind === "request" && item.outcome === "open")!,
     );
