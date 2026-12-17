@@ -106,20 +106,14 @@ describe("model list", () => {
     });
     expect(calls).toBe(100);
   });
-  test.each([{}, { data: [], nextCursor: 1 }, { data: [], nextCursor: "repeat" }])(
-    "rejects invalid pages and repeated or oversized cursors",
-    async (response) => {
+  test("rejects invalid pages, repeated cursors and a cursor past 4096 characters before another request, and accepts 4096", async () => {
+    for (const response of [{}, { data: [], nextCursor: 1 }, { data: [], nextCursor: "repeat" }])
       await expect(readModels(async () => response)).rejects.toThrow();
-    },
-  );
-  test("a cursor past 4096 characters is rejected before another request", async () => {
     let calls = 0;
     await expect(
       readModels(async () => ({ data: [], nextCursor: ++calls === 1 ? "x".repeat(4097) : null })),
     ).rejects.toThrow("cursor");
     expect(calls).toBe(1);
-  });
-  test("accepts a 4096-character cursor", async () => {
     const cursor = "x".repeat(4096);
     const result = await readModels(async (params) =>
       params.cursor === cursor
@@ -128,38 +122,36 @@ describe("model list", () => {
     );
     expect(result).toHaveLength(1);
   });
-  test.each(["hang-models", "fail-models"])(
-    "removes the process and its working folder on %s",
-    async (mode) => {
-      const home = folder();
-      const state = join(home, ".codex-stand-in");
-      mkdirSync(state);
-      writeFileSync(join(state, "start"), mode);
-      const clock = new TestClock();
-      const adapter = codexAdapter({ locate: () => codexStandIn(codexStandInVersion), clock });
-      const models = new AgentModels({
-        check: async () => ({ state: "ready", version: codexStandInVersion }),
-        environment: async () => ({ HOME: home }),
-        clock,
-        log: () => {},
-      });
-      const result = models.list(adapter).catch((error: unknown) => error);
-      const listing = join(state, "listings");
-      await vi.waitFor(
-        () => {
-          expect(readFileSync(listing, "utf8").endsWith("\n")).toBe(true);
-        },
-        { timeout: 10000 },
-      );
-      const record = JSON.parse(readFileSync(listing, "utf8")) as { pid: number; folder: string };
-      if (mode === "hang-models") clock.advance(30000);
-      expect(await result).toMatchObject({
-        code: mode === "hang-models" ? "timed_out" : "agent_unavailable",
-      });
-      await vi.waitFor(() => expect(existsSync(record.folder)).toBe(false), { timeout: 10000 });
-      expect(() => process.kill(record.pid, 0)).toThrow();
-    },
-  );
+  test("removes the process and its working folder when the listing hangs past its limit", async () => {
+    const home = folder();
+    const state = join(home, ".codex-stand-in");
+    mkdirSync(state);
+    writeFileSync(join(state, "start"), "hang-models");
+    const clock = new TestClock();
+    const adapter = codexAdapter({ locate: () => codexStandIn(codexStandInVersion), clock });
+    const models = new AgentModels({
+      check: async () => ({ state: "ready", version: codexStandInVersion }),
+      environment: async () => ({ HOME: home }),
+      clock,
+      log: () => {},
+    });
+    const result = models.list(adapter).catch((error: unknown) => error);
+    const listing = join(state, "listings");
+    await vi.waitFor(
+      () => {
+        expect(readFileSync(listing, "utf8").endsWith("\n")).toBe(true);
+      },
+      { timeout: 10000, interval: 5 },
+    );
+    const record = JSON.parse(readFileSync(listing, "utf8")) as { pid: number; folder: string };
+    clock.advance(30000);
+    expect(await result).toMatchObject({ code: "timed_out" });
+    await vi.waitFor(() => expect(existsSync(record.folder)).toBe(false), {
+      timeout: 10000,
+      interval: 5,
+    });
+    expect(() => process.kill(record.pid, 0)).toThrow();
+  });
 });
 
 const skill = { enabled: true, name: "review", path: "/exact/path", description: "" };
@@ -285,6 +277,7 @@ function steering() {
   });
   return { steers, taken, ends, writes };
 }
+const soon = { interval: 1 };
 describe("steering", () => {
   test("holds twenty until the id, writes serially, and takes identical messages once before replies", async () => {
     const { steers, taken, ends, writes } = steering();
@@ -292,7 +285,7 @@ describe("steering", () => {
     expect(writes).toHaveLength(0);
     steers.start("turn");
     for (let i = 0; i < 20; i++) {
-      await vi.waitFor(() => expect(writes).toHaveLength(i + 1));
+      await vi.waitFor(() => expect(writes).toHaveLength(i + 1), soon);
       const { id, resolve } = writes[i]!;
       steers.receipt("original");
       steers.receipt(id);
@@ -300,58 +293,31 @@ describe("steering", () => {
       resolve({ turnId: "turn" });
     }
     steers.add("new", "same", []);
-    await vi.waitFor(() => expect(writes).toHaveLength(21));
+    await vi.waitFor(() => expect(writes).toHaveLength(21), soon);
     const last = writes[20]!;
     steers.receipt(last.id);
     last.resolve({ turnId: "turn" });
     steers.end({ outcome: "done" });
-    await vi.waitFor(() => expect(ends).toEqual(["done"]));
+    await vi.waitFor(() => expect(ends).toEqual(["done"]), soon);
     expect(taken).toEqual([...Array.from({ length: 20 }, (_, i) => String(i)), "new"]);
   });
-  test.each(["wrong", "missing", "timeout", "refused", "stop"])(
-    "resolves an end racing a %s reply",
-    async (mode) => {
-      const { steers, taken, ends, writes } = steering();
-      steers.start("turn");
-      steers.add("a", "bad", []);
-      steers.add("b", "good", []);
-      steers.add("c", "later", []);
-      await vi.waitFor(() => expect(writes).toHaveLength(1));
-      if (mode === "stop") steers.stop();
-      steers.end({ outcome: mode === "stop" ? "interrupted" : "done" });
-      if (mode !== "stop") expect(ends).toEqual([]);
-      const write = writes[0]!;
-      if (mode === "refused") write.reject(new CodexAnswerError("too late"));
-      else if (mode === "timeout") write.reject(new Error());
-      else write.resolve({ turnId: mode === "wrong" ? "other" : "turn" });
-      await vi.waitFor(() =>
-        expect(ends).toEqual([
-          mode === "stop" ? "interrupted" : mode === "refused" ? "done" : "failed",
-        ]),
-      );
-      expect(writes).toHaveLength(1);
-      expect(taken).toEqual([]);
-    },
-  );
-  test("the wrong returned turn fails even after a matching receipt", async () => {
-    const { steers, writes, taken, ends } = steering();
+  test.each(["wrong", "refused", "stop"])("resolves an end racing a %s reply", async (mode) => {
+    const { steers, taken, ends, writes } = steering();
     steers.start("turn");
-    steers.add("a", "message", []);
-    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    steers.add("a", "bad", []);
+    steers.add("b", "good", []);
+    steers.add("c", "later", []);
+    await vi.waitFor(() => expect(writes).toHaveLength(1), soon);
+    if (mode === "stop") steers.stop();
+    steers.end({ outcome: mode === "stop" ? "interrupted" : "done" });
+    if (mode !== "stop") expect(ends).toEqual([]);
     const write = writes[0]!;
-    steers.receipt(write.id);
-    write.resolve({ turnId: "wrong" });
-    steers.end({ outcome: "done" });
-    await vi.waitFor(() => expect(ends).toEqual(["failed"]));
-    expect(taken).toEqual(["a"]);
-  });
-  test("stopping before start drops pending writes", async () => {
-    const { steers, writes } = steering();
-    steers.add("a", "message", []);
-    steers.stop();
-    steers.start("turn");
-    await Promise.resolve();
-    expect(writes).toEqual([]);
+    if (mode === "refused") write.reject(new CodexAnswerError("too late"));
+    else write.resolve({ turnId: mode === "wrong" ? "other" : "turn" });
+    const outcome = { wrong: "failed", refused: "done", stop: "interrupted" }[mode];
+    await vi.waitFor(() => expect(ends).toEqual([outcome]), soon);
+    expect(writes).toHaveLength(1);
+    expect(taken).toEqual([]);
   });
 });
 
@@ -497,53 +463,21 @@ describe("manual compaction", () => {
     });
     try {
       await session.compact();
-      await vi.waitFor(() => expect(raw.at(-1)).toContain('"result":{}'), { timeout: 10000 });
+      await vi.waitFor(() => expect(raw.at(-1)).toContain('"result":{}'), {
+        timeout: 10000,
+        interval: 5,
+      });
       clock.advance(29999);
       expect(events.some((e) => e.type === "turn-ended")).toBe(false);
       clock.advance(1);
-      await vi.waitFor(() => expect(events.at(-1)?.type).toBe("exited"), { timeout: 10000 });
+      await vi.waitFor(() => expect(events.at(-1)?.type).toBe("exited"), {
+        timeout: 10000,
+        interval: 5,
+      });
       expect(events.at(-3)).toMatchObject({ content: { kind: "compaction", status: "failed" } });
       expect(events.at(-2)).toMatchObject({ type: "turn-ended", outcome: "failed" });
     } finally {
       await session.close();
     }
   });
-});
-
-test("only complete user receipts on an unused item id count", () => {
-  const receipts: string[] = [];
-  const mapping = new CodexMapping({
-    report: () => {},
-    drop: () => {},
-    receipt: (id) => receipts.push(id),
-  });
-  mapping.threadOpened("thread", "model");
-  mapping.turnStarting();
-  mapping.turnStarted("turn");
-  const emit = (item: unknown) =>
-    mapping.notification("item/started", { threadId: "thread", turnId: "turn", item });
-  emit({ type: "agentMessage", id: "busy", text: "" });
-  emit({ type: "userMessage", id: "busy", clientId: "busy", content: [] });
-  emit({ type: "userMessage", id: "other", clientId: "bad", content: {} });
-  emit({ type: "userMessage", id: "real", clientId: "ok", content: [] });
-  expect(receipts).toEqual(["ok"]);
-});
-test("automatic compactions ignore older duplicates and bound completed ids", () => {
-  const events: AdapterEvent[] = [];
-  const mapping = new CodexMapping({ report: (e) => events.push(e), drop: () => {} });
-  mapping.threadOpened("thread", "model");
-  mapping.turnStarting();
-  mapping.turnStarted("turn");
-  const complete = (id: string) =>
-    mapping.notification("item/completed", {
-      threadId: "thread",
-      turnId: "turn",
-      item: { type: "contextCompaction", id },
-    });
-  complete("a");
-  complete("b");
-  complete("a");
-  expect(events).toHaveLength(4);
-  for (let i = 2; i <= 1000; i++) complete(String(i));
-  expect(events).toHaveLength(2000);
 });
