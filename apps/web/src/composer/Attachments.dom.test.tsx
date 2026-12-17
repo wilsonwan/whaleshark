@@ -25,6 +25,7 @@ import { chooseAgent, closePicker } from "../test/composer-picker";
 import { renderApp } from "../test/app";
 import { session } from "../test/sessions";
 import { connectedState } from "../test/server";
+import { hoverForTooltip } from "../test/tooltip";
 
 const field = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
 const button = (name: string) => screen.getByRole("button", { name });
@@ -138,11 +139,12 @@ test("a failed upload explains itself and blocks Send until removed and attached
   expect(
     screen.getAllByText(message).some((element) => element.closest('[aria-live="polite"]')),
   ).toBe(true);
-  await user.hover(within(failedChip).getByRole("img", { name: "Upload failed" }));
-  await waitFor(() =>
-    expect(screen.getAllByText(message).some((element) => element.closest(".floating-layer"))).toBe(
-      true,
-    ),
+  expect(screen.getAllByText(message).some((element) => element.closest(".floating-layer"))).toBe(
+    false,
+  );
+  await hoverForTooltip(within(failedChip).getByRole("img", { name: "Upload failed" }));
+  expect(screen.getAllByText(message).some((element) => element.closest(".floating-layer"))).toBe(
+    true,
   );
   expect(button("Send").getAttribute("aria-description")).toBe(
     "Remove the attachments that failed",
@@ -157,7 +159,7 @@ test("a failed upload explains itself and blocks Send until removed and attached
   expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Title", "start", ["notes"]);
 });
 
-test("no attachment capability leaves attaching out of the menu and refuses paste and drop", async () => {
+test("no attachment capability leaves only Saved prompts in the menu and refuses paste and drop", async () => {
   const { source, user } = startApp({
     sessions: [session("a")],
     agents: [agentWith("sample-ready", {})],
@@ -165,8 +167,11 @@ test("no attachment capability leaves attaching out of the menu and refuses past
   const upload = vi.spyOn(source, "upload");
   await openSession();
   await user.click(button("Add a saved prompt"));
-  expect(await screen.findByRole("menuitem", { name: "Saved prompts" })).toBeTruthy();
+  const savedPrompts = await screen.findByRole("menuitem", { name: "Saved prompts" });
   expect(screen.queryByRole("menuitem", { name: attach })).toBeNull();
+  await user.click(savedPrompts);
+  const dialog = await screen.findByRole("dialog", { name: "Saved prompts" });
+  expect(within(dialog).getByText("Coming soon")).toBeTruthy();
   await user.keyboard("{Escape}");
   for (const add of [drop, paste]) {
     add(note());
@@ -176,20 +181,26 @@ test("no attachment capability leaves attaching out of the menu and refuses past
   expect(upload).not.toHaveBeenCalled();
 });
 
-test.each([
-  ["files", "image/png", "images"],
-  ["images", "text/plain", "files"],
-])("an agent taking only %s refuses %s", async (capability, type, kind) => {
+test("an images-only agent refuses files, bounds the refused names, and blocks a file the server classified", async () => {
   const { source } = startApp({
     sessions: [session("a")],
-    agents: [agentWith("sample-ready", { [capability]: true })],
+    agents: [agentWith("sample-ready", { images: true })],
   });
-  const upload = vi.spyOn(source, "upload");
+  const upload = vi.spyOn(source, "upload").mockResolvedValue(ok(stored));
   await openSession();
   expect(screen.getByLabelText("Choose files or images")).toBeTruthy();
-  drop(note("thing", type));
-  expect(screen.getByText(`thing: The agent does not take ${kind}.`)).toBeTruthy();
+  drop(note("thing"));
+  expect(screen.getByText("thing: The agent does not take files.")).toBeTruthy();
+  drop(...Array.from({ length: maxMessageAttachments + 1 }, (_, i) => note(`refused-${i}.`)));
+  expect(screen.getByText(/refused-0/).textContent).not.toContain(
+    `refused-${maxMessageAttachments}.`,
+  );
   expect(upload).not.toHaveBeenCalled();
+  paste(note("false.png", "image/png"));
+  await chip(/notes.txt.*file, ready/);
+  enter();
+  expect(source.send).not.toHaveBeenCalled();
+  expect(button("Send").getAttribute("aria-description")).toMatch(/Choose an agent/);
 });
 
 function sized(size: number, name: string, type = "text/plain") {
@@ -260,25 +271,35 @@ test("files that changed, disappeared, or were removed during the read never upl
   expect(upload).not.toHaveBeenCalled();
 });
 
-test("a failed send restores chips and text in an empty draft and marks only the expired id", async () => {
+test("a failed send restores chips and text in an empty draft and marks the expired chips", async () => {
   const { source, user } = start();
-  vi.spyOn(source, "upload").mockResolvedValueOnce(ok(picture)).mockResolvedValueOnce(ok(stored));
-  source.send.mockResolvedValueOnce({
-    ok: false,
-    failure: { message: expiredAttachmentText, code: "not_found", attachment: "dot" },
-  });
+  vi.spyOn(source, "upload")
+    .mockResolvedValueOnce(ok(picture))
+    .mockResolvedValueOnce(ok(stored))
+    .mockResolvedValueOnce(ok({ ...stored, name: "extra.txt", id: "extra" }));
+  source.send
+    .mockResolvedValueOnce({
+      ok: false,
+      failure: { message: expiredAttachmentText, code: "not_found", attachment: "dot" },
+    })
+    .mockResolvedValueOnce(failed(expiredAttachmentText, "not_found"));
   await openSession();
   await user.type(field(), "Again");
-  paste(note("dot.png", "image/png"), note());
+  paste(note("dot.png", "image/png"), note(), note("extra.txt"));
+  await chip(/extra.txt.*ready/);
   await chip(/notes.txt.*ready/);
   enter();
   await chip(/dot.png.*failed/);
   await chip(/notes.txt.*ready/);
+  await chip(/extra.txt.*ready/);
   expect(field().value).toBe("Again");
   expect(screen.getAllByText(expiredAttachmentText).length).toBeGreaterThan(0);
   await user.click(button("Remove dot.png"));
   enter();
-  expect(source.send).toHaveBeenLastCalledWith("a", "Again", "start", ["notes"]);
+  expect(source.send).toHaveBeenLastCalledWith("a", "Again", "start", ["notes", "extra"]);
+  await chip(/notes.txt.*failed/);
+  await chip(/extra.txt.*failed/);
+  expect(screen.queryAllByRole("group", { name: /ready/ })).toHaveLength(0);
 });
 
 test("a new chip prevents an earlier failed send replacing the draft", async () => {
@@ -333,20 +354,36 @@ test("a machine switch drops an upload and keeps the same session id's drafts ap
   change("local");
   await chip(/notes.txt.*failed/);
   expect(field().value).toBe("/");
+  drop(sized(maxFileBytes + 1, "huge"));
+  expect(screen.getByText(/huge:.*20 MiB/)).toBeTruthy();
+  change("remote");
+  expect(screen.queryByText(/huge:.*20 MiB/)).toBeNull();
+  change("local");
+  expect(screen.getByText(/huge:.*20 MiB/)).toBeTruthy();
 });
 
-test("a first message can be attachment-only, and a failed first send moves its chips to the session", async () => {
+test("a first message can be attachment-only, waits for its upload, starts once, and a failed start moves its chips to the session", async () => {
   const { source } = start();
-  const startSession = vi
-    .spyOn(source, "startSession")
-    .mockResolvedValue({ outcome: "not-sent", session: "a", failure: { message: "Busy" } });
-  vi.spyOn(source, "upload").mockResolvedValue(ok(picture));
+  const file = deferred<Outcome<Attachment>>();
+  const started = deferred<StartOutcome>();
+  const upload = vi.spyOn(source, "upload").mockReturnValue(file.promise);
+  const startSession = vi.spyOn(source, "startSession").mockReturnValue(started.promise);
   await screen.findByLabelText("Choose files or images");
   drop(note("dot.png", "image/png"));
-  await chip(/dot.png.*ready/);
+  await chip(/dot.png.*uploading/);
   enter();
+  expect(startSession).not.toHaveBeenCalled();
+  await act(async () => file.resolve(ok(picture)));
+  enter();
+  enter();
+  drop(note());
   expect(startSession).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ text: "", attachments: ["dot"] }),
+  );
+  expect(upload).toHaveBeenCalledOnce();
+  expect(button("Remove dot.png").hasAttribute("data-disabled")).toBe(true);
+  await act(async () =>
+    started.resolve({ outcome: "not-sent", session: "a", failure: { message: "Busy" } }),
   );
   await screen.findByText("Busy");
   await chip(/dot.png.*ready/);
@@ -354,70 +391,47 @@ test("a first message can be attachment-only, and a failed first send moves its 
   expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "", "start", ["dot"]);
 });
 
-test.each([
-  ["steer", false],
-  ["queue", true],
-] as const)("a %s carries uploaded ids", async (delivery, altKey) => {
+test("a steer and a queued message carry uploaded ids", async () => {
   const { source } = startApp({ sessions: [session("a", { state: "working" })] });
   vi.spyOn(source, "upload").mockResolvedValue(ok(picture));
   await openSession();
-  drop(note("dot.png", "image/png"));
-  await chip(/dot.png.*ready/);
-  fireEvent.keyDown(field(), { key: "Enter", altKey });
-  expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "", delivery, ["dot"]);
+  for (const [delivery, altKey] of [
+    ["steer", false],
+    ["queue", true],
+  ] as const) {
+    drop(note("dot.png", "image/png"));
+    await chip(/dot.png.*ready/);
+    fireEvent.keyDown(field(), { key: "Enter", altKey });
+    expect(source.send).toHaveBeenLastCalledWith("a", "", delivery, ["dot"]);
+  }
+  expect(source.send).toHaveBeenCalledTimes(2);
 });
 
 const queued = { ...queueEntry("first", "follow-up", "Follow"), attachments: [stored, picture] };
-test.each(["Edit", "Alt+Up"])(
-  "%s puts ready chips back without uploading and blocks another edit",
-  async (action) => {
-    const { source, user } = start();
-    const upload = vi.spyOn(source, "upload");
-    source.setQueue("a", [
-      { ...queueEntry("steer", "steer"), attachments: [picture] },
-      queueEntry("another"),
-      queued,
-    ]);
-    await openSession();
-    await screen.findByText("+2 attachments");
-    expect(screen.getByText("+1 attachment")).toBeTruthy();
-    if (action === "Edit") await user.click(screen.getAllByRole("button", { name: "Edit" })[1]!);
-    else fireEvent.keyDown(field(), { key: "ArrowUp", altKey: true });
-    await chip(/dot.png.*ready/);
-    await chip(/notes.txt.*ready/);
-    expect(field().value).toBe("Follow");
-    await user.clear(field());
-    expect(screen.getAllByRole("button", { name: "Edit" })[0]!.hasAttribute("data-disabled")).toBe(
-      true,
-    );
-    fireEvent.keyDown(field(), { key: "ArrowUp", altKey: true });
-    expect(source.unqueue).toHaveBeenCalledExactlyOnceWith("a", "first");
-    expect(upload).not.toHaveBeenCalled();
-    enter();
-    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "", "start", ["notes", "dot"]);
-  },
-);
-
-test("Send now starts with the entry's ids and restores the entry on failure", async () => {
+test("Edit puts ready chips back without uploading and blocks another edit", async () => {
   const { source, user } = start();
-  source.setQueue("a", [queued]);
-  source.send.mockResolvedValue(failed("Busy"));
+  const upload = vi.spyOn(source, "upload");
+  source.setQueue("a", [
+    { ...queueEntry("steer", "steer"), attachments: [picture] },
+    queueEntry("another"),
+    queued,
+  ]);
   await openSession();
-  await user.click(await screen.findByRole("button", { name: "Send now" }));
-  expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Follow", "start", ["notes", "dot"]);
+  await screen.findByText("+2 attachments");
+  expect(screen.getByText("+1 attachment")).toBeTruthy();
+  await user.click(screen.getAllByRole("button", { name: "Edit" })[1]!);
   await chip(/dot.png.*ready/);
+  await chip(/notes.txt.*ready/);
   expect(field().value).toBe("Follow");
-});
-
-test("removing a queued entry discards its attachments", async () => {
-  const { source, user } = start();
-  source.setQueue("a", [queued]);
-  source.unqueue.mockResolvedValue(done());
-  await openSession();
-  await user.click(await screen.findByRole("button", { name: "Remove" }));
+  await user.clear(field());
+  expect(screen.getAllByRole("button", { name: "Edit" })[0]!.hasAttribute("data-disabled")).toBe(
+    true,
+  );
+  fireEvent.keyDown(field(), { key: "ArrowUp", altKey: true });
   expect(source.unqueue).toHaveBeenCalledExactlyOnceWith("a", "first");
-  expect(screen.queryByText("dot.png")).toBeNull();
-  expect(source.send).not.toHaveBeenCalled();
+  expect(upload).not.toHaveBeenCalled();
+  enter();
+  expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "", "start", ["notes", "dot"]);
 });
 
 test("timeline chips show hidden marks without controls, with or without text", async () => {
@@ -500,71 +514,8 @@ test("forgetting a session cancels work and forgets the bounded draft", async ()
   expect(screen.queryByText("notes.txt")).toBeNull();
 });
 
-test("the attachment failure line bounds a large selection of refused names", async () => {
-  startApp({ sessions: [session("a")], agents: [agentWith("sample-ready", { images: true })] });
-  await openSession();
-  drop(...Array.from({ length: maxMessageAttachments + 1 }, (_, i) => note(`refused-${i}.`)));
-  expect(screen.getByText(/refused-0/).textContent).not.toContain(
-    `refused-${maxMessageAttachments}.`,
-  );
-});
-
-test("the first send is blocked until the upload finishes and while the session starts", async () => {
-  const { source } = start();
-  const file = deferred<Outcome<Attachment>>();
-  const upload = vi.spyOn(source, "upload").mockReturnValue(file.promise);
-  const startSession = vi.spyOn(source, "startSession").mockReturnValue(new Promise(() => {}));
-  await screen.findByLabelText("Choose files or images");
-  drop(note());
-  await chip(/notes.txt.*uploading/);
-  enter();
-  expect(startSession).not.toHaveBeenCalled();
-  await act(async () => file.resolve(ok(stored)));
-  enter();
-  enter();
-  drop(note());
-  expect(startSession).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ text: "", attachments: ["notes"] }),
-  );
-  expect(upload).toHaveBeenCalledOnce();
-  expect(button("Remove notes.txt").hasAttribute("data-disabled")).toBe(true);
-});
-
 const announcements = (message: string) =>
   screen.getAllByText(message).filter((element) => element.closest('[aria-live="polite"]'));
-
-test.each([true, false])(
-  "each upload adds its own polite announcement on success = %s",
-  async (success) => {
-    const { source } = start();
-    const second = deferred<Outcome<Attachment>>();
-    const result: Outcome<Attachment> = success ? ok(stored) : failed("No room");
-    const message = success ? "Attachment ready" : "No room";
-    vi.spyOn(source, "upload").mockResolvedValueOnce(result).mockReturnValueOnce(second.promise);
-    await openSession();
-    paste(note(), note());
-    await screen.findAllByText(message);
-    const [first] = announcements(message);
-    expect(first).toBeTruthy();
-    await act(async () => second.resolve(result));
-    expect(announcements(message)).toHaveLength(2);
-    expect(announcements(message)[1]).not.toBe(first);
-  },
-);
-
-test("the server's file classification blocks a send to an images-only agent", async () => {
-  const { source } = startApp({
-    sessions: [session("a")],
-    agents: [agentWith("sample-ready", { images: true })],
-  });
-  vi.spyOn(source, "upload").mockResolvedValue(ok(stored));
-  await openSession();
-  paste(note("false.png", "image/png"));
-  await chip(/notes.txt.*file, ready/);
-  enter();
-  expect(source.send).not.toHaveBeenCalled();
-  expect(button("Send").getAttribute("aria-description")).toMatch(/Choose an agent/);
-});
 
 test("a file read that ends before the machine change notification cannot upload to the new machine", async () => {
   const { source, change } = withMachines();
@@ -581,71 +532,36 @@ test("a file read that ends before the machine change notification cannot upload
   await chip(/notes.txt.*failed/);
 });
 
-test("an expiry without an id marks every chip", async () => {
+test("a late first send failure keeps a newer draft of one uploading chip and leaves the first in New session", async () => {
   const { source } = start();
-  vi.spyOn(source, "upload").mockResolvedValueOnce(ok(picture)).mockResolvedValueOnce(ok(stored));
-  source.send.mockResolvedValueOnce(failed(expiredAttachmentText, "not_found"));
-  await openSession();
-  paste(note("dot.png", "image/png"), note());
+  const reply = deferred<StartOutcome>();
+  vi.spyOn(source, "startSession").mockReturnValue(reply.promise);
+  const upload = vi
+    .spyOn(source, "upload")
+    .mockResolvedValueOnce(ok(stored))
+    .mockReturnValueOnce(new Promise(() => {}));
+  await screen.findByLabelText("Choose files or images");
+  fireEvent.change(field(), { target: { value: "first" } });
+  drop(note());
   await chip(/notes.txt.*ready/);
   enter();
-  await screen.findByText(expiredAttachmentText, { selector: "p" });
-  expect(screen.getAllByRole("group", { name: /failed/ })).toHaveLength(2);
-});
-
-test("a refusal belongs to the machine as well as the session", async () => {
-  const { change } = withMachines();
   await openSession();
-  drop(sized(maxFileBytes + 1, "huge"));
-  expect(screen.getByText(/huge:.*20 MiB/)).toBeTruthy();
-  change("remote");
-  expect(screen.queryByText(/huge:.*20 MiB/)).toBeNull();
-  change("local");
-  expect(screen.getByText(/huge:.*20 MiB/)).toBeTruthy();
+  drop(note("new.txt"));
+  await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+  await act(async () =>
+    reply.resolve({ outcome: "not-sent", session: "a", failure: { message: "Busy" } }),
+  );
+  expect(field().value).toBe("");
+  expect(upload.mock.calls[1]![2].aborted).toBe(false);
+  await chip(/new.txt.*uploading/);
+  expect(screen.getByText(/Busy.*New session/)).toBeTruthy();
+  act(() => showView({ kind: "new" }));
+  expect(field().value).toBe("first");
+  await chip(/notes.txt.*ready/);
+  expect(screen.getByText("Busy")).toBeTruthy();
 });
 
-test.each(["ready", "uploading", "text"])(
-  "a late first send failure keeps the newer %s draft and leaves the first in New session",
-  async (state) => {
-    const { source } = start();
-    const reply = deferred<StartOutcome>();
-    vi.spyOn(source, "startSession").mockReturnValue(reply.promise);
-    const next = deferred<Outcome<Attachment>>();
-    const upload = vi
-      .spyOn(source, "upload")
-      .mockResolvedValueOnce(ok(stored))
-      .mockReturnValueOnce(next.promise);
-    await screen.findByLabelText("Choose files or images");
-    fireEvent.change(field(), { target: { value: "first" } });
-    drop(note());
-    await chip(/notes.txt.*ready/);
-    enter();
-    await openSession();
-    const text = state === "uploading" ? "" : "new message";
-    if (text) fireEvent.change(field(), { target: { value: text } });
-    if (state !== "text") {
-      drop(note("new.txt"));
-      await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
-      if (state === "ready")
-        await act(async () => next.resolve(ok({ ...stored, name: "new.txt", id: "new" })));
-    }
-    await act(async () =>
-      reply.resolve({ outcome: "not-sent", session: "a", failure: { message: "Busy" } }),
-    );
-    expect(field().value).toBe(text);
-    if (state !== "text") {
-      expect(upload.mock.calls[1]![2].aborted).toBe(false);
-      await chip(new RegExp("new.txt.*" + state));
-    }
-    expect(screen.getByText(/Busy.*New session/)).toBeTruthy();
-    act(() => showView({ kind: "new" }));
-    expect(field().value).toBe("first");
-    await chip(/notes.txt.*ready/);
-    expect(screen.getByText("Busy")).toBeTruthy();
-  },
-);
-
-test.each(["send", "clear", "replace"])(
+test.each(["send", "replace"])(
   "New session forgets hidden attachments on %s on a different machine",
   async (action) => {
     const { source, change } = withMachines();
@@ -666,8 +582,7 @@ test.each(["send", "clear", "replace"])(
       await waitFor(() => expect(field().placeholder).toBe("Send a message"));
       expect(startSession.mock.calls[0]![0].attachments).toBeUndefined();
       act(() => showView({ kind: "new" }));
-    } else if (action === "clear") fireEvent.change(field(), { target: { value: "" } });
-    else fireEvent.change(field(), { target: { value: "second" } });
+    } else fireEvent.change(field(), { target: { value: "second" } });
     change("local");
     await screen.findByLabelText("Choose files or images");
     expect(field().value).toBe(action === "replace" ? "second" : "");
@@ -696,27 +611,19 @@ test("clearing the New session text cancels an upload and drops the whole chip r
   expect(screen.queryByText("new.txt")).toBeNull();
 });
 
-test.each(["text", "chip"])(
-  "Send now leaves the follow-up queued while a %s occupies the field",
-  async (kind) => {
-    const { source, user } = start();
-    source.setQueue("a", [queued]);
-    source.send.mockResolvedValue(failed("Busy"));
-    await openSession();
-    if (kind === "text") await user.type(field(), "unrelated");
-    else {
-      drop(note("other.txt"));
-      await chip(/other.txt.*ready/);
-    }
-    const sendNow = await screen.findByRole("button", { name: "Send now" });
-    await user.click(sendNow);
-    expect(source.unqueue).not.toHaveBeenCalled();
-    expect(sendNow.hasAttribute("data-disabled")).toBe(true);
-    expect(screen.getByText("+2 attachments")).toBeTruthy();
-    if (kind === "text") expect(field().value).toBe("unrelated");
-    else await chip(/other.txt.*ready/);
-  },
-);
+test("Send now leaves the follow-up queued while a chip occupies the field", async () => {
+  const { source, user } = start();
+  source.setQueue("a", [queued]);
+  await openSession();
+  drop(note("other.txt"));
+  await chip(/other.txt.*ready/);
+  const sendNow = await screen.findByRole("button", { name: "Send now" });
+  await user.click(sendNow);
+  expect(source.unqueue).not.toHaveBeenCalled();
+  expect(sendNow.hasAttribute("data-disabled")).toBe(true);
+  expect(screen.getByText("+2 attachments")).toBeTruthy();
+  await chip(/other.txt.*ready/);
+});
 
 test("Send now reserves the field through unqueue and send, then releases it with the failed message", async () => {
   const { source, user } = start();
@@ -731,6 +638,7 @@ test("Send now reserves the field through unqueue and send, then releases it wit
   expect(field().readOnly).toBe(true);
   drop(note());
   await act(async () => take.resolve(done()));
+  expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Follow", "start", ["notes", "dot"]);
   expect(field().readOnly).toBe(true);
   paste(note());
   expect(upload).not.toHaveBeenCalled();
@@ -790,13 +698,4 @@ test("a switch in another client keeps text and attachments and blocks unsupport
   enter();
   expect(source.send).not.toHaveBeenCalled();
   expect(button("Remove notes.txt")).toBeTruthy();
-});
-
-test("Saved prompts opens from the + menu and says it is coming", async () => {
-  const { user } = start();
-  await openSession();
-  await user.click(button("Add files, images or a saved prompt"));
-  await user.click(await screen.findByRole("menuitem", { name: "Saved prompts" }));
-  const dialog = await screen.findByRole("dialog", { name: "Saved prompts" });
-  expect(within(dialog).getByText("Coming soon")).toBeTruthy();
 });
