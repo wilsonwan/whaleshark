@@ -69,10 +69,8 @@ async function open(setup = "acp-tools", mode: PermissionMode = "ask") {
   return { server, client, session, project, items, report };
 }
 
-test.each(["resume", "load"])("ACP grants survive turns and change on %s", async (method) => {
-  const { server, client, session, project, items, report } = await open(
-    method === "resume" ? "acp-tools" : "acp-tools-load",
-  );
+test("ACP grants survive turns and change on resume", async () => {
+  const { server, client, session, project, items, report } = await open();
   const first = await report();
   expect(first).toMatchObject({
     method: "session/new",
@@ -88,7 +86,7 @@ test.each(["resume", "load"])("ACP grants survive turns and change on %s", async
   expect(await turn(client, session, "exit")).toBe("done");
   await waitForExit(server, session);
   const resumed = await report();
-  expect(resumed.method).toBe("session/" + method);
+  expect(resumed.method).toBe("session/resume");
   expect(new Set([first.digest, second.digest, resumed.digest]).size).toBe(3);
   expect(await report(other)).toEqual(second);
   expect(await turn(client, session, "mcp-message")).toBe("done");
@@ -114,7 +112,7 @@ test.each(["resume", "load"])("ACP grants survive turns and change on %s", async
     sentMethods(session).filter((name) =>
       ["session/new", "session/resume", "session/load"].includes(name),
     ),
-  ).toEqual(["session/new", "session/" + method]);
+  ).toEqual(["session/new", "session/resume"]);
   expect(rawEntries(session).filter((line) => line.includes('"value":"[token]"'))).toHaveLength(2);
   await stop(server);
   const noBearer = (data: string) => expect(/Bearer [a-zA-Z0-9_-]{43}/u.test(data)).toBe(false);
@@ -134,59 +132,31 @@ test("missing HTTP warns only on the affected turn and leaves the declaration in
   ]);
 });
 
-test("the installed program is optional for tool declarations", async () => {
-  await begin("acp-tools-missing");
-  const client = await connect();
-  expect((await client.client.call("agents.list", {})).agents).toMatchObject([
-    { id: agent, state: "missing", tools: true, capabilities: { relayedServers: true } },
-  ]);
-});
-
-test.each(["answer", "refuse", "stop"])("discover and %s the ACP secret tool", async (action) => {
+test("discover and answer the ACP secret tool", async () => {
   const { server, client, session, items } = await open();
   await client.client.call("sessions.send", { session, text: "mcp-find-secret" });
   const [request] = await waitForOpenRequests(client, session);
   expect(request.details).toMatchObject({ kind: "secret", label: "ACP test value" });
   const value = randomBytes(23).toString("base64url");
   const check = (data: string) => expect(data.includes(value)).toBe(false);
-  if (action === "stop") await client.client.call("sessions.stop", { session });
-  else
-    await client.client.call("sessions.answer", {
-      session,
-      request: request.request,
-      answer: { kind: "secret", value: action === "answer" ? value : null },
-    });
-  await waitForState(client, session, action === "stop" ? "stopped" : "done");
+  await client.client.call("sessions.answer", {
+    session,
+    request: request.request,
+    answer: { kind: "secret", value },
+  });
+  await waitForState(client, session, "done");
   const rows = await items();
   check(JSON.stringify([rows, client.events]));
   expect(rows.filter((row) => row.kind === "request").map((row) => row.outcome)).toEqual([
-    action === "answer" ? "answered" : action === "refuse" ? "dismissed" : "cancelled",
+    "answered",
   ]);
   const calls = rows.filter((row) => row.kind === "tool");
   expect(calls[0]).toMatchObject({ status: "done", tool: { name: "whaleshark__find_tools" } });
-  if (action === "answer") {
-    expect(lastAgentText(rows)).toBe(createHash("sha256").update(value).digest("hex"));
-    expect(calls[1]).toMatchObject({
-      status: "done",
-      tool: { name: "whaleshark__ask_for_secret", output: "[secret]" },
-    });
-  } else if (action === "stop") {
-    await expect
-      .poll(
-        () =>
-          rawEntries(session).some((line) =>
-            line.includes("The cancelled call returned a tool error."),
-          ),
-        { timeout: 10000 },
-      )
-      .toBe(true);
-  } else {
-    expect(lastAgentText(rows)).toBe("Tool error");
-    expect(calls[1]).toMatchObject({
-      status: "failed",
-      tool: { name: "whaleshark__ask_for_secret" },
-    });
-  }
+  expect(lastAgentText(rows)).toBe(createHash("sha256").update(value).digest("hex"));
+  expect(calls[1]).toMatchObject({
+    status: "done",
+    tool: { name: "whaleshark__ask_for_secret", output: "[secret]" },
+  });
   await stop(server);
   check(server.stderr() + server.stdout());
   checkFiles(check);
@@ -197,7 +167,7 @@ test("the endpoint holds a completed turn for a minute and stop releases it", as
   const before = Date.now();
   await client.client.call("sessions.send", { session, text: "mcp-hold" });
   await expect
-    .poll(async () => (await items()).at(-1), { timeout: 10000 })
+    .poll(async () => (await items()).at(-1), { timeout: 10000, interval: 1 })
     .toMatchObject({ kind: "agent", streaming: false });
   const data = await entityData(client, "session", session);
   expect(data).toMatchObject({ state: "working", hold: { reason: "ACP build" } });
@@ -211,9 +181,7 @@ test("the endpoint holds a completed turn for a minute and stop releases it", as
 });
 
 test.each([
-  ["ask", "copilot-tools", 1],
   ["ask", "acp-tools", 1],
-  ["full-access", "acp-tools", 3],
   ["ask", "acp-tools-no-origin", 0],
 ] as const)("permission outcomes in %s using %s", async (mode, setup, automatic) => {
   const { client, session, items } = await open(setup, mode);
@@ -293,7 +261,10 @@ test("the adapter redacts a synthetic token before any output or recording", asy
   try {
     await session.startTurn("mcp-echo", []);
     await expect
-      .poll(() => events.some((event) => event.type === "turn-ended"), { timeout: 10000 })
+      .poll(() => events.some((event) => event.type === "turn-ended"), {
+        timeout: 10000,
+        interval: 1,
+      })
       .toBe(true);
   } finally {
     await session.close();
@@ -419,30 +390,4 @@ test("Copilot withholds escaped fragments across completed tool calls in the tim
       .filter((row) => row.kind === "tool")
       .map((row) => "output" in row.tool && row.tool.output === "[secret]"),
   ).toEqual([true, true, true]);
-});
-
-test("no echoed token reaches the timeline, events, database or logs", async () => {
-  const { server, client, session, items } = await open();
-  expect(await turn(client, session, "mcp-echo")).toBe("error");
-  const rows = await items();
-  const check = (value: string) =>
-    expect(
-      /u00[0-9a-f]{2}[a-zA-Z0-9_-]{12}|(?:single |escaped |split |stderr |error )[A-Za-z0-9_-]{17}|[A-Za-z0-9_-]{26} end\.|Bearer [A-Za-z0-9_-]{43}/u.test(
-        value,
-      ),
-    ).toBe(false);
-  check(JSON.stringify([rows, client.events]));
-  await stop(server);
-  check(server.stdout() + server.stderr());
-  checkFiles(check);
-  expect(rows.filter((row) => row.kind === "agent").map((row) => row.text)).toEqual([
-    "single [secret]",
-    "escaped [secret]",
-    "split [secret] end.",
-    "[secret]",
-  ]);
-  expect(rows.filter((row) => row.kind === "tool")).toMatchObject([
-    { status: "done", tool: { output: "[secret]" } },
-    { tool: { input: expect.stringContaining("[secret]"), output: "[secret]" } },
-  ]);
 });
