@@ -82,7 +82,9 @@ async function chooseMode(user: User, name: string) {
 
 const refused = { outcome: "error", code: "refused", message: "Not allowed here" } as const;
 
-test("a change for all goes once to each server, and the row saves until all answered", async () => {
+const naming = () => screen.getByRole("combobox", { name: "Branch names" });
+
+test("a change for all goes once to each server, the row saves until all answered, and a server that drops is named", async () => {
   const { user, a, b } = await start();
   await page("sessions", "Sessions");
   expect(scopes()[0]!.textContent).toBe("All connections");
@@ -97,20 +99,38 @@ test("a change for all goes once to each server, and the row saves until all ans
   await act(async () => b.replyTo("settings.update", result({})));
   await waitFor(() => expect(mode().hasAttribute("disabled")).toBe(false));
   expect(screen.queryByText("Saving…")).toBeNull();
+  await user.click(limit());
+  await act(async () => {
+    a.replyTo("settings.update", result({}));
+    b.replyTo("settings.update", { outcome: "failure", reason: "connection_lost" });
+  });
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Could not confirm the change. Check the setting on harbor before trying again.",
+  );
 });
 
-test("a change for one connection goes to no other, and the choice stays across pages", async () => {
+test("what belongs to one connection waits for a choice of one, and the choice stays across pages and sends to no other", async () => {
   const { user, a, b } = await start();
-  await page("sessions", "Sessions");
+  const worktrees = await page("worktrees", "Worktrees");
+  const button = (name: string) => worktrees.getByRole<HTMLButtonElement>("button", { name });
+  expect(worktrees.getAllByText(/Choose one connection to change this\./)).toHaveLength(2);
+  expect([button("Change…").disabled, button("Clean up worktrees…").disabled]).toEqual([
+    true,
+    true,
+  ]);
   await choose(user, "harbor");
   await waitFor(() => expect(scopes()[0]).toBe(document.activeElement));
+  await waitFor(() => expect(button("Change…").disabled).toBe(false));
+  expect(button("Clean up worktrees…").disabled).toBe(false);
+  await page("sessions", "Sessions");
+  expect(scopes()[0]!.textContent).toBe("harbor");
   await user.click(limit());
   expect([updates(a), updates(b)]).toEqual([[], [{ continueAfterLimit: true }]]);
   await page("agent-tools", "Agent tools");
   expect(scopes()[0]!.textContent).toBe("harbor");
 });
 
-test("opening every page and changing the choice writes nothing", async () => {
+test("each page has one choice of connection, and changing it writes nothing", async () => {
   const { user, a, b } = await start({ harbor: { branchPrefix: "hb/" } });
   for (const [name, title] of [
     ["sessions", "Sessions"],
@@ -118,12 +138,32 @@ test("opening every page and changing the choice writes nothing", async () => {
     ["agent-tools", "Agent tools"],
     ["projects", "Projects"],
     ["connections", "Connections"],
+    ["agents", "Agents"],
+    ["mcp", "MCP servers"],
+    ["word-list", "Word list"],
   ] as const) {
-    await page(name, title);
-    await choose(user, "harbor");
-    await choose(user, "All connections");
+    const dialog = await page(name, title);
+    expect(scopes()).toHaveLength(1);
+    expect(scopes()[0]!.closest("section")).toBe(
+      name === "connections" ? dialog.getByRole("region", { name: "Access" }) : null,
+    );
+    if (name === "mcp") {
+      expect(scopes()[0]!.textContent).toBe("desk");
+      await user.click(scopes()[0]!);
+      expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+        "desk",
+        "harbor",
+      ]);
+      await user.keyboard("{Escape}");
+    } else if (name !== "agents" && name !== "word-list") {
+      await choose(user, "harbor");
+      await choose(user, "All connections");
+    }
   }
   expect([updates(a), updates(b)]).toEqual([[], []]);
+  const dictation = await page("dictation", "Dictation");
+  expect(screen.queryAllByRole("combobox", { name: "Applies to" })).toHaveLength(0);
+  expect(dictation.getByRole("radiogroup", { name: "Run dictation on" })).toBeTruthy();
 });
 
 test("values that differ show as mixed with each value named", async () => {
@@ -160,35 +200,37 @@ test("values that differ show as mixed with each value named", async () => {
   ]);
 });
 
-const naming = () => screen.getByRole("combobox", { name: "Branch names" });
-
-async function chooseNaming(user: User, name: string) {
-  await user.click(naming());
-  await user.click(await screen.findByRole("option", { name }));
-}
-
 test("branch names that differ show as mixed without a field, and one choice goes to each server", async () => {
   const { user, a, b } = await start({ harbor: { branchNaming: "semantic" } });
   const worktrees = await page("worktrees", "Worktrees");
   expect(naming().textContent).toBe("Mixed");
   expect(worktrees.getByText("desk: Static prefix · harbor: Semantic prefix")).toBeTruthy();
   expect(worktrees.queryByRole("textbox", { name: /Branch name/ })).toBeNull();
-  await chooseNaming(user, "Custom instructions");
+  await user.click(naming());
+  await user.click(await screen.findByRole("option", { name: "Custom instructions" }));
   expect([updates(a), updates(b)]).toEqual([
     [{ branchNaming: "custom" }],
     [{ branchNaming: "custom" }],
   ]);
 });
 
-test("a server without the choice of branch names keeps only its prefix", async () => {
-  const { user } = await start({
-    harbor: { branchNaming: undefined, branchInstructions: undefined, branchPrefix: "hb/" },
+test("a server too old for a setting is left out and named", async () => {
+  const { user, a, b } = await start({
+    harbor: {
+      snoozeUntilLimit: undefined,
+      branchNaming: undefined,
+      branchInstructions: undefined,
+      branchPrefix: "hb/",
+    },
   });
+  const tooOld = "The server on harbor is too old for this setting, so it is left out.";
+  await page("sessions", "Sessions");
+  expect(screen.getByText(tooOld)).toBeTruthy();
+  await user.click(screen.getByRole("switch", { name: "Snooze until the limit resets" }));
+  expect([updates(a), updates(b)]).toEqual([[{ snoozeUntilLimit: true }], []]);
   const worktrees = await page("worktrees", "Worktrees");
   expect(naming().textContent).toBe("Static prefix");
-  expect(
-    worktrees.getByText("The server on harbor is too old for this setting, so it is left out."),
-  ).toBeTruthy();
+  expect(worktrees.getByText(tooOld)).toBeTruthy();
   await choose(user, "harbor");
   expect(screen.queryByRole("combobox", { name: "Branch names" })).toBeNull();
   expect(
@@ -218,37 +260,18 @@ test("one refusal is named, the other server keeps the change, and nothing is se
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-test("a server that drops before it answers is named", async () => {
-  const { user, a, b } = await start();
-  await page("sessions", "Sessions");
-  await user.click(limit());
-  await act(async () => {
-    a.replyTo("settings.update", result({}));
-    b.replyTo("settings.update", { outcome: "failure", reason: "connection_lost" });
-  });
-  expect((await screen.findByRole("alert")).textContent).toBe(
-    "Could not confirm the change. Check the setting on harbor before trying again.",
-  );
-});
-
-test("a connection that is off is named once and gets nothing", async () => {
+test("a connection that is off is named once on each page and gets nothing", async () => {
   const { user, a, b } = await start({ off: true });
+  const off = "harbor is not connected, so it keeps its settings.";
   await page("sessions", "Sessions");
-  expect(screen.getAllByText("harbor is not connected, so it keeps its settings.")).toHaveLength(1);
+  expect(screen.getAllByText(off)).toHaveLength(1);
   await user.click(limit());
   expect([updates(a), updates(b)]).toEqual([[{ continueAfterLimit: true }], []]);
   await user.click(scopes()[0]!);
   expect(await screen.findByRole("option", { name: /^harbor · / })).toBeTruthy();
-});
-
-test("a server too old for a setting is left out and named", async () => {
-  const { user, a, b } = await start({ harbor: { snoozeUntilLimit: undefined } });
-  await page("sessions", "Sessions");
-  expect(
-    screen.getByText("The server on harbor is too old for this setting, so it is left out."),
-  ).toBeTruthy();
-  await user.click(screen.getByRole("switch", { name: "Snooze until the limit resets" }));
-  expect([updates(a), updates(b)]).toEqual([[{ snoozeUntilLimit: true }], []]);
+  await user.keyboard("{Escape}");
+  await page("worktrees", "Worktrees");
+  expect(screen.getAllByText(off)).toHaveLength(1);
 });
 
 test("one connection has the caption without a choice", async () => {
@@ -258,31 +281,6 @@ test("one connection has the caption without a choice", async () => {
   expect(screen.queryByRole("combobox", { name: "Applies to" })).toBeNull();
   await user.click(limit());
   expect(updates(a)).toEqual([{ continueAfterLimit: true }]);
-});
-
-test("what belongs to one connection waits for a choice of one", async () => {
-  const { user } = await start();
-  const worktrees = await page("worktrees", "Worktrees");
-  const button = (name: string) => worktrees.getByRole<HTMLButtonElement>("button", { name });
-  expect(worktrees.getAllByText(/Choose one connection to change this\./)).toHaveLength(2);
-  expect([button("Change…").disabled, button("Clean up worktrees…").disabled]).toEqual([
-    true,
-    true,
-  ]);
-  await choose(user, "harbor");
-  await waitFor(() => expect(button("Change…").disabled).toBe(false));
-  expect(button("Clean up worktrees…").disabled).toBe(false);
-});
-
-test("a page of one connection starts at the local one and does not offer all", async () => {
-  const { user } = await start();
-  await page("mcp", "MCP servers");
-  expect(scopes()[0]!.textContent).toBe("desk");
-  await user.click(scopes()[0]!);
-  expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
-    "desk",
-    "harbor",
-  ]);
 });
 
 test("a word list link shows its connection and leaves the choice alone", async () => {
@@ -295,53 +293,6 @@ test("a word list link shows its connection and leaves the choice alone", async 
   act(() => openWordList(forgeId, null, undefined));
   await choose(user, "desk");
   expect(scopes()[0]!.textContent).toBe("desk");
-});
-
-test("Agents lists each connection, or the chosen one", async () => {
-  const { user, a, b } = await start();
-  await page("agents", "Agents");
-  await act(async () => {
-    for (const fake of [a, b])
-      while (fake.waiting().includes("agents.list"))
-        fake.replyTo("agents.list", result({ agents: [] }));
-  });
-  expect(await screen.findByRole("region", { name: "desk" })).toBeTruthy();
-  expect(await screen.findByRole("region", { name: "harbor" })).toBeTruthy();
-  await choose(user, "harbor");
-  await waitFor(() => expect(screen.queryByRole("region", { name: "desk" })).toBeNull());
-});
-
-test.each([
-  ["sessions", "Sessions"],
-  ["worktrees", "Worktrees"],
-  ["agent-tools", "Agent tools"],
-  ["projects", "Projects"],
-  ["connections", "Connections"],
-  ["agents", "Agents"],
-  ["mcp", "MCP servers"],
-  ["word-list", "Word list"],
-] as const)("the %s page has one choice of connection", async (name, title) => {
-  await start();
-  const dialog = await page(name, title);
-  expect(scopes()).toHaveLength(1);
-  const section = scopes()[0]!.closest("section");
-  expect(section).toBe(
-    name === "connections" ? dialog.getByRole("region", { name: "Access" }) : null,
-  );
-});
-
-test("the dictation page chooses where dictation runs instead of which connection it applies to", async () => {
-  await start();
-  const dialog = await page("dictation", "Dictation");
-  expect(screen.queryAllByRole("combobox", { name: "Applies to" })).toHaveLength(0);
-  expect(dialog.getAllByRole("radio").length).toBeGreaterThan(1);
-  expect(dialog.getByRole("radiogroup", { name: "Run dictation on" })).toBeTruthy();
-});
-
-test("Worktrees names a connection that is off once", async () => {
-  await start({ off: true });
-  await page("worktrees", "Worktrees");
-  expect(screen.getAllByText("harbor is not connected, so it keeps its settings.")).toHaveLength(1);
 });
 
 test("Projects lists the chosen connection's projects, and moves to the one that gets a new project", async () => {
@@ -371,7 +322,7 @@ test("Projects lists the chosen connection's projects, and moves to the one that
   expect(scopes()[0]!.textContent).toBe("harbor");
 });
 
-test("agents and models that differ are named for each connection, and automatic goes to both", async () => {
+test("Agents lists each connection, names differing agents, sends automatic to both, and narrows to the chosen one", async () => {
   const preset = { agent: "fake", model: null, thinkingLevel: null, fast: false };
   const { user, a, b } = await start({
     desk: { newSessionAgent: preset },
@@ -385,6 +336,8 @@ test("agents and models that differ are named for each connection, and automatic
     });
   await answer(a, [agent("fake", "Fake agent")]);
   await answer(b, []);
+  expect(await screen.findByRole("region", { name: "desk" })).toBeTruthy();
+  expect(await screen.findByRole("region", { name: "harbor" })).toBeTruthy();
   expect(await screen.findByText("desk: Fake agent")).toBeTruthy();
   expect(screen.getByText("harbor: Automatic")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Use automatic" }));
@@ -392,4 +345,6 @@ test("agents and models that differ are named for each connection, and automatic
     [{ newSessionAgent: null }],
     [{ newSessionAgent: null }],
   ]);
+  await choose(user, "harbor");
+  await waitFor(() => expect(screen.queryByRole("region", { name: "desk" })).toBeNull());
 });
