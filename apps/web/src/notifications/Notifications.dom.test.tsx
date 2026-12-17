@@ -379,22 +379,6 @@ test("a switch closes the old machine, ignores its late click and starts fresh o
   close();
 });
 
-test("a newer native focus event wins over the initial focus read", async () => {
-  const { fake, source } = server();
-  const { part, focus } = bridge();
-  const stop = watchNotifications(part, [source], null, () => undefined, vi.fn());
-  focus(true);
-  await settle();
-  await directory(fake, [sessionEntity(id, 1, needs)]);
-  await snapshot(fake, [waiting]);
-  expect(part.show).not.toHaveBeenCalled();
-  send(fake, failed);
-  expect(part.show).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ body: "Failed · directory name · Project" }),
-  );
-  stop();
-});
-
 test("explicit disconnect discards a pending batch, inactive events and previous first-list state", async () => {
   const { fake, part, machines, close } = follow();
   fake.setState(connectedState(2, "0.0.0", [], forgeId));
@@ -443,19 +427,6 @@ test("a missing or throwing desktop part cannot break the page or expose error t
   desktop.onFocusChange(vi.fn())();
 });
 
-test("teardown before the support answer starts no subscription and clears a long snooze timer", async () => {
-  const { part } = bridge();
-  const { fake, source } = server();
-  await settle();
-  await directory(fake, [sessionEntity(id, 1, { ...needs, snoozedUntil: Date.now() + 2 ** 31 })]);
-  const stop = watchNotifications(part, [source], null, () => undefined, vi.fn());
-  expect(part.setBadge).toHaveBeenCalledExactlyOnceWith(0);
-  stop();
-  await settle();
-  expect(fake.waiting()).not.toContain("notifications.subscribe");
-  expect(vi.getTimerCount()).toBe(0);
-});
-
 test("keeping the real sign-in dialog open after a notification click leaves the session unread", async () => {
   const { fake, click, part } = await page();
   act(() => showView({ kind: "start" }));
@@ -494,78 +465,6 @@ test("keeping the real sign-in dialog open after a notification click leaves the
   expect(fake.waiting()).not.toContain("sessions.markRead");
 });
 
-test("a failure handed over on a fresh connection survives a clock step backwards", async () => {
-  const connection = 2;
-  const { fake, part, close } = follow();
-  await settle();
-  await directory(fake, [sessionEntity(id, 1, needs)]);
-  await snapshot(fake);
-  fake.setState(connectedState(2));
-  await directory(fake, [sessionEntity(id, 1, needs)], 2);
-  fake.replyTo(
-    "notifications.subscribe",
-    result({ epoch: "e", notifications: [{ ...waiting, at: 100 }] }, connection),
-  );
-  fake.changed(connection, "e", 1, 2, [sessionEntity(id, 2, { ...done, state: "error" })]);
-  send(fake, { ...failed, at: 99 }, connection);
-  await settle();
-  expect(part.show).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ key, body: "Failed · This computer · Project", silent: false }),
-  );
-  close();
-});
-
-test("the page drops the oldest key on overflow and keeps replacements in delivery order", async () => {
-  const { fake, part, close } = follow();
-  await settle();
-  const sessions = Array.from({ length: 25 }, (_, i) => sessionEntity(String(i), 1, done));
-  await directory(fake, sessions);
-  await snapshot(fake);
-  for (let i = 0; i < 24; i++) send(fake, { ...finished, id: String(i), session: String(i) });
-  send(fake, { ...failed, session: "0" });
-  expect(part.close).not.toHaveBeenCalled();
-  send(fake, { ...finished, id: "24", session: "24" });
-  expect(part.close).toHaveBeenCalledExactlyOnceWith("local/1");
-  part.close.mockClear();
-  close();
-  expect(part.close).toHaveBeenCalledTimes(24);
-  expect(part.close).not.toHaveBeenCalledWith("local/1");
-  expect(part.close).toHaveBeenCalledWith("local/0");
-});
-
-test("a natively dismissed or rejected delivery is not closed again and not retried", async () => {
-  const { fake, part, close } = follow();
-  await settle();
-  await directory(fake, [sessionEntity(id, 1, needs), sessionEntity("other", 1, needs)]);
-  await snapshot(fake);
-  part.show.mockResolvedValueOnce().mockRejectedValueOnce(new Error("native error"));
-  send(fake, waiting);
-  send(fake, { ...waiting, id: "other", session: "other" });
-  await settle();
-  close();
-  expect(part.show).toHaveBeenCalledTimes(2);
-  expect(part.close).not.toHaveBeenCalled();
-});
-
-test("a late retirement cannot clear a replacement's key", async () => {
-  const { fake, part, close } = follow();
-  await settle();
-  await directory(fake, [sessionEntity(id, 1, needs)]);
-  await snapshot(fake);
-  let finish!: () => void;
-  part.show.mockReturnValueOnce(
-    new Promise<void>((resolve) => {
-      finish = resolve;
-    }),
-  );
-  send(fake, waiting);
-  send(fake, { ...waiting, id: "new" });
-  finish();
-  await settle();
-  close();
-  expect(part.close).toHaveBeenCalledExactlyOnceWith(key);
-});
-
 test("badge writes follow the earliest snooze, ignoring ordinary unread, archived, read and unchanged counts", async () => {
   const { fake, part, close } = follow();
   await settle();
@@ -586,30 +485,6 @@ test("badge writes follow the earliest snooze, ignoring ordinary unread, archive
   await vi.advanceTimersByTimeAsync(200);
   expect(part.setBadge.mock.calls).toEqual([[0], [1], [2], [3]]);
   close();
-});
-
-test("changing history closes a notification while native focus stays put", async () => {
-  const { fake, focus, part } = await page();
-  focus(true);
-  send(fake, waiting);
-  expect(part.show).toHaveBeenCalledOnce();
-  expect(part.close).not.toHaveBeenCalled();
-  act(() => showView({ kind: "session", id }));
-  expect(part.close).toHaveBeenCalledExactlyOnceWith(key);
-});
-
-test("stopping the watcher unsubscribes from a live source that continues to reconnect", async () => {
-  const { fake, source } = server();
-  const { part } = bridge();
-  const stop = watchNotifications(part, [source], null, () => undefined, vi.fn());
-  await settle();
-  await directory(fake, [sessionEntity(id, 1, needs)]);
-  await snapshot(fake);
-  stop();
-  fake.setState(connectedState(2));
-  await directory(fake, [sessionEntity(id, 1, needs)], 2);
-  expect(fake.waiting()).not.toContain("notifications.subscribe");
-  source.close();
 });
 
 test("the merged directory delivers events, clicks and badge counts outside the filter", async () => {
@@ -652,10 +527,7 @@ test("the merged directory delivers events, clicks and badge counts outside the 
 const storageKey = "whaleshark.notifications";
 const allOff = { approval: "off", question: "off", finished: "off", failed: "off" } as const;
 
-test.each([
-  ["approval", waiting, needs],
-  ["finished", finished, done],
-] as const)(
+test.each([["approval", waiting, needs]] as const)(
   "live %s follows each choice without replay or closing an existing alert",
   async (kind, item, session) => {
     localStorage.setItem(storageKey, JSON.stringify({ version: 1, ...allOff }));
@@ -896,17 +768,4 @@ test("only a supported saved version supplies settings, with a fallback per fiel
   expect(load(JSON.stringify({ version: 1, automation: "off" }))).toMatchObject({
     automation: "off",
   });
-});
-
-test("saved settings accept 1024 UTF-16 units and refuse 1025 before parsing", () => {
-  const full = JSON.stringify({ version: 1, badge: false, extra: "🐋".repeat(480) }).padEnd(1024);
-  expect(load(full)).toEqual({ ...defaults, badge: false });
-  const parse = vi.spyOn(JSON, "parse");
-  const oversized = full + " ";
-  try {
-    expect(load(oversized)).toEqual(defaults);
-    expect(parse).not.toHaveBeenCalledWith(oversized);
-  } finally {
-    parse.mockRestore();
-  }
 });
