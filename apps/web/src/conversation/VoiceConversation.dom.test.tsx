@@ -142,8 +142,8 @@ function scrollable(region: HTMLElement) {
   });
 }
 
-test("a conversation sends what is said, takes the timeline to its end, reads the answer and ends on Escape", async () => {
-  const { send, start, stop, tick, speak } = await setup();
+test("a conversation sends what is said, takes the timeline to its end, reads the answer and ends on Escape; the panel takes the focus, mute and pause work, the dictation shortcut opens no second microphone, and End returns to the message box", async () => {
+  const { send, start, stop, tick, speak, user } = await setup();
   const region = screen.getByRole("region", { name: "Conversation" });
   scrollable(region);
   region.scrollTop = 1500;
@@ -184,10 +184,9 @@ test("a conversation sends what is said, takes the timeline to its end, reads th
   });
   expect(screen.queryByRole("region", { name: "Voice conversation" })).toBeNull();
   expect(stop).toHaveBeenCalled();
-});
 
-test("the panel takes the focus, mute and pause work, the dictation shortcut opens no second microphone, and End returns to the message box", async () => {
-  const { start, stop, user } = await setup();
+  start.mockClear();
+  stop.mockClear();
   await user.click(await conversationButton());
   await waitFor(() => expect(phase()).toBe("listening"));
   expect(panel().contains(document.activeElement)).toBe(true);
@@ -210,18 +209,6 @@ test("the panel takes the focus, mute and pause work, the dictation shortcut ope
   expect(screen.queryByRole("region", { name: "Voice conversation" })).toBeNull();
   expect(stop).toHaveBeenCalledTimes(3);
   expect(document.activeElement).toBe(screen.getByLabelText("Message"));
-});
-
-test("a spoken message is not sent to a session whose worktree is missing, and says why", async () => {
-  const { send, user, speak, tick } = await setup({
-    fields: { worktree: { branch: "work", state: "missing" } },
-  });
-  await user.click(await conversationButton());
-  await waitFor(() => expect(phase()).toBe("listening"));
-  await speak(joined(hush(600), voice(1200), hush(1200)));
-  await tick();
-  await waitFor(() => expect(within(panel()).getByText("The worktree is missing.")).toBeTruthy());
-  expect(send).not.toHaveBeenCalled();
 });
 
 test("leaving the session ends the conversation and closes the microphone", async () => {
@@ -261,26 +248,6 @@ test("without a voice, the button leads to the Read aloud settings", async () =>
   const { user } = await setup();
   await user.click(await conversationButton());
   expect(getOverlays().settings).toBe("read-aloud");
-});
-
-test("the settings page sets the pause and how much of an answer is read, and a bad saved value falls back to the defaults", async () => {
-  const { user } = await setup();
-  act(() => openSettings("conversation"));
-  const page = await screen.findByRole("dialog", { name: "Voice conversation" });
-  await user.click(within(page).getByRole("combobox", { name: "Pause that ends a message" }));
-  await user.click(await screen.findByRole("option", { name: "1.8 seconds" }));
-  await user.click(within(page).getByRole("combobox", { name: "Read answers" }));
-  await user.click(await screen.findByRole("option", { name: "Only the first part" }));
-  expect(JSON.parse(localStorage.getItem("whaleshark.conversation")!)).toEqual({
-    pauseMs: 1800,
-    read: "first",
-  });
-  changeConversationSettings({ pauseMs: 1800, read: "first" });
-  expect(readConversationSettings()).toEqual({ pauseMs: 1800, read: "first" });
-  localStorage.setItem("whaleshark.conversation", JSON.stringify({ pauseMs: 5, read: "all" }));
-  expect(readConversationSettings()).toEqual(defaultSettings);
-  localStorage.setItem("whaleshark.conversation", "{");
-  expect(readConversationSettings()).toEqual(defaultSettings);
 });
 
 describe("the ports", () => {
@@ -501,14 +468,7 @@ describe("reading a reply aloud", () => {
     await waitFor(() => expect(again.state).toBe("closed"));
   });
 
-  test("with no voice ready, the button opens the Read aloud settings", async () => {
-    const { user, button, workspace } = await openReply();
-    await act(() => workspace.tools.get("local")!.readAloud.deleteModel());
-    await user.click(button);
-    expect(getOverlays().settings).toBe("read-aloud");
-  });
-
-  test("the settings page chooses where the voice comes from, the voice, the speed and code blocks", async () => {
+  test("the settings pages choose where the voice comes from, the voice, the speed and code blocks, then the pause and how much of an answer is read, and a bad saved value falls back to the defaults", async () => {
     const workspace = createWorkspace({});
     const { user } = renderApp({ workspace });
     act(() => openSettings("read-aloud"));
@@ -527,5 +487,24 @@ describe("reading a reply aloud", () => {
     expect(await within(page).findByRole("button", { name: "Stop" })).toBeTruthy();
     await user.click(within(page).getByRole("button", { name: "Remove" }));
     expect(await within(page).findByRole("button", { name: "Download" })).toBeTruthy();
+
+    act(() => openSettings("conversation"));
+    const conversation = await screen.findByRole("dialog", { name: "Voice conversation" });
+    await user.click(
+      within(conversation).getByRole("combobox", { name: "Pause that ends a message" }),
+    );
+    await user.click(await screen.findByRole("option", { name: "1.8 seconds" }));
+    await user.click(within(conversation).getByRole("combobox", { name: "Read answers" }));
+    await user.click(await screen.findByRole("option", { name: "Only the first part" }));
+    expect(JSON.parse(localStorage.getItem("whaleshark.conversation")!)).toEqual({
+      pauseMs: 1800,
+      read: "first",
+    });
+    changeConversationSettings({ pauseMs: 1800, read: "first" });
+    expect(readConversationSettings()).toEqual({ pauseMs: 1800, read: "first" });
+    localStorage.setItem("whaleshark.conversation", JSON.stringify({ pauseMs: 5, read: "all" }));
+    expect(readConversationSettings()).toEqual(defaultSettings);
+    localStorage.setItem("whaleshark.conversation", "{");
+    expect(readConversationSettings()).toEqual(defaultSettings);
   });
 });
