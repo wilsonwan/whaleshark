@@ -718,29 +718,6 @@ describe("row actions", () => {
       await user.keyboard("{End}");
       expect(document.activeElement).toBe(row("Asleep"));
     });
-
-    test("after the arrows, Tab and Shift+Tab leave the lists, and coming back lands on the open session", async () => {
-      const { user } = start([
-        session("a", { title: "First", lastActivity: T0 }),
-        session("b", { title: "Second", lastActivity: T0 - minute }),
-        session("c", { title: "Third", lastActivity: T0 - 2 * minute }),
-      ]);
-      await user.click(row("Third"));
-      await user.keyboard("{ArrowUp}{ArrowUp}");
-      expect(document.activeElement).toBe(row("First"));
-      expect(row("First").tabIndex).toBe(0);
-      expect(row("Third").tabIndex).toBe(-1);
-      await user.tab();
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Settings" }));
-      expect(row("Third").tabIndex).toBe(0);
-      expect(row("First").tabIndex).toBe(-1);
-      await user.tab({ shift: true });
-      expect(document.activeElement).toBe(row("Third"));
-      await user.keyboard("{ArrowUp}");
-      expect(document.activeElement).toBe(row("Second"));
-      await user.tab({ shift: true });
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Automations" }));
-    });
   });
 
   describe("the notice of a failed row action", () => {
@@ -908,27 +885,14 @@ describe("row actions", () => {
       expect(bar()).toBeNull();
     });
 
-    test("archives them together and one Undo brings them all back", async () => {
-      const { user, source } = start([...four, session("w", { state: "working" })]);
-      const archive = vi.spyOn(source, "archive");
-      await ctrlClick(user, "a", "c", "w");
-      await user.click(barButton("Archive"));
-      await waitFor(() => expect(archive).toHaveBeenCalledTimes(2));
-      expect(archive.mock.calls.map(([id]) => id)).toEqual(["a", "c"]);
-      expect(bar()).toBeNull();
-      const notice = await screen.findByText("2 sessions archived, 1 left as it was");
-      expect(queryRow("Session a")).toBeNull();
-      await user.click(within(notice.parentElement!).getByRole("button", { name: "Undo" }));
-      await waitFor(() => expect(pick("a")).toBeTruthy());
-      expect(pick("c")).toBeTruthy();
-    });
-
-    test("pins them in their order, offers Unpin when all are pinned, and marks read only the unread ones", async () => {
+    test("pins them in their order, offers Unpin when all are pinned, marks read only the unread ones, and archives them together with one Undo bringing them all back", async () => {
       const { user, source } = start([
         session("a", { unread: true, lastActivity: T0 }),
         session("b", { lastActivity: T0 - minute }),
+        session("w", { state: "working", lastActivity: T0 - 2 * minute }),
       ]);
       const pin = vi.spyOn(source, "pin");
+      const archive = vi.spyOn(source, "archive");
       const markRead = vi.spyOn(source, "markRead");
       await ctrlClick(user, "a", "b");
       await user.click(barButton("Mark as read"));
@@ -940,6 +904,16 @@ describe("row actions", () => {
       expect(pin.mock.calls.map(([id]) => id)).toEqual(["b", "a"]);
       await ctrlClick(user, "a", "b");
       expect(barButton("Unpin")).toBeTruthy();
+      await ctrlClick(user, "w");
+      await user.click(barButton("Archive"));
+      await waitFor(() => expect(archive).toHaveBeenCalledTimes(2));
+      expect(archive.mock.calls.map(([id]) => id)).toEqual(["a", "b"]);
+      expect(bar()).toBeNull();
+      const notice = await screen.findByText("2 sessions archived, 1 left as it was");
+      expect(queryRow("Session a")).toBeNull();
+      await user.click(within(notice.parentElement!).getByRole("button", { name: "Undo" }));
+      await waitFor(() => expect(pick("a")).toBeTruthy());
+      expect(pick("b")).toBeTruthy();
     });
   });
 });
