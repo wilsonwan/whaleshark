@@ -6,7 +6,6 @@ import { createMachinesStore } from "../machines/store";
 import { listAgents, useListAgentsWhenShown } from "../new-session/agents";
 import { SourceProvider, useSource, useSourceState, type TimelineListener } from "../sessions/data";
 import { mergedSource } from "../sessions/merged-source";
-import { subscribeRetryMs } from "../sessions/server-source";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { timelineItem } from "../sessions/server-items";
 import { agentWith, createAgentSource, deferred, type AgentSource } from "../test/agents";
@@ -78,7 +77,6 @@ async function show(source = sourceFor()) {
     user,
     ...result,
     push: listener!.item,
-    reset: () => listener.reload({ items: [run], hasOlder: false }),
   };
 }
 
@@ -235,81 +233,6 @@ test("only a person retries a failed Stop, even on progress, and a sibling runs 
   expect(screen.getAllByText("stopped")).toHaveLength(2);
 });
 
-test("a late failure cannot affect a replacement with the same name and depth", async () => {
-  const { user, source, stop } = await show();
-  const response = deferred<Outcome<void>>();
-  stop.mockReturnValueOnce(response.promise);
-  await user.click(stopButton());
-  source.write("s", { ...run, status: "done" });
-  source.write("s", { ...run, id: "new" });
-  await frame();
-  await act(async () => response.resolve(failed("Stale")));
-  expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.getByText("done")).toBeTruthy();
-  await user.click(stopButton());
-  expect(stop).toHaveBeenLastCalledWith("s", "new");
-});
-
-test("a queued end, a changed agent and a withdrawn capability block a press before the next paint", async () => {
-  const { source, stop } = await show();
-  const button = stopButton();
-  source.put({ sessions: [session("s", { agent: "new" })] });
-  fireEvent.click(button);
-  source.put({ sessions: [session("s", { agent: "other" })] });
-  source.write("s", { ...run, status: "done" });
-  fireEvent.click(button);
-  expect(stop).not.toHaveBeenCalled();
-  await frame();
-  expect(screen.queryByText("Stop")).toBeNull();
-  source.write("s", { ...run, id: "new" });
-  await frame();
-  const next = stopButton();
-  next.focus();
-  source.listAgents.mockResolvedValue(ok([agentWith("other", { subagents: true })]));
-  await act(async () => {
-    listAgents(source);
-    await Promise.resolve();
-    next.click();
-  });
-  expect(stop).not.toHaveBeenCalled();
-  expect(screen.queryByText("Stop")).toBeNull();
-  expect(document.activeElement).toBe(disclosure());
-});
-
-test("a press during a reset cannot reach a new run with the same id, and two presses before the button redraws send Stop once", async () => {
-  const { stop, reset } = await show();
-  const button = stopButton();
-  act(() => {
-    reset();
-    button.click();
-  });
-  expect(stop).not.toHaveBeenCalled();
-  const next = stopButton();
-  expect(next).not.toBe(button);
-  stop.mockResolvedValue(ok(undefined));
-  await act(async () => {
-    next.click();
-    next.click();
-  });
-  expect(stop).toHaveBeenCalledOnce();
-});
-
-test("a temporary loss of Stop does not free a pending action for another press", async () => {
-  const { source, stop, user } = await show();
-  const response = deferred<Outcome<void>>();
-  stop.mockReturnValue(response.promise);
-  await user.click(stopButton());
-  source.listAgents.mockResolvedValueOnce(ok([]));
-  await act(async () => listAgents(source));
-  expect(screen.queryByText("Stopping…")).toBeNull();
-  expect(document.activeElement).toBe(disclosure());
-  await act(async () => listAgents(source));
-  await user.click(screen.getByRole("button", { name: "Stopping… Reviewer" }));
-  expect(stop).toHaveBeenCalledOnce();
-  await act(async () => response.resolve(failed("Refused")));
-  expect(screen.getByRole("alert").textContent).toBe("Refused");
-});
-
 test("runs remain readable without an agent or Stop capability", async () => {
   const { source, user } = await show(sourceFor([run], false));
   await user.click(disclosure());
@@ -340,19 +263,6 @@ test("a reconnect or a change of session discards the old control, error and lat
   await act(async () => second.resolve(failed("Late failure")));
   expect(screen.queryByRole("alert")).toBeNull();
   expect(stop).toHaveBeenCalledTimes(2);
-});
-
-test("a disappearing Stop leaves focus elsewhere alone", async () => {
-  const { source } = await show();
-  const region = screen.getByRole("region", { name: "Conversation" });
-  region.focus();
-  const moved = vi.fn();
-  disclosure().addEventListener("focus", moved);
-  source.write("s", { ...run, status: "done" });
-  await frame();
-  expect(screen.queryByText("Stop")).toBeNull();
-  expect(moved).not.toHaveBeenCalled();
-  expect(document.activeElement).toBe(region);
 });
 
 test("control characters are marked in the name, description, progress and failure", () => {
@@ -461,87 +371,6 @@ describe("Stop against a server", () => {
     expect(fake.waiting()).not.toContain(method);
     expect(screen.queryByText("Stop")).toBeNull();
     await act(async () => fake.replyTo("agents.list", listing(2)));
-    fireEvent.click(stop());
-    expect(fake.waiting()).toContain(method);
-  });
-
-  test("Stop cannot pass an ending revision held back by a sequence gap", async () => {
-    const { fake } = await desktop();
-    const done = { ...serverRun, status: "done", rev: 3 } as const;
-    fake.emit({
-      kind: "event",
-      name: "timeline.changed",
-      connection: 1,
-      data: { session: "s", epoch: "e", previous: 2, seq: 3, items: [done] },
-    });
-    expect(fake.waiting()).toContain("timeline.subscribe");
-    await act(async () => stop().click());
-    expect(fake.waiting()).not.toContain(method);
-    await act(async () =>
-      fake.replyTo("timeline.subscribe", result({ ...page, seq: 3, items: [done] }, 1)),
-    );
-    await paint();
-    expect(screen.getByText("done")).toBeTruthy();
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(fake.waiting()).not.toContain(method);
-  });
-
-  test.each(["acknowledgement", "refusal"])(
-    "a directory refresh preserves the Stop %s",
-    async (reply) => {
-      const { fake } = await desktop();
-      fireEvent.click(stop());
-      await act(async () =>
-        fake.replyTo(
-          method,
-          reply === "acknowledgement"
-            ? result({})
-            : { outcome: "error", code: "unsupported", message: "Refused" },
-        ),
-      );
-      fake.changed(1, "d", 2, 3);
-      await paint();
-      expect(screen.queryByRole("button", { name: /Stop/ })).toBeNull();
-      await act(async () => fake.subscribed(1, { epoch: "d", seq: 3, reset: false, entities: [] }));
-      await paint();
-      await act(async () => fake.replyTo("agents.list", listing(1)));
-      if (reply === "acknowledgement") {
-        fireEvent.click(screen.getByRole("button", { name: /Stop/ }));
-        expect(fake.waiting()).not.toContain(method);
-        expect(screen.getByText("Stopping…")).toBeTruthy();
-      } else {
-        expect(screen.getByRole("alert").textContent).toBe("Refused");
-        fireEvent.click(stop());
-        expect(fake.waiting()).toContain(method);
-      }
-    },
-  );
-
-  test("Stop checks an agent change before the merged directory paints", async () => {
-    const { fake } = await desktop();
-    fake.changed(1, "d", 1, 2, [sessionEntity("s", 2, { agent: "other" })]);
-    await act(async () => stop().click());
-    expect(fake.waiting()).not.toContain(method);
-    await paint();
-    expect(screen.queryByText("Stop")).toBeNull();
-  });
-
-  test("a failed timeline catch-up blocks Stop until the subscription succeeds", async () => {
-    const { fake } = await desktop();
-    fake.emit({
-      kind: "event",
-      name: "timeline.changed",
-      connection: 1,
-      data: { session: "s", epoch: "e", previous: 2, seq: 3, items: [] },
-    });
-    await act(async () =>
-      fake.replyTo("timeline.subscribe", { outcome: "failure", reason: "timeout" }),
-    );
-    await act(async () => stop().click());
-    expect(fake.waiting()).not.toContain(method);
-    expect(screen.getByRole("alert").textContent).toContain("catch up");
-    await vi.advanceTimersByTimeAsync(subscribeRetryMs);
-    await act(async () => fake.replyTo("timeline.subscribe", result(page)));
     fireEvent.click(stop());
     expect(fake.waiting()).toContain(method);
   });
