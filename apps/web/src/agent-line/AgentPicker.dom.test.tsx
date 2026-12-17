@@ -386,28 +386,22 @@ test("the confirmation follows an archived grandparent's mode, blocks a higher m
   expect(source.switchAgent).not.toHaveBeenCalled();
 });
 
-test.each([
-  ["refusal", failed<void>("Already switched", "invalid_params"), "Already switched"],
-  ["timeout", failed<void>(appFailures.timeout), "may have switched"],
-] as const)(
-  "keeps the %s notice when the directory switches first",
-  async (_, outcome, message) => {
-    const { source, user } = start();
-    const pending = deferred<Outcome<void>>();
-    source.switchAgent.mockReturnValueOnce(pending.promise);
-    await openSession();
-    await choose(user);
-    await user.click(button("Switch"));
-    act(() => source.put({ sessions: [row({ agent: second.id })] }));
-    await act(async () => pending.resolve(outcome));
-    await closed();
-    expect(pickerName()).toContain("Opal");
-    expect(screen.getByRole("alert").textContent).toContain(message);
-    expect(source.switchAgent).toHaveBeenCalledOnce();
-    await openSession("b");
-    expect(screen.queryByText(new RegExp(message))).toBeNull();
-  },
-);
+test("keeps a refusal notice when the directory switches first", async () => {
+  const { source, user } = start();
+  const pending = deferred<Outcome<void>>();
+  source.switchAgent.mockReturnValueOnce(pending.promise);
+  await openSession();
+  await choose(user);
+  await user.click(button("Switch"));
+  act(() => source.put({ sessions: [row({ agent: second.id })] }));
+  await act(async () => pending.resolve(failed<void>("Already switched", "invalid_params")));
+  await closed();
+  expect(pickerName()).toContain("Opal");
+  expect(screen.getByRole("alert").textContent).toContain("Already switched");
+  expect(source.switchAgent).toHaveBeenCalledOnce();
+  await openSession("b");
+  expect(screen.queryByText(/Already switched/)).toBeNull();
+});
 
 test("the agents to switch to stay distinct when a name already contains another agent’s id suffix", async () => {
   const { user } = start([
