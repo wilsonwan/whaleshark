@@ -166,16 +166,6 @@ test("Forge opens on All projects, or on the one project that is on GitHub", asy
   );
 });
 
-test("the default All projects gives way when only one project is on GitHub", async () => {
-  setup(["alpha", "beta"], {
-    beta: { pullRequests: async () => failed("No remote.", "no_remote") },
-  });
-  await act(async () => openForge());
-  await settle();
-  expect(currentView(getHistory())).toMatchObject({ project: "alpha" });
-  expect(currentView(getHistory())).not.toHaveProperty("all");
-});
-
 test("a repository reached by two projects counts once, and a search drops the waiting total", async () => {
   showEverythingInForge();
   setup(["alpha", "beta", "alpha-again"], { "alpha-again": createMockForgeSource("alpha") });
