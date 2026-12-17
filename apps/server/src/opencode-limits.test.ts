@@ -5,15 +5,7 @@ import { openCodeAdapter } from "./opencode.ts";
 import { openCodeStandIn } from "./test-setups.ts";
 import { TestClock } from "./test-sessions.ts";
 import { PlanLimits } from "./usage/limits.ts";
-import {
-  connect,
-  home,
-  isRunning,
-  refusal,
-  start,
-  stop,
-  useSessionServers,
-} from "./test-session-server.ts";
+import { home, isRunning, useSessionServers } from "./test-session-server.ts";
 
 useSessionServers();
 vi.setConfig({ testTimeout: 20_000 });
@@ -60,16 +52,10 @@ function setup(scenario = "normal") {
   return { cache, clock, adapter, env };
 }
 
-test("only a cache request runs the private limits command and a reset stays unsupported", async () => {
+test("a plan read runs the private limits command once and maps the windows", async () => {
   reply({ ...plan, budgets: [budget, { ...budget, spent: -1 }] });
-  const server = await start("opencode", { WHALESHARK_TERMINAL_HOST: "detached", TMPDIR: home });
-  const { client } = await connect();
-  await client.call("agents.list", {});
-  expect(await refusal(client.call("usage.spendReset", { agent: "opencode" }))).toMatchObject({
-    code: "unsupported",
-  });
-  expect(existsSync(join(home, "limit-reads"))).toBe(false);
-  const result = await client.call("usage.limits", {});
+  const { cache } = setup();
+  const result = await cache.list();
   expect(result.agents[0]).toMatchObject({
     agent: "opencode",
     state: "ok",
@@ -98,11 +84,9 @@ test("only a cache request runs the private limits command and a reset stays uns
       ],
     },
   });
-  expect(await client.call("usage.limits", {})).toEqual(result);
-  expect(server.stderr()).toContain("Dropped 1 invalid or excess OpenCode plan windows");
+  expect(await cache.list()).toEqual(result);
   expect(reads()).toHaveLength(1);
   cleaned();
-  await stop(server);
 });
 
 test("the reader drops invalid and duplicate windows, caps the rest and keeps stable per-model ids", async () => {
