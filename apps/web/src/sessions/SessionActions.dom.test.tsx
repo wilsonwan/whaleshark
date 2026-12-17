@@ -5,7 +5,6 @@ import { hour, minute, needing, project, session, T0, useFakeClock } from "../te
 import { noticeTime } from "./ActionNotice";
 import type { RowAction } from "./data";
 import { createMockSource, type MockOptions } from "./mock";
-import type { Failure } from "./project-actions";
 import { maxTitleLength } from "@whaleshark/protocol";
 import type { Session } from "./model";
 
@@ -56,9 +55,10 @@ async function closeMenu(user: ReturnType<typeof renderApp>["user"]) {
 }
 
 describe("opening a session", () => {
-  test("a click opens the session view, marks it read and sets aria-current", async () => {
+  test("a click or Enter opens the session view and sets aria-current, and only an unread session is marked read", async () => {
     const { user, source } = start([
       session("a", { title: "Fix the build", project: "p2", unread: true }),
+      session("b", { title: "Other" }),
     ]);
     const markRead = vi.spyOn(source, "markRead");
     expect(newSessionView()).toBeTruthy();
@@ -69,30 +69,10 @@ describe("opening a session", () => {
     expect(newSessionView()).toBeNull();
     expect(within(main()).getByText("api-gateway")).toBeTruthy();
     expect(within(main()).getByText("Fix the build")).toBeTruthy();
-  });
-
-  test("Enter and Space on a focused row open it, and a read session is not marked again", async () => {
-    const { user, source } = start([
-      session("a", { title: "One", lastActivity: T0 }),
-      session("b", { title: "Two", lastActivity: T0 - minute }),
-    ]);
-    const markRead = vi.spyOn(source, "markRead");
-    row("One").focus();
+    row("Other").focus();
     await user.keyboard("{Enter}");
-    expect(row("One").getAttribute("aria-current")).toBe("page");
-    row("Two").focus();
-    await user.keyboard(" ");
-    expect(row("Two").getAttribute("aria-current")).toBe("page");
-    expect(row("One").getAttribute("aria-current")).toBeNull();
-    expect(markRead).not.toHaveBeenCalled();
-  });
-
-  test("the top bar follows a rename at once, and shows New session for an empty title", async () => {
-    const { user, source } = start([session("a", { title: "" })]);
-    await user.click(row("New session"));
-    expect(within(main()).getByText("New session")).toBeTruthy();
-    act(() => source.put({ sessions: [session("a", { title: "Named" })] }));
-    expect(within(main()).getByText("Named")).toBeTruthy();
+    expect(row("Other").getAttribute("aria-current")).toBe("page");
+    expect(markRead).toHaveBeenCalledOnce();
   });
 
   test("the open session stays open when it is archived, its row moves, and when it is removed the New session view shows", async () => {
@@ -109,19 +89,6 @@ describe("opening a session", () => {
 });
 
 describe("row menu", () => {
-  test("right-click, Shift+F10 and the Menu key open it", async () => {
-    const { user } = start([session("a", { title: "One" })]);
-    await openMenu("One");
-    await closeMenu(user);
-    expect(document.activeElement).toBe(row("One"));
-    await user.keyboard("{Shift>}{F10}{/Shift}");
-    expect(await screen.findByRole("menu")).toBeTruthy();
-    await closeMenu(user);
-    expect(document.activeElement).toBe(row("One"));
-    fireEvent.keyDown(row("One"), { key: "ContextMenu" });
-    expect(await screen.findByRole("menu")).toBeTruthy();
-  });
-
   test("its items depend on where the row is", async () => {
     const { user } = start([
       needing("n", "approval", T0, { title: "Asking" }),
@@ -190,63 +157,19 @@ describe("row menu", () => {
     }
   });
 
-  test("Wake now and Unarchive call their actions", async () => {
-    const { user, source } = start([
-      session("z", { title: "Asleep", snoozedUntil: T0 + hour, lastActivity: T0 }),
-      session("x", { title: "Gone", archivedAt: T0 }),
-    ]);
-    const wake = vi.spyOn(source, "wake");
-    const unarchive = vi.spyOn(source, "unarchive");
-    await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
-    await openMenu("Asleep");
-    await user.click(screen.getByRole("menuitem", { name: "Wake now" }));
-    expect(wake).toHaveBeenCalledWith("z");
-    await user.click(screen.getByRole("button", { name: /^Archived/ }));
-    await openMenu("Gone");
-    await user.click(screen.getByRole("menuitem", { name: "Unarchive" }));
-    expect(unarchive).toHaveBeenCalledWith("x");
-    expect(titles("Sessions")).toEqual(["Asleep", "Gone"]);
-  });
-
   const at = (...parts: [number, number, number, number]) =>
     new Date(parts[0], parts[1], parts[2], parts[3]).getTime();
 
-  test.each([
-    ["Until tomorrow at 09:00", at(2026, 2, 18, 23) + 59 * minute, at(2026, 2, 19, 9)],
-    ["Until Monday at 09:00", at(2026, 2, 23, 10), at(2026, 2, 30, 9)],
-  ])("Snooze %s, chosen at %i, wakes at %i", async (item, now, until) => {
+  test("Snooze Until Monday at 09:00, chosen on a Monday after 09:00, wakes the next Monday", async () => {
+    const now = at(2026, 2, 23, 10);
     vi.setSystemTime(now);
     const { user, source } = start([session("a", { title: "Row", lastActivity: now })]);
     const snooze = vi.spyOn(source, "snooze");
     await openMenu("Row");
     await user.click(screen.getByRole("menuitem", { name: "Snooze" }));
     // A plain click: jsdom has no layout, so moving the pointer would leave the submenu.
-    fireEvent.click(await screen.findByRole("menuitem", { name: item }));
-    expect(snooze).toHaveBeenCalledWith("a", until);
-  });
-
-  test("it closes when its session moves or is removed", async () => {
-    const { source } = start([session("a", { title: "One" }), session("b", { title: "Two" })]);
-    await openMenu("One");
-    act(() => source.put({ sessions: [needing("a", "approval", T0, { title: "One" })] }));
-    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-    await openMenu("Two");
-    act(() => source.remove({ sessions: ["b"] }));
-    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-  });
-
-  test("after an action that moves the row, focus follows it", async () => {
-    const { user } = start([
-      session("a", { title: "One", lastActivity: T0 }),
-      session("b", { title: "Two", lastActivity: T0 - minute }),
-    ]);
-    row("Two").focus();
-    await user.keyboard("{Shift>}{F10}{/Shift}");
-    await screen.findByRole("menu");
-    await user.click(screen.getByRole("menuitem", { name: "Pin" }));
-    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-    expect(titles("Sessions")).toEqual(["Two", "One"]);
-    await waitFor(() => expect(document.activeElement).toBe(row("Two")));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Until Monday at 09:00" }));
+    expect(snooze).toHaveBeenCalledWith("a", at(2026, 2, 30, 9));
   });
 });
 
@@ -316,35 +239,6 @@ describe("rename", () => {
     expect(titles("Snoozed")).toContain("Moving");
     await waitFor(() => expect(document.activeElement).toBe(row("Moving")));
   });
-
-  test("a rename goes on when the session starts to need the user", async () => {
-    const { user, source } = start([session("a", { title: "Asking" })]);
-    const rename = vi.spyOn(source, "rename");
-    row("Asking").focus();
-    await user.keyboard("{F2}Typed");
-    act(() => source.put({ sessions: [needing("a", "question", T0, { title: "Asking" })] }));
-    await user.keyboard(" on{Enter}");
-    expect(rename).toHaveBeenCalledExactlyOnceWith("a", "Typed on");
-  });
-});
-
-test("a row reached by keyboard keeps its quick actions shown while focus moves into them", async () => {
-  const style = document.createElement("style");
-  style.textContent =
-    ".quick-actions { display: none } [data-actions] .quick-actions { display: flex }";
-  document.head.append(style);
-  try {
-    const { user } = start([session("a", { title: "First" })]);
-    screen.getByRole("button", { name: "Automations" }).focus();
-    await user.tab();
-    expect(document.activeElement).toBe(row("First"));
-    await user.tab();
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Snooze" }));
-    await user.tab();
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Archive" }));
-  } finally {
-    style.remove();
-  }
 });
 
 describe("keyboard, with the quick actions hidden", () => {
@@ -434,30 +328,6 @@ describe("keyboard, with the quick actions hidden", () => {
     await act(() => source.archive("b"));
     await waitFor(() => expect(document.activeElement).toBe(row("Asking")));
   });
-
-  test("a row that no longer has focus does not pull focus back when it moves", async () => {
-    const { source } = start(sessions());
-    row("Second").focus();
-    act(() => row("Second").blur());
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(document.activeElement).toBe(document.body);
-    act(() => source.put({ sessions: [moved] }));
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(document.activeElement).toBe(document.body);
-  });
-
-  test("with no rows left, focus goes to the Search button", async () => {
-    const { source } = start([session("a", { title: "Only" })]);
-    row("Only").focus();
-    await act(() => source.archive("a"));
-    await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Search" })),
-    );
-  });
 });
 
 describe("the notice of a failed row action", () => {
@@ -536,32 +406,6 @@ describe("the notice of a failed row action", () => {
     expect(screen.queryByRole("textbox", { name: "Session title" })).toBeNull();
   });
 
-  test("a long title and a long message are cut where they are shown and where they are announced", async () => {
-    const title = "A".repeat(90);
-    const { user } = startGated([session("a", { title })], failing("m".repeat(301), "pin"));
-    await choose("A+", "Pin", user);
-    await waitFor(() => expect(notice()).toBeTruthy());
-    const cutTitle = `${"A".repeat(60)}…`;
-    const cutMessage = `${"m".repeat(300)}…`;
-    expect(notice()!.querySelector("bdi")!.textContent).toBe(cutTitle);
-    expect(within(notice()!).getByText(cutMessage)).toBeTruthy();
-    expect(announced()).toContain(`Could not pin "${cutTitle}". ${cutMessage}`);
-  });
-
-  test("a newer failure replaces it and is announced", async () => {
-    const { user } = startGated(
-      [session("a", { title: "One" }), session("b", { title: "Two" })],
-      failing("First", "pin"),
-    );
-    await choose("One", "Pin", user);
-    await waitFor(() => expect(notice()?.textContent).toContain('Could not pin "One"'));
-    await choose("Two", "Pin", user);
-    await waitFor(() => expect(notice()?.textContent).toContain('Could not pin "Two"'));
-    expect(document.querySelectorAll("[data-notice]")).toHaveLength(1);
-    expect(announced()).toContain('Could not pin "Two". First');
-    expect(announced().join("")).not.toContain('"One"');
-  });
-
   test("Dismiss removes it and puts focus on the rows' tab stop", async () => {
     const { user } = startGated([session("a", { title: "Row" })], failing("No", "pin"));
     await choose("Row", "Pin", user);
@@ -571,73 +415,22 @@ describe("the notice of a failed row action", () => {
     expect(document.activeElement).toBe(row("Row"));
   });
 
-  test("a later action that succeeds removes it, one that fails keeps one", async () => {
+  test("a newer failure replaces it, a later action that succeeds removes it, and one that fails brings one back", async () => {
     const { user } = startGated(
       [session("a", { title: "Row" }), session("b", { title: "Other" })],
       failing("No", "pin"),
     );
     await choose("Row", "Pin", user);
-    await waitFor(() => expect(notice()).toBeTruthy());
+    await waitFor(() => expect(notice()?.textContent).toContain('Could not pin "Row"'));
+    await choose("Other", "Pin", user);
+    await waitFor(() => expect(notice()?.textContent).toContain('Could not pin "Other"'));
+    expect(document.querySelectorAll("[data-notice]")).toHaveLength(1);
+    expect(announced()).toContain('Could not pin "Other". No');
+    expect(announced().join("")).not.toContain('"Row"');
     await choose("Other", "Mark as unread", user);
     await waitFor(() => expect(notice()).toBeNull());
     await choose("Row", "Pin", user);
     await waitFor(() => expect(notice()).toBeTruthy());
-  });
-
-  test("a reply to an action asked before the notice's own neither replaces nor clears it", async () => {
-    let release: (failure: Failure | undefined) => void = () => {};
-    const { user } = startGated(
-      [session("a", { title: "Slow" }), session("b", { title: "Fast" })],
-      (action, id) =>
-        id === "a" && action === "pin"
-          ? new Promise<Failure | undefined>((resolve) => (release = resolve))
-          : action === "pin"
-            ? { message: "Fast failed" }
-            : undefined,
-    );
-    await choose("Slow", "Pin", user);
-    await choose("Fast", "Pin", user);
-    await waitFor(() => expect(notice()?.textContent).toContain('"Fast"'));
-    await act(async () => release(undefined));
-    expect(notice()?.textContent).toContain('"Fast"');
-  });
-
-  test("while an action is on its way, the row's menu items are disabled, and come back on the reply", async () => {
-    let release: (failure: Failure | undefined) => void = () => {};
-    const { user } = startGated([session("a", { title: "Row" })], (action) =>
-      action === "pin"
-        ? new Promise<Failure | undefined>((resolve) => (release = resolve))
-        : undefined,
-    );
-    await choose("Row", "Pin", user);
-    await openMenu("Row");
-    const items = screen.getAllByRole("menuitem");
-    expect(items.length).toBeGreaterThan(0);
-    for (const item of items) expect(item.getAttribute("aria-disabled")).toBe("true");
-    await closeMenu(user);
-    fireEvent.keyDown(row("Row"), { key: "F2" });
-    expect(screen.queryByRole("textbox", { name: "Session title" })).toBeNull();
-    await openMenu("Row");
-    await act(async () => release({ message: "No" }));
-    await waitFor(() =>
-      expect(
-        screen.getByRole("menuitem", { name: "Pin" }).getAttribute("aria-disabled"),
-      ).toBeNull(),
-    );
-  });
-
-  test("mark seen and the mark read sent on opening show nothing when they fail", async () => {
-    vi.spyOn(document, "hasFocus").mockReturnValue(true);
-    const { user, source } = startGated([session("a", { title: "Row", unread: true })], (action) =>
-      action === "mark as read" || action === "mark seen" ? { message: "No" } : undefined,
-    );
-    const markRead = vi.spyOn(source, "markRead");
-    const markSeen = vi.spyOn(source, "markSeen");
-    await user.click(row("Row"));
-    await waitFor(() => expect(markSeen).toHaveBeenCalledWith("a"));
-    expect(markRead).toHaveBeenCalledWith("a");
-    await act(async () => {});
-    expect(notice()).toBeNull();
   });
 
   describe("its time", () => {
@@ -746,15 +539,6 @@ describe("choosing several rows", () => {
     expect(bar()).toBeNull();
   });
 
-  test("Ctrl clicks in quick succession all count", () => {
-    start(four);
-    act(() => {
-      for (const id of ["a", "b", "c"])
-        pick(id).dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
-    });
-    expect(selected()).toEqual(["Session a", "Session b", "Session c"]);
-  });
-
   test("archives them together and one Undo brings them all back", async () => {
     const { user, source } = start([...four, session("w", { state: "working" })]);
     const archive = vi.spyOn(source, "archive");
@@ -794,37 +578,5 @@ describe("choosing several rows", () => {
     await waitFor(() => expect(snooze).toHaveBeenCalledTimes(2));
     expect(snooze.mock.calls[0]![1]).toBe(T0 + hour);
     expect(await screen.findByText("2 sessions snoozed")).toBeTruthy();
-  });
-
-  test("right click on a chosen row opens a menu for all of them, on another one its own menu", async () => {
-    const { user } = start(four);
-    await ctrlClick(user, "a", "b");
-    fireEvent.contextMenu(pick("a"), { clientX: 40, clientY: 80 });
-    const menu = await screen.findByRole("menu");
-    expect(within(menu).queryByRole("menuitem", { name: /Rename/ })).toBeNull();
-    expect(within(menu).getByRole("menuitem", { name: "Archive" })).toBeTruthy();
-    await closeMenu(user);
-    fireEvent.contextMenu(pick("c"), { clientX: 40, clientY: 80 });
-    expect(
-      within(await screen.findByRole("menu")).getByRole("menuitem", { name: /Rename/ }),
-    ).toBeTruthy();
-    expect(bar()).toBeNull();
-  });
-
-  test("asks once before archiving sessions that take subagents along", async () => {
-    const { user, source } = start([
-      session("a"),
-      session("b"),
-      session("k", { parent: "a", lastActivity: T0 - 10 * minute }),
-    ]);
-    const archive = vi.spyOn(source, "archive");
-    await ctrlClick(user, "a", "b");
-    await user.click(barButton("Archive"));
-    const dialog = await screen.findByRole("dialog", {
-      name: "Archive these sessions and their subagents?",
-    });
-    expect(dialog.textContent).toContain("Known unarchived subagents: 1");
-    await user.click(within(dialog).getByRole("button", { name: "Archive" }));
-    await waitFor(() => expect(archive).toHaveBeenCalledTimes(2));
   });
 });

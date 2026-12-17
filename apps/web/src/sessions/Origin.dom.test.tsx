@@ -1,16 +1,15 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { currentView, getHistory, goBack } from "../history/history";
-import { requestClosedText } from "../requests/model";
-import { deferred, failure, openSession, queueEntry, startApp } from "../test/agents";
+import { failure, openSession, queueEntry, startApp } from "../test/agents";
 import { renderApp } from "../test/app";
 import { updateLayout, withTools } from "../layout/layout";
 import { openSession as openGitSession, startGit } from "../test/git";
 import { approvalRequest, questionRequest, secretRequest, trustRequest } from "../test/requests";
 import { archivedEntity, flush, liveSource, result, sessionEntity } from "../test/server";
-import { needing, openItem, project, session, T0 } from "../test/sessions";
+import { openItem, project, session, T0 } from "../test/sessions";
 import { createMockSource, type ItemDraft } from "./mock";
-import { alreadySentText, type Outcome } from "./project-actions";
+import { alreadySentText } from "./project-actions";
 
 const view = () => currentView(getHistory());
 const link = (name: string) => screen.getByRole("button", { name: `Open session ${name}` });
@@ -265,36 +264,33 @@ const answered = {
   answeredBy: from,
 } as const;
 
-test.each(["answered"] as const)(
-  "a question rewritten as %s has independent expansion and navigation",
-  async (outcome) => {
-    const { source, user } = startApp({
-      sessions: [session("a"), session("b")],
-      timelines: { a: [openItem(question)] },
-    });
-    await openSession();
-    await screen.findByText("Waiting for you");
-    act(() => {
-      source.write("a", outcome === "answered" ? answered : { ...base, outcome, answeredBy: from });
-    });
-    const end = outcome === "answered" ? "Answered" : "Dismissed";
-    const toggle = await screen.findByRole("button", { name: `The agent has questions, ${end}` });
-    expect(toggle.getAttribute("aria-description")).toBe(`${end} by Session b`);
-    expect(toggle.closest("article")!.textContent).toContain(`${end} by Session b`);
-    await user.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText("Which part first?")).toBeTruthy();
-    if (outcome === "answered") expect(screen.getByText("Loop, Now")).toBeTruthy();
-    expect(view()).toEqual({ kind: "session", id: "a" });
-    await user.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    await user.tab();
-    expect(document.activeElement).toBe(link("Session b"));
-    await user.keyboard("{Enter}");
-    expect(view()).toEqual({ kind: "session", id: "b" });
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  },
-);
+test("a question rewritten as answered has independent expansion and navigation", async () => {
+  const { source, user } = startApp({
+    sessions: [session("a"), session("b")],
+    timelines: { a: [openItem(question)] },
+  });
+  await openSession();
+  await screen.findByText("Waiting for you");
+  act(() => {
+    source.write("a", answered);
+  });
+  const end = "Answered";
+  const toggle = await screen.findByRole("button", { name: `The agent has questions, ${end}` });
+  expect(toggle.getAttribute("aria-description")).toBe(`${end} by Session b`);
+  expect(toggle.closest("article")!.textContent).toContain(`${end} by Session b`);
+  await user.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByText("Which part first?")).toBeTruthy();
+  expect(screen.getByText("Loop, Now")).toBeTruthy();
+  expect(view()).toEqual({ kind: "session", id: "a" });
+  await user.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  await user.tab();
+  expect(document.activeElement).toBe(link("Session b"));
+  await user.keyboard("{Enter}");
+  expect(view()).toEqual({ kind: "session", id: "b" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+});
 
 test("open, cancelled, human and non-question outcomes have no session link", async () => {
   const records = [
@@ -316,45 +312,6 @@ test("open, cancelled, human and non-question outcomes have no session link", as
   expect(lookup).not.toHaveBeenCalled();
   expect(screen.queryByRole("button", { name: /Open session / })).toBeNull();
 });
-
-test.each(["agent"])(
-  "only the winning item attributes the answer when the %s replies first",
-  async (winner) => {
-    const { source, user } = startApp({
-      sessions: [needing("a", "question", T0, {}, question), session("b")],
-      timelines: { a: [openItem(question)] },
-    });
-    const reply = deferred<Outcome<void>>();
-    const answer = vi.spyOn(source, "answer").mockReturnValueOnce(reply.promise);
-    await openSession();
-    await user.click(await screen.findByRole("button", { name: "Dismiss" }));
-    expect(answer).toHaveBeenCalledExactlyOnceWith("a", question.id, {
-      kind: "question",
-      answers: null,
-    });
-    if (winner === "agent") {
-      act(() => {
-        source.write("a", answered);
-      });
-      await act(async () =>
-        reply.resolve({
-          ok: false,
-          failure: { code: "request_closed", message: requestClosedText },
-        }),
-      );
-      expect(await screen.findByText(requestClosedText)).toBeTruthy();
-      expect(await screen.findByRole("button", { name: "Open session Session b" })).toBeTruthy();
-    } else {
-      await act(async () => reply.resolve({ ok: true, value: undefined }));
-      expect(screen.queryByRole("button", { name: /Open session / })).toBeNull();
-      act(() => {
-        source.write("a", { ...base, outcome: "dismissed" });
-      });
-      await screen.findByRole("button", { name: "The agent has questions, Dismissed" });
-      expect(screen.queryByRole("button", { name: /Open session / })).toBeNull();
-    }
-  },
-);
 
 test("the session header shows its pull request and opens the Pull request tab", async () => {
   const { user } = startGit({

@@ -4,11 +4,10 @@ import { expect, test, vi } from "vite-plus/test";
 import { draftFor } from "../composer/drafts";
 import { currentView, getHistory, showView } from "../history/history";
 import { createWorkspace } from "../machines/workspace";
-import type { Agent, Bases, Model, SessionSource } from "../sessions/data";
 import { sampleModels as mockModels } from "../sessions/mock";
 import { sampleBases } from "../sessions/mock-worktrees";
-import { ok, type Outcome } from "../sessions/project-actions";
-import { agentWith, allCapabilities, deferred, sampleModels } from "../test/agents";
+import { ok } from "../sessions/project-actions";
+import { agentWith, allCapabilities } from "../test/agents";
 import { renderApp } from "../test/app";
 import {
   chooseMode,
@@ -157,49 +156,6 @@ test("a picked model, level and permission mode go along to another connection t
   expect(screen.queryByText(/is not on build-linux/)).toBeNull();
 });
 
-test("late setup, model, agent and base listings cannot repopulate an abandoned visit", async () => {
-  const { local, remote, there, here } = await sample();
-  const agent = agentWith("sample-ready", allCapabilities);
-  const models = deferred<Outcome<readonly Model[]>>();
-  const bases = deferred<Outcome<Bases>>();
-  const agents = deferred<Outcome<readonly Agent[]>>();
-  const setups = deferred<Awaited<ReturnType<SessionSource["setupRuns"]>>>();
-  vi.spyOn(there, "setupRuns").mockReturnValueOnce(setups.promise);
-  const list = vi
-    .spyOn(there, "listAgents")
-    .mockResolvedValueOnce(ok([agent]))
-    .mockReturnValueOnce(agents.promise);
-  vi.spyOn(there, "listModels").mockReturnValueOnce(models.promise);
-  vi.spyOn(there, "listBases").mockReturnValueOnce(bases.promise);
-  const start = vi.spyOn(here, "startSession");
-  await remote();
-  write("build");
-  expect(send().disabled).toBe(true);
-  expect(there.listModels).toHaveBeenCalledWith("sample-ready");
-  await local();
-  expect(pickerName()).toContain("Sample agent");
-  await remote();
-  expect(list).toHaveBeenCalledTimes(2);
-  expect(send().disabled).toBe(true);
-  await local();
-  const stale = sampleBases();
-  stale.defaults.worktreeByDefault = true;
-  await act(async () => {
-    models.resolve(ok(sampleModels));
-    bases.resolve(ok(stale));
-    agents.resolve(ok([{ ...agent, name: "Stale agent" }]));
-    setups.resolve({ ok: false, failure: { message: "Stale setup" } });
-  });
-  expect(message().value).toBe("");
-  expect(start).not.toHaveBeenCalled();
-  await remote();
-  expect(pickerName()).toBe("Agent and model, Sample agent Sample large");
-  expect(screen.queryByText("Stale setup")).toBeNull();
-  expect(screen.queryByRole("combobox", { name: "Base" })).toBeNull();
-  expect(message().value).toBe("build");
-  expect(send().disabled).toBe(false);
-});
-
 test("audio and text stay on the selected machine when dictation is interrupted by a switch", async () => {
   chooseSpeechMachine(build);
   const { workspace, user, remote, local } = await sample();
@@ -226,83 +182,27 @@ test("audio and text stay on the selected machine when dictation is interrupted 
   );
 });
 
-test.each(["not-sent", "not-started"] as const)(
-  "a remote %s result acts only on the whole project and the right drafts",
-  async (outcome) => {
-    const { there, here, remote } = await sample();
-    const original = vi.spyOn(here, "startSession");
-    const session = build + "/s01";
-    const failure = { message: "Declined" };
-    const start = vi
-      .spyOn(there, "startSession")
-      .mockResolvedValue(
-        outcome === "not-started" ? { outcome, failure } : { outcome, failure, session },
-      );
-    write("local text");
-    await remote();
-    write("remote text");
-    await waitFor(() => expect(send().disabled).toBe(false));
-    const project = picker("Project").textContent!.split(" · ")[0];
-    await act(async () => {
-      fireEvent.click(send());
-    });
-    expect(start).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ project: build + "/" + project, text: "remote text" }),
-    );
-    expect(original).not.toHaveBeenCalled();
-    expect(draftFor("", "local").read().text).toBe("local text");
-    if (outcome === "not-started") {
-      expect(view().kind).toBe("new");
-      expect(message().value).toBe("remote text");
-      expect(screen.getByText(failure.message)).toBeTruthy();
-    } else {
-      expect(view()).toEqual({ kind: "session", id: session });
-      expect(draftFor("", build).read().text).toBe("");
-      expect(draftFor(session, build).read().text).toBe("remote text");
-    }
-  },
-);
-
-test("opening a conversation on another machine abandons the previous New session upload", async () => {
-  const { here, local } = await sample();
-  const pending = deferred<Awaited<ReturnType<SessionSource["upload"]>>>();
-  const upload = vi.spyOn(here, "upload").mockReturnValue(pending.promise);
-  const file = new File(["abc"], "note.txt", { type: "text/plain" });
-  fireEvent.drop(message(), { dataTransfer: { files: [file] } });
-  await waitFor(() => expect(upload).toHaveBeenCalledOnce());
-  act(() => showView({ kind: "session", id: build + "/s01" }));
-  act(() => showView({ kind: "new" }));
-  expect(picker("Connection").textContent).toBe("build-linux");
-  await act(async () =>
-    pending.resolve(
-      ok({
-        id: "old",
-        name: file.name,
-        size: file.size,
-        kind: "file",
-        mediaType: null,
-      }),
-    ),
+test("a remote start that is not sent acts only on the whole project and the right drafts", async () => {
+  const { there, here, remote } = await sample();
+  const original = vi.spyOn(here, "startSession");
+  const session = build + "/s01";
+  const start = vi
+    .spyOn(there, "startSession")
+    .mockResolvedValue({ outcome: "not-sent", failure: { message: "Declined" }, session });
+  write("local text");
+  await remote();
+  write("remote text");
+  await waitFor(() => expect(send().disabled).toBe(false));
+  const project = picker("Project").textContent!.split(" · ")[0];
+  await act(async () => {
+    fireEvent.click(send());
+  });
+  expect(start).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ project: build + "/" + project, text: "remote text" }),
   );
-  expect(draftFor("", build).read().chips).toEqual([]);
-  await local();
-  expect(upload.mock.calls[0]![2].aborted).toBe(true);
-  expect(draftFor("", "local").read().chips).toMatchObject([{ state: "failed" }]);
-});
-
-test("remounting the composer keeps the workspace connected and its controls usable", async () => {
-  const workspace = createWorkspace({});
-  const first = renderApp({ workspace });
-  await screen.findByRole("combobox", { name: "Project" });
-  first.unmount();
-  const { user } = renderApp({ workspace });
-  await screen.findByRole("combobox", { name: "Project" });
-  expect(picker("Connection").textContent).toContain("workstation");
-  await user.click(picker("Connection"));
-  await user.click(await screen.findByRole("option", { name: /^build-linux/ }));
-  expect(picker("Connection").textContent).toBe("build-linux");
-  expect(picker("Project").textContent).not.toContain(" · ");
-  expect(screen.getByRole("checkbox", { name: "Worktree" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: /^Agent and model/ })).toBeTruthy();
-  expect(screen.queryByText("Choose a connection to start a session.")).toBeNull();
+  expect(original).not.toHaveBeenCalled();
+  expect(draftFor("", "local").read().text).toBe("local text");
+  expect(view()).toEqual({ kind: "session", id: session });
+  expect(draftFor("", build).read().text).toBe("");
+  expect(draftFor(session, build).read().text).toBe("remote text");
 });

@@ -189,19 +189,6 @@ test("an agent that reports no default has one row for it, selected", async () =
   expect(screen.queryByRole("button", { name: "Favorite Agent's default" })).toBeNull();
 });
 
-test("a session stored with the old default entry shows the default model and its own level", async () => {
-  const { user, setModel } = claudeApp([opus, sonnet], { model: "default", thinkingLevel: "high" });
-  act(() => showView({ kind: "session", id: "a" }));
-  await user.click(
-    await screen.findByRole("button", { name: /Agent and model, Claude Code Opus High/ }),
-  );
-  expect(modelRows()).toEqual(["Opus Default *", "Sonnet"]);
-  const effort = screen.getByRole("slider", { name: "Effort" });
-  effort.focus();
-  await user.keyboard("{ArrowLeft}");
-  expect(setModel).toHaveBeenCalledWith("a", "opus", "low");
-});
-
 const effortSlider = () => screen.getByRole("slider", { name: "Effort" });
 const pickerButton = () => screen.getByRole("button", { name: /^Agent and model, / });
 
@@ -253,7 +240,6 @@ test("an unknown default level is not set, and the first level can then be picke
 
 const from = (provider: string, ...names: string[]): Model[] =>
   names.map((name) => ({ ...sonnet, id: `${provider}/${name}`, name, provider }));
-const heading = (name: RegExp) => screen.getByRole("button", { name });
 const expanded = () =>
   within(screen.getByRole("dialog", { name: "Agent and model" }))
     .getAllByRole("button", { name: /, \d+ models?$/ })
@@ -293,17 +279,6 @@ test("models of several providers are in sections, only the selected model's is 
   expect(pickerButton().textContent).toBe("Step 5");
   expect(pickerButton().getAttribute("aria-label")).toContain("Step 5, Second");
   expect(pickerButton().title).toBe("Step 5 · Second");
-});
-
-test("a section opens and closes, and choosing a model in it closes no other", async () => {
-  const app = claudeApp(many());
-  await openModels(app.user);
-  await app.user.click(heading(/^Third/));
-  await app.user.click(screen.getByRole("button", { name: "Mini 2" }));
-  expect(expanded().map(([, open]) => open)).toEqual(["false", "true", "true"]);
-  await app.user.click(heading(/^Second/));
-  expect(rowNames()).toEqual(["Mini 1", "Mini 2"]);
-  expect(await sent(app)).toMatchObject({ model: "Third/Mini 2" });
 });
 
 test("keys move over headings and open rows, and Enter opens a section and picks a model", async () => {

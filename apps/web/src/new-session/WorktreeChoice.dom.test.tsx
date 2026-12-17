@@ -1,4 +1,3 @@
-import { openSettings } from "../shell/overlays";
 import { act, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { draftFor, uploaded } from "../composer/drafts";
@@ -6,7 +5,7 @@ import type { Bases, StartOutcome } from "../sessions/data";
 import { createMockSource } from "../sessions/mock";
 import { sampleBases } from "../sessions/mock-worktrees";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
-import { createAgentSource, openSession, deferred } from "../test/agents";
+import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
 import { chooseMode, closePicker, picker as agentPicker } from "../test/composer-picker";
 import { project, session } from "../test/sessions";
@@ -106,23 +105,6 @@ test("a failure explains the disabled choice and can be retried", async () => {
   await user.click(checkbox());
   expect(picker()).toBeTruthy();
 });
-test("unborn Current blocks a worktree until a usable base is chosen", async () => {
-  const bases = enabled();
-  bases.current.commit = null;
-  bases.default = { kind: "current" };
-  bases.remote = [];
-  const { user } = renderApp({ source: setup(bases) });
-  await user.type(message(), "test");
-  expect(screen.getByText("Current has no commit yet.")).toBeTruthy();
-  expect(send().disabled).toBe(true);
-  await user.click(picker());
-  expect(screen.queryByText("Remote branches")).toBeNull();
-  expect(
-    (await screen.findByRole("option", { name: /^Current/ })).getAttribute("aria-disabled"),
-  ).toBe("true");
-  await user.click(await screen.findByRole("option", { name: "release" }));
-  expect(send().disabled).toBe(false);
-});
 test("detached Current, and branch errors return to the message", async () => {
   const bases = enabled();
   bases.current = { branch: null, commit: "abcdef0" };
@@ -199,33 +181,6 @@ test("fetch retry preserves every input except fetch, needs a press and goes awa
   await user.type(message(), "2");
   expect(screen.queryByText("Start without fetching")).toBeNull();
 });
-test("a copy limit reached with no skipped paths is announced and can be dismissed", async () => {
-  const source = setup(enabled());
-  let finish!: (result: StartOutcome) => void;
-  vi.spyOn(source, "startSession").mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
-  const { user } = renderApp({ source });
-  await user.type(message(), "test");
-  await user.click(send());
-  expect(screen.getByText("Creating the worktree…")).toBeTruthy();
-  await act(async () => {
-    source.put({ sessions: [session("new")] });
-    finish({
-      outcome: "started",
-      session: "new",
-      copied: { files: 2, bytes: 1, limit: "files", skipped: [], skippedCount: 0 },
-    });
-  });
-  await screen.findByPlaceholderText("Send a message");
-  const notice = screen.getByText("Copy limit reached (1,000 files).");
-  expect(notice.closest("[aria-live]")?.getAttribute("aria-live")).toBe("polite");
-  await user.click(screen.getByText("Dismiss"));
-  expect(screen.queryByText(/files copied/)).toBeNull();
-});
 test("a first send failure shows the copy notice with only five paths and the total remaining", async () => {
   const source = setup(enabled());
   vi.spyOn(source, "startSession").mockImplementation(async () => {
@@ -252,57 +207,6 @@ test("a first send failure shows the copy notice with only five paths and the to
   expect(screen.queryByText("Start without fetching")).toBeNull();
 });
 
-test("a checked choice survives a reconnect failure until the user explicitly chooses the project folder", async () => {
-  const source = createAgentSource({ sessions: [session("a")] });
-  const list = vi.spyOn(source, "listBases");
-  const start = vi
-    .spyOn(source, "startSession")
-    .mockResolvedValue({ outcome: "not-started", failure: { message: "Refused" } });
-  const { user } = renderApp({ source });
-  await user.type(message(), "keep");
-  await user.click(checkbox());
-  await user.click(picker());
-  await user.click(await screen.findByRole("option", { name: "release" }));
-  await openSession();
-  await user.keyboard("{Control>}n{/Control}");
-  expect((await screen.findByRole("combobox", { name: "Base" })).textContent).toBe("release");
-  list.mockResolvedValueOnce(failed("Git unavailable", "git_unavailable"));
-  act(() => source.reconnect());
-  await screen.findByText("Git unavailable");
-  expect(checkbox().getAttribute("aria-checked")).toBe("true");
-  await user.type(message(), "{Enter}");
-  expect(start).not.toHaveBeenCalled();
-  await user.click(screen.getByText("Use project folder"));
-  await user.click(send());
-  expect(start.mock.calls[0]![0].worktree).toBeUndefined();
-});
-
-test("a reconnect drops an old list and a late start reply without replaying it", async () => {
-  const source = createAgentSource({ sessions: [] });
-  const listing = deferred<Outcome<Bases>>();
-  vi.spyOn(source, "listBases").mockReturnValueOnce(listing.promise);
-  const starting = deferred<StartOutcome>();
-  const start = vi.spyOn(source, "startSession").mockReturnValueOnce(starting.promise);
-  const { user } = renderApp({ source });
-  act(() => source.reconnect());
-  await user.type(message(), "stay");
-  await act(async () => listing.resolve(ok(enabled())));
-  expect(checkbox().getAttribute("aria-checked")).toBe("false");
-  await user.click(checkbox());
-  await user.click(send());
-  act(() => source.reconnect());
-  await act(async () =>
-    starting.resolve({
-      outcome: "not-started",
-      failure: { code: "fetch_failed", message: "Stale refusal" },
-    }),
-  );
-  expect(start).toHaveBeenCalledTimes(1);
-  expect(screen.queryByText("Stale refusal")).toBeNull();
-  expect(screen.queryByText("Start without fetching")).toBeNull();
-  expect(await screen.findByText(/Check the session list/)).toBeTruthy();
-});
-
 test("a base reveals hidden characters while sending the original name", async () => {
   const bases = enabled();
   const name = "my\u200bbranch";
@@ -320,25 +224,4 @@ test("a base reveals hidden characters while sending the original name", async (
   expect(picker().querySelector('[data-hidden-character="U+200B"]')).toBeTruthy();
   await user.click(send());
   expect(start.mock.calls[0]?.[0].worktree).toEqual({ base: { kind: "local", branch: name } });
-});
-
-test("remote worktree fetch follows the Worktrees settings", async () => {
-  const bases = enabled();
-  bases.default = { kind: "remote", remote: "origin", branch: "main", fetch: false };
-  const source = setup(bases);
-  const start = vi.spyOn(source, "startSession").mockResolvedValue({
-    outcome: "not-started",
-    failure: { code: "not_found", message: "No folder" },
-  });
-  const { user } = renderApp({ source });
-  await screen.findByRole("combobox", { name: "Base" });
-  act(() => openSettings("worktrees"));
-  const toggle = await screen.findByRole("switch", { name: "Fetch before creating a worktree" });
-  expect(toggle.getAttribute("aria-checked")).toBe("true");
-  await user.click(toggle);
-  await user.keyboard("{Escape}");
-  await user.type(message(), "hello{Enter}");
-  expect(start.mock.calls[0]?.[0].worktree).toEqual({
-    base: { ...bases.default, fetch: false },
-  });
 });

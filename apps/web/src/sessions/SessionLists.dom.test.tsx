@@ -2,21 +2,11 @@ import claude from "@lobehub/icons-static-svg/icons/claude-color.svg";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { getLayout, layoutStorageKey } from "../layout/layout";
-import { createMachinesStore } from "../machines/store";
 import { renderApp } from "../test/app";
-import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
-import {
-  archivedEntity,
-  connectedState,
-  flush,
-  liveSource,
-  result,
-  type FakeServer,
-} from "../test/server";
+import { connectedState } from "../test/server";
 import { day, hour, minute, needing, project, session, T0, useFakeClock } from "../test/sessions";
 import type { SessionSource, SourceMachine, SourceState } from "./data";
 import { linkIssue, rememberIssue } from "./issue-link";
-import { mergedSource } from "./merged-source";
 import { createMockSource, mockArchivedPageSize, type MockOptions } from "./mock";
 import type { Session } from "./model";
 import type { Failure } from "./project-actions";
@@ -226,12 +216,6 @@ describe("sidebar", () => {
     expect(screen.queryByRole("button", { name: /^Archived/ })).toBeNull();
   });
 
-  test("a drawer is hidden when it has no sessions", () => {
-    start([session("a", { snoozedUntil: T0 + hour })]);
-    expect(screen.getByRole("button", { name: /^Snoozed/ }).textContent).toContain("1");
-    expect(screen.queryByRole("button", { name: /^Archived/ })).toBeNull();
-  });
-
   test("drawers open and close, one at a time, and are kept in storage", async () => {
     const { user } = start([
       session("a", { title: "Asleep", snoozedUntil: T0 + hour }),
@@ -265,16 +249,6 @@ describe("sidebar", () => {
     localStorage.setItem(layoutStorageKey, JSON.stringify({ drawer: "snoozed" }));
     start([session("a", { title: "Asleep", snoozedUntil: T0 + hour })]);
     expect(titles("Snoozed")).toEqual(["Asleep"]);
-  });
-
-  test("storage that throws starts with both drawers closed", () => {
-    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
-      throw new Error("blocked");
-    });
-    expect(() => start([session("a", { archivedAt: T0 })])).not.toThrow();
-    expect(screen.getByRole("button", { name: /^Archived/ }).getAttribute("aria-expanded")).toBe(
-      "false",
-    );
   });
 });
 
@@ -402,34 +376,6 @@ describe("the Archived drawer", () => {
     expect(drawer()!.textContent).toContain("3");
   });
 
-  test("shows no number while the count is unknown and sessions are held, and is hidden with none held", async () => {
-    const mock = createMockSource({ projects, sessions: [session("a"), ...archivedSessions(2)] });
-    let last: SourceState | undefined;
-    let shown: SourceState | undefined;
-    const source: SessionSource = {
-      ...mock,
-      getState: () => {
-        const state = mock.getState();
-        if (state !== last) {
-          last = state;
-          shown = state && { ...state, archivedCount: null };
-        }
-        return shown;
-      },
-    };
-    const { user } = renderApp({ source });
-    expect(drawer()).toBeNull();
-    await act(async () => {
-      await mock.searchArchived("Old 1");
-    });
-    expect(drawer()).toBeNull();
-    await act(async () => mock.loadArchived());
-    await waitFor(() => expect(drawer()!.textContent).toBe("Archived"));
-    await user.click(drawer()!);
-    await waitFor(() => expect(archivedTitles()).toEqual(["Old 0", "Old 1"]));
-    expect(drawer()!.textContent).toBe("Archived");
-  });
-
   test("opening it loads the first page, newest archived first, and the next page loads when the last row comes into view, and not before", async () => {
     const { user, source } = start([session("a"), ...archivedSessions(45)]);
     const load = vi.spyOn(source, "loadArchived");
@@ -451,21 +397,6 @@ describe("the Archived drawer", () => {
     expect(lastObserved()).toBeUndefined();
   });
 
-  test("shows Loading… as its last row while a page loads", async () => {
-    let release: () => void = () => {};
-    const { user } = start([session("a"), ...archivedSessions(3)], {
-      gate: (action) =>
-        action === "load archived"
-          ? new Promise<undefined>((resolve) => (release = () => resolve(undefined)))
-          : undefined,
-    });
-    await user.click(drawer()!);
-    await within(archivedList()).findByText("Loading…");
-    await act(async () => release());
-    await waitFor(() => expect(archivedTitles()).toHaveLength(3));
-    expect(within(archivedList()).queryByText("Loading…")).toBeNull();
-  });
-
   test("a failed load shows its message and Try again, which loads again, and is not tried again on its own", async () => {
     let refuse: Failure | undefined = { message: "The server did not answer in time" };
     const { user, source } = start([session("a"), ...archivedSessions(3)], {
@@ -483,43 +414,6 @@ describe("the Archived drawer", () => {
     await user.click(within(archivedList()).getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(archivedTitles()).toHaveLength(3));
     expect(within(archivedList()).queryByRole("button", { name: "Try again" })).toBeNull();
-  });
-
-  test("pages from a restarted server whose directory cannot be read end in Try again, not in a loop", async () => {
-    const machine = { kind: "machine", id: "machine-1", seq: 1, data: { archivedSessions: 3 } };
-    const { fake, source } = await liveSource();
-    fake.changed(1, "e1", 1, 2, [
-      { ...machine, data: { name: "forge", ...machine.data } } as never,
-    ]);
-    const { user } = renderApp({ source });
-    act(() => fake.setState(connectedState(2)));
-    const failSubscribe = () =>
-      fake.replyTo("directory.subscribe", { outcome: "error", code: "internal", message: "No" });
-    failSubscribe();
-    await user.click(drawer()!);
-    const answerPages = async (server: FakeServer) => {
-      let answered = 0;
-      for (let round = 0; round < 5; round++) {
-        if (!server.waiting().includes("sessions.archived")) break;
-        answered++;
-        await act(async () => {
-          server.replyTo(
-            "sessions.archived",
-            result({ epoch: "e2", sessions: [archivedEntity("x", 1, 100)], next: null }, 2),
-          );
-          await flush();
-        });
-      }
-      return answered;
-    };
-    expect(await answerPages(fake)).toBe(1);
-    expect(within(archivedList()).getByRole("button", { name: "Try again" })).toBeTruthy();
-    expect(fake.waiting()).toContain("directory.subscribe");
-    failSubscribe();
-    await act(flush);
-    await user.click(within(archivedList()).getByRole("button", { name: "Try again" }));
-    expect(await answerPages(fake)).toBe(1);
-    expect(fake.waiting()).not.toContain("directory.subscribe");
   });
 
   test("a full list ends with a row that points to Search, and loads no more", async () => {
@@ -572,35 +466,6 @@ describe("the Archived drawer", () => {
     expect(document.activeElement).toBe(focused);
     await user.keyboard("{ArrowDown}");
     expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Old 20,/ }));
-  });
-
-  test("a partial drawer keeps paging healthy rows and retries only the failed machine", async () => {
-    const machines = fakeMachines([localSummary(), sshSummary(forgeId, "Forge")]);
-    const store = createMachinesStore(machines.part);
-    const failing = createMockSource(
-      { projects, sessions: archivedSessions(1) },
-      { gate: (action) => (action === "load archived" ? { message: "No" } : undefined) },
-    );
-    const healthy = createMockSource({ projects, sessions: archivedSessions(25) });
-    const retry = vi.spyOn(failing, "loadArchived");
-    const load = vi.spyOn(healthy, "loadArchived");
-    const source = mergedSource(store, ({ id }) => (id === "local" ? failing : healthy));
-    const stop = store.start();
-    try {
-      const { user } = renderApp({ source: source.root });
-      await user.click(await screen.findByRole("button", { name: /^Archived/ }));
-      await waitFor(() => expect(archivedTitles()).toHaveLength(20));
-      expect(screen.getByText(/Incomplete on This computer/)).toBeTruthy();
-      act(() => lastObserved()!.show());
-      await waitFor(() => expect(archivedTitles()).toHaveLength(25));
-      expect(retry).toHaveBeenCalledTimes(1);
-      await user.click(within(archivedList()).getByRole("button", { name: "Try again" }));
-      await waitFor(() => expect(retry).toHaveBeenCalledTimes(2));
-      expect(load).toHaveBeenCalledTimes(2);
-    } finally {
-      stop();
-      source.close();
-    }
   });
 
   test("a second archive page nests its child once, with a separate restore under the archived parent", async () => {

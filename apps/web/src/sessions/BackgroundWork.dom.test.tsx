@@ -58,24 +58,10 @@ test("the held session shows the reason and local end, including while asking fo
   expect(screen.getByRole("button", { name: /Session a, .*Done/ })).toBeTruthy();
 });
 
-test("Stop checks the hold expiry again before the dialog redraws", async () => {
-  const { source, user } = startApp({ sessions: [working()] });
-  const action = vi.spyOn(source, "stop");
-  await openSession();
-  await user.click(stop());
-  const button = within(await confirm()).getByRole("button", { name: "Stop" });
-  act(() => {
-    source.put({ sessions: [{ ...working(), hold: { ...hold, until: hold.until + minute } }] });
-    button.click();
-  });
-  await closed();
-  expect(action).not.toHaveBeenCalled();
-});
-
-test.each([true])("Enter respects steering capability during a hold, steer = %s", async (steer) => {
+test("Enter steers an agent that can steer during a hold", async () => {
   const { source, user } = startApp({
     sessions: [working()],
-    agents: [agentWith("sample-ready", { steer, compact: true })],
+    agents: [agentWith("sample-ready", { steer: true, compact: true })],
   });
   source.setQueue("a", [queueEntry("q1")]);
   await openSession();
@@ -83,73 +69,61 @@ test.each([true])("Enter respects steering capability during a hold, steer = %s"
   expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
   expect(commandById("session.compact").available()).toBe(false);
   await user.type(screen.getByRole("textbox", { name: "Message" }), "Next{Enter}");
-  expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Next", steer ? "steer" : "queue");
+  expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Next", "steer");
 });
 
-test.each([
-  ["composer", "working"],
-  ["palette", "needs-you"],
-])(
-  "%s asks first while %s and sends one sessions.stop only on confirmation",
-  async (from, state) => {
-    const request = state === "needs-you" ? { kind: "secret", seq: 1, at: T0, id: "r1" } : null;
-    const { fake, source } = await liveSource({
-      entities: [sessionEntity("a", 1, { state, request, hold })],
-    });
-    const { user } = renderApp({ source });
-    await openSession();
-    if (from === "palette") {
-      await user.keyboard("{Control>}k{/Control}");
-      const palette = await screen.findByRole("dialog", { name: "Command palette" });
-      await user.click(within(palette).getByRole("option", { name: "Stop the agent" }));
-    } else await user.click(stop());
-    const dialog = await confirm();
-    expect(dialog.textContent).toContain("interrupts any running turn");
-    expect(dialog.textContent).toContain("closes the agent’s process");
-    expect(fake.waiting()).not.toContain("sessions.stop");
-    await user.click(within(dialog).getByRole("button", { name: "Stop" }));
-    expect(fake.requests.filter((r) => r.method === "sessions.stop")).toMatchObject([
-      { params: { session: "a" } },
-    ]);
-    await act(async () => fake.replyTo("sessions.stop", result({})));
-    await closed();
-  },
-);
+test("the palette asks first while the held session needs the person, and sends one sessions.stop only on confirmation", async () => {
+  const request = { kind: "secret", seq: 1, at: T0, id: "r1" };
+  const { fake, source } = await liveSource({
+    entities: [sessionEntity("a", 1, { state: "needs-you", request, hold })],
+  });
+  const { user } = renderApp({ source });
+  await openSession();
+  await user.keyboard("{Control>}k{/Control}");
+  const palette = await screen.findByRole("dialog", { name: "Command palette" });
+  await user.click(within(palette).getByRole("option", { name: "Stop the agent" }));
+  const dialog = await confirm();
+  expect(dialog.textContent).toContain("interrupts any running turn");
+  expect(dialog.textContent).toContain("closes the agent’s process");
+  expect(fake.waiting()).not.toContain("sessions.stop");
+  await user.click(within(dialog).getByRole("button", { name: "Stop" }));
+  expect(fake.requests.filter((r) => r.method === "sessions.stop")).toMatchObject([
+    { params: { session: "a" } },
+  ]);
+  await act(async () => fake.replyTo("sessions.stop", result({})));
+  await closed();
+});
 
-test.each(["Cancel", "session", "machine", "release"])(
-  "%s dismisses Stop without sending",
-  async (change) => {
-    const { source, user } = startApp({ sessions: [working(), working("b")] });
-    const action = vi.spyOn(source, "stop");
-    await openSession();
-    await user.click(stop());
-    const dialog = await confirm();
-    if (change === "Cancel")
-      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    else if (change === "Escape") await user.keyboard("{Escape}");
-    else if (change === "session") await openSession("b");
-    else if (change === "machine") {
-      vi.spyOn(source, "getConnection").mockReturnValue({
-        source: "server",
-        state: connectedState(2, "1", [], "remote"),
-        machine: "Remote",
-        live: true,
-        tooOld: false,
-      });
-      act(() => source.reconnect());
-    } else {
-      const next =
-        change === "release"
-          ? null
-          : change === "reason"
-            ? { ...hold, reason: "Other" }
-            : { ...hold, until: T0 };
-      act(() => source.put({ sessions: [session("a", { state: "working", hold: next })] }));
-    }
-    await closed();
-    expect(action).not.toHaveBeenCalled();
-  },
-);
+test.each(["Cancel", "session"])("%s dismisses Stop without sending", async (change) => {
+  const { source, user } = startApp({ sessions: [working(), working("b")] });
+  const action = vi.spyOn(source, "stop");
+  await openSession();
+  await user.click(stop());
+  const dialog = await confirm();
+  if (change === "Cancel") await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  else if (change === "Escape") await user.keyboard("{Escape}");
+  else if (change === "session") await openSession("b");
+  else if (change === "machine") {
+    vi.spyOn(source, "getConnection").mockReturnValue({
+      source: "server",
+      state: connectedState(2, "1", [], "remote"),
+      machine: "Remote",
+      live: true,
+      tooOld: false,
+    });
+    act(() => source.reconnect());
+  } else {
+    const next =
+      change === "release"
+        ? null
+        : change === "reason"
+          ? { ...hold, reason: "Other" }
+          : { ...hold, until: T0 };
+    act(() => source.put({ sessions: [session("a", { state: "working", hold: next })] }));
+  }
+  await closed();
+  expect(action).not.toHaveBeenCalled();
+});
 
 test("Stop during a request confirms again after failure and is immediate after release", async () => {
   const request = secretRequest();

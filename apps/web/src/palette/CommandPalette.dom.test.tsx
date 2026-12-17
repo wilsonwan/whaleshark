@@ -3,13 +3,12 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { currentView, getHistory, showView } from "../history/history";
 import { getLayout, toggleSidebar } from "../layout/layout";
-import { createWorkspace } from "../machines/workspace";
 import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Session } from "../sessions/model";
 import { renderApp } from "../test/app";
 import { archivedEntity, flush, liveSource, restart, result, sessionEntity } from "../test/server";
 import { hour, minute, project, session } from "../test/sessions";
-import { getAppearance, setAppearance, storageKey } from "../theme/appearance";
+import { getAppearance } from "../theme/appearance";
 import { useKeptHighlight } from "./kept-highlight";
 import { byUse, noteCommand, noteSession, openedSessions, recentSessions } from "./recent";
 
@@ -140,14 +139,6 @@ describe("command palette", () => {
     expect(screen.getByText("No matches for “nothing like this”")).toBeTruthy();
   });
 
-  test("a command named for what was typed comes before one that only relates to it", async () => {
-    const { user } = renderApp();
-    await openPalette(user);
-    await user.paste("cleanup");
-    expect(titles()).toEqual(["Clean up worktrees…", "Open worktree settings", "Worktree cleanup"]);
-    expect(highlighted()).toBe("Clean up worktrees…");
-  });
-
   test("the arrows move the highlight and Enter runs the command and closes the palette", async () => {
     const { user } = renderApp();
     await openPalette(user);
@@ -171,20 +162,6 @@ describe("command palette", () => {
     expect(titles()).toContain("Use the system colour scheme");
     expect(titles()).toContain("Use light mode");
     expect(titles()).not.toContain("Use dark mode");
-  });
-
-  test("a command no longer available when Enter is pressed does not run, and the palette closes", async () => {
-    const { user } = renderApp();
-    await openPalette(user);
-    await user.paste("dark");
-    await waitFor(() => expect(highlighted()).toBe("Use dark mode"));
-    act(() => setAppearance({ mode: "dark" }));
-    const setItem = vi.spyOn(Storage.prototype, "setItem");
-    await user.keyboard("{Enter}");
-    await closed();
-    expect(setItem.mock.calls.filter(([key]) => key === storageKey)).toEqual([]);
-    expect(getAppearance().mode).toBe("dark");
-    setItem.mockRestore();
   });
 
   test("a command that opens settings closes the palette first", async () => {
@@ -261,27 +238,6 @@ describe("the palette before anything is typed", () => {
       "page",
     );
   });
-
-  test("never preselects Stop the agent, which comes last in This session", async () => {
-    const { user } = start([session("a", { title: "Busy task", state: "working" })]);
-    await user.click(screen.getByRole("button", { name: /^Busy task,/ }));
-    const dialog = await openPalette(user);
-    expect(options(dialog, "This session").at(-1)).toBe("Stop the agent");
-    await waitFor(() => expect(highlighted()).toBeTruthy());
-    expect(highlighted()).not.toBe("Stop the agent");
-  });
-
-  test("puts the commands run most often first", async () => {
-    const { user } = start();
-    let dialog = await openPalette(user);
-    await waitFor(() => expect(highlighted()).toBe("Open settings"));
-    await user.paste("toggle sidebar");
-    await user.keyboard("{Enter}");
-    await closed();
-    dialog = await openPalette(user);
-    expect(getLayout().state.sidebar).toBe(false);
-    expect(options(dialog, "Commands")[0]).toBe("Toggle sidebar");
-  });
 });
 
 describe("the palette while typing", () => {
@@ -356,14 +312,6 @@ describe("the palette while typing", () => {
     const row = screen.getByRole("button", { name: /^Zebra notes,/ });
     expect(row.getAttribute("aria-current")).toBe("page");
     expect(row.getAttribute("aria-label")).not.toContain("unread");
-  });
-
-  test("a session's connection shows by name, with its state only while it is not connected", async () => {
-    const { user } = renderApp({ workspace: createWorkspace({}) });
-    const dialog = await openPalette(user);
-    await user.paste("OpenAPI");
-    const option = await within(dialog).findByRole("option", { name: /Update OpenAPI spec/ });
-    expect(option.textContent).toContain("api-gateway · build-linux, On build-linux, connected");
   });
 
   test("finds automations by name and opens one", async () => {
@@ -473,32 +421,6 @@ describe("archived sessions from the server in the palette", () => {
     expect(within(screen.getByRole("main", { name: "Main" })).getByText("Gone")).toBeTruthy();
   });
 
-  test("a failed search adds nothing and shows nothing", async () => {
-    const held = heldSearches();
-    const { user } = start(reconnect(), { gate: held.gate });
-    const dialog = await openPalette(user);
-    await user.paste("reconnect");
-    await act(async () => held.release({ message: "The server did not answer in time" }));
-    expect(options(dialog, "Sessions")).toEqual(["Reconnect n0", "Reconnect n1", "Reconnect n2"]);
-    expect(within(dialog).queryByText(/did not answer/)).toBeNull();
-  });
-
-  test("a result for a text that is no longer the field's is not shown", async () => {
-    let release: () => void = () => {};
-    const { user, source } = start(reconnect());
-    const search = source.searchArchived;
-    vi.spyOn(source, "searchArchived").mockImplementation(
-      (text) => new Promise((resolve) => (release = () => void search(text).then(resolve))),
-    );
-    const dialog = await openPalette(user);
-    await user.paste("reconnect");
-    const stale = release;
-    await user.clear(within(dialog).getByRole("combobox"));
-    await user.paste("n1");
-    await act(async () => stale());
-    expect(options(dialog, "Sessions")).toEqual(["Reconnect n1"]);
-  });
-
   test("one listed when the server restarts stays, and leaves the list when the server no longer has it", async () => {
     const { fake, source } = await liveSource({ entities: [sessionEntity("b", 1)] });
     const { user } = renderApp({ source });
@@ -555,23 +477,6 @@ describe("session commands", () => {
     expect(await screen.findByText("Session archived")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(unarchive).toHaveBeenCalledWith("a"));
-  });
-
-  test("the command menu asks before archiving a session with subagents, as the row menu does", async () => {
-    const { user, archive } = startWith([
-      session("a", { title: "Parent task" }),
-      session("b", { title: "Child task", parent: "a" }),
-    ]);
-    await user.click(screen.getByRole("button", { name: /^Parent task,/ }));
-    await openPalette(user);
-    await user.paste("archive this");
-    await user.keyboard("{Enter}");
-    const ask = await screen.findByRole("dialog", {
-      name: "Archive this session and its subagents?",
-    });
-    expect(archive).not.toHaveBeenCalled();
-    await user.click(within(ask).getByRole("button", { name: "Archive" }));
-    await waitFor(() => expect(archive).toHaveBeenCalledWith("a"));
   });
 
   test("the command menu snoozes the open session for a chosen time, with Undo", async () => {

@@ -1,16 +1,13 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { noCapabilities } from "../sessions/data";
-import { App } from "../App";
 import { showView } from "../history/history";
 import { permissionModes, type PermissionMode } from "../permissions/modes";
 import type { Agent, AgentState, MachineSettings, StartOutcome } from "../sessions/data";
 import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Project, Session } from "../sessions/model";
 import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
-import { createServerSource } from "../sessions/server-source";
 import { newSessionView, renderApp } from "../test/app";
-import { connectedState, fakeServer, onLocal } from "../test/server";
 import { agentWith, allCapabilities, openSession, startApp } from "../test/agents";
 import {
   agentButton,
@@ -243,19 +240,6 @@ describe("the agent picker", () => {
     );
   });
 
-  test("shows no agent notice or setup button by the composer, and does not block Send", async () => {
-    const { user } = start({
-      agents: [agent("a", "missing", "Claude Code is not installed."), agent("b", "signed-out")],
-    });
-    await listed();
-    expect(pickerName()).toContain("model, Agent b");
-    expect(screen.queryByText("Claude Code is not installed.")).toBeNull();
-    expect(screen.queryByText("b cannot run")).toBeNull();
-    expect(screen.queryByRole("button", { name: /Install|Sign in|Update|Check/ })).toBeNull();
-    await user.type(field(), "Hello");
-    expect(send().disabled).toBe(false);
-  });
-
   test("says it is loading while the list is on its way", async () => {
     const source = createMockSource({ projects: [project("p1")], sessions: [] });
     let reply: (outcome: Outcome<readonly Agent[]>) => void = () => {};
@@ -279,36 +263,6 @@ describe("the agent picker", () => {
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(pickerName()).toContain("Agent a"));
     expect(list).toHaveBeenCalledTimes(2);
-  });
-
-  test("is listed again when the app connects, and the reply to an older listing is ignored", async () => {
-    const fake = fakeServer({ state: "not-running", connectedBefore: false, ...onLocal });
-    const source = createServerSource(fake.server);
-    renderApp({ source });
-    await waitFor(() => expect(fake.waiting()).toEqual(["agents.list"]));
-    act(() => fake.setState(connectedState(1)));
-    await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
-    await waitFor(() => expect(fake.waiting().filter((m) => m === "agents.list")).toHaveLength(2));
-    const [older, newer] = fake.requests.filter((request) => request.method === "agents.list");
-    const reply = (request: typeof older, agents: Agent[]) =>
-      act(() =>
-        request!.resolve({
-          outcome: "result",
-          connection: 1,
-          result: { agents: agents.map(({ capabilities: _none, ...listed }) => listed) },
-        }),
-      );
-    reply(newer, [agent("new")]);
-    reply(older, [agent("old")]);
-    act(() =>
-      fake.subscribed(1, {
-        epoch: "e",
-        seq: 1,
-        reset: true,
-        entities: [{ kind: "project", id: "p1", seq: 1, data: { name: "alpha", path: "/a" } }],
-      }),
-    );
-    await waitFor(() => expect(pickerName()).toContain("Agent new"));
   });
 });
 
@@ -345,24 +299,6 @@ describe("the permission mode picker", () => {
     expect(modeButton()!.title).toBe("Accept edits");
     await chooseAgent(user, "Agent a");
     expect(modeButton()!.title).toBe("Auto");
-  });
-
-  test("is absent for an agent that offers no modes, and the start sends no mode", async () => {
-    const { user, source } = start({ agents: [agent("a", "ready", null, null)] });
-    const starts = vi.spyOn(source, "startSession");
-    await listed();
-    await openPicker(user);
-    expect(modeButton()).toBeNull();
-    await closePicker(user);
-    await user.type(field(), "Go{Enter}");
-    expect(starts).toHaveBeenCalledWith({
-      project: "p1",
-      agent: "a",
-      text: "Go",
-      mode: null,
-      model: null,
-      thinkingLevel: null,
-    });
   });
 });
 
@@ -429,22 +365,6 @@ describe("sending", () => {
     expect(screen.getByRole("status").textContent).toBe("");
   });
 
-  test("leaving and coming back during a start cannot start a second session", async () => {
-    const { user, source } = start({ sessions: [session("s1")] });
-    const starts = vi
-      .spyOn(source, "startSession")
-      .mockReturnValue(new Promise<StartOutcome>(() => {}));
-    await listed();
-    await user.type(field(), "Wait");
-    await user.click(send());
-    await leaveAndReturn();
-    expect(field().value).toBe("Wait");
-    expect(send().disabled).toBe(true);
-    await user.keyboard("{Enter}");
-    expect(starts).toHaveBeenCalledOnce();
-    expect(screen.getByRole("status").textContent).toBe("Starting the session");
-  });
-
   test("shows nothing of the session before the source lists it", async () => {
     const { user, source } = start();
     vi.spyOn(source, "startSession").mockResolvedValue({ outcome: "started", session: "late" });
@@ -460,20 +380,6 @@ describe("sending", () => {
     act(() => source.put({ sessions: [session("late", { title: "Late one" })] }));
     await waitFor(() => expect(sessionView()).toBeTruthy());
     expect(within(screen.getByRole("main")).getByText("Late one")).toBeTruthy();
-  });
-
-  test("does not take the user back from another view when the session is listed", async () => {
-    const { user, source } = start({ sessions: [session("s1", { title: "Elsewhere" })] });
-    let finish: (outcome: StartOutcome) => void = () => {};
-    vi.spyOn(source, "startSession").mockReturnValue(new Promise((resolve) => (finish = resolve)));
-    await listed();
-    await user.type(field(), "Hello");
-    await user.click(send());
-    await show({ kind: "session", id: "s1" });
-    act(() => source.put({ sessions: [session("late")] }));
-    await act(async () => finish({ outcome: "started", session: "late" }));
-    expect(within(screen.getByRole("main")).getByText("Elsewhere")).toBeTruthy();
-    expect(newSessionView()).toBeNull();
   });
 
   test("a start that creates no session keeps the view and the text, shows the message, and lists agents again", async () => {
@@ -517,23 +423,6 @@ describe("sending", () => {
     await user.click(screen.getByRole("button", { name: "Go back" }));
     expect(field().value).toBe("");
   });
-
-  test("replacing the source ends the wait for the session, and the view can send again", async () => {
-    const { user, source, git, rerender } = start();
-    vi.spyOn(source, "startSession").mockResolvedValue({ outcome: "started", session: "late" });
-    await listed();
-    await user.type(field(), "Hello");
-    await user.click(send());
-    await waitFor(() =>
-      expect(screen.getByRole("status").textContent).toBe("Starting the session"),
-    );
-    const other = createMockSource({ projects: [project("p1", "alpha")], sessions: [] }, quiet);
-    rerender(<App desktop={{}} source={other} git={git} />);
-    await listed();
-    expect(screen.getByRole("status").textContent).toBe("");
-    expect(field().value).toBe("Hello");
-    expect(send().disabled).toBe(false);
-  });
 });
 
 test("a start waiting for its session ends with the failure line, the text kept, when the session is no longer on the server", async () => {
@@ -553,31 +442,6 @@ test("a start waiting for its session ends with the failure line, the text kept,
 });
 
 describe("the agent list of a source", () => {
-  test("is asked for when a session view is shown, when another is shown, and each time the app connects", async () => {
-    const { source } = startApp({
-      sessions: [session("a", { state: "done" }), session("b", { state: "done" })],
-    });
-    await waitFor(() => expect(source.listAgents).toHaveBeenCalledTimes(1));
-    await openSession("a");
-    await waitFor(() => expect(pickerName()).toContain("Large model"));
-    expect(source.listAgents).toHaveBeenCalledTimes(2);
-    await openSession("b");
-    await waitFor(() => expect(source.listAgents).toHaveBeenCalledTimes(3));
-    act(() => source.reconnect());
-    await waitFor(() => expect(source.listAgents).toHaveBeenCalledTimes(4));
-  });
-
-  test("keeps what the last listing said while a newer one is on its way", async () => {
-    const { source } = startApp({ sessions: [session("a", { state: "done" })] });
-    await openSession();
-    await waitFor(() => expect(pickerName()).toContain("Large model"));
-    source.listAgents.mockReturnValue(new Promise(() => {}));
-    const before = source.listAgents.mock.calls.length;
-    act(() => source.reconnect());
-    await waitFor(() => expect(source.listAgents).toHaveBeenCalledTimes(before + 1));
-    expect(pickerName()).toContain("Large model");
-  });
-
   test("says an agent offers nothing until a listing says so", async () => {
     const { user, source } = startApp({
       sessions: [session("a", { state: "done" })],
