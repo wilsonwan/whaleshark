@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { PermissionMode } from "@whaleshark/protocol";
-import { expect, test, vi } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import { acpAdapter } from "./acp.ts";
 import {
   begin,
@@ -35,9 +35,15 @@ import {
   waitForOpenRequests,
   waitForState,
 } from "./test-session-server.ts";
+import type { ProtocolClient, ServerProcess } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
-useSessionServers();
+useSessionServers("all");
+
+afterEach(() => {
+  rmSync(join(folder, "stand-in-script"), { force: true });
+  rmSync(join(folder, "release"), { force: true });
+});
 
 const agent = "acptest";
 
@@ -49,11 +55,35 @@ function checkFiles(check: (data: string) => void) {
   }
 }
 
+interface Running {
+  readonly name: string;
+  readonly server: ServerProcess;
+  readonly client: ProtocolClient;
+  readonly project: string;
+}
+
+let running: Running | undefined;
+let sharedProject: string | undefined;
+
+async function serverFor(name: string): Promise<Running> {
+  if (running?.name !== name) {
+    if (running) await stop(running.server);
+    const server = await begin(name);
+    const client = await connect();
+    sharedProject ??= await addProject(client);
+    running = { name, server, client, project: sharedProject };
+  }
+  return running;
+}
+
+async function stopRunning(server: ServerProcess) {
+  await stop(server);
+  running = undefined;
+}
+
 async function open(setup = "acp-tools", mode: PermissionMode = "ask") {
   const agent = setup === "copilot-tools" ? "copilot" : "acptest";
-  const server = await begin(setup);
-  const client = await connect();
-  const project = await addProject(client);
+  const { server, client, project } = await serverFor(setup);
   const session = await startSession(client, agent, project, mode);
   await client.client.call("timeline.subscribe", { session });
   const items = async (id = session) => known(await timeline(client, id));
@@ -68,6 +98,93 @@ async function open(setup = "acp-tools", mode: PermissionMode = "ask") {
   };
   return { server, client, session, project, items, report };
 }
+
+test("missing HTTP warns only on the affected turn and leaves the declaration intact", async () => {
+  const { server, client, items, report } = await open("acp-tools-no-http");
+  expect(await report()).toMatchObject({ names: [], count: 0, toolArgs: true });
+  expect(await report()).toMatchObject({ names: [] });
+  const notices = (await items()).filter((row) => row.kind === "notice");
+  expect(notices).toHaveLength(1);
+  expect(server.stderr().split(notices[0].text)).toHaveLength(2);
+  expect((await client.client.call("agents.list", {})).agents).toMatchObject([
+    { id: agent, tools: true, capabilities: { relayedServers: true } },
+  ]);
+});
+
+test.each([
+  ["ask", "acp-tools-no-origin", 0],
+  ["ask", "acp-tools", 1],
+] as const)("permission outcomes in %s using %s", async (mode, setup, automatic) => {
+  const { client, session, items } = await open(setup, mode);
+  await client.client.call("sessions.send", { session, text: "mcp-ask" });
+  const calls = ["show_message", "test_turn_wait", "show_message"];
+  for (const tool of calls.slice(automatic)) {
+    const [request] = await waitForOpenRequests(client, session);
+    if (request.details.kind !== "approval") throw new Error("Expected approval");
+    expect(request.details.title).toBe("whaleshark__" + tool);
+    const deny = request.details.choices.find((choice) => !choice.allows);
+    if (!deny) throw new Error("Missing deny option");
+    await client.client.call("sessions.answer", {
+      session,
+      request: request.request,
+      answer: { kind: "approval", choice: deny.id },
+    });
+  }
+  await waitForState(client, session, "done");
+  const rows = await items();
+  expect(rows.filter((row) => row.kind === "request")).toHaveLength(3 - automatic);
+  expect(rows.filter((row) => row.kind === "agent").map((row) => row.text)).toEqual(
+    calls.map((_, i) => askText(i < automatic ? "allow_once" : "reject_once")),
+  );
+});
+
+test("the endpoint holds a completed turn for a minute and stop releases it", async () => {
+  const { client, session, items } = await open();
+  const before = Date.now();
+  await client.client.call("sessions.send", { session, text: "mcp-hold" });
+  await expect
+    .poll(async () => (await items()).at(-1), { timeout: 10000, interval: 1 })
+    .toMatchObject({ kind: "agent", streaming: false });
+  const data = await entityData(client, "session", session);
+  expect(data).toMatchObject({ state: "working", hold: { reason: "ACP build" } });
+  expect(data.hold?.until).toBeGreaterThanOrEqual(before + 60000);
+  expect(data.hold?.until).toBeLessThanOrEqual(Date.now() + 60000);
+  await client.client.call("sessions.stop", { session });
+  expect(await entityData(client, "session", session)).toMatchObject({
+    state: "stopped",
+    hold: null,
+  });
+});
+
+test("discover and answer the ACP secret tool", async () => {
+  const { server, client, session, items } = await open();
+  await client.client.call("sessions.send", { session, text: "mcp-find-secret" });
+  const [request] = await waitForOpenRequests(client, session);
+  expect(request.details).toMatchObject({ kind: "secret", label: "ACP test value" });
+  const value = randomBytes(23).toString("base64url");
+  const check = (data: string) => expect(data.includes(value)).toBe(false);
+  await client.client.call("sessions.answer", {
+    session,
+    request: request.request,
+    answer: { kind: "secret", value },
+  });
+  await waitForState(client, session, "done");
+  const rows = await items();
+  check(JSON.stringify([rows, client.events]));
+  expect(rows.filter((row) => row.kind === "request").map((row) => row.outcome)).toEqual([
+    "answered",
+  ]);
+  const calls = rows.filter((row) => row.kind === "tool");
+  expect(calls[0]).toMatchObject({ status: "done", tool: { name: "whaleshark__find_tools" } });
+  expect(lastAgentText(rows)).toBe(createHash("sha256").update(value).digest("hex"));
+  expect(calls[1]).toMatchObject({
+    status: "done",
+    tool: { name: "whaleshark__ask_for_secret", output: "[secret]" },
+  });
+  await stopRunning(server);
+  check(server.stderr() + server.stdout());
+  checkFiles(check);
+});
 
 test("ACP grants survive turns and change on resume", async () => {
   const { server, client, session, project, items, report } = await open();
@@ -114,113 +231,10 @@ test("ACP grants survive turns and change on resume", async () => {
     ),
   ).toEqual(["session/new", "session/resume"]);
   expect(rawEntries(session).filter((line) => line.includes('"value":"[token]"'))).toHaveLength(2);
-  await stop(server);
+  await stopRunning(server);
   const noBearer = (data: string) => expect(/Bearer [a-zA-Z0-9_-]{43}/u.test(data)).toBe(false);
   noBearer(JSON.stringify(client.events) + server.stderr() + server.stdout());
   checkFiles(noBearer);
-});
-
-test("missing HTTP warns only on the affected turn and leaves the declaration intact", async () => {
-  const { server, client, items, report } = await open("acp-tools-no-http");
-  expect(await report()).toMatchObject({ names: [], count: 0, toolArgs: true });
-  expect(await report()).toMatchObject({ names: [] });
-  const notices = (await items()).filter((row) => row.kind === "notice");
-  expect(notices).toHaveLength(1);
-  expect(server.stderr().split(notices[0].text)).toHaveLength(2);
-  expect((await client.client.call("agents.list", {})).agents).toMatchObject([
-    { id: agent, tools: true, capabilities: { relayedServers: true } },
-  ]);
-});
-
-test("discover and answer the ACP secret tool", async () => {
-  const { server, client, session, items } = await open();
-  await client.client.call("sessions.send", { session, text: "mcp-find-secret" });
-  const [request] = await waitForOpenRequests(client, session);
-  expect(request.details).toMatchObject({ kind: "secret", label: "ACP test value" });
-  const value = randomBytes(23).toString("base64url");
-  const check = (data: string) => expect(data.includes(value)).toBe(false);
-  await client.client.call("sessions.answer", {
-    session,
-    request: request.request,
-    answer: { kind: "secret", value },
-  });
-  await waitForState(client, session, "done");
-  const rows = await items();
-  check(JSON.stringify([rows, client.events]));
-  expect(rows.filter((row) => row.kind === "request").map((row) => row.outcome)).toEqual([
-    "answered",
-  ]);
-  const calls = rows.filter((row) => row.kind === "tool");
-  expect(calls[0]).toMatchObject({ status: "done", tool: { name: "whaleshark__find_tools" } });
-  expect(lastAgentText(rows)).toBe(createHash("sha256").update(value).digest("hex"));
-  expect(calls[1]).toMatchObject({
-    status: "done",
-    tool: { name: "whaleshark__ask_for_secret", output: "[secret]" },
-  });
-  await stop(server);
-  check(server.stderr() + server.stdout());
-  checkFiles(check);
-});
-
-test("the endpoint holds a completed turn for a minute and stop releases it", async () => {
-  const { client, session, items } = await open();
-  const before = Date.now();
-  await client.client.call("sessions.send", { session, text: "mcp-hold" });
-  await expect
-    .poll(async () => (await items()).at(-1), { timeout: 10000, interval: 1 })
-    .toMatchObject({ kind: "agent", streaming: false });
-  const data = await entityData(client, "session", session);
-  expect(data).toMatchObject({ state: "working", hold: { reason: "ACP build" } });
-  expect(data.hold?.until).toBeGreaterThanOrEqual(before + 60000);
-  expect(data.hold?.until).toBeLessThanOrEqual(Date.now() + 60000);
-  await client.client.call("sessions.stop", { session });
-  expect(await entityData(client, "session", session)).toMatchObject({
-    state: "stopped",
-    hold: null,
-  });
-});
-
-test.each([
-  ["ask", "acp-tools", 1],
-  ["ask", "acp-tools-no-origin", 0],
-] as const)("permission outcomes in %s using %s", async (mode, setup, automatic) => {
-  const { client, session, items } = await open(setup, mode);
-  await client.client.call("sessions.send", { session, text: "mcp-ask" });
-  const calls = ["show_message", "test_turn_wait", "show_message"];
-  for (const tool of calls.slice(automatic)) {
-    const [request] = await waitForOpenRequests(client, session);
-    if (request.details.kind !== "approval") throw new Error("Expected approval");
-    expect(request.details.title).toBe("whaleshark__" + tool);
-    const deny = request.details.choices.find((choice) => !choice.allows);
-    if (!deny) throw new Error("Missing deny option");
-    await client.client.call("sessions.answer", {
-      session,
-      request: request.request,
-      answer: { kind: "approval", choice: deny.id },
-    });
-  }
-  await waitForState(client, session, "done");
-  const rows = await items();
-  expect(rows.filter((row) => row.kind === "request")).toHaveLength(3 - automatic);
-  expect(rows.filter((row) => row.kind === "agent").map((row) => row.text)).toEqual(
-    calls.map((_, i) => askText(i < automatic ? "allow_once" : "reject_once")),
-  );
-});
-
-test("a plausible Copilot tool name without origin evidence goes to the person", async () => {
-  const { client, session, items } = await open("copilot-tools");
-  expect(await turn(client, session, "mcp-message")).toBe("done");
-  expect(await items()).toContainEqual(
-    expect.objectContaining({ kind: "notice", text: "ACP message" }),
-  );
-  await client.client.call("sessions.send", { session, text: "copilot-mcp-name" });
-  const [request] = await waitForOpenRequests(client, session);
-  expect(request.details).toMatchObject({ kind: "approval", title: "whaleshark__show_message" });
-  await client.client.call("sessions.stop", { session });
-  await waitForState(client, session, "stopped");
-  expect((await items()).filter((row) => row.kind === "request")).toMatchObject([
-    { outcome: "cancelled" },
-  ]);
 });
 
 async function direct(tools: AdapterTools, reference?: string) {
@@ -369,11 +383,27 @@ test("the endpoint refuses an old grant both before and after resume", async () 
   }
 });
 
+test("a plausible Copilot tool name without origin evidence goes to the person", async () => {
+  const { client, session, items } = await open("copilot-tools");
+  expect(await turn(client, session, "mcp-message")).toBe("done");
+  expect(await items()).toContainEqual(
+    expect.objectContaining({ kind: "notice", text: "ACP message" }),
+  );
+  await client.client.call("sessions.send", { session, text: "copilot-mcp-name" });
+  const [request] = await waitForOpenRequests(client, session);
+  expect(request.details).toMatchObject({ kind: "approval", title: "whaleshark__show_message" });
+  await client.client.call("sessions.stop", { session });
+  await waitForState(client, session, "stopped");
+  expect((await items()).filter((row) => row.kind === "request")).toMatchObject([
+    { outcome: "cancelled" },
+  ]);
+});
+
 test("Copilot withholds escaped fragments across completed tool calls in the timeline, events, log and database", async () => {
   const { server, client, session, items } = await open("copilot-tools");
   expect(await turn(client, session, "mcp-completed")).toBe("done");
   const rows = await items();
-  await stop(server);
+  await stopRunning(server);
   const parts = /u00[0-9a-f]{2}[a-zA-Z0-9_-]{12}/u;
   for (const [source, data] of Object.entries({
     timeline: JSON.stringify(rows),
