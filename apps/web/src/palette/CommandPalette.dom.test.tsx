@@ -447,6 +447,16 @@ describe("archived sessions from the server in the palette", () => {
     });
     expect(options(dialog, "Sessions")).toEqual([]);
   });
+
+  test("a failed search adds nothing and shows nothing", async () => {
+    const held = heldSearches();
+    const { user } = start(reconnect(), { gate: held.gate });
+    const dialog = await openPalette(user);
+    await user.paste("reconnect");
+    await act(async () => held.release({ message: "The server did not answer in time" }));
+    expect(options(dialog, "Sessions")).toEqual(["Reconnect n0", "Reconnect n1", "Reconnect n2"]);
+    expect(within(dialog).queryByText(/did not answer/)).toBeNull();
+  });
 });
 
 describe("session commands", () => {

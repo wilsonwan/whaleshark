@@ -579,4 +579,21 @@ describe("choosing several rows", () => {
     expect(snooze.mock.calls[0]![1]).toBe(T0 + hour);
     expect(await screen.findByText("2 sessions snoozed")).toBeTruthy();
   });
+
+  test("asks once before archiving sessions that take subagents along", async () => {
+    const { user, source } = start([
+      session("a"),
+      session("b"),
+      session("k", { parent: "a", lastActivity: T0 - 10 * minute }),
+    ]);
+    const archive = vi.spyOn(source, "archive");
+    await ctrlClick(user, "a", "b");
+    await user.click(barButton("Archive"));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Archive these sessions and their subagents?",
+    });
+    expect(dialog.textContent).toContain("Known unarchived subagents: 1");
+    await user.click(within(dialog).getByRole("button", { name: "Archive" }));
+    await waitFor(() => expect(archive).toHaveBeenCalledTimes(2));
+  });
 });

@@ -1,3 +1,4 @@
+import { openSettings } from "../shell/overlays";
 import { act, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import {
@@ -876,5 +877,26 @@ describe("choosing a worktree", () => {
     expect(picker().querySelector('[data-hidden-character="U+200B"]')).toBeTruthy();
     await user.click(send());
     expect(start.mock.calls[0]?.[0].worktree).toEqual({ base: { kind: "local", branch: name } });
+  });
+
+  test("remote worktree fetch follows the Worktrees settings", async () => {
+    const bases = enabled();
+    bases.default = { kind: "remote", remote: "origin", branch: "main", fetch: false };
+    const source = setup(bases);
+    const start = vi.spyOn(source, "startSession").mockResolvedValue({
+      outcome: "not-started",
+      failure: { code: "not_found", message: "No folder" },
+    });
+    const { user } = renderApp({ source });
+    await screen.findByRole("combobox", { name: "Base" });
+    act(() => openSettings("worktrees"));
+    const toggle = await screen.findByRole("switch", { name: "Fetch before creating a worktree" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    await user.click(toggle);
+    await user.keyboard("{Escape}");
+    await user.type(message(), "hello{Enter}");
+    expect(start.mock.calls[0]?.[0].worktree).toEqual({
+      base: { ...bases.default, fetch: false },
+    });
   });
 });
