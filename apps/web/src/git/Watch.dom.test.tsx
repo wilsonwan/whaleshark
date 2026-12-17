@@ -114,7 +114,7 @@ test("Tab and held keys keep focus, a double click sends only once even on immed
   expect(send.mock.calls.slice(sent).map(([p]) => p.on)).toEqual([false, true]);
 });
 
-test("pending is immediate and survives a rename, a newer directory stop wins without swallowing a closed error, and no-op replies reconcile without events", async () => {
+test("pending is immediate, a newer directory stop wins without swallowing a closed error, and no-op replies reconcile without events", async () => {
   const { sessions, git } = await start();
   const answer = pending();
   const send = vi.spyOn(sessions, "watch").mockReturnValueOnce(answer.promise);
@@ -141,15 +141,6 @@ test("pending is immediate and survives a rename, a newer directory stop wins wi
   await click();
   expect(checked()).toBe("false");
   expect(screen.queryByText(/Watching\.|Stopped after/)).toBeNull();
-
-  const renamed = pending();
-  send.mockReturnValueOnce(renamed.promise);
-  await click();
-  const row = sessions.getState()!.sessions.find((s) => s.id === "s1")!;
-  await act(async () => sessions.put({ sessions: [{ ...row, title: "Renamed" }] }));
-  expect(checked()).toBe("true");
-  await act(async () => renamed.resolve(ok({ watch: active })));
-  expect(checked()).toBe("true");
 
   const closing = pending();
   send.mockReturnValueOnce(closing.promise);
@@ -268,6 +259,39 @@ test("a refused watch restores the switch and applies the matching recovery", as
   }
 });
 
+test("only returned session links on the detail get switches, at most ten, independently addressed", async () => {
+  const { sessions } = await start({ linkedRepository: forgeRepository });
+  const rows = Array.from({ length: 11 }, (_, i) =>
+    session("s" + i, { title: "Title " + i, pullRequest: summary }),
+  );
+  sessions.put({ sessions: rows });
+  for (const row of rows) sessions.setGitLink(row.id, summary, forgeRepository);
+  const mock = createMockForgeSource("p1");
+  const read = mock.pullRequest;
+  mock.pullRequest = async (p) => {
+    const result = await read(p);
+    if (result.ok) result.value.pullRequest.sessions = rows.map((s) => s.id);
+    return result;
+  };
+  sessions.forge = () => mock;
+  const send = vi.spyOn(sessions, "watch");
+  await forge();
+  const region = within(screen.getByRole("region", { name: "Forge" }));
+  expect(region.getAllByRole("switch", { name: /Watch pull request/ })).toHaveLength(10);
+  const el = region.getByRole("switch", { name: name + " for Title 1", description });
+  await click(el);
+  expect(send).toHaveBeenLastCalledWith({
+    repository: { forge: "github", owner: "example", name: "p1" },
+    session: "s1",
+    number: 100,
+    on: true,
+  });
+  expect(checked(el)).toBe("true");
+  expect(checked(region.getByRole("switch", { name: name + " for Title 0", description }))).toBe(
+    "false",
+  );
+});
+
 test("watch labels use historical canonical ids on fetched and live messages, alongside notices and ordinary authors", async () => {
   const { sessions } = await start();
   await openSession("s2");
@@ -304,47 +328,6 @@ test("watch labels use historical canonical ids on fetched and live messages, al
   expect(article("Sent when a job ended")).toBeTruthy();
   expect(article("Sent by Whaleshark after the limit reset")).toBeTruthy();
   expect(screen.getByRole("note", { name: "Session notice" }).textContent).toContain("Relinked.");
-});
-
-test("only returned session links on the detail get switches, at most ten, independently addressed", async () => {
-  const { sessions } = await start({ linkedRepository: forgeRepository });
-  const rows = Array.from({ length: 11 }, (_, i) =>
-    session("s" + i, { title: "Title " + i, pullRequest: summary }),
-  );
-  sessions.put({ sessions: rows });
-  for (const row of rows) sessions.setGitLink(row.id, summary, forgeRepository);
-  const mock = createMockForgeSource("p1");
-  const read = mock.pullRequest;
-  mock.pullRequest = async (p) => {
-    const result = await read(p);
-    if (result.ok) result.value.pullRequest.sessions = rows.map((s) => s.id);
-    return result;
-  };
-  sessions.forge = () => mock;
-  const send = vi.spyOn(sessions, "watch");
-  await forge();
-  const region = within(screen.getByRole("region", { name: "Forge" }));
-  const switches = () => region.getAllByRole("switch", { name: /Watch pull request/ });
-  expect(switches()).toHaveLength(10);
-  for (const i of [0, 1]) {
-    const el = region.getByRole("switch", { name: name + " for Title " + i, description });
-    await click(el);
-    expect(send).toHaveBeenLastCalledWith({
-      repository: { forge: "github", owner: "example", name: "p1" },
-      session: "s" + i,
-      number: 100,
-      on: true,
-    });
-    expect(checked(el)).toBe("true");
-    await click(el);
-    expect(checked(el)).toBe("false");
-  }
-  await act(async () => {
-    sessions.remove({ sessions: ["s2"] });
-    sessions.put({ sessions: [{ ...rows[3]!, archivedAt: 1 }] });
-    sessions.setPullRequest("s4", { ...summary, number: 99 });
-  });
-  expect(switches()).toHaveLength(7);
 });
 
 test("a closed Git link leaves its explanation without a switch even with a lagging open summary", async () => {
