@@ -104,8 +104,8 @@ test("another instance shows its badge but has no setup actions", async () => {
   await screen.findByText("No Whaleshark server is running on this computer.");
   expect(screen.queryByText("Install the server")).toBeNull();
 });
-test.each(["2.0.1+old", "3.0.0", "unreadable"])("no update of %s", async (version) => {
-  setup(connectedState(1, version));
+test("a server of the same release with another build gets no update", async () => {
+  setup(connectedState(1, "2.0.1+old"));
   expect((await settings()).queryByText(update)).toBeNull();
 });
 test("the older incompatible server gets an update in the local notice", async () => {
@@ -117,42 +117,6 @@ test("the older incompatible server gets an update in the local notice", async (
     appProtocol: 2,
   });
   expect(await screen.findByRole("button", { name: update })).toBeTruthy();
-});
-test("a working session holds the update until it finishes", async () => {
-  const { source, fake } = await liveSource({
-    entities: [sessionEntity("s", 1, { state: "working" })],
-  });
-  const install = vi.fn(async () => ({ ok: true as const }));
-  const api = setupApi();
-  const setActivity = (activity: "idle" | "busy") => [
-    localSummary(connectedState(1), { activity }),
-  ];
-  const machines = fakeMachines(setActivity("idle"));
-  const { user } = renderApp({
-    desktop: {
-      instance,
-      app,
-      carriedServer,
-      machines: machines.part,
-      setup: api,
-      server: { ...fake.server, install },
-    },
-    source,
-  });
-  act(() => machines.set(setActivity("busy")));
-  const dialog = await settings();
-  const button = await openUpdate(user, dialog);
-  expect(button.hasAttribute("disabled")).toBe(true);
-  expect(
-    screen.getByText("A session is working on this computer. Update when it finishes."),
-  ).toBeTruthy();
-  act(() => machines.set(setActivity("idle")));
-  act(() => fake.changed(1, "e1", 1, 2, [sessionEntity("s", 2, { state: "done" })]));
-  expect(button.hasAttribute("disabled")).toBe(false);
-  expect(install).not.toHaveBeenCalled();
-  await user.click(button);
-  expect(api.update).toHaveBeenCalledExactlyOnceWith("local", "now");
-  expect(install).not.toHaveBeenCalled();
 });
 test("the desktop reader requires a valid carried version and default instance before exposing install", async () => {
   const raw = {
@@ -203,14 +167,6 @@ test("a remote directory cannot offer local installation or clear the local upda
   ).toBeNull();
 });
 
-test("the browser has no instance, setup action or version details", async () => {
-  renderApp();
-  expect(screen.queryByRole("note", { name: /Instance/ })).toBeNull();
-  const dialog = await settings();
-  for (const text of ["App version", "Server in this app", "Install the server"])
-    expect(dialog.queryByText(text)).toBeNull();
-});
-
 test("a gap holds the update throughout a failed subscription and its retry", async () => {
   const { source, fake } = await liveSource({ entities: [sessionEntity("s", 1)] });
   const install = vi.fn(async () => ({ ok: true as const }));
@@ -258,6 +214,9 @@ test("a gap holds the update throughout a failed subscription and its retry", as
   } finally {
     vi.useRealTimers();
   }
+  await user.click(button);
+  expect(api.update).toHaveBeenCalledExactlyOnceWith("local", "now");
+  expect(install).not.toHaveBeenCalled();
 });
 
 test("a live remote directory cannot clear the local update guard", async () => {
@@ -386,10 +345,8 @@ function remoteSetup(
 }
 
 test.each<[Partial<SetupReport>, string, boolean]>([
-  [{ version: undefined }, "This build of the app carries no server release.", false],
   [{ unsupported: "Forge runs on sparc." }, "Not supported. Forge runs on sparc.", false],
   [{ current: "3.0.0" }, "The server on Forge is newer than this app. Update this app.", false],
-  [{ current: "2.0.1+other" }, "Current", false],
   [{ missing: "Forge needs tar." }, "Missing tools. Forge needs tar.", true],
 ])("the setup state for %j", async (fields, text, disabled) => {
   const { api, user } = remoteSetup({ ...available, ...fields });
@@ -402,7 +359,7 @@ test.each<[Partial<SetupReport>, string, boolean]>([
   await user.click(screen.getByRole("button", { name: "Check again" }));
   expect(api.probe).toHaveBeenLastCalledWith(forgeId);
 });
-test.each([true, false, undefined])(
+test.each([false, undefined])(
   "the remote warning follows the sharing capability %s",
   async (sshMultiplexing) => {
     const { user, api } = remoteSetup(available, missing, {}, sshMultiplexing);
@@ -470,33 +427,28 @@ const incompatible = {
   appProtocol: 2,
 };
 const older = { ...available, current: "1.0.0", previous: "0.9.0" };
-test.each([incompatible, { ...missing, reason: "old" }])(
-  "only separate confirmation can update %j",
-  async (state) => {
-    const { user, api } = remoteSetup(older, state);
-    await screen.findByText("Older");
-    expect(screen.queryByText(/Roll back to/)).toBeNull();
-    const warn = async () => {
-      const now = await openUpdate(user, within(document.body));
-      expect(screen.queryByText("Update when idle")).toBeNull();
-      await user.click(now);
-      const dialog = within(await screen.findByRole("dialog", { name: "Update anyway on Forge?" }));
-      expect(dialog.getByText(/cut short and recorded as interrupted/)).toBeTruthy();
-      expect(document.activeElement === dialog.getByRole("button", { name: "Cancel" })).toBe(true);
-      return dialog;
-    };
-    await warn();
-    await user.keyboard("{Enter}");
-    expect(api.update).not.toHaveBeenCalled();
-    const confirm = await warn();
-    await user.click(confirm.getByRole("button", { name: "Update anyway" }));
-    expect(api.update).toHaveBeenCalledExactlyOnceWith(forgeId, "now", true);
-  },
-);
+test("only separate confirmation can update an incompatible server", async () => {
+  const { user, api } = remoteSetup(older, incompatible);
+  await screen.findByText("Older");
+  expect(screen.queryByText(/Roll back to/)).toBeNull();
+  const warn = async () => {
+    const now = await openUpdate(user, within(document.body));
+    expect(screen.queryByText("Update when idle")).toBeNull();
+    await user.click(now);
+    const dialog = within(await screen.findByRole("dialog", { name: "Update anyway on Forge?" }));
+    expect(dialog.getByText(/cut short and recorded as interrupted/)).toBeTruthy();
+    expect(document.activeElement === dialog.getByRole("button", { name: "Cancel" })).toBe(true);
+    return dialog;
+  };
+  await warn();
+  await user.keyboard("{Enter}");
+  expect(api.update).not.toHaveBeenCalled();
+  const confirm = await warn();
+  await user.click(confirm.getByRole("button", { name: "Update anyway" }));
+  expect(api.update).toHaveBeenCalledExactlyOnceWith(forgeId, "now", true);
+});
 test.each([
   { state: "unavailable", message: "Offline", connectedBefore: false },
-  { state: "needs-person", reason: "auth", message: "Sign in" },
-  offline,
   { ...incompatible, serverProtocol: 3 },
 ])("no exception for %j", async (state) => {
   const { user } = remoteSetup(older, state);

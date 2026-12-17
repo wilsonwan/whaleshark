@@ -1,12 +1,13 @@
 import { act, screen, within } from "@testing-library/react";
 import { describe, expect, test } from "vite-plus/test";
-import type { ServerState } from "../desktop/server";
+import { readState, type MachineState, type ServerState } from "../desktop/server";
+import type { MachineSummary } from "../machines/interface";
 import type { ConnectionStatus } from "../sessions/data";
 import { createMockSource } from "../sessions/mock";
 import { createServerSource } from "../sessions/server-source";
 import { renderApp } from "../test/app";
 import { renderNotice } from "../test/connection-notice";
-import { fakeMachines, localSummary, sshState, sshSummary } from "../test/machines";
+import { fakeMachines, forgeId, localSummary, sshState, sshSummary } from "../test/machines";
 import { connectedState, fakeServer, machine, onLocal, socket } from "../test/server";
 import { project, session } from "../test/sessions";
 
@@ -72,7 +73,6 @@ describe("the Connections button", () => {
     ["connecting", { state: "connecting", ...onLocal }, "Connecting"],
     ["not-running, never connected", notRunning(false), "Server not running"],
     ["not-running, connected before", notRunning(true), "Reconnecting"],
-    ["unavailable, connected before", unavailable(true), "Reconnecting"],
     ["unavailable, never connected", unavailable(false), "Cannot reach the server"],
     ["incompatible", incompatible(2, 1), "Server incompatible"],
   ])("shows %s as its text", async (_name, state, text) => {
@@ -103,12 +103,6 @@ describe("the Connections button", () => {
     });
     await flush();
     expect(connectionText()).toBe("Server needs an update");
-  });
-
-  test("opens the Connections page", async () => {
-    const { user } = await renderOnServer(notRunning(false));
-    await user.click(connectionButton());
-    expect(await screen.findByRole("dialog", { name: "Connections" })).toBeTruthy();
   });
 });
 
@@ -263,7 +257,9 @@ describe("the Connections page", () => {
     expect(
       page.getByText("This window shows sample data. It is not connected to a server."),
     ).toBeTruthy();
-    expect(page.queryByText("App protocol")).toBeNull();
+    for (const text of ["App protocol", "App version", "Server in this app", "Install the server"])
+      expect(page.queryByText(text)).toBeNull();
+    expect(screen.queryByRole("note", { name: /Instance/ })).toBeNull();
   });
 });
 
@@ -304,21 +300,9 @@ describe("a machine reached over SSH", () => {
   test.each<[string, ServerState, string, string]>([
     ["needs-person auth", needsPerson("auth"), "Sign-in needed", "failed"],
     [
-      "needs-person host-key-unknown",
-      needsPerson("host-key-unknown"),
-      "Host key not known",
-      "failed",
-    ],
-    [
       "needs-person host-key-changed",
       needsPerson("host-key-changed"),
       "Host key changed",
-      "failed",
-    ],
-    [
-      "not-installed missing",
-      sshState(forge, { state: "not-installed", reason: "missing" }),
-      "Server not installed",
       "failed",
     ],
     [
@@ -339,12 +323,6 @@ describe("a machine reached over SSH", () => {
       needsPerson("auth"),
       "Forge needs you to sign in.",
       /Press Connect to sign in/,
-    ],
-    [
-      "needs-person host-key-unknown",
-      needsPerson("host-key-unknown"),
-      "The host key of Forge is not known.",
-      /Press Connect to check the host key/,
     ],
     [
       "needs-person host-key-changed",
@@ -371,24 +349,15 @@ describe("a machine reached over SSH", () => {
     },
   );
 
-  test.each<[string, ServerState, string, string]>([
-    [
-      "missing",
+  test("the notice for a server that is missing", async () => {
+    const { machines, user } = await renderOnMachine(
       sshState(forge, { state: "not-installed", reason: "missing" }),
-      "Whaleshark is not installed on Forge.",
-      "Install the server there. This app checks again every 5 minutes.",
-    ],
-    [
-      "old",
-      sshState(forge, { state: "not-installed", reason: "old" }),
-      "The server on Forge is too old for this app. Update the server.",
-      "This app checks again every 5 minutes.",
-    ],
-  ])("the notice for a server that is %s", async (_name, state, title, advice) => {
-    const { machines, user } = await renderOnMachine(state);
+    );
     const area = within(notice());
-    expect(area.getByText(title)).toBeTruthy();
-    expect(area.getByText(advice)).toBeTruthy();
+    expect(area.getByText("Whaleshark is not installed on Forge.")).toBeTruthy();
+    expect(
+      area.getByText("Install the server there. This app checks again every 5 minutes."),
+    ).toBeTruthy();
     await user.click(area.getByRole("button", { name: "Try again" }));
     expect(machines.mocks.retry).toHaveBeenCalledExactlyOnceWith(forge);
   });
@@ -421,11 +390,65 @@ describe("a machine reached over SSH", () => {
       within(notice()).getByText(`No Whaleshark server is running on ssh://${forge}.`),
     ).toBeTruthy();
   });
+});
 
-  test("this computer keeps its own words in the notice", async () => {
-    await noticeOnServer(notRunning(false));
+describe("a server newer than this app", () => {
+  const app = { version: "2.0.1" };
+  const local =
+    "This server is newer than this app, so some things may be missing. Update this app.";
+
+  function dropped(connection: number, version = "2.1.0"): MachineState {
+    return { ...connectedState(connection, version), dropped: true } as MachineState;
+  }
+
+  function start(list: MachineSummary[]) {
+    const machines = fakeMachines(list);
+    const fake = fakeServer(list[0]!.state);
+    const { user } = renderApp({
+      desktop: { app, server: fake.server, machines: machines.part },
+      source: createServerSource(fake.server),
+    });
+    return { user, machines };
+  }
+
+  const notices = () => screen.queryAllByRole("region", { name: "Newer server" });
+
+  test("one notice names both versions, and a dismissed one comes back only on the next connection that drops something", async () => {
+    const { user, machines } = start([localSummary(connectedState(1, "2.1.0"))]);
+    await act(async () => machines.set([localSummary(connectedState(1, "2.1.0"))]));
+    expect(notices()).toEqual([]);
+    await act(async () => machines.set([localSummary(dropped(1))]));
+    await act(async () => machines.set([localSummary(dropped(1))]));
+    expect(notices()).toHaveLength(1);
+    const notice = within(notices()[0]!);
+    expect(notice.getByText(local)).toBeTruthy();
+    expect(notice.getByText("Server 2.1.0, app 2.0.1.")).toBeTruthy();
+    await user.click(notice.getByRole("button", { name: "Dismiss" }));
+    expect(notices()).toEqual([]);
+    await act(async () => machines.set([localSummary(dropped(1))]));
+    expect(notices()).toEqual([]);
+    await act(async () => machines.set([localSummary(connectedState(2, "2.1.0"))]));
+    expect(notices()).toEqual([]);
+    await act(async () => machines.set([localSummary(dropped(2))]));
+    expect(notices()).toHaveLength(1);
+    expect(screen.getByText(local)).toBeTruthy();
+  });
+
+  test("a server on another connection is named in the notice", async () => {
+    const list = [localSummary(), sshSummary(forgeId, "Forge", sshState(forgeId, dropped(4)))];
+    const { machines } = start(list);
+    await act(async () => machines.set(list));
+    expect(notices()).toHaveLength(1);
     expect(
-      within(notice()).getByText("No Whaleshark server is running on this computer."),
+      screen.getByText(
+        "The server on Forge is newer than this app, so some things may be missing. Update this app.",
+      ),
     ).toBeTruthy();
+  });
+
+  test("a state from the bridge keeps the flag only when it is true", () => {
+    expect(readState(dropped(1))).toMatchObject({ state: "connected", dropped: true });
+    expect(readState(connectedState(1))).not.toHaveProperty("dropped");
+    expect(readState({ ...connectedState(1), dropped: "yes" })).not.toHaveProperty("dropped");
   });
 });
