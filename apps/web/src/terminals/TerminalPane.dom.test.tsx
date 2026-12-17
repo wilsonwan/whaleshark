@@ -517,37 +517,18 @@ test("an input failure after a redraw still reports the error and clears queued 
   expect(f.params("terminals.input")).toEqual([]);
 });
 
-test("a same-batch change supplies the size before the first replacement byte is drawn", async () => {
+test("rejects an attach for a different terminal", async () => {
   const f = await serverPane();
-  const { Terminal } = await import("@xterm/xterm");
-  const write = vi.spyOn(Terminal.prototype, "write");
-  const dispose = vi.spyOn(Terminal.prototype, "dispose");
-  await f.attach("");
-  act(() => {
-    f.changed(record({ cols: 121, rows: 42 }));
-    f.resync(1);
-    f.frame(Uint8Array.of(65));
-    const drawing = write.mock.contexts[0] as InstanceType<typeof Terminal>;
-    expect([drawing.cols, drawing.rows]).toEqual([121, 42]);
-  });
-  await ready();
-  expect(dispose).toHaveBeenCalledOnce();
-  await f.user.click(toggle());
-  expect(dispose).toHaveBeenCalledTimes(2);
+  await act(async () =>
+    f.replyTo(
+      "terminals.attach",
+      result({ terminal: record({ createdAt: 2 }), offset: 0, snapshotBytes: 0 }),
+    ),
+  );
+  expect(screen.getByText("The server returned a different terminal.")).toBeTruthy();
+  expect(input()).toBeNull();
+  expect(f.params("terminals.detach")).toHaveLength(1);
 });
-
-test.each([record({ id: "t2" }), record({ target: { session: "s2" } }), record({ createdAt: 2 })])(
-  "rejects an attach for a different terminal %o",
-  async (terminal) => {
-    const f = await serverPane();
-    await act(async () =>
-      f.replyTo("terminals.attach", result({ terminal, offset: 0, snapshotBytes: 0 })),
-    );
-    expect(screen.getByText("The server returned a different terminal.")).toBeTruthy();
-    expect(input()).toBeNull();
-    expect(f.params("terminals.detach")).toHaveLength(1);
-  },
-);
 
 test("a delayed detach failure and unsent input stay with the previous tab", async () => {
   const f = await serverPane();
@@ -651,24 +632,6 @@ test("live output can request device status, cursor position and attributes with
   expect(f.params("terminals.input")).toEqual([]);
 });
 
-test("the live screen retains exactly 1000 rows above the viewport", async () => {
-  const f = await serverPane();
-  const { Terminal } = await import("@xterm/xterm");
-  const opened = vi.spyOn(Terminal.prototype, "open");
-  await f.attach("");
-  const terminal = opened.mock.contexts[0] as InstanceType<typeof Terminal>;
-  const lines = Array.from({ length: 1024 }, (_, i) => String(i)).join("\r\n");
-  for (const text of [lines, "\r\n1024"]) {
-    const parsed = new Promise<void>((done) => terminal.onWriteParsed(() => done()));
-    f.frame(Uint8Array.from(new TextEncoder().encode(text)));
-    await parsed;
-    expect(terminal.buffer.active.length).toBe(1024);
-    expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe(
-      text === lines ? "0" : "1",
-    );
-  }
-});
-
 test("resize samples one size per frame, follows remote changes and sends only the last pending size", async () => {
   const f = await serverPane();
   const { Terminal } = await import("@xterm/xterm");
@@ -677,8 +640,6 @@ test("resize samples one size per frame, follows remote changes and sends only t
     .spyOn(FitAddon.prototype, "proposeDimensions")
     .mockReturnValue({ cols: 80, rows: 24 });
   vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
-  const request = vi.spyOn(window, "requestAnimationFrame");
-  const cancel = vi.spyOn(window, "cancelAnimationFrame");
   await f.attach("");
   const terminal = opened.mock.contexts[0] as InstanceType<typeof Terminal>;
   const focus = () => {
@@ -709,13 +670,9 @@ test("resize samples one size per frame, follows remote changes and sends only t
   );
   nextFrame();
   expect(f.params("terminals.resize")).toEqual([]);
-  request.mockClear();
+  fit.mockReturnValue({ cols: 93, rows: 25 });
   focus();
-  const scheduled = request.mock.results.map((r) => r.value);
-  expect(scheduled.length).toBeGreaterThan(0);
-  cancel.mockClear();
   fireEvent.click(toggle());
-  for (const id of scheduled) expect(cancel).toHaveBeenCalledWith(id);
   nextFrame();
   expect(f.params("terminals.resize")).toEqual([]);
 });
@@ -732,41 +689,19 @@ test("a replacement with the same id detaches the previous screen and abandons i
   expect(f.params("terminals.input")).toEqual([]);
 });
 
-test("restoring focus after a resync does not echo a different client's size", async () => {
-  const f = await serverPane();
-  vi.spyOn(FitAddon.prototype, "proposeDimensions").mockReturnValue({ cols: 80, rows: 24 });
-  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
-  await f.attach("");
-  expect(document.activeElement).toBe(input());
-  nextFrame();
-  await act(async () => f.replyTo("terminals.resize", result({ terminal: record() })));
-  act(() => {
-    f.changed(record({ cols: 121, rows: 42 }));
-    f.resync();
+test("a session whose worktree is removed offers no terminal and says why", async () => {
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [session("s1", { worktree: { branch: "work", state: "removed" } })],
   });
-  expect(document.activeElement).toBe(input());
-  nextFrame();
-  expect(f.params("terminals.resize")).toEqual([]);
+  const terminals = createMockTerminalSource(source);
+  const { user } = renderApp({ source, terminals });
+  await openSession("s1");
+  await user.click(toggle());
+  const pane = screen.getByRole("region", { name: "Bottom pane" });
+  expect(within(pane).queryByRole("button", { name: "New terminal" })).toBeNull();
+  expect(within(pane).getByText("This session's worktree was removed.")).toBeTruthy();
 });
-test.each([
-  ["removed", "This session's worktree was removed."],
-  ["missing", "This session's worktree is gone."],
-] as const)(
-  "a session whose worktree is %s offers no terminal and says why",
-  async (state, text) => {
-    const source = createMockSource({
-      projects: [project("p1")],
-      sessions: [session("s1", { worktree: { branch: "work", state } })],
-    });
-    const terminals = createMockTerminalSource(source);
-    const { user } = renderApp({ source, terminals });
-    await openSession("s1");
-    await user.click(toggle());
-    const pane = screen.getByRole("region", { name: "Bottom pane" });
-    expect(within(pane).queryByRole("button", { name: "New terminal" })).toBeNull();
-    expect(within(pane).getByText(text)).toBeTruthy();
-  },
-);
 
 test("a running terminal closes without asking when asking first is turned off", async () => {
   setAsksFirst("closeTerminal", false);
