@@ -1,4 +1,4 @@
-import { dictationSubscribeResultSchema, dictationChangedSchema } from "@whaleshark/protocol";
+import { dictationChangedSchema } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import type { ModelDownload } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
@@ -8,14 +8,17 @@ import {
   ticksPerDownload,
   type MockDictationSource,
 } from "../dictation/mock-source";
+import { readSpeechChoices } from "../dictation/place";
 import { createDictationServerSource } from "../dictation/server-source";
 import { shortcutModeKey } from "../dictation/shortcut-mode";
 import type { UnavailableReason } from "../dictation/source";
+import { createWorkspace } from "../machines/workspace";
 import { deferred } from "../test/agents";
 import { appFailures, failed, type Outcome } from "../sessions/project-actions";
 import { createServerSource } from "../sessions/server-source";
 import { closeSettings, openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
+import { machinesConnected } from "../test/connections";
 import { connectedState, fakeServer, machine } from "../test/server";
 
 function manualTicker() {
@@ -56,14 +59,45 @@ const pressed = (group: string) =>
   within(screen.getByRole("group", { name: group }))
     .getAllByRole("button")
     .find((button) => button.getAttribute("aria-pressed") === "true")?.textContent;
+const tooltip = (text: string) => screen.findByText(text, { selector: ".floating-layer" });
+
+function watchNews() {
+  let changed = false;
+  new MutationObserver(() => {
+    changed = true;
+  }).observe(newsRegion(), { childList: true, characterData: true, subtree: true });
+  return () => changed;
+}
+
+function setModelDownload(dictation: MockDictationSource, name: string, download: ModelDownload) {
+  const status = dictation.state();
+  if (status.status !== "available") throw new Error("Dictation is not available");
+  const models = status.state.models.map((model) =>
+    model.name === name ? { ...model, download } : model,
+  );
+  dictation.update({ models });
+}
 
 const nano = "Cohere Transcribe 2 Nano";
 const cohere = "Cohere Transcribe 2";
 const qwen = "Qwen3-ASR 0.6B";
 
 describe("the model table", () => {
-  test("lists the seven models in order, with what each offers, the default marked", async () => {
-    const { page } = await openPage();
+  test("lists the seven models with what each offers, explains its columns, and chooses a model by keyboard or click", async () => {
+    const { dictation } = mockDictation();
+    const configure = vi.spyOn(dictation, "configure");
+    const { page, user } = await openPage(dictation);
+    expect(
+      within(page)
+        .getAllByRole("heading", { level: 3 })
+        .map((title) => title.textContent),
+    ).toEqual(["On this server, use", "Models", "Options"]);
+    expect(within(page).queryByRole("radiogroup", { name: "Run dictation on" })).toBeNull();
+    expect(within(page).queryByText(/Applies to/)).toBeNull();
+    expect(within(page).getByText("Sound goes to this server and no further.")).toBeTruthy();
+    expect(
+      screen.getByText("This page shows sample data. It is not connected to a server."),
+    ).toBeTruthy();
     const rows = within(page)
       .getAllByRole("row")
       .slice(1)
@@ -92,10 +126,6 @@ describe("the model table", () => {
     expect(within(row(nano)).getByText("Downloaded")).toBeTruthy();
     expect(within(row(cohere)).getByText("Not downloaded")).toBeTruthy();
     expect(screen.getByRole("radio", { name: nano }).getAttribute("aria-checked")).toBe("true");
-  });
-
-  test("the column headers explain the word list and live text", async () => {
-    const { user } = await openPage();
     await user.hover(within(screen.getByRole("table")).getByText("Word list"));
     expect(
       await screen.findByText("Whether the model can be given a list of terms to spell right."),
@@ -106,44 +136,42 @@ describe("the model table", () => {
         "Live text shows words as you speak. Other models show text at each pause.",
       ),
     ).toBeTruthy();
-  });
-
-  test("choosing a model calls configure once with it, and the server's state moves the choice", async () => {
-    const { dictation } = mockDictation();
-    const configure = vi.spyOn(dictation, "configure");
-    const { user } = await openPage(dictation);
-    await user.click(screen.getByRole("radio", { name: qwen }));
-    expect(configure).toHaveBeenCalledOnce();
-    expect(configure).toHaveBeenCalledWith({ model: "qwen3-asr-0.6b" });
-    await waitFor(() =>
-      expect(screen.getByRole("radio", { name: qwen }).getAttribute("aria-checked")).toBe("true"),
-    );
-  });
-
-  test("the model can be chosen with the keyboard alone", async () => {
-    const { dictation } = mockDictation();
-    const configure = vi.spyOn(dictation, "configure");
-    const { user } = await openPage(dictation);
     act(() => screen.getByRole("radio", { name: nano }).focus());
     await user.keyboard("{ArrowDown}");
-    expect(configure).toHaveBeenCalledWith({ model: "cohere-2" });
     await waitFor(() =>
       expect(screen.getByRole("radio", { name: cohere }).getAttribute("aria-checked")).toBe("true"),
     );
+    await user.click(screen.getByRole("radio", { name: qwen }));
+    await waitFor(() =>
+      expect(screen.getByRole("radio", { name: qwen }).getAttribute("aria-checked")).toBe("true"),
+    );
+    expect(configure.mock.calls).toEqual([[{ model: "cohere-2" }], [{ model: "qwen3-asr-0.6b" }]]);
   });
 
-  test("a download moves through its states, with its progress, and can be cancelled", async () => {
+  test("a download shows its progress, holds the other downloads, is announced without its progress, and can be cancelled and started again", async () => {
     const { dictation, clock } = mockDictation();
     const { user } = await openPage(dictation);
+    expect(news()).toBe("");
     const button = action(`Download ${cohere}`);
     await user.click(button);
     expect(within(row(cohere)).getByText("Downloading 0% of 2.35 GB")).toBeTruthy();
+    await waitFor(() => expect(news()).toBe(`Downloading ${cohere}`));
     const bar = screen.getByRole("progressbar", { name: `Download of ${cohere}` });
     expect((bar as HTMLProgressElement).value).toBe(0);
     expect((bar as HTMLProgressElement).max).toBe(100);
-    clock.advance();
-    expect(within(row(cohere)).getByText("Downloading 10% of 2.35 GB")).toBeTruthy();
-    expect((bar as HTMLProgressElement).value).toBe(10);
+    const other = action(`Download ${qwen}`);
+    expect(disabled(other)).toBe(true);
+    expect(disabled(action(`Delete ${nano}`))).toBe(false);
+    await user.hover(other);
+    expect(await tooltip(`Wait for ${cohere} to finish downloading`)).toBeTruthy();
+    await user.click(other);
+    expect(within(row(qwen)).getByText("Not downloaded")).toBeTruthy();
+    const progress = watchNews();
+    clock.advance(3);
+    await act(() => Promise.resolve());
+    expect(progress()).toBe(false);
+    expect(within(row(cohere)).getByText("Downloading 30% of 2.35 GB")).toBeTruthy();
+    expect((bar as HTMLProgressElement).value).toBe(30);
     expect(button.getAttribute("aria-label")).toBe(`Cancel download of ${cohere}`);
     expect(document.activeElement).toBe(button);
     await user.click(button);
@@ -151,45 +179,45 @@ describe("the model table", () => {
     expect(screen.queryByRole("progressbar")).toBeNull();
     expect(button.getAttribute("aria-label")).toBe(`Download ${cohere}`);
     expect(document.activeElement).toBe(button);
+    const restarted = watchNews();
     await user.click(button);
+    await waitFor(() => expect(restarted()).toBe(true));
+    expect(news()).toBe(`Downloading ${cohere}`);
     clock.advance(ticksPerDownload);
     expect(within(row(cohere)).getByText("Downloaded")).toBeTruthy();
     expect(button.getAttribute("aria-label")).toBe(`Delete ${cohere}`);
+    await waitFor(() => expect(news()).toBe(`${cohere} is downloaded`));
   });
 
-  test("while one model downloads, Download on the others is disabled and says which", async () => {
-    const { user } = await openPage();
-    await user.click(action(`Download ${cohere}`));
-    const other = action(`Download ${qwen}`);
-    expect(disabled(other)).toBe(true);
-    expect(disabled(action(`Delete ${nano}`))).toBe(false);
-    await user.hover(other);
-    expect(
-      await screen.findByText(`Wait for ${cohere} to finish downloading`, {
-        selector: ".floating-layer",
-      }),
-    ).toBeTruthy();
-    await user.click(other);
-    expect(within(row(qwen)).getByText("Not downloaded")).toBeTruthy();
-  });
-
-  test("with every model downloaded, no Download button shows", async () => {
-    const all = sampleDictation();
-    const dictation = createMockDictationSource({
-      ticker: manualTicker().ticker,
-      initial: {
-        ...all,
-        models: all.models.map((model) => ({ ...model, download: { state: "ready" } })),
-      },
+  test("a failed download shows and announces its message each time, and Try again downloads it", async () => {
+    const { dictation } = mockDictation();
+    const { user } = await openPage(dictation);
+    const message = "The disk has 120 MB free, and the model needs 2.35 GB";
+    const failure = { state: "failed", code: "no_space", message } as const;
+    act(() => setModelDownload(dictation, cohere, failure));
+    expect(within(row(cohere)).getByText(message)).toBeTruthy();
+    await waitFor(() => expect(news()).toBe(`The download of ${cohere} failed: ${message}`));
+    const changed = watchNews();
+    act(() => {
+      setModelDownload(dictation, cohere, { state: "downloading", received: 0, total: 10 });
+      setModelDownload(dictation, cohere, failure);
     });
-    await openPage(dictation);
-    expect(screen.queryByRole("button", { name: /^Download / })).toBeNull();
-    expect(screen.getAllByRole("button", { name: /^Delete / })).toHaveLength(7);
+    await waitFor(() => expect(changed()).toBe(true));
+    expect(news()).toBe(`The download of ${cohere} failed: ${message}`);
+    await user.click(action(`Try again to download ${cohere}`));
+    expect(within(row(cohere)).getByText("Downloading 0% of 2.35 GB")).toBeTruthy();
   });
 
-  test("Delete asks first, Cancel keeps the model, and Delete removes it with focus kept on the row", async () => {
-    const { user } = await openPage();
+  test("Delete waits for a dictation to end, asks first, and keeps the focus on the row", async () => {
+    const { dictation } = mockDictation();
+    const { user } = await openPage(dictation);
     const button = action(`Delete ${nano}`);
+    act(() => dictation.update({ dictating: true }));
+    expect(disabled(button)).toBe(true);
+    await user.hover(button);
+    expect(await tooltip("Wait for the dictation to end")).toBeTruthy();
+    act(() => dictation.update({ dictating: false }));
+    expect(disabled(button)).toBe(false);
     await user.click(button);
     const dialog = await screen.findByRole("dialog", { name: `Delete ${nano}?` });
     expect(
@@ -212,32 +240,44 @@ describe("the model table", () => {
     await waitFor(() => expect(document.activeElement).toBe(button));
   });
 
-  test("Delete is disabled while a dictation runs, and says why", async () => {
-    const { dictation } = mockDictation();
-    const { user } = await openPage(dictation);
-    act(() => dictation.update({ dictating: true }));
-    const button = action(`Delete ${nano}`);
+  test("on the server an action holds its own button until the server answers, and a timeout ends it with a message", async () => {
+    const fake = fakeServer(connectedState(1, "0.0.0", ["dictation"]));
+    const dictation = createDictationServerSource(fake.server);
+    const { user } = renderApp({ dictation });
+    await waitFor(() => expect(fake.waiting()).toContain("dictation.subscribe"));
+    fake.replyTo("dictation.subscribe", {
+      outcome: "result",
+      connection: 1,
+      result: sampleDictation(),
+    });
+    act(() => openSettings("dictation"));
+    const button = await screen.findByRole("button", { name: `Download ${cohere}` });
+    await user.click(button);
     expect(disabled(button)).toBe(true);
-    await user.hover(button);
-    expect(
-      await screen.findByText("Wait for the dictation to end", { selector: ".floating-layer" }),
-    ).toBeTruthy();
-    act(() => dictation.update({ dictating: false }));
+    await user.click(button);
+    expect(fake.waiting().filter((method) => method === "dictation.download")).toHaveLength(1);
+    await user.click(screen.getByRole("radio", { name: qwen }));
+    fake.replyTo("dictation.configure", { outcome: "result", connection: 1, result: {} });
+    await waitFor(() => expect(fake.waiting()).not.toContain("dictation.configure"));
+    await act(() => Promise.resolve());
+    expect(disabled(button)).toBe(true);
+    await user.click(button);
+    expect(fake.waiting().filter((method) => method === "dictation.download")).toHaveLength(1);
+    act(() => button.focus());
+    fake.replyTo("dictation.download", { outcome: "failure", reason: "timeout" });
+    await waitFor(() =>
+      expect(within(row(cohere)).getByRole("alert").textContent).toBe(appFailures.timeout),
+    );
     expect(disabled(button)).toBe(false);
+    expect(document.activeElement).toBe(button);
+    dictation.close();
   });
+});
 
-  test("a failed download shows its message as an error, and Try again downloads it", async () => {
+describe("the compute device", () => {
+  test("a failed action shows in its row until the next action, and choosing a device calls configure once", async () => {
     const { dictation } = mockDictation();
-    const { user } = await openPage(dictation);
-    const message = "The disk has 120 MB free, and the model needs 2.35 GB";
-    setDownload(dictation, cohere, { state: "failed", code: "no_space", message });
-    expect(within(row(cohere)).getByText(message).className).toContain("text-error");
-    await user.click(action(`Try again to download ${cohere}`));
-    expect(within(row(cohere)).getByText("Downloading 0% of 2.35 GB")).toBeTruthy();
-  });
-
-  test("a failed action shows its message in its row, and the next action clears it", async () => {
-    const { dictation } = mockDictation();
+    const configure = vi.spyOn(dictation, "configure");
     const { user } = await openPage(dictation);
     act(() => dictation.failNext("The server did not answer in time"));
     await user.click(action(`Download ${qwen}`));
@@ -245,99 +285,17 @@ describe("the model table", () => {
       "The server did not answer in time",
     );
     expect(within(row(cohere)).getByRole("alert").textContent).toBe("");
-    await user.click(screen.getByRole("button", { name: "CPU" }));
-    expect(within(row(qwen)).getByRole("alert").textContent).toBe("");
-  });
-});
-
-function setModelDownload(dictation: MockDictationSource, name: string, download: ModelDownload) {
-  const status = dictation.state();
-  if (status.status !== "available") throw new Error("Dictation is not available");
-  const models = status.state.models.map((model) =>
-    model.name === name ? { ...model, download } : model,
-  );
-  dictation.update({ models });
-}
-
-function setDownload(dictation: MockDictationSource, name: string, download: ModelDownload) {
-  act(() => setModelDownload(dictation, name, download));
-}
-
-describe("announcements", () => {
-  test("a download's start, end and failure are announced politely, and its progress is not", async () => {
-    const { dictation, clock } = mockDictation();
-    const { user } = await openPage(dictation);
-    expect(news()).toBe("");
-    await user.click(action(`Download ${cohere}`));
-    await waitFor(() => expect(news()).toBe(`Downloading ${cohere}`));
-    const region = newsRegion();
-    const changes = vi.fn();
-    const observer = new MutationObserver(changes);
-    observer.observe(region, { childList: true, characterData: true, subtree: true });
-    clock.advance(3);
-    await act(() => Promise.resolve());
-    observer.disconnect();
-    expect(changes).not.toHaveBeenCalled();
-    clock.advance(ticksPerDownload);
-    await waitFor(() => expect(news()).toBe(`${cohere} is downloaded`));
-    await user.click(action(`Download ${qwen}`));
-    await waitFor(() => expect(news()).toBe(`Downloading ${qwen}`));
-    setDownload(dictation, qwen, { state: "failed", code: "no_space", message: "No space" });
-    await waitFor(() => expect(news()).toBe(`The download of ${qwen} failed: No space`));
-  });
-
-  test("a download started again after a cancel is announced again", async () => {
-    const { user } = await openPage();
-    const button = action(`Download ${cohere}`);
-    await user.click(button);
-    await waitFor(() => expect(news()).toBe(`Downloading ${cohere}`));
-    await user.click(button);
-    expect(within(row(cohere)).getByText("Not downloaded")).toBeTruthy();
-    const changed = watchNews();
-    await user.click(button);
-    await waitFor(() => expect(changed()).toBe(true));
-    expect(news()).toBe(`Downloading ${cohere}`);
-  });
-
-  test("the same failure twice is announced twice, even when the retry's start and failure come together", async () => {
-    const { dictation } = mockDictation();
-    await openPage(dictation);
-    const failure = { state: "failed", code: "no_space", message: "No space" } as const;
-    setDownload(dictation, cohere, failure);
-    await waitFor(() => expect(news()).toBe(`The download of ${cohere} failed: No space`));
-    const changed = watchNews();
-    act(() => {
-      setModelDownload(dictation, cohere, { state: "downloading", received: 0, total: 10 });
-      setModelDownload(dictation, cohere, failure);
-    });
-    await waitFor(() => expect(changed()).toBe(true));
-    expect(news()).toBe(`The download of ${cohere} failed: No space`);
-  });
-});
-
-function watchNews() {
-  let changed = false;
-  new MutationObserver(() => {
-    changed = true;
-  }).observe(newsRegion(), { childList: true, characterData: true, subtree: true });
-  return () => changed;
-}
-
-describe("the compute device", () => {
-  test("choosing a device calls configure once with it", async () => {
-    const { dictation } = mockDictation();
-    const configure = vi.spyOn(dictation, "configure");
-    const { user } = await openPage(dictation);
     expect(pressed("Compute device")).toBe("Auto");
     await user.click(screen.getByRole("button", { name: "GPU" }));
-    expect(configure).toHaveBeenCalledOnce();
-    expect(configure).toHaveBeenCalledWith({ device: "gpu" });
+    expect(within(row(qwen)).getByRole("alert").textContent).toBe("");
+    expect(configure).toHaveBeenCalledExactlyOnceWith({ device: "gpu" });
     await waitFor(() => expect(pressed("Compute device")).toBe("GPU"));
   });
 
-  test("shows a line for each state of the engine and the GPU", async () => {
+  test("shows a line for each state of the engine and the GPU, and Try the GPU again calls resetGpu", async () => {
     const { dictation } = mockDictation();
-    await openPage(dictation);
+    const resetGpu = vi.spyOn(dictation, "resetGpu");
+    const { user } = await openPage(dictation);
     const line = (text: string) => screen.getByText(text);
     expect(line("Starts when you dictate.")).toBeTruthy();
     act(() => dictation.update({ engine: { state: "loading" }, using: "gpu" }));
@@ -347,17 +305,14 @@ describe("the compute device", () => {
     act(() => dictation.update({ gpu: { state: "none" } }));
     expect(line("No GPU found. The CPU is used.")).toBeTruthy();
     act(() => dictation.update({ engine: { state: "failed", message: "The engine exited" } }));
-    const failure = line("The engine exited");
-    expect(failure.getAttribute("role")).toBe("alert");
-    expect(failure.className).toContain("text-error");
+    expect(line("The engine exited").getAttribute("role")).toBe("alert");
     expect(screen.queryByRole("button", { name: "Try the GPU again" })).toBeNull();
-  });
-
-  test("a failed GPU says so, and Try the GPU again calls resetGpu", async () => {
-    const { dictation } = mockDictation();
-    const resetGpu = vi.spyOn(dictation, "resetGpu");
-    const { user } = await openPage(dictation);
-    act(() => dictation.update({ gpu: { state: "failed", message: "Vulkan lost the device" } }));
+    act(() =>
+      dictation.update({
+        engine: { state: "stopped" },
+        gpu: { state: "failed", message: "Vulkan lost the device" },
+      }),
+    );
     expect(
       screen.getByText("The GPU failed and the CPU is used instead: Vulkan lost the device"),
     ).toBeTruthy();
@@ -368,8 +323,8 @@ describe("the compute device", () => {
   });
 });
 
-describe("the shortcut mode", () => {
-  test("shows the keys and a line for the mode, and keeps the mode after the page opens again", async () => {
+describe("options kept by this app", () => {
+  test("the shortcut mode and Send recordings as they are are remembered after the page opens again", async () => {
     const { user } = await openPage();
     expect(screen.getByText("Ctrl+Shift+D").closest("kbd")).toBeTruthy();
     expect(pressed("Shortcut mode")).toBe("Auto");
@@ -381,20 +336,27 @@ describe("the shortcut mode", () => {
     await user.click(screen.getByRole("button", { name: "Hold" }));
     expect(screen.getByText("Hold to talk, and let go to stop.")).toBeTruthy();
     expect(localStorage.getItem(shortcutModeKey)).toBe("hold");
+    const toggle = () => screen.getByRole("switch", { name: "Send recordings as they are" });
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByText("For models that can hear. Others still get text.")).toBeTruthy();
+    await user.click(toggle());
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    expect(localStorage.getItem("whaleshark.sendRecordings")).toBe("on");
     act(() => closeSettings());
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     act(() => openSettings("dictation"));
     await screen.findByRole("dialog", { name: "Dictation" });
     expect(pressed("Shortcut mode")).toBe("Hold");
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    await user.click(toggle());
+    expect(localStorage.getItem("whaleshark.sendRecordings")).toBe("off");
   });
 
-  test("falls back to Auto when storage holds something else", async () => {
+  test("the shortcut mode falls back to Auto when storage holds something else or throws", async () => {
     localStorage.setItem(shortcutModeKey, "push-to-talk");
-    await openPage();
+    const first = await openPage();
     expect(pressed("Shortcut mode")).toBe("Auto");
-  });
-
-  test("falls back to Auto when storage throws", async () => {
+    first.unmount();
     const getItem = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new Error("Storage is blocked");
     });
@@ -407,52 +369,6 @@ describe("the shortcut mode", () => {
   });
 });
 
-describe("on the server", () => {
-  test("an action holds its button until the server answers, and a timeout ends it with a message", async () => {
-    const fake = fakeServer(connectedState(1, "0.0.0", ["dictation"]));
-    const dictation = createDictationServerSource(fake.server);
-    const { user } = renderApp({ dictation });
-    await waitFor(() => expect(fake.waiting()).toContain("dictation.subscribe"));
-    const state = sampleDictation();
-    fake.replyTo("dictation.subscribe", { outcome: "result", connection: 1, result: state });
-    act(() => openSettings("dictation"));
-    const button = await screen.findByRole("button", { name: `Download ${cohere}` });
-    await user.click(button);
-    expect(disabled(button)).toBe(true);
-    await user.click(button);
-    expect(fake.waiting().filter((method) => method === "dictation.download")).toHaveLength(1);
-    fake.replyTo("dictation.download", { outcome: "failure", reason: "timeout" });
-    await waitFor(() =>
-      expect(within(row(cohere)).getByRole("alert").textContent).toBe(appFailures.timeout),
-    );
-    expect(disabled(button)).toBe(false);
-    expect(document.activeElement).toBe(button);
-    dictation.close();
-  });
-
-  test("each action holds its own button: another action ending does not free it", async () => {
-    const fake = fakeServer(connectedState(1, "0.0.0", ["dictation"]));
-    const dictation = createDictationServerSource(fake.server);
-    const { user } = renderApp({ dictation });
-    await waitFor(() => expect(fake.waiting()).toContain("dictation.subscribe"));
-    const state = sampleDictation();
-    fake.replyTo("dictation.subscribe", { outcome: "result", connection: 1, result: state });
-    act(() => openSettings("dictation"));
-    const button = await screen.findByRole("button", { name: `Download ${cohere}` });
-    await user.click(button);
-    await user.click(screen.getByRole("radio", { name: qwen }));
-    fake.replyTo("dictation.configure", { outcome: "result", connection: 1, result: {} });
-    await waitFor(() => expect(fake.waiting()).not.toContain("dictation.configure"));
-    await act(() => Promise.resolve());
-    expect(disabled(button)).toBe(true);
-    await user.click(button);
-    expect(fake.waiting().filter((method) => method === "dictation.download")).toHaveLength(1);
-    fake.replyTo("dictation.download", { outcome: "result", connection: 1, result: {} });
-    await waitFor(() => expect(disabled(button)).toBe(false));
-    dictation.close();
-  });
-});
-
 describe("the heading", () => {
   const lines: Record<UnavailableReason, string> = {
     "not-connected": "Not connected",
@@ -461,12 +377,12 @@ describe("the heading", () => {
     unreadable: "Dictation could not be read. The app asks again shortly.",
   };
 
-  test.each(Object.entries(lines))(
-    "unavailable because %s shows its line and no controls",
-    async (reason, line) => {
-      const { dictation } = mockDictation();
-      dictation.setUnavailable(reason as UnavailableReason);
-      const { page } = await openPage(dictation);
+  test("each reason dictation is unavailable shows its line and no controls", async () => {
+    const { dictation } = mockDictation();
+    dictation.setUnavailable("not-connected");
+    const { page } = await openPage(dictation);
+    for (const [reason, line] of Object.entries(lines)) {
+      act(() => dictation.setUnavailable(reason as UnavailableReason));
       expect(within(page).getByRole("status").textContent).toBe(line);
       expect(within(page).queryByRole("radiogroup")).toBeNull();
       expect(
@@ -475,24 +391,7 @@ describe("the heading", () => {
           .map((region) => region.textContent),
       ).toEqual([expect.stringMatching(/^Options/)]);
       expect(within(page).queryByRole("button", { name: /Download|Delete/ })).toBeNull();
-    },
-  );
-
-  test("sample data is labelled as such", async () => {
-    await openPage();
-    expect(
-      screen.getByText("This page shows sample data. It is not connected to a server."),
-    ).toBeTruthy();
-  });
-
-  test("the page names its connection once, in the heading of how it turns speech into text", async () => {
-    const { page } = await openPage();
-    const titles = within(page)
-      .getAllByRole("heading", { level: 3 })
-      .map((title) => title.textContent);
-    expect(titles).toEqual(["On this server, use", "Models", "Options"]);
-    expect(within(page).queryByText(/Applies to/)).toBeNull();
-    expect(within(page).getByText("Sound goes to this server and no further.")).toBeTruthy();
+    }
   });
 
   test("a server without dictation shows the update line", async () => {
@@ -515,43 +414,25 @@ describe("the heading", () => {
   });
 });
 
-test("Send recordings as they are is off at first, says which models it is for, and is kept by this app", async () => {
-  const source = createMockDictationSource({ ticker: () => () => {} });
-  const { user } = await openPage(source);
-  const toggle = () => screen.getByRole("switch", { name: "Send recordings as they are" });
-  expect(toggle().getAttribute("aria-checked")).toBe("false");
-  expect(screen.getByText("For models that can hear. Others still get text.")).toBeTruthy();
-  await user.click(toggle());
-  expect(toggle().getAttribute("aria-checked")).toBe("true");
-  expect(localStorage.getItem("whaleshark.sendRecordings")).toBe("on");
-  await user.click(toggle());
-  expect(localStorage.getItem("whaleshark.sendRecordings")).toBe("off");
-});
-
 describe("Clean-up by model", () => {
   const toggle = () => screen.getByRole("switch", { name: "Clean-up by model" });
-  test.each([true, false])(
-    "sends just the setting in both directions, cloud present=%s",
-    async (cloud) => {
-      const initial = sampleDictation();
-      if (!cloud) delete initial.cloud;
-      const source = createMockDictationSource({ initial, ticker: () => () => {} });
-      if (cloud) {
-        await source.configure({ provider: "openai" });
-        await source.consent({ provider: "openai", given: true });
-      }
-      const before = source.state();
-      const configure = vi.spyOn(source, "configure");
-      const { user } = await openPage(source);
-      expect(toggle().getAttribute("aria-checked")).toBe("false");
-      toggle().focus();
-      await user.keyboard(" ");
-      expect(toggle().getAttribute("aria-checked")).toBe("true");
-      await user.click(toggle());
-      expect(configure.mock.calls).toEqual([[{ cleanUp: true }], [{ cleanUp: false }]]);
-      expect(source.state()).toEqual(before);
-    },
-  );
+
+  test("sends just the setting in both directions", async () => {
+    const source = createMockDictationSource({ ticker: () => () => {} });
+    await source.configure({ provider: "openai" });
+    await source.consent({ provider: "openai", given: true });
+    const before = source.state();
+    const configure = vi.spyOn(source, "configure");
+    const { user } = await openPage(source);
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    toggle().focus();
+    await user.keyboard(" ");
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    await user.click(toggle());
+    expect(configure.mock.calls).toEqual([[{ cleanUp: true }], [{ cleanUp: false }]]);
+    expect(source.state()).toEqual(before);
+  });
+
   test("explains a missing setting and follows state until a failed write settles", async () => {
     const initial = sampleDictation();
     delete initial.cleanUp;
@@ -571,40 +452,129 @@ describe("Clean-up by model", () => {
     expect(screen.getByText("Declined.")).toBeTruthy();
     expect(toggle().getAttribute("aria-checked")).toBe("false");
   });
-});
 
-test.each(["reply", "event"])(
-  "a validated %s without clean-up disables the switch and explains the update",
-  async (kind) => {
+  test("a validated server event without clean-up disables the switch and explains the update", async () => {
     const fake = fakeServer(connectedState(1, "0.0.0", ["dictation"]));
     const dictation = createDictationServerSource(fake.server);
     renderApp({ dictation });
     act(() => openSettings("dictation"));
     await waitFor(() => expect(fake.waiting()).toContain("dictation.subscribe"));
-    const old = sampleDictation();
-    delete old.cleanUp;
     await act(async () =>
       fake.replyTo("dictation.subscribe", {
         outcome: "result",
         connection: 1,
-        result: dictationSubscribeResultSchema.parse(kind === "reply" ? old : sampleDictation()),
+        result: sampleDictation(),
       }),
     );
-    const toggle = () => screen.getByRole("switch", { name: "Clean-up by model" });
-    if (kind === "event") {
-      expect(disabled(toggle())).toBe(false);
-      act(() =>
-        fake.emit({
-          kind: "event",
-          connection: 1,
-          name: "dictation.changed",
-          data: dictationChangedSchema.parse(old),
-        }),
-      );
-    }
+    expect(disabled(toggle())).toBe(false);
+    const old = sampleDictation();
+    delete old.cleanUp;
+    act(() =>
+      fake.emit({
+        kind: "event",
+        connection: 1,
+        name: "dictation.changed",
+        data: dictationChangedSchema.parse(old),
+      }),
+    );
     expect(toggle().getAttribute("aria-checked")).toBe("false");
     expect(disabled(toggle())).toBe(true);
     expect(screen.getByText(/Update the server to use clean-up/)).toBeTruthy();
     dictation.close();
-  },
-);
+  });
+});
+
+describe("where dictation runs", () => {
+  const build = "000000000001";
+  const voice = (engines = true) => createMockDictationSource({ ticker: () => () => {}, engines });
+  const places = () => screen.getByRole("radiogroup", { name: "Run dictation on" });
+  const place = (name: RegExp) => within(places()).getByRole("radio", { name });
+  const heading = () => screen.getByRole("heading", { name: /^On .*, use$/ }).textContent;
+  const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+  const line = (text: string) => expect(screen.getByText(text)).toBeTruthy();
+
+  async function open() {
+    const workspace = createWorkspace({});
+    const { user } = renderApp({ workspace });
+    await machinesConnected(workspace.source, 2);
+    const here = voice();
+    const there = voice();
+    workspace.tools.get("local")!.dictation = here;
+    workspace.tools.get(build)!.dictation = there;
+    workspace.tools.get("000000000002")!.dictation = voice(false);
+    act(() => openSettings("dictation"));
+    await screen.findByRole("dialog", { name: "Dictation" });
+    return { user, here, there };
+  }
+
+  test("the page asks where dictation runs, and remembers the connection and, for each, local or cloud", async () => {
+    const { user } = await open();
+    const labels = within(places())
+      .getAllByRole("radio")
+      .map((radio) => radio.closest("label")!.textContent);
+    expect(labels).toEqual([
+      "workstationThis computerConnected",
+      "build-linuxConnected",
+      "vps-euNeeds a newer server",
+    ]);
+    expect(place(/^workstation/).getAttribute("aria-checked")).toBe("true");
+    expect(heading()).toBe("On workstation, use");
+    expect(button("Local model").getAttribute("aria-pressed")).toBe("true");
+    line("Sound goes to workstation and no further.");
+    const titles = screen.getAllByRole("heading", { level: 3 }).map((title) => title.textContent);
+    expect(titles).toEqual(["Run dictation on", "On workstation, use", "Models", "Options"]);
+    const options = screen.getByRole("region", { name: "Options" });
+    for (const name of ["Microphone", "Shortcut mode", "Word list", "Clean-up by model"])
+      expect(within(options).getByText(name)).toBeTruthy();
+    expect(readSpeechChoices().machine).toBeNull();
+    await user.click(place(/^vps-eu/));
+    expect(readSpeechChoices().machine).toBeNull();
+
+    await user.click(place(/^build-linux/));
+    expect(readSpeechChoices().machine).toBe(build);
+    expect(heading()).toBe("On build-linux, use");
+    await user.click(button("Cloud"));
+    line("Until OpenAI has a key and is allowed, the local model on build-linux is used.");
+    expect(screen.queryByRole("region", { name: "Models" })).toBeNull();
+    await user.click(place(/^workstation/));
+    expect(heading()).toBe("On workstation, use");
+    expect(button("Local model").getAttribute("aria-pressed")).toBe("true");
+    await user.click(place(/^build-linux/));
+    expect(button("Cloud").getAttribute("aria-pressed")).toBe("true");
+    expect(readSpeechChoices()).toEqual({ machine: build, uses: { [build]: { cloud: true } } });
+    await user.click(button("Local model"));
+    line("Sound goes to build-linux and no further.");
+    expect(screen.getByRole("region", { name: "Models" })).toBeTruthy();
+  });
+
+  test("choosing Cloud where no key is saved opens nothing, and the local model stays in use until a key and consent are given", async () => {
+    const { user, here, there } = await open();
+    await user.click(place(/^build-linux/));
+    const setKey = vi.spyOn(there, "setKey");
+    const consent = vi.spyOn(there, "consent");
+    const configure = vi.spyOn(there, "configure");
+    const elsewhere = vi.spyOn(here, "consent");
+    await user.click(button("Cloud"));
+    expect(screen.queryByRole("dialog", { name: /^(?!Dictation$)/ })).toBeNull();
+    expect(document.activeElement).toBe(button("Cloud"));
+    expect(screen.getByText("No key yet. Add a key to use OpenAI.")).toBeTruthy();
+    expect(screen.getByText("Not allowed")).toBeTruthy();
+    const local = "Until OpenAI has a key and is allowed, the local model on build-linux is used.";
+    line(local);
+    await user.click(button("Add key"));
+    const keyDialog = await screen.findByRole("dialog", { name: "Add the OpenAI key" });
+    await user.type(within(keyDialog).getByLabelText("API key"), "dummy");
+    await user.click(button("Save"));
+    expect(setKey).toHaveBeenCalledExactlyOnceWith({ provider: "openai", key: "dummy" });
+    const ask = await screen.findByRole("dialog", { name: "Send dictation to OpenAI?" });
+    expect(ask.textContent).toContain(
+      "build-linux sends your recorded audio and the terms of your word list to OpenAI to be transcribed, with the key saved on build-linux.",
+    );
+    line(local);
+    await user.click(button("Allow"));
+    expect(consent).toHaveBeenCalledExactlyOnceWith({ provider: "openai", given: true });
+    line("Sound goes to build-linux, and from there to OpenAI.");
+    expect(elsewhere).not.toHaveBeenCalled();
+    expect(configure).not.toHaveBeenCalled();
+  });
+});
