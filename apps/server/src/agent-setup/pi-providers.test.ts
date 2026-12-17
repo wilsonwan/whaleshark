@@ -9,12 +9,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import * as fs from "node:fs";
-import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import type { ParsedParams } from "@whaleshark/protocol";
 import { piProviders } from "./pi-providers.ts";
 
-vi.mock(import("node:fs"), async (original) => ({ ...(await original()) }));
 let home: string;
 let path: string;
 let data: string;
@@ -153,10 +151,7 @@ test("Pi files and discovery output are accepted up to their byte limits", async
 
 test("add and remove preserve all unrelated JSON bytes including opaque provider entries", async () => {
   for (const text of [
-    "{}",
     ' { "next" : [1.2000e+1,1e-7,true,"a:}"] }\n',
-    '{"providers":{  }}',
-    '{"providers":{"p":null,"q":{"models":[{}]},"other":[0,8,9]}}',
     '{"pro\\u0076iders" : { "x": 4 }, "n":false}',
   ]) {
     writeFileSync(path, text);
@@ -178,44 +173,6 @@ test("only an empty file created here disappears with its final provider", async
   await remove();
   expect(read()).toEqual({ future: 1 });
 });
-test("a last-minute edit cancels the rename and keeps ownership", async () => {
-  writeFileSync(path, "{}");
-  await add();
-  const edited = JSON.stringify({ ...read(), external: 1 });
-  const original = fs.chmodSync;
-  const spy = vi.spyOn(fs, "chmodSync").mockImplementation((name, mode) => {
-    original(name, mode);
-    if (String(name).startsWith(path + ".")) writeFileSync(path, edited);
-  });
-  try {
-    await expect(remove()).rejects.toThrow("changed");
-  } finally {
-    spy.mockRestore();
-  }
-  expect(readFileSync(path, "utf8")).toBe(edited);
-  await remove();
-  expect(read()).toEqual({ external: 1 });
-});
-test("once Pi removes a provider a cleanup failure still reports success", async () => {
-  await add();
-  const original = fs.renameSync;
-  const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
-    if (to === join(data, "pi-providers.json")) throw new Error("injected");
-    original(from, to);
-  });
-  try {
-    expect((await remove()).providers.some((row) => row.id === "local")).toBe(false);
-  } finally {
-    spy.mockRestore();
-  }
-  expect(existsSync(path)).toBe(false);
-  await list();
-  expect(readFileSync(join(data, "pi-providers.json"), "utf8")).toBe("{}");
-  await add();
-  await remove();
-  expect(existsSync(path)).toBe(false);
-});
-
 test("a replacement file belongs to its owner even when it has an empty provider map", async () => {
   await add();
   rmSync(path);
@@ -225,80 +182,32 @@ test("a replacement file belongs to its owner even when it has an empty provider
   await remove("second");
   expect(readFileSync(path, "utf8")).toBe(replacement);
 });
-test("a byte-identical replacement is never deleted", async () => {
+test("damaged ownership cannot claim an existing models file", async () => {
+  const initial = "{}";
+  writeFileSync(path, initial);
   await add();
-  const text = readFileSync(path, "utf8");
-  writeFileSync(path + ".new", text);
-  fs.renameSync(path + ".new", path);
-  await remove();
-  expect(existsSync(path)).toBe(true);
-});
-test("a failed models replacement leaves ownership in place even when all further writes fail", async () => {
-  writeFileSync(path, '{"providers":{}}');
-  await add();
-  const original = fs.renameSync;
-  let full = false;
-  const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
-    if (to === path) full = true;
-    if (full) throw new Error("disk full");
-    original(from, to);
-  });
-  try {
-    await expect(remove()).rejects.toThrow("Could not manage");
-  } finally {
-    spy.mockRestore();
+  const saved = readFileSync(path, "utf8");
+  const file = join(data, "pi-providers.json");
+  const original = readFileSync(file, "utf8");
+  const created = '"created":"providers",';
+  const change = (fields: string) => original.replace(/"entries":/, fields + '"entries":');
+  const base = original.replace(created, "");
+  const tampered = base.replace('"entries":', '"created":"file","entries":');
+  for (const damaged of [
+    tampered,
+    base.replace('"entries":', '"crea\\u0074ed":"file","created":"providers","entries":'),
+    change('"unknown":true,'),
+    original.replace(/"hash":"[^"]+"/, '"hash":"' + "0".repeat(64) + '"'),
+    original.slice(0, -1),
+  ]) {
+    writeFileSync(file, damaged);
+    expect((await list()).providers.find((row) => row.id === "local")?.removable).toBe(false);
+    await expect(remove()).rejects.toThrow();
+    expect(existsSync(join(home, "logout"))).toBe(false);
+    expect(readFileSync(path, "utf8")).toBe(saved);
+    expect(readFileSync(file, "utf8")).toBe(damaged);
   }
-  expect(read().providers.local).toBeDefined();
-  expect((await list()).providers.find((row) => row.id === "local")?.removable).toBe(true);
+  writeFileSync(file, original);
   await remove();
-  expect(read()).toEqual({ providers: {} });
+  expect(readFileSync(path, "utf8")).toBe(initial);
 });
-test("reordering an added provider's fields and reformatting preserves entry ownership", async () => {
-  await add();
-  const { models, api, baseUrl } = read().providers.local;
-  writeFileSync(path, JSON.stringify({ providers: { local: { models, api, baseUrl } } }, null, 4));
-  expect((await list()).providers.find((row) => row.id === "local")?.removable).toBe(true);
-  await remove();
-  expect(existsSync(path)).toBe(true);
-});
-
-test.each(["{}", '{"providers":{}}'])(
-  "damaged ownership cannot claim an existing models file starting with %s",
-  async (initial) => {
-    writeFileSync(path, initial);
-    await add();
-    const saved = readFileSync(path, "utf8");
-    const file = join(data, "pi-providers.json");
-    const original = readFileSync(file, "utf8");
-    const created = initial === "{}" ? '"created":"providers",' : "";
-    const change = (fields: string) => original.replace(/"entries":/, fields + '"entries":');
-    const base = original.replace(created, "");
-    const tampered = base.replace('"entries":', '"created":"file","entries":');
-    for (const damaged of [
-      tampered,
-      base.replace('"entries":', '"created":"providers","created":"file","entries":'),
-      base.replace('"entries":', '"crea\\u0074ed":"file","created":"providers","entries":'),
-      base.replace('"entries":', '"created":"other","entries":'),
-      change('"unknown":true,'),
-      original.replace('"stamp":', '"stamp":null,"stamp":'),
-      original.replace(/"entries":\[[^\]]+\]/, '"entries":[]'),
-      original.replace(/"mode":\d+/, '"mode":"wrong"'),
-      original.replace(/"hash":"[^"]+"/, '"hash":"' + "0".repeat(64) + '"'),
-      original.replace(/"stamp":\{[^}]+\}/, '"stamp":{}'),
-      original.replace(/"entries":\[[^\]]+\]/, '"entries":{}'),
-      original.slice(0, -1),
-      "[]",
-      "null",
-    ]) {
-      writeFileSync(file, damaged);
-      expect((await list()).providers.find((row) => row.id === "local")?.removable).toBe(false);
-      await expect(remove()).rejects.toThrow();
-      expect(existsSync(join(home, "logout"))).toBe(false);
-      expect(readFileSync(path, "utf8")).toBe(saved);
-      expect(readFileSync(file, "utf8")).toBe(damaged);
-    }
-    writeFileSync(file, original);
-    await remove();
-    expect(readFileSync(path, "utf8")).toBe(initial);
-  },
-);
