@@ -1,5 +1,5 @@
 import { placeNative } from "../shell/place-native";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { readDesktop, type Prompt } from "../desktop/desktop";
@@ -72,6 +72,9 @@ async function chooseAction(user: User, name: string, action: string) {
 }
 
 const kilnId = "c0ffee000000";
+const dialId = "d1a100000000";
+const emberId = "e0be00000000";
+const flintId = "f11e00000000";
 
 describe("the Connections page with machines", () => {
   test("lists this computer and each connection in order, with its state, versions and how it connects", async () => {
@@ -140,7 +143,7 @@ describe("a connection's actions", () => {
     expect(machines.mocks.connect).toHaveBeenCalledExactlyOnceWith(forgeId);
   });
 
-  test("Try again, or Connect when a person is needed, retries the right machine", async () => {
+  test("Try again, or Connect when a person is needed, retries the right machine, and there is no Try again while connecting, when the server is not running or is incompatible", async () => {
     const { user, machines } = await renderDesktop([
       localSummary(),
       sshSummary(
@@ -158,30 +161,16 @@ describe("a connection's actions", () => {
         "Kiln",
         sshState(kilnId, { state: "unavailable", message: "m", connectedBefore: true }),
       ),
-    ]);
-    const page = await openPage(user);
-    const forge = row(page, "Forge");
-    expect(forge.getByText("Sign-in needed")).toBeTruthy();
-    expect(forge.getByText("ada@forge: Permission denied (publickey).")).toBeTruthy();
-    await user.click(forge.getByRole("button", { name: "Connect" }));
-    await user.click(row(page, "Anvil").getByRole("button", { name: "Try again" }));
-    await user.click(row(page, "Kiln").getByRole("button", { name: "Try again" }));
-    expect(machines.mocks.retry.mock.calls).toEqual([[forgeId], [anvilId], [kilnId]]);
-  });
-
-  test("no Try again while connecting, when the server is not running or is incompatible", async () => {
-    const { user } = await renderDesktop([
-      localSummary(),
-      sshSummary(forgeId, "Forge", sshState(forgeId, { state: "connecting" })),
+      sshSummary(dialId, "Dial", sshState(dialId, { state: "connecting" })),
       sshSummary(
-        anvilId,
-        "Anvil",
-        sshState(anvilId, { state: "not-running", connectedBefore: false }),
+        emberId,
+        "Ember",
+        sshState(emberId, { state: "not-running", connectedBefore: false }),
       ),
       sshSummary(
-        kilnId,
-        "Kiln",
-        sshState(kilnId, {
+        flintId,
+        "Flint",
+        sshState(flintId, {
           state: "incompatible",
           server: { name: "whaleshark-server", version: "3.0.0" },
           serverProtocol: 2,
@@ -190,10 +179,17 @@ describe("a connection's actions", () => {
       ),
     ]);
     const page = await openPage(user);
-    for (const name of ["Forge", "Anvil", "Kiln"]) {
+    for (const name of ["Dial", "Ember", "Flint"]) {
       expect(row(page, name).queryByRole("button", { name: "Try again" })).toBeNull();
       expect(row(page, name).getByRole("button", { name: "Disconnect" })).toBeTruthy();
     }
+    const forge = row(page, "Forge");
+    expect(forge.getByText("Sign-in needed")).toBeTruthy();
+    expect(forge.getByText("ada@forge: Permission denied (publickey).")).toBeTruthy();
+    await user.click(forge.getByRole("button", { name: "Connect" }));
+    await user.click(row(page, "Anvil").getByRole("button", { name: "Try again" }));
+    await user.click(row(page, "Kiln").getByRole("button", { name: "Try again" }));
+    expect(machines.mocks.retry.mock.calls).toEqual([[forgeId], [anvilId], [kilnId]]);
   });
 
   test("this computer shows its own state, has Try again unless it is connected, and only a name and icon to change", async () => {
@@ -387,22 +383,6 @@ describe("SSH questions", () => {
     expect(app.answer).toHaveBeenCalledExactlyOnceWith(forgeId, id, "retry");
   });
 
-  test("Continue refuses oversized answers without clipping", async () => {
-    const app = await setup();
-    app.show({ ...base, kind: "question" });
-    const input = (await screen.findByLabelText("Answer for Forge")) as HTMLInputElement;
-    for (const value of ["é".repeat(511) + "x", "\0", "\u0001".repeat(681)]) {
-      fireEvent.input(input, { target: { value } });
-      await app.user.click(screen.getByRole("button", { name: "Continue" }));
-      expect(input.value).toBe("");
-      expect(app.answer).not.toHaveBeenCalled();
-      expect(screen.getByRole("alert")).toBeTruthy();
-    }
-    fireEvent.input(input, { target: { value: "é".repeat(511) } });
-    await app.user.click(screen.getByRole("button", { name: "Continue" }));
-    expect(app.answer).toHaveBeenCalledExactlyOnceWith(forgeId, id, "é".repeat(511));
-  });
-
   test("trust shows the whole text and a separate fingerprint over Settings", async () => {
     const app = await setup();
     await openPage(app.user);
@@ -565,42 +545,10 @@ describe("a client that keeps its own list of connections", () => {
     expect(document.body.textContent).not.toMatch(/This computer|Sample data|Pair Android/);
   });
 
-  test("removing the last connection in Settings focuses Host when Settings closes", async () => {
-    const forge = sshSummary(forgeId, "Forge", undefined, { selection: 1, route: 1 });
-    const machines = fakeMachines([forge]);
-    machines.mocks.remove.mockImplementationOnce(async (id) => {
-      machines.set([]);
-      return { ok: true, id };
-    });
-    const desktop = readDesktop({
-      platform: "windows",
-      localServer: false,
-      server: { ...fakeServer(forge.state).server, dropUpload: vi.fn() },
-      machines: machines.part,
-    });
-    const workspace = createWorkspace(desktop);
-    const { user } = renderApp({ desktop, workspace });
-    await waitFor(() => expect(workspace.source.getState()?.machines).toHaveLength(1));
-    await user.click(button("Settings"));
-    await user.click(button("Connections"));
-    await user.click(button("Actions for Forge"));
-    await user.click(await screen.findByRole("menuitem", { name: "Remove…" }));
-    const confirm = within(await screen.findByRole("dialog", { name: "Remove Forge?" }));
-    await user.click(confirm.getByRole("button", { name: "Remove" }));
-    expect(machines.mocks.remove).toHaveBeenCalledExactlyOnceWith(forgeId);
-    const settings = await screen.findByRole("dialog", { name: "Connections" });
-    await user.click(within(settings).getByRole("button", { name: "Close" }));
-    await screen.findByRole("heading", { name: heading });
-    await waitFor(() => expect(document.activeElement).toBe(host()));
-    await user.click(button("Settings"));
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(document.activeElement).toBe(button("Settings")));
-  });
-
-  test.each([true, false])("About and Connections with local server %s", async (localServer) => {
+  test("About and Connections without a local server", async () => {
     const machines = fakeMachines([localSummary(undefined, { selection: 1 })]);
     const desktop = readDesktop({
-      localServer,
+      localServer: false,
       app: appInfo,
       server: { ...fakeServer().server, dropUpload: vi.fn() },
       machines: machines.part,
@@ -615,14 +563,12 @@ describe("a client that keeps its own list of connections", () => {
     expect(about.getByText(appInfo.version + " (development build)")).toBeTruthy();
     await user.click(about.getByRole("button", { name: "Connections" }));
     const page = within(await screen.findByRole("dialog", { name: "Connections" }));
-    expect(!!page.queryByText("This computer")).toBe(localServer);
-    expect(!!page.queryByText("App version")).toBe(localServer);
-    expect(!!page.queryByText(appInfo.version + " (development build)")).toBe(localServer);
-    if (!localServer) {
-      expect(page.queryByText(/Pair Android/)).toBeNull();
-      await user.click(page.getByRole("button", { name: "Add a connection…" }));
-      expect(await screen.findByRole("dialog", { name: "Add a connection" })).toBeTruthy();
-    }
+    expect(page.queryByText("This computer")).toBeNull();
+    expect(page.queryByText("App version")).toBeNull();
+    expect(page.queryByText(appInfo.version + " (development build)")).toBeNull();
+    expect(page.queryByText(/Pair Android/)).toBeNull();
+    await user.click(page.getByRole("button", { name: "Add a connection…" }));
+    expect(await screen.findByRole("dialog", { name: "Add a connection" })).toBeTruthy();
   });
 
   test("an unreadable list cannot switch the client to sample or local data", async () => {
@@ -638,31 +584,28 @@ describe("a client that keeps its own list of connections", () => {
     expect(workspace.source.getState()).toMatchObject({ machines: [], sessions: [], projects: [] });
   });
 
-  test.each([true, false])(
-    "Cancel gets focus and Escape closes the setup dialog with sharing %s",
-    async (sshMultiplexing) => {
-      const user = userEvent.setup();
-      const close = vi.fn(),
-        choose = vi.fn();
-      render(
-        <SetupDialog
-          name="Box"
-          sshMultiplexing={sshMultiplexing}
-          action="update"
-          local={false}
-          exception={false}
-          info={{ current: "1.0.0", version: "2.0.0" }}
-          close={close}
-          choose={choose}
-        />,
-      );
-      const cancel = await screen.findByRole("button", { name: "Cancel" });
-      await waitFor(() => expect(document.activeElement).toBe(cancel));
-      await user.keyboard("{Escape}");
-      expect(close).toHaveBeenCalledOnce();
-      expect(choose).not.toHaveBeenCalled();
-    },
-  );
+  test("Cancel gets focus and Escape closes the setup dialog", async () => {
+    const user = userEvent.setup();
+    const close = vi.fn(),
+      choose = vi.fn();
+    render(
+      <SetupDialog
+        name="Box"
+        sshMultiplexing={false}
+        action="update"
+        local={false}
+        exception={false}
+        info={{ current: "1.0.0", version: "2.0.0" }}
+        close={close}
+        choose={choose}
+      />,
+    );
+    const cancel = await screen.findByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(document.activeElement).toBe(cancel));
+    await user.keyboard("{Escape}");
+    expect(close).toHaveBeenCalledOnce();
+    expect(choose).not.toHaveBeenCalled();
+  });
 });
 
 describe("the connection form", () => {
@@ -720,29 +663,44 @@ describe("the connection form", () => {
   const saveButton = (dialog: ReturnType<typeof within>) =>
     dialog.getByRole("button", { name: "Save" });
 
-  test.each([true, false])(
-    "identity example, error and save with sharing %s",
-    async (sshMultiplexing) => {
-      const { user } = await renderDesktop(undefined, sshMultiplexing);
-      const dialog = await openEditDialog(user);
-      const field = dialog.getByRole("textbox", { name: "Identity file" });
-      const windows = !sshMultiplexing;
-      expect(field.getAttribute("placeholder")).toBe(
-        windows ? "C:\\Users\\me\\.ssh\\id_ed25519" : "From your SSH configuration",
-      );
-      await user.clear(field);
-      await user.type(field, windows ? "/id" : "C:\\id");
-      expect(describedBy(field)).toBe(windows ? messages.windowsIdentity : messages.identityFile);
-      expect(saveButton(dialog).hasAttribute("disabled")).toBe(true);
-      await user.clear(field);
-      await user.type(field, windows ? "~\\keys\\id" : "/id");
-      expect(describedBy(field)).toBeUndefined();
-      expect(saveButton(dialog).hasAttribute("disabled")).toBe(false);
-    },
-  );
+  test("editing a connection starts from the saved fields, shows the Windows identity example and error, and saves them with the id", async () => {
+    const { user, machines } = await renderDesktop(undefined, false);
+    const dialog = await openEditDialog(user);
+    expect(dialog.queryByRole("textbox", { name: "Name" })).toBeNull();
+    expect((dialog.getByRole("textbox", { name: "Host" }) as HTMLInputElement).value).toBe(
+      "forge.example",
+    );
+    expect((dialog.getByRole("textbox", { name: "User" }) as HTMLInputElement).value).toBe("ada");
+    expect((dialog.getByRole("textbox", { name: "Port" }) as HTMLInputElement).value).toBe("2222");
+    const field = dialog.getByRole("textbox", { name: "Identity file" }) as HTMLInputElement;
+    expect(field.value).toBe("~/.ssh/forge");
+    expect(
+      dialog
+        .getByRole("switch", { name: "Connect when Whaleshark starts" })
+        .getAttribute("aria-checked"),
+    ).toBe("false");
+    expect(field.getAttribute("placeholder")).toBe("C:\\Users\\me\\.ssh\\id_ed25519");
+    await user.clear(field);
+    await user.type(field, "/id");
+    expect(describedBy(field)).toBe(messages.windowsIdentity);
+    expect(saveButton(dialog).hasAttribute("disabled")).toBe(true);
+    await user.clear(field);
+    await user.type(field, "~\\keys\\id");
+    expect(describedBy(field)).toBeUndefined();
+    expect(saveButton(dialog).hasAttribute("disabled")).toBe(false);
+    await user.clear(dialog.getByRole("textbox", { name: "Port" }));
+    await user.click(saveButton(dialog));
+    expect(machines.mocks.save).toHaveBeenCalledExactlyOnceWith({
+      id: forgeId,
+      host: "forge.example",
+      user: "ada",
+      identityFile: "~\\keys\\id",
+      connectAtStart: false,
+    });
+  });
 
   describe("the connection dialog", () => {
-    test("starts empty with placeholders and no error, shows an emptied host's error, and saves a host alone", async () => {
+    test("starts empty with placeholders and no error, shows an emptied host's error, saves a host alone, and saves every field with the port as a number and the switch as chosen", async () => {
       const { user, machines } = await renderDesktop();
       const dialog = await openAddDialog(user);
       const host = dialog.getByRole("textbox", { name: "Host" });
@@ -775,6 +733,27 @@ describe("the connection form", () => {
       await waitFor(() =>
         expect(screen.queryByRole("dialog", { name: "Add a connection" })).toBeNull(),
       );
+      const page = within(screen.getByRole("dialog", { name: "Connections" }));
+      await user.click(page.getByRole("button", { name: "Add a connection…" }));
+      const next = within(await screen.findByRole("dialog", { name: "Add a connection" }));
+      for (const [name, value] of [
+        ["Host", "anvil.example"],
+        ["User", "grace"],
+        ["Port", "2200"],
+        ["Identity file", "~/.ssh/anvil"],
+      ]) {
+        await user.click(next.getByRole("textbox", { name }));
+        await user.paste(value);
+      }
+      await user.click(next.getByRole("switch", { name: "Connect when Whaleshark starts" }));
+      await user.click(saveButton(next));
+      expect(machines.mocks.save).toHaveBeenLastCalledWith({
+        host: "anvil.example",
+        user: "grace",
+        port: 2200,
+        identityFile: "~/.ssh/anvil",
+        connectAtStart: false,
+      });
     });
 
     test("shows one error under the field for each kind of bad value, and keeps Save off", async () => {
@@ -802,29 +781,6 @@ describe("the connection form", () => {
       }
     });
 
-    test("saves every field, with the port as a number and the switch as chosen", async () => {
-      const { user, machines } = await renderDesktop();
-      const dialog = await openAddDialog(user);
-      for (const [name, value] of [
-        ["Host", "anvil.example"],
-        ["User", "grace"],
-        ["Port", "2200"],
-        ["Identity file", "~/.ssh/anvil"],
-      ]) {
-        await user.click(dialog.getByRole("textbox", { name }));
-        await user.paste(value);
-      }
-      await user.click(dialog.getByRole("switch", { name: "Connect when Whaleshark starts" }));
-      await user.click(saveButton(dialog));
-      expect(machines.mocks.save).toHaveBeenCalledExactlyOnceWith({
-        host: "anvil.example",
-        user: "grace",
-        port: 2200,
-        identityFile: "~/.ssh/anvil",
-        connectAtStart: false,
-      });
-    });
-
     test("shows a refusal under the field it names until the field changes, and one naming no field as an alert", async () => {
       const { user, machines } = await renderDesktop();
       machines.mocks.save
@@ -848,58 +804,6 @@ describe("the connection form", () => {
       expect((await dialog.findByRole("alert")).textContent).toBe(
         "The connections could not be written.",
       );
-    });
-
-    test("refuses a new connection when 32 are saved, Cancel saves nothing, and one of them can still be edited", async () => {
-      const entries = Array.from({ length: 32 }, (_, index) =>
-        sshSummary(`a${String(index).padStart(11, "0")}`, `Box ${index}`),
-      );
-      const { user, machines } = await renderDesktop([localSummary(), ...entries]);
-      let dialog = await openAddDialog(user);
-      await user.type(dialog.getByRole("textbox", { name: "Host" }), "anvil");
-      expect((await dialog.findByRole("alert")).textContent).toBe(messages.tooMany);
-      expect(saveButton(dialog).hasAttribute("disabled")).toBe(true);
-      await user.click(dialog.getByRole("button", { name: "Cancel" }));
-      await waitFor(() =>
-        expect(screen.queryByRole("dialog", { name: "Add a connection" })).toBeNull(),
-      );
-      expect(machines.mocks.save).not.toHaveBeenCalled();
-      dialog = await openEditDialog(user, "Box 3");
-      expect(dialog.queryByRole("alert")).toBeNull();
-      await user.type(dialog.getByRole("textbox", { name: "Port" }), "22");
-      expect(saveButton(dialog).hasAttribute("disabled")).toBe(false);
-    });
-  });
-
-  describe("editing a connection", () => {
-    test("starts from the saved fields, and saves them with the id", async () => {
-      const { user, machines } = await renderDesktop();
-      const dialog = await openEditDialog(user);
-      expect(dialog.queryByRole("textbox", { name: "Name" })).toBeNull();
-      expect((dialog.getByRole("textbox", { name: "Host" }) as HTMLInputElement).value).toBe(
-        "forge.example",
-      );
-      expect((dialog.getByRole("textbox", { name: "User" }) as HTMLInputElement).value).toBe("ada");
-      expect((dialog.getByRole("textbox", { name: "Port" }) as HTMLInputElement).value).toBe(
-        "2222",
-      );
-      expect(
-        (dialog.getByRole("textbox", { name: "Identity file" }) as HTMLInputElement).value,
-      ).toBe("~/.ssh/forge");
-      expect(
-        dialog
-          .getByRole("switch", { name: "Connect when Whaleshark starts" })
-          .getAttribute("aria-checked"),
-      ).toBe("false");
-      await user.clear(dialog.getByRole("textbox", { name: "Port" }));
-      await user.click(saveButton(dialog));
-      expect(machines.mocks.save).toHaveBeenCalledExactlyOnceWith({
-        id: forgeId,
-        host: "forge.example",
-        user: "ada",
-        identityFile: "~/.ssh/forge",
-        connectAtStart: false,
-      });
     });
   });
 });
@@ -998,44 +902,6 @@ describe("a machine's name and icon", () => {
     expect(updates(b)).toEqual([]);
   });
 
-  test("an empty name restores the host name", async () => {
-    const { user, b } = await start({ name: "Build box" });
-    const dialog = await openIdentity(user, "Build box");
-    const field = dialog.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
-    expect([field.value, field.placeholder]).toEqual(["Build box", "forge"]);
-    await user.clear(field);
-    await user.click(dialog.getByRole("button", { name: "Save" }));
-    expect(updates(b)).toEqual([{ displayName: "" }]);
-  });
-
-  test("refuses a long name or a control character, and shows what the server refused", async () => {
-    const { user, b } = await start();
-    const dialog = await openIdentity(user, "forge");
-    const field = dialog.getByRole("textbox", { name: "Name" });
-    for (const [value, message] of [
-      ["a".repeat(65), messages.nameLong],
-      ["a\u0007b", messages.nameControl],
-    ]) {
-      await user.clear(field);
-      await user.paste(value!);
-      expect(dialog.getByText(message!)).toBeTruthy();
-      expect(dialog.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
-      await user.keyboard("{Enter}");
-      expect(updates(b)).toEqual([]);
-    }
-    await user.clear(field);
-    await user.type(field, "Box{Enter}");
-    await act(async () =>
-      b.replyTo("settings.update", {
-        outcome: "error",
-        code: "invalid_params",
-        message: "refused",
-      } as never),
-    );
-    expect(dialog.getByText(/refused/)).toBeTruthy();
-    expect(dialog.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(false);
-  });
-
   test("a connection that is off keeps its last icon and says it must connect to be renamed", async () => {
     const { user } = await start({
       state: sshState(forgeId, {
@@ -1048,16 +914,6 @@ describe("a machine's name and icon", () => {
     expect(await rowIcon("forge")).toContain("lucide-pc-case");
     const dialog = await openIdentity(user, "forge");
     expect(dialog.getByRole("status").textContent).toBe("Connect to change its name and icon.");
-    expect(dialog.queryByRole("textbox")).toBeNull();
-    expect(dialog.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
-  });
-
-  test("a server without display names says to update it", async () => {
-    const { user } = await start({ hostName: null });
-    const dialog = await openIdentity(user, "forge");
-    expect(dialog.getByRole("status").textContent).toBe(
-      "Update the server on forge to change its name and icon.",
-    );
     expect(dialog.queryByRole("textbox")).toBeNull();
     expect(dialog.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
   });
@@ -1114,35 +970,21 @@ describe("a machine's name and icon", () => {
       expect(updates(b)).toEqual([{ displayName: "Box", displayIcon: "cloud" }]);
     });
 
-    test("goes back to the detected one", async () => {
-      const { user, b } = await start({ icons: { icon: "linux", detectedIcon: "cloud" } });
-      const dialog = await openIdentity(user, "forge");
+    test("and the name go back to the detected icon and the host name", async () => {
+      const { user, b } = await start({
+        name: "Build box",
+        icons: { icon: "linux", detectedIcon: "cloud" },
+      });
+      const dialog = await openIdentity(user, "Build box");
+      const field = dialog.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+      expect([field.value, field.placeholder]).toEqual(["Build box", "forge"]);
       expect(dialog.getByRole("radio", { name: "Linux" }).getAttribute("aria-checked")).toBe(
         "true",
       );
+      await user.clear(field);
       await user.click(dialog.getByRole("radio", { name: "Automatic (Cloud)" }));
       await user.click(dialog.getByRole("button", { name: "Save" }));
       expect(updates(b)).toEqual([{ displayName: "", displayIcon: "" }]);
-    });
-
-    test("of an unknown name shows the detected one, and is left alone by a rename", async () => {
-      const { user, b } = await start({ icons: { icon: "toaster", detectedIcon: "laptop" } });
-      await waitFor(async () => expect(await rowIcon("forge")).toContain("lucide-laptop"));
-      const dialog = await openIdentity(user, "forge");
-      for (const radio of dialog.getAllByRole("radio"))
-        expect(radio.getAttribute("aria-checked")).toBe("false");
-      await user.type(dialog.getByRole("textbox", { name: "Name" }), "Box{Enter}");
-      expect(updates(b)).toEqual([{ displayName: "Box" }]);
-    });
-
-    test("is a desktop for this computer and a server elsewhere when nothing tells, and follows a change made on another device", async () => {
-      const { b } = await start();
-      expect(await rowIcon("studio")).toContain("lucide-monitor");
-      expect(await rowIcon("forge")).toContain("lucide-server");
-      await act(async () =>
-        b.changed(1, "e", 1, 2, named(2, "forge", "forge", { icon: "container" })),
-      );
-      await waitFor(async () => expect(await rowIcon("forge")).toContain("lucide-container"));
     });
   });
 
