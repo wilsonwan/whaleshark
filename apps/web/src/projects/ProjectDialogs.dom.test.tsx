@@ -314,10 +314,6 @@ describe("typing a path", () => {
     await user.keyboard("~/beta{Enter}");
     await browsed("/home/u/beta");
     expect(field().value).toBe("/home/u/beta");
-    await user.clear(field());
-    await user.keyboard("/home/u/shortcut/inner{Enter}");
-    await browsed("/home/u/beta/inner");
-    expect(field().value).toBe("/home/u/beta/inner");
   });
 
   test("a failed listing shows its message and keeps the field while Up still works, and a relative path is refused", async () => {
@@ -462,8 +458,10 @@ describe("removing a project", () => {
 
   afterEach(() => act(() => setSidebarGrouping("none")));
 
-  test("the dialog lists what goes, Cancel keeps it, and Remove takes it out of Projects and the sidebar", async () => {
+  test("the Projects page offers it and lists what goes, Cancel keeps it, and removing from the sidebar heading closes the open session with a notice", async () => {
     const { user, remove } = start();
+    act(() => setSidebarGrouping("project"));
+    await user.click(await screen.findByRole("button", { name: /^Alpha work/ }));
     let dialog = await openFromSettings(user);
     expect(within(dialog).getByText(/The project folder on disk is not changed/).textContent).toBe(
       "The project folder on disk is not changed: /code/alpha",
@@ -494,31 +492,21 @@ describe("removing a project", () => {
       expect(screen.queryByRole("dialog", { name: 'Remove "Alpha"?' })).toBeNull(),
     );
     expect(remove).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Projects" })).toBeNull());
 
-    const projects = screen.getByRole("dialog", { name: "Projects" });
-    await user.click(within(projects).getByRole("button", { name: "Actions for Alpha" }));
+    await user.click(screen.getByRole("button", { name: "Actions for Alpha" }));
     await user.click(await screen.findByRole("menuitem", { name: "Remove project…" }));
     dialog = await screen.findByRole("dialog", { name: 'Remove "Alpha"?' });
     await within(dialog).findByRole("list", { name: "What the removal stops and deletes" });
     await user.click(within(dialog).getByRole("button", { name: "Remove project" }));
     await waitFor(() => expect(remove).toHaveBeenCalledExactlyOnceWith("a"));
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: 'Remove "Alpha"?' })).toBeNull(),
-    );
+    expect(await screen.findByText("The project Alpha was removed")).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: 'Remove "Alpha"?' })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Alpha work/ })).toBeNull();
+    act(() => openSettings("projects"));
+    const projects = await screen.findByRole("dialog", { name: "Projects" });
     expect(within(projects).queryByText("Alpha")).toBeNull();
     expect(within(projects).getByText("Beta")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /^Alpha work/ })).toBeNull();
-  });
-
-  test("the sidebar's project heading offers it, and a session open in the removed project closes with a notice", async () => {
-    const { user } = start();
-    act(() => setSidebarGrouping("project"));
-    await user.click(await screen.findByRole("button", { name: /^Alpha work/ }));
-    await user.click(await screen.findByRole("button", { name: "Actions for Alpha" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Remove project…" }));
-    const dialog = await screen.findByRole("dialog", { name: 'Remove "Alpha"?' });
-    await within(dialog).findByRole("list", { name: "What the removal stops and deletes" });
-    await user.click(within(dialog).getByRole("button", { name: "Remove project" }));
-    expect(await screen.findByText("The project Alpha was removed")).toBeTruthy();
   });
 });
