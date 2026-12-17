@@ -1,14 +1,25 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
+import type { QueueEntry } from "../sessions/data";
 import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Session } from "../sessions/model";
 import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
-import { agentWith, allCapabilities, deferred, openSession, startApp } from "../test/agents";
+import {
+  agentWith,
+  allCapabilities,
+  deferred,
+  done,
+  failure,
+  openSession,
+  queueEntry,
+  startApp,
+} from "../test/agents";
 import { renderApp } from "../test/app";
 import { requestOf } from "../test/requests";
 import { needing, openItem, project, session } from "../test/sessions";
 import { hoverForTooltip } from "../test/tooltip";
 import { getDraft } from "./drafts";
+import { fullTextLimit, rowTextLimit, waitingLine } from "./QueueList";
 
 const quietAgent: MockOptions = { agent: { reply: () => [], followUp: () => [] } };
 const withSteer = agentWith("sample-ready", allCapabilities);
@@ -33,15 +44,15 @@ describe("sending", () => {
     await openSession();
     expect(field().placeholder).toBe("Send a message");
     await user.click(field());
-    await user.keyboard("  Hello{Shift>}{Enter}{/Shift}there {Shift>}{Enter}{/Shift}");
-    expect(field().value).toBe("  Hello\nthere \n");
+    await user.keyboard("  Hi{Shift>}{Enter}{/Shift}yo {Shift>}{Enter}{/Shift}");
+    expect(field().value).toBe("  Hi\nyo \n");
     await user.keyboard("{Enter}");
-    expect(send).toHaveBeenCalledWith("a", "Hello\nthere", "start");
+    expect(send).toHaveBeenCalledWith("a", "Hi\nyo", "start");
     expect(field().value).toBe("");
     expect(document.activeElement).toBe(field());
     await waitFor(() => expect(userMessages()).toHaveLength(1));
     const message = screen.getByRole("article", { name: "You" });
-    expect(message.textContent).toContain("Hellothere");
+    expect(message.textContent).toContain("Hiyo");
     expect(message.querySelector("br")).not.toBeNull();
   });
 
@@ -56,36 +67,45 @@ describe("sending", () => {
     await user.keyboard("  {Shift>}{Enter}{/Shift} {Enter}{Alt>}{Enter}{/Alt}");
     expect(field().value).toBe("  \n ");
     await user.clear(field());
-    await user.keyboard("a{Shift>}{Enter}{/Shift}bかな");
+    await user.keyboard("a{Shift>}{Enter}{/Shift}bか");
     fireEvent.keyDown(field(), { key: "Enter", isComposing: true });
     fireEvent.keyDown(field(), { key: "Enter", altKey: true, isComposing: true });
     fireEvent.keyDown(field(), { key: "Enter", keyCode: 229 });
     fireEvent.keyDown(field(), { key: "Enter", altKey: true, keyCode: 229 });
-    expect(field().value).toBe("a\nbかな");
+    expect(field().value).toBe("a\nbか");
     expect(source.send).not.toHaveBeenCalled();
   });
 
-  test("Enter steers a running turn, starts one when none runs, and Alt+Enter always queues", async () => {
+  test("Enter queues until the agents are listed, then steers a running turn and starts one when none runs; Alt+Enter always queues", async () => {
     const { user, source } = startApp({ sessions: [needing("a")], agents: [withSteer] });
+    const listed = deferred<void>();
+    const list = source.listAgents.getMockImplementation()!;
+    source.listAgents.mockImplementationOnce(async (...args) => {
+      await listed.promise;
+      return list(...args);
+    });
     await openSession();
-    await user.type(field(), "Left instead{Enter}");
-    expect(source.send).toHaveBeenLastCalledWith("a", "Left instead", "steer");
+    await user.type(field(), "N{Enter}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "N", "queue");
+    await act(async () => listed.resolve());
+    await user.type(field(), "L{Enter}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "L", "steer");
     expect(field().value).toBe("");
     expect(document.activeElement).toBe(field());
     act(() => source.put({ sessions: [session("a", { state: "working" })] }));
-    await user.type(field(), "Right{Enter}");
-    expect(source.send).toHaveBeenLastCalledWith("a", "Right", "steer");
-    await user.type(field(), "Later{Alt>}{Enter}{/Alt}");
-    expect(source.send).toHaveBeenLastCalledWith("a", "Later", "queue");
+    await user.type(field(), "R{Enter}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "R", "steer");
+    await user.type(field(), "Q{Alt>}{Enter}{/Alt}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "Q", "queue");
     expect(field().value).toBe("");
     for (const state of ["done", "idle"] as const) {
       act(() => source.put({ sessions: [session("a", { state })] }));
-      await user.type(field(), `Queue ${state}{Alt>}{Enter}{/Alt}`);
-      expect(source.send).toHaveBeenLastCalledWith("a", `Queue ${state}`, "queue");
+      await user.type(field(), `${state}{Alt>}{Enter}{/Alt}`);
+      expect(source.send).toHaveBeenLastCalledWith("a", state, "queue");
     }
-    await user.type(field(), "Go{Enter}");
-    expect(source.send).toHaveBeenLastCalledWith("a", "Go", "start");
-    expect(source.send).toHaveBeenCalledTimes(6);
+    await user.type(field(), "G{Enter}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "G", "start");
+    expect(source.send).toHaveBeenCalledTimes(7);
   });
 
   test("Enter queues, and the button says Queue, while the agent cannot be steered", async () => {
@@ -94,27 +114,20 @@ describe("sending", () => {
       agents: [withoutSteer],
     });
     await openSession();
-    await user.type(field(), "Next");
+    await user.type(field(), "N");
     expect(button("Queue")).not.toBeNull();
     await user.keyboard("{Enter}");
-    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Next", "queue");
-  });
-
-  test("Enter queues while the agents are not listed yet, and never steers", async () => {
-    const { user, source } = startApp({ sessions: [session("a", { state: "working" })] });
-    source.listAgents.mockReturnValue(new Promise(() => {}));
-    await openSession();
-    await user.type(field(), "Next{Enter}");
-    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Next", "queue");
+    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "N", "queue");
   });
 });
 
 describe("the send and stop buttons", () => {
-  test("the send button shows with text, is named for what Enter does, sits left of Stop and sends once", async () => {
+  test("the send button shows with text, is named for what Enter does, sits left of Stop and sends once; Stop stops and says when it fails", async () => {
     const { user, source } = startApp({
       sessions: [session("a", { state: "working" })],
       agents: [withSteer],
     });
+    const stop = vi.spyOn(source, "stop");
     await openSession();
     expect(button("Stop")).not.toBeNull();
     expect(button("Steer")).toBeNull();
@@ -132,22 +145,17 @@ describe("the send and stop buttons", () => {
     await user.dblClick(steer);
     expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Hi", "steer");
     expect(button("Stop")).not.toBeNull();
-    await user.type(field(), "By click");
+    await user.type(field(), "C");
     for (const state of ["done", "idle", "stopped", "error"] as const) {
       act(() => source.put({ sessions: [session("a", { state })] }));
       expect(button("Send")).not.toBeNull();
       expect(button("Stop")).toBeNull();
     }
     await user.click(button("Send")!);
-    expect(source.send).toHaveBeenLastCalledWith("a", "By click", "start");
+    expect(source.send).toHaveBeenLastCalledWith("a", "C", "start");
     expect(document.activeElement).toBe(field());
-  });
 
-  test("Stop shows while working and while needing you, stops the agent, and says when it fails", async () => {
-    const { user, source } = start([needing("a")]);
-    const stop = vi.spyOn(source, "stop");
-    await openSession();
-    expect(button("Send")).toBeNull();
+    act(() => source.put({ sessions: [needing("a")] }));
     expect(button("Stop")).not.toBeNull();
     act(() => source.put({ sessions: [session("a", { state: "working" })] }));
     await user.click(button("Stop")!);
@@ -161,14 +169,19 @@ describe("the send and stop buttons", () => {
     expect(line.closest('[aria-live="polite"]')).not.toBeNull();
   });
 
-  test("Stop the agent is in the palette only while the open session works or needs you", async () => {
-    const { user, source } = start([session("a", { state: "idle" })]);
-    async function paletteTitles() {
+  test("the palette hands focus to the opened composer, offers Stop the agent only while it works or needs you, and settings later returns focus to the row", async () => {
+    const { user, source } = start();
+    async function openPalette() {
       await user.keyboard("{Control>}k{/Control}");
       const dialog = await screen.findByRole("dialog", { name: "Command palette" });
-      await waitFor(() =>
-        expect(document.activeElement).toBe(within(dialog).getByRole("combobox")),
-      );
+      const search = within(dialog).getByRole("combobox", {
+        name: "Search commands and sessions",
+      });
+      await waitFor(() => expect(document.activeElement).toBe(search));
+      return dialog;
+    }
+    async function paletteTitles() {
+      const dialog = await openPalette();
       const titles = within(dialog)
         .getAllByRole("option")
         .map((option) => option.textContent);
@@ -176,23 +189,33 @@ describe("the send and stop buttons", () => {
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       return titles;
     }
-    expect(await paletteTitles()).not.toContain("Stop the agent");
-    await openSession();
-    expect(await paletteTitles()).not.toContain("Stop the agent");
-    act(() => source.put({ sessions: [needing("a")] }));
-    expect(await paletteTitles()).toContain("Stop the agent");
-    act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+    const palette = await openPalette();
+    await user.keyboard("Alpha");
+    await user.click(await within(palette).findByRole("option", { name: /Alpha/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(field()));
 
+    expect(await paletteTitles()).not.toContain("Stop the agent");
+    act(() => source.put({ sessions: [needing("a", "approval", undefined, { title: "Alpha" })] }));
+    expect(await paletteTitles()).toContain("Stop the agent");
+    act(() => source.put({ sessions: [session("a", { title: "Alpha", state: "working" })] }));
     const stop = vi.spyOn(source, "stop");
-    await user.keyboard("{Control>}k{/Control}");
-    const dialog = await screen.findByRole("dialog", { name: "Command palette" });
-    await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole("combobox")));
+    const dialog = await openPalette();
     await user.keyboard("stop agent");
     await user.click(within(dialog).getByRole("option", { name: "Stop the agent" }));
     expect(stop).toHaveBeenCalledWith("a");
     await waitFor(() =>
       expect(source.getState()!.sessions.find((entry) => entry.id === "a")?.state).toBe("stopped"),
     );
+
+    const row = screen.getByRole("button", { name: /^Alpha,/ });
+    await user.click(row);
+    expect(document.activeElement).toBe(row);
+    await user.keyboard("{Control>},{/Control}");
+    await screen.findByRole("dialog");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(row));
   });
 });
 
@@ -212,12 +235,12 @@ describe("a failed send", () => {
     });
     const failureLine = () => screen.queryByText(busy);
     await openSession();
-    await user.type(field(), "Hello{Enter}");
+    await user.type(field(), "Hi{Enter}");
     expect(field().value).toBe("");
     await act(async () => replies[0]!.resolve(failed(busy, "busy")));
     expect(failureLine()!.closest('[aria-live="polite"]')).not.toBeNull();
-    expect(field().value).toBe("Hello");
-    expect(getDraft("a")).toBe("Hello");
+    expect(field().value).toBe("Hi");
+    expect(getDraft("a")).toBe("Hi");
     fireEvent.keyDown(field(), { key: "Enter", repeat: true });
     fireEvent.keyDown(field(), { key: "Enter", altKey: true, repeat: true });
     expect(source.send).toHaveBeenCalledTimes(1);
@@ -225,12 +248,12 @@ describe("a failed send", () => {
     expect(failureLine()).toBeNull();
 
     await user.keyboard("{Enter}");
-    expect(source.send).toHaveBeenLastCalledWith("a", "Hello!", "steer");
-    await user.keyboard("Other");
+    expect(source.send).toHaveBeenLastCalledWith("a", "Hi!", "steer");
+    await user.keyboard("O");
     await act(async () => replies[1]!.resolve(failed(busy, "busy")));
     expect(failureLine()).not.toBeNull();
-    expect(field().value).toBe("Other");
-    expect(getDraft("a")).toBe("Other");
+    expect(field().value).toBe("O");
+    expect(getDraft("a")).toBe("O");
 
     await user.keyboard("{Enter}");
     expect(failureLine()).toBeNull();
@@ -239,53 +262,27 @@ describe("a failed send", () => {
   });
 });
 
-describe("drafts and focus", () => {
-  test("what was typed and not sent comes back per session, and goes when its session is removed", async () => {
-    const { user, source } = start([session("a"), session("b")]);
+describe("drafts", () => {
+  test("what was typed comes back per session, stays when a request arrives, and goes when its session is removed", async () => {
+    const { user, source } = start([session("a"), session("b", { state: "working" })]);
     await openSession("a");
-    await user.type(field(), "For a");
+    await user.type(field(), "A");
     await openSession("b");
     expect(field().value).toBe("");
-    await user.type(field(), "For b");
+    await user.type(field(), "B");
     await openSession("a");
-    expect(field().value).toBe("For a");
+    expect(field().value).toBe("A");
     await openSession("b");
-    expect(field().value).toBe("For b");
+    expect(field().value).toBe("B");
+    await user.type(field(), "b");
+    source.write("b", openItem(requestOf("approval", "b-r")));
+    act(() => source.put({ sessions: [needing("b")] }));
+    expect(await screen.findByRole("region", { name: "Run a command" })).toBeTruthy();
+    expect(field().value).toBe("Bb");
+    expect(document.activeElement).toBe(field());
     act(() => source.remove({ sessions: ["a"] }));
     expect(getDraft("a")).toBe("");
-    expect(getDraft("b")).toBe("For b");
-  });
-
-  test("a request arriving while the user types leaves the text and the focus", async () => {
-    const { user, source } = start([session("a", { state: "working" })]);
-    await openSession();
-    await user.type(field(), "Still typing");
-    source.write("a", openItem(requestOf("approval", "a-r")));
-    act(() => source.put({ sessions: [needing("a")] }));
-    expect(await screen.findByRole("region", { name: "Run a command" })).toBeTruthy();
-    expect(field().value).toBe("Still typing");
-    expect(document.activeElement).toBe(field());
-  });
-
-  test("the palette hands focus to the opened composer for that close only; the sidebar keeps it on the row", async () => {
-    const { user } = start();
-    await user.keyboard("{Control>}k{/Control}");
-    const palette = await screen.findByRole("dialog", { name: "Command palette" });
-    const search = within(palette).getByRole("combobox", { name: "Search commands and sessions" });
-    await waitFor(() => expect(document.activeElement).toBe(search));
-    await user.keyboard("Alpha");
-    await user.click(await within(palette).findByRole("option", { name: /Alpha/ }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(field()));
-
-    const row = screen.getByRole("button", { name: /^Alpha,/ });
-    await user.click(row);
-    expect(document.activeElement).toBe(row);
-    await user.keyboard("{Control>},{/Control}");
-    await screen.findByRole("dialog");
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(row));
+    expect(getDraft("b")).toBe("Bb");
   });
 
   test("sending takes the timeline to its end, and it follows", async () => {
@@ -312,7 +309,7 @@ describe("drafts and focus", () => {
     fireEvent.scroll(region);
     expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
 
-    await user.type(field(), "Go{Enter}");
+    await user.type(field(), "G{Enter}");
     expect(region.scrollTop).toBe(1500);
     expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
     sizes.scrollHeight = 2400;
@@ -320,5 +317,261 @@ describe("drafts and focus", () => {
       source.write("a", { id: "late", kind: "user", text: "More", time: Date.now() });
     });
     await waitFor(() => expect(region.scrollTop).toBe(1900));
+  });
+});
+
+describe("the queue", () => {
+  const list = () => screen.queryByRole("list", { name: "Queued messages" });
+  const rows = () => within(list()!).getAllByRole("listitem");
+  const shown = () => list()?.textContent ?? "";
+  const rowButton = (row: HTMLElement, name: string) => within(row).queryByRole("button", { name });
+  const rowButtons = (row: HTMLElement) =>
+    within(row)
+      .queryAllByRole("button")
+      .map((element) => element.getAttribute("aria-label"));
+  const altUp = () => fireEvent.keyDown(field(), { key: "ArrowUp", altKey: true });
+
+  type State = "working" | "done" | "stopped" | "error" | "idle";
+
+  function startQueue(entries: readonly QueueEntry[], state: State = "done") {
+    const app = startApp({
+      sessions: [session("a", { state }), session("b", { state })],
+      agents: [withSteer],
+    });
+    app.source.setQueue("a", entries);
+    return app;
+  }
+
+  async function openQueue() {
+    await openSession();
+    await screen.findByRole("list", { name: "Queued messages" });
+  }
+
+  test("shows each kind of entry oldest first, with the actions and waiting line the session's state allows", async () => {
+    const longRow = "x".repeat(rowTextLimit + 50);
+    const longFull = `${"y".repeat(fullTextLimit)}tail`;
+    const { source } = startQueue(
+      [
+        queueEntry("s1", "steer", "Go left"),
+        queueEntry("f1", "follow-up", "a‮b"),
+        queueEntry("f2", "follow-up", longRow),
+        queueEntry("f3", "follow-up", longFull),
+        queueEntry("u1", "unknown", "From the future"),
+      ],
+      "working",
+    );
+    await openQueue();
+    const [steer, hidden, long, longer, unknown] = rows();
+    expect(steer!.textContent).toContain("Steering:");
+    expect(steer!.textContent).toContain("Go left");
+    expect(steer!.textContent).toContain("Waiting for the agent");
+    expect(rowButtons(steer!)).toEqual([]);
+    expect(hidden!.textContent).toContain("Follow-up:");
+    expect(rowButtons(hidden!)).toEqual(["Edit", "Remove"]);
+    expect(hidden!.querySelector("[data-hidden-character='U+202E']")).not.toBeNull();
+    expect(within(long!).getByText(`${"x".repeat(rowTextLimit)}…`)).toBeTruthy();
+    const description = (row: HTMLElement) =>
+      document.getElementById(row.getAttribute("aria-describedby")!)!.textContent;
+    expect(description(long!)).toBe(longRow);
+    expect(description(longer!)).toBe(`${"y".repeat(fullTextLimit)}…`);
+    expect(unknown!.textContent).toContain("Queued:");
+    expect(rowButtons(unknown!)).toEqual([]);
+    expect(screen.queryByText(waitingLine)).toBeNull();
+
+    const cases: [State, boolean][] = [
+      ["done", false],
+      ["idle", false],
+      ["stopped", true],
+      ["error", true],
+      ["working", false],
+    ];
+    for (const [index, [state, waits]] of cases.entries()) {
+      act(() =>
+        source.put({
+          sessions: [session("a", { state, queue: { count: 5, version: index + 9 } })],
+        }),
+      );
+      expect(rowButton(rows()[1]!, "Send now") === null).toBe(state === "working");
+      expect(rowButton(rows()[1]!, "Edit")).not.toBeNull();
+      expect(screen.queryByText(waitingLine) !== null).toBe(waits);
+    }
+
+    act(() => source.setQueue("a", [queueEntry("s1", "steer")]));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    act(() =>
+      source.put({
+        sessions: [session("a", { state: "stopped", queue: { count: 1, version: 20 } })],
+      }),
+    );
+    expect(screen.queryByText(waitingLine)).toBeNull();
+    field().focus();
+    altUp();
+    act(() => source.setQueue("a", []));
+    await waitFor(() => expect(list()).toBeNull());
+    altUp();
+    expect(source.unqueue).not.toHaveBeenCalled();
+  });
+
+  test("a row's tooltip gives its full text, and Edit with text in the field is disabled and says why", async () => {
+    const { user, source } = startQueue([queueEntry("f1", "follow-up", "Hover to read all")]);
+    await openQueue();
+    const [rowText] = within(rows()[0]!).getAllByText("Hover to read all");
+    const tooltip = () => screen.queryByText("Hover to read all", { selector: ".floating-layer" });
+    expect(tooltip()).toBeNull();
+    await hoverForTooltip(rowText!);
+    expect(tooltip()).not.toBeNull();
+
+    await user.type(field(), "D");
+    const edit = rowButton(rows()[0]!, "Edit")!;
+    expect(edit.hasAttribute("data-disabled")).toBe(true);
+    await user.click(edit);
+    expect(source.unqueue).not.toHaveBeenCalled();
+    await hoverForTooltip(edit);
+    expect(screen.getByText(/Empty the field first/)).toBeTruthy();
+    await user.clear(field());
+    expect(edit.hasAttribute("data-disabled")).toBe(false);
+  });
+
+  test("reads when the session is shown and when its queue version changes, keeping entries through a failed read", async () => {
+    const { source } = startQueue([queueEntry("f1", "follow-up", "Kept")]);
+    await openQueue();
+    expect(source.queue).toHaveBeenCalledExactlyOnceWith("a");
+    act(() =>
+      source.setQueue(
+        "a",
+        Array.from({ length: 25 }, (_, index) => queueEntry(`f${index}`)),
+      ),
+    );
+    await waitFor(() => expect(rows()).toHaveLength(20));
+    expect(source.queue).toHaveBeenCalledTimes(2);
+
+    source.queue.mockResolvedValueOnce(failure("The server could not read the queue."));
+    act(() => source.setQueue("a", [queueEntry("f1", "follow-up", "Kept")]));
+    expect(await screen.findByText("The server could not read the queue.")).toBeTruthy();
+    expect(rows()).toHaveLength(20);
+
+    source.queue.mockReturnValue(new Promise(() => {}));
+    act(() => source.put({ sessions: [session("a", { queue: { count: 0, version: 50 } })] }));
+    expect(list()).toBeNull();
+  });
+
+  test("drops a reply that a newer version has passed, or that is for a session the user has left", async () => {
+    const { source } = startQueue([queueEntry("old")]);
+    source.setQueue("b", [queueEntry("b1", "follow-up", "Belongs to b")]);
+    const first = deferred<{ ok: true; value: readonly QueueEntry[] }>();
+    source.queue.mockReturnValueOnce(first.promise);
+    await openSession();
+    act(() => source.setQueue("a", [queueEntry("new", "follow-up", "The newer entry")]));
+    await waitFor(() => expect(shown()).toContain("The newer entry"));
+    await act(async () =>
+      first.resolve({ ok: true, value: [queueEntry("old", "follow-up", "The older entry")] }),
+    );
+    expect(shown()).not.toContain("The older entry");
+    expect(shown()).toContain("The newer entry");
+
+    const slow = deferred<{ ok: true; value: readonly QueueEntry[] }>();
+    source.queue.mockReturnValueOnce(slow.promise);
+    act(() => source.setQueue("a", [queueEntry("a1", "follow-up", "Belongs to a")]));
+    await openSession("b");
+    await waitFor(() => expect(shown()).toContain("Belongs to b"));
+    await act(async () =>
+      slow.resolve({ ok: true, value: [queueEntry("a1", "follow-up", "Belongs to a")] }),
+    );
+    expect(shown()).not.toContain("Belongs to a");
+    expect(shown()).toContain("Belongs to b");
+  });
+
+  test("Edit takes the entry out once, and puts its text, before anything typed meanwhile, in the focused field", async () => {
+    const { user, source } = startQueue([queueEntry("f1", "follow-up", "Queued")]);
+    const out = deferred<ReturnType<typeof done>>();
+    source.unqueue.mockReturnValueOnce(out.promise);
+    await openQueue();
+    const [row] = rows();
+    act(() => {
+      fireEvent.click(rowButton(row!, "Edit")!);
+      fireEvent.click(rowButton(row!, "Edit")!);
+      fireEvent.click(rowButton(row!, "Send now")!);
+      fireEvent.click(rowButton(row!, "Remove")!);
+    });
+    expect(source.unqueue).toHaveBeenCalledExactlyOnceWith("a", "f1");
+    await user.type(field(), "t");
+    await act(async () => out.resolve(done()));
+    expect(field().value).toBe("Queued\nt");
+    expect(document.activeElement).toBe(field());
+    expect(field().selectionStart).toBe("Queued\nt".length);
+    expect(getDraft("a")).toBe("Queued\nt");
+    expect(source.send).not.toHaveBeenCalled();
+    act(() => source.setQueue("a", []));
+    await waitFor(() => expect(list()).toBeNull());
+  });
+
+  test("a failed Edit, Send now or Remove says why and keeps the row; Alt+Up edits the newest follow-up from an empty field only", async () => {
+    const { user, source } = startQueue([
+      queueEntry("f1", "follow-up", "Older"),
+      queueEntry("f2", "follow-up", "Newest"),
+      queueEntry("s1", "steer", "A steer"),
+    ]);
+    source.unqueue
+      .mockResolvedValueOnce(failure("That message was already sent to the agent."))
+      .mockResolvedValueOnce(failure("The entry is gone."))
+      .mockResolvedValueOnce(failure("The server could not remove it."));
+    await openQueue();
+    for (const [action, message] of [
+      ["Edit", "That message was already sent to the agent."],
+      ["Send now", "The entry is gone."],
+      ["Remove", "The server could not remove it."],
+    ]) {
+      await user.click(rowButton(rows()[0]!, action!)!);
+      expect(await screen.findByText(message!)).toBeTruthy();
+      expect(rows()).toHaveLength(3);
+      expect(field().value).toBe("");
+      expect(field().readOnly).toBe(false);
+    }
+    expect(source.unqueue).toHaveBeenCalledTimes(3);
+    expect(source.send).not.toHaveBeenCalled();
+
+    await user.type(field(), "T");
+    altUp();
+    expect(field().value).toBe("T");
+    await user.clear(field());
+    fireEvent.keyDown(field(), { key: "ArrowUp", altKey: true, repeat: true });
+    fireEvent.keyDown(field(), { key: "ArrowUp", altKey: true, shiftKey: true });
+    fireEvent.keyDown(field(), { key: "ArrowUp" });
+    fireEvent.keyDown(field(), { key: "ArrowUp", altKey: true, isComposing: true });
+    expect(source.unqueue).toHaveBeenCalledTimes(3);
+    altUp();
+    expect(source.unqueue).toHaveBeenLastCalledWith("a", "f2");
+    await waitFor(() => expect(field().value).toBe("Newest"));
+  });
+
+  test("Send now takes the entry out and then starts a turn, returning the text when that fails; Remove's row goes when the source reports it", async () => {
+    const { user, source } = startQueue([
+      queueEntry("f1", "follow-up", "Run this now"),
+      queueEntry("f2", "follow-up", "Too late"),
+      queueEntry("f3", "follow-up", "Drop me"),
+    ]);
+    await openQueue();
+    await user.click(rowButton(rows()[0]!, "Send now")!);
+    expect(source.unqueue).toHaveBeenCalledExactlyOnceWith("a", "f1");
+    await waitFor(() =>
+      expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Run this now", "start"),
+    );
+    expect(source.unqueue.mock.invocationCallOrder[0]).toBeLessThan(
+      source.send.mock.invocationCallOrder[0]!,
+    );
+    expect(field().value).toBe("");
+
+    await user.click(rowButton(rows()[2]!, "Remove")!);
+    expect(source.unqueue).toHaveBeenLastCalledWith("a", "f3");
+    expect(rows()).toHaveLength(3);
+    act(() => source.setQueue("a", [queueEntry("f2", "follow-up", "Too late")]));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(screen.queryByText("Drop me")).toBeNull();
+    expect(document.activeElement).toBe(field());
+
+    source.send.mockResolvedValueOnce(failure("The agent is busy with another reply."));
+    await user.click(rowButton(rows()[0]!, "Send now")!);
+    expect(await screen.findByText("The agent is busy with another reply.")).toBeTruthy();
+    await waitFor(() => expect(field().value).toBe("Too late"));
   });
 });
