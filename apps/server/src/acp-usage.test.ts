@@ -1,11 +1,12 @@
-import { writeFileSync } from "node:fs";
+import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect, test, vi } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import type { UsageEvent, UsageSoFar } from "./adapter.ts";
 import { AcpUsage } from "./acp-usage.ts";
 import { begin, chooseStartScript, rawEntries, sentMethods } from "./acp-server-support.ts";
 import {
+  addProject,
   connect,
   dataDir,
   entityData,
@@ -18,10 +19,35 @@ import {
   waitForAgentItem,
   timeline,
 } from "./test-session-server.ts";
-import type { ProtocolClient } from "./test-support.ts";
+import type { ProtocolClient, ServerProcess } from "./test-support.ts";
 import { quotaStop } from "./acp-limits.ts";
 
-useSessionServers();
+useSessionServers("all");
+
+afterEach(() => {
+  for (const name of readdirSync(folder))
+    if (/^(?:(?:step|answer|take)-\d+|stand-in-script|release)$/u.test(name))
+      rmSync(join(folder, name), { force: true });
+});
+
+let running: ServerProcess | undefined;
+let sharedProject: string | undefined;
+
+async function serve(): Promise<ServerProcess> {
+  running ??= await begin("acp-usage");
+  return running;
+}
+
+async function restart(): Promise<ServerProcess> {
+  if (running) await stop(running);
+  running = undefined;
+  return serve();
+}
+
+async function openSession(peer: ProtocolClient): Promise<string> {
+  sharedProject ??= await addProject(peer);
+  return startSession(peer, agent, sharedProject);
+}
 vi.setConfig({ testTimeout: 30000 });
 const agent = "acptest";
 const usd = (amount: unknown) => ({ amount, currency: "USD" });
@@ -146,49 +172,10 @@ function report(peer: ProtocolClient, by: "session" | "model" = "session") {
   });
 }
 
-test("cost survives a restart, trimming and a missing boundary", async () => {
-  let server = await begin("acp-usage");
-  let peer = await connect();
-  const session = await startSession(peer, agent);
-  expect(await turn(peer, session, "usage")).toBe("done");
-  expect((await entityData(peer, "session", session)).context).toMatchObject({
-    used: 3,
-    limit: 2,
-  });
-  expect((await report(peer)).rows).toMatchObject([
-    { session, reportedCostMicros: 300000, turns: 1 },
-  ]);
-  await stop(server);
-  const db = new DatabaseSync(join(dataDir, "server.db"));
-  try {
-    db.exec("DELETE FROM usage");
-  } finally {
-    db.close();
-  }
-  server = await begin("acp-usage");
-  peer = await connect();
-  await turn(peer, session, "usage-cost 1 switch");
-  expect((await report(peer, "model")).rows).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ model: "one", reportedCostMicros: 700000 }),
-      expect.objectContaining({ model: "three", reportedCostMicros: 1000000 }),
-    ]),
-  );
-  expect(await turn(peer, session, "look")).toBe("done");
-  await stop(server);
-  await begin("acp-usage");
-  peer = await connect();
-  await turn(peer, session, "usage-cost 4");
-  await turn(peer, session, "usage-cost 5");
-  expect((await report(peer)).rows).toMatchObject([
-    { session, reportedCostMicros: 2700000, turns: 2, input: 0, output: 0 },
-  ]);
-});
-
 test("ignores late usage during a deferred steer and flushes once on each turn outcome", async () => {
-  await begin("acp-usage");
+  await serve();
   const peer = await connect();
-  const session = await startSession(peer, agent);
+  const session = await openSession(peer);
   await peer.client.call("sessions.send", { session, text: "steer late" });
   await waitForAgentItem(peer, session);
   await peer.client.call("sessions.send", { session, text: "add", delivery: "steer" });
@@ -229,11 +216,50 @@ test("ignores late usage during a deferred steer and flushes once on each turn o
   expect((await report(peer)).rows).toMatchObject([{ session, turns: 5, reportedCostMicros: 5e6 }]);
 });
 
+test("cost survives a restart, trimming and a missing boundary", async () => {
+  await serve();
+  let peer = await connect();
+  const session = await openSession(peer);
+  expect(await turn(peer, session, "usage")).toBe("done");
+  expect((await entityData(peer, "session", session)).context).toMatchObject({
+    used: 3,
+    limit: 2,
+  });
+  expect(
+    (await report(peer)).rows.filter((row) => "session" in row && row.session === session),
+  ).toMatchObject([{ session, reportedCostMicros: 300000, turns: 1 }]);
+  if (running) await stop(running);
+  running = undefined;
+  const db = new DatabaseSync(join(dataDir, "server.db"));
+  try {
+    db.exec("DELETE FROM usage");
+  } finally {
+    db.close();
+  }
+  await serve();
+  peer = await connect();
+  await turn(peer, session, "usage-cost 1 switch");
+  expect((await report(peer, "model")).rows).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ model: "one", reportedCostMicros: 700000 }),
+      expect.objectContaining({ model: "three", reportedCostMicros: 1000000 }),
+    ]),
+  );
+  expect(await turn(peer, session, "look")).toBe("done");
+  await restart();
+  peer = await connect();
+  await turn(peer, session, "usage-cost 4");
+  await turn(peer, session, "usage-cost 5");
+  expect((await report(peer)).rows).toMatchObject([
+    { session, reportedCostMicros: 2700000, turns: 2, input: 0, output: 0 },
+  ]);
+});
+
 test("only structured quota failures reach the server, including manual compaction", async () => {
-  await begin("acp-usage");
+  await serve();
   chooseStartScript("limit-compact");
   const peer = await connect();
-  const session = await startSession(peer, agent);
+  const session = await openSession(peer);
   const reset = Date.now() + 3600000;
   const limit = async () => (await entityData(peer, "session", session)).limitWait;
   await turn(peer, session, "limit-stop " + reset);
