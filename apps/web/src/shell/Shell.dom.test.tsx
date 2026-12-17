@@ -229,9 +229,9 @@ describe("panes", () => {
     expect(handle.getAttribute("aria-valuenow")).toBe("696");
     press("ArrowRight", 2);
     expect(handle.getAttribute("aria-valuenow")).toBe("664");
-    press("ArrowLeft", 30);
+    press("ArrowLeft", 6);
     expect(handle.getAttribute("aria-valuenow")).toBe("744");
-    press("ArrowRight", 40);
+    press("ArrowRight", 28);
     expect(handle.getAttribute("aria-valuenow")).toBe("320");
     expect(getLayout().state.toolsWidth).toBe(320);
     await user.dblClick(handle);
