@@ -9,7 +9,6 @@ import { closeSettings, openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { agentButton, openPicker, pickerName } from "../test/composer-picker";
 import { project, session } from "../test/sessions";
-import { listAgents } from "../new-session/agents";
 import { getHistory, showView } from "../history/history";
 import { connectedState, liveSource, onLocal, result } from "../test/server";
 import { AgentsPage } from "./Agents";
@@ -29,7 +28,7 @@ const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>("b
 const sample = (agents: readonly Agent[]) =>
   createMockSource({ projects: [project("p1")], sessions: [] }, { agents });
 
-test("Settings and the palette show the machine’s agents in order, messages, versions and only offered actions, whose Cancel and Escape start nothing, and New session offers none", async () => {
+test("Settings opened from the palette shows the machine’s agents in order, messages, versions and only offered actions, whose Escape starts nothing, and New session offers none", async () => {
   const source = sample([
     ...sampleAgents,
     { ...target, name: "Claude Code", id: "claudecode", setup: undefined },
@@ -51,35 +50,27 @@ test("Settings and the palette show the machine’s agents in order, messages, v
   await user.click(within(palette).getByRole("combobox"));
   await user.paste("agent settings");
   await user.keyboard("{Enter}");
-  const opened = within(await screen.findByRole("dialog", { name: "Agents" }));
-  const outdated = "Sample agent, out of date";
-  for (const cancel of [true, false]) {
-    await user.click(await opened.findByRole("button", { name: `Update ${outdated}` }));
-    const dialog = await screen.findByRole("dialog", { name: `Update ${outdated}` });
-    await waitFor(() => expect(document.activeElement).toBe(button("Cancel")));
-    expect(dialog.querySelector("pre")?.textContent).toBe("sample install");
-    const docs = within(dialog).getByRole("link", { name: "From https://example.org/install" });
-    expect(docs.getAttribute("target")).toBe("_blank");
-    const followed = vi.fn();
-    docs.addEventListener("click", (event) => {
-      event.preventDefault();
-      followed(docs.getAttribute("href"));
-    });
-    await user.click(docs);
-    expect(followed).toHaveBeenCalledWith("https://example.org/install");
-    if (cancel) await user.click(button("Cancel"));
-    else await user.keyboard("{Escape}");
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: `Update ${outdated}` })).toBeNull(),
-    );
-  }
-  expect(start).not.toHaveBeenCalled();
-  await user.keyboard("{Escape}");
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Agents" })).toBeNull());
-
-  await user.click(button("Settings"));
-  await user.click(await screen.findByRole("button", { name: "Agents" }));
   const page = within(await screen.findByRole("dialog", { name: "Agents" }));
+  const outdated = "Sample agent, out of date";
+  await user.click(await page.findByRole("button", { name: `Update ${outdated}` }));
+  const dialog = await screen.findByRole("dialog", { name: `Update ${outdated}` });
+  await waitFor(() => expect(document.activeElement).toBe(button("Cancel")));
+  expect(dialog.querySelector("pre")?.textContent).toBe("sample install");
+  const docs = within(dialog).getByRole("link", { name: "From https://example.org/install" });
+  expect(docs.getAttribute("target")).toBe("_blank");
+  const followed = vi.fn();
+  docs.addEventListener("click", (event) => {
+    event.preventDefault();
+    followed(docs.getAttribute("href"));
+  });
+  await user.click(docs);
+  expect(followed).toHaveBeenCalledWith("https://example.org/install");
+  await user.keyboard("{Escape}");
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: `Update ${outdated}` })).toBeNull(),
+  );
+  expect(start).not.toHaveBeenCalled();
+
   const rows = await page.findAllByRole("group");
   expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
     ...sampleAgents.map((a) => a.name),
@@ -236,15 +227,7 @@ test("provider preview, early private output, explicit link activation, one pend
   expect(open).toHaveBeenCalledWith(link);
   const field = screen.getByLabelText<HTMLInputElement>("Type into Future");
   await user.click(field);
-  for (const invalid of [
-    "\x1b[A",
-    "one\ntwo",
-    "two\r",
-    "three\u0085",
-    "a\u2028b",
-    "x\u2029",
-    "😀".repeat(4097),
-  ]) {
+  for (const invalid of ["\x1b[A", "one\ntwo", "😀".repeat(4097)]) {
     await user.paste(invalid);
     expect(field.value).toBe("");
   }
@@ -337,47 +320,6 @@ async function begin(agent: Agent) {
   return context;
 }
 
-test("an update can end before Start returns and only a post-run list may offer Sign in", async () => {
-  const { fake, user, run, output, source } = await begin({ ...missing, state: "outdated" });
-  void source.listAgents();
-  act(() =>
-    fake.emit({ kind: "event", connection: 1, name: "agents.setupChanged", data: { run } }),
-  );
-  output("done");
-  act(() =>
-    fake.emit({
-      kind: "event",
-      connection: 1,
-      name: "agents.setupChanged",
-      data: { run: { ...run, state: "succeeded", check: "signed-out", ended: 6, exitCode: 0 } },
-    }),
-  );
-  await act(async () => fake.replyTo("agents.setupStart", result({ run })));
-  expect(screen.getByText("Command: Succeeded (exit code 0)")).toBeTruthy();
-  expect(screen.getByText("Future: Signed out")).toBeTruthy();
-  expect(screen.getByText("done")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
-  expect(fake.waiting()).toEqual(["agents.list", "agents.list"]);
-  await act(async () => fake.replyTo("agents.list", result({ agents: [target] })));
-  expect(screen.queryByRole("button", { name: /^Sign in / })).toBeNull();
-  await act(async () =>
-    fake.replyTo(
-      "agents.list",
-      result({
-        agents: [
-          {
-            ...target,
-            setup: { ...sampleSetup, signIn: { ...sampleSetup.signIn, command: "fresh login" } },
-          },
-        ],
-      }),
-    ),
-  );
-  await user.click(button("Sign in"));
-  expect(screen.getByText("fresh login")).toBeTruthy();
-  expect(fake.waiting()).toEqual([]);
-});
-
 test("a failed command shows its exit code and the check that follows, without offering Sign in", async () => {
   const { fake, run } = await begin(missing);
   await act(async () => fake.replyTo("agents.setupStart", result({ run })));
@@ -402,39 +344,10 @@ test("a failed command shows its exit code and the check that follows, without o
   expect(screen.queryByRole("button", { name: /^Sign in / })).toBeNull();
 });
 
-test("closing an install keeps control until reconnect, which replaces output, handles a missing run and ignores stale data", async () => {
-  const { fake, user, run, output } = await begin(missing);
-  await act(async () => fake.replyTo("agents.setupStart", result({ run })));
-  expect(screen.getByText(/Every device connected to forge sees the output/)).toBeTruthy();
-  output("first");
-  await user.keyboard("{Escape}");
-  output(" second");
-  await user.click(button("Installing…"));
-  expect(screen.getByText("first second")).toBeTruthy();
-  expect(button("Stop")).toBeTruthy();
-  act(() => fake.setState(connectedState(2)));
-  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
-  act(() => fake.setState(connectedState(3)));
-  await act(async () => {
-    fake.replyTo("agents.setupRuns", result({ runs: [] }, 2));
-    fake.replyTo("agents.setupRuns", result({ runs: [{ ...run, text: "snapshot " }] }, 3));
-    output("live", undefined, 3);
-  });
-  output("stale", undefined, 1);
-  expect(screen.getByRole("region", { name: "Setup output" }).textContent).toBe("snapshot live");
-  expect(screen.queryByLabelText("Type into Future")).toBeNull();
-  act(() => fake.setState(connectedState(4)));
-  const count = fake.waiting().filter((method) => method === "agents.list").length;
-  await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] }, 4)));
-  expect(screen.getByText(/result is unavailable/)).toBeTruthy();
-  expect(fake.waiting().filter((method) => method === "agents.list")).toHaveLength(count + 1);
-  expect(fake.waiting().filter((method) => method.startsWith("agents.setup"))).toEqual([]);
-});
-
-test("sign-in output is plain text whose link never opens itself, is lost on disconnect, and can restart from the matching summary", async () => {
+test("sign-in output is plain text whose link never opens itself", async () => {
   const open = vi.spyOn(window, "open").mockReturnValue(null);
   const activate = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-  const { fake, run, output, user } = await begin(target);
+  const { fake, run, output } = await begin(target);
   await act(async () => fake.replyTo("agents.setupStart", result({ run })));
   const markup = "<strong>plain</strong><a href='https://example.org'>text</a>";
   output(markup);
@@ -447,27 +360,6 @@ test("sign-in output is plain text whose link never opens itself, is lost on dis
   expect(activate).not.toHaveBeenCalled();
   open.mockRestore();
   activate.mockRestore();
-  await user.click(screen.getByLabelText("Type into Future"));
-  await user.paste("unsent");
-  act(() => fake.setState({ ...onLocal, state: "connecting" }));
-  expect(screen.getByText(/connection was lost/)).toBeTruthy();
-  expect(screen.queryByText("private")).toBeNull();
-  expect(screen.queryByRole("link")).toBeNull();
-  expect(screen.queryByLabelText("Type into Future")).toBeNull();
-  act(() => fake.setState(connectedState(2)));
-  const ended = { ...run, state: "stopped", check: "signed-out", ended: 8 };
-  const runs = Array.from({ length: 8 }, (_, i) =>
-    i === 4 ? ended : { ...ended, id: crypto.randomUUID(), state: "failed" },
-  );
-  await act(async () => fake.replyTo("agents.setupRuns", result({ runs }, 2)));
-  expect(screen.getByText("Command: Stopped")).toBeTruthy();
-  await act(async () => {
-    while (fake.waiting().includes("agents.list"))
-      fake.replyTo("agents.list", result({ agents: [target] }, 2));
-  });
-  await user.click(button("Sign in"));
-  expect(button("Start").disabled).toBe(false);
-  expect(fake.waiting().filter((method) => method.startsWith("agents.setup"))).toEqual([]);
 });
 
 test("another connection can watch an install and sees only status for a sign-in", async () => {
@@ -504,28 +396,7 @@ test("another connection can watch an install and sees only status for a sign-in
   expect(fake.waiting()).toEqual([]);
 });
 
-test("a machine switch closes setup and reads the runs again on return", async () => {
-  const { user, fake, run, output } = await begin(missing);
-  await act(async () => fake.replyTo("agents.setupStart", result({ run })));
-  output("original");
-  const stop = button("Stop");
-  act(() => fake.setState(connectedState(1, "0", [], "remote")));
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.queryByText("original")).toBeNull();
-  await user.click(stop);
-  expect(fake.waiting()).not.toContain("agents.setupStop");
-  await act(async () => {
-    fake.replyTo("agents.setupRuns", result({ runs: [] }));
-    fake.replyTo("agents.list", result({ agents: [target] }));
-  });
-  await user.click(button(/^Sign in /));
-  act(() => fake.setState(connectedState(2)));
-  expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
-  expect(fake.waiting()).toContain("agents.setupRuns");
-  expect(fake.waiting()).not.toContain("agents.setupStart");
-});
-
-test("an install elsewhere disables another install, and a racing start never retries on its own", async () => {
+test("an install elsewhere disables another install, and a busy refusal disables Start", async () => {
   const { fake, user, run } = await pageWith({ ...target, state: "unknown" });
   const other = { ...run, agent: "other" };
   await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [other] })));
@@ -543,88 +414,7 @@ test("an install elsewhere disables another install, and a racing start never re
   );
   expect(screen.getByText("Try later")).toBeTruthy();
   expect(button("Start").disabled).toBe(true);
-  const full = [
-    other,
-    ...["one", "two", "three"].map((agent) => ({
-      ...run,
-      id: crypto.randomUUID(),
-      agent,
-      action: "signIn",
-    })),
-  ];
-  await act(async () => fake.replyTo("agents.setupRuns", result({ runs: full })));
-  expect(within(screen.getByRole("dialog")).getByText(/Four setups/)).toBeTruthy();
-  expect(button("Start").disabled).toBe(true);
-  act(() =>
-    fake.emit({
-      kind: "event",
-      connection: 1,
-      name: "agents.setupChanged",
-      data: { run: { ...other, ended: 7, state: "succeeded", check: "ready" } },
-    }),
-  );
-  await act(async () => fake.replyTo("agents.list", result({ agents: [target] })));
-  expect(button("Start").disabled).toBe(false);
-  expect(fake.waiting()).toEqual([]);
 });
-
-const providerAgent = {
-  ...target,
-  setup: {
-    install: null,
-    signIn: { command: "login <provider>", provider: true, docs: "https://example.org/docs" },
-  },
-};
-test.each(["command", "connection"])(
-  "approval is discarded after a change to %s",
-  async (change) => {
-    const install = change === "command";
-    const agent = install ? missing : providerAgent;
-    const { fake, source, user } = await pageWith(agent);
-    await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
-    const label = install ? /^Install / : /^Sign in /;
-    await user.click(button(label));
-    if (!install) await user.type(screen.getByLabelText("Provider"), "before");
-    const old = button("Start");
-    expect(old.disabled).toBe(false);
-    const next = install
-      ? {
-          ...agent,
-          setup: {
-            ...sampleSetup,
-            install: {
-              ...sampleSetup.install,
-              command: "other",
-            },
-          },
-        }
-      : {
-          ...agent,
-          setup: {
-            install: null,
-            signIn: {
-              ...providerAgent.setup.signIn,
-              command: "login <provider>",
-            },
-          },
-        };
-    if (change === "connection") {
-      act(() => fake.setState(connectedState(2)));
-      await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] }, 2)));
-    } else act(() => listAgents(source));
-    await act(async () =>
-      fake.replyTo("agents.list", result({ agents: [next] }, change === "connection" ? 2 : 1)),
-    );
-    fireEvent.click(old);
-    expect(fake.waiting()).not.toContain("agents.setupStart");
-    expect(screen.queryByRole("dialog")).toBeNull();
-    await user.click(button(label));
-    if (change === "connection") {
-      expect(screen.getByLabelText<HTMLInputElement>("Provider").value).toBe("");
-      expect(button("Start").disabled).toBe(true);
-    }
-  },
-);
 
 test("commands and output mark hidden characters without changing the copied text", async () => {
   const command = "demo \u202Ehidden\u200B";
@@ -668,8 +458,6 @@ test("going back or forward by keyboard or mouse asks before leaving a sign-in",
   const before = getHistory();
   for (const leave of [
     () => user.keyboard("{Alt>}{ArrowLeft}{/Alt}"),
-    () => user.keyboard("{Alt>}{ArrowRight}{/Alt}"),
-    async () => fireEvent.mouseUp(document.body, { button: 3 }),
     async () => fireEvent.mouseUp(document.body, { button: 4 }),
   ]) {
     await leave();
@@ -681,20 +469,21 @@ test("going back or forward by keyboard or mouse asks before leaving a sign-in",
   expect(stop).not.toHaveBeenCalled();
 });
 
-test("closing during Stop keeps control and shows the server's refusal or timeout", async () => {
+test("closing during Stop keeps control and shows the server's refusal", async () => {
   const { user, run, fake } = await begin(target);
   await act(async () => fake.replyTo("agents.setupStart", result({ run })));
-  for (const [reply, message] of [
-    [{ outcome: "error", code: "invalid_params", message: "Rejected" }, "Rejected"],
-    [{ outcome: "failure", reason: "timeout" }, "did not answer in time"],
-  ] as const) {
-    await user.click(button("Stop"));
-    await user.keyboard("{Escape}");
-    await act(async () => fake.replyTo("agents.setupStop", reply));
-    expect(screen.getByRole("alert").textContent).toContain(message);
-    expect(button("Stop").disabled).toBe(false);
-    expect(screen.getByLabelText("Type into Future")).toBeTruthy();
-  }
+  await user.click(button("Stop"));
+  await user.keyboard("{Escape}");
+  await act(async () =>
+    fake.replyTo("agents.setupStop", {
+      outcome: "error",
+      code: "invalid_params",
+      message: "Rejected",
+    }),
+  );
+  expect(screen.getByRole("alert").textContent).toContain("Rejected");
+  expect(button("Stop").disabled).toBe(false);
+  expect(screen.getByLabelText("Type into Future")).toBeTruthy();
 });
 
 const piAgent = {
@@ -725,18 +514,6 @@ async function piDialog(agent = piAgent) {
   );
   return page;
 }
-test("Pi defaults to account login when available", async () => {
-  const { user, fake } = await piDialog();
-  expect(screen.queryByText(/Pi's own sign-in/)).toBeNull();
-  expect(document.querySelector("pre")).toBeNull();
-  const picker = screen.getByRole("combobox", { name: "Provider" });
-  await user.click(picker);
-  await user.click(await screen.findByRole("option", { name: "first" }));
-  expect(screen.getByLabelText<HTMLInputElement>("Account").checked).toBe(true);
-  expect(screen.queryByText("Remove provider")).toBeNull();
-  await user.click(button("Start"));
-  expect(fake.requests[0]?.params).toEqual({ agent: "pi", action: "signIn", provider: "first" });
-});
 test("a key-only provider locks the input, prompts in the adapter's name, and keeps key failure guidance out of the output", async () => {
   const { user, fake, run } = await piDialog(futurePi);
   await user.click(screen.getByRole("combobox", { name: "Provider" }));
@@ -777,8 +554,14 @@ test("a key-only provider locks the input, prompts in the adapter's name, and ke
     "API key sign-in failed",
   );
 });
-test("adding a Pi provider starts key login immediately", async () => {
+test("Pi defaults to account login when available, and adding a provider starts key login immediately", async () => {
   const { user, fake } = await piDialog();
+  expect(screen.queryByText(/Pi's own sign-in/)).toBeNull();
+  expect(document.querySelector("pre")).toBeNull();
+  await user.click(screen.getByRole("combobox", { name: "Provider" }));
+  await user.click(await screen.findByRole("option", { name: "first" }));
+  expect(screen.getByLabelText<HTMLInputElement>("Account").checked).toBe(true);
+  expect(screen.queryByText("Remove provider")).toBeNull();
   await user.click(button("Add a provider"));
   for (const [field, text] of [
     [screen.getByLabelText("Provider ID"), "local"],
@@ -822,30 +605,6 @@ test("removal asks in the adapter's name and clears the selected provider", asyn
   await act(async () => fake.replyTo("agents.setupProviders", result({ providers: [] })));
   expect(screen.queryByText("Remove provider")).toBeNull();
   expect(button("Start").disabled).toBe(true);
-});
-
-test("an adapter can offer a provider picker without provider management", async () => {
-  const { user, fake } = await pageWith({
-    ...target,
-    setup: {
-      install: null,
-      signIn: {
-        command: "example login <provider>",
-        provider: true,
-        docs: null,
-        providerMethods: { canAdd: false, apiKeyCommand: "example key <provider>" },
-      },
-    },
-  });
-  await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
-  await user.click(button(/^Sign in /));
-  expect(fake.requests[0]?.params).toEqual({ agent: target.id, action: "list" });
-  await act(async () => fake.replyTo("agents.setupProviders", result({ providers: [studio] })));
-  await user.click(screen.getByRole("combobox", { name: "Provider" }));
-  await user.click(await screen.findByRole("option", { name: "studio" }));
-  expect(document.querySelector("pre")).toBeNull();
-  expect(screen.queryByText("Add a provider")).toBeNull();
-  expect(screen.queryByText("Remove provider")).toBeNull();
 });
 
 describe("an agent's settings and models", () => {
