@@ -1,14 +1,18 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { createMockDictationSource, sampleDictation } from "../dictation/mock-source";
 import type { Microphone } from "../dictation/microphone";
 import { changeChoice, deviceVoice } from "../read-aloud/choice";
+import { createPlayer } from "../read-aloud/player";
 import { createMockSource } from "../sessions/mock";
-import { getOverlays } from "../shell/overlays";
+import type { MockAgent } from "../sessions/mock-agent";
+import { getOverlays, openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { openSession } from "../test/git";
 import { project, session } from "../test/sessions";
 import { chunks, hush, joined, voice } from "../test/sound";
+import { dictationTranscriber, microphoneEars, playerMouth } from "./ports";
+import { changeConversationSettings, defaultSettings, readConversationSettings } from "./settings";
 import { leftNote } from "./VoiceConversation";
 
 const spoken: string[] = [];
@@ -54,11 +58,32 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const answeringAgent: MockAgent = {
+  reply: () => [
+    {
+      delay: 0,
+      add: {
+        id: "r1",
+        kind: "agent",
+        author: "Codex",
+        model: null,
+        text: "All tests pass.",
+        streaming: false,
+      },
+    },
+    { delay: 0, state: "done" },
+  ],
+  followUp: () => [],
+};
+
 async function setup({
   model = "ready",
   fields = {},
 }: { model?: "ready" | "absent"; fields?: Parameters<typeof session>[1] } = {}) {
-  const source = createMockSource({ projects: [project("p1")], sessions: [session("a", fields)] });
+  const source = createMockSource(
+    { projects: [project("p1")], sessions: [session("a", fields)] },
+    { agent: answeringAgent },
+  );
   const ticks = new Set<() => void>();
   let chunk: (samples: Int16Array) => void = () => {};
   const stop = vi.fn(async () => {});
@@ -98,17 +123,41 @@ async function setup({
 
 const panel = () => screen.getByRole("region", { name: "Voice conversation" });
 const phase = () => panel().getAttribute("data-phase");
+const conversationButton = () => screen.findByRole("button", { name: "Voice conversation" });
 
-test("the button shows in an empty message box, and a conversation sends what is said and reads the answer", async () => {
+function scrollable(region: HTMLElement) {
+  let top = 0;
+  Object.defineProperties(region, {
+    scrollHeight: { configurable: true, get: () => 2000 },
+    clientHeight: { configurable: true, get: () => 500 },
+    scrollTop: {
+      configurable: true,
+      get: () => top,
+      set: (value: number) => {
+        top = Math.max(0, Math.min(value, 1500));
+      },
+    },
+  });
+}
+
+test("a conversation sends what is said, takes the timeline to its end, reads the answer and ends on Escape", async () => {
   const { send, start, stop, tick, speak } = await setup();
-  const button = await screen.findByRole("button", { name: "Voice conversation" });
+  const region = screen.getByRole("region", { name: "Conversation" });
+  scrollable(region);
+  region.scrollTop = 1500;
+  fireEvent.scroll(region);
+  fireEvent.wheel(region, { deltaY: -100 });
+  region.scrollTop = 300;
+  fireEvent.scroll(region);
+  expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
+
+  await conversationButton();
   fireEvent.change(screen.getByLabelText("Message"), { target: { value: "typed" } });
   expect(screen.queryByRole("button", { name: "Voice conversation" })).toBeNull();
   fireEvent.change(screen.getByLabelText("Message"), { target: { value: "" } });
   await act(async () => {
-    fireEvent.click(await screen.findByRole("button", { name: "Voice conversation" }));
+    fireEvent.click(await conversationButton());
   });
-  expect(button).toBeTruthy();
   await waitFor(() => expect(phase()).toBe("listening"));
   expect(start.mock.calls[0]![4]).toBe(true);
   expect(within(panel()).getByText("Listening")).toBeTruthy();
@@ -119,8 +168,10 @@ test("the button shows in an empty message box, and a conversation sends what is
   expect(phase()).toBe("writing");
   await tick();
   await waitFor(() => expect(send).toHaveBeenCalledWith("a", "Run the tests", "start"));
-  await waitFor(() => expect(phase()).toBe("speaking"), { timeout: 5000 });
-  expect(spoken.length).toBeGreaterThan(0);
+  expect(region.scrollTop).toBe(1500);
+  expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+  await waitFor(() => expect(phase()).toBe("speaking"));
+  expect(spoken.join(" ")).toContain("All tests pass.");
   expect(screen.queryByRole("group", { name: "Reading aloud" })).toBeNull();
   await act(async () => {
     for (const end of ending.splice(0)) end();
@@ -133,10 +184,17 @@ test("the button shows in an empty message box, and a conversation sends what is
   expect(stop).toHaveBeenCalled();
 });
 
-test("mute closes the microphone and End ends the conversation", async () => {
+test("the panel takes the focus, mute and pause work, the dictation shortcut opens no second microphone, and End returns to the message box", async () => {
   const { start, stop, user } = await setup();
-  await user.click(await screen.findByRole("button", { name: "Voice conversation" }));
+  await user.click(await conversationButton());
   await waitFor(() => expect(phase()).toBe("listening"));
+  expect(panel().contains(document.activeElement)).toBe(true);
+  await act(async () => {
+    fireEvent.keyDown(window, { key: "D", code: "KeyD", ctrlKey: true, shiftKey: true });
+  });
+  expect(start).toHaveBeenCalledOnce();
+  expect(phase()).toBe("listening");
+
   await user.click(within(panel()).getByRole("button", { name: "Mute" }));
   expect(stop).toHaveBeenCalledOnce();
   expect(within(panel()).getByText("Muted")).toBeTruthy();
@@ -149,25 +207,6 @@ test("mute closes the microphone and End ends the conversation", async () => {
   await user.click(within(panel()).getByRole("button", { name: "End" }));
   expect(screen.queryByRole("region", { name: "Voice conversation" })).toBeNull();
   expect(stop).toHaveBeenCalledTimes(3);
-});
-
-test("the dictation shortcut opens no second microphone while a conversation listens", async () => {
-  const { start, user } = await setup();
-  await user.click(await screen.findByRole("button", { name: "Voice conversation" }));
-  await waitFor(() => expect(phase()).toBe("listening"));
-  await act(async () => {
-    fireEvent.keyDown(window, { key: "D", code: "KeyD", ctrlKey: true, shiftKey: true });
-  });
-  expect(start).toHaveBeenCalledOnce();
-  expect(phase()).toBe("listening");
-});
-
-test("starting a conversation puts the focus in its panel, and ending it puts it in the message box", async () => {
-  const { user } = await setup();
-  await user.click(await screen.findByRole("button", { name: "Voice conversation" }));
-  await waitFor(() => expect(phase()).toBe("listening"));
-  expect(panel().contains(document.activeElement)).toBe(true);
-  await user.click(within(panel()).getByRole("button", { name: "End" }));
   expect(document.activeElement).toBe(screen.getByLabelText("Message"));
 });
 
@@ -175,7 +214,7 @@ test("a spoken message is not sent to a session whose worktree is missing, and s
   const { send, user, speak, tick } = await setup({
     fields: { worktree: { branch: "work", state: "missing" } },
   });
-  await user.click(await screen.findByRole("button", { name: "Voice conversation" }));
+  await user.click(await conversationButton());
   await waitFor(() => expect(phase()).toBe("listening"));
   await speak(joined(hush(600), voice(1200), hush(1200)));
   await tick();
@@ -185,27 +224,23 @@ test("a spoken message is not sent to a session whose worktree is missing, and s
 
 test("leaving the session ends the conversation and closes the microphone", async () => {
   const { stop, user } = await setup();
-  await user.click(await screen.findByRole("button", { name: "Voice conversation" }));
+  await user.click(await conversationButton());
   await waitFor(() => expect(phase()).toBe("listening"));
   await user.click(screen.getByRole("button", { name: /New session/ }));
   await waitFor(() => expect(stop).toHaveBeenCalled());
   await openSession("a");
   expect(await within(panel()).findByText(leftNote)).toBeTruthy();
   await user.click(within(panel()).getByRole("button", { name: "Close" }));
-  expect(await screen.findByRole("button", { name: "Voice conversation" })).toBeTruthy();
+  expect(await conversationButton()).toBeTruthy();
   expect(screen.queryByRole("region", { name: "Voice conversation" })).toBeNull();
 });
 
-test("without a dictation model or a voice, the button leads to the missing setting", async () => {
+test("without a dictation model, the button opens Dictation, says why, focuses getting the model, and its tooltip stays hidden when focus comes back", async () => {
   const { user } = await setup({ model: "absent" });
-  await user.click(await screen.findByRole("button", { name: "Voice conversation" }));
+  const button = await conversationButton();
+  await user.click(button);
   expect(getOverlays().settings).toBe("dictation");
   expect(screen.queryByRole("region", { name: "Voice conversation" })).toBeNull();
-});
-
-test("without a dictation model, Dictation says why and puts the focus on getting the chosen model", async () => {
-  const { user } = await setup({ model: "absent" });
-  await user.click(await screen.findByRole("button", { name: "Voice conversation" }));
   const page = await screen.findByRole("dialog", { name: "Dictation" });
   expect(
     within(page).getByText("A voice conversation needs a dictation model on this connection."),
@@ -213,18 +248,21 @@ test("without a dictation model, Dictation says why and puts the focus on gettin
   await waitFor(() =>
     expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Download /),
   );
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(button));
+  await act(async () => {});
+  expect(document.querySelector(".floating-layer")).toBeNull();
 });
 
 test("without a voice, the button leads to the Read aloud settings", async () => {
   vi.stubGlobal("speechSynthesis", undefined);
   const { user } = await setup();
-  await user.click(await screen.findByRole("button", { name: "Voice conversation" }));
+  await user.click(await conversationButton());
   expect(getOverlays().settings).toBe("read-aloud");
 });
 
-test("the settings page sets the pause and how much of an answer is read", async () => {
+test("the settings page sets the pause and how much of an answer is read, and a bad saved value falls back to the defaults", async () => {
   const { user } = await setup();
-  const { openSettings } = await import("../shell/overlays");
   act(() => openSettings("conversation"));
   const page = await screen.findByRole("dialog", { name: "Voice conversation" });
   await user.click(within(page).getByRole("combobox", { name: "Pause that ends a message" }));
@@ -235,49 +273,115 @@ test("the settings page sets the pause and how much of an answer is read", async
     pauseMs: 1800,
     read: "first",
   });
+  changeConversationSettings({ pauseMs: 1800, read: "first" });
+  expect(readConversationSettings()).toEqual({ pauseMs: 1800, read: "first" });
+  localStorage.setItem("whaleshark.conversation", JSON.stringify({ pauseMs: 5, read: "all" }));
+  expect(readConversationSettings()).toEqual(defaultSettings);
+  localStorage.setItem("whaleshark.conversation", "{");
+  expect(readConversationSettings()).toEqual(defaultSettings);
 });
 
-test("a spoken message takes the timeline to its end, as a typed one does", async () => {
-  const { send, tick, speak } = await setup();
-  const region = screen.getByRole("region", { name: "Conversation" });
-  const sizes = { scrollHeight: 2000, clientHeight: 500 };
-  let top = 0;
-  Object.defineProperties(region, {
-    scrollHeight: { configurable: true, get: () => sizes.scrollHeight },
-    clientHeight: { configurable: true, get: () => sizes.clientHeight },
-    scrollTop: {
-      configurable: true,
-      get: () => top,
-      set: (value: number) => {
-        top = Math.max(0, Math.min(value, sizes.scrollHeight - sizes.clientHeight));
+describe("the ports", () => {
+  async function settle() {
+    for (let index = 0; index < 20; index++) await Promise.resolve();
+  }
+
+  function dictation({ busy = false } = {}) {
+    const ticks = new Set<() => void>();
+    const source = createMockDictationSource({
+      pieces: ["Check the", "build"],
+      initial: { ...sampleDictation(), dictating: busy },
+      ticker: (tick) => {
+        ticks.add(tick);
+        return () => ticks.delete(tick);
       },
-    },
-  });
-  region.scrollTop = 1500;
-  fireEvent.scroll(region);
-  fireEvent.wheel(region, { deltaY: -100 });
-  region.scrollTop = 300;
-  fireEvent.scroll(region);
-  expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
+    });
+    const tick = async () => {
+      for (const run of ticks) run();
+      await settle();
+    };
+    return {
+      source,
+      tick,
+      audio: vi.spyOn(source, "audio"),
+      cancel: vi.spyOn(source, "cancel"),
+    };
+  }
 
-  await act(async () => {
-    fireEvent.click(await screen.findByRole("button", { name: "Voice conversation" }));
-  });
-  await waitFor(() => expect(phase()).toBe("listening"));
-  await speak(joined(hush(600), voice(1200), hush(1200)));
-  await tick();
-  await waitFor(() => expect(send).toHaveBeenCalled());
-  expect(region.scrollTop).toBe(1500);
-  expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
-});
+  test("the transcriber sends audio in order and joins the pieces, a busy dictation fails with where it is in use, and a cancelled one sends no more audio", async () => {
+    const joining = dictation();
+    const transcribed = dictationTranscriber(joining.source, "Workstation", () => ({})).begin();
+    transcribed.audio(new Int16Array(4));
+    await settle();
+    await joining.tick();
+    transcribed.audio(new Int16Array(6));
+    const text = transcribed.finish();
+    await settle();
+    await joining.tick();
+    expect(await text).toBe("Check the build");
+    expect(joining.audio.mock.calls.map(([chunk]) => chunk.seq)).toEqual([0, 1]);
 
-test("the button's tooltip stays hidden when focus comes back to it from closing Settings", async () => {
-  const { user } = await setup({ model: "absent" });
-  const button = await screen.findByRole("button", { name: "Voice conversation" });
-  await user.click(button);
-  await screen.findByRole("dialog", { name: "Dictation" });
-  await user.keyboard("{Escape}");
-  await waitFor(() => expect(document.activeElement).toBe(button));
-  await act(async () => {});
-  expect(document.querySelector(".floating-layer")).toBeNull();
+    const busy = dictation({ busy: true });
+    const refused = dictationTranscriber(busy.source, "Workstation", () => ({})).begin();
+    refused.audio(new Int16Array(4));
+    await expect(refused.finish()).rejects.toThrow("Dictation is in use on Workstation");
+
+    const { source, audio, cancel } = dictation();
+    const transcription = dictationTranscriber(source, "Workstation", () => ({})).begin();
+    await settle();
+    transcription.cancel();
+    transcription.audio(new Int16Array(4));
+    await settle();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(audio).not.toHaveBeenCalled();
+  });
+
+  test("the ears say why the microphone cannot open", async () => {
+    const blocked: Microphone = {
+      start: async () => {
+        throw new DOMException("No", "NotFoundError");
+      },
+      inputs: async () => [],
+      watchInputs: () => () => {},
+    };
+    await expect(microphoneEars(blocked, {}).open(vi.fn(), vi.fn())).rejects.toThrow(
+      "No microphone found.",
+    );
+  });
+
+  test("the mouth tells done, stopped and a failure apart", async () => {
+    function player({ fail = false } = {}) {
+      const ends: (() => void)[] = [];
+      const synthesis = {
+        getVoices: () => [{ voiceURI: "v1", default: true, localService: true }],
+        speak(utterance: Utterance) {
+          if (fail) utterance.onerror?.({ error: "synthesis-failed" });
+          else ends.push(() => utterance.onend?.());
+        },
+        cancel: () => {
+          for (const end of ends.splice(0)) end();
+        },
+        pause() {},
+        resume() {},
+      } as unknown as SpeechSynthesis;
+      const made = createPlayer({
+        sourceFor: () => undefined,
+        output: () => null,
+        speech: () => synthesis,
+      });
+      return { mouth: playerMouth(made, "s1"), ends };
+    }
+    const { mouth, ends } = player();
+    const done = mouth.say([{ text: "All green.", leaf: 0 }], "a1");
+    await settle();
+    ends.shift()!();
+    expect(await done).toBe("done");
+    const stopped = mouth.say([{ text: "Long. Answer.", leaf: 0 }]);
+    await settle();
+    mouth.stop();
+    expect(await stopped).toBe("stopped");
+    expect(await player({ fail: true }).mouth.say([{ text: "Hello.", leaf: 0 }])).toEqual({
+      failure: "This device could not say it.",
+    });
+  });
 });
