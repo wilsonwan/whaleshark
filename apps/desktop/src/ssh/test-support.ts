@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { vi } from "vite-plus/test";
-import type { ServerConnection } from "../server-connection";
+import type { Backoff, ServerConnection } from "../server-connection";
 import type { ConnectionState } from "../server-state";
 import type { MachineEntry } from "./entry";
 import type { Spawn } from "./run-limited";
@@ -16,6 +16,8 @@ export const serverMain = fileURLToPath(new URL("../../../server/src/main.ts", i
 export const serverTestEntry = fileURLToPath(
   new URL("../../../server/src/test-entry.ts", import.meta.url),
 );
+
+export const fastBackoff: Backoff = { firstWaitMs: 10, longestWaitMs: 50, stableMs: 60_000 };
 
 export const entry: MachineEntry = {
   id: "0123456789ab",

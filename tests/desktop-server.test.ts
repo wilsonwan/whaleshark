@@ -13,7 +13,7 @@ import {
   type ServerProcess,
 } from "../apps/server/src/test-support";
 import { noArchived } from "../apps/web/src/sessions/data";
-import { connectDesktop, live, status, until, type Desktop } from "./desktop-support";
+import { connectDesktop, fastBackoff, live, status, until, type Desktop } from "./desktop-support";
 
 let folder: { path: string; remove: () => Promise<void> };
 let dataDir: string;
@@ -37,7 +37,7 @@ afterAll(removeIsolatedEnvironment);
 
 describe("the desktop app and a real server", () => {
   test("connects, keeps its data across a stop and a kill, and catches up after a lost connection", async () => {
-    desktop = connectDesktop(socketPath);
+    desktop = connectDesktop(socketPath, fastBackoff);
     await until(() => status(desktop!).state.state === "not-running", "not-running");
 
     server = await startListening(dataDir);
@@ -150,7 +150,7 @@ describe("projects through a real server", () => {
     await mkdir(join(home, "notes"));
     const realHome = await realpath(home);
     server = await startWithHome(home);
-    desktop = connectDesktop(socketPath);
+    desktop = connectDesktop(socketPath, fastBackoff);
     const first = await live(desktop);
     const { source } = desktop;
 
