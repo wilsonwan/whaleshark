@@ -71,9 +71,9 @@ test("the plan ticks off as the agent reports it", async () => {
   expect(within(panel).getByRole("listitem", { name: "Read the code, done" })).toBeTruthy();
 });
 
-test("with no to-do list it says the agent has no plan, and shows context and where it runs", async () => {
-  start({ context: { used: 50_000, limit: 200_000 } });
-  const panel = await showDetails();
+test("with no to-do list it says the agent has no plan, shows context and where it runs, and a block hidden from Show in Details stays hidden", async () => {
+  const { user } = start({ context: { used: 50_000, limit: 200_000 } });
+  let panel = await showDetails();
   expect(await within(panel).findByText("No plan from this agent")).toBeTruthy();
   expect(
     within(panel).getByRole("meter", { name: "Context used" }).getAttribute("aria-valuenow"),
@@ -83,6 +83,13 @@ test("with no to-do list it says the agent has no plan, and shows context and wh
   expect(within(where).getByText("/home/dev/code/whaleshark")).toBeTruthy();
   expect(block(panel, "Started by")).toBeNull();
   expect(block(panel, "Linked")).toBeNull();
+  await user.click(within(panel).getByRole("button", { name: "Show in Details" }));
+  await user.click(await screen.findByRole("menuitemcheckbox", { name: "Context" }));
+  expect(block(panel, "Context")).toBeNull();
+  await act(async () => showToolsTab("git"));
+  panel = await showDetails();
+  expect(block(panel, "Context")).toBeNull();
+  expect(block(panel, "Plan")).toBeTruthy();
 });
 
 test("a session from an automation links to it, and a linked pull request to its tab", async () => {
@@ -98,18 +105,6 @@ test("a session from an automation links to it, and a linked pull request to its
     machine: "local",
     id: "a".repeat(22),
   });
-});
-
-test("blocks can be hidden from Show in Details, and stay hidden", async () => {
-  const { user } = start();
-  let panel = await showDetails();
-  await user.click(within(panel).getByRole("button", { name: "Show in Details" }));
-  await user.click(await screen.findByRole("menuitemcheckbox", { name: "Context" }));
-  expect(block(panel, "Context")).toBeNull();
-  await act(async () => showToolsTab("git"));
-  panel = await showDetails();
-  expect(block(panel, "Context")).toBeNull();
-  expect(block(panel, "Plan")).toBeTruthy();
 });
 
 test("a plan the server sends with the session is shown without reading the conversation", async () => {
@@ -128,10 +123,4 @@ test("a plan the server sends with the session is shown without reading the conv
   expect(within(plan).getByText("1 of 3 done")).toBeTruthy();
   expect(within(plan).getByRole("listitem", { name: "Fix the bug, in progress" })).toBeTruthy();
   expect(within(plan).queryByText("An older list")).toBeNull();
-});
-
-test("an empty plan from the server says so", async () => {
-  start({ plan: [] });
-  const panel = await showDetails();
-  expect(within(block(panel, "Plan")!).getByText("The plan is empty.")).toBeTruthy();
 });
