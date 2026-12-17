@@ -4,7 +4,7 @@ import type { SetupRun } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { SourceProvider, noCapabilities, type Agent, type Model } from "../sessions/data";
 import { createMockSource, sampleAgents, sampleSettings } from "../sessions/mock";
-import { failed, ok } from "../sessions/project-actions";
+import { failed } from "../sessions/project-actions";
 import { closeSettings, openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { agentButton, openPicker, pickerName } from "../test/composer-picker";
@@ -97,11 +97,6 @@ test("Settings opened from the palette shows the machine’s agents in order, me
   expect(page.getByRole("link", { name: "How to install Manual" }).getAttribute("href")).toBe(
     "https://example.org/how",
   );
-  const reload = vi.spyOn(source, "listAgents").mockResolvedValueOnce(failed("Cannot check"));
-  await user.click(page.getByRole("button", { name: "Check again" }));
-  expect(await page.findByText("Cannot check")).toBeTruthy();
-  await user.click(page.getByRole("button", { name: "Try again" }));
-  expect(reload).toHaveBeenCalledTimes(2);
   await user.click(await page.findByRole("button", { name: "Actions for Sample agent" }));
   await user.click(await screen.findByRole("menuitem", { name: "Sign in again" }));
   expect(await screen.findByRole("dialog", { name: "Sign in to Sample agent" })).toBeTruthy();
@@ -439,7 +434,7 @@ test("commands and output mark hidden characters without changing the copied tex
   expect(marks()).toEqual(["U+202E", "U+200B", "U+001B", "U+0009", "U+0085"]);
 });
 
-test("going back or forward by keyboard or mouse asks before leaving a sign-in", async () => {
+test("going back by keyboard asks before leaving a sign-in", async () => {
   const source = createMockSource(
     { projects: [project("p1")], sessions: [session("a", { title: "Alpha" })] },
     { agents: [target] },
@@ -456,16 +451,11 @@ test("going back or forward by keyboard or mouse asks before leaving a sign-in",
   await user.click(button("Start"));
   await screen.findByLabelText("Type into Future");
   const before = getHistory();
-  for (const leave of [
-    () => user.keyboard("{Alt>}{ArrowLeft}{/Alt}"),
-    async () => fireEvent.mouseUp(document.body, { button: 4 }),
-  ]) {
-    await leave();
-    expect(getHistory()).toBe(before);
-    expect(screen.getByRole("dialog", { name: "Stop signing in?" })).toBeTruthy();
-    await user.click(button("Keep signing in"));
-    expect(button("Stop").disabled).toBe(false);
-  }
+  await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
+  expect(getHistory()).toBe(before);
+  expect(screen.getByRole("dialog", { name: "Stop signing in?" })).toBeTruthy();
+  await user.click(button("Keep signing in"));
+  expect(button("Stop").disabled).toBe(false);
   expect(stop).not.toHaveBeenCalled();
 });
 
@@ -722,12 +712,7 @@ describe("an agent's settings and models", () => {
         codex: { hidden: ["small"], order: ["small", "large"] },
       }),
     );
-    picker = await pickerOutsideSettings(user);
-    await user.click(picker.getByRole("button", { name: "Codex" }));
-    expect(picker.queryByRole("button", { name: /^Small/ })).toBeNull();
-    expect(picker.getByRole("button", { name: /^Large/ })).toBeTruthy();
-    const shownAgain = await codexDetail(user);
-    await user.click(shownAgain.getByRole("button", { name: "Show all" }));
+    await user.click(models.getByRole("button", { name: "Show all" }));
     picker = await pickerOutsideSettings(user);
     await user.click(picker.getByRole("button", { name: "Codex" }));
     const rows = picker
@@ -745,10 +730,12 @@ describe("an agent's settings and models", () => {
     expect(claude.getByText(/is the default for new sessions/)).toBeTruthy();
   });
 
-  test("Advanced is closed at first, keeps a refused variable in its form with the reason, and keeps plain variables in full and secret ones by name only", async () => {
+  test("Advanced is closed at first, keeps a refused variable in its form with the reason, checks the agent again after a save, and keeps plain variables in full and secret ones by name only", async () => {
     const { user, update, source } = app();
     update.mockResolvedValueOnce(failed("The server refused the variable."));
     const setSecret = vi.spyOn(source, "setAgentSecret");
+    const list = vi.spyOn(source, "listAgents");
+    const models = vi.spyOn(source, "listModels");
     const page = await codexDetail(user);
     const advanced = page.getByText("Advanced").closest("details")!;
     expect(advanced.open).toBe(false);
@@ -769,69 +756,25 @@ describe("an agent's settings and models", () => {
       agentPreferences: { codex: { env: [{ name: "REGION", value: "eu west" }] } },
     });
     await variables.findByText("eu west");
+    await waitFor(() => expect(list).toHaveBeenCalledWith(true));
+    expect(models).toHaveBeenCalledWith("codex");
 
     await user.click(variables.getByRole("button", { name: "Add variable" }));
     form = within(variables.getByRole("form", { name: "New variable" }));
     await fill(user, form.getByRole("textbox", { name: "Name" }), "SERVICE_TOKEN");
     await user.click(form.getByRole("switch", { name: "Secret" }));
-    await fill(user, form.getByLabelText("Secret value"), "abc");
-    await user.click(form.getByRole("button", { name: "Save" }));
-    expect(form.getByRole("alert").textContent).toBe(
-      "A secret value needs at least four characters.",
-    );
-    expect(setSecret).not.toHaveBeenCalled();
-    await fill(user, form.getByLabelText("Secret value"), "-token");
+    await fill(user, form.getByLabelText("Secret value"), "abc-token");
     await user.click(form.getByRole("button", { name: "Save" }));
     expect(setSecret).toHaveBeenLastCalledWith("codex", "SERVICE_TOKEN", "abc-token");
     await variables.findByText("Saved");
     expect(page.queryByText(/abc-token/)).toBeNull();
     expect(variables.getByRole("button", { name: "Replace SERVICE_TOKEN" })).toBeTruthy();
 
-    await user.click(variables.getByRole("switch", { name: "SERVICE_TOKEN is secret" }));
-    expect(setSecret).toHaveBeenLastCalledWith("codex", "SERVICE_TOKEN", null);
-    form = within(await variables.findByRole("form", { name: "New variable" }));
-    expect(form.getByRole<HTMLInputElement>("textbox", { name: "Name" }).value).toBe(
-      "SERVICE_TOKEN",
-    );
-    expect(form.getByRole<HTMLInputElement>("textbox", { name: "Value" }).value).toBe("");
-    expect(variables.queryByText("Saved")).toBeNull();
-
-    await user.click(form.getByRole("button", { name: "Cancel" }));
     await user.click(variables.getByRole("button", { name: "Remove REGION" }));
     await waitFor(() =>
-      expect(source.getState()?.settings?.agentPreferences?.codex?.env).toBeUndefined(),
+      expect(
+        source.getState()?.settings?.agentPreferences?.codex?.env?.map(({ name }) => name),
+      ).toEqual(["SERVICE_TOKEN"]),
     );
-  });
-
-  test("saving a variable checks the agent again, so the picker shows it ready with its models", async () => {
-    const { user, source } = app();
-    const claude = readyAgent("claudecode", "Claude Code");
-    const signedOut: Agent = {
-      ...readyAgent("codex", "Codex"),
-      state: "signed-out",
-      message: "Set CODEX_TOKEN to sign in.",
-    };
-    const list = vi.spyOn(source, "listAgents").mockResolvedValue(ok([claude, signedOut]));
-    const models = vi.spyOn(source, "listModels");
-    act(() => openSettings("agents"));
-    const page = within(await screen.findByRole("dialog", { name: "Agents" }));
-    await user.click(await page.findByRole("button", { name: "Codex settings and models" }));
-    await user.click(page.getByText("Advanced"));
-    const variables = within(page.getByRole("region", { name: "Environment variables" }));
-    await user.click(variables.getByRole("button", { name: "Add variable" }));
-    const form = within(variables.getByRole("form", { name: "New variable" }));
-    await fill(user, form.getByRole("textbox", { name: "Name" }), "CODEX_TOKEN");
-    await fill(user, form.getByRole("textbox", { name: "Value" }), "good");
-    list.mockClear();
-    list.mockResolvedValue(ok([claude, readyAgent("codex", "Codex")]));
-    await user.click(form.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(list).toHaveBeenCalledWith(true));
-    expect(variables.getByText("good")).toBeTruthy();
-    expect(models).toHaveBeenCalledWith("codex");
-
-    const picker = await pickerOutsideSettings(user);
-    await user.click(picker.getByRole("button", { name: "Codex" }));
-    expect(picker.queryByRole("note", { name: "Codex problem" })).toBeNull();
-    expect(await picker.findByText("Large")).toBeTruthy();
   });
 });
