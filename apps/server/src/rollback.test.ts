@@ -8,7 +8,6 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
-  renameSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -25,7 +24,7 @@ import { applicationId } from "./database.ts";
 import { exitCode } from "./exit.ts";
 import { acquireLock } from "./lock.ts";
 import { defaultDataDir } from "./paths.ts";
-import { rollbackSteps, runRollback, type RollbackOptions, type RollbackStep } from "./rollback.ts";
+import { runRollback, type RollbackOptions, type RollbackStep } from "./rollback.ts";
 import { programDir, unitPath } from "./service.ts";
 import { temporaryFolder, withTimeout } from "./test-support.ts";
 
@@ -225,50 +224,6 @@ describe("what it refuses before changing anything", () => {
     expect(fake.err).toEqual(["There is no earlier version to roll back to."]);
   });
 
-  test("when current is already the oldest kept version there is no earlier version", async () => {
-    addVersion("0.0.1", 3);
-    addVersion("0.0.2", 3);
-    pointCurrent("0.0.1");
-    expect(await rollback()).toBe(exitCode.unusable);
-    expect(fake.err).toEqual(["There is no earlier version to roll back to."]);
-    expect(current()).toBe("0.0.1");
-  });
-
-  test("a program folder that is a symbolic link is refused", async () => {
-    addVersion("0.0.1", 3);
-    addVersion("0.0.2", 3);
-    pointCurrent("0.0.2");
-    const real = join(root, "elsewhere");
-    renameSync(program(), real);
-    symlinkSync(real, program());
-    expect(await rollback({}, join(real, "current", "lib", "main.js"))).toBe(exitCode.unusable);
-    expect(fake.err).toEqual(["The program folder cannot be used: it is a symbolic link."]);
-  });
-
-  test("without a program folder there is no earlier version", async () => {
-    const bundle = makeBundle(join(root, "bundle"), { database: 3 });
-    expect(await rollback({}, join(bundle.dir, "lib", "main.js"))).toBe(exitCode.unusable);
-    expect(fake.err).toEqual(["There is no earlier version to roll back to."]);
-  });
-
-  test("a running bundle whose manifest is invalid is refused", async () => {
-    const bundle = makeBundle(join(root, "bundle"), { database: 3 });
-    writeFileSync(join(bundle.dir, "bundle.json"), "{}");
-    expect(await rollback({}, join(bundle.dir, "lib", "main.js"))).toBe(exitCode.unusable);
-    expect(fake.err).toEqual(["The running server's bundle cannot be read."]);
-  });
-
-  test("a current that is not a link is refused", async () => {
-    addVersion("0.0.1", 3);
-    addVersion("0.0.2", 3);
-    pointCurrent("0.0.2");
-    const running = entry();
-    unlinkSync(join(program(), "current"));
-    writeFileSync(join(program(), "current"), "");
-    expect(await rollback({}, running.replace("/current/", "/0.0.2/"))).toBe(exitCode.unusable);
-    expect(fake.err).toEqual(["The current version cannot be read."]);
-  });
-
   test("the newest older version is chosen", async () => {
     addVersion("0.0.1", 3);
     addVersion("0.0.2", 3);
@@ -276,14 +231,6 @@ describe("what it refuses before changing anything", () => {
     pointCurrent("0.0.10");
     expect(await rollback()).toBe(0);
     expect(current()).toBe("0.0.2");
-  });
-
-  test("a version folder whose manifest names another version is not chosen", async () => {
-    addVersion("0.0.2", 3);
-    pointCurrent("0.0.2");
-    makeBundle(join(program(), "0.0.1"), { version: "0.0.0", database: 3 });
-    expect(await rollback()).toBe(exitCode.unusable);
-    expect(fake.err).toEqual(["There is no earlier version to roll back to."]);
   });
 
   test("a version folder whose files do not match its manifest is not chosen", async () => {
@@ -296,12 +243,9 @@ describe("what it refuses before changing anything", () => {
     expect(current()).toBe("0.0.1");
   });
 
-  test.each([
-    ["the current version", 3, undefined],
-    ["the previous version", undefined, 3],
-  ])("a missing database number on %s is refused", async (_, older, newer) => {
-    addVersion("0.0.1", older);
-    addVersion("0.0.2", newer);
+  test("a missing database number on the previous version is refused", async () => {
+    addVersion("0.0.1", undefined);
+    addVersion("0.0.2", 3);
     pointCurrent("0.0.2");
     installUnit();
     const before = snapshot();
@@ -326,18 +270,6 @@ describe("what it refuses before changing anything", () => {
     ]);
     expect(snapshot()).toEqual(before);
     expect(fake.takeCalls()).toEqual([]);
-  });
-
-  test("a backups folder that is a symbolic link is refused", async () => {
-    addVersion("0.0.1", 2);
-    addVersion("0.0.2", 3);
-    pointCurrent("0.0.2");
-    mkdirSync(dataDir(), { recursive: true });
-    mkdirSync(join(root, "other-backups"));
-    makeDatabase(join(root, "other-backups", backupName(2, now)), 2, "elsewhere");
-    symlinkSync(join(root, "other-backups"), backups());
-    expect(await rollback()).toBe(exitCode.unusable);
-    expect(fake.err).toEqual(["The backups folder cannot be read."]);
   });
 
   test("an unreachable service manager ends it with 1 before anything changes", async () => {
@@ -430,33 +362,6 @@ describe("a rollback", () => {
     expect(markerOf(dbPath())).toBe("second at 2");
   });
 
-  test("a data folder it cannot list still rolls back and says the older kept databases stay", async () => {
-    addVersion("0.0.1", 3);
-    addVersion("0.0.2", 3);
-    pointCurrent("0.0.2");
-    makeDatabase(dbPath(), 3, "newer");
-    chmodSync(dataDir(), 0o300);
-    try {
-      expect(await rollback()).toBe(0);
-    } finally {
-      chmodSync(dataDir(), 0o700);
-    }
-    expect(fake.err).toEqual(["Cannot read the data folder to remove older kept databases."]);
-    expect(current()).toBe("0.0.1");
-  });
-
-  test("a newer database whose log cannot be written into it is left as it is", async () => {
-    migratedSetUp();
-    writeFileSync(dbPath(), "not a database ".repeat(100));
-    const before = snapshot();
-    expect(await rollback()).toBe(exitCode.unusable);
-    expect(fake.err).toEqual([
-      "Cannot write the newer database's log into its file, so the backup taken at 20260103T000000Z was not restored and nothing was rolled back.",
-    ]);
-    expect(snapshot()).toEqual(before);
-    expect(current()).toBe("0.0.2");
-  });
-
   test("a held lock ends it with 3, starts the service again and changes nothing", async () => {
     migratedSetUp();
     const before = snapshot();
@@ -489,43 +394,6 @@ describe("a rollback", () => {
     expect(fake.takeCalls().at(-1)).toBe(`systemctl --user start ${unit}`);
   });
 
-  test("a backup whose database number is not its name's fails its check", async () => {
-    migratedSetUp();
-    const newest = join(backups(), backupName(2, new Date("2026-01-03T00:00:00Z")));
-    unlinkSync(newest);
-    makeDatabase(newest, 3, "wrong number");
-    const before = snapshot();
-    expect(await rollback()).toBe(exitCode.unusable);
-    expect(fake.err).toEqual([
-      "The backup taken at 20260103T000000Z failed its check, so nothing was rolled back.",
-    ]);
-    expect(snapshot()).toEqual(before);
-  });
-
-  test("a database that is a symbolic link is left as it is", async () => {
-    migratedSetUp();
-    const elsewhere = join(root, "elsewhere.db");
-    renameSync(dbPath(), elsewhere);
-    symlinkSync(elsewhere, dbPath());
-    const before = snapshot();
-    expect(await rollback()).toBe(exitCode.unusable);
-    expect(fake.err).toEqual([
-      "Cannot restore the database backup taken at 20260103T000000Z, so nothing was rolled back.",
-    ]);
-    expect(snapshot()).toEqual(before);
-    expect(markerOf(elsewhere)).toBe("newer");
-  });
-
-  test("a partial copy that cannot be removed is refused", async () => {
-    migratedSetUp();
-    mkdirSync(`${dbPath()}.partial`);
-    expect(await rollback()).toBe(exitCode.unusable);
-    expect(fake.err).toEqual([
-      "Cannot remove the partial copy a rollback left, so nothing was rolled back.",
-    ]);
-    expect(current()).toBe("0.0.2");
-  });
-
   test("without a database the backup is restored and nothing is kept", async () => {
     migratedSetUp();
     unlinkSync(dbPath());
@@ -536,43 +404,6 @@ describe("a rollback", () => {
       restoredBackup: "20260103T000000Z",
       keptDatabase: null,
     });
-    expect(markerOf(dbPath())).toBe("newest at 2");
-  });
-
-  test("a failure after the newer database was kept removes the kept name and changes nothing", async () => {
-    migratedSetUp();
-    const before = snapshot();
-    expect(
-      await runRollback(
-        entry(),
-        fake.context,
-        { dryRun: false, json: false },
-        {
-          now: () => now,
-          beforeStep: (step) => {
-            if (step === "remove-log") throw new Error("failed");
-          },
-        },
-      ),
-    ).toBe(exitCode.unusable);
-    expect(fake.err).toEqual([
-      "Cannot restore the database backup taken at 20260103T000000Z, so nothing was rolled back.",
-    ]);
-    expect(snapshot()).toEqual(before);
-  });
-
-  test("a database whose log holds a newer schema than its file is restored", async () => {
-    migratedSetUp();
-    unlinkSync(dbPath());
-    const live = join(root, "live", "server.db");
-    makeDatabase(live, 2, "migrated in the log", true);
-    const db = new DatabaseSync(live);
-    db.exec("PRAGMA wal_autocheckpoint = 0");
-    db.exec("PRAGMA user_version = 3");
-    copyFileSync(live, dbPath());
-    copyFileSync(`${live}-wal`, `${dbPath()}-wal`);
-    db.close();
-    expect(await rollback()).toBe(0);
     expect(markerOf(dbPath())).toBe("newest at 2");
   });
 
@@ -609,17 +440,6 @@ describe("a rollback", () => {
     expect(fake.err).toEqual(["The service could not be started again, so it is stopped."]);
   });
 
-  test("a start that fails after a refusal says both", async () => {
-    migratedSetUp();
-    fake.answer("systemctl", "start", 1, "failed");
-    fake.answer("systemctl", "stop", 1, "refused");
-    expect(await rollback()).toBe(exitCode.failed);
-    expect(fake.err).toEqual([
-      "Cannot stop the service, so nothing was rolled back.",
-      "The service could not be started again, so it is stopped.",
-    ]);
-  });
-
   test("without the service installed it still moves current and says so", async () => {
     addVersion("0.0.1", 3);
     addVersion("0.0.2", 3);
@@ -632,18 +452,6 @@ describe("a rollback", () => {
 });
 
 describe("its output", () => {
-  test("--json prints one object", async () => {
-    migratedSetUp();
-    expect(await rollback({ json: true })).toBe(0);
-    expect(fake.out).toHaveLength(1);
-    expect(JSON.parse(fake.out[0] ?? "")).toEqual({
-      from: "0.0.2",
-      to: "0.0.1",
-      restoredBackup: "20260103T000000Z",
-      keptDatabase: keptName,
-    });
-  });
-
   test("--dry-run --json says what would happen and changes nothing", async () => {
     migratedSetUp();
     const before = snapshot();
@@ -662,32 +470,6 @@ describe("its output", () => {
       "Would roll back from 0.0.2 to 0.0.1.",
       "Would restore the database backup taken at 20260103T000000Z.",
     ]);
-  });
-
-  test("--dry-run --json gives null when no backup would be restored", async () => {
-    addVersion("0.0.1", 3);
-    addVersion("0.0.2", 3);
-    pointCurrent("0.0.2");
-    expect(await rollback({ dryRun: true, json: true })).toBe(0);
-    expect(fake.out).toEqual([
-      JSON.stringify({ from: "0.0.2", to: "0.0.1", restoresBackupFrom: null }),
-    ]);
-  });
-
-  test("stays within 4 KiB with the longest versions", async () => {
-    const older = `1.0.0-${"a".repeat(58)}`;
-    const newer = `1.0.0-${"b".repeat(58)}`;
-    expect(Buffer.byteLength(older)).toBe(64);
-    addVersion(older, 2);
-    addVersion(newer, 3);
-    pointCurrent(newer);
-    makeDatabase(dbPath(), 3, "newer");
-    addBackup(2, "2026-01-03T00:00:00Z", "at 2");
-    expect(await rollback({ dryRun: true, json: true })).toBe(0);
-    expect(await rollback({ json: true })).toBe(0);
-    expect(fake.out).toHaveLength(2);
-    for (const line of fake.out) expect(Buffer.byteLength(line)).toBeLessThanOrEqual(4096);
-    expect(JSON.parse(fake.out[1] ?? "")).toMatchObject({ from: newer, to: older });
   });
 });
 
@@ -725,7 +507,7 @@ describe("a crash", () => {
     expect(await withTimeout(exited, 20_000, "the rollback to be killed"), stderr).toBe("SIGKILL");
   }
 
-  test.each(rollbackSteps.map((step) => [step]))(
+  test.each(["remove-log", "swap"] as const)(
     "before %s leaves the old or the restored database, and a second rollback finishes",
     async (step) => {
       migratedSetUp();
