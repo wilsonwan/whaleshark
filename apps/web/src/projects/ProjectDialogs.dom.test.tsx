@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ProjectRemoval } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { createMockSource, type MockSource } from "../sessions/mock";
@@ -10,10 +10,12 @@ import {
   type FolderTree,
   type TreeEntry,
 } from "../sessions/mock-folders";
+import type { ConnectionStatus } from "../sessions/data";
 import { ok } from "../sessions/project-actions";
 import { setSidebarGrouping } from "../sessions/sidebar-grouping";
 import { renderApp } from "../test/app";
-import { openSettings } from "../shell/overlays";
+import { connectedState } from "../test/server";
+import { closeAddProject, openSettings } from "../shell/overlays";
 import { project, session } from "../test/sessions";
 import { typedParent, typedPlace } from "./AddProjectDialog";
 
@@ -266,6 +268,52 @@ describe("browsing", () => {
   });
 });
 
+function controllableSource(source: MockSource) {
+  const online: ConnectionStatus = {
+    source: "server",
+    state: connectedState(1),
+    machine: "local",
+    live: true,
+    tooOld: false,
+  };
+  let connection = online;
+  const listeners = new Set<() => void>();
+  const scoped: MockSource = {
+    ...source,
+    machineId: "local",
+    routeKey: "local/1",
+    forMachine: () => scoped,
+    getConnection: () => connection,
+    subscribeConnection: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+  return {
+    scoped,
+    setConnected(connected: boolean) {
+      connection = connected
+        ? online
+        : {
+            source: "server",
+            state: {
+              state: "unavailable",
+              socket: "",
+              machine: "local",
+              connectedBefore: true,
+              message: "Gone",
+            },
+            machine: "local",
+            live: false,
+            tooOld: false,
+          };
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
 describe("typing a path", () => {
   test("the list follows a path as it is typed, and Enter browses it and holds its real path", async () => {
     const { user } = await openDialog();
@@ -281,6 +329,51 @@ describe("typing a path", () => {
     await user.keyboard("~/beta{Enter}");
     await browsed("/home/u/beta");
     expect(field().value).toBe("/home/u/beta");
+  });
+
+  test("the followed path follows a connection change during the typing delay, does not browse while disconnected, and stops after the dialog closes", async () => {
+    const control = controllableSource(testSource());
+    const { user } = renderApp({ source: control.scoped });
+    await user.click(screen.getByRole("button", { name: "Add project" }));
+    await screen.findByRole("dialog", { name: "Add project" });
+    await browsed("/home/u", "local");
+    const listing = vi.spyOn(control.scoped, "listFolder");
+    const advance = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      act(() => control.setConnected(false));
+      fireEvent.change(field(), { target: { value: "~/beta/" } });
+      act(() => control.setConnected(true));
+      await advance(300);
+      expect(list().getAttribute("aria-label")).toBe("Folders in /home/u/beta on local");
+
+      fireEvent.click(within(dialog()).getByRole("button", { name: "Home" }));
+      await advance(0);
+      fireEvent.change(field(), { target: { value: "/home/u/alpha/" } });
+      act(() => control.setConnected(false));
+      listing.mockClear();
+      await advance(300);
+      expect(listing).not.toHaveBeenCalled();
+      expect(list().getAttribute("aria-busy")).toBe("false");
+      expect(list().getAttribute("aria-label")).toBe("Folders in /home/u on local");
+
+      act(() => control.setConnected(true));
+      await advance(300);
+      expect(list().getAttribute("aria-label")).toBe("Folders in /home/u/alpha on local");
+
+      listing.mockClear();
+      fireEvent.change(field(), { target: { value: "~/beta/inner" } });
+      act(() => closeAddProject());
+      await advance(300);
+      expect(listing).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("a failed listing shows its message and keeps the field while Up still works, and a relative path is refused", async () => {

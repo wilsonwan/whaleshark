@@ -188,6 +188,7 @@ export function FolderDialog({
   const list = useRef<HTMLDivElement>(null);
   const [shown, setShown] = useState<Shown>({ location: "~", listing: null, failure: null });
   const [hidden, setHidden] = useState(false);
+  const [typed, setTyped] = useState<{ folder: string; pick?: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [showLoading, setShowLoading] = useState(false);
   const [selected, setSelectedState] = useState<string | null>(null);
@@ -199,8 +200,6 @@ export function FolderDialog({
   const [addFailure, setAddFailure] = useState<string | null>(null);
   const generation = useRef(0);
   const mounted = useRef(true);
-  const following = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(following.current), []);
 
   useLayoutEffect(() => {
     if (abandoned && open && addProject) closeAddProject();
@@ -246,6 +245,7 @@ export function FolderDialog({
     fieldNow.current = text;
     setFieldState(text);
     setAddFailure(null);
+    setTyped(null);
   };
   const setSelected = (path: string | null) => {
     selectedNow.current = path;
@@ -260,7 +260,6 @@ export function FolderDialog({
     pick?: string,
   ) {
     if (!live) return;
-    clearTimeout(following.current);
     const asked = ++generation.current;
     pending.current = { path, fill, snapshot, pick };
     setLoading(true);
@@ -315,6 +314,9 @@ export function FolderDialog({
         shown.listing?.path ?? (shown.location === "~" ? picker?.parent : shown.location),
       );
   });
+  const followTyped = useEffectEvent((place: { folder: string; pick?: string }) => {
+    void browse(place.folder, false, hidden, undefined, place.pick);
+  });
   function invalidateListing() {
     generation.current++;
   }
@@ -323,6 +325,14 @@ export function FolderDialog({
     browseOnOpen();
     return invalidateListing;
   }, [open, live, link]);
+  useEffect(() => {
+    if (!open || !live || typed === null) return;
+    const timer = setTimeout(() => {
+      setTyped(null);
+      followTyped(typed);
+    }, followTypingMs);
+    return () => clearTimeout(timer);
+  }, [open, live, link, hidden, typed]);
 
   const { listing, failure, location } = shown;
   const entries = tab === "existing" && failure === null ? (listing?.entries ?? []) : [];
@@ -350,9 +360,13 @@ export function FolderDialog({
   }
 
   const goUp = () => {
+    setTyped(null);
     if (up !== null) void browse(up);
   };
-  const goHome = () => void browse(undefined);
+  const goHome = () => {
+    setTyped(null);
+    void browse(undefined);
+  };
 
   function switchHidden(next: boolean) {
     setHidden(next);
@@ -448,17 +462,15 @@ export function FolderDialog({
           onChange={(event) => {
             const text = event.currentTarget.value;
             changeField(text);
-            clearTimeout(following.current);
-            const place = typedPlace(text);
-            if (place)
-              following.current = setTimeout(() => {
-                void browse(place.folder, false, hidden, undefined, place.pick);
-              }, followTypingMs);
+            setTyped(typedPlace(text));
           }}
           onKeyDown={(event) => {
             if (event.key !== "Enter") return;
             event.preventDefault();
-            if (field !== "") void browse(field, true);
+            if (field !== "") {
+              setTyped(null);
+              void browse(field, true);
+            }
           }}
         />
         <p
