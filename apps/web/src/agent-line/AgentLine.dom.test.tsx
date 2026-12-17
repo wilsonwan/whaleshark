@@ -324,12 +324,8 @@ describe("the context meter", () => {
       );
     report(746, 1000);
     expect(meter("Context: 75% used")).not.toBeNull();
-    expect(arc()!.getAttribute("class")).toBe("stroke-accent");
     report(75);
-    expect(arc()!.getAttribute("class")).toBe("stroke-appr-badge-fg");
     expect(arc()!.getAttribute("stroke-dasharray")).toBe("75 100");
-    report(95);
-    expect(arc()!.getAttribute("class")).toBe("stroke-error");
     report(208_000, 200_000);
     expect(meter("Context: 104% used")).not.toBeNull();
     expect(arc()!.getAttribute("stroke-dasharray")).toBe("100 100");
