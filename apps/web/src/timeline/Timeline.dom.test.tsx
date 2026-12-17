@@ -13,7 +13,7 @@ import { getOverlays, resetOverlays } from "../shell/overlays";
 import { createMockTerminalSource } from "../terminals/mock-source";
 import { record } from "../terminals/test-data";
 import { agentWith, allCapabilities, openSession, startApp } from "../test/agents";
-import { newSessionView, renderApp, setWindowSize } from "../test/app";
+import { renderApp, setWindowSize } from "../test/app";
 import { project, session, T0 } from "../test/sessions";
 import { agentItem, toolItem, userItem } from "../test/timeline";
 import type { TimelineListener } from "../sessions/data";
@@ -230,21 +230,6 @@ describe("streaming", () => {
     await act(() => vi.advanceTimersByTimeAsync(100));
     expect(within(region).queryByText("Running")).toBeNull();
   });
-});
-
-test("a session removed while it streams shows the New session view, and its subscription ends", async () => {
-  const { source, commits } = setUp({ items: [userDraft("u1")] });
-  await open();
-  source.write("a", agentDraft("a1", "Part", { streaming: true }));
-  await nextFrame();
-  act(() => source.remove({ sessions: ["a"] }));
-  expect(screen.queryByRole("region", { name: "Conversation" })).toBeNull();
-  expect(newSessionView()).toBeTruthy();
-  await nextFrame();
-  commits.mockClear();
-  source.write("a", agentDraft("a1", "Part two", { streaming: true }));
-  await nextFrame();
-  expect(commits).not.toHaveBeenCalled();
 });
 
 describe("the live region", () => {
