@@ -127,21 +127,25 @@ test("completed messages stay filtered in notifications, storage and the next se
   await inspect();
 });
 
-test.each(["mcp-clash", "mcp-failed"])(
-  "%s warns once without changing the declaration",
-  async (mode) => {
-    const { client, server, play, info, items, inspect } = await open(mode);
-    expect(await play(mode === "mcp-late" ? mode : "history")).toBe("done");
-    expect((await info()).length).toBe(mode === "mcp-clash" || mode === "mcp-refused" ? 0 : 1);
-    const notices = (await items()).filter((i) => i.kind === "notice");
+test("a clashing or a failed server warns once without changing the declaration", async () => {
+  const { client, server, session, project, play, info, items, inspect } = await open("mcp-clash");
+  const failed = await startSession(client, "codex", project, "ask");
+  for (const [id, mode, declared] of [
+    [session, "mcp-clash", 0],
+    [failed, "mcp-failed", 1],
+  ] as const) {
+    writeFileSync(join(home, ".codex-stand-in", "start"), mode);
+    expect(await play("history", id)).toBe("done");
+    expect((await info(id)).length).toBe(declared);
+    const notices = (await items(id)).filter((i) => i.kind === "notice");
     expect(notices).toHaveLength(1);
     expect(server.stderr().split(notices[0].text)).toHaveLength(2);
-    expect((await client.client.call("agents.list", {})).agents).toMatchObject([
-      { id: "codex", tools: true },
-    ]);
-    await inspect();
-  },
-);
+  }
+  expect((await client.client.call("agents.list", {})).agents).toMatchObject([
+    { id: "codex", tools: true },
+  ]);
+  await inspect();
+});
 
 test("on start and resume Codex reaches switched-on command servers and preserves its own notes server", async () => {
   const { client, server, session, play, items, info, inspect } = await open();
