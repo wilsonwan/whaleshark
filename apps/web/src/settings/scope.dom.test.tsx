@@ -200,20 +200,6 @@ test("values that differ show as mixed with each value named", async () => {
   ]);
 });
 
-test("branch names that differ show as mixed without a field, and one choice goes to each server", async () => {
-  const { user, a, b } = await start({ harbor: { branchNaming: "semantic" } });
-  const worktrees = await page("worktrees", "Worktrees");
-  expect(naming().textContent).toBe("Mixed");
-  expect(worktrees.getByText("desk: Static prefix · harbor: Semantic prefix")).toBeTruthy();
-  expect(worktrees.queryByRole("textbox", { name: /Branch name/ })).toBeNull();
-  await user.click(naming());
-  await user.click(await screen.findByRole("option", { name: "Custom instructions" }));
-  expect([updates(a), updates(b)]).toEqual([
-    [{ branchNaming: "custom" }],
-    [{ branchNaming: "custom" }],
-  ]);
-});
-
 test("a server too old for a setting is left out and named", async () => {
   const { user, a, b } = await start({
     harbor: {

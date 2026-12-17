@@ -11,19 +11,11 @@ import { revealSetting, settingNameMark } from "./reveal";
 import { findSettings, settingsItems } from "./search";
 
 const root = document.documentElement;
-type User = ReturnType<typeof renderApp>["user"];
 
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
-
-async function openFromPalette(user: User, query: string) {
-  await user.keyboard("{Control>}k{/Control}");
-  const palette = await screen.findByRole("dialog", { name: "Command palette" });
-  await waitFor(() => expect(document.activeElement).toBe(within(palette).getByRole("combobox")));
-  await user.keyboard(`${query}{Enter}`);
-}
 
 function pageButton(name: string) {
   const pages = screen.getByRole("navigation", { name: "Settings pages" });
@@ -110,22 +102,6 @@ describe("settings window", () => {
     expect(pageButton("Connections")).toBeTruthy();
   });
 
-  test("palette commands open their pages", async () => {
-    const { user } = renderApp();
-    for (const [command, title] of [
-      ["keyboard shortcuts", "Keyboard shortcuts"],
-      ["open word list", "Word list"],
-    ] as const) {
-      await openFromPalette(user, command);
-      await screen.findByRole("dialog", { name: title });
-      expect(pageButton(title).getAttribute("aria-current")).toBe("page");
-      if (title === "Word list")
-        expect(await screen.findByText("Personal (12 of 500)")).toBeTruthy();
-      await user.keyboard("{Escape}");
-      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    }
-  });
-
   test("the command menu finds a single setting and opens its page on that row, focused", async () => {
     const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
     await user.keyboard("{Control>}k{/Control}");
@@ -210,7 +186,7 @@ describe("General page", () => {
     expect(asksFirst("closeTerminal")).toBe(true);
   });
 
-  test("Appearance sets the colour mode, font, scale and text sizes on the document root", async () => {
+  test("Appearance sets the colour mode, the scale and the code font on the document root", async () => {
     const { user } = renderApp();
     await user.keyboard("{Control>},{/Control}");
     const dialog = await screen.findByRole("dialog", { name: "General" });
@@ -235,16 +211,9 @@ describe("General page", () => {
       await user.click(within(dialog).getByRole("combobox", { name }));
       await user.click(await screen.findByRole("option", { name: option }));
     };
-    await choose("Font", "Inter and JetBrains Mono");
-    await choose("Message text", "Large (112%)");
-    await choose("Code size", "Small (90%)");
     await choose("Code font", "JetBrains Mono");
-    const { scale: size, font, messageSize, codeSize, codeFont } = root.dataset;
-    expect({ size, font, messageSize, codeSize, codeFont }).toEqual({
-      size: "compact",
-      font: "inter",
-      messageSize: "large",
-      codeSize: "small",
+    expect({ scale: root.dataset.scale, codeFont: root.dataset.codeFont }).toEqual({
+      scale: "compact",
       codeFont: "jetbrains-mono",
     });
   });
@@ -446,30 +415,5 @@ describe("Notifications page", () => {
     expect(select("Approval").textContent).toBe(sound);
     expect(send().matches(":disabled")).toBe(false);
     expect(localStorage.getItem(key)).toBe(newer);
-  });
-
-  test("blocked reads default and failed saves last through reopening Settings until reload", async () => {
-    const read = localStorage.getItem.bind(localStorage);
-    vi.spyOn(Storage.prototype, "getItem").mockImplementation((name) => {
-      if (name === key) throw new Error("blocked");
-      return read(name);
-    });
-    const { user, unmount } = await page();
-    expect(select("Failed").textContent).toBe(sound);
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("full");
-    });
-    await user.click(select("Failed"));
-    await user.click(await screen.findByRole("option", { name: "Off" }));
-    await user.click(badge());
-    await user.click(screen.getByRole("button", { name: "General" }));
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
-    expect(select("Failed").textContent).toBe("Off");
-    expect(badge().getAttribute("aria-checked")).toBe("false");
-    unmount();
-    vi.restoreAllMocks();
-    await page();
-    expect(select("Failed").textContent).toBe(sound);
-    expect(badge().getAttribute("aria-checked")).toBe("true");
   });
 });

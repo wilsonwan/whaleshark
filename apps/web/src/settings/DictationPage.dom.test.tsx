@@ -18,6 +18,7 @@ import { appFailures, failed, type Outcome } from "../sessions/project-actions";
 import { createServerSource } from "../sessions/server-source";
 import { closeSettings, openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
+import { hoverForTooltip } from "../test/tooltip";
 import { machinesConnected } from "../test/connections";
 import { connectedState, fakeServer, machine } from "../test/server";
 
@@ -126,11 +127,11 @@ describe("the model table", () => {
     expect(within(row(nano)).getByText("Downloaded")).toBeTruthy();
     expect(within(row(cohere)).getByText("Not downloaded")).toBeTruthy();
     expect(screen.getByRole("radio", { name: nano }).getAttribute("aria-checked")).toBe("true");
-    await user.hover(within(screen.getByRole("table")).getByText("Word list"));
+    await hoverForTooltip(within(screen.getByRole("table")).getByText("Word list"));
     expect(
       await screen.findByText("Whether the model can be given a list of terms to spell right."),
     ).toBeTruthy();
-    await user.hover(screen.getByText("Live text"));
+    await hoverForTooltip(screen.getByText("Live text"));
     expect(
       await screen.findByText(
         "Live text shows words as you speak. Other models show text at each pause.",
@@ -162,7 +163,7 @@ describe("the model table", () => {
     const other = action(`Download ${qwen}`);
     expect(disabled(other)).toBe(true);
     expect(disabled(action(`Delete ${nano}`))).toBe(false);
-    await user.hover(other);
+    await hoverForTooltip(other);
     expect(await tooltip(`Wait for ${cohere} to finish downloading`)).toBeTruthy();
     await user.click(other);
     expect(within(row(qwen)).getByText("Not downloaded")).toBeTruthy();
@@ -214,7 +215,7 @@ describe("the model table", () => {
     const button = action(`Delete ${nano}`);
     act(() => dictation.update({ dictating: true }));
     expect(disabled(button)).toBe(true);
-    await user.hover(button);
+    await hoverForTooltip(button);
     expect(await tooltip("Wait for the dictation to end")).toBeTruthy();
     act(() => dictation.update({ dictating: false }));
     expect(disabled(button)).toBe(false);

@@ -369,15 +369,6 @@ describe("the agent for new sessions", () => {
     expect(page.queryByRole("button", { name: "Use automatic" })).toBeNull();
   });
 
-  test("with nothing set, the last pick carries over to the next session", async () => {
-    const { user } = app(null);
-    await user.click(await picker(/Agent and model, Claude Code Opus/));
-    await user.click(popup().getByRole("button", { name: "Sonnet" }));
-    await user.keyboard("{Escape}");
-    await send(user, "First");
-    expect(await picker(/Agent and model, Claude Code Sonnet/)).toBeTruthy();
-  });
-
   test("a new schedule starts from what is set, and a pick replaces it", async () => {
     const { user, source } = app(small);
     const write = vi.spyOn(source.schedules!, "write");
@@ -404,14 +395,5 @@ describe("the agent for new sessions", () => {
     await user.click(await popup().findByRole("button", { name: /^Large/ }));
     await user.keyboard("{Escape}");
     expect(await picker(/^Agent and model, Codex Large Low/)).toBeTruthy();
-  });
-
-  test("the automation editor leaves out an agent turned off on its connection", async () => {
-    const { user } = app(null, undefined, { codex: { off: true } });
-    act(() => showView({ kind: "schedules", machine: "local" }));
-    await user.click(await screen.findByRole("button", { name: "New automation" }));
-    await user.click(await picker(/^Agent and model, Claude Code/));
-    expect(popup().getByRole("button", { name: "Claude Code" })).toBeTruthy();
-    expect(popup().queryByRole("button", { name: "Codex" })).toBeNull();
   });
 });

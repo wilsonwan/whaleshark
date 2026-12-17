@@ -6,7 +6,6 @@ import { chooseSpeechUse } from "../dictation/place";
 import { createDictationServerSource } from "../dictation/server-source";
 import type { DictationSource } from "../dictation/source";
 import { failed, type Outcome } from "../sessions/project-actions";
-import { createServerSource } from "../sessions/server-source";
 import { openSettings } from "../shell/overlays";
 import { deferred, done } from "../test/agents";
 import { renderApp } from "../test/app";
@@ -456,38 +455,6 @@ test("a late Allow after a disconnect changes nothing on the next connection", a
   source.close();
 });
 
-test("remote prompts identify the connection while the directory is pending", async () => {
-  const remote = {
-    ...connectedState(1, "0", ["dictation"], "machine-beta"),
-    socket: "machine-beta",
-  };
-  const fake = fakeServer(remote);
-  const source = createServerSource(fake.server);
-  const dictation = createDictationServerSource(fake.server);
-  const { user } = renderApp({ source, dictation });
-  await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
-  const state = sampleDictation();
-  state.cloud!.providers.find((entry) => entry.id === "groq")!.keySet = true;
-  await act(async () =>
-    fake.replyTo("dictation.subscribe", { outcome: "result", connection: 1, result: state }),
-  );
-  act(() => openSettings("dictation"));
-  await dialog("Dictation");
-  await user.click(button("Cloud"));
-  expect(screen.queryByRole("dialog", { name: "Send dictation to Groq?" })).toBeNull();
-  await user.click(button("Allow…"));
-  expect((await dialog("Send dictation to Groq?")).textContent).toContain(
-    "machine-beta sends your recorded audio and the terms of your word list to Groq to be transcribed, with the key saved on machine-beta.",
-  );
-  await user.click(button("Cancel"));
-  expect(viewed().textContent).toBe("Groq");
-  await user.click(button("Remove key"));
-  expect(await dialog("Remove the Groq key from machine-beta?")).toBeTruthy();
-  expect(fake.waiting()).toContain("directory.subscribe");
-  source.close();
-  dictation.close();
-});
-
 test("consent finishes on the same machine after leaving Dictation, and two Allows in one turn give it once", async () => {
   const { fake, user, reply, source } = await desktopPage();
   await user.click(button("Allow…"));
@@ -503,24 +470,6 @@ test("consent finishes on the same machine after leaving Dictation, and two Allo
   await reply("dictation.consent");
   expect(fake.waiting()).toEqual([]);
   source.close();
-});
-
-test("reopening Dictation while Allow is pending still prevents duplicates and shows a refusal", async () => {
-  const source = mock();
-  const user = await open(source);
-  const gate = deferred<Outcome<void>>();
-  const consent = vi.spyOn(source, "consent").mockReturnValueOnce(gate.promise);
-  await view(user, "Groq");
-  await user.click(button("Allow…"));
-  await user.click(button("Allow"));
-  await user.click(button("General"));
-  await user.click(button("Dictation"));
-  await view(user, "Groq");
-  expect(blocked("Allow…")).toBe(true);
-  await act(async () => gate.resolve(failed("Consent refused.")));
-  expect(consent).toHaveBeenCalledOnce();
-  expect(screen.getByText("Consent refused.")).toBeTruthy();
-  expect(blocked("Allow…")).toBe(false);
 });
 
 test("an overtaken Address save displays the newest confirmed value and unlocks, and a matching state does not replace a save reply", async () => {

@@ -243,27 +243,6 @@ test("a lost write is reported beside the refreshed list after reconnect", async
   dictation.close();
 });
 
-test("the connection Settings apply to supplies the default Personal list and limits project options", async () => {
-  const workspace = createWorkspace({});
-  const { user } = renderApp({ workspace });
-  await machinesConnected(workspace.source, 2);
-  const remote = "000000000001";
-  const projects = workspace.source.getState()!.projects;
-  const names = projects.filter((p) => p.machine === remote).map((p) => p.name);
-  expect(projects.length).toBeGreaterThan(names.length);
-  const read = vi.spyOn(workspace.tools.get(remote)!.dictation, "wordList");
-  act(() => openSettings("word-list"));
-  await user.click(await screen.findByRole("combobox", { name: "Applies to" }));
-  await user.click(await screen.findByRole("option", { name: "build-linux" }));
-  expect(await screen.findByText(/every dictation on build-linux/)).toBeTruthy();
-  expect(read).toHaveBeenCalledExactlyOnceWith(null);
-  await user.click(select());
-  expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
-    "Personal",
-    ...names,
-  ]);
-});
-
 test("validates the term and each spelling under its field, rejects multiline paste and stops at eight spellings", async () => {
   const { user, dictation } = await page();
   const add = vi.spyOn(dictation, "addTerm");

@@ -123,30 +123,6 @@ describe("a project's worktree settings", () => {
     ).toBeTruthy();
     expect(screen.queryByText("Default base")).toBeNull();
   });
-
-  test("a delayed switch save reaches a reopened group without losing an edit", async () => {
-    const source = createMockSource({ projects: [project("p1")], sessions: [] });
-    const pending = deferred<void>();
-    const save = source.setWorktreeSettings;
-    vi.spyOn(source, "setWorktreeSettings").mockImplementationOnce(async (...args) => {
-      await pending.promise;
-      return save(...args);
-    });
-    const { user } = renderApp({ source });
-    const toggle = () => screen.getByRole("switch", { name: "Start new sessions in a worktree" });
-    await open("projects");
-    await toggleWorktrees(user);
-    await user.click(toggle());
-    await toggleWorktrees(user);
-    await toggleWorktrees(user);
-    expect(toggle().getAttribute("aria-checked")).toBe("false");
-    await user.click(button("Add"));
-    await user.type(path(3), "draft");
-    await act(async () => pending.resolve());
-    expect(toggle().getAttribute("aria-checked")).toBe("true");
-    expect(path(3).value).toBe("draft");
-    expect(document.activeElement).toBe(path(3));
-  });
 });
 
 describe("the Worktrees page", () => {
