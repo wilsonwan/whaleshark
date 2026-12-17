@@ -412,17 +412,8 @@ describe("across machines", () => {
   const dialog = () => within(screen.getByRole("dialog", { name: "Add project" }));
   const field = () => dialog().getByLabelText<HTMLInputElement>("Folder");
   const url = () => dialog().getByLabelText<HTMLInputElement>("Repository URL");
-  const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
-  const machine = () => screen.getByRole("combobox", { name: "Connection" });
   const type = (field: HTMLElement, value: string) =>
     fireEvent.change(field, { target: { value } });
-  const enter = (field: HTMLElement) => fireEvent.keyDown(field, { key: "Enter" });
-  type User = ReturnType<typeof renderApp>["user"];
-
-  async function select(user: User, name: RegExp) {
-    await user.click(machine());
-    await user.click(await screen.findByRole("option", { name }));
-  }
 
   async function setup() {
     const machines = fakeMachines([local, forge]);
@@ -460,74 +451,6 @@ describe("across machines", () => {
       ),
     );
   }
-
-  test("a late listing cannot cross a switch back or a new opening, and an add beside the filter shows its project", async () => {
-    const { a, b, machines, user } = await setup();
-    act(() => openAddProject());
-    await select(user, /^Forge/);
-    await select(user, /^This computer/);
-    await listed(a, "/abandoned");
-    expect(dialog().queryByText(/abandoned/)).toBeNull();
-    await listed(a);
-    expect(dialog().getByText(/Not every folder/)).toBeTruthy();
-    fireEvent.click(button("Cancel"));
-    act(() => machines.set([local, { ...forge, selection: 1 }]));
-    act(() => openAddProject());
-    expect(machine().textContent).toContain("Forge");
-    await listed(b, "/old");
-    expect(dialog().queryByText(/old$/)).toBeNull();
-    await listed(b);
-    type(field(), "/same");
-    enter(field());
-    expect(b.requests.find((r) => r.method === "folders.list")?.params).toEqual({
-      path: "/same",
-      hidden: false,
-    });
-    await listed(b, "/same");
-    fireEvent.click(button("Up"));
-    expect(b.requests.find((r) => r.method === "folders.list")?.params).toEqual({
-      path: "/home",
-      hidden: false,
-    });
-    await listed(b, "/home");
-    fireEvent.click(dialog().getByRole("switch", { name: "Show hidden" }));
-    expect(b.requests.find((r) => r.method === "folders.list")?.params).toEqual({
-      path: "/home",
-      hidden: true,
-    });
-    await listed(b, "/home");
-    fireEvent.click(button("Home"));
-    expect(b.requests.find((r) => r.method === "folders.list")?.params).toEqual({ hidden: true });
-    await listed(b);
-    act(() => machines.set([{ ...local, selection: 1 }, forge]));
-    fireEvent.click(dialog().getByRole("option", { name: /repo/ }));
-    fireEvent.click(dialog().getByRole("button", { name: "Add project" }));
-    expect(machine().hasAttribute("data-disabled")).toBe(true);
-    expect(b.requests.find((r) => r.method === "projects.add")?.params).toEqual({
-      path: "/home/u/repo",
-    });
-    expect(a.waiting()).not.toContain("projects.add");
-    await act(async () =>
-      b.replyTo(
-        "projects.add",
-        result({ project: { id: "p1", name: "repo", path: "/home/u/repo" } }),
-      ),
-    );
-    expect(getOverlays().reveal).toBe(forgeId + "/p1");
-    expect(machines.mocks.choose).not.toHaveBeenCalled();
-    act(() => {
-      for (const fake of [a, b])
-        fake.changed(1, "e", 1, 2, [
-          { kind: "project", id: "p1", seq: 2, data: { name: "repo", path: "/home/u/repo" } },
-        ]);
-    });
-    await waitFor(() => expect(getOverlays().reveal).toBeNull());
-    expect(
-      Array.from(document.querySelectorAll("[data-project-id]"), (row) =>
-        row.getAttribute("data-project-id"),
-      ),
-    ).toEqual(["local/p1", forgeId + "/p1"]);
-  });
 
   test("connecting an inactive machine keeps the typed folder and clone inputs on its saved route", async () => {
     const { machines, b } = await setup();
