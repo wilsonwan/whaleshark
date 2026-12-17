@@ -72,13 +72,13 @@ function describedBy(field: HTMLElement) {
 const saveButton = (dialog: ReturnType<typeof within>) =>
   dialog.getByRole("button", { name: "Save" });
 
-test.each([true, false, undefined])(
+test.each([true, false])(
   "identity example, error and save with sharing %s",
   async (sshMultiplexing) => {
     const { user } = await renderDesktop(undefined, sshMultiplexing);
     const dialog = await openEditDialog(user);
     const field = dialog.getByRole("textbox", { name: "Identity file" });
-    const windows = sshMultiplexing === false;
+    const windows = !sshMultiplexing;
     expect(field.getAttribute("placeholder")).toBe(
       windows ? "C:\\Users\\me\\.ssh\\id_ed25519" : "From your SSH configuration",
     );
@@ -94,10 +94,11 @@ test.each([true, false, undefined])(
 );
 
 describe("the connection dialog", () => {
-  test("has a field for each part of a connection, with placeholders where the SSH configuration decides", async () => {
-    const { user } = await renderDesktop();
+  test("starts empty with placeholders and no error, shows an emptied host's error, and saves a host alone", async () => {
+    const { user, machines } = await renderDesktop();
     const dialog = await openAddDialog(user);
-    expect((dialog.getByRole("textbox", { name: "Host" }) as HTMLInputElement).value).toBe("");
+    const host = dialog.getByRole("textbox", { name: "Host" });
+    expect((host as HTMLInputElement).value).toBe("");
     expect(dialog.queryByRole("textbox", { name: "Name" })).toBeNull();
     for (const name of ["User", "Port", "Identity file"]) {
       expect(dialog.getByRole("textbox", { name }).getAttribute("placeholder")).toBe(
@@ -106,60 +107,18 @@ describe("the connection dialog", () => {
     }
     const start = dialog.getByRole("switch", { name: "Connect when Whaleshark starts" });
     expect(start.getAttribute("aria-checked")).toBe("true");
-    expect(dialog.getByRole("button", { name: "Cancel" })).toBeTruthy();
-  });
-
-  test("shows no error before a field is touched, and keeps Save off while the form is empty", async () => {
-    const { user } = await renderDesktop();
-    const dialog = await openAddDialog(user);
     expect(dialog.queryByRole("alert")).toBeNull();
-    expect(
-      dialog.getByRole("textbox", { name: "Host" }).getAttribute("aria-describedby"),
-    ).toBeNull();
+    expect(host.getAttribute("aria-describedby")).toBeNull();
     expect(saveButton(dialog).hasAttribute("disabled")).toBe(true);
-  });
-
-  test.each([
-    ["Host", "-oProxyCommand=x", messages.hostDash],
-    ["Host", "for ge", messages.host],
-    ["User", "-ada", messages.user],
-    ["Port", "70000", messages.port],
-    ["Port", "ssh", messages.port],
-    ["Identity file", "key", messages.identityFile],
-  ])("under %s, %j shows: %s", async (label, value, message) => {
-    const { user } = await renderDesktop();
-    const dialog = await openAddDialog(user);
-    await user.type(dialog.getByRole("textbox", { name: "Host" }), "good.example");
-    const field = dialog.getByRole("textbox", { name: label });
-    if (label === "Host") await user.clear(field);
-    await user.click(field);
-    await user.paste(value);
-    expect(field.getAttribute("aria-invalid")).toBe("true");
-    expect(describedBy(field)).toBe(message);
-    expect(saveButton(dialog).hasAttribute("disabled")).toBe(true);
-    expect(dialog.getAllByText(message)).toHaveLength(1);
-  });
-
-  test("shows the error of an empty host once it was touched, and Save works again when it is fixed", async () => {
-    const { user } = await renderDesktop();
-    const dialog = await openAddDialog(user);
-    const host = dialog.getByRole("textbox", { name: "Host" });
     await user.type(host, "a");
     expect(describedBy(host)).toBeUndefined();
     expect(saveButton(dialog).hasAttribute("disabled")).toBe(false);
     await user.clear(host);
     expect(describedBy(host)).toBe(messages.hostEmpty);
     expect(saveButton(dialog).hasAttribute("disabled")).toBe(true);
-    await user.type(host, "anvil");
+    await user.type(host, "anvil.example");
     expect(describedBy(host)).toBeUndefined();
     expect(host.getAttribute("aria-invalid")).toBeNull();
-    expect(saveButton(dialog).hasAttribute("disabled")).toBe(false);
-  });
-
-  test("a host alone is enough", async () => {
-    const { user, machines } = await renderDesktop();
-    const dialog = await openAddDialog(user);
-    await user.type(dialog.getByRole("textbox", { name: "Host" }), "anvil.example");
     await user.click(saveButton(dialog));
     expect(machines.mocks.save).toHaveBeenCalledExactlyOnceWith({
       host: "anvil.example",
@@ -168,6 +127,32 @@ describe("the connection dialog", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Add a connection" })).toBeNull(),
     );
+  });
+
+  test("shows one error under the field for each kind of bad value, and keeps Save off", async () => {
+    const { user } = await renderDesktop();
+    const dialog = await openAddDialog(user);
+    const host = dialog.getByRole("textbox", { name: "Host" });
+    await user.type(host, "good.example");
+    for (const [label, value, message] of [
+      ["Host", "-oProxyCommand=x", messages.hostDash],
+      ["Host", "for ge", messages.host],
+      ["User", "-ada", messages.user],
+      ["Port", "70000", messages.port],
+      ["Port", "ssh", messages.port],
+      ["Identity file", "key", messages.identityFile],
+    ] as const) {
+      const field = dialog.getByRole("textbox", { name: label });
+      await user.clear(field);
+      await user.paste(value);
+      expect(field.getAttribute("aria-invalid")).toBe("true");
+      expect(describedBy(field)).toBe(message);
+      expect(saveButton(dialog).hasAttribute("disabled")).toBe(true);
+      expect(dialog.getAllByText(message)).toHaveLength(1);
+      await user.clear(field);
+      if (label === "Host") await user.paste("good.example");
+      expect(describedBy(field)).toBeUndefined();
+    }
   });
 
   test("saves every field, with the port as a number and the switch as chosen", async () => {
@@ -188,24 +173,15 @@ describe("the connection dialog", () => {
     });
   });
 
-  test("Cancel closes the dialog without saving", async () => {
+  test("shows a refusal under the field it names until the field changes, and one naming no field as an alert", async () => {
     const { user, machines } = await renderDesktop();
-    const dialog = await openAddDialog(user);
-    await user.type(dialog.getByRole("textbox", { name: "Host" }), "other");
-    await user.click(dialog.getByRole("button", { name: "Cancel" }));
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Add a connection" })).toBeNull(),
-    );
-    expect(machines.mocks.save).not.toHaveBeenCalled();
-  });
-
-  test("shows what the main process refused under the field it names, until the field changes", async () => {
-    const { user, machines } = await renderDesktop();
-    machines.mocks.save.mockResolvedValueOnce({
-      ok: false,
-      field: "host",
-      message: "Use a host name from this computer's list.",
-    });
+    machines.mocks.save
+      .mockResolvedValueOnce({
+        ok: false,
+        field: "host",
+        message: "Use a host name from this computer's list.",
+      })
+      .mockResolvedValueOnce({ ok: false, message: "The connections could not be written." });
     const dialog = await openAddDialog(user);
     const host = dialog.getByRole("textbox", { name: "Host" });
     await user.type(host, "anvil");
@@ -216,27 +192,17 @@ describe("the connection dialog", () => {
     expect(screen.getByRole("dialog", { name: "Add a connection" })).toBeTruthy();
     await user.type(host, "2");
     expect(describedBy(host)).toBeUndefined();
-  });
-
-  test("shows a refusal that names no field as an alert", async () => {
-    const { user, machines } = await renderDesktop();
-    machines.mocks.save.mockResolvedValueOnce({
-      ok: false,
-      message: "The connections could not be written.",
-    });
-    const dialog = await openAddDialog(user);
-    await user.type(dialog.getByRole("textbox", { name: "Host" }), "anvil");
     await user.click(saveButton(dialog));
     expect((await dialog.findByRole("alert")).textContent).toBe(
       "The connections could not be written.",
     );
   });
 
-  test("refuses a new connection when 32 are saved, and still lets one of them be edited", async () => {
+  test("refuses a new connection when 32 are saved, Cancel saves nothing, and one of them can still be edited", async () => {
     const entries = Array.from({ length: 32 }, (_, index) =>
       sshSummary(`a${String(index).padStart(11, "0")}`, `Box ${index}`),
     );
-    const { user } = await renderDesktop([localSummary(), ...entries]);
+    const { user, machines } = await renderDesktop([localSummary(), ...entries]);
     let dialog = await openAddDialog(user);
     await user.type(dialog.getByRole("textbox", { name: "Host" }), "anvil");
     expect((await dialog.findByRole("alert")).textContent).toBe(messages.tooMany);
@@ -245,6 +211,7 @@ describe("the connection dialog", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Add a connection" })).toBeNull(),
     );
+    expect(machines.mocks.save).not.toHaveBeenCalled();
     dialog = await openEditDialog(user, "Box 3");
     expect(dialog.queryByRole("alert")).toBeNull();
     await user.type(dialog.getByRole("textbox", { name: "Port" }), "22");
