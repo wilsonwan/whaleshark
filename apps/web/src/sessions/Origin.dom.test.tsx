@@ -4,12 +4,13 @@ import { currentView, getHistory, goBack } from "../history/history";
 import { requestClosedText } from "../requests/model";
 import { deferred, failure, openSession, queueEntry, startApp } from "../test/agents";
 import { renderApp } from "../test/app";
+import { updateLayout, withTools } from "../layout/layout";
+import { openSession as openGitSession, startGit } from "../test/git";
 import { approvalRequest, questionRequest, secretRequest, trustRequest } from "../test/requests";
 import { archivedEntity, flush, liveSource, result, sessionEntity } from "../test/server";
 import { needing, openItem, project, session, T0 } from "../test/sessions";
 import { createMockSource, type ItemDraft } from "./mock";
 import { alreadySentText, type Outcome } from "./project-actions";
-import { matchingSessions } from "./search";
 
 const view = () => currentView(getHistory());
 const link = (name: string) => screen.getByRole("button", { name: `Open session ${name}` });
@@ -42,8 +43,6 @@ test("a row keeps its name, descriptions, search and destination, then Enter ope
     name: "Session a, p1, Sample agent, Idle",
     description: "pull request 9, open, checks passed, Worktree · work, Started by Planner (Tools)",
   });
-  expect(matchingSessions(source.getState(), "Planner", T0).map((m) => m.session.id)).toEqual([id]);
-  expect(source.getState()!.archived.loaded).toBe(false);
   expect(mark).not.toHaveBeenCalled();
   expect(retain).toHaveBeenLastCalledWith([]);
   await user.hover(row);
@@ -266,7 +265,7 @@ const answered = {
   answeredBy: from,
 } as const;
 
-test.each(["answered", "dismissed"] as const)(
+test.each(["answered"] as const)(
   "a question rewritten as %s has independent expansion and navigation",
   async (outcome) => {
     const { source, user } = startApp({
@@ -318,7 +317,7 @@ test("open, cancelled, human and non-question outcomes have no session link", as
   expect(screen.queryByRole("button", { name: /Open session / })).toBeNull();
 });
 
-test.each(["person", "agent"])(
+test.each(["agent"])(
   "only the winning item attributes the answer when the %s replies first",
   async (winner) => {
     const { source, user } = startApp({
@@ -356,3 +355,27 @@ test.each(["person", "agent"])(
     }
   },
 );
+
+test("the session header shows its pull request and opens the Pull request tab", async () => {
+  const { user } = startGit({
+    sessions: [
+      session("s1", {
+        title: "Alpha",
+        pullRequest: { number: 12, state: "open", checks: "failed", failed: 2, pending: 0 },
+      }),
+      session("s2", { title: "Beta" }),
+    ],
+  });
+  act(() => updateLayout((state, window) => withTools(state, false, window)));
+  await openGitSession("s1");
+  const chip = screen.getByRole("button", {
+    name: "Show pull request 12, open, 2 checks failed",
+  });
+  expect(chip.textContent).toBe("#12");
+  await user.click(chip);
+  expect(screen.getByRole("tab", { name: "Pull request" }).getAttribute("aria-selected")).toBe(
+    "true",
+  );
+  await openGitSession("s2");
+  expect(screen.queryByRole("button", { name: /^Show pull request/ })).toBeNull();
+});

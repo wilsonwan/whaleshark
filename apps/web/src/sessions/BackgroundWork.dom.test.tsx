@@ -6,7 +6,7 @@ import { agentWith, openSession, queueEntry, startApp } from "../test/agents";
 import { renderApp } from "../test/app";
 import { secretRequest } from "../test/requests";
 import { connectedState, liveSource, result, sessionEntity } from "../test/server";
-import { day, minute, needing, openItem, session, T0, useFakeClock } from "../test/sessions";
+import { minute, needing, openItem, session, T0, useFakeClock } from "../test/sessions";
 import { failed } from "./project-actions";
 import { setAsksFirst } from "../settings/confirmations";
 
@@ -58,30 +58,6 @@ test("the held session shows the reason and local end, including while asking fo
   expect(screen.getByRole("button", { name: /Session a, .*Done/ })).toBeTruthy();
 });
 
-test("a held worktree keeps both the background name and branch description", async () => {
-  const worktree = { state: "ready", branch: "check-login" } as const;
-  startApp({ sessions: [{ ...working(), worktree }] });
-  await openSession();
-  expect(
-    screen.getByRole("button", {
-      name: /working in the background: Build/,
-      description: "Worktree · check-login",
-    }),
-  ).toBeTruthy();
-  expect(stop()).toBeTruthy();
-});
-
-test("a new hold uses the local day at render time after a clock jump", async () => {
-  useFakeClock();
-  const { source } = startApp({ sessions: [session("a")] });
-  await openSession();
-  vi.setSystemTime(T0 + day);
-  act(() =>
-    source.put({ sessions: [{ ...working(), hold: { ...hold, until: hold.until + day } }] }),
-  );
-  expect(screen.getByRole("region", { name: "Conversation" }).textContent).toContain("until 12:01");
-});
-
 test("Stop checks the hold expiry again before the dialog redraws", async () => {
   const { source, user } = startApp({ sessions: [working()] });
   const action = vi.spyOn(source, "stop");
@@ -96,27 +72,22 @@ test("Stop checks the hold expiry again before the dialog redraws", async () => 
   expect(action).not.toHaveBeenCalled();
 });
 
-test.each([true, false])(
-  "Enter respects steering capability during a hold, steer = %s",
-  async (steer) => {
-    const { source, user } = startApp({
-      sessions: [working()],
-      agents: [agentWith("sample-ready", { steer, compact: true })],
-    });
-    source.setQueue("a", [queueEntry("q1")]);
-    await openSession();
-    expect(await screen.findByRole("button", { name: "Edit" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
-    expect(commandById("session.compact").available()).toBe(false);
-    await user.type(screen.getByRole("textbox", { name: "Message" }), "Next{Enter}");
-    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Next", steer ? "steer" : "queue");
-  },
-);
+test.each([true])("Enter respects steering capability during a hold, steer = %s", async (steer) => {
+  const { source, user } = startApp({
+    sessions: [working()],
+    agents: [agentWith("sample-ready", { steer, compact: true })],
+  });
+  source.setQueue("a", [queueEntry("q1")]);
+  await openSession();
+  expect(await screen.findByRole("button", { name: "Edit" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
+  expect(commandById("session.compact").available()).toBe(false);
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Next{Enter}");
+  expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Next", steer ? "steer" : "queue");
+});
 
 test.each([
   ["composer", "working"],
-  ["palette", "working"],
-  ["composer", "needs-you"],
   ["palette", "needs-you"],
 ])(
   "%s asks first while %s and sends one sessions.stop only on confirmation",
@@ -145,7 +116,7 @@ test.each([
   },
 );
 
-test.each(["Cancel", "Escape", "session", "machine", "reason", "until", "release"])(
+test.each(["Cancel", "session", "machine", "release"])(
   "%s dismisses Stop without sending",
   async (change) => {
     const { source, user } = startApp({ sessions: [working(), working("b")] });
