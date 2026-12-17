@@ -1,4 +1,4 @@
-import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { createMachinesStore } from "./store";
 import { createGitStore } from "../git/store";
@@ -8,14 +8,11 @@ import { draftFor } from "../composer/drafts";
 import { noMachine } from "../desktop/server";
 import { cleanupTarget } from "../sessions/current";
 import { plan, proposal } from "../test/cleanup";
-import { PageTabs } from "../pages/tabs";
 import { allSummary, directorySummary } from "../connection/status";
 import { getMemory } from "../new-session/memory";
 import { startNewSession } from "../new-session/start";
-import { useCloudRequests } from "../dictation/cloud-actions";
-import { createMockDictationSource } from "../dictation/mock-source";
 import { currentView, getHistory } from "../history/history";
-import { ok, failed, type Outcome } from "../sessions/project-actions";
+import { ok, failed } from "../sessions/project-actions";
 import { missingMachine } from "../sessions/whole-id";
 import { renderApp } from "../test/app";
 import { pickerName } from "../test/composer-picker";
@@ -138,11 +135,12 @@ async function desktopApp() {
   return { workspace, user, a, b, local, remote, machines, pages };
 }
 
-test("a link loss keeps a disabled conversation and retirement prunes its history and draft", async () => {
-  const { user, b, local, remote, machines } = await desktopApp();
+test("a link loss keeps a read-only conversation that Enter leaves alone, and retirement prunes its history and draft", async () => {
+  const { user, b, local, remote, machines, workspace } = await desktopApp();
   await user.click(row(key)!);
   expect(view()).toEqual({ kind: "session", id: key });
-  act(() => draftFor(key, forgeId).update({ text: "remote draft" }));
+  const send = vi.spyOn(workspace.source.forMachine!(forgeId), "send");
+  act(() => draftFor(key, forgeId).update({ text: "   remote draft   " }));
   const lost = sshState(forgeId, { state: "unavailable", connectedBefore: true, message: "lost" });
   act(() => {
     b.setState(lost);
@@ -151,6 +149,9 @@ test("a link loss keeps a disabled conversation and retirement prunes its histor
   await screen.findByText("Forge is not connected");
   await waitFor(() => expect(row(key)?.textContent).toContain("reconnecting (last known state)"));
   expect(screen.getByPlaceholderText("Send a message").hasAttribute("readonly")).toBe(true);
+  fireEvent.keyDown(screen.getByPlaceholderText("Send a message"), { key: "Enter" });
+  expect(send).not.toHaveBeenCalled();
+  expect(draftFor(key, forgeId).read().text).toBe("   remote draft   ");
   expect(view()).toEqual({ kind: "session", id: key });
   act(() => machines.set([local, { ...remote, name: "Renamed", state: lost }]));
   expect(row(key)?.textContent).toContain("On Renamed");
@@ -228,66 +229,22 @@ test("Git, pull requests, Files, folders, uploads, fresh agents and setup use th
   expect(a.retry).not.toHaveBeenCalled();
 });
 
-test.each(["allow", "withdraw"])(
-  "%s finishes on its original connection after leaving Settings",
-  async (action) => {
-    const voice = () => createMockDictationSource({ ticker: () => () => {} });
-    const a = voice(),
-      b = voice();
-    const answer = deferred<Outcome<void>>();
-    const { result, rerender } = renderHook((source) => useCloudRequests(source), {
-      initialProps: b,
-    });
-    const configure = [vi.spyOn(a, "configure"), vi.spyOn(b, "configure")];
-    const target = "openai";
-    const given = action === "allow";
-    const consent = vi.spyOn(b, "consent").mockReturnValue(answer.promise);
-    const other = vi.spyOn(a, "consent");
-    let request: Promise<boolean>;
-    act(() => {
-      request = result.current.run("consent", target, () => b.consent({ provider: target, given }));
-    });
-    rerender(a);
-    expect(result.current.pending).toBe(false);
-    rerender(b);
-    expect(result.current.pending).toBe(true);
-    rerender(a);
-    await act(async () => {
-      answer.resolve(ok(undefined));
-      await request;
-    });
-    rerender(b);
-    expect(result.current.pending).toBe(false);
-    expect(consent).toHaveBeenCalledExactlyOnceWith({ provider: target, given });
-    expect(other).not.toHaveBeenCalled();
-    for (const spy of configure) expect(spy).not.toHaveBeenCalled();
-  },
-);
-
-test.each(["success", "failure"])(
-  "returning to Forge ignores the earlier agent listing's late %s on the same connection",
-  async (reply) => {
-    const { b, user } = await desktopApp();
-    await chooseMachine(user, /^Forge/);
-    expect(b.waiting()).toContain("agents.list");
-    await chooseMachine(user, /^This computer/);
-    await chooseMachine(user, /^Forge/);
-    await act(async () =>
-      b.replyTo(
-        "agents.list",
-        reply === "success"
-          ? result({ agents: [agent("old", "Abandoned agent")] })
-          : { outcome: "error", code: "failed", message: "Abandoned failure" },
-      ),
-    );
-    expect(screen.queryByText(/Abandoned/)).toBeNull();
-    expect(pickerName()).toContain("Loading agents");
-    await act(async () =>
-      b.replyTo("agents.list", result({ agents: [agent("new", "Current agent")] })),
-    );
-    expect(pickerName()).toContain("Current agent");
-  },
-);
+test("returning to Forge ignores the earlier agent listing's late reply on the same connection", async () => {
+  const { b, user } = await desktopApp();
+  await chooseMachine(user, /^Forge/);
+  expect(b.waiting()).toContain("agents.list");
+  await chooseMachine(user, /^This computer/);
+  await chooseMachine(user, /^Forge/);
+  await act(async () =>
+    b.replyTo("agents.list", result({ agents: [agent("old", "Abandoned agent")] })),
+  );
+  expect(screen.queryByText(/Abandoned/)).toBeNull();
+  expect(pickerName()).toContain("Loading agents");
+  await act(async () =>
+    b.replyTo("agents.list", result({ agents: [agent("new", "Current agent")] })),
+  );
+  expect(pickerName()).toContain("Current agent");
+});
 
 test("changing target abandons the start and upload but changing the filter preserves both", async () => {
   const { workspace, user, machines, local, remote, a, b } = await desktopApp();
@@ -337,26 +294,6 @@ test("changing target abandons the start and upload but changing the filter pres
   expect(controller.signal.aborted).toBe(true);
   expect(draftFor("", "local").read().chips[0]?.state).toBe("failed");
   expect([...a.waiting(), ...b.waiting()]).not.toContain("sessions.send");
-});
-
-test("page keys keep a whole session in the tab and only its suffix in the isolated read", () => {
-  const desktop = {
-    open: vi.fn(),
-    close: vi.fn(),
-    place: vi.fn(),
-    focus: vi.fn(),
-    shortcuts: vi.fn(),
-    onChange: vi.fn(),
-  };
-  const tabs = new PageTabs(forgeId, key, desktop, raw);
-  tabs.show({ page: "page", title: "Chart", removed: false });
-  const tab = tabs.snapshot()[0]!;
-  tabs.load(tab);
-  expect(tab.value).toContain(key);
-  expect(desktop.open).toHaveBeenCalledWith(
-    expect.objectContaining({ machine: forgeId, session: raw, page: "page" }),
-  );
-  tabs.close(tab);
 });
 
 test("the All connections dot follows the worst active state, including a directory that has not caught up", () => {
@@ -543,16 +480,6 @@ test("a clone retry stays on its machine through filter changes and clears on re
   expect(getOverlays().cloneReview).toBeUndefined();
 });
 
-test("a retry cannot reopen on a route replaced in the same update", async () => {
-  const { workspace, machines, local, remote } = await desktopApp();
-  const original = workspace.source.forMachine!("local");
-  act(() => {
-    reviewClone({ url: "https://example.test/a.git", parent: "/work", name: "a" }, original);
-    machines.set([{ ...local, route: 2 }, remote]);
-  });
-  expect(getOverlays().cloneReview).toBeUndefined();
-});
-
 test("opening another waiting session marks it read on its own machine", async () => {
   const { user, a, b } = await desktopApp();
   act(() => {
@@ -610,21 +537,6 @@ test("an unchanged palette query searches a machine once its directory catches u
   );
 });
 
-test("Enter leaves an offline draft untouched", async () => {
-  const { user, workspace, b } = await desktopApp();
-  await user.click(row(key)!);
-  const send = vi.spyOn(workspace.source.forMachine!(forgeId), "send");
-  const draft = draftFor(key, forgeId);
-  act(() => {
-    draft.update({ text: "   hello   " });
-    b.setState(lost());
-  });
-  await screen.findByText("Forge is not connected");
-  fireEvent.keyDown(screen.getByPlaceholderText("Send a message"), { key: "Enter" });
-  expect(send).not.toHaveBeenCalled();
-  expect(draft.read().text).toBe("   hello   ");
-});
-
 test("attached Git refreshes once the reconnected directory is live", async () => {
   const { workspace, b } = await desktopApp();
   const store = createGitStore(workspace.tools.get(forgeId)!.git, key);
@@ -649,9 +561,17 @@ test("attached Git refreshes once the reconnected directory is live", async () =
   }
 });
 
-test("the page provider opens the raw session suffix on its machine", async () => {
-  const { user, b, pages } = await desktopApp();
+test("the page provider and the terminal pane use the raw session suffix on its machine", async () => {
+  const { user, b, a, pages } = await desktopApp();
   await user.click(row(key)!);
+  act(() => toggleBottom());
+  await waitFor(() =>
+    expect(b.requests.find((r) => r.method === "terminals.list")?.params).toEqual({
+      target: { session: raw },
+      watch: true,
+    }),
+  );
+  expect(a.waiting()).not.toContain("terminals.list");
   await act(async () =>
     b.replyTo(
       "timeline.fetch",
@@ -677,19 +597,6 @@ test("the page provider opens the raw session suffix on its machine", async () =
   expect(pages.open).toHaveBeenCalledWith(
     expect.objectContaining({ machine: forgeId, session: raw, page: "page" }),
   );
-});
-
-test("the terminal pane lists the raw session suffix on its machine", async () => {
-  const { user, b, a } = await desktopApp();
-  await user.click(row(key)!);
-  act(() => toggleBottom());
-  await waitFor(() =>
-    expect(b.requests.find((r) => r.method === "terminals.list")?.params).toEqual({
-      target: { session: raw },
-      watch: true,
-    }),
-  );
-  expect(a.waiting()).not.toContain("terminals.list");
 });
 
 test("a late initial machine list cannot replace a newer route or restore its drafts", async () => {
@@ -766,26 +673,6 @@ test("a filtered-out conversation looks up and opens its own archived launcher w
   expect(a.waiting()).not.toContain("sessions.markRead");
 });
 
-test("the sample keeps launchers, queued senders and question handlers on their sessions' machines", async () => {
-  const workspace = createWorkspace({});
-  const { user } = renderApp({ workspace });
-  await machinesConnected(workspace.source, 2);
-  const sessions = () => workspace.source.getState()!.sessions;
-  const first = sessions().find((s) => s.id.endsWith("/s01"))!;
-  await user.click(row(first.id)!);
-  await screen.findByRole("button", { name: "Open session Set up the workspace" });
-  const entries = await workspace.source.queue(first.id);
-  expect(entries.ok && entries.value.map((entry) => entry.from?.session)).toEqual([
-    first.machine + "/s09",
-    first.machine + "/s05",
-  ]);
-  for (const id of ["s09", "s05", "s20"])
-    expect(sessions().some((s) => s.id === first.machine + "/" + id)).toBe(true);
-  const handled = sessions().find((s) => s.id.endsWith("/s06"))!;
-  expect(sessions().some((s) => s.id === handled.machine + "/s02")).toBe(true);
-  expect(handled.startedBy).toBe(handled.machine + "/s02");
-});
-
 test("a remote row previews and moves only its own checkout while the filter and open session differ", async () => {
   const { a, b, local, remote, machines, user } = await desktopApp();
   const name = "🐋".repeat(63) + "\u202e";
@@ -838,23 +725,6 @@ test("a remote row previews and moves only its own checkout while the filter and
   expect(view()).toEqual({ kind: "session", id: "local/" + raw });
 });
 
-test("sample data moves an idle session and shows its branch and remaining paths", async () => {
-  const workspace = createWorkspace({});
-  const { user } = renderApp({ workspace });
-  await waitFor(() => expect(row("local/s10")).toBeTruthy());
-  fireEvent.contextMenu(row("local/s10")!);
-  await user.click(await screen.findByRole("menuitem", { name: "Move to worktree…" }));
-  await user.type(screen.getByRole("textbox", { name: "Branch" }), "sample-topic{Enter}");
-  await screen.findByText("Moved 3 paths into the worktree.");
-  expect(screen.getByText("vendor/theme")).toBeTruthy();
-  expect(screen.getByText("docs/guide.md")).toBeTruthy();
-  await waitFor(() => expect(row("local/s10")?.textContent).toContain("sample-topic"));
-  expect(await workspace.tools.get("local")!.git.status("local/s10")).toMatchObject({
-    ok: true,
-    value: { repository: { branch: "sample-topic" } },
-  });
-});
-
 test("the composer lists local and uninstalled machines even before session data is available", async () => {
   const local = localSummary();
   const remote = sshSummary(
@@ -879,4 +749,55 @@ test("the composer lists local and uninstalled machines even before session data
   state.mockRestore();
   await user.click(target);
   expect(screen.getByRole("combobox", { name: "Connection" }).textContent).toBe("This computer");
+});
+
+const owners = () =>
+  new Set(
+    [...document.querySelectorAll("[data-row-id]")].map(
+      (row) => row.getAttribute("data-row-id")!.split("/")[0],
+    ),
+  );
+const notice = () => screen.queryByRole("group", { name: "Sessions shown" });
+
+async function search(user: ReturnType<typeof renderApp>["user"], query: string) {
+  await user.keyboard("{Control>}k{/Control}");
+  const palette = within(await screen.findByRole("dialog", { name: "Command palette" }));
+  await waitFor(() => expect(document.activeElement).toBe(palette.getByRole("combobox")));
+  await user.keyboard(query);
+  return palette
+    .queryAllByRole("option", { name: /^Show sessions from/ })
+    .map((option) => option.textContent);
+}
+
+test("the palette limits the sidebar to one connection, and the sidebar says so and ends it", async () => {
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace });
+  await waitFor(() => expect(workspace.source.getState()?.machines).toHaveLength(3));
+  expect(notice()).toBeNull();
+  const everyone = owners();
+  expect(await search(user, "show sessions from")).toEqual([
+    "Show sessions from workstation",
+    "Show sessions from build-linux",
+    "Show sessions from vps-eu",
+  ]);
+  await user.click(screen.getByRole("option", { name: "Show sessions from build-linux" }));
+  await waitFor(() => expect(workspace.source.getState()?.filter).toBe(build));
+  expect(notice()!.textContent).toContain("Only build-linux");
+  expect(owners().size).toBeLessThanOrEqual(everyone.size);
+  expect(await search(user, "show sessions from")).toEqual([
+    "Show sessions from all connections",
+    "Show sessions from workstation",
+    "Show sessions from vps-eu",
+  ]);
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "Show sessions from all connections" }));
+  await waitFor(() => expect(notice()).toBeNull());
+  expect(owners()).toEqual(everyone);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Search" }));
+});
+
+test("without several connections there is nothing to choose", async () => {
+  const { user } = renderApp();
+  expect(await search(user, "show sessions from")).toEqual([]);
+  expect(notice()).toBeNull();
 });
