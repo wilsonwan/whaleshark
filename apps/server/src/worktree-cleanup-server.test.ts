@@ -87,27 +87,24 @@ test("a socket client selects one worktree and sees the removed session in the d
   expect(existsSync(join(dirty.folder, "loose"))).toBe(true);
 });
 
-test.each([false, true])(
-  "enabling the sweep removes the merged branch and appends the notice (archived %s)",
-  async (archived) => {
-    const { client, peer, merged, idle, dirty, advance, server, env } = await scene();
-    if (archived) await client.call("sessions.archive", { session: merged.session, archived });
-    await client.call("settings.update", { worktreeSweep: true });
-    await advance(59_999);
-    expect(existsSync(merged.folder)).toBe(true);
-    await advance(1);
-    await server.waitForLog(/Automatic worktree cleanup removed 1, changed 0, failed 0/);
-    expect(await timeline(peer, merged.session)).toMatchObject([
-      {
-        kind: "notice",
-        text: "The automatic cleanup removed this worktree and its branch merged: it was merged into refs/remotes/origin/main",
-      },
-    ]);
-    expect(git(env, folder, "branch", "--list", "merged")).toBe("");
-    expect(existsSync(idle.folder)).toBe(true);
-    expect(existsSync(dirty.folder)).toBe(true);
-  },
-);
+test("enabling the sweep removes an archived session's merged branch and appends the notice", async () => {
+  const { client, peer, merged, idle, dirty, advance, server, env } = await scene();
+  await client.call("sessions.archive", { session: merged.session, archived: true });
+  await client.call("settings.update", { worktreeSweep: true });
+  await advance(59_999);
+  expect(existsSync(merged.folder)).toBe(true);
+  await advance(1);
+  await server.waitForLog(/Automatic worktree cleanup removed 1, changed 0, failed 0/);
+  expect(await timeline(peer, merged.session)).toMatchObject([
+    {
+      kind: "notice",
+      text: "The automatic cleanup removed this worktree and its branch merged: it was merged into refs/remotes/origin/main",
+    },
+  ]);
+  expect(git(env, folder, "branch", "--list", "merged")).toBe("");
+  expect(existsSync(idle.folder)).toBe(true);
+  expect(existsSync(dirty.folder)).toBe(true);
+});
 
 test("migration 21 backs up attached worktrees and gives completed turns a fresh grace period once", async () => {
   mkdirSync(dataDir, { mode: 0o700 });

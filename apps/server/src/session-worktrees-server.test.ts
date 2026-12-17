@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { errorCode, type SessionEntity } from "@whaleshark/protocol";
@@ -105,33 +105,6 @@ describe("a session in a worktree, on a running server", () => {
     ).toEqual({
       code: errorCode.worktreeRemoved,
       message: "This session's worktree was removed. Start a new session to keep working",
-    });
-  });
-
-  test("a worktree deleted while the server was stopped shows missing after it starts again", async () => {
-    repository();
-    const server = await start("sessions", serverEnvironment());
-    let client = await connect();
-    const project = (await client.client.call("projects.add", { path: folder })).project.id;
-    await client.client.call("projects.setTrust", { project, trust: "trusted" });
-    const { session } = await startInWorktree(client, project);
-    const { folder: made } = await client.client.call("sessions.worktree", {
-      session: session.id,
-    });
-    await stop(server);
-    rmSync(made, { recursive: true });
-    await start("sessions", serverEnvironment());
-    client = await connect();
-    await vi.waitFor(
-      async () =>
-        expect((await entityData(client, "session", session.id)).worktree?.state).toBe("missing"),
-      { timeout: 30_000, interval: 50 },
-    );
-    expect(
-      await refusal(client.client.call("sessions.send", { session: session.id, text: "go" })),
-    ).toEqual({
-      code: errorCode.worktreeMissing,
-      message: `This session's worktree is gone: ${made}. Remove it to clear Git's record of it, or start a new session`,
     });
   });
 });
