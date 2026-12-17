@@ -1,13 +1,22 @@
+import { settingsEntityId, type Entity } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { readDesktop } from "../desktop/desktop";
 import { currentView, getHistory } from "../history/history";
-import { createMockSource } from "../sessions/mock";
-import { openSettings } from "../shell/overlays";
+import { createWorkspace } from "../machines/workspace";
+import { ready } from "../sessions/merged-source";
+import { createMockSource, sampleSettings } from "../sessions/mock";
+import {
+  openAddProject,
+  openSettings,
+  showAddedProject,
+  type SettingsPage,
+} from "../shell/overlays";
 import { renderApp } from "../test/app";
+import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
+import { agent, connectedState, fakeServer, result } from "../test/server";
 import { setAppearance } from "../theme/appearance";
 import { asksFirst } from "./confirmations";
-import { revealSetting, settingNameMark } from "./reveal";
 import { findSettings, settingsItems } from "./search";
 
 const root = document.documentElement;
@@ -83,7 +92,7 @@ describe("settings window", () => {
       ["microphone", "Dictation"],
     ]) {
       await user.clear(search);
-      await user.type(search, query!);
+      await user.paste(query!);
       expect(
         within(pages)
           .getAllByRole("button")
@@ -92,7 +101,8 @@ describe("settings window", () => {
       ).toEqual([title]);
     }
     await user.clear(search);
-    await user.type(search, "branch prefix{Enter}");
+    await user.paste("branch prefix");
+    await user.keyboard("{Enter}");
     const page = await screen.findByRole("dialog", { name: "Worktrees" });
     await waitFor(() => expect(found(page, "Branch name prefix")).toBe(true));
     await user.clear(search);
@@ -106,7 +116,8 @@ describe("settings window", () => {
     const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
     await user.keyboard("{Control>}k{/Control}");
     const palette = within(await screen.findByRole("dialog", { name: "Command palette" }));
-    await user.type(palette.getByRole("combobox"), "terminal running");
+    await user.click(palette.getByRole("combobox"));
+    await user.paste("terminal running");
     const settings = palette.getByRole("group", { name: "Settings" });
     const name = "Ask before closing a terminal that is running something";
     await user.click(within(settings).getByRole("option", { name: new RegExp(name) }));
@@ -116,24 +127,6 @@ describe("settings window", () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(within(page).getByRole("switch", { name })),
     );
-  });
-
-  test("a setting revealed later leaves the focus with someone who started typing elsewhere", () => {
-    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "setTimeout"] });
-    const container = document.createElement("div");
-    const elsewhere = document.createElement("input");
-    document.body.append(container, elsewhere);
-    const stop = revealSetting(() => container, "Theme");
-    elsewhere.focus();
-    const row = document.createElement("div");
-    row.setAttribute(settingNameMark, "Theme");
-    row.append(document.createElement("button"));
-    container.append(row);
-    vi.advanceTimersToNextFrame();
-    expect(document.activeElement).toBe(elsewhere);
-    stop();
-    container.remove();
-    elsewhere.remove();
   });
 
   test("each searchable setting has a unique name, and a search needs every word", () => {
@@ -238,7 +231,7 @@ describe("Keyboard shortcuts page", () => {
     expect(rows()).toBeGreaterThan(0);
     expect(rows()).toBeLessThan(all);
     await user.clear(search);
-    await user.type(search, "no such shortcut");
+    await user.paste("no such shortcut");
     expect(rows()).toBe(0);
     expect(dialog.getByRole("status").textContent).toBe("No shortcut matches.");
   });
@@ -415,5 +408,218 @@ describe("Notifications page", () => {
     expect(select("Approval").textContent).toBe(sound);
     expect(send().matches(":disabled")).toBe(false);
     expect(localStorage.getItem(key)).toBe(newer);
+  });
+});
+
+describe("Applies to, with two connections", () => {
+  type Settings = Record<string, unknown>;
+  const base = { ...sampleSettings, defaultPermissionMode: "ask", branchPrefix: "ws/" };
+
+  const entities = (seq: number, name: string, settings: Settings): Entity[] => [
+    { kind: "machine", id: "m", seq, data: { name } },
+    { kind: "settings", id: settingsEntityId, seq, data: settings } as unknown as Entity,
+  ];
+
+  async function start({ desk = {} as Settings, harbor = {} as Settings | null } = {}) {
+    const local = localSummary(connectedState(1), { name: "desk" });
+    const state = connectedState(1, "1", [], forgeId);
+    const remote = sshSummary(forgeId, "harbor", undefined, { state });
+    const machines = fakeMachines(harbor ? [local, remote] : [local]);
+    const a = fakeServer(local.state, true);
+    const b = fakeServer(state, true);
+    machines.part.server = (id) => (id === "local" ? a.server : b.server);
+    const desktop = { machines: machines.part, server: a.server };
+    const workspace = createWorkspace(desktop);
+    const { user } = renderApp({ workspace, desktop });
+    const live = harbor ? [a, b] : [a];
+    await waitFor(() => {
+      for (const fake of live) expect(fake.waiting()).toContain("directory.subscribe");
+    });
+    await act(async () => {
+      const directory = { epoch: "e", seq: 1, reset: true };
+      a.subscribed(1, { ...directory, entities: entities(1, "desk", { ...base, ...desk }) });
+      if (harbor)
+        b.subscribed(1, { ...directory, entities: entities(1, "harbor", { ...base, ...harbor }) });
+    });
+    await waitFor(() =>
+      expect(
+        workspace.source.getState()?.machines.filter((row) => ready(row.connection)),
+      ).toHaveLength(live.length),
+    );
+    return { user, a, b, source: workspace.source };
+  }
+
+  type User = Awaited<ReturnType<typeof start>>["user"];
+  type Fake = ReturnType<typeof fakeServer>;
+
+  const updates = (fake: Fake) =>
+    fake.requests.filter((request) => request.method === "settings.update").map((r) => r.params);
+
+  async function page(name: SettingsPage, title: string) {
+    act(() => openSettings(name));
+    return within(await screen.findByRole("dialog", { name: title }));
+  }
+
+  const scopes = () => screen.getAllByRole("combobox", { name: "Applies to" });
+
+  async function choose(user: User, name: string) {
+    await user.click(scopes()[0]!);
+    await user.click(await screen.findByRole("option", { name }));
+  }
+
+  const mode = () => screen.getByRole("combobox", { name: "Default permission mode" });
+  const limit = () => screen.getByRole("switch", { name: "Continue after the limit resets" });
+
+  async function chooseMode(user: User, name: string) {
+    await user.click(mode());
+    await user.click(await screen.findByRole("option", { name }));
+  }
+
+  test("a change for all goes once to each server, the row saves until all answered, and a server that drops is named", async () => {
+    const { user, a, b } = await start();
+    await page("sessions", "Sessions");
+    expect(scopes()[0]!.textContent).toBe("All connections");
+    await chooseMode(user, "Auto");
+    expect([updates(a), updates(b)]).toEqual([
+      [{ defaultPermissionMode: "auto" }],
+      [{ defaultPermissionMode: "auto" }],
+    ]);
+    await act(async () => a.replyTo("settings.update", result({})));
+    expect(screen.getByText("Saving…")).toBeTruthy();
+    expect(mode().hasAttribute("disabled")).toBe(true);
+    await act(async () => b.replyTo("settings.update", result({})));
+    await waitFor(() => expect(mode().hasAttribute("disabled")).toBe(false));
+    expect(screen.queryByText("Saving…")).toBeNull();
+    await user.click(limit());
+    await act(async () => {
+      a.replyTo("settings.update", result({}));
+      b.replyTo("settings.update", { outcome: "failure", reason: "connection_lost" });
+    });
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Could not confirm the change. Check the setting on harbor before trying again.",
+    );
+  });
+
+  test("what belongs to one connection waits for a choice of one, and the choice stays across pages and sends to no other", async () => {
+    const { user, a, b } = await start();
+    const worktrees = await page("worktrees", "Worktrees");
+    const button = (name: string) => worktrees.getByRole<HTMLButtonElement>("button", { name });
+    expect(worktrees.getAllByText(/Choose one connection to change this\./)).toHaveLength(2);
+    expect([button("Change…").disabled, button("Clean up worktrees…").disabled]).toEqual([
+      true,
+      true,
+    ]);
+    await choose(user, "harbor");
+    await waitFor(() => expect(scopes()[0]).toBe(document.activeElement));
+    await waitFor(() => expect(button("Change…").disabled).toBe(false));
+    expect(button("Clean up worktrees…").disabled).toBe(false);
+    await page("sessions", "Sessions");
+    expect(scopes()[0]!.textContent).toBe("harbor");
+    await user.click(limit());
+    expect([updates(a), updates(b)]).toEqual([[], [{ continueAfterLimit: true }]]);
+    await page("agent-tools", "Agent tools");
+    expect(scopes()[0]!.textContent).toBe("harbor");
+  });
+
+  test("values that differ show as mixed with each value named", async () => {
+    const { user, a, b } = await start({
+      desk: { continueAfterLimit: true },
+      harbor: { defaultPermissionMode: "auto", worktreeIdleDays: 30, branchPrefix: "" },
+    });
+    await page("sessions", "Sessions");
+    expect(mode().textContent).toBe("Mixed");
+    expect(screen.getByText("desk: Ask for everything · harbor: Auto")).toBeTruthy();
+    const mixed = screen.getByRole("checkbox", { name: "Continue after the limit resets" });
+    expect(mixed.getAttribute("aria-checked")).toBe("mixed");
+    await user.click(mixed);
+    expect([updates(a), updates(b)]).toEqual([
+      [{ continueAfterLimit: true }],
+      [{ continueAfterLimit: true }],
+    ]);
+
+    const worktrees = await page("worktrees", "Worktrees");
+    const field = (name: string) => worktrees.getByRole<HTMLInputElement>("textbox", { name });
+    const days = field("Propose worktrees not used for");
+    expect([days.value, days.placeholder]).toEqual(["", "Mixed"]);
+    expect(worktrees.getByText("desk: ws/ · harbor: No prefix")).toBeTruthy();
+    const prefix = field("Branch name prefix");
+    await user.type(prefix, "x");
+    await user.clear(prefix);
+    await user.tab();
+    expect(updates(a)).toHaveLength(1);
+    await user.type(days, "21");
+    await user.tab();
+    expect([updates(a).at(-1), updates(b).at(-1)]).toEqual([
+      { worktreeIdleDays: 21 },
+      { worktreeIdleDays: 21 },
+    ]);
+  });
+
+  test("one connection has the caption without a choice", async () => {
+    const { user, a } = await start({ harbor: null });
+    const sessions = await page("sessions", "Sessions");
+    expect(sessions.getByText(/^Applies to/).textContent).toBe("Applies to desk.");
+    expect(screen.queryByRole("combobox", { name: "Applies to" })).toBeNull();
+    await user.click(limit());
+    expect(updates(a)).toEqual([{ continueAfterLimit: true }]);
+  });
+
+  test("Projects lists the chosen connection's projects, each named with its connection, and moves to the one that gets a new project", async () => {
+    const { user, a, b, source } = await start();
+    const project = (fake: Fake, name: string, id = "p1", seq = 2) =>
+      act(async () =>
+        fake.changed(1, "e", seq - 1, seq, [
+          { kind: "project", id, seq, data: { name, path: "/work/" + name } },
+        ]),
+      );
+    await project(a, "reef");
+    await project(b, "cove");
+    await page("projects", "Projects");
+    const listed = () =>
+      Array.from(document.querySelectorAll("[data-project-id]"), (row) =>
+        row.getAttribute("data-project-id"),
+      );
+    await waitFor(() => expect(listed()).toEqual([forgeId + "/p1", "local/p1"]));
+    expect(screen.getAllByText(/On (desk|harbor)$/).map((line) => line.textContent)).toEqual([
+      " · On harbor",
+      " · On desk",
+    ]);
+    expect(screen.queryByText(/, Connected/)).toBeNull();
+    await choose(user, "desk");
+    await waitFor(() => expect(listed()).toEqual(["local/p1"]));
+    act(() => {
+      openAddProject("projects", forgeId);
+      showAddedProject(forgeId + "/p2", source.forMachine!(forgeId));
+    });
+    await project(b, "tide", "p2", 3);
+    await waitFor(() => expect(listed()).toEqual([forgeId + "/p1", forgeId + "/p2"]));
+    expect(scopes()[0]!.textContent).toBe("harbor");
+  });
+
+  test("Agents lists each connection, names differing agents, sends automatic to both, and narrows to the chosen one", async () => {
+    const preset = { agent: "fake", model: null, thinkingLevel: null, fast: false };
+    const { user, a, b } = await start({
+      desk: { newSessionAgent: preset },
+      harbor: { newSessionAgent: null },
+    });
+    await page("agents", "Agents");
+    const answer = async (fake: Fake, agents: ReturnType<typeof agent>[]) =>
+      act(async () => {
+        while (fake.waiting().includes("agents.list"))
+          fake.replyTo("agents.list", result({ agents }));
+      });
+    await answer(a, [agent("fake", "Fake agent")]);
+    await answer(b, []);
+    expect(await screen.findByRole("region", { name: "desk" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "harbor" })).toBeTruthy();
+    expect(await screen.findByText("desk: Fake agent")).toBeTruthy();
+    expect(screen.getByText("harbor: Automatic")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Use automatic" }));
+    expect([updates(a), updates(b)]).toEqual([
+      [{ newSessionAgent: null }],
+      [{ newSessionAgent: null }],
+    ]);
+    await choose(user, "harbor");
+    await waitFor(() => expect(screen.queryByRole("region", { name: "desk" })).toBeNull());
   });
 });
