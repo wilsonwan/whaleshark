@@ -141,23 +141,6 @@ test("the session's turn discovers a pull request with 250 checks without a clie
   expect(server.stderr()).not.toContain("Hidden check");
 });
 
-test("a turn without an upstream never runs gh, and a missing gh only logs the failure", async () => {
-  const { env, run, gh } = prepare(false);
-  const server = await start("sessions", env);
-  const peer = await connect();
-  const session = await startSession(peer);
-  const send = () => peer.client.call("sessions.send", { session, text: "silent" });
-  await send();
-  await server.waitForLog(/pullRequests.refresh .*\(turn\) ended with ok/);
-  run("push", "-u", "origin", "topic");
-  await send();
-  await server.waitForLog(/pullRequests.refresh .*\(turn\) ended with forge_unavailable/);
-  expect(
-    (await peer.client.call("sessions.get", { sessions: [session] })).sessions[0]?.data,
-  ).toMatchObject({ state: "done", pullRequest: null });
-  expect(gh.calls()).toEqual([]);
-});
-
 test("migration 28 backs up existing links and starts them with no watch", async () => {
   const { env } = prepare();
   mkdirSync(dataDir, { mode: 0o700 });

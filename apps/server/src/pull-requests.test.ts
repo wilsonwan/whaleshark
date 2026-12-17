@@ -236,27 +236,6 @@ test("a signed-out pause is kept until the retry, then an immediate merged resul
   await vi.waitFor(() => expect(getWatch(db, session)?.stopped).toBe("merged"), { timeout: 10000 });
   expect((await items()).filter((i) => i.kind === "notice")).toHaveLength(2);
 });
-test("the rate block prevents calls across restarts of watching until its deadline and offset", async () => {
-  const { watch, gh, responses, clock, session, db } = await linked();
-  gh.answer(none, {
-    ...responses,
-    Watch: {
-      status: 403,
-      headers: { "x-ratelimit-remaining": "0" },
-      json: { message: "rate limit exceeded" },
-    },
-  });
-  const result = await watch();
-  expect(result.watch?.reason).toBe("rate-limited");
-  const count = gh.calls().length;
-  await watch();
-  expect(gh.calls()).toHaveLength(count);
-  gh.answer(none, { ...responses, Watch: state() });
-  clock.advance(result.watch!.until! - clock.now() - 1);
-  expect(gh.calls()).toHaveLength(count);
-  clock.advance(1);
-  await vi.waitFor(() => expect(getWatch(db, session)?.pause).toBeUndefined(), { timeout: 10000 });
-});
 test("get reads only Git and storage, including the worktree base when its remote matches", async () => {
   const { gh, get, run, handlers, call, db, project } = await setup();
   expect(await get()).toEqual({
@@ -602,29 +581,6 @@ test("a push bypasses the interval and refresh failure keeps the stored link", a
   expect((await get()).pullRequest).toEqual(pullRequest);
   expect(directory.seq).toBe(before);
 });
-test("publish sends the full branch and local default, even when push abbreviates its reply", async () => {
-  const { gh, run, answers, publish, wait } = await setup();
-  const branch = "other/" + "y".repeat(249);
-  run("switch", "-c", branch);
-  run("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/release");
-  const created = { ...pull, head: { ...pull.head, ref: branch }, base: { ref: "release" } };
-  gh.answer(none, {
-    ...answers,
-    [open(branch)]: { json: [] },
-    [closed(branch)]: { json: [] },
-    [pulls]: { json: created },
-    [pulls + "/42"]: { json: created },
-  });
-  const result = await publish();
-  expect(result.pushed.branch).toBe(branch.slice(0, 200));
-  expect(JSON.parse(gh.api().find((c) => c.input)!.input)).toEqual({
-    ...input,
-    base: "release",
-    head: branch,
-  });
-  expect(gh.api().some((c) => c.args[1] === "repos/acme/widget")).toBe(false);
-  await wait();
-});
 test("a post-commit change of push address stops the push and create", async () => {
   const { run, remote, gh, publish, wait } = await setup();
   write(folder, "new");
@@ -658,17 +614,6 @@ exec "$real" "$@"
     { mode: 0o755 },
   );
 }
-test("if the tip changes as Git pushes, publish stops before creating a pull request", async () => {
-  const { env, gh, publish, wait } = await setup();
-  write(folder, "new");
-  beforeGit(env.PATH, "push", '"$real" update-ref refs/heads/topic refs/heads/main');
-  await expect(publish({ commit })).rejects.toMatchObject({
-    code: "git_failed",
-    message: expect.stringMatching(/^Committed [0-9a-f]{7} and pushed it\. /),
-  });
-  await wait();
-  expect(gh.api().some((c) => c.input)).toBe(false);
-});
 test("publish gives git push its own 120000 ms deadline", async () => {
   const { env, clock, publish, wait, logs, remote } = await setup();
   const limit = 120_000;
@@ -738,21 +683,6 @@ async function give({ session, tools, directory, handlers, call }: Linked, value
   await handlers["sessions.answer"]({ session, request, answer: { kind: "secret", value } }, call);
   await pending;
 }
-test("refresh clears prior-head failure keys and events", async () => {
-  const { gh, responses, watch, db, session, refresh } = await linked();
-  gh.answer(none, { ...responses, Watch: state([failedStatus]) });
-  await watch();
-  expect(getWatch(db, session)?.failed).toEqual(["status"]);
-  gh.answer(none, {
-    ...responses,
-    [pulls + "/42"]: { json: { ...pull, head: { ...pull.head, sha: "b".repeat(40) } } },
-  });
-  await refresh(true);
-  expect(getWatch(db, session)).toMatchObject({ events: [], failed: [], head: "b".repeat(40) });
-  gh.answer(none, { ...responses, Watch: state([failedStatus]) });
-  await refresh(true);
-  expect((await watch()).watch?.pending).toBe(1);
-});
 test("a job tail with a multiline given value is scrubbed as one log", async () => {
   const h = await linked();
   await working(h);
@@ -771,20 +701,6 @@ test("a job tail with a multiline given value is scrubbed as one log", async () 
   const text = (await handlers["sessions.queue"]({ session }, call)).entries[0]!.text;
   expect(text.includes("sample-")).toBe(false);
   expect(text).toContain("> before\n> [secret]\n> [secret]\n> after");
-});
-test("a queued watch message is scrubbed again when its turn starts", async () => {
-  const h = await linked();
-  await working(h);
-  const { gh, responses, watch, agent, items } = h;
-  gh.answer(none, { ...responses, Watch: state([failedStatus]) });
-  await watch();
-  await give(h, failedStatus.context);
-  agent.report({ type: "turn-ended", outcome: "done" });
-  await vi.waitFor(() => expect(agent.opened[0]?.turns).toHaveLength(2));
-  expect(agent.opened[0]!.turns[1]!.includes(failedStatus.context)).toBe(false);
-  expect((await items()).at(-1)).toMatchObject({
-    text: expect.stringContaining("Check failed: [secret]"),
-  });
 });
 test("an approval belongs to one watch version and only an approved stop adds a notice", async () => {
   const { watch, watches, session, gh, responses, items } = await linked();

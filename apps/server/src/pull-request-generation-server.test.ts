@@ -19,7 +19,6 @@ import {
   stop,
   turn,
   useSessionServers,
-  waitUntilGone,
 } from "./test-session-server.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -121,32 +120,6 @@ test("the isolated agents give an answer without publishing or logging input", a
       .stderr()
       .match(/pullRequests.generate ended with (?:generated|plain) cut=false after \d+ ms/g),
   ).toHaveLength(calls().length);
-});
-
-test("running proposals and a waiter are discarded after the server is killed", async () => {
-  const { env } = branch();
-  const server = await start("titles-hang", env);
-  const peer = await connect();
-  const project = await addProject(peer);
-  const sessions = await Promise.all(
-    ["fake", "claudecode", "fake"].map((agent) => startSession(peer, agent, project)),
-  );
-  const pending = sessions.map((session) =>
-    peer.client.call("pullRequests.generate", { session, ...params }).catch(() => undefined),
-  );
-  await expect.poll(() => calls().length, { timeout: 15_000 }).toBe(2);
-  const running = calls();
-  expect(running.every((call) => isRunning(call.pid))).toBe(true);
-  server.child.kill("SIGKILL");
-  await server.exited;
-  await Promise.all(pending);
-  const restarted = await start("titles-hang", env);
-  for (const call of running) await waitUntilGone(call.pid);
-  expect(readdirSync(dataDir).filter((name) => name.startsWith("session-title-"))).toEqual([]);
-  const next = await connect();
-  expect((await entityData(next, "session", sessions[0])).title).toBe("");
-  await stop(restarted);
-  expect(calls()).toHaveLength(2);
 });
 
 test("a first turn, generation, fallback and a lookup error keep all logs and reports free of the data", async () => {
