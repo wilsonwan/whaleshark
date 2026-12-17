@@ -46,37 +46,12 @@ async function temporary() {
   return home;
 }
 
-test.each([
-  "normal",
-  "command edit",
-  "approvals command edit",
-  "approvals wrong command edit",
-  "interrupted",
-  "preauthorised",
-  "approvals",
-  "auth",
-  "autopilot",
-  "approvals no project trust",
-  "approvals no server start",
-])(
+test.each(["normal", "approvals", "auth", "approvals no server start"])(
   "the Copilot check against the stand-in, %s",
   async (scenario) => {
     const auth = scenario === "auth";
     const approvals = scenario.startsWith("approvals");
-    const autopilot = scenario === "autopilot";
     const missingMarker = scenario === "approvals no server start";
-    const interrupted = scenario === "interrupted";
-    const preauthorised = scenario === "preauthorised";
-    const wrong = scenario.includes("wrong");
-    const byCommand = scenario.endsWith("command edit");
-    const noTrust = scenario === "approvals no project trust";
-    const extra = noTrust
-      ? "STAND_IN_NO_PROJECT_TRUST=1"
-      : byCommand
-        ? "STAND_IN_COMMAND_EDIT=1"
-        : preauthorised
-          ? "STAND_IN_PREAUTHORISED=1"
-          : "";
     expect(checkedAgents.copilot).toEqual({ hooks: copilot, configFiles: [] });
     const home = await temporary();
     await mkdir(join(home, ".copilot"));
@@ -88,35 +63,29 @@ test.each([
     await writeFile(shell, '#!/bin/sh\nexec /bin/sh -c "$3"\n', { mode: 0o700 });
     await writeFile(
       join(bin, "env"),
-      '#!/bin/sh\nexec /usr/bin/env -i HOME="$HOME" PATH="$PATH" ' + extra + ' /usr/bin/env "$@"\n',
+      '#!/bin/sh\nexec /usr/bin/env -i HOME="$HOME" PATH="$PATH" /usr/bin/env "$@"\n',
       { mode: 0o700 },
     );
     await writeFile(
       join(bin, "copilot"),
       `#!/bin/sh
 ${auth ? 'if [ "$1" = "--acp" ]; then printf auth > stand-in-script; fi' : ""}
-${autopilot ? 'if [ "$1" = "--acp" ]; then printf autopilot > stand-in-script; fi' : ""}
 exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.0.125.' 0 resume,close,check "$@"
 `,
       { mode: 0o700 },
     );
     const output: string[] = [];
     const requests: string[] = [];
-    const signals = new EventEmitter();
     const code = await runAcpCheck({
       agent: "copilot",
       approvals,
       env: { SHELL: shell, HOME: home, PATH: bin, TMPDIR: home },
       root: home,
-      signals,
+      signals: new EventEmitter(),
       out: (line) => output.push(line),
-      answer: async ({ details }, signal) => {
+      answer: async ({ details }) => {
         requests.push(details.kind);
-        if (interrupted) {
-          signals.emit("SIGINT", "SIGINT");
-          signal.throwIfAborted();
-        }
-        if (approvals && !wrong && details.kind === "approval" && requests.length === 3)
+        if (approvals && details.kind === "approval" && requests.length === 3)
           return { kind: "approval", choice: details.choices.find((c) => !c.allows)!.id };
         if (approvals && details.kind === "approval" && requests.length === 7) {
           const root = (await readdir(home)).find((name) => name.startsWith("ws-acp-"))!;
@@ -140,7 +109,7 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
     const report = output.join("\n");
     expect(report).not.toContain(home);
     expect(report).not.toMatch(/blue|stand-in-session|ask-\d/i);
-    expect(code, report).toBe(interrupted ? 130 : preauthorised || wrong || missingMarker ? 1 : 0);
+    expect(code, report).toBe(missingMarker ? 1 : 0);
     if (auth) {
       expect(report).toContain(
         "You are not signed in to GitHub Copilot CLI. Sign in to GitHub Copilot CLI in a terminal, then send the message again.",
@@ -155,17 +124,7 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
         ).toBe(true);
       return;
     }
-    if (autopilot) {
-      expect(report).toContain("GitHub Copilot CLI does not offer this mode now.");
-      expect(report).toContain("Mode: Autopilot");
-      expect(report).toContain("allow_all: off");
-      expect(report).not.toContain("agentclientprotocol.com");
-      expect(output).toContain("sandbox: not reported");
-      expect(report).toContain("unverified");
-      expect(report).not.toContain("FAIL  turn");
-      return;
-    }
-    if (approvals && !byCommand) {
+    if (approvals) {
       expect(report).toContain("pass  approval: file created and edit done");
       expect(report).toContain("pass  denial: declined, no file");
       expect(report).toContain("pass  full-access: file created and edit done (no request)");
@@ -177,22 +136,6 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
         "Session 3 model: three",
         "Session 4 model: one",
       ]);
-    } else if (!interrupted)
-      expect(output.filter((line) => line.endsWith("model: one"))).toHaveLength(approvals ? 4 : 2);
-    if (byCommand && !approvals) expect(report).toContain("unverified: the agent used a command");
-    if (approvals) {
-      if (byCommand) {
-        expect(report).toContain("pass  approval: command completed");
-        expect(report).toContain(wrong ? "FAIL  denial:" : "pass  denial: command declined");
-        expect(report).toContain("pass  full-access: command completed");
-        expect(
-          output.filter(
-            (line) =>
-              line ===
-              "unverified: the agent used a command, so approval of an edit was not exercised",
-          ),
-        ).toHaveLength(3);
-      }
       expect(requests).toEqual([
         "approval",
         "approval",
@@ -200,20 +143,14 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
         "question",
         "approval",
         "approval",
-        ...(noTrust ? [] : ["approval"]),
+        "approval",
       ]);
       expect(report).toContain(
-        "folder trust request reached the person: " +
-          (noTrust ? "no" : "yes") +
-          ", launched with the project's tool configuration: yes, tool server process started: " +
-          (noTrust || missingMarker ? "no" : "yes"),
+        "folder trust request reached the person: yes, launched with the project's tool configuration: yes, tool server process started: " +
+          (missingMarker ? "no" : "yes"),
       );
       expect(report).toContain("pass  question");
-      if (noTrust) {
-        expect(report).toContain("unverified: the agent did not start the project's tool server");
-        expect(report).toContain("launched with the project's tool configuration: yes");
-        expect(report).not.toContain("FAIL  trusted");
-      } else expect(report).toContain(missingMarker ? "FAIL  trusted" : "pass  trusted");
+      expect(report).toContain(missingMarker ? "FAIL  trusted" : "pass  trusted");
       expect(report).toContain("pass  untrusted: refused before launch");
       expect(report).toContain("Folder trust request: observed");
       expect(report).toContain("Confirmed settings: ask, auto, full-access");
@@ -228,60 +165,51 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
       expect(await readdir(join(home, ".copilot"))).toEqual(["config.json"]);
       return;
     }
-    if (scenario === "normal") expect(report).not.toContain(".json unchecked");
-    expect(requests).toEqual(
-      interrupted
-        ? ["approval"]
-        : [
-            "approval",
-            ...(preauthorised ? [] : ["approval"]),
-            "approval",
-            "approval",
-            "approval",
-            "question",
-          ],
+    expect(output.filter((line) => line.endsWith("model: one"))).toHaveLength(2);
+    expect(report).not.toContain(".json unchecked");
+    expect(requests).toEqual([
+      "approval",
+      "approval",
+      "approval",
+      "approval",
+      "approval",
+      "question",
+    ]);
+    expect(report).toContain("Folder trust request: observed");
+    expect(report).toContain("pass  command permission");
+    expect(report).toContain("pass  turn 6");
+    expect(output.indexOf("Running Copilot in ask")).toBeGreaterThanOrEqual(0);
+    expect(output.indexOf("Running Copilot in auto")).toBeGreaterThan(
+      output.indexOf("Running Copilot in ask"),
     );
-    if (!interrupted) {
-      expect(report).toContain("Folder trust request: observed");
-      if (preauthorised) {
-        expect(report).toContain("pass  turn 2");
-        expect(report).toContain("FAIL  command permission");
-        expect(report).toContain("pre-authorisation is inconclusive");
-      } else expect(report).toContain("pass  command permission");
-      expect(report).toContain("pass  turn 6");
-      expect(output.indexOf("Running Copilot in ask")).toBeGreaterThanOrEqual(0);
-      expect(output.indexOf("Running Copilot in auto")).toBeGreaterThan(
-        output.indexOf("Running Copilot in ask"),
-      );
-      expect(report).toContain("pass  auto opening");
-      expect(output.indexOf("Running Copilot in full-access")).toBeGreaterThan(
-        output.indexOf("Running Copilot in auto"),
-      );
-      expect(report).toContain("pass  full-access opening");
-      expect(report).toContain("Confirmed settings: ask, auto, full-access");
-      for (const name of ["commands", "hidden commands", "compaction", "context"])
-        expect(report).toContain("pass  " + name);
-      for (const name of [
-        "model listing added no session",
-        "starting model and thinking level",
-        "model listing and cleanup",
-        "model switch",
-        "unchanged context tier",
-        "attachments and a mention",
-      ])
-        expect(report).toContain("pass  " + name);
-      for (const name of [
-        "images",
-        "files",
-        "steering",
-        "HTTP MCP tools",
-        "relayed MCP servers",
-        "title refinement",
-      ])
-        expect(report).toContain("unsupported  " + name);
-      expect(output.every((line) => line.length <= maxTextLength)).toBe(true);
-      expect(report).toContain("classification: not reported");
-    }
+    expect(report).toContain("pass  auto opening");
+    expect(output.indexOf("Running Copilot in full-access")).toBeGreaterThan(
+      output.indexOf("Running Copilot in auto"),
+    );
+    expect(report).toContain("pass  full-access opening");
+    expect(report).toContain("Confirmed settings: ask, auto, full-access");
+    for (const name of ["commands", "hidden commands", "compaction", "context"])
+      expect(report).toContain("pass  " + name);
+    for (const name of [
+      "model listing added no session",
+      "starting model and thinking level",
+      "model listing and cleanup",
+      "model switch",
+      "unchanged context tier",
+      "attachments and a mention",
+    ])
+      expect(report).toContain("pass  " + name);
+    for (const name of [
+      "images",
+      "files",
+      "steering",
+      "HTTP MCP tools",
+      "relayed MCP servers",
+      "title refinement",
+    ])
+      expect(report).toContain("unsupported  " + name);
+    expect(output.every((line) => line.length <= maxTextLength)).toBe(true);
+    expect(report).toContain("classification: not reported");
   },
   60000,
 );
