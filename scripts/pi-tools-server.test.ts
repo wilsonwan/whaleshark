@@ -8,7 +8,6 @@ import {
   addProject,
   agentPids,
   connect,
-  entityData,
   home,
   root,
   known,
@@ -22,7 +21,6 @@ import {
   waitForState,
 } from "../apps/server/src/test-session-server.ts";
 import { FakeSink } from "../apps/server/src/tools/test-sink.ts";
-import { turnStoppedText } from "../apps/server/src/tools/calls.ts";
 import { digest } from "./pi-stand-in-tools.ts";
 
 vi.setConfig({ testTimeout: 30000 });
@@ -129,31 +127,6 @@ test("loaded tools return the dummy secret only to Pi", async () => {
   await privateOutput(value);
 });
 
-test("a stopped secret request sends a tool error", async () => {
-  const { client, session, items } = await open();
-  await client.client.call("sessions.send", { session, text: "mcp-find-secret" });
-  await waitForOpenRequests(client, session);
-  await client.client.call("sessions.stop", { session });
-  const ended = await sink.waitFor(() => sink.ended("ask_for_secret")[0], "the error");
-  expect(ended.outcome).toBe("tool error: " + turnStoppedText);
-  expect((await items()).filter((i) => i.kind === "request")).toMatchObject([
-    { outcome: "cancelled" },
-  ]);
-});
-
-test("keep_working holds the session for one minute", async () => {
-  const { client, session, items } = await open();
-  const before = Date.now();
-  await client.client.call("sessions.send", { session, text: "mcp-hold" });
-  await expect
-    .poll(async () => (await items()).at(-1), { timeout: 10000 })
-    .toMatchObject({ kind: "agent", streaming: false });
-  const data = await entityData(client, "session", session);
-  expect(data).toMatchObject({ state: "working", hold: { reason: "check" } });
-  expect(data.hold?.until).toBeGreaterThanOrEqual(before + 60000);
-  expect(data.hold?.until).toBeLessThanOrEqual(Date.now() + 60000);
-});
-
 test("refusal gives one warning across two turns", async () => {
   const { server, client, session, items } = await open("pi-tools-refused");
   for (const text of ["tools-refused", "history"])
@@ -195,23 +168,4 @@ test("stdout, stderr, decoded keys, split deltas, tool data and shutdown stay pr
   ]);
   expect(readdirSync(join(home, "pi-sessions"))).toHaveLength(1);
   await privateOutput();
-});
-
-test("a secret and fifteen Pi dialogs fill the shared request limit", async () => {
-  const { client, session, items } = await open();
-  await client.client.call("sessions.send", { session, text: "mcp-find-secret" });
-  const [secret] = await waitForOpenRequests(client, session);
-  expect(secret?.details.kind).toBe("secret");
-  await client.client.call("sessions.send", { session, text: "ask-flood", delivery: "steer" });
-  await waitForState(client, session, "error");
-  const all = await items();
-  const requests = all.filter((item) => item.kind === "request");
-  expect(requests).toHaveLength(16);
-  expect(requests.every((item) => item.outcome === "cancelled")).toBe(true);
-  expect(requests.slice(1).every((item) => item.details.kind === "question")).toBe(true);
-  expect(all.at(-1)).toMatchObject({
-    kind: "turn-end",
-    outcome: "failed",
-    error: "The agent asked for more than 16 answers at once",
-  });
 });

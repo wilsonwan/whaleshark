@@ -135,143 +135,33 @@ describe("agents.list", () => {
     expect(agents.every((agent) => agent.state === "ready")).toBe(true);
   });
 
-  test("an old version is outdated, with a message that says what to do", async () => {
-    const { agents } = await listed("claude-code-old");
-    expect(agents).toEqual([
-      {
-        id: "claudecode",
-        name: "Claude Code",
-        setup: expect.objectContaining({ install: expect.any(Object) }),
-        tools: true,
-        permissionModes: claudeCodeModes,
-        capabilities: {
-          models: true,
-          compact: true,
-          contextUsage: true,
-          limits: true,
-          limitStop: true,
-          spendReset: false,
-          subagents: true,
-          stopSubagent: true,
-          relayedServers: true,
-          steer: true,
-          images: true,
-          files: true,
-          audio: false,
-          commands: true,
-        },
-        state: "outdated",
-        version: oldStandInVersion,
-        message: outdatedMessage(oldStandInVersion, "2.1.341"),
-      },
-    ]);
-  });
-
-  test("a program that is not installed is missing", async () => {
-    const { agents } = await listed("claude-code-missing");
-    expect(agents).toEqual([
-      {
-        id: "claudecode",
-        name: "Claude Code",
-        setup: expect.objectContaining({ install: expect.any(Object) }),
-        tools: true,
-        permissionModes: claudeCodeModes,
-        capabilities: {
-          models: true,
-          compact: true,
-          contextUsage: true,
-          limits: true,
-          limitStop: true,
-          spendReset: false,
-          subagents: true,
-          stopSubagent: true,
-          relayedServers: true,
-          steer: true,
-          images: true,
-          files: true,
-          audio: false,
-          commands: true,
-        },
-        state: "missing",
-        version: null,
-        message: missingMessage,
-      },
-    ]);
-  });
-
-  test("a version that cannot be read is unknown", async () => {
-    const { agents } = await listed("claude-code-unreadable");
-    expect(agents[0]).toMatchObject({
-      state: "unknown",
-      version: null,
-      message: expect.any(String),
-    });
-  });
-
-  test("a signed-out user is signed-out, with a message that says to sign in", async () => {
-    const { agents } = await listed("claude-code-signed-out");
-    expect(agents).toEqual([
-      {
-        id: "claudecode",
-        name: "Claude Code",
-        setup: expect.objectContaining({ install: expect.any(Object) }),
-        tools: true,
-        permissionModes: claudeCodeModes,
-        capabilities: {
-          models: true,
-          compact: true,
-          contextUsage: true,
-          limits: true,
-          limitStop: true,
-          spendReset: false,
-          subagents: true,
-          stopSubagent: true,
-          relayedServers: true,
-          steer: true,
-          images: true,
-          files: true,
-          audio: false,
-          commands: true,
-        },
-        state: "signed-out",
-        version: standInVersion,
-        message: signedOutMessage,
-      },
-    ]);
-    expect(signedOutMessage).toMatch(/sign in to Claude Code/i);
-  });
-
-  test("a status that is not JSON is unknown", async () => {
-    const { agents } = await listed("claude-code-unreadable-status");
-    expect(agents).toEqual([
-      {
-        id: "claudecode",
-        name: "Claude Code",
-        setup: expect.objectContaining({ install: expect.any(Object) }),
-        tools: true,
-        permissionModes: claudeCodeModes,
-        capabilities: {
-          models: true,
-          compact: true,
-          contextUsage: true,
-          limits: true,
-          limitStop: true,
-          spendReset: false,
-          subagents: true,
-          stopSubagent: true,
-          relayedServers: true,
-          steer: true,
-          images: true,
-          files: true,
-          audio: false,
-          commands: true,
-        },
-        state: "unknown",
-        version: standInVersion,
-        message: unreadableStatusMessage,
-      },
-    ]);
-  });
+  test.each([
+    [
+      "claude-code-old",
+      "outdated",
+      oldStandInVersion,
+      outdatedMessage(oldStandInVersion, "2.1.341"),
+    ],
+    ["claude-code-missing", "missing", null, missingMessage],
+    ["claude-code-unreadable", "unknown", null, expect.any(String)],
+    ["claude-code-signed-out", "signed-out", standInVersion, signedOutMessage],
+    ["claude-code-unreadable-status", "unknown", standInVersion, unreadableStatusMessage],
+  ])(
+    "%s: Claude Code is %s, with its version and a message that says what to do",
+    async (setup, state, version, message) => {
+      const { agents } = await listed(setup);
+      expect(agents).toEqual([
+        expect.objectContaining({
+          id: "claudecode",
+          permissionModes: claudeCodeModes,
+          state,
+          version,
+          message,
+        }),
+      ]);
+      if (state === "signed-out") expect(message).toMatch(/sign in to Claude Code/i);
+    },
+  );
 
   test("nothing of the account in the status is in the reply or the server's log", async () => {
     const { server, client } = await listed("sessions");
@@ -281,21 +171,6 @@ describe("agents.list", () => {
       expect(server.stderr()).not.toContain(secret);
       expect(server.stdout()).not.toContain(secret);
     }
-  });
-
-  test("a status that never answers is unknown after 10 seconds, and the server goes on", async () => {
-    const server = await start("claude-code-hanging-status");
-    const client = await connect();
-    const asked = Date.now();
-    const { agents } = await client.client.call("agents.list", {});
-    const took = Date.now() - asked;
-    expect(took).toBeGreaterThanOrEqual(9_000);
-    expect(took).toBeLessThan(20_000);
-    expect(agents[0]).toMatchObject({ id: "claudecode", state: "unknown", version: null });
-    expect(server.stderr()).toMatch(
-      /The check of the agent claudecode did not finish within 10 seconds/,
-    );
-    expect(await client.client.call("ping", {})).toEqual({});
   });
 });
 

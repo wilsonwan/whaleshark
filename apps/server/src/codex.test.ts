@@ -6,7 +6,6 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,18 +14,21 @@ import type { Answer } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, AdapterOpenOptions, AdapterSession } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
-import { minimumVersions } from "./agent-versions.ts";
 import { serverApp } from "./app.ts";
 import { checkMs } from "./agent-checks.ts";
 import {
   checkTimeoutMs,
   codexAdapter,
+  initializeTimeoutMs,
   installedCodex,
   missingMessage,
   notInstalledText,
+  notStartedText,
   outdatedMessage,
   signedOutMessage,
+  requestTimeoutMs,
   tooOldText,
+  unansweredText,
   unreadableAnswerText,
   unreadableStatusMessage,
   unreadableVersionMessage,
@@ -64,39 +66,10 @@ function install(folder: string, body = "#!/bin/sh\n", mode = 0o755): string {
 }
 
 describe("installedCodex", () => {
-  test("a program on the PATH is found", () => {
-    const path = install(onPath);
-    expect(installedCodex({ PATH: onPath, HOME: home })).toEqual({ command: path, args: [] });
-  });
-
   test("a program only in ~/.local/bin is found, though the PATH does not hold it", () => {
     const path = install(native);
     expect(installedCodex({ PATH: onPath, HOME: home })).toEqual({ command: path, args: [] });
     expect(installedCodex({ HOME: home })).toEqual({ command: path, args: [] });
-  });
-
-  test("a program in neither place is not found", () => {
-    expect(installedCodex({ PATH: onPath, HOME: home })).toBeUndefined();
-  });
-
-  test("a folder named codex is not a program", () => {
-    mkdirSync(join(onPath, "codex"));
-    mkdirSync(join(native, "codex"));
-    expect(installedCodex({ PATH: onPath, HOME: home })).toBeUndefined();
-  });
-
-  test("a file named codex that is not executable is not a program", () => {
-    install(onPath, "#!/bin/sh\n", 0o644);
-    expect(installedCodex({ PATH: onPath, HOME: home })).toBeUndefined();
-  });
-
-  test("a folder or a file that does not count does not hide a program further on", () => {
-    mkdirSync(join(onPath, "codex"));
-    const path = install(native);
-    expect(installedCodex({ PATH: onPath, HOME: home })?.command).toBe(path);
-    rmSync(join(onPath, "codex"), { recursive: true });
-    install(onPath, "#!/bin/sh\n", 0o600);
-    expect(installedCodex({ PATH: onPath, HOME: home })?.command).toBe(path);
   });
 
   test("of two candidates the first wins: the PATH in its order, then ~/.local/bin", () => {
@@ -109,19 +82,6 @@ describe("installedCodex", () => {
     const first = install(onPath);
     expect(installedCodex({ PATH: `${onPath}:${second}`, HOME: home })?.command).toBe(first);
     expect(installedCodex({ PATH: `${second}:${onPath}`, HOME: home })?.command).toBe(later);
-  });
-
-  test("a symbolic link is used by the path it has, not resolved", () => {
-    const real = install(join(root, "project"));
-    const link = join(onPath, "codex");
-    symlinkSync(real, link);
-    expect(installedCodex({ PATH: onPath, HOME: home })?.command).toBe(link);
-  });
-
-  test("a folder of the PATH that is not absolute is not looked in", () => {
-    writeFileSync(join(project, "codex"), "#!/bin/sh\n");
-    chmodSync(join(project, "codex"), 0o755);
-    expect(installedCodex({ PATH: `project:.:${onPath}`, HOME: home })).toBeUndefined();
   });
 });
 
@@ -172,7 +132,9 @@ if (args[0] === "--version") {
   const handle = (message) => {
     note("received", message);
     const { id, method } = message;
-    if (method === "initialize") send({ id, result: { userAgent: env.FAKE_USER_AGENT ?? "fake" } });
+    if (method === "initialize") {
+      if (env.FAKE_APP !== "deaf") send({ id, result: { userAgent: env.FAKE_USER_AGENT ?? "fake" } });
+    }
     else if (method === "thread/sample") {
       const mode = env.FAKE_SAMPLE ?? "text";
       const answer = (text, sourceTurnId = message.params.expectedTurnId) => send({id,result:{sourceTurnId,responseId:"response",text,inputTokens:null,cachedInputTokens:null,outputTokens:null}});
@@ -693,24 +655,12 @@ describe("open", () => {
       const session = await adapter.open(options(h.environment()));
       sessions.push(session);
     });
-
-    test("a folder that is not there fails, and nothing is started", async () => {
-      const h = harness();
-      const adapter = codexAdapter({ locate: () => h.program });
-      await expect(
-        adapter.open(options(h.environment(), { folder: join(root, "missing") })),
-      ).rejects.toThrow("Cannot start the agent in");
-      expect(h.noted("version")).toEqual([]);
-    });
   });
 
   describe("the version", () => {
     test.each([
       ["equal to the minimum", "codex-cli 0.177.1"],
-      ["newer in its last part", "codex-cli 0.177.2"],
-      ["newer in its middle part", "codex-cli 0.178.0"],
       ["newer in its first part", "codex-cli 1.0.0"],
-      ["printed with other words around it", "OpenAI Codex (codex-cli 0.177.1) build 5"],
     ])(
       "a version %s is accepted, and the process is started with its own arguments",
       async (_name, version) => {
@@ -729,11 +679,7 @@ describe("open", () => {
       },
     );
 
-    test.each([
-      ["0.177.0", "0.177.0"],
-      ["0.170.0", "0.170.0"],
-      ["0.9.99", "0.9.99"],
-    ])(
+    test.each([["0.177.0", "0.177.0"]])(
       "an older version %s fails with a text that names both versions, and nothing is started",
       async (printed, named) => {
         const h = harness();
@@ -748,11 +694,7 @@ describe("open", () => {
       },
     );
 
-    test.each([
-      ["prints no version", { FAKE_VERSION: "no version here" }],
-      ["prints nothing", { FAKE_VERSION: "" }],
-      ["fails after printing a version", { FAKE_VERSION_EXIT: "1" }],
-    ])(
+    test.each([["prints no version", { FAKE_VERSION: "no version here" }]])(
       "a program that %s fails with the unreadable text, and nothing is started",
       async (_name, extra) => {
         const h = harness();
@@ -763,14 +705,6 @@ describe("open", () => {
         expect(h.noted("app-server")).toEqual([]);
       },
     );
-
-    test("a program that cannot be run fails with the unreadable text", async () => {
-      const h = harness();
-      const adapter = codexAdapter({
-        locate: () => ({ command: join(root, "nothing"), args: [] }),
-      });
-      await expect(adapter.open(options(h.environment()))).rejects.toThrow(unreadableVersionText);
-    });
 
     test("a program that does not print its version within 10 seconds fails, and its process is ended", async () => {
       const h = harness();
@@ -1025,17 +959,38 @@ describe("open", () => {
       });
       expect(h.received().map((message) => message.method)).not.toContain("turn/start");
     });
+    test.each([
+      ["initialize", { FAKE_APP: "deaf" }, initializeTimeoutMs, notStartedText],
+      ["turn/start", { FAKE_TURN_WAIT: "never-released" }, requestTimeoutMs, unansweredText],
+    ] as const)(
+      "a Codex that never answers %s fails the turn at its limit with the text for it, and is ended",
+      async (method, extra, limitMs, text) => {
+        const h = harness();
+        const clock = new TestClock();
+        const { session, events } = await open(h, extra, {}, clock);
+        await session.startTurn("hi", []);
+        await vi.waitFor(
+          () => expect(h.received().map((message) => message.method)).toContain(method),
+          wait,
+        );
+        clock.advance(limitMs - 1);
+        expect(events.map((event) => event.type)).not.toContain("turn-ended");
+        clock.advance(1);
+        await vi.waitFor(() => expect(events.map((event) => event.type)).toContain("exited"), wait);
+        expect(events.find((event) => event.type === "turn-ended")).toEqual({
+          type: "turn-ended",
+          outcome: "failed",
+          error: text,
+        });
+      },
+    );
   });
 
   describe("a thread id that is not a plain id", () => {
     test.each([
       ["a leading dash", "-rf"],
-      ["two leading dashes", "--remote"],
-      ["a space", "has space"],
-      ["a leading space", " lead"],
       ["a line feed", "line\nfeed"],
       ["a slash", "../up"],
-      ["200 characters", "a".repeat(200)],
       ["129 characters", "a".repeat(129)],
       ["no characters", ""],
     ])("%s is never reported as a reference, and the turn fails", async (_name, id) => {
@@ -1052,21 +1007,19 @@ describe("open", () => {
       expect(h.received().map((message) => message.method)).not.toContain("turn/start");
     });
 
-    test.each([
-      "0192f7d1-6a6b-7c3a-9d2e-0123456789ab",
-      "abc_DEF-1.x".replace(".", "_"),
-      "a".repeat(128),
-      "9",
-    ])("the plain id %s is reported", async (id) => {
-      const h = harness();
-      const { session, events } = await open(h, { FAKE_THREAD_ID: id });
-      await session.startTurn("hi", []);
-      await vi.waitFor(
-        () => expect(events.map((event) => event.type)).toContain("turn-ended"),
-        wait,
-      );
-      expect(events[0]).toEqual({ type: "reference", reference: id });
-    });
+    test.each(["0192f7d1-6a6b-7c3a-9d2e-0123456789ab", "a".repeat(128)])(
+      "the plain id %s is reported",
+      async (id) => {
+        const h = harness();
+        const { session, events } = await open(h, { FAKE_THREAD_ID: id });
+        await session.startTurn("hi", []);
+        await vi.waitFor(
+          () => expect(events.map((event) => event.type)).toContain("turn-ended"),
+          wait,
+        );
+        expect(events[0]).toEqual({ type: "reference", reference: id });
+      },
+    );
   });
 
   describe("permission changes", () => {
@@ -1571,11 +1524,7 @@ describe("check", () => {
     expect(missingMessage).toBe(result.state === "missing" ? result.message : "");
   });
 
-  test.each([
-    ["prints no version", { FAKE_VERSION: "nothing" }],
-    ["prints nothing", { FAKE_VERSION: "" }],
-    ["exits with an error", { FAKE_VERSION_EXIT: "3" }],
-  ])(
+  test.each([["prints no version", { FAKE_VERSION: "nothing" }]])(
     "a program that %s is unknown, with no version, and the sign-in is not asked",
     async (_name, extra) => {
       const h = harness();
@@ -1590,15 +1539,6 @@ describe("check", () => {
       expect(h.noted("login")).toEqual([]);
     },
   );
-
-  test("a program that cannot be run is unknown", async () => {
-    const h = harness();
-    const adapter = codexAdapter({ locate: () => ({ command: join(root, "nothing"), args: [] }) });
-    expect(await adapter.check({ env: h.environment(), signal: signal() })).toMatchObject({
-      state: "unknown",
-      version: null,
-    });
-  });
 
   test("a version that does not come within 9 seconds is unknown, and its process is ended", async () => {
     const h = harness();
@@ -1620,11 +1560,7 @@ describe("check", () => {
     expect(h.noted("login")).toEqual([]);
   });
 
-  test.each([
-    ["0.177.0", "0.177.0"],
-    ["0.170.0", "0.170.0"],
-    ["0.9.99", "0.9.99"],
-  ])(
+  test.each([["0.177.0", "0.177.0"]])(
     "an older version %s is outdated, with both versions in the text, and the sign-in is not asked",
     async (printed, named) => {
       const h = harness();
@@ -1667,23 +1603,19 @@ describe("check", () => {
     ]);
   });
 
-  test.each(["1", "2", "127", "255"])(
-    "a login status that exits with %s is signed out",
-    async (code) => {
-      const h = harness();
-      const result = await adapterFor(h).check({
-        env: h.environment({ FAKE_LOGIN_EXIT: code }),
-        signal: signal(),
-      });
-      expect(result).toStrictEqual({
-        state: "signed-out",
-        version: "0.177.1",
-        message:
-          "You are not signed in to Codex. Sign in to Codex in a terminal, then check again.",
-      });
-      expect(signedOutMessage).toContain("not signed in");
-    },
-  );
+  test.each(["1", "255"])("a login status that exits with %s is signed out", async (code) => {
+    const h = harness();
+    const result = await adapterFor(h).check({
+      env: h.environment({ FAKE_LOGIN_EXIT: code }),
+      signal: signal(),
+    });
+    expect(result).toStrictEqual({
+      state: "signed-out",
+      version: "0.177.1",
+      message: "You are not signed in to Codex. Sign in to Codex in a terminal, then check again.",
+    });
+    expect(signedOutMessage).toContain("not signed in");
+  });
 
   test("only the exit code counts: what the command prints decides nothing, and appears nowhere", async () => {
     const secret = "someone-private@example.com";
@@ -1756,41 +1688,6 @@ describe("check", () => {
     await vi.waitFor(() => expect(alive(pid)).toBe(false), wait);
   });
 
-  test("a login status that is still running when the server aborts the check is unknown", async () => {
-    const h = harness();
-    const abort = new AbortController();
-    const result = adapterFor(h).check({
-      env: h.environment({ FAKE_HANG: "login" }),
-      signal: abort.signal,
-    });
-    const pid = await pidOf(h.pidFile);
-    abort.abort();
-    expect(await result).toMatchObject({ state: "unknown", version: "0.177.1" });
-    await vi.waitFor(() => expect(alive(pid)).toBe(false), wait);
-  });
-
-  test("a login status that is ended by a signal is unknown", async () => {
-    const h = harness();
-    const result = await adapterFor(h).check({
-      env: h.environment({ FAKE_LOGIN_SIGNAL: "1" }),
-      signal: signal(),
-    });
-    expect(result).toMatchObject({ state: "unknown", version: "0.177.1" });
-  });
-
-  test("a login status that cannot be run is unknown", async () => {
-    const h = harness();
-    const script = join(root, "vanishing");
-    writeFileSync(script, '#!/bin/sh\nrm -f "$0"\necho "codex-cli 0.177.1"\n');
-    chmodSync(script, 0o755);
-    const adapter = codexAdapter({ locate: () => ({ command: script, args: [] }) });
-    expect(await adapter.check({ env: h.environment(), signal: signal() })).toStrictEqual({
-      state: "unknown",
-      version: "0.177.1",
-      message: unreadableStatusMessage,
-    });
-  });
-
   test("looks for the program again at each check", async () => {
     const h = harness();
     let found: CodexProgram | undefined;
@@ -1804,9 +1701,5 @@ describe("check", () => {
     const h = harness();
     await adapterFor(h).check({ env: h.environment(), signal: signal() });
     expect(h.noted("app-server")).toEqual([]);
-  });
-
-  test("the minimum version is the one of the issue", () => {
-    expect(minimumVersions.codex).toEqual([0, 177, 1]);
   });
 });

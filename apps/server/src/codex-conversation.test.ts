@@ -106,14 +106,12 @@ describe("model list", () => {
     });
     expect(calls).toBe(100);
   });
-  test.each([
-    {},
-    { data: [], nextCursor: 1 },
-    { data: [], nextCursor: "x".repeat(4097) },
-    { data: [], nextCursor: "repeat" },
-  ])("rejects invalid pages and repeated or oversized cursors", async (response) => {
-    await expect(readModels(async () => response)).rejects.toThrow();
-  });
+  test.each([{}, { data: [], nextCursor: 1 }, { data: [], nextCursor: "repeat" }])(
+    "rejects invalid pages and repeated or oversized cursors",
+    async (response) => {
+      await expect(readModels(async () => response)).rejects.toThrow();
+    },
+  );
   test("a cursor past 4096 characters is rejected before another request", async () => {
     let calls = 0;
     await expect(

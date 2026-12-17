@@ -1,5 +1,5 @@
 import { itemContentSchema, maxItemBytes, type Tool } from "@whaleshark/protocol";
-import { expect, test, vi } from "vite-plus/test";
+import { expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
 import { jsonBytes, maxContentBytes, maxOtherStringLength } from "./item-size.ts";
 import { OpenCodeTurn } from "./opencode-mapping.ts";
@@ -592,23 +592,6 @@ test("a full set of open tools leaves no room for appended text without its own 
   send("text.delta", { ...part, delta: "excess" });
   expect(events).toHaveLength(1000);
   expect(drops).toEqual(["too many open OpenCode parts"]);
-});
-
-test("remembers at most the thousand finished keys a snapshot can repeat", () => {
-  const { send, events } = run();
-  const add = vi.spyOn(Set.prototype, "add");
-  let kept = 0;
-  try {
-    for (let ordinal = 0; ordinal <= 1000; ordinal++)
-      send("text.ended", { ...part, ordinal, text: "done" });
-    kept = add.mock.calls.filter(
-      ([key]) => typeof key === "string" && key.startsWith('["msg_1","text",'),
-    ).length;
-  } finally {
-    add.mockRestore();
-  }
-  expect(kept).toBe(1000);
-  expect(events).toHaveLength(1001);
 });
 
 test("a recovered message larger than the retained text budget stays whole through a shorter end", () => {

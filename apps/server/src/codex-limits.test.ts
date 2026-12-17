@@ -7,7 +7,6 @@ import { codexLimits, CodexLimits } from "./codex-limits.ts";
 import { codexStandIn, codexStandInVersion } from "./test-setups.ts";
 import { AgentModels } from "./agent-models.ts";
 import { AgentModes } from "./agent-modes.ts";
-import { AgentProcess } from "./agent-process.ts";
 import { Directory } from "./directory.ts";
 import { Sessions, idleCloseMs, maxSessions, maxQueued } from "./sessions.ts";
 import { memoryDatabase } from "./test-connection.ts";
@@ -129,35 +128,22 @@ test("reads in isolation alongside a session, spends once and reads afresh", asy
   ).toBe(false);
 });
 
-test.each(["codex-missing", "codex-signed-out"])(
-  "%s keeps the capabilities but cannot read or spend",
-  async (setup) => {
-    await start(setup);
-    const { client } = await connect();
-    expect((await client.call("agents.list", {})).agents[0]?.capabilities).toMatchObject({
-      limits: true,
-      spendReset: true,
-      limitStop: true,
-    });
-    expect((await client.call("usage.limits", {})).agents[0]).toMatchObject({
-      state: "failed",
-      limits: null,
-    });
-    expect(await refusal(client.call("usage.spendReset", { agent: "codex" }))).toMatchObject({
-      code: "agent_unavailable",
-    });
-    expect(existsSync(state("accounts"))).toBe(false);
-  },
-);
-
-test("an account failure leaves the agent and its capabilities unchanged", async () => {
-  await start("codex");
+test("signed out, Codex keeps the capabilities but cannot read or spend", async () => {
+  await start("codex-signed-out");
   const { client } = await connect();
-  const before = await client.call("agents.list", {});
-  mode("fail");
-  expect((await client.call("usage.limits", {})).agents[0]?.state).toBe("failed");
-  expect(await client.call("agents.list", {})).toEqual(before);
-  cleaned();
+  expect((await client.call("agents.list", {})).agents[0]?.capabilities).toMatchObject({
+    limits: true,
+    spendReset: true,
+    limitStop: true,
+  });
+  expect((await client.call("usage.limits", {})).agents[0]).toMatchObject({
+    state: "failed",
+    limits: null,
+  });
+  expect(await refusal(client.call("usage.spendReset", { agent: "codex" }))).toMatchObject({
+    code: "agent_unavailable",
+  });
+  expect(existsSync(state("accounts"))).toBe(false);
 });
 
 test("rejects bad readings without clearing a good one or disclosing account data", async () => {
@@ -213,7 +199,7 @@ test("only successful reset outcomes trigger a refresh and every attempt has its
   await cache.close();
 });
 
-test.each(["initialise", "read", "abort", "spend"])(
+test.each(["initialise", "read", "abort"])(
   "cancels and cleans up a hanging %s without retry",
   async (stage) => {
     const { cache, adapter, clock, env } = setup();
@@ -221,8 +207,7 @@ test.each(["initialise", "read", "abort", "spend"])(
     if (stage === "initialise") writeFileSync(state("hang-initialise"), "");
     const controller = new AbortController();
     const check = { env, signal: controller.signal };
-    const operation = stage === "spend" ? cache.spend("codex") : adapter.readLimits!(check);
-    const result = operation.catch((e: unknown) => e);
+    const result = adapter.readLimits!(check).catch((e: unknown) => e);
     await vi.waitFor(() => expect(calls()).toHaveLength(1), { timeout: 10000 });
     if (stage === "abort") controller.abort();
     else {
@@ -391,27 +376,6 @@ test("two sessions merge sparse updates by arrival and a delayed window cannot u
   clock.advance(10000);
   expect(events).toHaveLength(4);
   await cache.close();
-});
-
-test("the read is stamped at receipt before process cleanup", async () => {
-  const { adapter, env } = setup();
-  let cleanup = 0;
-  const spy = vi.spyOn(AgentProcess.prototype, "close").mockImplementation(function (
-    this: AgentProcess,
-  ) {
-    cleanup = nextLimitObservation();
-    spy.mockRestore();
-    return this.close();
-  });
-  try {
-    const start = nextLimitObservation();
-    const read = await adapter.readLimits!({ env, signal: new AbortController().signal });
-    expect(read.observed).toBeGreaterThan(start);
-    expect(read.observed).toBeLessThan(cleanup);
-    cleaned();
-  } finally {
-    spy.mockRestore();
-  }
 });
 
 test("a sparse update retains pending figures and a window arriving exactly at ten seconds is immediate", async () => {

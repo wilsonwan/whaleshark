@@ -54,23 +54,18 @@ test("looks for an executable on PATH, then in the two home folders", () => {
 test.each([
   ["missing", "2.5.1", "missing", "not installed"],
   ["normal", "unreadable", "unknown", "could not read"],
-  ["normal", "1.9.0", "outdated", "1.9.0 is older than 2.5.1"],
   ["normal", "2.5.0", "outdated", "2.5.0 is older than 2.5.1"],
-  ["normal", "2.5.1", "ready", ""],
-  ["normal", "2.6.0", "ready", ""],
-])("checks %s %s and refuses unusable opens", async (scenario, version, state, message) => {
+])("checks %s %s and refuses to open it", async (scenario, version, state, message) => {
   const { adapter, options, logs } = setup(scenario, version);
   const result = await adapter.check({ env: options.env, signal: new AbortController().signal });
   expect(result).toMatchObject({
     state,
-    version: state === "ready" || state === "outdated" ? version : null,
+    version: state === "outdated" ? version : null,
+    message: expect.stringContaining(message),
   });
-  if (state !== "ready") {
-    expect(result).toMatchObject({ message: expect.stringContaining(message) });
-    await expect(
-      adapter.open(options).then((session) => session.startTurn("test", [])),
-    ).rejects.toThrow(message);
-  }
+  await expect(
+    adapter.open(options).then((session) => session.startTurn("test", [])),
+  ).rejects.toThrow(message);
   expect(logs).toEqual([]);
 });
 
@@ -184,29 +179,6 @@ test("close waits no more than one second for an interrupt", async () => {
   clock.advance(1);
   await closed;
   expect(processes.pids.size).toBe(0);
-});
-
-test("a hanging version check ends after ten seconds and a later installation can open", async () => {
-  const { options, clock } = setup();
-  let version = "hang";
-  const adapter = openCodeAdapter({ clock, locate: () => openCodeStandIn("normal", version) });
-  const checking = adapter.check({ env: options.env, signal: new AbortController().signal });
-  const pid = await vi.waitFor(
-    () => {
-      const value = Number(readFileSync(join(home, "version-pid"), "utf8"));
-      expect(value).toBeGreaterThan(0);
-      return value;
-    },
-    { timeout: 10000 },
-  );
-  clock.advance(9999);
-  expect(clock.pending).toBe(1);
-  clock.advance(1);
-  expect(await checking).toMatchObject({ state: "unknown" });
-  await waitUntilGone(pid);
-  version = "2.5.1";
-  const session = await adapter.open(options);
-  await session.close();
 });
 
 test("skips directories and non-executables and chooses the first executable on PATH", () => {

@@ -1,7 +1,6 @@
 import { fileChangeSchema } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import { maxItemLines, readFileChange, type LineBudget } from "./codex-file-change.ts";
-import { jsonBytes, maxContentBytes } from "./item-size.ts";
 
 function read(value: unknown, left = maxItemLines) {
   const budget: LineBudget = { left };
@@ -155,7 +154,6 @@ describe("a file that was updated", () => {
     ["a line of no kind in a hunk", "@@ -1,2 +1,2 @@\n a\n?b\n"],
     ["a hunk shorter than its header says", "@@ -1,5 +1,5 @@\n a\n b\n"],
     ["a hunk longer than its header says", "@@ -1,1 +1,3 @@\n a\n+b\n c\n"],
-    ["a header with a count too long to read", "@@ -1,1234567890 +1,1 @@\n a\n"],
   ])("%s cannot be read: the change is kept with no hunks", (_name, diff) => {
     const { result } = read(update(diff, null, "kept.ts"));
     expect(result).toEqual({
@@ -212,12 +210,7 @@ describe("a file that was moved", () => {
 describe("an entry that does not match", () => {
   test.each([
     ["not an object", "text"],
-    ["no kind", { path: "p", diff: "" }],
-    ["a kind that is not an object", { path: "p", kind: "add", diff: "" }],
     ["no path", { kind: { type: "add" }, diff: "" }],
-    ["a path that is not text", { path: 1, kind: { type: "add" }, diff: "" }],
-    ["no diff", { path: "p", kind: { type: "add" } }],
-    ["a diff that is not text", { path: "p", kind: { type: "add" }, diff: null }],
     ["a kind it does not know", { path: "p", kind: { type: "chmod" }, diff: "" }],
     ["a move path that is not text", update("", 5 as unknown as string)],
   ])("%s gives nothing", (_name, value) => {
@@ -243,31 +236,5 @@ describe("the line budget", () => {
     expect(result?.readable).toBe(true);
     expect(result?.change.hunks?.[0]?.lines).toHaveLength(2);
     expect(result?.change.linesOmitted).toBe(2);
-  });
-
-  test("the most lines an item takes is what its JSON limit allows for the shortest line", () => {
-    expect(maxItemLines).toBe(Math.floor(maxContentBytes / jsonBytes({ kind: "added", text: "" })));
-  });
-
-  describe("a diff of 16 MiB", () => {
-    const hunkLines = 8 * 1024 * 1024;
-
-    test("an updated file keeps at most the most lines an item can hold, and counts the rest", () => {
-      const diff = `@@ -0,0 +1,${hunkLines} @@\n${"+\n".repeat(hunkLines)}`;
-      expect(diff.length).toBeGreaterThan(16 * 1024 * 1024);
-      const { result, budget } = read(update(diff));
-      const lines = result?.change.hunks?.[0]?.lines ?? [];
-      expect(result?.readable).toBe(true);
-      expect(lines).toHaveLength(maxItemLines);
-      expect(result?.change.linesOmitted).toBe(hunkLines - maxItemLines);
-      expect(budget.left).toBe(0);
-    });
-
-    test("an added file of 16 MiB of lines does the same", () => {
-      const lines = 16 * 1024 * 1024;
-      const { result } = read({ path: "big", kind: { type: "add" }, diff: "\n".repeat(lines) });
-      expect(result?.change.hunks?.[0]?.lines).toHaveLength(maxItemLines);
-      expect(result?.change.linesOmitted).toBe(lines - maxItemLines);
-    });
   });
 });

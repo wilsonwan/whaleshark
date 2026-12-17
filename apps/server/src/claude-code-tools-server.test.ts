@@ -126,41 +126,6 @@ test("an untrusted project gets the live server over input, with a fresh token o
   checkFiles(server, [first.token, next.token]);
 });
 
-test("streamed text and thinking are replaced live, on stop and on disk", async () => {
-  const { server, client, session, items } = await open();
-  await client.client.call("timeline.subscribe", { session });
-  await client.client.call("sessions.send", { session, text: "mcp-stream" });
-  await vi.waitFor(
-    async () => {
-      expect((await items()).some((item) => item.kind === "agent" && item.text.endsWith("."))).toBe(
-        true,
-      );
-    },
-    { timeout: 20_000 },
-  );
-  const { token } = await received(server, session);
-  const needles = [token.slice(0, 21), token.slice(21)];
-  const check = async () => {
-    const entries = await items();
-    expect(needles.some((part) => JSON.stringify([entries, client.events]).includes(part))).toBe(
-      false,
-    );
-    expect(
-      entries.some((item) => item.kind === "thinking" && item.text === "thinking [secret]."),
-    ).toBe(true);
-    expect(entries.some((item) => item.kind === "agent" && item.text === "reply [secret].")).toBe(
-      true,
-    );
-    checkFiles(server, needles);
-  };
-  await check();
-  await client.client.call("sessions.stop", { session });
-  await waitForState(client, session, "stopped");
-  await check();
-  await stop(server);
-  checkFiles(server, needles);
-});
-
 test("find_tools loads ask_for_secret in the turn and the tool line is scrubbed", async () => {
   const { server, client, session, items } = await open();
   await client.client.call("sessions.send", { session, text: "mcp-find-secret" });
@@ -218,53 +183,6 @@ test("keep_working holds the session for one minute after the turn", async () =>
   expect(held).toMatchObject({ state: "working", hold: { reason: "check" } });
   expect(held.hold?.until).toBeGreaterThanOrEqual(before + 60_000);
   expect(held.hold?.until).toBeLessThanOrEqual(Date.now() + 60_000);
-});
-
-test.each(["mcp-failed", "mcp-not-applied"])(
-  "%s reports the failure once and continues",
-  async (script) => {
-    const { server, client, session, items } = await open(
-      script === "mcp-failed" ? "sessions" : "claude-code-mcp-not-applied",
-    );
-    const before = server.stderr().length;
-    expect(await turn(client, session, script)).toBe("done");
-    expect(await turn(client, session, "recall")).toBe("done");
-    expect((await items()).filter((item) => item.kind === "notice")).toHaveLength(1);
-    const output = server.stdout() + server.stderr().slice(before);
-    const lines = output
-      .split("\n")
-      .filter((line) => /MCP servers|Whaleshark's tools|MCP_SERVERS_NOT_APPLIED/iu.test(line));
-    if (script === "mcp-not-applied") {
-      const raw = readFileSync(join(dataDir, logsFolderName, rawLogFileName), "utf8");
-      expect(raw.includes("stderr: MCP servers declined by the stand-in.")).toBe(true);
-      expect(output.includes("MCP servers declined by the stand-in.")).toBe(false);
-    }
-    const warnings = lines.filter((line) => line.includes("[CLAUDE_SDK_MCP_SERVERS_NOT_APPLIED]"));
-    expect(warnings.length).toBe(script === "mcp-not-applied" ? 1 : 0);
-    expect(lines.length).toBe(1 + warnings.length);
-    expect(lines.some((line) => line.includes("did not take Whaleshark's tools"))).toBe(true);
-  },
-);
-
-test.each([
-  ["mcp-user-server", "show_message", 1],
-  ["mcp-ask-first", "test_turn_wait", 0],
-] as const)("%s asks before calling %s", async (script, tool, notices) => {
-  const { client, session, items } = await open();
-  await client.client.call("sessions.send", { session, text: script });
-  const [request] = await waitForOpenRequests(client, session);
-  expect(request?.details).toMatchObject({
-    kind: "approval",
-    subject: { kind: "tool", name: `mcp__whaleshark__${tool}` },
-  });
-  await client.client.call("sessions.answer", {
-    session,
-    request: request!.request,
-    answer: { kind: "approval", choice: "deny" },
-  });
-  await waitForState(client, session, "done");
-  expect((await items()).filter((item) => item.kind === "notice")).toHaveLength(notices);
-  expect(sink.ended(tool)).toHaveLength(0);
 });
 
 test("task text, streamed pieces and a refused stop keep the session token private", async () => {

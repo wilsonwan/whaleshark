@@ -72,6 +72,8 @@ interface AgentCase {
   readonly ready: Check;
   readonly outdated?: Check;
   readonly missing?: Check;
+  readonly unknown?: Check;
+  readonly signedOut?: Check;
 }
 
 const detached = { WHALESHARK_TERMINAL_HOST: "detached" };
@@ -97,6 +99,8 @@ const cases: readonly AgentCase[] = [
     ready: { setup: "codex", version: codexStandInVersion },
     outdated: { setup: "codex-old", version: oldCodexVersion },
     missing: { setup: "codex-missing" },
+    unknown: { setup: "codex-unreadable" },
+    signedOut: { setup: "codex-signed-out" },
   },
   {
     agent: "opencode",
@@ -120,6 +124,7 @@ const cases: readonly AgentCase[] = [
     ready: { setup: "opencode", version: "2.5.1" },
     outdated: { setup: "opencode-old", version: "1.9.0" },
     missing: { setup: "opencode-missing" },
+    unknown: { setup: "opencode-unknown" },
   },
   {
     agent: "antigravity",
@@ -140,6 +145,8 @@ const cases: readonly AgentCase[] = [
     ready: { setup: "acp", version: acpStandInVersion },
     outdated: { setup: "acp-old", version: acpOldStandInVersion },
     missing: { setup: "acp-missing" },
+    unknown: { setup: "acp-unreadable" },
+    signedOut: { setup: "acp-signed-out" },
   },
   {
     agent: "acptest",
@@ -217,9 +224,12 @@ const cases: readonly AgentCase[] = [
       denied: says("The command did not run."),
     },
     context: { send: "models", used: 50_000, limit: 200_000 },
+    models: ["stand-in-large", "stand-in-small", "stand-in-refused"],
     ready: { setup: "sessions", version: standInVersion },
     outdated: { setup: "claude-code-old", version: oldStandInVersion },
     missing: { setup: "claude-code-missing" },
+    unknown: { setup: "claude-code-unreadable" },
+    signedOut: { setup: "claude-code-signed-out" },
   },
   {
     agent: "pi",
@@ -382,6 +392,8 @@ describe.each(cases)("the check of $name", (agent) => {
     ["ready", agent.ready],
     ["outdated", agent.outdated],
     ["missing", agent.missing],
+    ["unknown", agent.unknown],
+    ["signed-out", agent.signedOut],
   ] as const;
 
   test.each(states.filter(([, check]) => check !== undefined))("is %s", async (state, check) => {

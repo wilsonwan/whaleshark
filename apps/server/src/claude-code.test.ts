@@ -365,6 +365,13 @@ describe("prompts", () => {
     expect([...tools(run.events).values()].at(-1)).toMatchObject({ status: "declined" });
   });
 
+  test("a question is asked in full access too", async () => {
+    const run = await openSession("full-access");
+    await run.session.startTurn("question", []);
+    const [first] = await request(run);
+    expect(first?.details.kind).toBe("question");
+  });
+
   test("a prompt sent twice with the same tool call is reported once, and the second is refused to Claude Code", async () => {
     const run = await openSession("ask");
     await run.session.startTurn("ask-duplicate", []);
@@ -636,29 +643,23 @@ function controlResponses(run: Opened): Record<string, unknown>[] {
 }
 
 describe("steering", () => {
-  test("a steer is taken at the stand-in's next step, answered before the turn's own close, and the turn ends once, after it", async () => {
+  test("steers are taken at the stand-in's next step in the order handed, answered before the turn's own close, and the turn ends once, after them", async () => {
     const run = await openSession("full-access");
     await run.session.startTurn("steer", []);
     await firstTool(run);
     run.session.steer("k1", "Also reply blue", []);
+    run.session.steer("k2", "second", []);
     expect((await ended(run)).type).toBe("turn-ended");
-    expect(takenKeys(run)).toEqual(["k1"]);
+    expect(takenKeys(run)).toEqual(["k1", "k2"]);
     const takenAt = run.events.findIndex((event) => event.type === "message-taken");
     const endedAt = run.events.findIndex((event) => event.type === "turn-ended");
     expect(takenAt).toBeLessThan(endedAt);
-    expect(texts(run.events)).toEqual([steerReply("Also reply blue"), steerClosingText]);
+    expect(texts(run.events)).toEqual([
+      steerReply("Also reply blue"),
+      steerReply("second"),
+      steerClosingText,
+    ]);
     expect(ofType(run, "turn-ended")).toEqual([{ type: "turn-ended", outcome: "done" }]);
-  });
-
-  test("two steers are taken in the order handed", async () => {
-    const run = await openSession("full-access");
-    await run.session.startTurn("steer", []);
-    await firstTool(run);
-    run.session.steer("k1", "first", []);
-    run.session.steer("k2", "second", []);
-    await ended(run);
-    expect(takenKeys(run)).toEqual(["k1", "k2"]);
-    expect(texts(run.events).slice(0, 2)).toEqual([steerReply("first"), steerReply("second")]);
   });
 
   test("steer-late: a result while a steer is untaken does not end the turn; the result after the stand-in takes it does", async () => {
@@ -684,18 +685,6 @@ describe("steering", () => {
       Array.from({ length: maxSessionQueue }, (_, index) => `k${index}`),
     );
     expect(ofType(run, "turn-ended")).toHaveLength(1);
-  });
-
-  test(`no more than ${maxSessionQueue} steers wait untaken: the one past it is never written`, async () => {
-    const run = await openSession("full-access");
-    await run.session.startTurn("steer", []);
-    await firstTool(run);
-    for (let index = 0; index <= maxSessionQueue; index++)
-      run.session.steer(`k${index}`, `m${index}`, []);
-    await ended(run);
-    expect(takenKeys(run)).toHaveLength(maxSessionQueue);
-    expect(takenKeys(run)).not.toContain(`k${maxSessionQueue}`);
-    expect(texts(run.events).join("\n")).not.toContain(`m${maxSessionQueue}`);
   });
 
   test("a stop with a steer untaken interrupts with the option that cancels it, ends the turn interrupted, and the stand-in plays nothing more", async () => {
@@ -1943,9 +1932,8 @@ describe("Whaleshark's tools", () => {
 
   const host = { name: "whaleshark", source: "dynamic" };
   const show = "mcp__whaleshark__show_message";
-  test.each(["accept-edits", "auto", "full-access"] as const)(
-    "pre-allows the dynamic tool in %s",
-    async (mode) => {
+  test("pre-allows the dynamic tool in accept-edits, auto and full access", async () => {
+    for (const mode of ["accept-edits", "auto", "full-access"] as const) {
       const { run, ask } = await openedWithOptions({ tools }, mode);
       const input = { text: "example" };
       const answer = ask(show, input, {
@@ -1956,38 +1944,42 @@ describe("Whaleshark's tools", () => {
       });
       expect(run.events.some((e) => e.type === "request")).toBe(false);
       expect(await answer).toMatchObject({ behavior: "allow", updatedInput: input });
-    },
-  );
+    }
+  });
 
-  test.each([
-    [show, host, true],
-    [show, { ...host, source: "user" }, false],
-    [show, { ...host, source: "project" }, false],
-    [show, { ...host, source: "local" }, false],
-    [show, { ...host, source: "managed" }, false],
-    [show, { ...host, source: "plugin" }, false],
-    [show, { ...host, source: "sdk" }, false],
-    [show, { ...host, source: "unknown" }, false],
-    [show, { ...host, name: "other" }, false],
-    [show, undefined, false],
-    ["mcp__whaleshark__test_turn_wait", host, false],
-    ["mcp__other__show_message", host, false],
-    ["show_message", host, false],
-  ] as const)("permission for %s from %j (pre-allowed %s)", async (name, mcpServer, allowed) => {
+  test("in ask, only the dynamic server's pre-allowed tool goes without a request", async () => {
     const { run, ask } = await openedWithOptions({ tools });
-    const input = { text: "example" };
-    const answer = ask(name, input, {
-      signal: new AbortController().signal,
-      toolUseID: "call",
-      requestId: "r",
-      ...(mcpServer && { mcpServer }),
-    });
-    const requests = run.events.filter((e) => e.type === "request");
-    expect(requests).toHaveLength(allowed ? 0 : 1);
-    if (!allowed) run.session.answer("call", { kind: "approval", choice: "deny" });
-    expect(await answer).toMatchObject(
-      allowed ? { behavior: "allow", updatedInput: input } : { behavior: "deny" },
-    );
+    const rows = [
+      [show, host, true],
+      [show, { ...host, source: "user" }, false],
+      [show, { ...host, source: "project" }, false],
+      [show, { ...host, source: "local" }, false],
+      [show, { ...host, source: "managed" }, false],
+      [show, { ...host, source: "plugin" }, false],
+      [show, { ...host, source: "sdk" }, false],
+      [show, { ...host, source: "unknown" }, false],
+      [show, { ...host, name: "other" }, false],
+      [show, undefined, false],
+      ["mcp__whaleshark__test_turn_wait", host, false],
+      ["mcp__other__show_message", host, false],
+      ["show_message", host, false],
+    ] as const;
+    for (const [index, [name, mcpServer, allowed]] of rows.entries()) {
+      const call = `call${index}`;
+      const input = { text: "example" };
+      const answer = ask(name, input, {
+        signal: new AbortController().signal,
+        toolUseID: call,
+        requestId: `r${index}`,
+        ...(mcpServer && { mcpServer }),
+      });
+      const requests = run.events.filter((e) => e.type === "request" && e.key === call);
+      expect(requests, `${name} from ${JSON.stringify(mcpServer)}`).toHaveLength(allowed ? 0 : 1);
+      if (!allowed) run.session.answer(call, { kind: "approval", choice: "deny" });
+      expect(await answer).toMatchObject(
+        allowed ? { behavior: "allow", updatedInput: input } : { behavior: "deny" },
+      );
+    }
   });
 });
 

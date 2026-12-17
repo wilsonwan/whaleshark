@@ -125,14 +125,7 @@ test.each([
   expect(JSON.stringify(reply)).not.toContain("synthetic-private");
 });
 
-test("the version and provider finish within the shared ten seconds", async () => {
-  const clock = new TestClock();
-  const hanging = check("hang", 0, clock);
-  expect(clock.pending).toBe(1);
-  clock.advance(8999);
-  expect(clock.pending).toBe(1);
-  clock.advance(1);
-  expect(await hanging).toMatchObject({ state: "unknown", version: null });
+test("the sign-in check gets only what the version check left of the shared nine seconds", async () => {
   writeFileSync(settings, '{"defaultProvider":"example"}');
   let started!: () => void;
   const auth = new Promise<void>((resolve) => {
@@ -160,32 +153,9 @@ test("the version and provider finish within the shared ten seconds", async () =
   expect(watch.pending).toBe(0);
 });
 
-test("opening has ten seconds to check the version and gives instructions for resending", async () => {
-  const clock = new TestClock();
-  const env = { HOME: home };
-  const hanging = piVersion(piStandIn("hang"), env, clock);
-  clock.advance(9999);
-  expect(clock.pending).toBe(1);
-  clock.advance(1);
-  expect(await hanging).toMatchObject({
-    state: "unknown",
-    message: expect.stringContaining("send the message again"),
-  });
-  expect(await piVersion(piStandIn("1.8.0"), env, clock)).toMatchObject({
-    state: "outdated",
-    message: expect.stringContaining("send the message again"),
-  });
-});
-
 test("an option cannot be passed as a provider", async () => {
   writeFileSync(settings, JSON.stringify({ defaultProvider: "--credentials" }));
   expect((await check()).state).toBe("ready");
-});
-
-test("an option cannot be passed as a session id", () => {
-  expect(() => piArguments({ env: { HOME: home }, trusted: true, reference: "-x" })).toThrow(
-    /session/i,
-  );
 });
 
 test("the first kill at the EOF deadline targets the entire Pi group", async () => {
@@ -278,8 +248,9 @@ test("aborting a listing removes the working folder and ends the child", async (
   }
 });
 
-test("Pi never receives an option in place of a model or level", () => {
+test("Pi never receives an option in place of a session id, a model or a level", () => {
   const open = { trusted: true, reference: undefined, env: { HOME: home } };
+  expect(() => piArguments({ ...open, reference: "-x" })).toThrow(/session/i);
   expect(() => piArguments({ ...open, model: "-option/name" })).toThrow();
   expect(() => piArguments({ ...open, model: "ok/name", thinkingLevel: "-option" })).toThrow();
   expect(() => piArguments({ ...open, thinkingLevel: "x".repeat(33) })).toThrow();

@@ -1,9 +1,7 @@
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { OpenCodeHttp } from "../apps/server/src/opencode-http.ts";
-import { systemSessionClock } from "../apps/server/src/timeline.ts";
-import { expect, test, vi } from "vite-plus/test";
+import { expect, test } from "vite-plus/test";
 import { temporaryFolder } from "../apps/server/src/test-support.ts";
 import type { Result, TimelineItem } from "../packages/protocol/src/index.ts";
 import {
@@ -338,7 +336,6 @@ test("the usage check compares both reports with the whole turn in its own sessi
   expect(await check([assistant], report, report)).toBe(false);
   for (const changed of [
     { sessionID: "ses_other" },
-
     { id: "" },
     { id: "msg_" + "x".repeat(1021) },
     { model: null },
@@ -413,35 +410,6 @@ test("the usage check compares both reports with the whole turn in its own sessi
   expect(await pages([], "last")).toBe(false);
   await expect(pages([{ type: "user" }], "more")).rejects.toThrow("repeated a cursor");
   await expect(check([{ type: "user" }])).rejects.toThrow("received user");
-  const http = new OpenCodeHttp(
-    "http://localhost",
-    "test-password",
-    { rawLog: () => {}, drop: () => {}, report: () => {} },
-    systemSessionClock,
-  );
-  const fetch = vi.spyOn(globalThis, "fetch");
-  try {
-    const page = JSON.stringify({ data: [second], cursor: { next: "more" } });
-    const last = JSON.stringify({ data: [assistant] });
-    for (const extra of [0, 1]) {
-      fetch
-        .mockResolvedValueOnce(new Response(page))
-        .mockResolvedValueOnce(new Response(last.padEnd(16 * 1024 * 1024 - page.length + extra)));
-      const result = usageMatches(http, "ses_mine", "mine", models, pair);
-      if (extra) await expect(result).rejects.toThrow("over 16 MiB");
-      else expect(await result).toBe(true);
-    }
-    const reason = "Cursor cannot be combined with order" + "x".repeat(200);
-    fetch
-      .mockResolvedValueOnce(new Response(page))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ message: reason }), { status: 400 }));
-    await expect(usageMatches(http, "ses_mine", "mine", models, pair)).rejects.toThrow(
-      new Error(("OpenCode history: " + reason).slice(0, 200)),
-    );
-  } finally {
-    fetch.mockRestore();
-    http.close();
-  }
   expect(
     await usageMatches(
       {

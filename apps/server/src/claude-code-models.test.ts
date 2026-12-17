@@ -90,7 +90,7 @@ describe("claudeCodeModel", () => {
     expect(agentModelSchema.safeParse(model).success).toBe(true);
   });
 
-  test("a long name and description are cut to the protocol's lengths", () => {
+  test("a long name and description are cut to the protocol's lengths, and control characters in them become spaces", () => {
     const name = "n".repeat(maxModelNameLength + 10);
     const description = "d".repeat(maxModelDescriptionLength + 10);
     const model = claudeCodeModel(row({ displayName: name, description }), false);
@@ -99,9 +99,6 @@ describe("claudeCodeModel", () => {
       description: cutString(description, maxModelDescriptionLength),
     });
     expect(agentModelSchema.safeParse(model).success).toBe(true);
-  });
-
-  test("control characters in a name and a description become spaces", () => {
     expect(
       claudeCodeModel(
         row({ displayName: "Claude\u001b[31m X\u0085", description: "one\ntwo" }),
@@ -132,16 +129,10 @@ describe("the default model of a listing", () => {
   const listed = (...list: ModelInfo[]) =>
     claudeCodeModels(list).map((model) => `${String(model.id)}${model.default ? " *" : ""}`);
 
-  test("the default entry is left out, and the model it resolves to is the default", () => {
+  test("the default entry is left out, and the model it resolves to, or a model listed by that id, is the default, the same context window first", () => {
     expect(listed(pointer("claude-opus-5-5"), opus, sonnet)).toEqual(["opus *", "sonnet"]);
     expect(listed(sonnet, opus, pointer("claude-sonnet-5-5"))).toEqual(["sonnet *", "opus"]);
-  });
-
-  test("it also matches a model listed by the resolved id alone", () => {
     expect(listed(pointer("claude-x"), sonnet, row({}))).toEqual(["sonnet", "claude-x *"]);
-  });
-
-  test("the same context window wins, and a lone model matches without it", () => {
     expect(listed(pointer("claude-opus-5-5[1m]"), opus, wide)).toEqual(["opus", "opus[1m] *"]);
     expect(listed(pointer("claude-opus-5-5"), wide, opus)).toEqual(["opus[1m]", "opus *"]);
     expect(listed(pointer("claude-opus-5-5[1m]"), opus, sonnet)).toEqual(["opus *", "sonnet"]);

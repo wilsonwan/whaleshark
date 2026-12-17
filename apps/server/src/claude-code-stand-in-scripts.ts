@@ -131,8 +131,6 @@ export const askSessionText = "The session command is done.";
 export const askAbandonedText = "The turn ended with a prompt still open.";
 export const withdrawText = "The question went away.";
 export const subagentAskText = "The subagent asked and finished.";
-export const ruleDeniedText = "Permission to use Bash has been denied by a rule: Bash(rm:*).";
-export const ruleDeniedClosingText = "The rule refused the command.";
 export const autoRefusedText = "Auto mode could not check this action, and nobody was asked.";
 export const withdrawnResultText = "The permission request was cancelled.";
 export const modeRefusedText = "This turn runs in a mode nobody chose.";
@@ -156,10 +154,6 @@ export const sessionSuggestions = [
     behavior: "allow",
     destination: "session",
   },
-];
-export const sessionModeSuggestions = [
-  sessionSuggestions[1],
-  { type: "setMode", mode: "bypassPermissions", destination: "session" },
 ];
 export const questions = [
   {
@@ -1331,11 +1325,6 @@ export const standInScripts: Record<string, StandInScript> = {
     );
   },
 
-  async "mcp-ask-first"(player) {
-    await loadTool(player, "test_turn_wait");
-    await closeWith(player, await callWhaleshark(player, "test_turn_wait", {}));
-  },
-
   "mcp-pending": (player) => closeWith(player, "Waiting for tools."),
   async "mcp-stream"(player) {
     const { token } = await player.tools();
@@ -1627,14 +1616,6 @@ export const standInScripts: Record<string, StandInScript> = {
     await closeWith(player, `${askSessionText}\nUpdates: ${JSON.stringify(updates)}`);
   },
 
-  async "ask-session-mode"(player) {
-    const message = new Assistant(player, { partial: true });
-    const id = await message.tool(askCall.name, askCall.input);
-    await message.end();
-    await settleCall(player, id, askCall, bypass, { suggestions: sessionModeSuggestions });
-    await closeWith(player, askSessionText);
-  },
-
   async "ask-duplicate"(player) {
     const message = new Assistant(player, { partial: true });
     const id = await message.tool(askCall.name, askCall.input);
@@ -1708,22 +1689,6 @@ export const standInScripts: Record<string, StandInScript> = {
     await closeWith(player, subagentAskText);
   },
 
-  async "rule-denied"(player) {
-    const message = new Assistant(player, { partial: true });
-    const id = await message.tool("Bash", { command: "rm -rf build" });
-    await message.end();
-    await player.write({
-      type: "system",
-      subtype: "permission_denied",
-      tool_name: "Bash",
-      tool_use_id: id,
-      message: ruleDeniedText,
-      ...envelope(player),
-    });
-    await toolResult(player, id, { text: ruleDeniedText, isError: true });
-    await closeWith(player, ruleDeniedClosingText);
-  },
-
   async mode(player) {
     const { started } = player;
     const options = [
@@ -1780,7 +1745,7 @@ export const standInScripts: Record<string, StandInScript> = {
       const id = await message.tool(call.name, call.input);
       await message.end();
       await settleCall(player, id, call, bypass);
-      await player.sleep(1000);
+      await player.sleep(500);
     }
     const replies = player.takeSteers().map((steered) => steerReply(steered.text));
     await closeWith(player, [...replies, steerClosingText].join("\n"));

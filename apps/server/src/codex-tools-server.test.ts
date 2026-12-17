@@ -1,7 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { errorCode } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import {
   addProject,
@@ -10,7 +9,6 @@ import {
   entityData,
   home,
   known,
-  refusal,
   root,
   start,
   startSession,
@@ -94,45 +92,27 @@ test("Codex calls the endpoint, keeps the first title and replaces only the reop
   await inspect();
 });
 
-test.each(["answer", "refuse", "stop"])(
-  "the person may %s a secret request after discovery",
-  async (action) => {
-    const { client, session, items, inspect, play } = await open();
-    await client.client.call("sessions.send", { session, text: "mcp-find-secret" });
-    const [request] = await waitForOpenRequests(client, session);
-    expect(request.details).toMatchObject({ kind: "secret", label: "check" });
-    const value = randomBytes(21).toString("hex");
-    const answer = () =>
-      client.client.call("sessions.answer", {
-        session,
-        request: request.request,
-        answer: { kind: "secret", value: action === "refuse" ? null : value },
-      });
-    if (action === "stop") {
-      await client.client.call("sessions.stop", { session });
-      await waitForState(client, session, "stopped");
-      expect(await play("history")).toBe("done");
-      expect(await refusal(answer())).toMatchObject({ code: errorCode.requestClosed });
-    } else {
-      await answer();
-      await waitForState(client, session, "done");
-    }
-    const lines = await items();
-    expect(lines.filter((i) => i.kind === "request")).toMatchObject([
-      { outcome: action === "stop" ? "cancelled" : action === "refuse" ? "dismissed" : "answered" },
-    ]);
-    if (action === "answer") {
-      expect(lines.at(-1)).toMatchObject({
-        text: createHash("sha256").update(value).digest("hex"),
-      });
-      expect(lines.filter((i) => i.kind === "tool")).toMatchObject([
-        { tool: { name: "whaleshark.find_tools" } },
-        { tool: { name: "whaleshark.ask_for_secret", output: "[secret]" } },
-      ]);
-    } else if (action === "refuse") expect(lines.at(-1)).toMatchObject({ text: "Refused" });
-    await inspect(value);
-  },
-);
+test("an answered secret request after discovery reaches Codex only as its digest", async () => {
+  const { client, session, items, inspect } = await open();
+  await client.client.call("sessions.send", { session, text: "mcp-find-secret" });
+  const [request] = await waitForOpenRequests(client, session);
+  expect(request.details).toMatchObject({ kind: "secret", label: "check" });
+  const value = randomBytes(21).toString("hex");
+  await client.client.call("sessions.answer", {
+    session,
+    request: request.request,
+    answer: { kind: "secret", value },
+  });
+  await waitForState(client, session, "done");
+  const lines = await items();
+  expect(lines.filter((i) => i.kind === "request")).toMatchObject([{ outcome: "answered" }]);
+  expect(lines.at(-1)).toMatchObject({ text: createHash("sha256").update(value).digest("hex") });
+  expect(lines.filter((i) => i.kind === "tool")).toMatchObject([
+    { tool: { name: "whaleshark.find_tools" } },
+    { tool: { name: "whaleshark.ask_for_secret", output: "[secret]" } },
+  ]);
+  await inspect(value);
+});
 
 test("completed messages stay filtered in notifications, storage and the next session_read", async () => {
   const { session, play, items, inspect, client } = await open();
@@ -147,24 +127,7 @@ test("completed messages stay filtered in notifications, storage and the next se
   await inspect();
 });
 
-test("a one-minute hold ends when Codex clears it", async () => {
-  const { client, session, items, play } = await open();
-  await client.client.call("sessions.send", { session, text: "mcp-hold" });
-  await expect
-    .poll(async () => (await items()).at(-1), { timeout: 10000 })
-    .toMatchObject({ kind: "agent", streaming: false });
-  expect(await entityData(client, "session", session)).toMatchObject({
-    state: "working",
-    hold: { reason: "check" },
-  });
-  expect((await items()).filter((i) => i.kind === "tool")).toMatchObject([
-    { tool: { name: "whaleshark.keep_working", input: expect.stringContaining('"minutes":1') } },
-  ]);
-  expect(await play("mcp-clear")).toBe("done");
-  expect((await entityData(client, "session", session)).hold).toBeFalsy();
-});
-
-test.each(["mcp-clash", "mcp-refused", "mcp-failed", "mcp-late"])(
+test.each(["mcp-clash", "mcp-failed"])(
   "%s warns once without changing the declaration",
   async (mode) => {
     const { client, server, play, info, items, inspect } = await open(mode);

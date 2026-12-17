@@ -268,7 +268,6 @@ function initialize(id: unknown, params: Fields): void {
     void fail(id, internalError, startupError).then(() => process.exit(1));
     return;
   }
-  if (startMode === "no-initialize") return;
   const info = (params.clientInfo ?? {}) as Fields;
   const capabilities = (params.capabilities ?? {}) as Fields;
   client = { name: info.name, title: info.title, experimental: capabilities.experimentalApi };

@@ -65,12 +65,10 @@ export const startModes = [
   "reject-compact",
   "stop-compact",
   "fail-compact",
-  "limit-compact",
   "limit-windows",
   "early-compact",
   "hang-compact",
   "startup",
-  "no-initialize",
   "thread-error",
   "other-policy",
   "other-sandbox",
@@ -129,32 +127,11 @@ export const mcpText = "Found one note about the stand-in.";
 export const searchQuery = "whaleshark";
 export const imagePath = "docs/diagram.png";
 
-export const failedCommandOutput = "error: two tests failed\n";
-export const mcpErrorText = "The notes server is not running";
-
-export const compactIntroText = "The conversation is long, so it will be compacted.";
-export const compactClosingText = "The conversation was compacted.";
-
 export const failedText = "I started on it, but something went wrong.";
 export const retryText = "Reconnecting... 1/5";
 export const failureError = "The stand-in failed on purpose";
 export const failureDetails = "It was told to fail.";
-export const authError = "Missing bearer or basic authentication in header";
-export const lastError = "The stand-in reported an error and then said nothing more";
-export const crashText = "Starting the build";
-export const crashCommand = "make build";
 export const exitText = "Done for now.";
-export const malformedText = "Only this message is valid.";
-export const retriedText = "The retry worked.";
-export const goingOnText = "The turn went on after its broken end.";
-export const foreignText = "This message belongs to another turn.";
-export const foreignError = "Another turn failed";
-export const ownText = "This message belongs to the turn that was asked for.";
-export const parallelCommands = 35;
-export const parallelOutputBytes = 990_003;
-export const mismatchedOutput = "the command's own output\n";
-export const earlyText = "This message arrived before the answer to turn/start.";
-export const earlyClosingText = "The turn started after its first item.";
 
 export const subagentIntroText = "I will ask a subagent to look around.";
 export const subagentPrompt = "Look around\nand report what you find";
@@ -971,7 +948,6 @@ export const standInScripts: Record<string, StandInScript> = {
       turn: player.turnObject("inProgress", null),
     });
     await usage(player, 1, 2000);
-    if (player.mode === "limit-compact") return limitStop(player, false);
     const compact = contextCompaction(player.itemId());
     await item(player, "started", compact);
     if (player.mode === "stop-compact") await player.waitForFile("release");
@@ -984,23 +960,6 @@ export const standInScripts: Record<string, StandInScript> = {
     if (player.mode === "early-compact") await player.answerTurn();
   },
   default: (player) => playItems(player, "default", true),
-
-  nodelta: (player) => playItems(player, "nodelta", false),
-
-  async errors(player) {
-    await begin(player, "errors");
-    await runCommand(
-      player,
-      "pnpm test",
-      [failedCommandOutput],
-      { status: "failed", exitCode: 1 },
-      true,
-    );
-    const call = player.itemId();
-    await item(player, "started", mcpCall(call, "inProgress", null, null));
-    await item(player, "completed", mcpCall(call, "failed", null, { message: mcpErrorText }));
-    await finish(player);
-  },
 
   async subagents(player) {
     const a = childRun(player, "first-child");
@@ -1213,16 +1172,6 @@ export const standInScripts: Record<string, StandInScript> = {
     await finish(player);
   },
 
-  async compact(player) {
-    await begin(player, "compact");
-    await say(player, [compactIntroText], true);
-    const id = player.itemId();
-    await item(player, "started", contextCompaction(id));
-    await item(player, "completed", contextCompaction(id));
-    await say(player, [compactClosingText], true);
-    await finish(player);
-  },
-
   async fail(player) {
     await begin(player, "fail");
     await say(player, [failedText], true);
@@ -1233,116 +1182,6 @@ export const standInScripts: Record<string, StandInScript> = {
       turnId: player.turn,
     });
     await finish(player, "failed", errorOf(failureError, "other", failureDetails));
-  },
-
-  async retry(player) {
-    await begin(player, "retry");
-    await say(player, [failedText], true);
-    await player.notify("error", {
-      error: errorOf(retryText, "responseStreamDisconnected"),
-      willRetry: true,
-      threadId: player.thread,
-      turnId: player.turn,
-    });
-    await say(player, [retriedText], true);
-    await finish(player);
-  },
-
-  async lasterror(player) {
-    await begin(player, "lasterror");
-    await say(player, [failedText], true);
-    await player.notify("error", {
-      error: errorOf(lastError, "other"),
-      willRetry: false,
-      threadId: player.thread,
-      turnId: player.turn,
-    });
-    await finish(player, "failed");
-  },
-
-  async auth(player) {
-    await begin(player, "auth");
-    await player.notify("error", {
-      error: errorOf(authError, "unauthorized"),
-      willRetry: false,
-      threadId: player.thread,
-      turnId: player.turn,
-    });
-    await finish(player, "failed", errorOf(authError, "unauthorized"));
-  },
-
-  async early(player) {
-    const id = player.itemId();
-    await item(player, "started", agentMessage(id, ""));
-    await agentDelta(player, id, earlyText);
-    await item(player, "completed", agentMessage(id, earlyText));
-    await begin(player, "early");
-    await say(player, [earlyClosingText], true);
-    await finish(player);
-  },
-
-  async badend(player) {
-    await begin(player, "badend");
-    const id = player.itemId();
-    await item(player, "started", agentMessage(id, ""));
-    for (const status of ["paused", 7, null]) {
-      await player.notify("turn/completed", {
-        threadId: player.thread,
-        turn: { ...player.turnObject("completed", null), status },
-      });
-    }
-    await item(player, "completed", agentMessage(id, goingOnText));
-    await finish(player);
-  },
-
-  async foreign(player) {
-    const other = { threadId: player.thread, turnId: `${player.turn}-other` };
-    await player.notify("item/completed", {
-      ...other,
-      item: agentMessage("other-1", foreignText),
-      completedAtMs: startedAtMs,
-    });
-    await player.notify("turn/completed", {
-      threadId: player.thread,
-      turn: {
-        ...player.turnObject("failed", errorOf(foreignError, "other")),
-        id: other.turnId,
-      },
-    });
-    await begin(player, "foreign");
-    await say(player, [ownText], true);
-    await finish(player);
-  },
-
-  async parallel(player) {
-    await begin(player, "parallel");
-    const ids = Array.from({ length: parallelCommands }, () => player.itemId());
-    for (const id of ids) {
-      await item(player, "started", commandItem(player, id, "yes", undefined));
-    }
-    const pieces = 3;
-    for (let piece = 0; piece < pieces; piece++) {
-      for (const id of ids) {
-        const text = String(piece).repeat(parallelOutputBytes / pieces);
-        await player.notify("item/commandExecution/outputDelta", delta(player, id, text));
-      }
-    }
-    for (const id of ids) {
-      const end = { status: "completed", output: null, exitCode: 0 };
-      await item(player, "completed", commandItem(player, id, "yes", end));
-    }
-    await finish(player);
-  },
-
-  async mismatch(player) {
-    await begin(player, "mismatch");
-    const id = player.itemId();
-    await item(player, "started", commandItem(player, id, commandText, undefined));
-    await item(player, "completed", agentMessage(id, "not a command"));
-    await player.notify("item/commandExecution/outputDelta", delta(player, id, mismatchedOutput));
-    const end = { status: "completed", output: null, exitCode: 0 };
-    await item(player, "completed", commandItem(player, id, commandText, end));
-    await finish(player);
   },
 
   "turn-error": (player) => player.refuseTurn(turnRefusedText),
@@ -1356,22 +1195,10 @@ export const standInScripts: Record<string, StandInScript> = {
     await playSlow(player, "late");
   },
 
-  async crash(player) {
-    await begin(player, "crash");
-    const id = player.itemId();
-    await item(player, "started", agentMessage(id, ""));
-    await agentDelta(player, id, crashText);
-    const command = player.itemId();
-    await item(player, "started", commandItem(player, command, crashCommand, undefined));
-    await player.exit(1);
-  },
-
   async exit(player) {
     await playOne(player, "exit", [exitText]);
     await player.exit(0);
   },
-
-  async silent() {},
 
   async ask(player) {
     await begin(player, "ask");
@@ -1522,11 +1349,6 @@ export const standInScripts: Record<string, StandInScript> = {
     await player.answerTurn();
     await reportAnswer(player, { result: await Promise.all([first, second]) });
   },
-  async "overflow-ask"(player) {
-    for (let id = 0; id < 17; id++)
-      await player.write({ id, method: askCommand, params: { ...scope(player), command: "pwd" } });
-    await player.answerTurn();
-  },
   async "secret-ask"(player) {
     await begin(player, "secret-ask");
     const params = questions(player);
@@ -1572,29 +1394,6 @@ export const standInScripts: Record<string, StandInScript> = {
       }),
     );
     await say(player, [text], true);
-    await finish(player);
-  },
-
-  async malformed(player) {
-    await begin(player, "malformed");
-    await player.writeLine("this line is not JSON {");
-    await player.notify("banana/split", { threadId: player.thread });
-    await player.notify("item/started", {
-      item: { type: "hologram", id: "item-9", data: "?" },
-      threadId: player.thread,
-      turnId: player.turn,
-      startedAtMs,
-    });
-    await player.notify("item/started", {
-      item: { ...agentMessage("item-10", ""), text: 7 },
-      threadId: player.thread,
-      turnId: player.turn,
-      startedAtMs,
-    });
-    await player.notify("item/agentMessage/delta", delta(player, "item-never-started", "Lost."));
-    await player.write({ id: 987654, result: {} });
-    await player.writeLine("x".repeat(17 * 1024 * 1024));
-    await say(player, [malformedText], true);
     await finish(player);
   },
 

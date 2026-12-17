@@ -81,13 +81,11 @@ export class OpenCodeScripts {
   async #text(text: string, type = "text") {
     const part = { assistantMessageID: this.#message, ordinal: 0 };
     await this.#send(`session.${type}.started`, part);
-    if (this.script !== "nodelta") {
-      for (let start = 0; start < text.length; start += 64 * 1024) {
-        await this.#send(`session.${type}.delta`, {
-          ...part,
-          delta: text.slice(start, start + 64 * 1024),
-        });
-      }
+    for (let start = 0; start < text.length; start += 64 * 1024) {
+      await this.#send(`session.${type}.delta`, {
+        ...part,
+        delta: text.slice(start, start + 64 * 1024),
+      });
     }
     await this.#send(`session.${type}.ended`, { ...part, text });
   }
@@ -113,7 +111,7 @@ export class OpenCodeScripts {
     }
   }
 
-  async #disconnect(position: string, prompt: string) {
+  async #disconnect(prompt: string) {
     const assistant = (id: string, content: Fields) => ({
       type: "assistant",
       id,
@@ -123,15 +121,9 @@ export class OpenCodeScripts {
       time,
     });
     const before = this.#message;
-    if (position !== "before") await this.#text("First");
+    await this.#text("First");
     const middle = `msg_${this.#seq}_middle`;
     const last = `msg_${this.#seq}_last`;
-    if (position === "after") {
-      this.#message = middle;
-      await this.#tool("shell", command, output);
-      this.#message = last;
-      await this.#text("Last");
-    }
     this.#messages = [
       assistant("msg_old", { type: "text", text: "Old turn" }),
       { type: "user", id: prompt, text: "drop-stream", time },
@@ -148,22 +140,9 @@ export class OpenCodeScripts {
           metadata: { exit: 0 },
         },
       }),
+      assistant(last, { type: "text", text: "Last" }),
+      { type: "idle", id: "msg_idle", outcome: "succeeded", time },
     ];
-    if (position === "live") {
-      this.#message = last;
-      this.#continuing = true;
-      this.#messages.push({
-        ...assistant(last, { type: "text", text: "La" }),
-        time: { created: 1 },
-      });
-    } else {
-      this.#messages.push(assistant(last, { type: "text", text: "Last" }), {
-        type: "idle",
-        id: "msg_idle",
-        outcome: "succeeded",
-        time,
-      });
-    }
     this.#messages.reverse();
     this.stream?.end();
   }
@@ -177,9 +156,7 @@ export class OpenCodeScripts {
     if (query.get("cursor") !== "older&more" || query.has("order")) return;
     if (this.#continuing) {
       this.#continuing = false;
-      if (this.script === "usage")
-        await this.#send("session.step.ended", { assistantMessageID: this.#message, ...usage }, 5);
-      else await this.#text("Last");
+      await this.#send("session.step.ended", { assistantMessageID: this.#message, ...usage }, 5);
       await this.#send("session.execution.succeeded");
     }
     return { data: this.#messages.slice(2), cursor: {} };
@@ -212,34 +189,32 @@ export class OpenCodeScripts {
     });
   }
 
-  async #question(other = false) {
+  async #question() {
     const id = "frm_test";
     const form = {
       sessionID: this.#sessionID,
       id,
       title: "Continue?",
-      fields: other
-        ? [{ type: "external", key: "link" }]
-        : [
-            {
-              type: "string",
-              key: "colour",
-              title: "Colour",
-              description: "Which colour?",
-              options: [{ label: "Blue", value: "b", description: "The sea" }],
-            },
-            {
-              type: "multiselect",
-              key: "items",
-              title: "Items",
-              custom: true,
-              options: [
-                { label: "One", value: "1" },
-                { label: "Two", value: "2" },
-              ],
-            },
-            { type: "string", key: "note" },
+      fields: [
+        {
+          type: "string",
+          key: "colour",
+          title: "Colour",
+          description: "Which colour?",
+          options: [{ label: "Blue", value: "b", description: "The sea" }],
+        },
+        {
+          type: "multiselect",
+          key: "items",
+          title: "Items",
+          custom: true,
+          options: [
+            { label: "One", value: "1" },
+            { label: "Two", value: "2" },
           ],
+        },
+        { type: "string", key: "note" },
+      ],
     };
     this.#forms.set(id, form);
     await this.#send("form.created", { form });
@@ -253,11 +228,10 @@ export class OpenCodeScripts {
       const resource = this.#permissions.get(id)?.resources[0];
       if (!resource) return;
       this.#permissions.delete(id);
-      if (this.script === "ask-sixteen") return;
       await this.#send("permission.replied", { requestID: id, reply });
       if (this.script === "mode")
         await this.#text(String(effect(this.#rules(), "shell", command.command)));
-      else if (this.script !== "requests" && this.script !== "drop-requests")
+      else if (this.script !== "requests")
         await this.#tool(
           this.script === "ask-edit" ? "edit" : "shell",
           this.script === "ask-edit" ? { path: resource } : { command: resource },
@@ -271,7 +245,7 @@ export class OpenCodeScripts {
   }
 
   async interrupt() {
-    if (this.script !== "deaf" && this.script !== "late-mode")
+    if (this.script !== "deaf")
       await this.#send("session.execution.interrupted", { reason: "user" });
   }
 
@@ -299,26 +273,13 @@ export class OpenCodeScripts {
     await this.#send("session.execution.started");
     await this.#send("session.compaction.started", { reason, inputID: id });
     if (this.script === "compact-hold") return;
-    if (this.script === "compact-quota" || this.script === "compact-quota-replay") {
+    if (this.script === "compact-quota") {
       const error = {
         type: "provider.quota",
         message: "Usage limit reached.",
         retryAfterMs: 600_000,
       };
-      if (this.script === "compact-quota") return this.#send("session.execution.failed", { error });
-      this.#messages = [
-        { type: "idle", outcome: "failed", error, time: { created: Date.now() } },
-        { type: "compaction", id, status: "failed", reason, error },
-      ];
-      return this.stream?.end();
-    }
-    if (this.script === "compact-replay") {
-      this.#messages = [
-        { type: "idle", outcome: "succeeded" },
-        { type: "compaction", id, status: "completed", reason },
-      ];
-      this.stream?.end();
-      return;
+      return this.#send("session.execution.failed", { error });
     }
     if (this.script === "compact-fail")
       await this.#send("session.compaction.failed", {
@@ -342,16 +303,7 @@ export class OpenCodeScripts {
     this.#messages = [{ type: "user", id: item.id, text: item.payload.text, time }];
     this.#permissions.clear();
     this.#forms.clear();
-    if (script === "drop-requests") {
-      this.#messages = [{ type: "user", id: item.id, text: script, time }];
-      const stream = this.stream;
-      this.stream = undefined;
-      await this.#ask("per_test", command.command);
-      await this.#question();
-      stream?.end();
-      return;
-    }
-    if (script === "history" || script === "early") {
+    if (script === "history") {
       await this.#step();
       await this.#text("Old turn");
       await this.#send("session.execution.failed", {
@@ -359,7 +311,6 @@ export class OpenCodeScripts {
       });
     }
     await this.#send("session.inbox.enqueued", { inboxID: item.id, item });
-    if (script === "idle-only") return this.#send("session.idle");
     await this.#send("session.execution.started");
     await this.#step();
     if (environment.command) {
@@ -478,7 +429,6 @@ export class OpenCodeScripts {
         await this.#send("session.step.ended", { ...step, cost: 12 });
         return;
       }
-      case "late-mode":
       case "slow":
       case "deaf":
       case "crash":
@@ -548,24 +498,13 @@ export class OpenCodeScripts {
         );
         break;
       case "ask":
-      case "ask-fail":
       case "mode":
-      case "ask-edit":
-      case "ask-other-client":
-      case "ask-twice": {
+      case "ask-edit": {
         if (script === "ask-edit") await this.#ask("per_test", arg ?? "notes.txt", "edit");
         else await this.#ask("per_test", command.command);
-        if (script === "ask-twice") await this.#ask("per_second", "pwd");
-        if (script === "ask-other-client") {
-          await this.#send("permission.replied", { requestID: "per_test", reply: "reject" });
-          this.#permissions.clear();
-        }
         if (this.#permissions.size) return;
         break;
       }
-      case "ask-sixteen":
-        for (let i = 0; i < 16; i++) await this.#ask("per_" + i, "echo " + i);
-        return;
       case "requests":
         await this.#permission({
           id: "per_test",
@@ -574,23 +513,6 @@ export class OpenCodeScripts {
         });
         await this.#question();
         return;
-      case "question":
-      case "question-other":
-        await this.#question(script === "question-other");
-        return;
-      case "malformed":
-        await this.#write("{");
-        await this.#send("session.unknown");
-        await this.#send("session.text.delta", {
-          assistantMessageID: this.#message,
-          ordinal: 0,
-          delta: 5,
-        });
-        await this.#send("session.execution.interrupted", { reason: 42 });
-        await this.#send("session.execution.failed", { error: "bad" });
-        await this.#write("x".repeat(17 * 1024 * 1024 - "data: ".length));
-        await this.#text("Still here");
-        break;
       case "flood":
         await this.#text("x".repeat(9 * 1024 * 1024));
         await this.#tool("shell", command, "y".repeat(9 * 1024 * 1024) + "end");
@@ -600,7 +522,7 @@ export class OpenCodeScripts {
         this.stream?.end();
         return;
       case "drop-stream":
-        await this.#disconnect(arg, item.id);
+        await this.#disconnect(item.id);
         return;
       case "env":
         await this.#text(JSON.stringify(environment));
@@ -609,7 +531,6 @@ export class OpenCodeScripts {
         await this.#text(resumed ? `Resumed ${this.#sessionID}` : "New session");
         break;
       case "default":
-      case "nodelta":
         await this.#text("Thinking", "reasoning");
         await this.#text("Reading");
         await this.#tool("shell", command, output);
@@ -620,13 +541,6 @@ export class OpenCodeScripts {
         await this.#text("Hello");
     }
     await this.#send(script === "idle" ? "session.idle" : "session.execution.succeeded");
-    if (script === "late") {
-      await this.#send("session.execution.failed", {
-        error: { type: "late", message: "Too late" },
-      });
-      await this.#step();
-      await this.#text("Too late");
-    }
     if (script === "exit") process.exit(0);
   }
 }

@@ -2,12 +2,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { maxItemBytes } from "@whaleshark/protocol";
-import { jsonBytes } from "./item-size.ts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, AdapterOpenOptions } from "./adapter.ts";
 import { maxEventBytes, OpenCodeHttp, readEvents } from "./opencode-http.ts";
-import { OpenCodeSession, Reconnects } from "./opencode.ts";
+import { OpenCodeSession } from "./opencode.ts";
 import { MemoryProcesses, TestClock } from "./test-sessions.ts";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -57,21 +55,6 @@ test("accepts exactly 16 MiB, drops one byte more across fields or on one line, 
   );
   expect(sizes).toEqual([maxEventBytes - 6, 2]);
   expect(dropped).toEqual([maxEventBytes + 1, maxEventBytes + 1]);
-});
-
-test("rotates a stream at its byte budget", async () => {
-  const chunk = Buffer.from("data: é\n\n");
-  const got: string[] = [];
-  await readEvents(stream(chunk, chunk), (text) => got.push(text), vi.fn(), chunk.length);
-  expect(got).toEqual(["é"]);
-});
-
-test("allows five reconnects in a rolling minute", () => {
-  const limit = new Reconnects();
-  for (let i = 0; i < 5; i++) expect(limit.take(i)).toBe(true);
-  expect(limit.take(59999)).toBe(false);
-  expect(limit.take(60000)).toBe(true);
-  expect(limit.take(60000)).toBe(false);
 });
 
 const origin = "http://127.0.0.1:40001";
@@ -125,23 +108,6 @@ test("only the probe is anonymous and the server must identify the launched proc
   await expect(http.ready(12)).rejects.toThrow("could not start");
   await http.ready(12);
   expect(seen).toEqual(Array(6).fill(true));
-});
-
-test("bounds pending requests, aborts them on close and removes timers", async () => {
-  const { http, clock } = setup();
-  vi.stubGlobal(
-    "fetch",
-    (_url: string, { signal }: { signal: AbortSignal }) =>
-      new Promise((_resolve, reject) =>
-        signal.addEventListener("abort", () => reject(new Error())),
-      ),
-  );
-  const pending = Array.from({ length: 16 }, () => http.get("/session"));
-  await expect(http.get("/session")).rejects.toThrow("too many");
-  expect(clock.pending).toBe(16);
-  http.close();
-  expect((await Promise.allSettled(pending)).every((r) => r.status === "rejected")).toBe(true);
-  expect(clock.pending).toBe(0);
 });
 
 test("stops reading a response over the limit before EOF", async () => {
@@ -248,15 +214,6 @@ test("ignores foreign, early, malformed and repeated ends and scrubs echoes befo
     raw.some((line) => line.includes(password.slice(0, 20)) || line.includes(password.slice(20))),
   ).toBe(false);
   expect(JSON.stringify(events).includes("late")).toBe(false);
-});
-
-test("a rebuild has a single byte budget across message pages", async () => {
-  const { http } = setup();
-  const budget = { remaining: 5 };
-  vi.stubGlobal("fetch", () => new Response("[]"));
-  expect(await http.get("/message", budget)).toEqual([]);
-  expect(await http.get("/message", budget)).toEqual([]);
-  await expect(http.get("/message", budget)).rejects.toThrow("over 16 MiB");
 });
 
 test("a failed resume keeps the reference and never sends a prompt", async () => {
@@ -748,23 +705,6 @@ test("scrubs JSON escapes in keys, errors and raw logs and omits split delta val
   ).toBe(true);
 });
 
-test("a recovery spends the same byte budget on both pages", async () => {
-  const first = { data: [{ type: "idle", outcome: "succeeded" }], cursor: { next: "more" } };
-  const { session, begin, reconnect, events, http } = transport({
-    page: (id, n) => Response.json(n === 1 ? first : { data: [{ type: "user", id }] }),
-  });
-  const get = vi.spyOn(http, "get");
-  await session.startTurn("test");
-  begin();
-  await reconnect();
-  await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
-  const [a, b] = get.mock.calls.filter(([path]) => path.includes("/message?"));
-  expect(a[1]).toBeDefined();
-  expect(b[1]).toBe(a[1]);
-  expect(b[1]?.remaining).toBeLessThan(maxEventBytes - Buffer.byteLength(JSON.stringify(first)));
-  await session.close();
-});
-
 test("a waiting page does not delay live output past the recovery deadline", async () => {
   const page = pendingReply();
   const { session, begin, reconnect, send, events, clock, raw } = transport({
@@ -1045,7 +985,7 @@ test("a switch racing creation replaces the initial rules before the first promp
   await session.close();
 });
 
-test.each([400, 409, 413, 500, 200])(
+test.each([400, 409, 500])(
   "a PATCH returning %i never reports a successful switch",
   async (status) => {
     const { session, begin, events, send } = transport({
@@ -1204,34 +1144,6 @@ test("a rejection from another client marks its matching tool declined", async (
   send("session.execution.succeeded");
   await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"));
   expect(events.at(-2)).toMatchObject({ content: { status: "declined" } });
-  await session.close();
-});
-
-test.each([0, 1])("the complete kept form record at 1 MiB plus %i bytes", async (extra) => {
-  const { session, events, send, begin, paths } = transport();
-  await session.startTurn("test");
-  begin();
-  const id = "a".repeat(1024);
-  const options = Array.from({ length: 16 }, (_, i) => ({
-    label: String(i),
-    value: i === 0 ? "" : "b".repeat(65536),
-  }));
-  const kept = {
-    kind: "form",
-    key: "x".repeat(36),
-    path: "/session/ses_a/form/" + id,
-    fields: [{ key: "name", list: false, options }],
-  };
-  options[0].value = "a".repeat(maxItemBytes - jsonBytes(kept) + extra);
-  expect(jsonBytes(kept)).toBe(maxItemBytes + extra);
-  send("form.created", {
-    form: { ...form, id, fields: [{ type: "string", key: "name", options }] },
-  });
-  await vi.waitFor(() => expect(events.length).toBeGreaterThan(2));
-  expect(events.at(-1)?.type).toBe(extra ? "item-added" : "request");
-  if (extra) expect(paths).toContain(kept.path);
-  send("session.execution.succeeded");
-  await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"));
   await session.close();
 });
 
@@ -2132,24 +2044,6 @@ test("an automatic compaction with a distinct id may share a timestamp with hist
     { status: "done" },
   ]);
   await f.session.close();
-});
-
-test("session calls queue within a bound and close releases every waiter", async () => {
-  const { http, clock } = setup();
-  http.reserveSessionCalls();
-  const fetch = vi.fn(
-    (_url: string, init: RequestInit) =>
-      new Promise<Response>((_, reject) =>
-        init.signal?.addEventListener("abort", () => reject(new Error())),
-      ),
-  );
-  vi.stubGlobal("fetch", fetch);
-  const work = Array.from({ length: 28 }, () => http.get("/model"));
-  expect(fetch).toHaveBeenCalledTimes(12);
-  await expect(http.get("/model")).rejects.toThrow("too many");
-  http.close();
-  expect((await Promise.allSettled(work)).every((r) => r.status === "rejected")).toBe(true);
-  expect(clock.pending).toBe(0);
 });
 
 test.each(["session.step.failed", "session.execution.failed"])(

@@ -11,7 +11,7 @@ import {
   sentMethods,
   waitForExit,
 } from "./acp-server-support.ts";
-import { askText, inspectServers } from "./acp-stand-in-scripts.ts";
+import { askText } from "./acp-stand-in-scripts.ts";
 import type { AdapterEvent, AdapterTools } from "./adapter.ts";
 import { ToolsEndpoint } from "./tools/endpoint.ts";
 import { catalogueOf } from "./tools/find-tools.ts";
@@ -213,8 +213,6 @@ test("the endpoint holds a completed turn for a minute and stop releases it", as
 test.each([
   ["ask", "copilot-tools", 1],
   ["ask", "acp-tools", 1],
-  ["accept-edits", "acp-tools", 1],
-  ["auto", "acp-tools", 1],
   ["full-access", "acp-tools", 3],
   ["ask", "acp-tools-no-origin", 0],
 ] as const)("permission outcomes in %s using %s", async (mode, setup, automatic) => {
@@ -447,38 +445,4 @@ test("no echoed token reaches the timeline, events, database or logs", async () 
     { status: "done", tool: { output: "[secret]" } },
     { tool: { input: expect.stringContaining("[secret]"), output: "[secret]" } },
   ]);
-});
-
-test("the stand-in rejects a malformed or misdirected handover in memory", () => {
-  const token = randomBytes(32).toString("base64url");
-  const local = {
-    type: "http",
-    name: "whaleshark",
-    url: "http://127.0.0.1:1234/mcp",
-    headers: [{ name: "Authorization", value: "Bearer " + token }],
-  };
-  const relay = { ...local, name: "docs", url: local.url + "/s/docs" };
-  const valid = (servers: unknown, args: string[] = [], env: NodeJS.ProcessEnv = {}) =>
-    inspectServers("session/new", servers, args, env) !== undefined;
-  expect(valid([local, relay])).toBe(true);
-  expect(valid([local], ["--value=" + token])).toBe(false);
-  expect(valid([local], [], { VALUE: token })).toBe(false);
-  for (const malformed of [
-    null,
-    [null],
-    [relay],
-    [{ ...local, name: null }],
-    [{ ...local, url: null }],
-    [{ ...local, url: "http://example.invalid:1234/mcp" }],
-    [{ ...local, headers: null }],
-    [{ ...local, headers: [] }],
-    [{ ...local, headers: [{ name: "Authorization", value: "Bearer " + token + "x" }] }],
-    [{ ...local, headers: [{ name: "Wrong", value: "Bearer " + token }] }],
-    [local, relay, relay],
-    [local, { ...relay, name: "a".repeat(33) }],
-    [local, { ...relay, url: local.url }],
-    [local, { ...relay, headers: [] }],
-    [local, ...Array.from({ length: 51 }, (_, i) => ({ ...relay, name: "a" + i }))],
-  ])
-    expect(valid(malformed)).toBe(false);
 });

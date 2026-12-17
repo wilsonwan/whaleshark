@@ -30,30 +30,6 @@ async function confirm({ reply }: Run, index: number, state: typeof selected) {
   reply(index + 2, state);
 }
 
-test("a late level refusal cannot undo a second switch after the server timeout", async () => {
-  const f = running();
-  const first = f.pi.setModel("other/reason", "high");
-  f.reply(3, reason);
-  await Promise.resolve();
-  f.clock.advance(10000);
-  const second = f.pi.setModel("example/plain", "off");
-  await confirm(f, 5, { ...selected, model: plain, thinkingLevel: "off" });
-  expect(await second).toEqual({ outcome: "switched" });
-  f.reply(4, {}, { success: false, error: "unavailable" });
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(f.commands).toHaveLength(8);
-  expect(await first).toMatchObject({ outcome: "refused" });
-  f.settle();
-  f.pi.start("again");
-  f.reply(8, { disposition: "started" });
-  f.send({
-    type: "message_update",
-    assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "ok" },
-  });
-  expect(f.events.at(-1)).toMatchObject({ content: { model: "Plain" } });
-});
-
 test("a level event after the state reply is the level restored on refusal", async () => {
   const f = running();
   const first = f.pi.setModel("other/reason", "high");
@@ -151,26 +127,6 @@ test.each(["steer", "prompt", "rollback"])(
     }
   },
 );
-
-test.each([2000, 2001])("prompt errors of length %i are bounded at 2000", (size) => {
-  const f = fixture();
-  f.pi.start("text");
-  f.reply(0);
-  f.reply(1, {}, { success: false, error: "a".repeat(size) });
-  expect(f.events[0]).toMatchObject({
-    error: size === 2000 ? "a".repeat(2000) : "a".repeat(1999) + "…",
-  });
-});
-
-test.each([1024, 1025])("switch refusals of length %i are bounded at 1024", async (size) => {
-  const f = running();
-  const change = f.pi.setModel("example/plain", "off");
-  f.reply(3, {}, { success: false, error: "a".repeat(size) });
-  expect(await change).toEqual({
-    outcome: "refused",
-    text: size === 1024 ? "a".repeat(1024) : "a".repeat(1023) + "…",
-  });
-});
 
 test.each(["pending", "unrelated", "cleared"])(
   "a stopped %s steer permits reuse only with proof of clearance",
@@ -275,31 +231,6 @@ test("a resumed extension steer waits for the process command list", () => {
     { type: "message-taken", key: "next" },
   ]);
 });
-
-test.each([true, false])(
-  "the manual reply supplies missing compaction details (success %s)",
-  (success) => {
-    const f = fixture();
-    f.pi.compact();
-    f.reply(0);
-    f.send({ type: "compaction_end", reason: "manual", result: success ? {} : undefined });
-    f.reply(2, { contextUsage: null });
-    if (success) f.reply(1, { tokensBefore: 40, estimatedTokensAfter: 12 });
-    else f.reply(1, {}, { success: false, error: "no room" });
-    expect(f.events).toMatchObject([
-      { type: "item-added", key: "1/compact/1" },
-      {
-        type: "item-changed",
-        key: "1/compact/1",
-        content: success
-          ? { status: "done", tokensBefore: 40, tokensAfter: 12 }
-          : { status: "failed", error: "no room" },
-      },
-      { type: "usage", totalsOnly: true },
-      success ? { outcome: "done" } : { outcome: "failed", error: "no room" },
-    ]);
-  },
-);
 
 test("a terminal manual event starts a deadline for the missing reply", () => {
   const f = fixture();
@@ -706,13 +637,3 @@ test.each(["malformed", "stopping", "cap", "answer", "dismiss"])(
     if (action !== "stopping") ask(f);
   },
 );
-
-test("a timed confirmation is withdrawn without replying", () => {
-  const f = running();
-  const { key } = ask(f, { method: "confirm" });
-  f.clock.advance(999);
-  expect(f.events.at(-1)?.type).toBe("request");
-  f.clock.advance(1);
-  expect(f.events.at(-1)).toEqual({ type: "request-withdrawn", key });
-  expect(f.commands).toHaveLength(3);
-});

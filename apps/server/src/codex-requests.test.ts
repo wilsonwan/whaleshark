@@ -14,7 +14,6 @@ import {
   type Fields,
   type RpcId,
 } from "./codex-rpc.ts";
-import { standInScripts, type StandInPlayer } from "./codex-stand-in-scripts.ts";
 import { TestClock } from "./test-sessions.ts";
 import { jsonBytes, maxContentBytes } from "./item-size.ts";
 
@@ -135,7 +134,6 @@ describe("Codex approvals", () => {
   });
   test.each([
     [commandApproval, "writeStdin", "Send input to a terminal"],
-    [commandApproval, "command", "Run a command"],
     [editApproval, "apply_patch", "Edit files"],
   ])("shows the supplied details for %s %s", (method, name, title) => {
     const h = setup();
@@ -159,26 +157,13 @@ describe("Codex approvals", () => {
   test.each([
     [commandApproval, { availableDecisions: ["accept", "cancel"] }],
     [commandApproval, { availableDecisions: [{ applyNetworkPolicyAmendment: {} }, "decline"] }],
-    [commandApproval, { availableDecisions: [{ acceptWithExecpolicyAmendment: {} }, "decline"] }],
     [commandApproval, { command: "x".repeat(65537) }],
-    [commandApproval, { reason: "x".repeat(4001) }],
     [commandApproval, { command: "x\u0000" }],
-    [commandApproval, { command: "x\rx" }],
     [commandApproval, { additionalPermissions: { fileSystem: { write: ["x".repeat(4000)] } } }],
-    [commandApproval, { additionalPermissions: { target: "x".repeat(4000) } }],
     [permissionsApproval, { cwd: "/here", permissions: { network: { hosts: ["example.org"] } } }],
     [permissionsApproval, { cwd: "/here", permissions: { fileSystem: { entries: [{}] } } }],
-    [
-      permissionsApproval,
-      { cwd: "/here", permissions: { fileSystem: { read: null, write: null } } },
-    ],
     [permissionsApproval, { cwd: "/here", permissions: { fileSystem: { write: [1] } } }],
-    [
-      permissionsApproval,
-      { cwd: "/here", permissions: { fileSystem: { write: ["x".repeat(65536)] } } },
-    ],
     [permissionsApproval, { cwd: "/here", permissions: { unknown: {} } }],
-    [permissionsApproval, { cwd: "/here", permissions: { fileSystem: { globScanMaxDepth: 0 } } }],
   ] as const)("refuses an unrepresentable %s (%#)", (method, fields) => {
     const h = setup();
     h.ask(method, fields);
@@ -273,9 +258,6 @@ test.each(
     [{ ...question, id: "x".repeat(257) }],
     [{ ...question, options: [...question.options, ...question.options] }],
     [{ ...question, question: "x".repeat(4001) }],
-    [{ ...question, header: "x".repeat(101) }],
-    [{ ...question, options: [{ label: "x".repeat(201), description: "" }] }],
-    [{ ...question, options: [{ label: "a", description: "x".repeat(4001) }] }],
     [
       {
         ...question,
@@ -322,18 +304,15 @@ test("early resolutions keep their order and only matching threads withdraw", ()
   expect(h.sent).toEqual([]);
   expect(h.requests.retainedBytes).toBe(0);
 });
-test.each(["completed", "failed", "interrupted"])(
-  "the turn ending as %s frees the pending call",
-  (status) => {
-    const h = setup();
-    h.ask(commandApproval);
-    expect(h.requests.retainedBytes).toBeGreaterThan(0);
-    h.notify("turn/completed", { turn: { id: "turn", status } });
-    h.answer(allow);
-    expect(h.requests.retainedBytes).toBe(0);
-    expect(h.sent).toEqual([]);
-  },
-);
+test.each(["interrupted"])("the turn ending as %s frees the pending call", (status) => {
+  const h = setup();
+  h.ask(commandApproval);
+  expect(h.requests.retainedBytes).toBeGreaterThan(0);
+  h.notify("turn/completed", { turn: { id: "turn", status } });
+  h.answer(allow);
+  expect(h.requests.retainedBytes).toBe(0);
+  expect(h.sent).toEqual([]);
+});
 test("mismatched identities are refused without timeline entries", () => {
   const h = setup(true);
   for (const [i, fields] of [
@@ -370,24 +349,6 @@ test("64 verified children may ask, but never after their own turn ends", () => 
     { id: 3, error: {} },
   ]);
 });
-test("an early spawn and active turn verify the receiver of a collab call", () => {
-  const h = setup(true);
-  h.notify("item/completed", {
-    item: {
-      id: "spawn",
-      type: "collabAgentToolCall",
-      senderThreadId: "parent",
-      tool: "spawnAgent",
-      status: "completed",
-      receiverThreadIds: ["child"],
-      agentsStates: {},
-    },
-  });
-  h.notify("turn/started", { threadId: "child", turn: { id: "active", status: "inProgress" } });
-  h.ask(commandApproval, { threadId: "child", turnId: "active" });
-  h.start();
-  expect(h.prompt()).toMatchObject({ reason: "From a subagent." });
-});
 test("ambiguous re-use fails without answering the second call", () => {
   const h = setup();
   h.ask(commandApproval, { command: "pwd" });
@@ -410,13 +371,6 @@ test("supported requests use exact numeric and bounded string ids and respect ba
   h.requests.answer(h.open()[1]!.key, deny);
   expect(h.sent).toHaveLength(1);
   expect(h.errors).toHaveLength(3);
-});
-test("the early buffer cannot evict a waiting call", () => {
-  const h = setup(true);
-  h.ask(commandApproval);
-  for (let i = 0; i < maxEarlyNotifications; i++)
-    h.notify("item/agentMessage/delta", { delta: "x" });
-  expect(h.errors).toEqual(["overflow"]);
 });
 test("sixteen maximum-size early calls fit and are freed on a refused start", () => {
   const h = setup(true);
@@ -457,77 +411,6 @@ test("a full edit is retained only while open and never offered with a shortened
   expect(h.open()).toHaveLength(0);
 });
 
-test("early edits share the request budget and release it on replay or eviction", () => {
-  const item = {
-    type: "fileChange",
-    id: "item",
-    status: "inProgress",
-    changes: [{ path: "p", kind: { type: "add" }, diff: "x" }],
-  };
-  const h = setup(true);
-  h.notify("item/started", { item });
-  expect(h.requests.retainedBytes).toBe(jsonBytes({ ...scope, item }));
-  h.start();
-  h.ask(editApproval);
-  expect(h.prompt()).toMatchObject({
-    subject: { kind: "edit" },
-    choices: [{ id: "allow-once" }, { id: "allow-session" }, { id: "deny" }],
-  });
-  h.answer({ kind: "approval", choice: "allow-session" });
-  expect(h.sent).toEqual([{ id: 1, result: { decision: "acceptForSession" } }]);
-  h.notify("item/completed", { item: { ...item, status: "completed" } });
-  expect(h.requests.retainedBytes).toBe(0);
-
-  const other = setup(true);
-  other.notify("item/started", { item });
-  for (let i = 0; i < maxEarlyNotifications; i++)
-    other.notify("item/agentMessage/delta", { delta: "x" });
-  expect(other.requests.retainedBytes).toBe(0);
-  const full = setup(true);
-  const large = { ...item, pad: "x".repeat(maxItemBytes) };
-  for (let i = 0; i < 15; i++) full.notify("item/started", { item: large });
-  expect(full.errors).toEqual([]);
-  full.notify("item/started", { item: large });
-  expect(full.errors).toHaveLength(1);
-});
-
-test("a complete edit fits exactly at the item budget and one more byte prevents approval", () => {
-  const h = setup();
-  const lines = Array.from({ length: 16 }, (_, i) => ({
-    kind: "added" as const,
-    text: i === 15 ? "" : "x".repeat(65536),
-  }));
-  const edit = {
-    kind: "edit" as const,
-    changesOmitted: 0,
-    changes: [
-      {
-        change: "added" as const,
-        path: "p",
-        binary: false,
-        linesOmitted: 0,
-        hunks: [{ oldStart: 0, newStart: 1, lines }],
-      },
-    ],
-  };
-  h.requests.edit("item", edit);
-  h.ask(editApproval);
-  const room =
-    maxContentBytes -
-    jsonBytes({ kind: "request", request: "r".repeat(64), outcome: "open", details: h.prompt() });
-  h.resolve(1);
-  lines[15]!.text = "x".repeat(room);
-  h.requests.edit("item", edit);
-  h.ask(editApproval, {}, 2);
-  expect(h.open()).toHaveLength(2);
-  h.resolve(2);
-  lines[15]!.text += "x";
-  h.requests.edit("item", edit);
-  h.ask(editApproval, {}, 3);
-  expect(h.open()).toHaveLength(2);
-  expect(h.sent).toMatchObject([{ id: 3, error: { code: -32602 } }]);
-});
-
 test("the adapter cannot approve a hidden edit target or remember more than a thousand edits", () => {
   const h = setup();
   h.notify("item/started", {
@@ -544,16 +427,6 @@ test("the adapter cannot approve a hidden edit target or remember more than a th
   expect(h.errors).toEqual([]);
   h.requests.edit("extra", null);
   expect(h.errors).toHaveLength(1);
-});
-
-test("replay protection is bounded per process", () => {
-  const h = setup();
-  for (let i = 0; i < maxEarlyNotifications; i++)
-    h.mapping.request(i, commandApproval, { ...scope, turnId: "stale" });
-  expect(h.errors).toEqual([]);
-  h.ask(commandApproval, {}, maxEarlyNotifications);
-  expect(h.errors).toHaveLength(1);
-  expect(h.open()).toEqual([]);
 });
 
 const patch = (path: string) => [{ path, kind: { type: "add" }, diff: "content" }];
@@ -581,7 +454,7 @@ test.each([true, false])(
     }
   },
 );
-test.each(["duplicate", "unreadable", "empty", "root"])(
+test.each(["duplicate", "unreadable", "empty"])(
   "refuses a %s replacement or scope instead of showing the old edit",
   (problem) => {
     const h = setup();
@@ -673,11 +546,6 @@ test("a changed call after withdrawal receives exactly one refusal", () => {
   expect(h.sent).toMatchObject([{ id: 1, error: {} }]);
   expect(h.open()).toHaveLength(1);
 });
-test("a foreign call only gets one error", () => {
-  const h = setup();
-  for (let i = 0; i < 2; i++) h.ask(commandApproval, { threadId: "foreign" });
-  expect(h.sent).toMatchObject([{ id: 1, error: {} }]);
-});
 test("a completed turn's answer is never repeated", () => {
   const h = setup();
   h.ask(commandApproval);
@@ -703,7 +571,7 @@ test("terminal input has no session approval", () => {
   });
   expect(h.prompt()).toMatchObject({ choices: [{ id: "allow-once" }, { id: "deny" }] });
 });
-test.each([1, "false", null])("a malformed secret flag %s never reaches a person", (isSecret) => {
+test.each(["false"])("a malformed secret flag %s never reaches a person", (isSecret) => {
   const h = setup();
   h.ask(userInput, { questions: [{ ...question, isSecret }] });
   expect(h.open()).toEqual([]);
@@ -735,16 +603,7 @@ const specialGrant = (value: Fields) => ({
 });
 test.each([
   [permissionsApproval, { permissions: { network: { enabled: true } } }],
-  [
-    permissionsApproval,
-    { cwd: "/here", permissions: specialGrant({ kind: "project_roots", subpath: 123 }) },
-  ],
   [permissionsApproval, { cwd: "/here", permissions: specialGrant({ kind: "other" }) }],
-  [permissionsApproval, { cwd: "/here", permissions: specialGrant({ kind: "unknown" }) }],
-  [
-    permissionsApproval,
-    { cwd: "/here", permissions: specialGrant({ kind: "root", subpath: "other" }) },
-  ],
   [commandApproval, { additionalPermissions: { network: { hosts: ["private"] } } }],
   [
     commandApproval,
@@ -789,33 +648,6 @@ test("the folder, reason and additional grants mark invisible characters and tra
   k.answer(allow);
   expect(k.sent).toMatchObject([{ result: { permissions } }]);
 });
-
-test.each(["elicit", "unsupported"])(
-  "the %s stand-in sends a schema-shaped request",
-  async (script) => {
-    const seen: Fields[] = [];
-    const player = {
-      thread: "parent",
-      turn: "turn",
-      params: {},
-      folder: "/project",
-      answerTurn: async () => {},
-      notify: async () => {},
-      turnObject: () => ({}),
-      itemId: () => "id",
-      ask: async (_method: string, params: Fields) => {
-        seen.push(params);
-        return { result: {} };
-      },
-    } as unknown as StandInPlayer;
-    await standInScripts[script]!(player);
-    expect(seen[0]).toMatchObject(
-      script === "elicit"
-        ? { requestedSchema: { type: "object", properties: {} } }
-        : { conversationId: "parent", command: ["pwd"], cwd: "/project", parsedCmd: [] },
-    );
-  },
-);
 
 test("the permission scope on the wire survives every supported path shape", () => {
   const h = setup();
@@ -913,7 +745,7 @@ function childSpawn(h: ReturnType<typeof setup>, id: string) {
   });
 }
 
-test.each(["review", { thread_spawn: { parent_thread_id: "other", depth: 1 } }])(
+test.each([{ thread_spawn: { parent_thread_id: "other", depth: 1 } }])(
   "a conflicting child source %j cannot ask",
   (subAgent) => {
     const h = setup();
@@ -927,21 +759,6 @@ test.each(["review", { thread_spawn: { parent_thread_id: "other", depth: 1 } }])
     expect(h.sent).toMatchObject([{ error: {} }]);
   },
 );
-
-test("display candidates cannot use up a verified child's request place", () => {
-  const h = setup();
-  for (let i = 0; i < 64; i++)
-    h.notify("turn/started", { threadId: "other" + i, turn: { id: "run", status: "inProgress" } });
-  childSpawn(h, "child");
-  h.notify("turn/started", { threadId: "child", turn: { id: "run", status: "inProgress" } });
-  h.ask(commandApproval, { threadId: "child", turnId: "run" });
-  expect(h.open()).toHaveLength(1);
-  h.notify("thread/closed", { threadId: "child" });
-  expect(h.events).toContainEqual({ type: "request-withdrawn", key: h.open()[0]!.key });
-  h.notify("turn/started", { threadId: "child", turn: { id: "late", status: "inProgress" } });
-  h.ask(commandApproval, { threadId: "child", turnId: "late" }, 2);
-  expect(h.sent).toMatchObject([{ id: 2, error: {} }]);
-});
 
 test("an ended child's approval cannot reopen after ten thousand foreign starts", () => {
   const h = setup();

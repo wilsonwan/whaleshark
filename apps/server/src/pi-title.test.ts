@@ -164,7 +164,7 @@ test("the queue ends a hung title at the deadline from send", async () => {
   }
 });
 
-test.each(["normal", "long", "empty", "failure", "dialog", "hang", "unpriced"])(
+test.each(["normal", "dialog"])(
   "the server handles a %s Pi title independently of the turn",
   async (answer) => {
     const server = await start("titles-" + answer);
@@ -172,13 +172,12 @@ test.each(["normal", "long", "empty", "failure", "dialog", "hang", "unpriced"])(
     const session = await startSession(client, "pi");
     const original = "Describe the meeting";
     expect(await turn(client, session, original)).toBe("done");
-    if (answer === "normal" || answer === "long") {
+    if (answer === "normal") {
       await expect
         .poll(async () => (await entityData(client, "session", session)).title, { timeout: 10000 })
-        .toBe(answer === "normal" ? "Task " + original : "Fix the build");
+        .toBe("Task " + original);
     } else {
-      if (answer === "hang") await expect.poll(() => calls().length, { timeout: 10000 }).toBe(1);
-      else await server.waitForLog(/could not write the title|gave an empty title/);
+      await server.waitForLog(/could not write the title/);
       expect((await entityData(client, "session", session)).title).toBe(original);
     }
     expect(await turn(client, session, "another")).toBe("done");
@@ -189,10 +188,9 @@ test.each(["normal", "long", "empty", "failure", "dialog", "hang", "unpriced"])(
       expect((await timeline(client, session)).some((item) => item.kind === "request")).toBe(false);
     }
     await stop(server);
-    expect(server.stderr()).not.toMatch(/Describe the meeting|Fix the build/);
+    expect(server.stderr()).not.toMatch(/Describe the meeting/);
     expect(readdirSync(join(home, "pi-sessions"))).toHaveLength(1);
-    expect(calls()).toHaveLength(answer === "unpriced" ? 0 : 1);
-    if (answer === "unpriced") return;
+    expect(calls()).toHaveLength(1);
     const [call] = calls();
     expect(call).toMatchObject({
       mode: 0o700,

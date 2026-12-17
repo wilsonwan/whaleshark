@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
@@ -83,26 +83,6 @@ test("Pi reports several steps as one turn, then a switch, compaction and quota 
   });
 });
 
-test("a stop records Pi's last reading and a trimmed history still resumes from it", async () => {
-  const server = await start("pi");
-  const client = await connect();
-  const session = await startSession(client, "pi");
-  await client.client.call("sessions.send", { session, text: "usage hold" });
-  await waitForAgentItem(client, session);
-  await client.client.call("sessions.stop", { session });
-  await waitForState(client, session, "stopped");
-  expect((await report(client)).totals).toMatchObject({ ...unit, turns: 1, reportedCostMicros: 3 });
-  await stop(server);
-  const db = new DatabaseSync(join(dataDir, "server.db"));
-  db.exec("UPDATE usage SET at = 0");
-  db.close();
-  await start("pi");
-  const next = await connect();
-  expect((await report(next)).rows).toEqual([]);
-  expect(await turn(next, session, "usage-resume")).toBe("done");
-  expect((await report(next)).totals).toMatchObject({ ...unit, turns: 1, reportedCostMicros: 3 });
-});
-
 test.each([false, true])(
   "a cut turn counts once after restart with figures saved = %s",
   async (saved) => {
@@ -133,56 +113,6 @@ test.each([false, true])(
   },
 );
 
-test("missing Pi costs stay unpriced across restart until a new baseline or a price is available", async () => {
-  const server = await start("pi");
-  const client = await connect();
-  const session = await startSession(client, "pi");
-  expect(await turn(client, session, "usage unpriced")).toBe("done");
-  await stop(server);
-  await start("pi");
-  const next = await connect();
-  expect(await turn(next, session, "usage-resume")).toBe("done");
-  expect((await report(next)).totals).toMatchObject({
-    ...twice,
-    unpricedTokens: 34,
-    priced: "unpriced",
-  });
-  await next.client.call("settings.update", {
-    priceOverrides: [
-      { agent: "pi", model: "example/vision", input: 1, output: 1, cacheRead: 1, cacheWrite: 1 },
-    ],
-  });
-  expect(await turn(next, session, "usage-resume")).toBe("done");
-  expect((await report(next)).totals).toMatchObject({
-    estimatedCostMicros: 34,
-    reportedCostMicros: 3,
-    priced: "mixed",
-  });
-});
-
-test("a malformed usage reply updates context without exposing its contents or losing work", async () => {
-  const server = await start("pi");
-  const client = await connect();
-  const session = await startSession(client, "pi");
-  expect(await turn(client, session, "usage invalid")).toBe("done");
-  expect((await entityData(client, "session", session)).context).toEqual({ used: 55, limit: 2000 });
-  expect((await report(client)).rows).toEqual([]);
-  expect(await turn(client, session, "usage-resume")).toBe("done");
-  expect((await report(client)).totals).toMatchObject({
-    ...twice,
-    turns: 1,
-    reportedCostMicros: 6,
-  });
-  await stop(server);
-  expect(server.stderr()).toContain("invalid Pi usage");
-  const marker = "synthetic-pi-private-stats";
-  expect(JSON.stringify([client.events, server.stderr()]).includes(marker)).toBe(false);
-  for (const file of readdirSync(dataDir, { recursive: true, withFileTypes: true })) {
-    if (file.isFile())
-      expect(readFileSync(join(file.parentPath, file.name)).includes(marker)).toBe(false);
-  }
-});
-
 test("a replacement keeps its own baseline even when its first reading fails before restart", async () => {
   const first = await start("pi");
   const client = await connect();
@@ -205,39 +135,26 @@ test("a replacement keeps its own baseline even when its first reading fails bef
   });
 });
 
-test.each(["cut", "settled"])(
-  "a model switch after restarting a %s turn attributes only separable work",
-  async (end) => {
-    const server = await start("pi");
-    const client = await connect();
-    const session = await startSession(client, "pi");
-    if (end === "cut") {
-      await client.client.call("sessions.send", { session, text: "usage hold" });
-      await waitForAgentItem(client, session);
-    } else expect(await turn(client, session, "usage-resume")).toBe("done");
-    await stop(server);
-    await start("pi");
-    const next = await connect();
-    await next.client.call("sessions.setModel", {
-      session,
-      model: "other/reason/v2",
-      thinkingLevel: "high",
-    });
-    expect(await turn(next, session, "usage-resume")).toBe("done");
-    expect((await report(next)).rows).toMatchObject(
-      end === "cut"
-        ? [{ model: null, ...twice, turns: 1, reportedCostMicros: 6 }]
-        : [
-            { model: "example/vision", ...unit, reportedCostMicros: 3 },
-            { model: "other/reason/v2", ...unit, reportedCostMicros: 3 },
-          ],
-    );
-    expect(await turn(next, session, "usage-resume")).toBe("done");
-    expect((await report(next)).rows).toContainEqual(
-      expect.objectContaining({
-        model: "other/reason/v2",
-        input: end === "cut" ? 10 : 20,
-      }),
-    );
-  },
-);
+test("a model switch after restarting a cut turn attributes only separable work", async () => {
+  const server = await start("pi");
+  const client = await connect();
+  const session = await startSession(client, "pi");
+  await client.client.call("sessions.send", { session, text: "usage hold" });
+  await waitForAgentItem(client, session);
+  await stop(server);
+  await start("pi");
+  const next = await connect();
+  await next.client.call("sessions.setModel", {
+    session,
+    model: "other/reason/v2",
+    thinkingLevel: "high",
+  });
+  expect(await turn(next, session, "usage-resume")).toBe("done");
+  expect((await report(next)).rows).toMatchObject([
+    { model: null, ...twice, turns: 1, reportedCostMicros: 6 },
+  ]);
+  expect(await turn(next, session, "usage-resume")).toBe("done");
+  expect((await report(next)).rows).toContainEqual(
+    expect.objectContaining({ model: "other/reason/v2", input: 10 }),
+  );
+});

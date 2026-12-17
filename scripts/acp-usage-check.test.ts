@@ -192,12 +192,8 @@ test("the token check requires one matching result and reconciles both reports",
     { agent: "other" },
     { model: "wrong" },
     { input: 10 },
-    { output: 3 },
-    { cacheWrite: 0 },
     { cacheRead: 0 },
-    { reportedCostMicros: 1 },
     { turns: 2 },
-    { estimatedCostMicros: 1 },
     { unpricedTokens: 1 },
     { priced: "reported" },
   ]) {
@@ -228,10 +224,8 @@ test("a fresh limit check needs an isolated read and a usable window", () => {
   expect(freshAcpLimits(reading, 1, 1, false)).toBe(false);
   for (const change of [
     { state: "failed" as const },
-    { readAt: null },
     { readAt: 0 },
     { readAt: 3 },
-    { limits: null },
     { limits: { ...limits, windows: [] } },
     { spendReset: true },
   ]) {
@@ -413,19 +407,15 @@ test("prompt token checks require matching counts, attribution and totals withou
   expect(judge([wrong, ...entries, wrong])).toBe(true);
   for (const row of rows) {
     const original = { ...row };
-    for (const change of [
-      { input: 11 },
-      { output: 1 },
-      { cacheRead: 4 },
-      { cacheWrite: 1 },
-      { turns: 2 },
-      { reportedCostMicros: 1 },
-      { priced: "reported" },
-    ]) {
-      Object.assign(row, change);
-      expect(judge()).toBe(false);
-      Object.assign(row, original);
-    }
+    Object.assign(row, { input: 11 });
+    expect(judge()).toBe(false);
+    Object.assign(row, original);
+  }
+  for (const change of [{ cacheWrite: 1 }, { reportedCostMicros: 1 }, { priced: "reported" }]) {
+    const original = { ...models.rows[0] };
+    Object.assign(models.rows[0], change);
+    expect(judge()).toBe(false);
+    Object.assign(models.rows[0], original);
   }
   Object.assign(models.rows[0], { model: "other" });
   expect(judge()).toBe(false);

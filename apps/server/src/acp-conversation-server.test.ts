@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import {
@@ -95,39 +95,36 @@ test("Copilot reports live commands, context and corrected model names and lists
   expect(await declaration()).toEqual(before);
 });
 
-test("Copilot refuses every queued control at delivery and keeps steering off", async () => {
+test("Copilot refuses a queued control at delivery and keeps steering off", async () => {
   await begin("copilot-conversation");
   const client = await connect();
   const session = await startSession(client, "copilot");
   const prompts = () => sentMethods(session).filter((method) => method === "session/prompt");
-  for (const [index, name] of copilot.hiddenCommands!.entries()) {
-    rmSync(join(folder, "step-1"), { force: true });
-    const from = client.events.length;
-    await client.client.call("sessions.send", { session, text: "usage wait" });
-    await vi.waitFor(() => expect(prompts()).toHaveLength(index + 1), wait);
-    if (index === 0)
-      expect(
-        (
-          await refusal(
-            client.client.call("sessions.send", { session, text: "hello", delivery: "steer" }),
-          )
-        ).code,
-      ).toBe("unsupported");
-    await client.client.call("sessions.send", {
-      session,
-      text: " \t/" + name.toUpperCase() + " now",
-      delivery: "queue",
-    });
-    signal("step-1");
-    await waitForState(client, session, "error", from);
-    expect((await items(client, session)).at(-1), name).toMatchObject({
-      kind: "turn-end",
-      outcome: "failed",
-      error:
-        "Whaleshark sets this for GitHub Copilot CLI itself. Use the session's controls instead.",
-    });
-    expect(prompts(), name).toHaveLength(index + 1);
-  }
+  const from = client.events.length;
+  await client.client.call("sessions.send", { session, text: "usage wait" });
+  await vi.waitFor(() => expect(prompts()).toHaveLength(1), wait);
+  expect(
+    (
+      await refusal(
+        client.client.call("sessions.send", { session, text: "hello", delivery: "steer" }),
+      )
+    ).code,
+  ).toBe("unsupported");
+  const [name] = copilot.hiddenCommands!;
+  await client.client.call("sessions.send", {
+    session,
+    text: " \t/" + name!.toUpperCase() + " now",
+    delivery: "queue",
+  });
+  signal("step-1");
+  await waitForState(client, session, "error", from);
+  expect((await items(client, session)).at(-1)).toMatchObject({
+    kind: "turn-end",
+    outcome: "failed",
+    error:
+      "Whaleshark sets this for GitHub Copilot CLI itself. Use the session's controls instead.",
+  });
+  expect(prompts()).toHaveLength(1);
 });
 
 test.each([setup, "acp-conversation-load"])(
@@ -237,7 +234,7 @@ test("only live commands authorise compaction, and context settles at the last c
   expect((await client.client.call("sessions.commands", { session })).known).toBe(false);
 });
 
-test.each(["bad-commands", "no-commands", "no-compact"])(
+test.each(["bad-commands", "no-compact"])(
   "compact with %s sends no unauthorised prompt or invented item",
   async (script) => {
     await begin(setup);

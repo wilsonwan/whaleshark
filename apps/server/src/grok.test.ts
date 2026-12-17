@@ -1,5 +1,5 @@
 import { AcpModes } from "./acp-modes.ts";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import { AcpOpening, advertised } from "./acp-opening.ts";
 import { grok } from "./grok.ts";
 import { TestClock } from "./test-sessions.ts";
@@ -224,3 +224,42 @@ test.each(["plan", "other"])(
     });
   },
 );
+
+test("the start deadline includes its last tick and each opening has its own callback", async () => {
+  const clock = new TestClock();
+  const ids = new Set<string>();
+  for (const elapsed of [30000, 30001]) {
+    const opening = new AcpOpening(grok.opening!, clock, "auto");
+    expect(opening.id).toMatch(/^[a-f0-9]{48}$/u);
+    ids.add(opening.id);
+    expect(opening.metadata).toEqual({
+      autoMode: false,
+      yoloMode: false,
+      "x.ai/hooks": { SessionStart: [{ hookCallbackIds: [opening.id] }] },
+    });
+    const expired = vi.fn();
+    opening.begin(30000, expired);
+    opening.observe({
+      type: "reply",
+      sessionId: "s",
+      result: { modes: { currentModeId: "default" } },
+    });
+    clock.advance(elapsed);
+    opening.observe({
+      type: "notification",
+      early: false,
+      method: "_x.ai/hooks/event",
+      params: {
+        hookEventName: "session_start",
+        sessionId: "s",
+        hookCallbackId: opening.id,
+        permissionMode: "default",
+      },
+    });
+    await opening.wait();
+    expect(opening.state).toBe(elapsed === 30000 ? "accepted" : "refused");
+    expect(expired).toHaveBeenCalledTimes(Number(elapsed > 30000));
+    expect(clock.pending).toBe(0);
+  }
+  expect(ids.size).toBe(2);
+});

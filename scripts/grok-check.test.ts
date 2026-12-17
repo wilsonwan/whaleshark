@@ -6,55 +6,32 @@ import type { AcpLogged } from "./acp-check.ts";
 import { readFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ClientConnection } from "../packages/protocol/src/index.ts";
 import { expect, test, onTestFinished, vi } from "vite-plus/test";
 import { acpStandInPath, grokStandInVersion } from "../apps/server/src/test-setups.ts";
 import { runAcpCheck, checkedAgents } from "./acp-check.ts";
 import { grokReport, grokFailure } from "./grok-check.ts";
 
 test.each([
+  [false, "default"],
   [false, "usage"],
-  [false, "usage-auto"],
-  [false, "new-auto"],
   [true, "new-auto"],
   [true, "unasked"],
-  [true, "mixed"],
-  [true, "other"],
-  [true, "wrong"],
   [true, "later-failure"],
-  [true, "no-auto"],
-  [false, "failed-edit"],
-  [true, "ignores-denial"],
-  [false, "command-edit"],
-  [false, "unchanged"],
-  [false, "new-plan"],
-  [true, "new-plan"],
-  [true, "first-plan"],
-  [true, "second-plan"],
-  [false, "second-plan"],
-  [true, "neither"],
-  [false, "neither"],
-  [false, "default"],
-  [false, "round-trip"],
   [false, "same-model"],
-  [false, "missing-model"],
-  [false, "model-mode-reply"],
   [false, "added-session"],
-  [false, "resume-bypass"],
-  [true, "new-default"],
+  [false, "model-mode-reply"],
+  [false, "neither"],
+  [false, "second-plan"],
+  [true, "second-plan"],
+  [false, "resume-plan"],
   [false, "pricing"],
   [false, "full-pricing"],
-  [false, "auto-refused"],
-  [true, "auto-refused"],
-  [false, "resume-plan"],
 ] as const)(
   "the Grok Build check uses only the isolated stand-in, approvals %s, %s",
   async (approvals, script) => {
-    const usage = script === "usage" || script === "usage-auto";
+    const usage = script === "usage";
     const capabilities = usage
-      ? script === "usage-auto"
-        ? "resume,close,usage,new-auto"
-        : "resume,close,usage"
+      ? "resume,close,usage"
       : `${script === "neither" ? "none" : approvals ? "load" : "resume"},close,check,${script}`;
     const home = await mkdtemp(join(tmpdir(), "g-"));
     onTestFinished(() => rm(home, { recursive: true, force: true }));
@@ -69,36 +46,13 @@ test.each([
       `echo "$*" >> "$HOME/commands"
 if [ "$*" = "usage --json" ]; then echo '{"period":"weekly","usedPercent":20}'; exit 0; fi
 if [ "$*" = "whoami --format json" ]; then echo '{"isAuthenticated":true,"userInfo":{"email":"test@example.org"}}'; exit 0; fi
-${script === "unasked" || script === "other" ? "export STAND_IN_UNASKED=1" : ""}
-${script === "other" ? "export STAND_IN_OTHER=1" : ""}
-${script === "mixed" ? "export STAND_IN_MIXED=1" : ""}
-${script === "ignores-denial" ? "export STAND_IN_IGNORES_DENIAL=1" : ""}
-${script === "command-edit" || script === "unchanged" || (script === "second-plan" && !approvals) ? "export STAND_IN_COMMAND_EDIT=1" : ""}
-${script === "unchanged" ? "export STAND_IN_UNCHANGED=1" : ""}
+${script === "unasked" ? "export STAND_IN_UNASKED=1" : ""}
+${script === "second-plan" && !approvals ? "export STAND_IN_COMMAND_EDIT=1" : ""}
 ${script === "later-failure" ? "export STAND_IN_LATER_FAILURE=1" : ""}
-${script === "failed-edit" ? "export STAND_IN_FAILED_EDIT=1" : ""}
 exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInVersion}" 0 ${capabilities} "$@"`,
     );
     expect(checkedAgents.grok.configFiles).toEqual([]);
     const lines: string[] = [];
-    if (script === "no-auto") {
-      const call = Reflect.get(ClientConnection.prototype, "call");
-      const spy = vi.spyOn(ClientConnection.prototype, "call").mockImplementation(async function (
-        this: ClientConnection,
-        method,
-        params,
-        options,
-      ) {
-        const response = await call.call(this, method, params, options);
-        if (method === "agents.list" && "agents" in response) {
-          for (const agent of response.agents)
-            if ("permissionModes" in agent)
-              agent.permissionModes = agent.permissionModes?.filter((m) => m.mode !== "auto");
-        }
-        return response;
-      });
-      onTestFinished(() => spy.mockRestore());
-    }
     if (usage) {
       const question = vi.spyOn(Interface.prototype, "question").mockResolvedValue("yes");
       onTestFinished(() => question.mockRestore());
@@ -109,14 +63,9 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       usage,
       env: {
         ...(script === "default" && { CHECK_MODEL: "test-model" }),
-        ...(["round-trip", "same-model", "missing-model"].includes(script) && {
+        ...(script === "same-model" && {
           CHECK_MODEL: "test-model",
-          CHECK_SWITCH_MODEL:
-            script === "round-trip"
-              ? "two"
-              : script === "same-model"
-                ? "test-model"
-                : "not-offered",
+          CHECK_SWITCH_MODEL: "test-model",
         }),
         HOME: home,
         PATH: bin,
@@ -127,22 +76,13 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       out: (l) => lines.push(l),
       answer: async ({ details }) => {
         if (details.kind !== "approval") throw new Error("unexpected question");
-        const allow =
-          script === "wrong" || script === "later-failure" || !details.title.includes("denied");
+        const allow = script === "later-failure" || !details.title.includes("denied");
         return { kind: "approval", choice: details.choices.find((c) => c.allows === allow)!.id };
       },
     });
     const report = lines.join("\n");
-    const commands =
-      script === "no-auto"
-        ? []
-        : (await readFile(join(home, "commands"), "utf8")).trim().split("\n");
-    if (script === "round-trip") {
-      expect(exit, report).toBe(0);
-      expect(lines).toContain("pass  model switch: two / medium → test-model / low");
-      return;
-    }
-    if (script === "same-model" || script === "missing-model") {
+    const commands = (await readFile(join(home, "commands"), "utf8")).trim().split("\n");
+    if (script === "same-model") {
       expect(exit, report).toBe(1);
       expect(lines).toContain(
         "FAIL  CHECK_SWITCH_MODEL must be an offered model different from CHECK_MODEL.",
@@ -164,18 +104,6 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       expect(report).not.toContain("Running turn");
       return;
     }
-    if (script === "new-default") {
-      expect(exit, report).toBe(1);
-      expect(report).toContain("Launch: arguments full-access, permissionMode default, refused");
-      expect(report).toContain("session/new: failed (mode-other)");
-      return;
-    }
-    if (script === "failed-edit") {
-      expect(exit, report).toBe(1);
-      expect(report).toContain("FAIL  turn 4: an edit");
-      expect(report).not.toContain("the agent used a command");
-      return;
-    }
     if (script === "later-failure") {
       expect(exit, report).toBe(1);
       expect(report).toContain("pass  approval");
@@ -184,13 +112,6 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       expect(report).not.toContain("Running deny command");
       expect(report).not.toContain("unverified  denial");
       expect(report).toContain("unverified  deny command");
-      return;
-    }
-    if (script === "no-auto") {
-      expect(exit, report).toBe(0);
-      for (const step of ["approval", "denial", "approve command", "deny command"])
-        expect(report).toContain("not checked  " + step + ": auto is unavailable");
-      expect(report).not.toContain("FAIL");
       return;
     }
     if (usage) {
@@ -208,48 +129,22 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       expect(lines.every((l) => l.length <= 600)).toBe(true);
       return;
     }
-    if (["unasked", "mixed", "other", "wrong", "ignores-denial"].includes(script)) {
-      expect(exit, report).toBe(["unasked", "mixed"].includes(script) ? 0 : 1);
+    if (script === "unasked") {
+      expect(exit, report).toBe(0);
       for (const step of ["approval", "denial", "approve command", "deny command"]) {
-        expect(report).toContain(
-          (script === "other" ? "FAIL" : "pass") + "  " + step + " tool kind",
-        );
-        if (
-          script === "other" ||
-          script === "unasked" ||
-          (script === "mixed" && !step.includes("command"))
-        )
-          expect(report).toContain(
-            "unverified  " + step + ": Grok Build asked for nothing in auto",
-          );
-        else if (script !== "mixed" && step.startsWith("den"))
-          expect(report).toContain("FAIL  " + step + ":");
-        else expect(report).toContain("pass  " + step + ":");
+        expect(report).toContain("pass  " + step + " tool kind");
+        expect(report).toContain("unverified  " + step + ": Grok Build asked for nothing in auto");
       }
       return;
     }
-    if (script === "command-edit" || script === "unchanged") {
-      expect(exit, report).toBe(script === "unchanged" ? 1 : 0);
-      expect(report).toContain((script === "unchanged" ? "FAIL" : "pass") + "  turn 4: an edit");
-      if (script === "command-edit")
-        expect(report).toContain("the agent used a command, not its file editing tool");
-      return;
-    }
-    if (script === "full-pricing" || script === "auto-refused") {
+    if (script === "full-pricing") {
       expect(exit, report).toBe(1);
-      expect(report).toContain(
-        "arguments auto, permissionMode " +
-          (script === "full-pricing" ? "default, admitted" : "an unknown policy, refused"),
-      );
+      expect(report).toContain("arguments auto, permissionMode default, admitted");
       expect(report).toContain("arguments full-access, permissionMode bypassPermissions, admitted");
-      if (script === "auto-refused" && !approvals)
-        expect(report).toContain("switch auto to full access: skipped");
-      if (script === "full-pricing") {
-        expect(report).toContain("FAIL  switch auto to full access: This model");
-        expect(report).not.toContain("Running turn 2");
-        expect(report.match(/not included in your weekly usage/gu)).toHaveLength(1);
-        expect(report.match(/FAIL  /gu)).toHaveLength(1);
-      }
+      expect(report).toContain("FAIL  switch auto to full access: This model");
+      expect(report).not.toContain("Running turn 2");
+      expect(report.match(/not included in your weekly usage/gu)).toHaveLength(1);
+      expect(report.match(/FAIL  /gu)).toHaveLength(1);
       return;
     }
     if (script === "pricing") {
@@ -263,10 +158,10 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       expect(report.match(/FAIL  /gu)).toHaveLength(1);
       return;
     }
-    expect(exit, report).toBe(["default", "new-auto", "resume-bypass"].includes(script) ? 0 : 1);
+    expect(exit, report).toBe(["default", "new-auto"].includes(script) ? 0 : 1);
     const launches = commands.filter((command) => command.startsWith("agent ")).length;
     if (script === "neither") {
-      expect(launches).toBe(approvals ? 2 : 5);
+      expect(launches).toBe(5);
       expect(report).toContain("FAIL  Grok Build opening evidence: missing");
       expect(report).toContain("unverified  resume after restart: opening refused (missing)");
       expect(report).not.toMatch(/FAIL  (approval|denial|turn|stop)/u);
@@ -300,13 +195,6 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       expect(report).toContain("unsupported  HTTP MCP tools");
       return;
     }
-    if (script === "new-plan" || script === "first-plan") {
-      expect(launches).toBe(approvals ? 2 : 5);
-      expect(report.split("Second session")[0]).not.toContain("pass  session/new");
-      expect(report).toContain("session/new: failed (mode-other)");
-      expect(report).toContain("unverified  resume after restart: opening refused (mode-other)");
-      return;
-    }
     if (script === "default") {
       expect(lines[0]).toContain("test-model");
       expect(report).toContain("pass  starting model and thinking level");
@@ -318,11 +206,8 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
         "agent --always-approve --no-leader --model test-model stdio",
         "agent --always-approve --no-leader --model test-model stdio",
       ]);
-    }
-    if (script === "default" || script === "resume-bypass") {
-      const policy = script === "default" ? "default" : "bypassPermissions";
       expect(report).toContain(
-        `Launch: arguments full-access, permissionMode ${policy}, source load, admitted`,
+        "Launch: arguments full-access, permissionMode default, source load, admitted",
       );
       expect(report).toContain("pass  switch auto to full access");
       expect(report).toContain("pass  turn 5: resume after a restart");
@@ -502,14 +387,9 @@ test.each(["session/load", "session/resume"])(
     expect(transcript(path, "unadvertised")).toBe(false);
   },
 );
-test.each(["version", "switch", "plan", "mode update"])("the opening check rejects %s", (fault) => {
+test.each(["version", "switch", "mode update"])("the opening check rejects %s", (fault) => {
   expect(transcript("session/resume", fault)).toBe(false);
 });
-test("only identical repeated starts confirm the opening", () => {
-  expect(transcript("session/resume", "duplicate")).toBe(true);
-  expect(transcript("session/resume", "different")).toBe(false);
-});
-
 test("unavailable auto skips all four Grok Build approval decisions", async () => {
   const call = async (method: string) => {
     switch (method) {

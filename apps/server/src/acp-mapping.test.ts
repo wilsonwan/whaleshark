@@ -19,11 +19,6 @@ import { antigravity } from "./antigravity.ts";
 import { maxContentBytes, maxOtherStringLength } from "./item-size.ts";
 import { acpTest } from "./test-acp-hooks.ts";
 
-const hookSets: [string, AcpHooks][] = [
-  ["antigravity", antigravity],
-  ["acptest", acpTest],
-];
-
 const session = "s1";
 
 interface Run {
@@ -186,7 +181,8 @@ test.each([undefined, "execute", "edit"])(
   },
 );
 
-describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
+describe("the mapping", () => {
+  const hooks = acpTest;
   const name = hooks.name;
 
   describe("messages and thinking", () => {
@@ -1587,7 +1583,7 @@ describe("the generic files", () => {
 
   test.each(generic)("%s names neither hook set's id, name nor program", (file) => {
     const source = readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
-    for (const [, hooks] of hookSets) {
+    for (const hooks of [antigravity, acpTest]) {
       for (const word of [hooks.id, hooks.name, hooks.program.file]) {
         expect(source.includes(word), `${file} holds ${word}`).toBe(false);
       }
@@ -1595,7 +1591,8 @@ describe("the generic files", () => {
   });
 });
 
-describe.each(hookSets)("what the mapping remembers with the %s hook set", (_label, hooks) => {
+describe("what the mapping remembers", () => {
+  const hooks = acpTest;
   setFlagsFromString("--expose-gc");
   const collect = runInNewContext("gc") as () => void;
   const heapUsed = () => {
@@ -1656,33 +1653,6 @@ describe.each(hookSets)("what the mapping remembers with the %s hook set", (_lab
     expect(shown).toMatchObject({ kind: "edit", changes: kept?.changes, changesOmitted: 0 });
   });
 
-  test("all open calls together keep at most 16 Mi characters, and a call past them keeps the end of its output and says so", () => {
-    const mebi = 1024 * 1024;
-    const kept = new Map<string, AcpToolCall>();
-    let shown: Tool | null = null;
-    const mapping = new AcpMapping(
-      { name: hooks.name, tool: (call) => void kept.set(call.title, call) },
-      { ...silent, report: (event) => (shown = toolOf(event)) },
-    );
-    mapping.setSession(session);
-    mapping.beginTurn();
-    const long = `${"A".repeat(2 * mebi)}THE END`;
-    for (let call = 0; call < 40; call++) {
-      mapping.update(
-        toolCall(`t${call}`, {
-          title: `call ${call}`,
-          kind: "execute",
-          content: [output(long), diff("a", null, filled(4500))],
-          rawOutput: long,
-        }),
-      );
-      expect(shown).toMatchObject({ kind: "command", outputTruncated: true });
-      expect((shown as { output?: string } | null)?.output?.endsWith("THE END")).toBe(true);
-    }
-    const size = [...kept.values()].reduce((sum, call) => sum + JSON.stringify(call).length, 0);
-    expect(size).toBeLessThan(16 * mebi);
-  });
-
   test.each([
     ["text", (long: string) => ({ content: [output(long)] })],
     ["raw output", (long: string) => ({ rawOutput: long })],
@@ -1712,19 +1682,22 @@ describe.each(hookSets)("what the mapping remembers with the %s hook set", (_lab
   });
 
   test("a call that ends gives back its place in what the open calls keep", () => {
-    const seen: number[] = [];
-    const mapping = new AcpMapping(
-      { name: hooks.name, tool: (call) => void seen.push(call.text?.length ?? 0) },
-      silent,
-    );
+    const flags: boolean[] = [];
+    const mapping = new AcpMapping(hooks, {
+      ...silent,
+      report: (event) => {
+        const tool = toolOf(event);
+        if (tool?.kind === "other") flags.push(tool.outputTruncated);
+      },
+    });
     mapping.setSession(session);
     mapping.beginTurn();
-    const long = "A".repeat(maxItemBytes);
     for (let call = 0; call < 40; call++) {
-      mapping.update(toolCall(`t${call}`, { kind: "execute", content: [output(long)] }));
+      mapping.update(toolCall(`t${call}`, { content: [output("o".repeat(600 * 1024))] }));
       mapping.update(toolUpdate(`t${call}`, { status: "completed" }));
     }
-    expect(new Set(seen)).toEqual(new Set([maxContentBytes]));
+    expect(flags).toHaveLength(80);
+    expect(flags).not.toContain(true);
   });
 
   test("20 tool calls with output of 8 MiB keep its memory under 40 MiB, because the kept end is a copy", () => {

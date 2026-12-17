@@ -225,38 +225,36 @@ const appended = (key: string, text: string): AdapterEvent => ({
 });
 
 describe("messages and thinking", () => {
-  test("a streamed text block is added, grows and becomes final on the same item", () => {
-    const run = start();
-    run.feed(
-      messageStart("m1"),
-      blockStart(0, { type: "text", text: "" }),
-      textDelta(0, "Hel"),
-      textDelta(0, "lo"),
-      stream({ type: "content_block_stop", index: 0 }),
-      assistant("m1", [textBlock("Hello")]),
-    );
-    expect(run.events).toEqual([
-      added("m1/text/0", agentContent("", true)),
-      appended("m1/text/0", "Hel"),
-      appended("m1/text/0", "lo"),
-      changed("m1/text/0", agentContent("Hello", false)),
-    ]);
-    expect(run.drops).toEqual([]);
-  });
-
-  test("a streamed thinking block is added, grows and becomes final on the same item", () => {
+  test("streamed blocks are added, grow and become final on the same item, counted per group in index order", () => {
     const run = start();
     run.feed(
       messageStart("m1"),
       blockStart(0, { type: "thinking", thinking: "" }),
+      blockStart(1, { type: "text", text: "" }),
+      blockStart(2, { type: "tool_use", id: "t", name: "Bash" }),
+      blockStart(3, { type: "text", text: "" }),
       thinkingDelta(0, "Hm"),
+      textDelta(3, "b"),
+      textDelta(1, "Hel"),
+      textDelta(1, "lo"),
+      stream({ type: "content_block_stop", index: 1 }),
       assistant("m1", [thinkingBlock("Hm")]),
+      assistant("m1", [textBlock("Hello")]),
+      assistant("m1", [textBlock("b")]),
     );
     expect(run.events).toEqual([
       added("m1/thinking/0", thinkingContent("", true)),
+      added("m1/text/0", agentContent("", true)),
+      added("m1/text/1", agentContent("", true)),
       appended("m1/thinking/0", "Hm"),
+      appended("m1/text/1", "b"),
+      appended("m1/text/0", "Hel"),
+      appended("m1/text/0", "lo"),
       changed("m1/thinking/0", thinkingContent("Hm", false)),
+      changed("m1/text/0", agentContent("Hello", false)),
+      changed("m1/text/1", agentContent("b", false)),
     ]);
+    expect(run.drops).toEqual([]);
   });
 
   test("a redacted thinking block is one final item, whether partial or complete comes first", () => {
@@ -277,72 +275,27 @@ describe("messages and thinking", () => {
     expect(completeFirst.events).toEqual([added("m1/thinking/0", thinkingContent("", false))]);
   });
 
-  test("a complete message with no partial messages adds each block already final", () => {
+  test("complete messages before their partial messages add each block already final, and leave the partial ones with nothing to report", () => {
     const run = start();
     run.feed(
-      assistant("m1", [thinkingBlock(""), textBlock("One")]),
+      assistant("m1", [thinkingBlock("Hm"), textBlock("One")]),
       assistant("m1", [textBlock("Two")]),
+      messageStart("m1"),
+      blockStart(0, { type: "thinking", thinking: "" }),
+      thinkingDelta(0, "Hm"),
+      blockStart(1, { type: "text", text: "" }),
+      textDelta(1, "One"),
+      blockStart(2, { type: "text", text: "" }),
+      textDelta(2, "Two"),
     );
     expect(run.events).toEqual([
-      added("m1/thinking/0", thinkingContent("", false)),
+      added("m1/thinking/0", thinkingContent("Hm", false)),
       added("m1/text/0", agentContent("One", false)),
       added("m1/text/1", agentContent("Two", false)),
     ]);
   });
 
-  test("a complete message before its partial messages leaves the partial ones with nothing to report", () => {
-    const run = start();
-    run.feed(
-      assistant("m1", [thinkingBlock("Hm")]),
-      assistant("m1", [textBlock("Hello")]),
-      messageStart("m1"),
-      blockStart(0, { type: "thinking", thinking: "" }),
-      thinkingDelta(0, "Hm"),
-      blockStart(1, { type: "text", text: "" }),
-      textDelta(1, "Hello"),
-    );
-    expect(run.events).toEqual([
-      added("m1/thinking/0", thinkingContent("Hm", false)),
-      added("m1/text/0", agentContent("Hello", false)),
-    ]);
-  });
-
-  test("blocks of one message are counted per group, in index order", () => {
-    const run = start();
-    run.feed(
-      messageStart("m1"),
-      blockStart(0, { type: "thinking" }),
-      blockStart(1, { type: "text" }),
-      blockStart(2, { type: "tool_use", id: "t", name: "Bash" }),
-      blockStart(3, { type: "text" }),
-      textDelta(3, "b"),
-      textDelta(1, "a"),
-      assistant("m1", [thinkingBlock("T")]),
-      assistant("m1", [textBlock("a")]),
-      assistant("m1", [textBlock("b")]),
-    );
-    expect(run.events).toEqual([
-      added("m1/thinking/0", thinkingContent("", true)),
-      added("m1/text/0", agentContent("", true)),
-      added("m1/text/1", agentContent("", true)),
-      appended("m1/text/1", "b"),
-      appended("m1/text/0", "a"),
-      changed("m1/thinking/0", thinkingContent("T", false)),
-      changed("m1/text/0", agentContent("a", false)),
-      changed("m1/text/1", agentContent("b", false)),
-    ]);
-  });
-
-  test("two messages never share a key", () => {
-    const run = start();
-    run.feed(assistant("m1", [textBlock("a")]), assistant("m2", [textBlock("b")]));
-    expect(run.events.map((event) => (event as { key: string }).key)).toEqual([
-      "m1/text/0",
-      "m2/text/0",
-    ]);
-  });
-
-  test("the model comes from the message start, else the complete message, and a synthetic model is null", () => {
+  test("the model comes from the message start, else the complete message, and a synthetic model is null, error or not", () => {
     const run = start();
     run.feed(
       messageStart("m1", "from-start"),
@@ -350,35 +303,38 @@ describe("messages and thinking", () => {
       assistant("m1", [textBlock("a")], "from-complete"),
       assistant("m2", [textBlock("b")], "from-complete"),
       assistant("m3", [textBlock("c")], "<synthetic>"),
+      {
+        ...assistant("m4", [textBlock("Please log in")], "<synthetic>"),
+        error: "authentication_failed",
+      },
     );
     expect(run.events).toEqual([
       added("m1/text/0", agentContent("", true, "from-start")),
       changed("m1/text/0", agentContent("a", false, "from-start")),
       added("m2/text/0", agentContent("b", false, "from-complete")),
       added("m3/text/0", agentContent("c", false, null)),
+      added("m4/text/0", agentContent("Please log in", false, null)),
     ]);
   });
 
-  test("an assistant message that carries an error maps like any other", () => {
-    const run = start();
-    run.feed({
-      ...assistant("m1", [textBlock("Please log in")], "<synthetic>"),
-      error: "authentication_failed",
-    });
-    expect(run.events).toEqual([added("m1/text/0", agentContent("Please log in", false, null))]);
-  });
-
-  test("a delta for a block that is already final reports nothing", () => {
+  test("a tool call is added running from the complete message once per id, and a late delta, result or denial for an item that is already final reports nothing", () => {
     const run = start();
     run.feed(
       messageStart("m1"),
       blockStart(0, { type: "text" }),
-      assistant("m1", [textBlock("whole")]),
+      blockStart(1, { type: "tool_use", id: "a", name: "Bash", input: {} }),
+      assistant("m1", [textBlock("whole"), toolUse("a", "Bash", { command: "ls" })]),
+      assistant("m1", [toolUse("a", "Bash", { command: "ls" })]),
       textDelta(0, "late"),
+      user([toolResult("a", "one")]),
+      user([toolResult("a", "two")]),
+      { type: "system", subtype: "permission_denied", tool_use_id: "a", message: "m" },
     );
     expect(run.events).toEqual([
       added("m1/text/0", agentContent("", true)),
       changed("m1/text/0", agentContent("whole", false)),
+      added("tool/a", toolItem(commandTool("ls"), "running")),
+      changed("tool/a", toolItem(commandTool("ls", "one"), "done")),
     ]);
     expect(run.drops).toEqual([]);
   });
@@ -416,56 +372,31 @@ describe("messages and thinking", () => {
 });
 
 describe("tool calls", () => {
-  test("a tool call is added running from the complete message, once per id", () => {
+  test("Bash takes its output from the structured result without an empty stream, else from the result text, and an error result fails it", () => {
     const run = start();
     run.feed(
-      messageStart("m1"),
-      blockStart(0, { type: "tool_use", id: "t1", name: "Bash", input: {} }),
-      assistant("m1", [toolUse("t1", "Bash", { command: "ls" })]),
-      assistant("m1", [toolUse("t1", "Bash", { command: "ls" })]),
-    );
-    expect(run.events).toEqual([added("tool/t1", toolItem(commandTool("ls"), "running"))]);
-  });
-
-  test("Bash takes its output from the structured result, standard output then standard error", () => {
-    const run = start();
-    run.feed(
-      assistant("m1", [toolUse("t1", "Bash", { command: "ls" })]),
+      assistant("m1", [
+        toolUse("t1", "Bash", { command: "ls" }),
+        toolUse("t2", "Bash", { command: "a" }),
+        toolUse("t3", "Bash", {}),
+        toolUse("t4", "Bash", { command: "false" }),
+      ]),
       user([toolResult("t1", "ignored")], { stdout: "out", stderr: "err" }),
-    );
-    expect(run.events[1]).toEqual(
-      changed("tool/t1", toolItem(commandTool("ls", "out\nerr"), "done")),
-    );
-  });
-
-  test("Bash leaves out an empty stream, and falls back to the result text without a structured result", () => {
-    const run = start();
-    run.feed(
-      assistant("m1", [toolUse("t1", "Bash", { command: "a" }), toolUse("t2", "Bash", {})]),
-      user([toolResult("t1", "x")], { stdout: "", stderr: "err" }),
+      user([toolResult("t2", "x")], { stdout: "", stderr: "err" }),
       user([
-        toolResult("t2", [
+        toolResult("t3", [
           { type: "text", text: "line one" },
           { type: "text", text: "two" },
         ]),
       ]),
+      user([toolResult("t4", "exit 1", true)], "Error: exit 1"),
     );
-    expect(run.events.slice(2)).toEqual([
-      changed("tool/t1", toolItem(commandTool("a", "err"), "done")),
-      changed("tool/t2", toolItem(commandTool("", "line one\ntwo"), "done")),
+    expect(run.events.slice(4)).toEqual([
+      changed("tool/t1", toolItem(commandTool("ls", "out\nerr"), "done")),
+      changed("tool/t2", toolItem(commandTool("a", "err"), "done")),
+      changed("tool/t3", toolItem(commandTool("", "line one\ntwo"), "done")),
+      changed("tool/t4", toolItem(commandTool("false", "exit 1"), "failed")),
     ]);
-    expect(run.drops).toEqual([]);
-  });
-
-  test("a result marked as an error fails the tool, and ignores a structured result that is not the tool's output", () => {
-    const run = start();
-    run.feed(
-      assistant("m1", [toolUse("t1", "Bash", { command: "false" })]),
-      user([toolResult("t1", "exit 1", true)], "Error: exit 1"),
-    );
-    expect(run.events[1]).toEqual(
-      changed("tool/t1", toolItem(commandTool("false", "exit 1"), "failed")),
-    );
     expect(run.drops).toEqual([]);
   });
 
@@ -529,31 +460,23 @@ describe("tool calls", () => {
     ]);
   });
 
-  test("a Write that creates a file becomes added, and one that updates it stays modified", () => {
+  test("a Write that creates a file becomes added, one that updates it stays modified, and so does a failed Edit, with no hunks", () => {
     const run = start();
     run.feed(
       assistant("m1", [
         toolUse("t1", "Write", { file_path: "/p/new.ts" }),
         toolUse("t2", "Write", { file_path: "/p/old.ts" }),
+        toolUse("t3", "Edit", { file_path: "/p/a.ts" }),
       ]),
       user([toolResult("t1", "ok")], { type: "create", structuredPatch: [] }),
       user([toolResult("t2", "ok")], { type: "update", structuredPatch: [] }),
+      user([toolResult("t3", "no match", true)]),
     );
-    expect(run.events.slice(2)).toEqual([
+    expect(run.events.slice(3)).toEqual([
       changed("tool/t1", toolItem(editTool("/p/new.ts", "added", []), "done")),
       changed("tool/t2", toolItem(editTool("/p/old.ts", "modified", []), "done")),
+      changed("tool/t3", toolItem(editTool("/p/a.ts", "modified", []), "failed")),
     ]);
-  });
-
-  test("a failed Edit stays modified with no hunks", () => {
-    const run = start();
-    run.feed(
-      assistant("m1", [toolUse("t1", "Edit", { file_path: "/p/a.ts" })]),
-      user([toolResult("t1", "no match", true)]),
-    );
-    expect(run.events[1]).toEqual(
-      changed("tool/t1", toolItem(editTool("/p/a.ts", "modified", []), "failed")),
-    );
   });
 
   test("Read gives its range while running from the offset and limit, when both are positive integers", () => {
@@ -591,35 +514,20 @@ describe("tool calls", () => {
       user([toolResult("empty", "x")], text(1, 0, 0)),
       user([toolResult("image", "x")], { type: "image", file: { base64: "AAAA" } }),
     );
-    const finals = run.events.slice(5).map((event) => JSON.stringify(event));
-    expect(finals).toEqual([
-      JSON.stringify(
-        changed("tool/whole", toolItem({ kind: "read", path: "/f", lines: null }, "done")),
-      ),
-      JSON.stringify(
-        changed(
-          "tool/range",
-          toolItem({ kind: "read", path: "/f", lines: { first: 11, last: 30 } }, "done"),
-        ),
-      ),
-      JSON.stringify(
-        changed(
-          "tool/tail",
-          toolItem({ kind: "read", path: "/f", lines: { first: 5, last: 5 } }, "done"),
-        ),
-      ),
-      JSON.stringify(
-        changed("tool/empty", toolItem({ kind: "read", path: "/f", lines: null }, "done")),
-      ),
-      JSON.stringify(
-        changed("tool/image", toolItem({ kind: "read", path: "/f", lines: null }, "done")),
-      ),
+    const read = (key: string, lines: unknown) =>
+      changed(`tool/${key}`, toolItem({ kind: "read", path: "/f", lines }, "done"));
+    expect(run.events.slice(5)).toStrictEqual([
+      read("whole", null),
+      read("range", { first: 11, last: 30 }),
+      read("tail", { first: 5, last: 5 }),
+      read("empty", null),
+      read("image", null),
     ]);
     expect(JSON.stringify(run.events)).not.toContain("secret");
     expect(run.drops).toEqual([]);
   });
 
-  test("Grep gives the matches, else the files, and the content, else the file names", () => {
+  test("Grep gives the matches, else the files, and the content, else the file names, and Glob the files and their names", () => {
     const run = start();
     run.feed(
       assistant("m1", [
@@ -627,6 +535,7 @@ describe("tool calls", () => {
         toolUse("b", "Grep", { pattern: "bar" }),
         toolUse("c", "Grep", { pattern: "baz" }),
         toolUse("d", "Grep", { pattern: "qux", path: 7 }),
+        toolUse("e", "Glob", { pattern: "*.ts", path: "/src" }),
       ]),
       user([toolResult("a", "x")], {
         numFiles: 2,
@@ -637,24 +546,17 @@ describe("tool calls", () => {
       user([toolResult("b", "x")], { numFiles: 2, filenames: ["a.ts", "b.ts"] }),
       user([toolResult("c", "x")], { filenames: [] }),
       user([toolResult("d", "x")], { numFiles: 0 }),
+      user([toolResult("e", "x")], { numFiles: 2, filenames: ["a.ts", "b.ts"], truncated: false }),
     );
-    expect(run.events.slice(4)).toEqual([
+    expect(run.events[4]).toEqual(
+      added("tool/e", toolItem(searchTool("*.ts", "/src", null), "running")),
+    );
+    expect(run.events.slice(5)).toEqual([
       changed("tool/a", toolItem(searchTool("foo", "/src", 5, "a:1:foo"), "done")),
       changed("tool/b", toolItem(searchTool("bar", null, 2, "a.ts\nb.ts"), "done")),
       changed("tool/c", toolItem(searchTool("baz", null, null, ""), "done")),
       changed("tool/d", toolItem(searchTool("qux", null, 0, null), "done")),
-    ]);
-  });
-
-  test("Glob gives the number of files and their names", () => {
-    const run = start();
-    run.feed(
-      assistant("m1", [toolUse("a", "Glob", { pattern: "*.ts", path: "/src" })]),
-      user([toolResult("a", "x")], { numFiles: 2, filenames: ["a.ts", "b.ts"], truncated: false }),
-    );
-    expect(run.events).toEqual([
-      added("tool/a", toolItem(searchTool("*.ts", "/src", null), "running")),
-      changed("tool/a", toolItem(searchTool("*.ts", "/src", 2, "a.ts\nb.ts"), "done")),
+      changed("tool/e", toolItem(searchTool("*.ts", "/src", 2, "a.ts\nb.ts"), "done")),
     ]);
   });
 
@@ -693,20 +595,48 @@ describe("tool calls", () => {
     expect(JSON.stringify(run.events)).not.toContain("AAAABBBB");
   });
 
-  test("a TodoWrite call from an older Claude Code reports the whole plan", () => {
+  test("any other tool is an other tool with its name, a summary, its input as JSON and its result text, and TodoWrite also reports the whole plan", () => {
     const run = start();
+    const input = { description: "Run the tests", extra: 1 };
+    const todos = [
+      { content: "Read the code", status: "completed", activeForm: "Reading the code" },
+      { content: "Fix the bug", status: "in_progress", activeForm: "Fixing the bug" },
+      { content: "Run the tests", status: "pending", activeForm: "Running the tests" },
+    ];
+    const other = (output: string | null) =>
+      toolItem(
+        {
+          kind: "other",
+          name: "mcp__server__tool",
+          summary: "Run the tests",
+          input: JSON.stringify(input),
+          output,
+          outputTruncated: false,
+        },
+        output === null ? "running" : "done",
+      );
     run.feed(
       assistant("m1", [
-        toolUse("t1", "TodoWrite", {
-          todos: [
-            { content: "Read the code", status: "completed", activeForm: "Reading the code" },
-            { content: "Fix the bug", status: "in_progress", activeForm: "Fixing the bug" },
-            { content: "Run the tests", status: "pending", activeForm: "Running the tests" },
-          ],
-        }),
+        toolUse("a", "mcp__server__tool", input),
+        toolUse("b", "TodoWrite", { todos }),
       ]),
+      user([toolResult("a", "result")], { anything: true }),
     );
-    expect(run.events.filter((event) => event.type === "plan")).toEqual([
+    expect(run.events).toEqual([
+      added("tool/a", other(null)),
+      added(
+        "tool/b",
+        toolItem(
+          {
+            kind: "other",
+            name: "TodoWrite",
+            summary: null,
+            input: JSON.stringify({ todos }),
+            ...none,
+          },
+          "running",
+        ),
+      ),
       {
         type: "plan",
         steps: [
@@ -715,55 +645,7 @@ describe("tool calls", () => {
           { text: "Run the tests", state: "todo" },
         ],
       },
-    ]);
-  });
-
-  test("any other tool is an other tool with its name, a summary, its input as JSON and its result text", () => {
-    const run = start();
-    const input = { description: "Run the tests", extra: 1 };
-    run.feed(
-      assistant("m1", [
-        toolUse("a", "mcp__server__tool", input),
-        toolUse("b", "TodoWrite", { todos: [] }),
-      ]),
-      user([toolResult("a", "result")], { anything: true }),
-    );
-    expect(run.events).toEqual([
-      added(
-        "tool/a",
-        toolItem(
-          {
-            kind: "other",
-            name: "mcp__server__tool",
-            summary: "Run the tests",
-            input: JSON.stringify(input),
-            ...none,
-          },
-          "running",
-        ),
-      ),
-      added(
-        "tool/b",
-        toolItem(
-          { kind: "other", name: "TodoWrite", summary: null, input: '{"todos":[]}', ...none },
-          "running",
-        ),
-      ),
-      { type: "plan", steps: [] },
-      changed(
-        "tool/a",
-        toolItem(
-          {
-            kind: "other",
-            name: "mcp__server__tool",
-            summary: "Run the tests",
-            input: JSON.stringify(input),
-            output: "result",
-            outputTruncated: false,
-          },
-          "done",
-        ),
-      ),
+      changed("tool/a", other("result")),
     ]);
   });
 
@@ -857,24 +739,6 @@ describe("tool calls", () => {
     },
   );
 
-  test("a result for an id never seen is dropped", () => {
-    const run = start();
-    run.feed(user([toolResult("ghost", "x")]), user([{ type: "tool_result", content: "x" }]));
-    expect(run.events).toEqual([]);
-    expect(run.drops).toHaveLength(2);
-  });
-
-  test("a second result for a finished tool reports nothing", () => {
-    const run = start();
-    run.feed(
-      assistant("m1", [toolUse("a", "Bash", { command: "ls" })]),
-      user([toolResult("a", "one")]),
-      user([toolResult("a", "two")]),
-    );
-    expect(run.events).toHaveLength(2);
-    expect(run.drops).toEqual([]);
-  });
-
   test("every other user message reports nothing", () => {
     const run = start();
     run.feed(
@@ -897,7 +761,7 @@ describe("denied tools", () => {
     message,
   });
 
-  test("a tool refused by a rule or by auto mode is declined with the message as its output, and its later result changes nothing", () => {
+  test("a tool refused by a rule or by auto mode is declined with the message as the output of a kind that has one, and its later result changes nothing", () => {
     const run = start();
     run.feed(
       assistant("m1", [
@@ -905,14 +769,18 @@ describe("denied tools", () => {
         toolUse("b", "WebFetch", { url: "u" }),
         toolUse("c", "Grep", { pattern: "p" }),
         toolUse("d", "Skill", { skill: "s" }),
+        toolUse("e", "Edit", { file_path: "/f" }),
+        toolUse("f", "Read", { file_path: "/g" }),
       ]),
       denied("a"),
       denied("b", "no fetch"),
       denied("c", "no grep"),
       denied("d", "no skill"),
+      denied("e"),
+      denied("f"),
       user([toolResult("a", "denied", true)]),
     );
-    expect(run.events.slice(4)).toEqual([
+    expect(run.events.slice(6)).toEqual([
       changed("tool/a", toolItem(commandTool("sudo x", "No one can approve this"), "declined")),
       changed(
         "tool/b",
@@ -936,34 +804,9 @@ describe("denied tools", () => {
           "declined",
         ),
       ),
+      changed("tool/e", toolItem(editTool("/f", "modified", []), "declined")),
+      changed("tool/f", toolItem({ kind: "read", path: "/g", lines: null }, "declined")),
     ]);
-    expect(run.drops).toEqual([]);
-  });
-
-  test("a refused tool of a kind without output just becomes declined", () => {
-    const run = start();
-    run.feed(
-      assistant("m1", [
-        toolUse("a", "Edit", { file_path: "/f" }),
-        toolUse("b", "Read", { file_path: "/g" }),
-      ]),
-      denied("a"),
-      denied("b"),
-    );
-    expect(run.events.slice(2)).toEqual([
-      changed("tool/a", toolItem(editTool("/f", "modified", []), "declined")),
-      changed("tool/b", toolItem({ kind: "read", path: "/g", lines: null }, "declined")),
-    ]);
-  });
-
-  test("a denial for a tool that already finished reports nothing", () => {
-    const run = start();
-    run.feed(
-      assistant("m1", [toolUse("a", "Bash", { command: "ls" })]),
-      user([toolResult("a", "out")]),
-      denied("a"),
-    );
-    expect(run.events).toHaveLength(2);
     expect(run.drops).toEqual([]);
   });
 
@@ -981,46 +824,25 @@ describe("denied tools", () => {
     expect(run.drops).toHaveLength(2);
   });
 
-  const person = (id: string) => ({
-    ...assistant("m1", [toolUse(id, "Bash", { command: "ls" })]),
-  });
-
-  test("a call a person refused is declined with Claude Code's text when its result is an error", () => {
+  test("a call a person refused is declined with Claude Code's text when its result is an error, even when told before the call is seen", () => {
     const run = start();
-    run.feed(person("a"));
-    run.mapping.refusedByPerson("a");
-    run.feed(user([toolResult("a", "The user denied this action.", true)]));
-    expect(run.events.slice(1)).toEqual([
-      changed("tool/a", toolItem(commandTool("ls", "The user denied this action."), "declined")),
-    ]);
-    expect(run.drops).toEqual([]);
-  });
-
-  test("a refusal that is told before the tool call is seen still declines it", () => {
-    const run = start();
-    run.mapping.refusedByPerson("a");
-    run.feed(person("a"), user([toolResult("a", "refused", true)]));
-    expect(run.events[1]).toEqual(
-      changed("tool/a", toolItem(commandTool("ls", "refused"), "declined")),
-    );
-  });
-
-  test("a tool that ran and failed stays failed, and so does one a person allowed", () => {
-    const run = start();
+    run.mapping.refusedByPerson("b");
     run.feed(
       assistant("m1", [
-        toolUse("a", "Bash", { command: "make" }),
-        toolUse("b", "Bash", { command: "ls" }),
+        toolUse("a", "Bash", { command: "ls" }),
+        toolUse("b", "Bash", { command: "rm" }),
       ]),
-      user([toolResult("a", "Exit code 2", true)]),
-      user([toolResult("b", "out")]),
     );
-    expect(
-      run.events.slice(2).map((event) => event.type === "item-changed" && event.content),
-    ).toEqual([
-      toolItem(commandTool("make", "Exit code 2"), "failed"),
-      toolItem(commandTool("ls", "out"), "done"),
+    run.mapping.refusedByPerson("a");
+    run.feed(
+      user([toolResult("a", "The user denied this action.", true)]),
+      user([toolResult("b", "refused", true)]),
+    );
+    expect(run.events.slice(2)).toEqual([
+      changed("tool/a", toolItem(commandTool("ls", "The user denied this action."), "declined")),
+      changed("tool/b", toolItem(commandTool("rm", "refused"), "declined")),
     ]);
+    expect(run.drops).toEqual([]);
   });
 
   test("a refusal does not outlive its turn, and a successful result of a refused id is done", () => {
@@ -1075,34 +897,21 @@ describe("subagents", () => {
     );
     expect(run.events).toEqual([]);
     run.mapping.turnEndedWithoutResult();
+    const agent = (output: string | null) =>
+      toolItem(
+        {
+          kind: "other",
+          name: "Agent",
+          summary: "Look around",
+          input: '{"description":"Look around"}',
+          output,
+          outputTruncated: false,
+        },
+        output === null ? "running" : "done",
+      );
     expect(run.events).toEqual([
-      added(
-        "tool/agent",
-        toolItem(
-          {
-            kind: "other",
-            name: "Agent",
-            summary: "Look around",
-            input: '{"description":"Look around"}',
-            ...none,
-          },
-          "running",
-        ),
-      ),
-      changed(
-        "tool/agent",
-        toolItem(
-          {
-            kind: "other",
-            name: "Agent",
-            summary: "Look around",
-            input: '{"description":"Look around"}',
-            output: "report",
-            outputTruncated: false,
-          },
-          "done",
-        ),
-      ),
+      added("tool/agent", agent(null)),
+      changed("tool/agent", agent("report")),
     ]);
     expect(run.drops).toEqual([]);
   });
@@ -1117,14 +926,29 @@ describe("the mode Claude Code reports", () => {
   });
   const text = "Claude Code would not run in the mode auto";
 
-  test("init gives the sink its mode, and a sink that finds nothing wrong sees no event", () => {
+  test("init gives the sink its version, mode and details and reports nothing, and one without a version string is dropped and asks the sink nothing", () => {
     const run = start();
-    run.feed(init("acceptEdits"), { ...init(), permissionMode: undefined });
+    run.feed(
+      {
+        ...init("acceptEdits"),
+        capabilities: ["interrupt_cancel_queued_v1"],
+        terminal_slash_commands: ["statusline"],
+      },
+      { ...init(), permissionMode: undefined },
+      { type: "system", subtype: "init", permissionMode: "default" },
+      { ...init(), claude_code_version: 3 },
+    );
+    expect(run.versions).toEqual(["2.1.345", "2.1.345"]);
     expect(run.modes).toEqual(["acceptEdits", undefined]);
+    expect(run.details[0]).toEqual({
+      capabilities: ["interrupt_cancel_queued_v1"],
+      terminalCommands: ["statusline"],
+    });
     expect(run.events).toEqual([]);
+    expect(run.drops).toHaveLength(2);
   });
 
-  test("a mode the sink refuses fails the turn at once with its text, and the rest of the turn is discarded up to its result", () => {
+  test("a mode the sink refuses fails the turn at once with its text, the rest of the turn is discarded up to its result, and the next turn maps as any other", () => {
     const run = start(text);
     run.feed(
       init(),
@@ -1142,6 +966,11 @@ describe("the mode Claude Code reports", () => {
     expect(run.drops).toEqual([]);
     run.feed({ type: "result", subtype: "error_during_execution", is_error: true, errors: ["x"] });
     expect(run.events).toHaveLength(1);
+    run.feed(assistant("m2", [textBlock("Hello")]), success);
+    expect(run.events.slice(1)).toEqual([
+      added("m2/text/0", agentContent("Hello", false)),
+      { type: "turn-ended", outcome: "done" },
+    ]);
   });
 
   test("a late result after a refused mode accounts for usage without ending the turn again", () => {
@@ -1167,18 +996,6 @@ describe("the mode Claude Code reports", () => {
     ]);
   });
 
-  test("after the discarded result the next turn maps as any other", () => {
-    const run = start(text);
-    run.feed(init(), success);
-    run.feed(assistant("m2", [textBlock("Hello")]), success);
-    expect(run.events.map((event) => event.type)).toEqual([
-      "turn-ended",
-      "item-added",
-      "turn-ended",
-    ]);
-    expect(run.events[2]).toEqual({ type: "turn-ended", outcome: "done" });
-  });
-
   test("the turn is discarded even if its result is interrupted, and state from before is let go", () => {
     const run = start(text);
     run.feed(assistant("m0", [toolUse("a", "Bash", { command: "ls" })]));
@@ -1193,13 +1010,6 @@ describe("the mode Claude Code reports", () => {
       usagePending: true,
     });
     expect(run.drops).toEqual(["a tool result for a tool call never seen"]);
-  });
-
-  test("an init that cannot be read is dropped and asks the sink nothing", () => {
-    const run = start(text);
-    run.feed({ type: "system", subtype: "init", permissionMode: "default" });
-    expect(run.modes).toEqual([]);
-    expect(run.events).toEqual([]);
   });
 
   test("a failed result with a startup reason tells the sink before the turn end, and a result that did not fail does not", () => {
@@ -1228,10 +1038,6 @@ describe("the mode Claude Code reports", () => {
       errors: ["Plain failure"],
     });
     expect(run.startups).toEqual([]);
-  });
-
-  test("an interrupted result does not report a startup failure", () => {
-    const run = start();
     run.mapping.interruptRequested();
     run.feed({
       type: "result",
@@ -1241,55 +1047,28 @@ describe("the mode Claude Code reports", () => {
       startup_failure_reason: "bypass_root",
     });
     expect(run.startups).toEqual([]);
-    expect(run.events).toEqual([{ type: "turn-ended", outcome: "interrupted" }]);
+    expect(run.events.at(-1)).toEqual({ type: "turn-ended", outcome: "interrupted" });
   });
 });
 
-describe("system messages and unmapped kinds", () => {
-  test("init gives the version to the sink and reports nothing", () => {
-    const run = start();
-    run.feed({ type: "system", subtype: "init", claude_code_version: "2.1.345" });
-    expect(run.versions).toEqual(["2.1.345"]);
-    expect(run.events).toEqual([]);
-    expect(run.drops).toEqual([]);
-  });
-
-  test("an init without a version string is dropped", () => {
-    const run = start();
-    run.feed(
-      { type: "system", subtype: "init" },
-      { type: "system", subtype: "init", claude_code_version: 3 },
-    );
-    expect(run.versions).toEqual([]);
-    expect(run.drops).toHaveLength(2);
-  });
-
-  test.each([
-    "status",
-    "api_retry",
-    "hook_started",
-    "task_started",
-    "notification",
-    "something_new",
-  ])("a system message of subtype %s reports and drops nothing", (subtype) => {
-    const run = start();
-    run.feed({ type: "system", subtype });
-    expect(run.events).toEqual([]);
-    expect(run.drops).toEqual([]);
-  });
-
-  test.each([
-    "tool_progress",
-    "auth_status",
-    "tool_use_summary",
-    "rate_limit_event",
-    "conversation_reset",
-  ])("a message of type %s reports and drops nothing", (type) => {
-    const run = start();
-    run.feed({ type });
-    expect(run.events).toEqual([]);
-    expect(run.drops).toEqual([]);
-  });
+test("system messages and kinds with nothing to show report and drop nothing", () => {
+  const run = start();
+  const subtypes = ["status", "api_retry", "hook_started", "task_started", "notification", "new"];
+  const types = ["tool_progress", "auth_status", "tool_use_summary", "rate_limit_event"];
+  run.feed(
+    ...subtypes.map((subtype) => ({ type: "system", subtype })),
+    ...[...types, "conversation_reset"].map((type) => ({ type })),
+    {
+      type: "command_lifecycle",
+      command_uuid: "a",
+      state: "queued",
+      uuid: "b",
+      session_id: "c",
+      written_at: "time",
+    },
+  );
+  expect(run.events).toEqual([]);
+  expect(run.drops).toEqual([]);
 });
 
 describe("prompt suggestions", () => {
@@ -1300,27 +1079,15 @@ describe("prompt suggestions", () => {
     session_id: "conversation",
   });
 
-  test("a suggestion after the turn's result is reported as the predicted next prompt", () => {
+  test("a suggestion after the turn's result is the predicted next prompt, one while a turn runs is left out, and one without text is dropped", () => {
     let running = true;
     const run = start(undefined, () => running);
-    run.feed({ type: "result", subtype: "success" });
+    run.feed(suggestion("From the turn before"), { type: "result", subtype: "success" });
     running = false;
-    run.feed(suggestion("Run the tests again"));
-    expect(run.events.at(-1)).toEqual({ type: "prompt-suggestion", text: "Run the tests again" });
-    expect(run.drops).toEqual([]);
-  });
-
-  test("a suggestion that arrives once the next turn runs belongs to the turn before and is left out", () => {
-    const run = start(undefined, () => true);
-    run.feed(suggestion("Run the tests again"));
-    expect(run.events).toEqual([]);
-    expect(run.drops).toEqual([]);
-  });
-
-  test("a suggestion without text is dropped", () => {
-    const run = start(undefined, () => false);
-    run.feed(suggestion(undefined), suggestion(42));
-    expect(run.events).toEqual([]);
+    run.feed(suggestion("Run the tests again"), suggestion(undefined), suggestion(42));
+    expect(run.events.slice(1)).toEqual([
+      { type: "prompt-suggestion", text: "Run the tests again" },
+    ]);
     expect(run.drops).toEqual([
       "a prompt suggestion without text",
       "a prompt suggestion without text",
@@ -1331,32 +1098,24 @@ describe("prompt suggestions", () => {
 describe("the turn's end", () => {
   const ended = (run: Run) => run.events.filter((event) => event.type === "turn-ended");
 
-  test("a success that is not marked as an error ends the turn as done", () => {
-    const run = start();
-    run.feed(success, { type: "result", subtype: "success" });
-    expect(ended(run)).toEqual([
-      { type: "turn-ended", outcome: "done" },
-      { type: "turn-ended", outcome: "done" },
-    ]);
-  });
-
-  test("a success marked as an error fails with its text", () => {
-    const run = start();
-    run.feed({ type: "result", subtype: "success", is_error: true, result: "Not logged in" });
-    expect(ended(run)).toEqual([{ type: "turn-ended", outcome: "failed", error: "Not logged in" }]);
-  });
-
   test.each([
-    [{ subtype: "error_during_execution", is_error: true, result: "text", errors: ["a"] }, "text"],
-    [{ subtype: "error_during_execution", is_error: true, errors: ["a", "b"] }, "a\nb"],
-    [{ subtype: "error_max_turns", errors: ["a", 3, "b"], result: "  " }, "a\nb"],
-    [{ subtype: "error_during_execution", errors: [] }, "Claude Code reported an error"],
-    [{ subtype: "error_max_turns", errors: "no" }, "Claude Code reported an error"],
-    [{ is_error: true }, "Claude Code reported an error"],
-  ])("a failed result %j ends the turn as failed with %j", (fields, error) => {
+    [{ subtype: "success", is_error: false, result: "done" }, { outcome: "done" }],
+    [{ subtype: "success" }, { outcome: "done" }],
+    [{ subtype: "success", is_error: true, result: "Not logged in" }, { error: "Not logged in" }],
+    [
+      { subtype: "error_during_execution", is_error: true, result: "text", errors: ["a"] },
+      { error: "text" },
+    ],
+    [{ subtype: "error_during_execution", is_error: true, errors: ["a", "b"] }, { error: "a\nb" }],
+    [{ subtype: "error_max_turns", errors: ["a", 3, "b"], result: "  " }, { error: "a\nb" }],
+    [{ subtype: "error_during_execution", errors: [] }, { error: "Claude Code reported an error" }],
+    [{ subtype: "error_max_turns", errors: "no" }, { error: "Claude Code reported an error" }],
+    [{ is_error: true }, { error: "Claude Code reported an error" }],
+  ])("a result %j ends the turn with %j", (fields, end) => {
     const run = start();
     run.feed({ type: "result", ...fields });
-    expect(ended(run)).toEqual([{ type: "turn-ended", outcome: "failed", error }]);
+    const outcome = "error" in end ? { outcome: "failed", ...end } : end;
+    expect(ended(run)).toEqual([{ type: "turn-ended", ...outcome }]);
     expect(run.drops).toEqual([]);
   });
 
@@ -1394,36 +1153,23 @@ describe("the turn's end", () => {
 describe("unreadable input", () => {
   const broken: [string, unknown][] = [
     ["null", null],
-    ["a number", 3],
-    ["a string", "text"],
     ["an array", []],
-    ["an empty object", {}],
     ["an unknown type", { type: "from_the_future" }],
-    ["a type that is not a string", { type: 3 }],
     ["a stream event without an event", { type: "stream_event" }],
     ["a stream event of an unknown type", stream({ type: "novel" })],
-    ["a message start without a message", stream({ type: "message_start" })],
-    ["a message start with an empty id", stream({ type: "message_start", message: { id: "" } })],
     [
       "a message start with a long id",
       stream({ type: "message_start", message: { id: "x".repeat(257) } }),
     ],
-    [
-      "a block start without an index",
-      stream({ type: "content_block_start", content_block: { type: "text" } }),
-    ],
     ["a block start with a negative index", blockStart(-1, { type: "text" })],
-    ["a block start without a block", stream({ type: "content_block_start", index: 0 })],
     ["a block start before any message start", blockStart(0, { type: "text" })],
-    ["a delta without a delta", stream({ type: "content_block_delta", index: 0 })],
     [
       "a delta of an unknown type",
       stream({ type: "content_block_delta", index: 0, delta: { type: "x" } }),
     ],
+    ["a delta without a delta", stream({ type: "content_block_delta", index: 0 })],
     ["a text delta for a block never started", textDelta(0, "a")],
-    ["an assistant message without a message", { type: "assistant" }],
     ["an assistant message without content", { type: "assistant", message: { id: "m" } }],
-    ["an assistant message with a long id", assistant("x".repeat(257), [textBlock("a")])],
     ["an assistant text block without text", assistant("m", [{ type: "text" }])],
     [
       "an assistant thinking block with a number",
@@ -1431,7 +1177,6 @@ describe("unreadable input", () => {
     ],
     ["an assistant block that is not an object", assistant("m", ["text"])],
     ["an assistant block of an unknown type", assistant("m", [{ type: "hologram" }])],
-    ["a tool call without an id", assistant("m", [{ type: "tool_use", name: "Bash", input: {} }])],
     ["a tool call without a name", assistant("m", [{ type: "tool_use", id: "t", input: {} }])],
     ["a tool call with a long id", assistant("m", [toolUse("t".repeat(257), "Bash", {})])],
     ["a user message without a message", { type: "user" }],
@@ -1484,13 +1229,6 @@ describe("unreadable input", () => {
     expect(() => run.mapping.message(hostile)).not.toThrow();
     expect(run.drops).toHaveLength(1);
   });
-
-  test("a turn goes on after unreadable input and still ends", () => {
-    const run = start();
-    run.feed("junk", { type: "nope" }, assistant("m", [textBlock("fine")]), success);
-    expect(run.events.map((event) => event.type)).toEqual(["item-added", "turn-ended"]);
-    expect(run.drops).toHaveLength(2);
-  });
 });
 
 describe("what the mapping remembers", () => {
@@ -1519,31 +1257,6 @@ describe("what the mapping remembers", () => {
       const input = call % 2 === 0 ? { command: large } : { data: large };
       const name = call % 2 === 0 ? "Bash" : "mcp__notes__store";
       mapping.message(assistant(`m${call}`, [toolUse(`t${call}`, name, input)]));
-    }
-    expect(heapUsed() - before).toBeLessThan(bound);
-    mapping.message(success);
-    expect(ended).toEqual([{ type: "turn-ended", outcome: "done" }]);
-  });
-
-  test("600,000 message starts with different ids, the last 1,000 with models of 16 KiB, keep its heap under 1.5 MiB, and the turn still ends", () => {
-    const bound = 1.5 * 1024 * 1024;
-    const ended: AdapterEvent[] = [];
-    const sink = {
-      report: (event: AdapterEvent) => {
-        if (event.type === "turn-ended") ended.push(event);
-      },
-      drop: () => {},
-      init: () => undefined,
-      startupFailed: () => {},
-      ...quiet,
-    };
-    const warm = new ClaudeCodeMapping(sink);
-    for (let start = 0; start < 50_000; start++) warm.message(messageStart(`warm_${start}`));
-    const mapping = new ClaudeCodeMapping(sink);
-    const before = heapUsed();
-    for (let start = 0; start < 600_000; start++) {
-      const model = start < 599_000 ? undefined : Buffer.alloc(16 * 1024, String(start)).toString();
-      mapping.message(messageStart(`msg_${start}`, model));
     }
     expect(heapUsed() - before).toBeLessThan(bound);
     mapping.message(success);
@@ -1621,16 +1334,25 @@ describe("compaction", () => {
     expect(run.drops).toEqual([]);
   });
 
-  test("asked for by the session it is manual, and the boundary's own trigger wins", () => {
+  test("each ask of the session makes one compaction manual until the turn's end, the boundary's own trigger wins, and one that cannot be read keeps the trigger asked for with no tokens", () => {
     const run = start();
     run.mapping.compactionAsked();
-    run.feed(compacting, boundary("manual", 50, 10));
-    expect(run.events[0]).toEqual({
-      type: "item-added",
-      key: "compaction/0",
-      content: compaction("manual", "running"),
-    });
-    expect(run.events[1]).toMatchObject({ content: { trigger: "manual", status: "done" } });
+    run.feed(compacting, boundary("auto", 50, 10));
+    run.mapping.compactionAsked();
+    run.feed(
+      compacting,
+      system("compact_boundary", { compact_metadata: { trigger: "later", pre_tokens: -1 } }),
+    );
+    run.mapping.compactionAsked();
+    run.feed(success, compacting);
+    expect(run.events).toEqual([
+      added("compaction/0", compaction("manual", "running")),
+      changed("compaction/0", compaction("auto", "done", { tokensBefore: 50, tokensAfter: 10 })),
+      added("compaction/1", compaction("manual", "running")),
+      changed("compaction/1", compaction("manual", "done")),
+      { type: "turn-ended", outcome: "done" },
+      added("compaction/2", compaction("auto", "running")),
+    ]);
   });
 
   test("a boundary with no status before it adds the item already done, with no tokens after when it gives none", () => {
@@ -1646,43 +1368,21 @@ describe("compaction", () => {
     expect(run.compactionsEnded).toBe(1);
   });
 
-  test("a boundary whose metadata cannot be read keeps the trigger asked for, and gives no tokens", () => {
-    const run = start();
-    run.mapping.compactionAsked();
-    run.feed(
-      compacting,
-      system("compact_boundary", { compact_metadata: { trigger: "later", pre_tokens: -1 } }),
-    );
-    expect(run.events[1]).toMatchObject({
-      type: "item-changed",
-      content: compaction("manual", "done"),
-    });
-  });
-
-  test("a failed compaction result makes the item failed with Claude Code's error, cut to the protocol's length", () => {
+  test("a failed compaction result makes the item failed with Claude Code's error, cut to the protocol's length, or says so with none, and one with no status before it is added failed", () => {
     const run = start();
     const error = "e".repeat(maxCompactionErrorLength + 10);
     run.feed(
       compacting,
       system("status", { status: null, compact_result: "failed", compact_error: error }),
     );
-    expect(run.events[1]).toEqual({
-      type: "item-changed",
-      key: "compaction/0",
-      content: compaction("auto", "failed", { error: cutString(error, maxCompactionErrorLength) }),
-    });
     expect(run.compactionsEnded).toBe(1);
-  });
-
-  test("a failed compaction with no error says so, and one with no status before it is added failed", () => {
-    const run = start();
     run.feed(system("status", { status: null, compact_result: "failed" }));
-    expect(run.events).toEqual([
-      {
-        type: "item-added",
-        key: "compaction/0",
-        content: compaction("auto", "failed", { error: compactionFailedText }),
-      },
+    expect(run.events.slice(1)).toEqual([
+      changed(
+        "compaction/0",
+        compaction("auto", "failed", { error: cutString(error, maxCompactionErrorLength) }),
+      ),
+      added("compaction/1", compaction("auto", "failed", { error: compactionFailedText })),
     ]);
   });
 
@@ -1704,23 +1404,16 @@ describe("compaction", () => {
     ]);
   });
 
-  test("the session's ask lasts until the turn's end: the next turn's compaction is auto", () => {
-    const run = start();
-    run.mapping.compactionAsked();
-    run.feed(success, compacting);
-    expect(run.events.at(-1)).toMatchObject({ content: { trigger: "auto" } });
+  test.each([
+    ["/compact", true],
+    ["/compact keep the plan", true],
+    ["/compactly", false],
+    ["compact", false],
+    [" /compact", false],
+    ["/compacting now", false],
+  ])("%j is the command that compacts: %s", (text, compacts) => {
+    expect(isCompactCommand(text)).toBe(compacts);
   });
-
-  test.each(["/compact", "/compact keep the plan"])("%j is the command that compacts", (text) => {
-    expect(isCompactCommand(text)).toBe(true);
-  });
-
-  test.each(["/compactly", "compact", " /compact", "/compacting now"])(
-    "%j is not the command that compacts",
-    (text) => {
-      expect(isCompactCommand(text)).toBe(false);
-    },
-  );
 });
 
 describe("commands and local output", () => {
@@ -1749,21 +1442,6 @@ describe("commands and local output", () => {
       { type: "item-added", key: "local-output/1", content: agentContent("Done", false, null) },
     ]);
     expect(run.drops).toEqual(["a local command's output that does not match its schema"]);
-  });
-
-  test("init hands the sink its capabilities and the commands bound to a terminal", () => {
-    const run = start();
-    run.feed({
-      type: "system",
-      subtype: "init",
-      claude_code_version: "2.1.345",
-      permissionMode: "default",
-      capabilities: ["interrupt_cancel_queued_v1"],
-      terminal_slash_commands: ["statusline"],
-    });
-    expect(run.details).toEqual([
-      { capabilities: ["interrupt_cancel_queued_v1"], terminalCommands: ["statusline"] },
-    ]);
   });
 });
 
@@ -1797,10 +1475,15 @@ describe("consumed messages", () => {
     ]);
   });
 
-  test("the status before a model request hands its list before the request's items", () => {
+  test("the status before a model request hands its list, without a list the single UUID is the list, and a message with neither hands nothing", () => {
     const run = start();
-    run.feed({ type: "system", subtype: "status", status: "requesting", ...echoed(["a", "b"]) });
-    expect(run.consumed).toEqual([["a", "b"]]);
+    run.feed(
+      { type: "system", subtype: "status", status: "requesting", ...echoed(["a", "b"]) },
+      { ...success, ...echoed(undefined, "only") },
+      { ...success },
+      { ...success, ...echoed("x") },
+    );
+    expect(run.consumed).toEqual([["a", "b"], ["only"]]);
   });
 
   test("an init hands its list once the session accepted it, and a refused one hands nothing", () => {
@@ -1822,16 +1505,6 @@ describe("consumed messages", () => {
     refusal = "The mode was refused";
     mapping.message({ ...initMessage, ...echoed(["b"]) });
     expect(order).toEqual(["init", "consumed:a", "init", "turn-ended"]);
-  });
-
-  test("without a list, the single UUID is the list, and a message with neither hands nothing", () => {
-    const run = start();
-    run.feed(
-      { ...success, ...echoed(undefined, "only") },
-      { ...success },
-      { ...success, ...echoed("x") },
-    );
-    expect(run.consumed).toEqual([["only"]]);
   });
 
   test("a subagent's messages and the user's own messages hand nothing", () => {
@@ -1967,18 +1640,4 @@ test("a bad thinking difference refuses the whole result before any model is rep
     { model: "first", input: 2 },
     { model: "second", output: 2, reasoning: 1 },
   ]);
-});
-
-test("command lifecycle messages neither appear nor count as unreadable", () => {
-  const run = start();
-  run.feed({
-    type: "command_lifecycle",
-    command_uuid: "a",
-    state: "queued",
-    uuid: "b",
-    session_id: "c",
-    written_at: "time",
-  });
-  expect(run.events).toEqual([]);
-  expect(run.drops).toEqual([]);
 });

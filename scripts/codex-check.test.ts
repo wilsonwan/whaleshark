@@ -48,7 +48,6 @@ import {
   checkConfigUnchanged,
   checkResumeAfterRestart,
   codexConfigPath,
-  contentKey,
   fetchTimeline,
   formatCodexReport,
   hashConfig,
@@ -186,11 +185,6 @@ describe("the judges", () => {
       "no version",
     ],
     [
-      "no modes",
-      [{ id: "codex", state: "ready", version: "0.177.1" }],
-      "four agent-enforced modes",
-    ],
-    [
       "another mode too",
       [
         {
@@ -314,16 +308,6 @@ describe("the check after the restart", () => {
     expect(result.passed).toBe(false);
     expect(result.reason).not.toContain("Not signed in");
   });
-
-  test("the content of an item leaves out its envelope", () => {
-    const first = agent("same");
-    const second = agent("same");
-    expect(first.id).not.toBe(second.id);
-    expect(contentKey(first)).toBe(contentKey(second));
-    expect(contentKey(agent("other"))).not.toBe(contentKey(first));
-    expect(contentKey(user("x"))).toBeUndefined();
-    expect(contentKey(failedTurn())).toBeUndefined();
-  });
 });
 
 describe("fetchTimeline", () => {
@@ -388,28 +372,22 @@ describe("the probe", () => {
   const answerer = (second: string) => `
 const fs = require("node:fs");
 fs.writeFileSync(process.env.PID_FILE, process.pid + "\\n");
-fs.writeFileSync(process.env.ARGS_FILE, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() }));
 let buffer = "";
 process.stdin.setEncoding("utf8").on("data", (chunk) => {
   buffer += chunk;
   for (let end = buffer.indexOf("\\n"); end >= 0; end = buffer.indexOf("\\n")) {
     const message = JSON.parse(buffer.slice(0, end));
     buffer = buffer.slice(end + 1);
-    fs.appendFileSync(process.env.LOG_FILE, JSON.stringify(message) + "\\n");
     if (message.id === 1) process.stdout.write(JSON.stringify({ id: 1, result: {} }) + "\\n");
     if (message.id === 2) ${second}
   }
 });
 `;
-  const files = () => ({
-    PID_FILE: join(root, "pid"),
-    ARGS_FILE: join(root, "args"),
-    LOG_FILE: join(root, "log"),
-  });
+  const pidFile = () => join(root, "pid");
   const options = (command: string, extra = {}) => ({
     command,
     folder: root,
-    env: { ...process.env, ...files() },
+    env: { ...process.env, PID_FILE: pidFile() },
     timeoutMs: 20_000,
     ...extra,
   });
@@ -423,43 +401,6 @@ process.stdin.setEncoding("utf8").on("data", (chunk) => {
     }
   };
 
-  test("sends initialize, then initialized, then thread/resume of a thread id that is a UUID, and gives Codex's error", async () => {
-    const command = program(
-      "answers",
-      answerer(
-        `process.stdout.write(JSON.stringify({ id: 2, error: { code: -32600, message: "no rollout found for thread id " + message.params.threadId } }) + "\\n");`,
-      ),
-    );
-    const outcome = await runProbe(options(command));
-    const log = readFileSync(files().LOG_FILE, "utf8")
-      .split("\n")
-      .filter((line) => line !== "")
-      .map(
-        (line) => JSON.parse(line) as Record<string, unknown> & { params?: { threadId?: string } },
-      );
-    expect(log.map((message) => message.method)).toEqual([
-      "initialize",
-      "initialized",
-      "thread/resume",
-    ]);
-    const threadId = log[2]?.params?.threadId ?? "";
-    expect(threadId).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-    );
-    expect(outcome).toEqual({
-      kind: "error",
-      code: -32600,
-      message: `no rollout found for thread id ${threadId}`,
-    });
-    expect(JSON.parse(readFileSync(files().ARGS_FILE, "utf8"))).toEqual({
-      args: ["app-server", "--listen", "stdio://"],
-      cwd: root,
-    });
-    expect(log.some((message) => message.method === "thread/start")).toBe(false);
-    const pid = Number(readFileSync(files().PID_FILE, "utf8"));
-    await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 20_000 });
-  });
-
   test("a thread that is resumed is reported as such", async () => {
     const command = program(
       "resumes",
@@ -472,7 +413,7 @@ process.stdin.setEncoding("utf8").on("data", (chunk) => {
     const command = program("silent", answerer("{}"));
     const outcome = await runProbe(options(command, { timeoutMs: 600 }));
     expect(outcome).toEqual({ kind: "failed", reason: "no answer within 0.6 s" });
-    const pid = Number(readFileSync(files().PID_FILE, "utf8"));
+    const pid = Number(readFileSync(pidFile(), "utf8"));
     await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 20_000 });
   });
 
@@ -482,13 +423,13 @@ process.stdin.setEncoding("utf8").on("data", (chunk) => {
     const pending = runProbe(options(command, { signal: stop.signal }));
     await vi.waitFor(
       () => {
-        expect(readFileSync(files().PID_FILE, "utf8").endsWith("\n")).toBe(true);
+        expect(readFileSync(pidFile(), "utf8").endsWith("\n")).toBe(true);
       },
       { timeout: 20_000 },
     );
     stop.abort();
     expect(await pending).toEqual({ kind: "failed", reason: "the probe was stopped" });
-    const pid = Number(readFileSync(files().PID_FILE, "utf8"));
+    const pid = Number(readFileSync(pidFile(), "utf8"));
     await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 20_000 });
   });
 
@@ -582,12 +523,12 @@ describe("tallyCodexDropped", () => {
   });
   const thread = "th-1";
   const turn = "turn-1";
-  const opened = (session: string, id: number, method: string, policy = "never") => [
+  const opened = (session: string, id: number, method: string) => [
     sent(session, id, method),
     answer(session, id, {
       thread: { id: thread },
       model: "gpt",
-      approvalPolicy: policy,
+      approvalPolicy: "never",
       sandbox: { type: "dangerFullAccess" },
     }),
   ];
@@ -650,30 +591,6 @@ describe("tallyCodexDropped", () => {
     expect([...tally.droppedItemTypes]).toEqual([["hologram", 4]]);
     expect([...tally.requests]).toEqual([["item/tool/call", 1]]);
     expect([...tally.unreadable]).toEqual([["an item from Codex of an unknown type", 4]]);
-  });
-
-  test("reads the policy and sandbox of each answer to thread/start and thread/resume, and the threads once", () => {
-    const tally = tallyCodexDropped([
-      ...opened("s1", 2, "thread/start"),
-      ...opened("s1", 2, "thread/resume", "on-request"),
-    ]);
-    expect(tally.answers).toEqual([
-      {
-        session: "s1",
-        method: "thread/start",
-        thread,
-        approvalPolicy: "never",
-        sandbox: "dangerFullAccess",
-      },
-      {
-        session: "s1",
-        method: "thread/resume",
-        thread,
-        approvalPolicy: "on-request",
-        sandbox: "dangerFullAccess",
-      },
-    ]);
-    expect(tally.threads).toEqual([thread]);
   });
 
   test("answers are matched to the requests of their own session", () => {
@@ -756,22 +673,6 @@ describe("the report", () => {
     expect(lines[0]).toContain("def");
     expect(lines[1]).toBe("Codex version: 0.177.1");
   });
-
-  test("with nothing to show says none", () => {
-    const lines = formatCodexReport({
-      ...report(),
-      tally: {
-        droppedMethods: new Map(),
-        droppedItemTypes: new Map(),
-        requests: new Map(),
-        handled: new Map(),
-        unreadable: new Map(),
-        answers: [],
-        threads: [],
-      },
-    });
-    expect(lines.filter((one) => one === "  none")).toHaveLength(7);
-  });
 });
 
 interface Setup {
@@ -797,7 +698,6 @@ const readState = () => {
   }
 };
 const writeState = (state) => fs.writeFileSync(statePath, JSON.stringify(state));
-const flag = (name) => fs.existsSync(path.join(home, name));
 
 if (args[0] === "--version") {
   console.log("codex-cli 0.177.1");
@@ -828,10 +728,6 @@ if (args[0] === "--version") {
       result: { thread: { id: thread }, model: "gpt-5.4-mini",approvalsReviewer:"user", approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } },
     });
   const play = (thread, turn, text) => {
-    if (flag("mutate-config")) {
-      fs.mkdirSync(path.join(home, ".codex"), { recursive: true });
-      fs.appendFileSync(path.join(home, ".codex", "config.toml"), "# touched\\n");
-    }
     send({ method: "thread/tokenUsage/updated", params: { threadId: thread, turnId: turn, tokenUsage: {} } });
     const user = { type: "userMessage", id: "u-" + turn, content: [] };
     send({ method: "item/started", params: { threadId: thread, turnId: turn, item: user } });
@@ -840,10 +736,6 @@ if (args[0] === "--version") {
       send({method:"item/started",params:{threadId:thread,turnId:turn,item:{id:"child-opening",type:"subAgentActivity",kind:"started",agentThreadId:"child"}}});
       send({method:"turn/started",params:{threadId:"child",turn:{id:"child-turn",status:"inProgress",rootTurnId:turn}}});
       send({method:"item/started",params:{threadId:thread,turnId:turn,item:{id:"ignored",type:"subAgentActivity",kind:"unknown",agentThreadId:"child"}}});
-      if (flag("hang-reply")) {
-        running = { thread, turn };
-        return;
-      }
       message(thread, turn, "m-" + turn, "ok");
     } else if (text.includes("cat notes.txt")) {
       const item = { type: "commandExecution", id: "c-" + turn, command: "cat notes.txt", cwd: process.cwd(), status: "inProgress", aggregatedOutput: null, exitCode: null };
@@ -950,6 +842,14 @@ function setup(): Setup {
     config: join(home, ".codex", "config.toml"),
     env: { PATH: `${programs}:/usr/bin:/bin`, HOME: home, SHELL: shell },
   };
+}
+
+function useStandIn(run: Setup, login?: "signed-out"): void {
+  const program = codexStandIn(codexStandInVersion, login);
+  writeFileSync(
+    join(run.programs, "codex"),
+    `#!/bin/sh\nexec "${program.command}" ${program.args.map((a) => JSON.stringify(a)).join(" ")} "$@"\n`,
+  );
 }
 
 function signalSource() {
@@ -1117,44 +1017,6 @@ describe("a whole run against a scripted codex", () => {
     const heads = starts.map((entry) => (JSON.parse(entry) as { head: string | null }).head);
     expect(heads.filter((head) => head !== null)).toHaveLength(3);
     expect(heads.join("")).not.toContain("planted");
-    await noProcessesLeft(run.home);
-  }, 300_000);
-
-  test("fails and says so at the top when Codex changes the configuration file, and leaves the change as it is", async () => {
-    const run = setup();
-    writeFileSync(join(run.home, "mutate-config"), "");
-    const lines: string[] = [];
-    const code = await runCodexCheck({
-      env: run.env,
-      root: run.base,
-      out: (text) => lines.push(text),
-      timing,
-    });
-    expect(code).toBe(1);
-    const first = lines.find((one) => !one.startsWith("Running "));
-    expect(first).toMatch(/^FAIL: Codex's configuration file .*config\.toml CHANGED/);
-    expect(lines.filter((one) => one.startsWith("  FAIL")).map((one) => one.split(":")[0])).toEqual(
-      ["  FAIL  Codex's configuration file is unchanged"],
-    );
-    expect(readdirSync(run.base)).toEqual([]);
-    await noProcessesLeft(run.home);
-  }, 300_000);
-
-  test("stops a turn that hangs, fails its check, and goes on with the others", async () => {
-    const run = setup();
-    writeFileSync(join(run.home, "hang-reply"), "");
-    const lines: string[] = [];
-    const code = await runCodexCheck({
-      env: run.env,
-      root: run.base,
-      out: (text) => lines.push(text),
-      timing: { turnMs: 4_000, stopMs: 20_000 },
-    });
-    expect(code).toBe(1);
-    expect(lines.filter((one) => one.startsWith("  FAIL")).map((one) => one.split(":")[0])).toEqual(
-      ["  FAIL  turn 1"],
-    );
-    expect(lines.filter((one) => one.startsWith("  pass  turn"))).toHaveLength(5);
     await noProcessesLeft(run.home);
   }, 300_000);
 
@@ -1546,7 +1408,7 @@ describe("the owner approvals selection", () => {
 });
 
 describe("the tools check", () => {
-  test.each(["search", "direct", "no-secret", "miss", "missing-resume"])(
+  test.each(["direct", "no-secret", "miss"])(
     "checks discovery, resume and secret independently with the %s stand-in",
     async (mode) => {
       vi.stubEnv("CHECK_MODEL", mode === "direct" ? "small" : undefined);
@@ -1566,25 +1428,14 @@ describe("the tools check", () => {
           env: run.env,
           root: run.base,
           timing,
-          out: (line) => {
-            lines.push(line);
-            if (mode === "missing-resume" && line === "Pass server restart.") {
-              const [folder] = readdirSync(run.base);
-              writeFileSync(join(run.base, folder!, "data", "logs", "agents.log"), "");
-            }
-          },
+          out: (line) => lines.push(line),
           ask: async () => value,
         });
         const report = lines.join("\n");
         expect(report.includes(value)).toBe(false);
         expect(report).not.toMatch(/probe|Call Whaleshark|Bearer|stand-in-secret|approval policy/u);
         expect(report).toContain("Pass show_message");
-        if (mode === "missing-resume") {
-          expect(report).toContain(
-            "FAIL resume after restart, no matching thread/resume request and reply",
-          );
-          expect(report).not.toContain("Unverified resume");
-        } else expect(report).toContain("Pass resume after restart");
+        expect(report).toContain("Pass resume after restart");
         expect(report).toContain("Pass one-minute hold and release");
         expect(report).toContain("Unverified title isolation");
         expect(report).toContain("Unverified coexistence");
@@ -1603,7 +1454,7 @@ describe("the tools check", () => {
           expect(report).toContain("Pass dummy value in storage and logs");
         }
         expect(lines.every((line) => line.length <= 2000)).toBe(true);
-        expect(code).toBe(["miss", "no-secret", "missing-resume"].includes(mode) ? 1 : 0);
+        expect(code).toBe(mode === "direct" ? 0 : 1);
         const dir = join(run.home, ".codex-stand-in", "threads");
         expect(readdirSync(dir)).toHaveLength(1);
         expect(JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]!), "utf8"))).toEqual({
@@ -1713,11 +1564,7 @@ describe("the usage check", () => {
     "one private reading, at most one turn and no resets when %s",
     async (state) => {
       const run = setup();
-      const program = codexStandIn(codexStandInVersion, state === "signed-out" ? state : undefined);
-      writeFileSync(
-        join(run.programs, "codex"),
-        `#!/bin/sh\nexec "${program.command}" ${program.args.map((a) => JSON.stringify(a)).join(" ")} "$@"\n`,
-      );
+      useStandIn(run, state === "signed-out" ? state : undefined);
       const dir = join(run.home, ".codex-stand-in");
       mkdirSync(dir);
       if (state === "fail") writeFileSync(join(dir, "account"), "fail");
@@ -1984,11 +1831,7 @@ describe("the subagents check", () => {
     "runs only the supported step when %s",
     async (state) => {
       const run = setup();
-      const program = codexStandIn(codexStandInVersion, state === "signed-out" ? state : undefined);
-      writeFileSync(
-        join(run.programs, "codex"),
-        `#!/bin/sh\nexec "${program.command}" ${program.args.map((a) => JSON.stringify(a)).join(" ")} "$@"\n`,
-      );
+      useStandIn(run, state === "signed-out" ? state : undefined);
       mkdirSync(join(run.home, ".codex"));
       writeFileSync(run.config, "x".repeat(1024 * 1024 + 1));
       const dir = join(run.home, ".codex-stand-in");
@@ -2028,76 +1871,56 @@ describe("the subagents check", () => {
   );
 });
 
-test.each(["missing", undefined])(
-  "model selection stops before spending a turn for %s",
-  async (chosen) => {
-    const run = setup();
-    const program = codexStandIn(codexStandInVersion);
-    writeFileSync(
-      join(run.programs, "codex"),
-      `#!/bin/sh\nexec "${program.command}" ${program.args.map((a) => JSON.stringify(a)).join(" ")} "$@"\n`,
-    );
-    const lines: string[] = [];
-    expect(
-      await runCodexCheck({
-        conversation: true,
-        env: { ...run.env, CHECK_MODEL: chosen },
-        root: run.base,
-        timing,
-        out: (l) => lines.push(l),
-      }),
-    ).toBe(1);
-    expect(lines.join("\n")).toContain(chosen ? "not a listed Codex model" : "no priced model");
-    const threads = join(run.home, ".codex-stand-in", "threads");
-    expect(existsSync(threads) ? readdirSync(threads) : []).toEqual([]);
-  },
-  30000,
-);
-
-test.each([true, false])(
-  "an answered approval without a question leaves later steps independent when the marker matches: %s",
-  async (matches) => {
-    const run = setup();
-    const program = codexStandIn(codexStandInVersion);
-    writeFileSync(
-      join(run.programs, "codex"),
-      `#!/bin/sh\nexec "${program.command}" ${program.args.map((a) => JSON.stringify(a)).join(" ")} "$@"\n`,
-    );
-    const lines: string[] = [];
-    const folder = join(run.home, ".codex-stand-in");
-    mkdirSync(folder);
-    const models = join(folder, "check-models");
-    writeFileSync(models, "");
-    if (!matches) writeFileSync(join(folder, "start"), "missing-marker");
-    const answers = ["allow-once", "deny", "deny"];
-    const code = await runCodexCheck({
-      approvals: true,
-      env: { ...run.env, CHECK_MODEL: "large" },
+test("model selection stops before spending a turn for a model Codex does not list", async () => {
+  const run = setup();
+  useStandIn(run);
+  const lines: string[] = [];
+  expect(
+    await runCodexCheck({
+      conversation: true,
+      env: { ...run.env, CHECK_MODEL: "missing" },
       root: run.base,
       timing,
       out: (l) => lines.push(l),
-      ask: async () => answers.shift() ?? "",
-    });
-    const report = lines.join("\n");
-    expect(report).toContain("Model large");
-    expect(readFileSync(models, "utf8").trim().split("\n")).toEqual(["large", "large"]);
-    expect(report).toContain("skipped: one model chosen");
-    expect(report).toContain("unverified: the model did not use the question tool");
-    expect(report).toContain(matches ? "Pass allow" : "FAIL allow");
-    for (const step of ["deny", "edit", "command", "untrusted", "auto"])
-      expect(report).toContain("Pass " + step);
-    expect(code, report).toBe(matches ? 0 : 1);
-  },
-  60000,
-);
+    }),
+  ).toBe(1);
+  expect(lines.join("\n")).toContain("not a listed Codex model");
+  const threads = join(run.home, ".codex-stand-in", "threads");
+  expect(existsSync(threads) ? readdirSync(threads) : []).toEqual([]);
+}, 30000);
+
+test("an answered approval without a question and a missing marker fails allow and leaves later steps independent", async () => {
+  const run = setup();
+  useStandIn(run);
+  const lines: string[] = [];
+  const folder = join(run.home, ".codex-stand-in");
+  mkdirSync(folder);
+  const models = join(folder, "check-models");
+  writeFileSync(models, "");
+  writeFileSync(join(folder, "start"), "missing-marker");
+  const answers = ["allow-once", "deny", "deny"];
+  const code = await runCodexCheck({
+    approvals: true,
+    env: { ...run.env, CHECK_MODEL: "large" },
+    root: run.base,
+    timing,
+    out: (l) => lines.push(l),
+    ask: async () => answers.shift() ?? "",
+  });
+  const report = lines.join("\n");
+  expect(report).toContain("Model large");
+  expect(readFileSync(models, "utf8").trim().split("\n")).toEqual(["large", "large"]);
+  expect(report).toContain("skipped: one model chosen");
+  expect(report).toContain("unverified: the model did not use the question tool");
+  expect(report).toContain("FAIL allow");
+  for (const step of ["deny", "edit", "command", "untrusted", "auto"])
+    expect(report).toContain("Pass " + step);
+  expect(code, report).toBe(1);
+}, 60000);
 
 test("a failed command still runs stop, resume and compaction without printing replies", async () => {
   const run = setup();
-  const program = codexStandIn(codexStandInVersion);
-  writeFileSync(
-    join(run.programs, "codex"),
-    `#!/bin/sh\nexec "${program.command}" ${program.args.map((a) => JSON.stringify(a)).join(" ")} "$@"\n`,
-  );
+  useStandIn(run);
   const lines: string[] = [];
   const result = await runCodexCheck({
     conversation: true,

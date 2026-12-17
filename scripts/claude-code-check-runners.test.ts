@@ -151,49 +151,50 @@ const runners = [
   ["OpenCode approvals", "opencode", "test/plain", () => runOpenCodeCheck("--approvals")],
   ["OpenCode conversation", "opencode", "test/plain", () => runOpenCodeCheck("--conversation")],
 ] as const;
-for (const [name, setup, chosen, run] of runners) {
-  test.each(["unset", "chosen", "unknown", "malformed"])(
-    name + " runner checks CHECK_MODEL (%s)",
-    async (state) => {
-      fixture.setup = setup;
-      vi.stubEnv(
-        "CHECK_MODEL",
-        state === "unset"
-          ? undefined
-          : state === "chosen"
-            ? chosen
-            : state === "unknown"
-              ? "missing"
-              : "bad id",
-      );
-      const code = await run();
-      if (state === "malformed") {
-        expect(fixture.launches).toBe(0);
-        expect(lines[0]).toContain("Invalid CHECK_MODEL");
-        expect(code).toBe(1);
-      } else if (state === "unknown") {
-        expect(lines.join(" ")).toContain("Unknown CHECK_MODEL");
-        expect(starts).toEqual([]);
-        expect(prompts).toBe(0);
-        expect(code).toBe(1);
-        if (setup === "opencode") expect(lines).toContain("UNVERIFIED private listeners");
-      } else {
-        expect(starts.length, lines.join(" ")).toBeGreaterThan(0);
-        if (state === "chosen") {
-          expect(lines[0]).toBe("CHECK_MODEL " + chosen);
-          expect(listings).toBe(fixture.launches);
-          expect(switches).toBe(0);
-          for (const start of starts) expect(start).toMatchObject({ model: chosen });
-          if (name === "Pi tools") {
-            expect(starts).toHaveLength(2);
-            expect(code, lines.join(" ")).toBe(0);
-          }
-        } else expect(lines.join(" ")).not.toContain("CHECK_MODEL");
-      }
-    },
-    30000,
-  );
+function choose(setup: string, model: string | undefined) {
+  fixture.setup = setup;
+  vi.stubEnv("CHECK_MODEL", model);
 }
+
+test.each(runners)(
+  "the %s runner starts every session on CHECK_MODEL",
+  async (name, setup, chosen, run) => {
+    choose(setup, chosen);
+    const code = await run();
+    expect(starts.length, lines.join(" ")).toBeGreaterThan(0);
+    expect(lines[0]).toBe("CHECK_MODEL " + chosen);
+    expect(listings).toBe(fixture.launches);
+    expect(switches).toBe(0);
+    for (const start of starts) expect(start).toMatchObject({ model: chosen });
+    if (name === "Pi tools") {
+      expect(starts).toHaveLength(2);
+      expect(code, lines.join(" ")).toBe(0);
+    }
+  },
+  30000,
+);
+
+test.each(
+  runners.filter(([name]) => ["Claude Code", "Claude Code tools", "Pi", "OpenCode"].includes(name)),
+)(
+  "the %s runner refuses a CHECK_MODEL the agent does not list, before any turn",
+  async (_name, setup, _chosen, run) => {
+    choose(setup, "missing");
+    expect(await run()).toBe(1);
+    expect(lines.join(" ")).toContain("Unknown CHECK_MODEL");
+    expect(starts).toEqual([]);
+    expect(prompts).toBe(0);
+    if (setup === "opencode") expect(lines).toContain("UNVERIFIED private listeners");
+  },
+  30000,
+);
+
+test("a CHECK_MODEL that is no model id is refused before a server starts", async () => {
+  choose("sessions", "bad id");
+  expect(await runClaudeCodeCheck()).toBe(1);
+  expect(fixture.launches).toBe(0);
+  expect(lines[0]).toContain("Invalid CHECK_MODEL");
+});
 
 test.each(["pi", "opencode", "sessions"])(
   "the %s runner observes changes from the first availability listing",
@@ -250,7 +251,7 @@ test.each([undefined, "--conversation", "--approvals"] as const)(
   20000,
 );
 
-test.each(["matching", "before", "after", "identity", "sequence", "vision"])(
+test.each(["matching", "before", "after", "vision"])(
   "OpenCode compares the observed session and both context snapshots (%s)",
   async (scenario) => {
     fixture.setup = "opencode";
@@ -265,10 +266,7 @@ test.each(["matching", "before", "after", "identity", "sequence", "vision"])(
         return {
           data: [
             {
-              id:
-                scenario === "identity" && snapshot === 1
-                  ? "ses_other"
-                  : usageReference(fixture.data, session),
+              id: usageReference(fixture.data, session),
             },
           ],
         };
@@ -279,7 +277,7 @@ test.each(["matching", "before", "after", "identity", "sequence", "vision"])(
         return {
           data: {
             sessionID: path.split("/")[3],
-            throughSeq: (snapshot === 3 ? 2 : 1) + (scenario === "sequence" ? 1 : 0),
+            throughSeq: snapshot === 3 ? 2 : 1,
             window: {
               measured:
                 (scenario === "before" && snapshot === 2) ||

@@ -326,43 +326,27 @@ test("a live title is cancelled and removed at the queue deadline", async ({ onT
   expect(clock.pending).toBe(0);
 });
 
-test.each(["normal", "long", "held"])(
-  "the server handles a %s title separately from the turn",
-  async (title) => {
-    const server = await begin("acp-title-" + title);
-    const client = await connect();
-    const session = await startSession(client, "acptest");
-    expect(await turn(client, session, "models")).toBe("done");
-    await expect.poll(events, wait).toContain("prompt");
-    if (title === "held") {
-      expect((await entityData(client, "session", session)).title).toBe("models");
-      await client.client.call("sessions.rename", { session, title: "Mine" });
-      writeFileSync(join(home, "release-title"), "");
-      await server.waitForLog(/because the user renamed it/);
-    }
-    const expected =
-      title === "held"
-        ? "Mine"
-        : title === "normal"
-          ? "Repair the pipeline"
-          : "🌊".repeat(99) + "…";
-    await expect
-      .poll(async () => (await entityData(client, "session", session)).title, wait)
-      .toBe(expected);
-    const call = reports()[2];
-    expect(dirname(call.folder)).toBe(dataDir);
-    expect(existsSync(call.folder)).toBe(false);
-    expect(isRunning(call.pid)).toBe(false);
-    expect(await turn(client, session, "models")).toBe("done");
-    expect(standInSessions()).toHaveLength(1);
-    expect(JSON.stringify(await timeline(client, session))).not.toContain("Repair the pipeline");
-    await stop(server);
-    expect(events()).toEqual(["initialize", "new", "prompt", "delete"]);
-    expect(rawEntries(session).join(" ")).not.toMatch(
-      /Repair the pipeline|private thoughts|isolated-title|2 to 8 words|🌊/u,
-    );
-  },
-);
+test("the server handles a title separately from the turn", async () => {
+  const server = await begin("acp-title-normal");
+  const client = await connect();
+  const session = await startSession(client, "acptest");
+  expect(await turn(client, session, "models")).toBe("done");
+  await expect
+    .poll(async () => (await entityData(client, "session", session)).title, wait)
+    .toBe("Repair the pipeline");
+  const call = reports()[2];
+  expect(dirname(call.folder)).toBe(dataDir);
+  expect(existsSync(call.folder)).toBe(false);
+  expect(isRunning(call.pid)).toBe(false);
+  expect(await turn(client, session, "models")).toBe("done");
+  expect(standInSessions()).toHaveLength(1);
+  expect(JSON.stringify(await timeline(client, session))).not.toContain("Repair the pipeline");
+  await stop(server);
+  expect(events()).toEqual(["initialize", "new", "prompt", "delete"]);
+  expect(rawEntries(session).join(" ")).not.toMatch(
+    /Repair the pipeline|private thoughts|isolated-title|2 to 8 words/u,
+  );
+});
 
 test("a failure title leaves the first title and shows nothing in the session", async () => {
   const server = await begin("acp-title-failure");

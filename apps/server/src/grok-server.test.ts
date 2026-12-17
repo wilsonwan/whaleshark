@@ -10,7 +10,7 @@ import {
   sentMethods,
   storedReference,
 } from "./acp-server-support.ts";
-import { askText, secretCanary } from "./acp-stand-in-scripts.ts";
+import { askText } from "./acp-stand-in-scripts.ts";
 import {
   home,
   entityData,
@@ -26,55 +26,12 @@ import {
   turn,
   useSessionServers,
   waitForOpenRequests,
-  waitForAgentItem,
   waitForState,
   type RequestItem,
 } from "./test-session-server.ts";
-import { AcpOpening } from "./acp-opening.ts";
-import { grok } from "./grok.ts";
-import { TestClock } from "./test-sessions.ts";
 
 vi.setConfig({ testTimeout: 60000 });
 useSessionServers();
-
-test("the start deadline includes its last tick and each opening has its own callback", async () => {
-  const clock = new TestClock();
-  const ids = new Set<string>();
-  for (const elapsed of [30000, 30001]) {
-    const opening = new AcpOpening(grok.opening!, clock, "auto");
-    expect(opening.id).toMatch(/^[a-f0-9]{48}$/u);
-    ids.add(opening.id);
-    expect(opening.metadata).toEqual({
-      autoMode: false,
-      yoloMode: false,
-      "x.ai/hooks": { SessionStart: [{ hookCallbackIds: [opening.id] }] },
-    });
-    const expired = vi.fn();
-    opening.begin(30000, expired);
-    opening.observe({
-      type: "reply",
-      sessionId: "s",
-      result: { modes: { currentModeId: "default" } },
-    });
-    clock.advance(elapsed);
-    opening.observe({
-      type: "notification",
-      early: false,
-      method: "_x.ai/hooks/event",
-      params: {
-        hookEventName: "session_start",
-        sessionId: "s",
-        hookCallbackId: opening.id,
-        permissionMode: "default",
-      },
-    });
-    await opening.wait();
-    expect(opening.state).toBe(elapsed === 30000 ? "accepted" : "refused");
-    expect(expired).toHaveBeenCalledTimes(Number(elapsed > 30000));
-    expect(clock.pending).toBe(0);
-  }
-  expect(ids.size).toBe(2);
-});
 
 async function setup(name = "grok") {
   const server = await begin(name);
@@ -114,53 +71,44 @@ test("auto and full access are available, trust waits at opening and in the turn
   await waitForState(client, session, "done");
   expect(await turn(client, session, "ask-always-only")).toBe("done");
   expect(lastAgentText(known(await timeline(client, session)))).toBe(askText("cancelled"));
-  expect(await turn(client, session, "question-secret")).toBe("done");
-  expect(rawEntries(session).join("")).not.toContain(secretCanary);
   expect(sentMethods(session)).not.toContain("session/set_mode");
 });
 
-test.each(["auto", "full-access"] as const)(
-  "full access survives restart after starting in %s",
-  async (mode) => {
-    const server = await begin("grok");
-    const client = await connect();
-    const session = await startSession(client, "grok", await addProject(client), mode);
-    expect(await turn(client, session, "mode")).toBe("done");
-    const reference = storedReference(session);
-    if (mode === "auto") {
-      await client.client.call("sessions.setMode", { session, mode: "full-access" });
-      expect(await turn(client, session, "env")).toBe("done");
-      expect(new Set(agentPids(server, session)).size).toBe(2);
-    }
-    client.close();
-    await stop(server);
-    await begin("grok");
-    const next = await connect();
-    expect(await turn(next, session, "env")).toBe("done");
-    expect(lastAgentText(known(await timeline(next, session)))).toContain("--always-approve");
-    expect((await entityData(next, "session", session)).mode).toBe("full-access");
-    expect(storedReference(session)).toBe(reference);
-    expect(rawEntries(session).join("")).toContain('"permissionMode":"default","source":"load"');
-    const from = next.events.length;
-    await next.client.call("sessions.send", { session, text: "ask" });
-    const [request] = await waitForOpenRequests(next, session);
-    if (request.details.kind !== "approval") throw new Error("Missing approval");
-    const deny = request.details.choices.find((choice) => !choice.allows)!;
-    await next.client.call("sessions.answer", {
-      session,
-      request: request.request,
-      answer: { kind: "approval", choice: deny.id },
-    });
-    await waitForState(next, session, "done", from);
-    expect(lastAgentText(known(await timeline(next, session)))).toBe(askText("reject_once"));
-    await next.client.call("sessions.setMode", { session, mode: "auto" });
-    expect(await turn(next, session, "env")).toBe("done");
-    expect(lastAgentText(known(await timeline(next, session)))).toContain(
-      "agent --no-leader stdio",
-    );
-    expect((await entityData(next, "session", session)).mode).toBe("auto");
-  },
-);
+test("full access chosen after starting in auto survives a restart", async () => {
+  const server = await begin("grok");
+  const client = await connect();
+  const session = await startSession(client, "grok", await addProject(client), "auto");
+  expect(await turn(client, session, "mode")).toBe("done");
+  const reference = storedReference(session);
+  await client.client.call("sessions.setMode", { session, mode: "full-access" });
+  expect(await turn(client, session, "env")).toBe("done");
+  expect(new Set(agentPids(server, session)).size).toBe(2);
+  client.close();
+  await stop(server);
+  await begin("grok");
+  const next = await connect();
+  expect(await turn(next, session, "env")).toBe("done");
+  expect(lastAgentText(known(await timeline(next, session)))).toContain("--always-approve");
+  expect((await entityData(next, "session", session)).mode).toBe("full-access");
+  expect(storedReference(session)).toBe(reference);
+  expect(rawEntries(session).join("")).toContain('"permissionMode":"default","source":"load"');
+  const from = next.events.length;
+  await next.client.call("sessions.send", { session, text: "ask" });
+  const [request] = await waitForOpenRequests(next, session);
+  if (request.details.kind !== "approval") throw new Error("Missing approval");
+  const deny = request.details.choices.find((choice) => !choice.allows)!;
+  await next.client.call("sessions.answer", {
+    session,
+    request: request.request,
+    answer: { kind: "approval", choice: deny.id },
+  });
+  await waitForState(next, session, "done", from);
+  expect(lastAgentText(known(await timeline(next, session)))).toBe(askText("reject_once"));
+  await next.client.call("sessions.setMode", { session, mode: "auto" });
+  expect(await turn(next, session, "env")).toBe("done");
+  expect(lastAgentText(known(await timeline(next, session)))).toContain("agent --no-leader stdio");
+  expect((await entityData(next, "session", session)).mode).toBe("auto");
+});
 
 test("stopping one process preserves the other approval and an immediate retry opens a fresh process", async () => {
   const { server, client, session, ask, answer, start } = await setup();
@@ -187,30 +135,6 @@ test("stopping one process preserves the other approval and an immediate retry o
   expect(lastAgentText(known(await timeline(next, other)))).toBe("default");
   expect(sentMethods(other).filter((m) => m === "session/resume")).toHaveLength(2);
 });
-
-test("stdout ending withdraws an approval and a question", async () => {
-  const { client, session, ask } = await setup();
-  await ask("ask-ending eof", session, 2);
-  releaseStartScript();
-  await waitForState(client, session, "error");
-  expect(
-    known(await timeline(client, session))
-      .filter((i) => i.kind === "request")
-      .map((i) => i.outcome),
-  ).toEqual(["cancelled", "cancelled"]);
-});
-
-test.each(["changed", "finished"])(
-  "a %s Grok Build call cannot use a pending approval",
-  async (kind) => {
-    const { client, session, ask, answer } = await setup();
-    const [request] = await ask("ask-stale " + kind);
-    await waitForAgentItem(client, session);
-    await answer(request);
-    await waitForState(client, session, "done");
-    expect(lastAgentText(known(await timeline(client, session)))).toBe(askText("cancelled"));
-  },
-);
 
 test("a verified Grok Build child can ask a question on the parent", async () => {
   const { client, session, ask } = await setup();

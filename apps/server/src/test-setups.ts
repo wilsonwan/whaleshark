@@ -732,17 +732,6 @@ function onlyCodex(
   };
 }
 
-function onlyCodexChanging(
-  before: () => CodexProgram | undefined,
-  after: () => CodexProgram | undefined,
-  cacheMs?: number,
-): ServerSetup {
-  return onlyCodex(
-    (dataDir) => () => (existsSync(programChangedFile(dataDir)) ? after() : before()),
-    { cacheMs },
-  );
-}
-
 export function piStandIn(version = "1.10.0", auth = 0, script = "normal") {
   return {
     command: process.execPath,
@@ -1199,24 +1188,15 @@ export const testSetups: Record<string, ServerSetup> = {
     }),
   ]),
   "acp-load": onlyAcp({ capabilities: ["load", "close"] }),
-  "acp-neither": onlyAcp({ capabilities: [] }),
-  "acp-modes-only": onlyAcp({ capabilities: ["resume", "close", "modes-only"] }),
   "acp-no-close": onlyAcp({ capabilities: ["resume"] }),
   "acp-missing": onlyAcp(null),
   "acp-old": onlyAcp({ version: acpOldStandInVersion }),
   "acp-unreadable": onlyAcp({ version: "unreadable" }),
-  "acp-hanging-version": onlyAcp({ version: "hang" }),
   "acp-signed-out": onlyAcp({ signInExit: 1 }),
   "acp-unknown-sign-in": onlyAcp({ signInExit: 2 }),
-  "acp-hanging-sign-in": onlyAcp({ signInExit: "hang" }),
-  "acp-missing-later": onlyAcpChanging(() => undefined),
   "acp-missing-later-short-cache": onlyAcpChanging(() => undefined, shortCheckCacheMs),
-  "acp-old-later": onlyAcpChanging(() => acpStandIn({ version: acpOldStandInVersion })),
-  "acp-unreadable-later": onlyAcpChanging(() => acpStandIn({ version: "unreadable" })),
-  "acp-hanging-version-later": onlyAcpChanging(() => acpStandIn({ version: "hang" })),
   opencode: onlyOpenCode(),
   "opencode-no-steer": onlyOpenCode("normal", "2.5.1", ["steer"]),
-  "opencode-models-hang": onlyOpenCode("models-hang", "2.5.1", undefined, scaledClock(10)),
   "opencode-old": onlyOpenCode("normal", "1.9.0"),
   "opencode-unknown": onlyOpenCode("normal", "unreadable"),
   "opencode-missing": onlyOpenCode("missing"),
@@ -1243,18 +1223,6 @@ export const testSetups: Record<string, ServerSetup> = {
   "claude-code-unreadable-status": onlyClaudeCode(
     () => () => standIn(standInVersion, "unreadable"),
   ),
-  "claude-code-hanging-status": onlyClaudeCode(() => () => standIn(standInVersion, "hang")),
-  "claude-code-no-cancel": onlyClaudeCode(() => () => standIn(standInVersion, "no-cancel")),
-  "claude-code-keeps-queued": onlyClaudeCode(() => () => standIn(standInVersion, "keeps-queued")),
-  "claude-code-mcp-not-applied": onlyClaudeCode(
-    () => () => standIn(standInVersion, "mcp-not-applied"),
-  ),
-  "claude-code-no-context": onlyClaudeCode(() => () => standIn(standInVersion, "no-context")),
-  "claude-code-silent-context": onlyClaudeCode(
-    () => () => standIn(standInVersion, "silent-context"),
-    checkCacheMs,
-    scaledClock(10),
-  ),
   "claude-code-missing-later": onlyClaudeCodeChanging(() => undefined),
   "claude-code-missing-later-short-cache": onlyClaudeCodeChanging(
     () => undefined,
@@ -1263,34 +1231,12 @@ export const testSetups: Record<string, ServerSetup> = {
   "claude-code-old-later": onlyClaudeCodeChanging(() => standIn(oldStandInVersion)),
   "claude-code-unreadable-later": onlyClaudeCodeChanging(() => standIn("unreadable")),
   codex: onlyCodex(() => () => codexStandIn(codexStandInVersion)),
-  "codex-idle": onlyCodex(() => () => codexStandIn(codexStandInVersion), { idleMs: shortIdleMs }),
   "codex-missing": onlyCodex(() => () => undefined),
   "codex-old": onlyCodex(() => () => codexStandIn(oldCodexVersion)),
   "codex-unreadable": onlyCodex(() => () => codexStandIn("unreadable")),
   "codex-hanging-version": onlyCodex(() => () => codexStandIn("hang")),
   "codex-signed-out": onlyCodex(() => () => codexStandIn(codexStandInVersion, "signed-out")),
   "codex-hanging-status": onlyCodex(() => () => codexStandIn(codexStandInVersion, "hang")),
-  "codex-missing-later": onlyCodexChanging(
-    () => codexStandIn(codexStandInVersion),
-    () => undefined,
-  ),
-  "codex-old-later": onlyCodexChanging(
-    () => codexStandIn(codexStandInVersion),
-    () => codexStandIn(oldCodexVersion),
-  ),
-  "codex-unreadable-later": onlyCodexChanging(
-    () => codexStandIn(codexStandInVersion),
-    () => codexStandIn("unreadable"),
-  ),
-  "codex-hanging-version-later": onlyCodexChanging(
-    () => codexStandIn(codexStandInVersion),
-    () => codexStandIn("hang"),
-  ),
-  "codex-installed-later-short-cache": onlyCodexChanging(
-    () => undefined,
-    () => codexStandIn(codexStandInVersion),
-    shortCheckCacheMs,
-  ),
   "acp-usage": withAdapters([
     acpAdapter(usageHooks, {
       versions: acpVersions,

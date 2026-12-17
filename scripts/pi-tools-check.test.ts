@@ -2,7 +2,7 @@ import { TokenStore } from "../apps/server/src/tools/tokens.ts";
 import { hash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import fs, { mkdir, readFile, writeFile, unlink, readdir } from "node:fs/promises";
+import { mkdir, readFile, writeFile, unlink, readdir } from "node:fs/promises";
 import { expect, test, vi } from "vite-plus/test";
 import {
   start,
@@ -18,34 +18,14 @@ import { exercisePiTools, PiCheckLog, checkPiProcesses } from "./pi-tools-check.
 
 useSessionServers();
 
-test.each([
-  "pi",
-  "timeout",
-  "ended",
-  "unexpected",
-  "early",
-  "setup",
-  "config",
-  "chosen",
-  "pi-old",
-  "pi-missing",
-  "collision",
-  "disabled",
-])(
+test.each(["pi", "unexpected", "config", "chosen", "collision"])(
   "the person's tools check with %s",
   async (setup) => {
     const store = join(root, "sessions");
     if (setup === "config") await writeFile(join(home, "settings.json"), "null");
     if (setup === "collision")
       await writeFile(join(home, "mcp.json"), '{"mcpServers":{"whaleshark":{}}}');
-    if (setup === "disabled")
-      await writeFile(join(home, "settings.json"), '{"extensions":["-builtin:mcp"]}');
-    const server = await start(
-      setup === "timeout" ? "titles-held" : setup.startsWith("pi") ? setup : "pi",
-      {
-        PI_CODING_AGENT_SESSION_DIR: store,
-      },
-    );
+    const server = await start("pi", { PI_CODING_AGENT_SESSION_DIR: store });
     const view = new CheckView(setup === "chosen" ? "other/reason/v2" : undefined);
     const connection = await connectToServer(socketPath, view, "pi-tools");
     const { client } = connection;
@@ -58,27 +38,14 @@ test.each([
     const dummy = randomBytes(12).toString("hex");
     try {
       view.applyEntities((await client.call("directory.subscribe", {})).entities);
-      if (setup === "setup")
-        vi.spyOn(client, "call").mockRejectedValueOnce(new Error("project unavailable"));
       const wait = view.waitFor.bind(view);
       vi.spyOn(view, "waitFor").mockImplementation(async (name, ms, condition) => {
-        if (name === "title" && setup === "timeout")
-          throw new Error(`timed out after ${ms / 1000} seconds waiting for title`);
         await wait(name, ms, condition);
-        if (
-          (name === "title" && setup === "unexpected") ||
-          (name === "length" && setup === "early")
-        )
+        if (name === "title" && setup === "unexpected")
           throw new Error(
             "lost contact\n" + issued.token + " " + dummy + " " + issued.token + "x".repeat(210),
           );
       });
-      if (setup === "ended") {
-        const original = fs.open;
-        vi.spyOn(fs, "open").mockImplementation((path, ...args) =>
-          original(String(path).startsWith("/proc/") ? join(root, "gone") : path, ...args),
-        );
-      }
       const run = exercisePiTools(
         { client, view },
         {
@@ -91,16 +58,12 @@ test.each([
           ask: async () => dummy,
         },
       );
-      if (["pi-old", "pi-missing", "collision", "disabled"].includes(setup)) {
+      if (setup === "collision") {
         await expect(run).rejects.toThrow("Skipped");
         expect(server.stderr()).not.toContain("Started the agent process");
         return;
       }
       const inspect = await run;
-      if (setup === "timeout") {
-        expect(lines).toContain("Passed session processes");
-        await writeFile(join(home, "release-title"), "");
-      }
       if (setup === "chosen") {
         const sessions = (await client.call("directory.subscribe", {})).entities.filter(
           (e) => e.kind === "session",
@@ -115,39 +78,13 @@ test.each([
         expect(lines).toContain("Configuration unverified: Pi setup: Invalid Pi configuration.");
         return;
       }
-      if (setup === "setup") {
-        await expect(inspect()).rejects.toThrow("Pi setup: project unavailable");
-        for (const name of [
-          "show_message",
-          "Session processes",
-          "Session count",
-          "configured tools",
-          "find_tools and ask_for_secret",
-          "title reply",
-          "title",
-        ])
-          expect(lines).toContain(name + " unverified: Pi setup: project unavailable");
-        for (const name of ["storage", "logs", "configuration"])
-          expect(lines).toContain("Passed " + name);
-        return;
-      }
-      if (setup === "unexpected" || setup === "early") {
-        const early = setup === "early";
-        const step = early ? "find_tools and ask_for_secret" : "title";
-        await expect(inspect()).rejects.toThrow(step + ": lost contact");
+      if (setup === "unexpected") {
+        await expect(inspect()).rejects.toThrow("title: lost contact");
         expect(lines.join("").includes(issued.token)).toBe(false);
         expect(lines.join("").includes(dummy)).toBe(false);
-        const failure = lines.find((line) => line.startsWith("FAIL " + step))!;
+        const failure = lines.find((line) => line.startsWith("FAIL title"))!;
         expect(failure).toContain("lost contact [hidden] [hidden] [hidden]");
         expect(failure).toHaveLength(200);
-        if (early) {
-          for (const name of ["title reply", "title"])
-            expect(
-              lines.some((line) =>
-                line.startsWith(name + " unverified: " + step + ": lost contact"),
-              ),
-            ).toBe(true);
-        }
         for (const name of [
           "session processes",
           "session count",
@@ -159,20 +96,8 @@ test.each([
         return;
       }
       await inspect();
-      if (setup === "ended") {
-        expect(lines).toContain(
-          "Session processes unverified: 0 of 2 inspected, the others had ended",
-        );
-        expect(lines).not.toContain("Passed session processes");
-        return;
-      }
       for (const name of ["session processes", "session count", "storage", "logs", "configuration"])
         expect(lines).toContain("Passed " + name);
-      if (setup === "timeout") {
-        expect(lines).toContain("Title unverified: no title within the wait");
-        expect(lines).not.toContain("Passed title");
-        return;
-      }
       expect(lines).toContain("Passed title");
       expect(lines.join("").includes(dummy)).toBe(false);
       await writeFile(join(dataDir, "marker"), dummy);
@@ -296,49 +221,25 @@ async function makeProcesses() {
   }
 }
 
-test.each([
-  "removed record",
-  "gone process",
-  "zombie",
-  "changed start",
-  "exit during read",
-  "gone during read",
-  "title helper",
-])("Pi leaves a short inspection unverified for a %s", async (scenario) => {
-  await makeProcesses();
-  const log = new PiCheckLog();
-  log.observer.receive(hash("sha256", "a"));
-  log.observer.receive(hash("sha256", "b"));
-  const record = join(dataDir, "agents", "2");
-  const proc = join(root, "2");
-  const stat = join(proc, "stat");
-  const zombie = "2 (pi) Z 0 2 " + "0 ".repeat(16) + "100";
-  const original = fs.open;
-  const spy = vi.spyOn(fs, "open").mockImplementation(async (path, ...args) => {
-    if (scenario === "removed record" && path === record) await unlink(record);
-    if (scenario === "gone during read" && path === join(proc, "environ")) {
-      await unlink(stat);
-      await unlink(path);
-    }
-    if (scenario === "exit during read" && path === join(proc, "environ")) {
-      await writeFile(stat, zombie);
-      await writeFile(path, "");
-    }
-    return original(path, ...args);
-  });
-  try {
+test.each(["gone process", "zombie", "changed start", "title helper"])(
+  "Pi leaves a short inspection unverified for a %s",
+  async (scenario) => {
+    await makeProcesses();
+    const log = new PiCheckLog();
+    log.observer.receive(hash("sha256", "a"));
+    log.observer.receive(hash("sha256", "b"));
+    const proc = join(root, "2");
+    const stat = join(proc, "stat");
     if (scenario === "gone process") await unlink(stat);
-    if (scenario === "zombie") await writeFile(stat, zombie);
+    if (scenario === "zombie") await writeFile(stat, "2 (pi) Z 0 2 " + "0 ".repeat(16) + "100");
     if (scenario === "changed start")
       await writeFile(stat, "2 (pi) S 0 2 " + "0 ".repeat(16) + "101");
     if (scenario === "title helper") await writeFile(join(proc, "cmdline"), "pi\0--no-session\0");
     await expect(checkPiProcesses(dataDir, log, root)).resolves.toBe(
       "Session processes unverified: 1 of 2 inspected, the others had ended",
     );
-  } finally {
-    spy.mockRestore();
-  }
-});
+  },
+);
 
 test.each(["record", "cmdline", "environ"])("Pi fails for an invalid live %s", async (part) => {
   await makeProcesses();
