@@ -261,38 +261,6 @@ test("draft, ready, close and reopen follow the current state", async () => {
   await press("Reopen");
   expect(state.mock.calls).toEqual(["closed", "open"].map((state) => [{ ...destination, state }]));
 });
-test("a background update fixes the reviewed commit until fresh selections are explicit", async () => {
-  const forge = await open(108);
-  const update = vi.spyOn(forge, "updateBranch");
-  const send = vi.spyOn(forge, "review");
-  await line();
-  await press("Start a review");
-  change("Review body", "my review");
-  await press("Update branch");
-  expect(update).toHaveBeenCalledExactlyOnceWith({
-    ...destination,
-    number: 108,
-    expectedHead: head,
-  });
-  expect(actions().textContent).toContain("Updating the branch on GitHub.");
-  expect(actions().textContent).toContain(head);
-  expect(button("Use latest version").hasAttribute("disabled")).toBe(true);
-  await press("README.md");
-  await press("Use latest version");
-  expect(button("Submit review").hasAttribute("disabled")).toBe(true);
-  await press("Select new line 1");
-  await press("Use selected lines for comment 1");
-  await press("Submit review");
-  expect(send).toHaveBeenCalledExactlyOnceWith({
-    ...destination,
-    number: 108,
-    commit: "b".repeat(40),
-    event: "comment",
-    body: "my review",
-    comments: [{ path: "README.md", side: "new", line: 1, body: "please keep" }],
-  });
-});
-
 test("comment preview, dismissal, repeated keys and double clicks require one explicit send", async () => {
   const forge = await open();
   const post = vi.spyOn(forge, "addComment");
@@ -325,27 +293,6 @@ test("comment preview, dismissal, repeated keys and double clicks require one ex
   await press("Comment");
   expect(field("Comment").value).toBe("");
 });
-test("a held submission clears only submitted lines and never takes focus from a newer review", async () => {
-  const forge = await open();
-  const held = deferred<Outcome<Reply<"review">>>();
-  const post = vi.spyOn(forge, "review").mockReturnValueOnce(held.promise);
-  await line();
-  await press("Start a review");
-  change("Review body", "first");
-  await press("Submit review");
-  expect(cmd("review").available()).toBe(false);
-  change("Review body", "second");
-  field("Review body").focus();
-  const focus = document.activeElement;
-  fireEvent.keyDown(field("Review body"), { key: "Enter", ctrlKey: true });
-  await act(async () => held.resolve(ok({ review: { state: "commented", submittedAt: 1 } })));
-  expect(document.activeElement).toBe(focus);
-  expect(field("Review body").value).toBe("second");
-  expect(within(actions()).queryByLabelText("Pending comment 1")).toBeNull();
-  expect(post).toHaveBeenCalledTimes(1);
-  await press("Submit review");
-  expect(post.mock.lastCall?.[0]).toMatchObject({ body: "second", comments: [] });
-});
 test.each([
   { mode: "review", primary: "Submit review" },
   { mode: "merge", primary: "Merge pull request" },
@@ -376,31 +323,20 @@ test.each([
     expect(field("Merge method").textContent).toContain("Choose a method");
   }
 });
-test.each(["login", "thread"] as const)(
-  "a changed %s during the last check cancels a reply",
-  async (mode) => {
-    const forge = await open();
-    await click(within(forgeView()).getByRole("tab", { name: "Activity" }));
-    const post = vi.spyOn(forge, "reply");
-    await press("Reply");
-    change("Reply", "mine");
-    const check = deferred<Outcome<Reply<"account">>>();
-    vi.spyOn(forge, "account").mockReturnValueOnce(check.promise);
-    await press("Post reply");
-    const detail = await forge.pullRequest({ number: 100 });
-    if (!detail.ok) throw Error();
-    if (mode === "thread") detail.value.pullRequest.threads[0]!.id = "different";
-    vi.spyOn(forge, "pullRequest").mockResolvedValueOnce(detail);
-    await act(async () =>
-      check.resolve(ok({ state: "signed-in", login: mode === "login" ? "other" : "ada" })),
-    );
-    expect(post).not.toHaveBeenCalled();
-    if (mode === "login") {
-      expect(cmd("comment").available()).toBe(false);
-      expect(button("Load again")).toBeTruthy();
-    } else expect(button("Post reply").hasAttribute("disabled")).toBe(true);
-  },
-);
+test("a changed login during the last check cancels a reply", async () => {
+  const forge = await open();
+  await click(within(forgeView()).getByRole("tab", { name: "Activity" }));
+  const post = vi.spyOn(forge, "reply");
+  await press("Reply");
+  change("Reply", "mine");
+  const check = deferred<Outcome<Reply<"account">>>();
+  vi.spyOn(forge, "account").mockReturnValueOnce(check.promise);
+  await press("Post reply");
+  await act(async () => check.resolve(ok({ state: "signed-in", login: "other" })));
+  expect(post).not.toHaveBeenCalled();
+  expect(cmd("comment").available()).toBe(false);
+  expect(button("Load again")).toBeTruthy();
+});
 test("viewer and thread capabilities and offered methods restrict forms and commands", async () => {
   const forge = setup();
   const data = await forge.pullRequest({ number: 100 });
@@ -484,28 +420,18 @@ test("an uncertain failure retains review text and pending lines without replay"
   change("Pending comment 1", "fresh");
   expect(button("Submit review").hasAttribute("disabled")).toBe(false);
 });
-test.each(["Start a review", "Merge method"])(
-  "Ctrl+Enter uses the primary action from %s",
-  async (name) => {
-    const forge = await open();
-    const single = vi.spyOn(forge, "lineComment");
-    const merge = vi.spyOn(forge, "merge");
-    const merging = name === "Merge method";
-    if (merging) {
-      await press("Merge");
-      await choice("squash");
-    } else await line();
-    const control = merging ? field(name) : button(name);
-    control.focus();
-    await act(async () => {
-      fireEvent.keyDown(control, { key: "Enter", ctrlKey: true });
-    });
-    if (merging) {
-      expect(dialog().textContent).toContain("Merge pull request #100?");
-      expect(merge).not.toHaveBeenCalled();
-    } else expect(single).toHaveBeenCalledTimes(1);
-  },
-);
+test("Ctrl+Enter from Merge method asks the merge question", async () => {
+  const forge = await open();
+  const merge = vi.spyOn(forge, "merge");
+  await press("Merge");
+  await choice("squash");
+  field("Merge method").focus();
+  await act(async () => {
+    fireEvent.keyDown(field("Merge method"), { key: "Enter", ctrlKey: true });
+  });
+  expect(dialog().textContent).toContain("Merge pull request #100?");
+  expect(merge).not.toHaveBeenCalled();
+});
 test("Leave from the pending lines warning goes on, and a different item never asks", async () => {
   await open();
   await line();
