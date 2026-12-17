@@ -575,6 +575,7 @@ describe("a client that does not read", () => {
       client.socket.resume();
       await withTimeout(client.client.ended, 10_000, "a stalled connection to end");
     }
+    await Promise.all(sessions.map((session) => reader.client.call("sessions.stop", { session })));
     for (const session of sessions) await settled(reader, session, 0);
     expect(await reader.client.call("ping")).toEqual({});
     expect(server.child.exitCode).toBeNull();
