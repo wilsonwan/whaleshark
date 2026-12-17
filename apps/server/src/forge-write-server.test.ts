@@ -151,7 +151,7 @@ test("issue actions use the detached session's push repository, send only select
   }
 });
 
-test("reject invalid fields, changed destinations and stale edits before mutation", async () => {
+test("reject invalid fields, changed destinations and stale edits before mutation, and recheck the sign-in before a second step", async () => {
   const { gh, params, client, destination, run } = await setup();
   for (const call of [
     client.call("forge.addComment", { ...params, body: "a".repeat(65536) }),
@@ -191,10 +191,6 @@ test("reject invalid fields, changed destinations and stale edits before mutatio
   gh.answer({ status: 401 });
   expect((await refusal(edit())).code).toBe("forge_signed_out");
   expect(changes(gh)).toEqual([]);
-});
-
-test("a second step rechecks the sign-in and never hides the first outcome", async () => {
-  const { gh, params, client, destination } = await setup();
   const changed = { json: { login: "changed" } };
   gh.answer({}, { ...answers, user: [account, changed, account, changed] });
   const closed = () =>
