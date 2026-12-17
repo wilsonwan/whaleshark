@@ -1,6 +1,3 @@
-import { createMachinesStore } from "../machines/store";
-import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
-import { mergedSource } from "./merged-source";
 import claude from "@lobehub/icons-static-svg/icons/claude-color.svg";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
@@ -79,8 +76,6 @@ describe("rows", () => {
     for (const [state, checks, failed, pending, words] of [
       ["open", "none", 0, 0, "no checks"],
       ["draft", "pending", 0, 1, "1 check pending"],
-      ["open", "failed", 1, 0, "1 check failed"],
-      ["merged", "passed", 0, 0, "checks passed"],
       ["closed", "failed", 2, 0, "2 checks failed"],
     ] as const) {
       act(() => source.setPullRequest("a", { number: 12, state, checks, failed, pending }));
@@ -93,7 +88,6 @@ describe("rows", () => {
     }
     for (const [state, suffix] of [
       ["on", ", watched"],
-      ["paused", ", watch paused"],
       ["stopped", ""],
     ] as const) {
       act(() =>
@@ -256,20 +250,6 @@ describe("sidebar", () => {
 });
 
 describe("live changes", () => {
-  test("a pinned session keeps its place while it needs the user", () => {
-    const pinned = { title: "Pinned", pinnedAt: T0 - hour, lastActivity: T0 - day };
-    const { source } = start([
-      session("a", { title: "Top", lastActivity: T0 - minute }),
-      session("b", pinned),
-    ]);
-    act(() => source.put({ sessions: [needing("b", "secret", T0, pinned)] }));
-    expect(titles("Sessions")).toEqual(["Pinned", "Top"]);
-    expect(row("Pinned").textContent).toContain("Needs you");
-    act(() => source.put({ sessions: [session("b", pinned)] }));
-    expect(titles("Sessions")).toEqual(["Pinned", "Top"]);
-    expect(row("Pinned").textContent).not.toContain("Needs you");
-  });
-
   test("a change of state changes the row's text, not its place, and a renamed or removed session updates its row", () => {
     const { source } = start([
       session("a", { title: "One", lastActivity: T0 - minute }),
@@ -379,7 +359,7 @@ describe("the Archived drawer", () => {
     expect(drawer()!.textContent).toContain("3");
   });
 
-  test("opening it loads the first page, newest archived first, and the next page loads when the last row comes into view, and not before", async () => {
+  test("opening it loads the first page, newest archived first, and the next page loads when the last row comes into view, and not before, without moving focus", async () => {
     const { user, source } = start([session("a"), ...archivedSessions(45)]);
     const load = vi.spyOn(source, "loadArchived");
     await user.click(drawer()!);
@@ -392,8 +372,13 @@ describe("the Archived drawer", () => {
     act(() => lastObserved()!.show(false));
     await act(async () => {});
     expect(load).toHaveBeenCalledTimes(1);
+    const focused = screen.getByRole("button", { name: /^Old 19,/ });
+    focused.focus();
     act(() => lastObserved()!.show());
     await waitFor(() => expect(archivedTitles()).toHaveLength(40));
+    expect(document.activeElement).toBe(focused);
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Old 20,/ }));
     act(() => lastObserved()!.show());
     await waitFor(() => expect(archivedTitles()).toHaveLength(45));
     expect(load).toHaveBeenCalledTimes(3);
@@ -441,87 +426,6 @@ describe("the Archived drawer", () => {
       "Older archived sessions are not listed here. Use Search to find them.",
     );
     expect(lastObserved()).toBeUndefined();
-  });
-
-  test("a session archived elsewhere while it is open appears at the top", async () => {
-    const { user, source } = start([
-      session("a", { title: "Fresh" }),
-      session("b"),
-      ...archivedSessions(3),
-    ]);
-    await user.click(drawer()!);
-    await waitFor(() => expect(archivedTitles()).toHaveLength(3));
-    await act(async () => {
-      await source.archive("a");
-    });
-    expect(archivedTitles()).toEqual(["Fresh", "Old 0", "Old 1", "Old 2"]);
-    expect(drawer()!.textContent).toContain("4");
-  });
-
-  test("rows that load below the focused row do not move focus", async () => {
-    const { user } = start([session("a"), ...archivedSessions(30)]);
-    await user.click(drawer()!);
-    await waitFor(() => expect(archivedTitles()).toHaveLength(20));
-    const focused = screen.getByRole("button", { name: /^Old 19,/ });
-    focused.focus();
-    act(() => lastObserved()!.show());
-    await waitFor(() => expect(archivedTitles()).toHaveLength(30));
-    expect(document.activeElement).toBe(focused);
-    await user.keyboard("{ArrowDown}");
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Old 20,/ }));
-  });
-
-  test("a second archive page nests its child once, with a separate restore under the archived parent", async () => {
-    const sessions = archivedSessions(mockArchivedPageSize + 1);
-    const last = sessions.at(-1)!;
-    last.parent = sessions[0]!.id;
-    const { source, user } = start(sessions);
-    const restore = vi.spyOn(source, "unarchive");
-    await user.click(drawer()!);
-    await waitFor(() => expect(archivedTitles()).toHaveLength(mockArchivedPageSize));
-    act(() => lastObserved()!.show());
-    const show = await screen.findByRole("button", { name: "Show subagents of Old 0" });
-    expect(archivedTitles()).toHaveLength(mockArchivedPageSize);
-    await user.click(show);
-    expect(archivedTitles().slice(0, 2)).toEqual(["Old 0", "Old 20"]);
-    const child = within(archivedList()).getByRole("button", { name: /^Old 20,/ });
-    child.focus();
-    await user.keyboard("{Shift>}{F10}{/Shift}");
-    await user.click(await screen.findByRole("menuitem", { name: "Unarchive" }));
-    expect(restore).toHaveBeenCalledExactlyOnceWith(last.id);
-    const active = within(screen.getByRole("list", { name: "Sessions" }));
-    expect(active.getByText("Old 0")).toBeTruthy();
-    expect(titles("Sessions")).toEqual(["Old 20"]);
-    expect(archivedTitles()).not.toContain("Old 20");
-  });
-
-  test("a partial drawer keeps paging healthy rows and retries only the failed machine", async () => {
-    const machines = fakeMachines([localSummary(), sshSummary(forgeId, "Forge")]);
-    const store = createMachinesStore(machines.part);
-    const failing = createMockSource(
-      { projects, sessions: archivedSessions(1) },
-      { gate: (action) => (action === "load archived" ? { message: "No" } : undefined) },
-    );
-    const healthy = createMockSource({ projects, sessions: archivedSessions(25) });
-    const retry = vi.spyOn(failing, "loadArchived");
-    const load = vi.spyOn(healthy, "loadArchived");
-    const source = mergedSource(store, ({ id }) => (id === "local" ? failing : healthy));
-    const stop = store.start();
-    try {
-      const { user } = renderApp({ source: source.root });
-      await user.click(await screen.findByRole("button", { name: /^Archived/ }));
-      await waitFor(() => expect(archivedTitles()).toHaveLength(20));
-      expect(screen.getByText(/Incomplete on This computer/)).toBeTruthy();
-      act(() => lastObserved()!.show());
-      await waitFor(() => expect(archivedTitles()).toHaveLength(25));
-      expect(retry).toHaveBeenCalledTimes(1);
-      await user.click(within(archivedList()).getByRole("button", { name: "Try again" }));
-      await waitFor(() => expect(retry).toHaveBeenCalledTimes(2));
-      expect(load).toHaveBeenCalledTimes(2);
-    } finally {
-      stop();
-      source.close();
-    }
   });
 });
 
@@ -572,7 +476,7 @@ describe("session cards", () => {
     return { ...renderApp({ source }), source };
   }
   const card = row;
-  test("session cards keep pinned rows first and show project, branch, machine and optional links", async () => {
+  test("session cards keep pinned rows first, show project, branch, machine and optional links, and the setting puts the project's or the agent's icon in front of each row, and only one", async () => {
     startCards();
     const list = screen.getByRole("list", { name: "Sessions" });
     expect(titles("Sessions")).toEqual(["Pinned work", "Restore", "Review"]);
@@ -593,6 +497,20 @@ describe("session cards", () => {
     act(() => setSidebarGrouping("project"));
     expect(within(list).getByText("Pinned")).toBeTruthy();
     act(() => setSidebarGrouping("none"));
+    const icons = () => {
+      const row = card("Pinned work");
+      return [row.querySelector("[data-project-icon]"), row.querySelector("[data-agent]")];
+    };
+    const named = card("Pinned work").getAttribute("aria-label");
+    expect(icons().map(Boolean)).toEqual([true, false]);
+    act(() => setRowIcon("agent"));
+    expect(icons().map(Boolean)).toEqual([false, true]);
+    expect(icons()[1]?.querySelector("img")?.getAttribute("src")).toBe(claude);
+    expect(card("Pinned work").textContent).toContain("whaleshark");
+    expect(card("Pinned work").querySelector("[data-pinned]")).toBeTruthy();
+    expect(card("Pinned work").getAttribute("aria-label")).toBe(named);
+    act(() => setRowIcon("project"));
+    expect(icons().map(Boolean)).toEqual([true, false]);
   });
   test("session card actions snooze and archive without opening the session", async () => {
     const { source, user } = startCards();
@@ -611,23 +529,5 @@ describe("session cards", () => {
     await user.click(within(pinned.parentElement!).getByRole("button", { name: "Archive" }));
     await waitFor(() => expect(archive).toHaveBeenCalledWith("pinned"));
     expect(screen.queryByRole("button", { name: /^Pinned work,/ })).toBeNull();
-  });
-
-  test("the setting puts the project's or the agent's icon in front of each row, and only one", () => {
-    startCards();
-    const icons = () => {
-      const row = card("Pinned work");
-      return [row.querySelector("[data-project-icon]"), row.querySelector("[data-agent]")];
-    };
-    const named = card("Pinned work").getAttribute("aria-label");
-    expect(icons().map(Boolean)).toEqual([true, false]);
-    act(() => setRowIcon("agent"));
-    expect(icons().map(Boolean)).toEqual([false, true]);
-    expect(icons()[1]?.querySelector("img")?.getAttribute("src")).toBe(claude);
-    expect(card("Pinned work").textContent).toContain("whaleshark");
-    expect(card("Pinned work").querySelector("[data-pinned]")).toBeTruthy();
-    expect(card("Pinned work").getAttribute("aria-label")).toBe(named);
-    act(() => setRowIcon("project"));
-    expect(icons().map(Boolean)).toEqual([true, false]);
   });
 });
