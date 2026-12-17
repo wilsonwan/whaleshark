@@ -50,6 +50,7 @@ import {
   kinds,
   known,
   refusal,
+  root,
   sleep,
   start,
   startSession,
@@ -515,6 +516,29 @@ describe("a turn", () => {
     expect(interrupts).toHaveLength(1);
     expect(interrupts[0]?.params).toEqual({ threadId: storedReference(session), turnId: "turn-1" });
   });
+  test("trust: a project answered not trusted fails the turn the same way, and starts no process", async () => {
+    const { server, client } = await shared.connected();
+    const path = join(root, "asked");
+    mkdirSync(path);
+    const { id: project } = (await client.client.call("projects.add", { path })).project;
+    const session = await codex(client, project);
+    await client.client.call("sessions.send", { session, text: "default" });
+    const [request] = await waitForOpenRequests(client, session);
+    expect(request?.details.kind).toBe("trust");
+    await client.client.call("sessions.answer", {
+      session,
+      request: request?.request as string,
+      answer: { kind: "trust", trusted: false },
+    });
+    await waitForState(client, session, "error");
+    expect((await entityData(client, "project", project)).trust).toBe("untrusted");
+    expect(known(await timeline(client, session)).at(-1)).toMatchObject({
+      outcome: "failed",
+      error: untrustedText,
+    });
+    expect(agentPids(server, session)).toEqual([]);
+  });
+
   test("what login status prints is in no reply and no log", async () => {
     const { server, client, session } = await shared.open();
     const reply = JSON.stringify(await client.client.call("agents.list", {}));
@@ -580,32 +604,6 @@ describe("the mode Codex would run in", () => {
       expect(await turn(client, session, "exit")).toBe("done");
     },
   );
-});
-
-describe("trust", () => {
-  useSessionServers();
-
-  test("a project answered not trusted fails the turn the same way, and starts no process", async () => {
-    const server = await start("codex");
-    const client = await connect();
-    const project = await addProject(client, "ask");
-    const session = await codex(client, project);
-    await client.client.call("sessions.send", { session, text: "default" });
-    const [request] = await waitForOpenRequests(client, session);
-    expect(request?.details.kind).toBe("trust");
-    await client.client.call("sessions.answer", {
-      session,
-      request: request?.request as string,
-      answer: { kind: "trust", trusted: false },
-    });
-    await waitForState(client, session, "error");
-    expect((await entityData(client, "project", project)).trust).toBe("untrusted");
-    expect(known(await timeline(client, session)).at(-1)).toMatchObject({
-      outcome: "failed",
-      error: untrustedText,
-    });
-    expect(server.stderr()).not.toContain("Started the agent process");
-  });
 });
 
 describe("Codex conversations", () => {
