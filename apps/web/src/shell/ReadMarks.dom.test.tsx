@@ -28,64 +28,14 @@ const row = (title: string) => screen.getByRole("button", { name: new RegExp(`^$
 const unread = (title: string) => row(title).querySelector("[data-unread]") !== null;
 
 describe("read marks while a session is shown", () => {
-  test("opening an unread session marks it read", async () => {
-    const { user, markRead } = start([session("a", { title: "Open", unread: true })]);
+  test("opening an unread session marks it read, and a session that is not shown is never marked", async () => {
+    const { user, source, markRead, markSeen } = start([
+      session("a", { title: "Open", unread: true }),
+      session("b", { title: "Other" }),
+    ]);
     await user.click(row("Open"));
     expect(markRead).toHaveBeenCalledWith("a");
     await waitFor(() => expect(unread("Open")).toBe(false));
-  });
-
-  test("a shown session that becomes unread while the window has focus is marked seen", async () => {
-    const { user, source, markSeen } = start([session("a", { title: "Shown" }), session("b")]);
-    await user.click(row("Shown"));
-    expect(markSeen).not.toHaveBeenCalled();
-    act(() => source.put({ sessions: [session("a", { title: "Shown", unread: true })] }));
-    expect(markSeen).toHaveBeenCalledWith("a");
-    await waitFor(() => expect(unread("Shown")).toBe(false));
-  });
-
-  test("without focus it stays unread until the window gains focus", async () => {
-    const { user, source, markSeen } = start([session("a", { title: "Shown" })]);
-    await user.click(row("Shown"));
-    focused = false;
-    act(() => source.put({ sessions: [session("a", { title: "Shown", unread: true })] }));
-    expect(markSeen).not.toHaveBeenCalled();
-    expect(unread("Shown")).toBe(true);
-    focused = true;
-    act(() => {
-      fireEvent.focus(window);
-    });
-    expect(markSeen).toHaveBeenCalledWith("a");
-    await waitFor(() => expect(unread("Shown")).toBe(false));
-  });
-
-  test("an item that arrives while the shown session is unread and focused marks it seen", async () => {
-    const { user, source, markSeen } = start([session("a", { title: "Shown" })]);
-    await user.click(row("Shown"));
-    focused = false;
-    act(() => source.put({ sessions: [session("a", { title: "Shown", unread: true })] }));
-    focused = true;
-    expect(markSeen).not.toHaveBeenCalled();
-    act(() => void source.write("a", { id: "u", kind: "user", text: "Hello", time: Date.now() }));
-    expect(markSeen).toHaveBeenCalledWith("a");
-  });
-
-  test("an item that arrives while the window has no focus does not mark the session seen", async () => {
-    const { user, source, markSeen } = start([session("a", { title: "Shown" })]);
-    await user.click(row("Shown"));
-    focused = false;
-    act(() => source.put({ sessions: [session("a", { title: "Shown", unread: true })] }));
-    act(() => void source.write("a", { id: "u", kind: "user", text: "Hello", time: Date.now() }));
-    expect(markSeen).not.toHaveBeenCalled();
-    expect(unread("Shown")).toBe(true);
-  });
-
-  test("a session that is not shown is never marked", async () => {
-    const { user, source, markSeen } = start([
-      session("a", { title: "Shown" }),
-      session("b", { title: "Other" }),
-    ]);
-    await user.click(row("Shown"));
     act(() => source.put({ sessions: [session("b", { title: "Other", unread: true })] }));
     act(() => void source.write("b", { id: "u", kind: "user", text: "Hello", time: Date.now() }));
     act(() => {
@@ -93,6 +43,39 @@ describe("read marks while a session is shown", () => {
     });
     expect(markSeen).not.toHaveBeenCalled();
     expect(unread("Other")).toBe(true);
+  });
+
+  test("a shown session that becomes unread is marked seen with focus, and without focus only once the window gains it", async () => {
+    const { user, source, markSeen } = start([session("a", { title: "Shown" }), session("b")]);
+    await user.click(row("Shown"));
+    expect(markSeen).not.toHaveBeenCalled();
+    act(() => source.put({ sessions: [session("a", { title: "Shown", unread: true })] }));
+    expect(markSeen).toHaveBeenCalledWith("a");
+    await waitFor(() => expect(unread("Shown")).toBe(false));
+    markSeen.mockClear();
+    focused = false;
+    act(() => source.put({ sessions: [session("a", { title: "Shown", unread: true })] }));
+    expect(markSeen).not.toHaveBeenCalled();
+    expect(unread("Shown")).toBe(true);
+    focused = true;
+    act(() => {
+      fireEvent.focus(window);
+    });
+    expect(markSeen).toHaveBeenCalledWith("a");
+    await waitFor(() => expect(unread("Shown")).toBe(false));
+  });
+
+  test("an item that arrives marks the unread shown session seen only while the window has focus", async () => {
+    const { user, source, markSeen } = start([session("a", { title: "Shown" })]);
+    await user.click(row("Shown"));
+    focused = false;
+    act(() => source.put({ sessions: [session("a", { title: "Shown", unread: true })] }));
+    act(() => void source.write("a", { id: "u", kind: "user", text: "Hello", time: Date.now() }));
+    expect(markSeen).not.toHaveBeenCalled();
+    expect(unread("Shown")).toBe(true);
+    focused = true;
+    act(() => void source.write("a", { id: "v", kind: "user", text: "Again", time: Date.now() }));
+    expect(markSeen).toHaveBeenCalledWith("a");
   });
 
   test("a mark the user made stays while the session is shown", async () => {
