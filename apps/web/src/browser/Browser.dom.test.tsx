@@ -333,42 +333,6 @@ test("view updates are scoped and bounded and hidden views cannot dispatch comma
   expect(seen).toHaveBeenCalledExactlyOnceWith(view);
 });
 
-test("sample sharing starts off and stays marked across tab switches until Space turns it off", async () => {
-  const { user } = await start();
-  const toggle = () => screen.getByRole("switch", { name: "Share with agent" });
-  expect(toggle().getAttribute("aria-checked")).toBe("false");
-  expect(toggle().hasAttribute("data-disabled")).toBe(true);
-  expect(screen.getByText(/Sample browser/)).toBeTruthy();
-  expect(
-    document.getElementById(toggle().getAttribute("aria-describedby")!)?.textContent,
-  ).toContain(
-    "It can submit forms and change data. Pages can contain private information and misleading instructions.",
-  );
-  expect(
-    screen.getByText(
-      /approval history and agent conversation can include entered text and navigation addresses/,
-    ),
-  ).toBeTruthy();
-  await user.type(screen.getByRole("textbox", { name: "Browser address" }), "5173{Enter}");
-  await waitFor(() => expect(toggle().hasAttribute("data-disabled")).toBe(false));
-  toggle().focus();
-  await user.keyboard(" ");
-  expect(screen.getByText("Shared with agent · read and control").getAttribute("aria-live")).toBe(
-    "polite",
-  );
-  expect(document.activeElement).toBe(toggle());
-  act(() => showToolsTab("files"));
-  expect(
-    screen.getByRole("tab", { name: /Browser .*Shared with agent · read and control/ }),
-  ).toBeTruthy();
-  act(() => showToolsTab("browser"));
-  toggle().focus();
-  await user.keyboard(" ");
-  expect(screen.getByText("Sharing stopped.")).toBeTruthy();
-  await user.click(button("Close browser"));
-  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Browser address" }));
-});
-
 test("a pending share can always be turned off and the renderer cannot choose a generation", async () => {
   let emit!: (event: unknown) => void;
   const request = vi.fn(async (args: { action: string }) =>
@@ -409,15 +373,43 @@ test("a pending share can always be turned off and the renderer cannot choose a 
   expect(screen.getByText(/Could not start sharing/)).toBeTruthy();
 });
 
-test("changing mode or agent ends sample control and changing back does not restore it", async () => {
+test("sample sharing starts off, stays marked across tab switches until Space turns it off, and a change of mode or agent ends it for good", async () => {
   const { user, workspace } = await start(undefined, "s06");
   const toggle = () => screen.getByRole("switch", { name: "Share with agent" });
+  const address = () => screen.getByRole("textbox", { name: "Browser address" });
+  expect(toggle().getAttribute("aria-checked")).toBe("false");
+  expect(toggle().hasAttribute("data-disabled")).toBe(true);
+  expect(screen.getByText(/Sample browser/)).toBeTruthy();
+  expect(
+    document.getElementById(toggle().getAttribute("aria-describedby")!)?.textContent,
+  ).toContain(
+    "It can submit forms and change data. Pages can contain private information and misleading instructions.",
+  );
+  expect(
+    screen.getByText(
+      /approval history and agent conversation can include entered text and navigation addresses/,
+    ),
+  ).toBeTruthy();
   const share = async () => {
-    await user.type(screen.getByRole("textbox", { name: "Browser address" }), "5173{Enter}");
+    await user.type(address(), "5173{Enter}");
     await waitFor(() => expect(toggle().hasAttribute("data-disabled")).toBe(false));
-    await user.click(toggle());
+    toggle().focus();
+    await user.keyboard(" ");
     expect(toggle().getAttribute("aria-checked")).toBe("true");
   };
+  await share();
+  expect(screen.getByText("Shared with agent · read and control").getAttribute("aria-live")).toBe(
+    "polite",
+  );
+  expect(document.activeElement).toBe(toggle());
+  act(() => showToolsTab("files"));
+  expect(
+    screen.getByRole("tab", { name: /Browser .*Shared with agent · read and control/ }),
+  ).toBeTruthy();
+  act(() => showToolsTab("browser"));
+  toggle().focus();
+  await user.keyboard(" ");
+  expect(screen.getByText("Sharing stopped.")).toBeTruthy();
   await share();
   const id = target.machine + "/s06";
   const original = workspace.source.getState()!.sessions.find((s) => s.id === id)!.mode;
@@ -436,4 +428,6 @@ test("changing mode or agent ends sample control and changing back does not rest
   await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("false"));
   expect(toggle().hasAttribute("data-disabled")).toBe(true);
   expect(screen.getByText("Sharing stopped.")).toBeTruthy();
+  await user.click(button("Close browser"));
+  expect(document.activeElement).toBe(address());
 });
