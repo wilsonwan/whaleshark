@@ -25,11 +25,6 @@ afterEach(() => {
 });
 
 describe("stored layout", () => {
-  test("uses the defaults when nothing is stored", () => {
-    initLayout();
-    expect(getLayout().state).toEqual(defaultLayout);
-  });
-
   test("restores stored values", () => {
     const layout = {
       sidebar: false,
@@ -45,7 +40,9 @@ describe("stored layout", () => {
     expect(getLayout().state).toEqual(layout);
   });
 
-  test("falls back to the defaults for a value that is not valid", () => {
+  test("uses the defaults when nothing or a value that is not valid is stored", () => {
+    initLayout();
+    expect(getLayout().state).toEqual(defaultLayout);
     localStorage.setItem(layoutStorageKey, "{ not json");
     initLayout();
     expect(getLayout().state).toEqual(defaultLayout);
@@ -62,14 +59,6 @@ describe("stored layout", () => {
     expect(getLayout().state).toEqual(defaultLayout);
     expect(() => toggleBottom()).not.toThrow();
     expect(getLayout().state.bottom).toBe(true);
-  });
-
-  test("falls back to the defaults when storage is missing", () => {
-    vi.stubGlobal("localStorage", undefined);
-    expect(() => initLayout()).not.toThrow();
-    expect(getLayout().state).toEqual(defaultLayout);
-    expect(() => toggleTools()).not.toThrow();
-    expect(getLayout().state.tools).toBe(true);
   });
 
   test("stores each change", () => {

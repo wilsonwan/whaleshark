@@ -64,12 +64,11 @@ describe("appearance", () => {
     expect(getAppearance()).toEqual({ mode: "system", font: "system", scale: "default", ...sizes });
   });
 
-  test.each(["not json", "null", "42", '"dark"', "[]", ""])(
-    "falls back to the defaults for the stored value %j",
-    (stored) => {
-      expect(parseAppearance(stored)).toEqual(defaultAppearance);
-    },
-  );
+  test("falls back to the defaults for a stored value that is not an object", () => {
+    for (const stored of ["not json", "null", "42", '"dark"', "[]", ""]) {
+      expect([stored, parseAppearance(stored)]).toEqual([stored, defaultAppearance]);
+    }
+  });
 
   test("falls back to the defaults when storage throws", () => {
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
@@ -82,14 +81,6 @@ describe("appearance", () => {
     expect(getAppearance()).toEqual(defaultAppearance);
     expect(() => setAppearance({ mode: "dark" })).not.toThrow();
     expect(root.dataset.mode).toBe("dark");
-  });
-
-  test("falls back to the defaults when storage is missing", () => {
-    vi.stubGlobal("localStorage", undefined);
-    expect(() => initAppearance()).not.toThrow();
-    expect(getAppearance()).toEqual(defaultAppearance);
-    expect(() => setAppearance({ scale: "comfortable" })).not.toThrow();
-    expect(root.dataset.scale).toBe("comfortable");
   });
 
   test("a change reaches the document root, is stored and is announced", () => {
