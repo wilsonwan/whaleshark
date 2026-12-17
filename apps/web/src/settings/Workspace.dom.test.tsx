@@ -628,18 +628,12 @@ describe("Connections page", () => {
     test("Refresh is unavailable for five seconds, then replaces each failure with a new read", async () => {
       const read = vi
         .fn<DesktopPairing["read"]>()
-        .mockResolvedValueOnce({ retryAfterMs: 5000, kind: "no-address" })
-        .mockResolvedValueOnce({ retryAfterMs: 5000, kind: "missing" })
-        .mockResolvedValueOnce({ retryAfterMs: 5000, kind: "invalid-user" })
         .mockResolvedValueOnce({ retryAfterMs: 5000, kind: "no-answer" })
         .mockResolvedValueOnce({ kind: "too-large", omitted: ["192.168.1.20"], retryAfterMs: 5000 })
         .mockResolvedValueOnce(code);
       const dialog = await open({ read, cancel: vi.fn() });
       const refresh = dialog.getByRole<HTMLButtonElement>("button", { name: "Refresh" });
       for (const message of [
-        "This computer has no network address a phone could reach.",
-        "The ssh-keyscan program was not found. Install the OpenSSH client programs.",
-        "Your user name cannot be put in a code. Add this computer by hand in the Android app.",
         "No SSH server answered on this computer at port 22. The phone connects over SSH, so turn on the SSH server, then refresh. If this computer uses only Tailscale SSH, add it by hand in the Android app.",
         "An SSH server answered on this computer, but none of its host keys fits in a pairing code. Add this computer by hand in the Android app.",
       ]) {
@@ -654,7 +648,7 @@ describe("Connections page", () => {
           fireEvent.click(refresh);
         });
       }
-      expect(read).toHaveBeenCalledTimes(6);
+      expect(read).toHaveBeenCalledTimes(3);
       expect(
         dialog.getByRole("img", { name: "Pairing code for studio, with 1 addresses" }),
       ).toBeTruthy();

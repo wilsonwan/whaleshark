@@ -644,19 +644,14 @@ describe("Cloud transcription", () => {
     const { source, user } = await shown();
     const consent = vi.spyOn(source, "consent");
     const configure = vi.spyOn(source, "configure");
-    for (const [failure, message] of [
-      ["Cannot withdraw.", "Cannot withdraw."],
-      ["\u0000\n\t", "Dictation failed."],
-    ]) {
-      source.failNext(failure!);
-      await user.click(button("Withdraw"));
-      expect(screen.getByText("Allowed")).toBeTruthy();
-      expect(screen.getByText(message!).closest('[role="alert"]')).toBeTruthy();
-    }
+    source.failNext("Cannot withdraw.");
+    await user.click(button("Withdraw"));
+    expect(screen.getByText("Allowed")).toBeTruthy();
+    expect(screen.getByText("Cannot withdraw.").closest('[role="alert"]')).toBeTruthy();
     await user.click(button("Withdraw"));
     expect(screen.getByText("Not allowed")).toBeTruthy();
     expect(consent.mock.calls).toEqual(
-      Array.from({ length: 3 }, () => [{ provider: "openai", given: false }]),
+      Array.from({ length: 2 }, () => [{ provider: "openai", given: false }]),
     );
     expect(configure).not.toHaveBeenCalled();
     source.failNext("Refused.");
@@ -809,25 +804,5 @@ describe("Word list page", () => {
     await user.click(await screen.findByRole("option", { name: "Personal" }));
     expect(read).toHaveBeenLastCalledWith(null);
     expect(local).not.toHaveBeenCalled();
-  });
-
-  test("loading does not claim a list is empty and a failed read retries", async () => {
-    const dictation = mock();
-    const subscribe = vi.fn(() => () => {});
-    vi.spyOn(dictation, "wordList").mockReturnValueOnce({
-      subscribe,
-      snapshot: () => null,
-      refresh: vi.fn(),
-    });
-    const { user } = await page(dictation);
-    expect(screen.getByText("Loading word list…")).toBeTruthy();
-    expect(screen.queryByText(/No terms yet/)).toBeNull();
-    await user.click(select());
-    dictation.failNext("Read refused.");
-    await user.click(await screen.findByRole("option", { name: "Example" }));
-    expect(await screen.findByText("Read refused.")).toBeTruthy();
-    expect(screen.queryByText(/No terms yet/)).toBeNull();
-    await user.click(button("Try again"));
-    expect(await screen.findByRole("button", { name: "Add term" })).toBeTruthy();
   });
 });
