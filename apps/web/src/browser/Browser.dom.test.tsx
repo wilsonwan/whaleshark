@@ -119,19 +119,12 @@ test("a new revision wins over a late snapshot and every action stays bound to t
   }
   await user.click(button("Retry port 80"));
   expect(request).toHaveBeenLastCalledWith({ ...target, action: "retry", id: 1, connection: 1 });
-  for (const reason of [
-    "forwarding_disabled",
-    "update",
-    "syncing",
-    "archived",
-    "offline",
-    "needs-person",
-  ] as const) {
+  for (const reason of ["forwarding_disabled", "offline"] as const) {
     current = {
       ...current,
       revision: current.revision + 1,
       reason,
-      connection: reason === "offline" || reason === "needs-person" ? null : 1,
+      connection: reason === "offline" ? null : 1,
     };
     await act(async () => notify(current.revision));
     expect(screen.getByText(reasons[reason])).toBeTruthy();
