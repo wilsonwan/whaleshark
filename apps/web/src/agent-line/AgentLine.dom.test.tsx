@@ -25,6 +25,7 @@ import {
 } from "../test/composer-picker";
 import { needing, session, T0 } from "../test/sessions";
 import { ok } from "../sessions/project-actions";
+import { listAgents } from "../new-session/agents";
 import { contextLevel, contextPercent, ringShare } from "./context";
 
 const listed = () => waitFor(() => expect(pickerName()).toContain("Large model"));
@@ -501,18 +502,7 @@ describe("compacting", () => {
   const compactButton = (popover: HTMLElement) =>
     within(popover).getByRole<HTMLButtonElement>("button", { name: "Compact" });
 
-  test("is offered in neither the popover nor the palette while the agent cannot compact", async () => {
-    const { user } = start(withContext(10), { compact: false });
-    await openComposer();
-    const popover = await openMeter(user);
-    expect(within(popover).queryByRole("button", { name: "Compact" })).toBeNull();
-    expect(within(popover).queryByText(/summarises/)).toBeNull();
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(popoverOpen()).toBeNull());
-    expect(await paletteTitles(user)).not.toContain(compactTitle);
-  });
-
-  test("Compact in the popover is enabled only while the session can compact", async () => {
+  test("Compact in the popover is enabled only while the session can compact, and neither it nor the palette offers it once the agent cannot", async () => {
     const { user, source } = start(withContext(10));
     await openSession();
     const popover = await openMeter(user);
@@ -532,6 +522,16 @@ describe("compacting", () => {
     put({ state: "error" });
     expect(compactButton(popover).disabled).toBe(false);
     expect(source.compact).not.toHaveBeenCalled();
+
+    source.listAgents.mockResolvedValueOnce(
+      ok([agentWith("sample-ready", { ...allCapabilities, compact: false })]),
+    );
+    await act(async () => listAgents(source));
+    expect(within(popover).queryByRole("button", { name: "Compact" })).toBeNull();
+    expect(within(popover).queryByText(/summarises/)).toBeNull();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(popoverOpen()).toBeNull());
+    expect(await paletteTitles(user)).not.toContain(compactTitle);
   });
 
   test("Compact shows a failure in the popover until it closes, and is busy until one has started", async () => {
