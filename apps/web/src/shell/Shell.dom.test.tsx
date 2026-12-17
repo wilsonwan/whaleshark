@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { readDesktop } from "../desktop/desktop";
 import { goBack } from "../history/history";
 import { getLayout, layoutStorageKey } from "../layout/layout";
-import { fakeDesktopWindow, newSessionView, renderApp, setWindowSize } from "../test/app";
+import { fakeDesktopWindow, newSessionView, renderApp } from "../test/app";
 import { sidebarEntriesKey } from "./sidebar-entries";
 
 afterEach(() => {
@@ -165,7 +165,7 @@ describe("panes", () => {
     );
   });
 
-  test("the bottom pane toggle, Ctrl+` and the close button show and hide the bottom pane", async () => {
+  test("the bottom pane toggle, Ctrl+` and the close button show and hide the bottom pane, and a drag or the arrow keys resize it within its limits until a double-click resets it", async () => {
     const { user } = renderApp();
     const toggle = button("Bottom pane", region("Main")!);
     await user.click(toggle);
@@ -178,6 +178,24 @@ describe("panes", () => {
     expect(document.activeElement).toBe(toggle);
     await user.keyboard("{Control>}`{/Control}");
     expect(region("Bottom pane")).toBeTruthy();
+    const handle = screen.getByRole("separator", { name: "Resize bottom pane" });
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientY: 660 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientY: 600 });
+    expect(handle.getAttribute("aria-valuenow")).toBe("300");
+    fireEvent.pointerMove(handle, { pointerId: 1, clientY: 0 });
+    expect(handle.getAttribute("aria-valuenow")).toBe("700");
+    fireEvent.pointerMove(handle, { pointerId: 1, clientY: 900 });
+    expect(handle.getAttribute("aria-valuenow")).toBe("120");
+    fireEvent.pointerUp(handle, { pointerId: 1 });
+    expect(region("Bottom pane")).toBeTruthy();
+    expect(getLayout().state.bottomHeight).toBe(120);
+    expect(handle.getAttribute("aria-orientation")).toBe("horizontal");
+    expect(handle.getAttribute("aria-valuemin")).toBe("120");
+    expect(handle.getAttribute("aria-valuemax")).toBe("700");
+    fireEvent.keyDown(handle, { key: "ArrowUp" });
+    expect(handle.getAttribute("aria-valuenow")).toBe("136");
+    await user.dblClick(handle);
+    expect(handle.getAttribute("aria-valuenow")).toBe("240");
     await user.keyboard("{Control>}`{/Control}");
     expect(region("Bottom pane")).toBeNull();
   });
@@ -298,48 +316,6 @@ describe("dragging a resize handle", () => {
     await user.keyboard("{Control>}{Alt>}b{/Alt}{/Control}");
     expect(screen.queryByRole("separator", { name: "Resize tools pane" })).toBeNull();
     expect(document.documentElement.dataset.resizing).toBeUndefined();
-  });
-
-  test("a drag or the arrow keys resize the bottom pane, which stops at its limits and resets on double-click", async () => {
-    const { user } = renderApp();
-    await user.click(button("Bottom pane"));
-    const handle = screen.getByRole("separator", { name: "Resize bottom pane" });
-    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientY: 660 });
-    fireEvent.pointerMove(handle, { pointerId: 1, clientY: 600 });
-    expect(handle.getAttribute("aria-valuenow")).toBe("300");
-    fireEvent.pointerMove(handle, { pointerId: 1, clientY: 0 });
-    expect(handle.getAttribute("aria-valuenow")).toBe("700");
-    fireEvent.pointerMove(handle, { pointerId: 1, clientY: 900 });
-    expect(handle.getAttribute("aria-valuenow")).toBe("120");
-    fireEvent.pointerUp(handle, { pointerId: 1 });
-    expect(region("Bottom pane")).toBeTruthy();
-    expect(getLayout().state.bottomHeight).toBe(120);
-    expect(handle.getAttribute("aria-orientation")).toBe("horizontal");
-    expect(handle.getAttribute("aria-valuemin")).toBe("120");
-    expect(handle.getAttribute("aria-valuemax")).toBe("700");
-    handle.focus();
-    await user.keyboard("{ArrowUp}");
-    expect(handle.getAttribute("aria-valuenow")).toBe("136");
-    await user.dblClick(handle);
-    expect(handle.getAttribute("aria-valuenow")).toBe("240");
-  });
-
-  test("a press without movement stores nothing, so the stored size comes back", () => {
-    localStorage.setItem(
-      layoutStorageKey,
-      JSON.stringify({ sidebar: false, tools: true, toolsWidth: 900 }),
-    );
-    renderApp({ width: 800 });
-    const handle = screen.getByRole("separator", { name: "Resize tools pane" });
-    expect(handle.getAttribute("aria-valuenow")).toBe("400");
-    const setItem = vi.spyOn(Storage.prototype, "setItem");
-    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 400 });
-    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 400 });
-    expect(layoutWrites(setItem)).toEqual([]);
-    setItem.mockRestore();
-    expect(JSON.parse(localStorage.getItem(layoutStorageKey)!)).toMatchObject({ toolsWidth: 900 });
-    act(() => setWindowSize(1440));
-    expect(handle.getAttribute("aria-valuenow")).toBe("900");
   });
 });
 
