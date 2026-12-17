@@ -1,7 +1,7 @@
 import { FileCode } from "lucide-react";
 import type { Draft } from "./Editor";
 import { localZone } from "./form";
-import { templates, type Template } from "./templates";
+import { templates, type Template } from "./template-list";
 import { whenText } from "./timing";
 
 export function draftOf(template: Template, now = Date.now(), zone = localZone()): Draft {

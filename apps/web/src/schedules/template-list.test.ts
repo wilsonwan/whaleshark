@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { validate, type Definition } from "./form";
-import { templates } from "./templates";
+import { templates } from "./template-list";
 
 const now = Date.parse("2026-12-16T12:00Z");
 const project = "a".repeat(22);
