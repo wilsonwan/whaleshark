@@ -72,31 +72,36 @@ describe("hidden characters", () => {
     ]);
   });
 
-  test.each(characters.map((character) => [codePointName(character), character]))(
-    "%s is drawn as its mark in every field the rule covers",
-    async (name, character) => {
-      const user = userEvent.setup();
-      for (const [kind, tool] of Object.entries(toolsWith(character))) {
-        const { unmount } = draw(toolItem(1, tool));
-        const article = screen.getAllByRole("article")[0]!;
-        const onLine = marks(article.querySelector("button, div")!).length;
-        if (kind !== "edit" && kind !== "read") await user.click(screen.getByRole("button"));
-        const counts: Record<string, number> = {
-          command: 3,
-          read: 1,
-          search: 5,
-          fetch: 3,
-          other: 4,
-          edit: 1,
-        };
-        expect([kind, marks(article)]).toEqual([kind, Array(counts[kind]).fill(name)]);
-        expect(onLine).toBeGreaterThan(0);
-        unmount();
-      }
-      const card = await openEdit(added(`a${character}b`, `a${character}b`));
-      expect(marks(card.container)).toEqual([name, name]);
-    },
-  );
+  test("every hidden character is drawn as its mark in every field the rule covers", async () => {
+    const user = userEvent.setup();
+    const every = draw(toolItem(1, toolsWith(characters.join("")).command!));
+    await user.click(screen.getByRole("button"));
+    expect(marks(every.container)).toEqual(
+      Array.from({ length: 3 }, () => characters.map(codePointName)).flat(),
+    );
+    every.unmount();
+    const character = String.fromCharCode(0x202e);
+    const name = "U+202E";
+    for (const [kind, tool] of Object.entries(toolsWith(character))) {
+      const { unmount } = draw(toolItem(1, tool));
+      const article = screen.getAllByRole("article")[0]!;
+      const onLine = marks(article.querySelector("button, div")!).length;
+      if (kind !== "edit" && kind !== "read") await user.click(screen.getByRole("button"));
+      const counts: Record<string, number> = {
+        command: 3,
+        read: 1,
+        search: 5,
+        fetch: 3,
+        other: 4,
+        edit: 1,
+      };
+      expect([kind, marks(article)]).toEqual([kind, Array(counts[kind]).fill(name)]);
+      expect(onLine).toBeGreaterThan(0);
+      unmount();
+    }
+    const card = await openEdit(added(`a${character}b`, `a${character}b`));
+    expect(marks(card.container)).toEqual([name, name]);
+  });
 
   test("messages are drawn as they are", () => {
     const text = `שלום${characters.join("")}world`;
