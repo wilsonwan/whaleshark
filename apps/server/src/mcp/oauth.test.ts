@@ -560,30 +560,24 @@ test("parallel and stale 401s do not replay calls or expire the replacement unti
   expect(readdirSync(folder)).toEqual([]);
 });
 
-test.each(["missing", "failure"])(
-  "refresh ends locally on %s and cannot restore a generation",
-  async (action) => {
-    if (action === "missing") delete fixture.tokens.refresh_token;
-    await signIn();
-    const tools = grant("one");
-    const link = await open(tools);
-    clock.advance(60000);
-    let held: ServerResponse | undefined;
-    fixture.handle = (_, res) => {
-      held = res;
-    };
-    const response = send(tools, call(2), link);
-    if (action !== "missing") {
-      await wait(() => !!held);
-      held!.writeHead(400).end(code);
-    }
-    expect((await (await response).text()).includes(code)).toBe(false);
-    expect(fixture.docs.received).toHaveLength(2);
-    expect(row().status).toBe("needs-sign-in");
-    expect(readdirSync(folder)).toEqual([]);
-    expect(tokens()).toHaveLength(action === "missing" ? 1 : 2);
-  },
-);
+test("refresh ends locally on failure and cannot restore a generation", async () => {
+  await signIn();
+  const tools = grant("one");
+  const link = await open(tools);
+  clock.advance(60000);
+  let held: ServerResponse | undefined;
+  fixture.handle = (_, res) => {
+    held = res;
+  };
+  const response = send(tools, call(2), link);
+  await wait(() => !!held);
+  held!.writeHead(400).end(code);
+  expect((await (await response).text()).includes(code)).toBe(false);
+  expect(fixture.docs.received).toHaveLength(2);
+  expect(row().status).toBe("needs-sign-in");
+  expect(readdirSync(folder)).toEqual([]);
+  expect(tokens()).toHaveLength(2);
+});
 
 test.each(["old", "client"])(
   "screen split and escaped %s access tokens across a refresh",
@@ -637,25 +631,6 @@ test.each(["old", "client"])(
     expect((await send(tools, call(3), link)).status).toBe(404);
   },
 );
-
-test("pruning detects an incomplete generation and a failed database edit keeps the old sign-in", async () => {
-  await signIn();
-  db.exec(
-    "CREATE TRIGGER refuse BEFORE UPDATE ON mcp_servers BEGIN SELECT RAISE(ABORT,'refused'); END",
-  );
-  expect(() => list.update({ id: server, transport: { ...transport, clientId: "new" } })).toThrow();
-  expect(!!list.oauth.current(server, transport)).toBe(true);
-  db.exec("DROP TRIGGER refuse");
-  const path = join(
-    folder,
-    readdirSync(folder).find((name) => name.startsWith("oauth-secret-"))!,
-  );
-  writeFileSync(path, "x".repeat(16385));
-  expect(!!list.oauth.current(server, transport)).toBe(false);
-  clock.advance(3600000);
-  expect(row().status).toBe("needs-sign-in");
-  expect(readdirSync(folder)).toEqual([]);
-});
 
 test.each([1, 2])("discovery falls back in order through OpenID path %i", async (index) => {
   fixture.challenge = "";

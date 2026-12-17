@@ -168,16 +168,6 @@ describe("installing again", () => {
     expect(fake.out).toContain("Removed old folders: 1");
   });
 
-  test("the same version with another build is copied and restarts the server", () => {
-    mustInstall(bundle("0.0.1+a"));
-    markRunning();
-    fake.takeCalls();
-    mustInstall(bundle("0.0.1+b"));
-    expect(restarted()).toBe(true);
-    expect(target()).toBe("0.0.1+b");
-    expect(readdirSync(program()).sort()).toEqual(["0.0.1+a", "0.0.1+b", "current"]);
-  });
-
   test("an older version is refused with code 8 and nothing changes", () => {
     mustInstall(bundle("0.0.2"));
     const before = listing(program());

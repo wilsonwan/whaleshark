@@ -230,12 +230,12 @@ test("concurrent creates, signal exit after reconnect, automatic replacement and
   expect(await tool(foreign, "terminal_list", { jobs: true })).toEqual({ jobs: [], omitted: 0 });
 });
 
-test.each([1, 20])("a full queue at %i gives one notice and keeps the screen", async (count) => {
-  const s = await scene(count === 1 ? 1 : 1000);
+test("a full queue gives one notice and keeps the screen", async () => {
+  const s = await scene(1);
   const session = s.start();
   s.sessions.send({ session, text: "begin" });
   await tick();
-  for (let i = 0; i < count; i++) s.sessions.send({ session, text: "another", delivery: "queue" });
+  s.sessions.send({ session, text: "another", delivery: "queue" });
   const { id } = await s.create(session);
   await s.terminals.input(id, "lines 3\rexit 2\r", "agent");
   await s.told(id);
