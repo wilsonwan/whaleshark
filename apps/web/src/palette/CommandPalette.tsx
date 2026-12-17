@@ -258,7 +258,6 @@ export function CommandPalette() {
   const mode = palette ? (fileMode ? "files" : "commands") : "";
   const [sameStopTarget, setStopTarget] = useState<() => boolean>();
   const [download, setDownload] = useState<() => void>();
-  const [available, setAvailable] = useState<Set<Command>>(() => new Set());
   const [current, setCurrent] = useState<string>();
   if (mode !== openedFor) {
     setOpenedFor(mode);
@@ -266,7 +265,6 @@ export function CommandPalette() {
       setStopTarget(() => captureStopTarget());
       const action = downloadAction();
       setDownload(() => action);
-      setAvailable(new Set(commands.filter((command) => command.available())));
       setCurrent(openedSession()?.session.id);
       setQuery("");
       setStep(null);
@@ -276,7 +274,7 @@ export function CommandPalette() {
     setStep(next);
     setQuery("");
   };
-  const canSwitch = useAgentPickerAvailable();
+  useAgentPickerAvailable();
   const filters = filterCommands(state, machines);
   const steps = [
     stepCommand("new-session", (state?.projects.length ?? 0) > 0),
@@ -285,10 +283,7 @@ export function CommandPalette() {
     stepCommand("connection", filters.length > 0),
     stepCommand("snooze", palette && canActOnOpenSession("snooze")),
   ].filter((command) => command.available());
-  const known = commands.filter((command) => {
-    if (palette && command.id === "session.moveToWorktree") return command.available();
-    return palette && command.id === "session.switchAgent" ? canSwitch : available.has(command);
-  });
+  const known = commands.filter((command) => palette && command.available());
   const every = [...known, ...steps, ...filters];
   const several = useSeveralMachines();
   const expandedGroups =

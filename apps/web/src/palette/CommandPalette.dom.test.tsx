@@ -322,6 +322,22 @@ describe("session commands", () => {
     };
   }
 
+  test("a command's availability follows the session while the palette stays open", async () => {
+    const { user, source } = start([session("a", { title: "Finished task", state: "done" })]);
+    await user.click(screen.getByRole("button", { name: /^Finished task,/ }));
+    const dialog = await openPalette(user);
+    await waitFor(() => expect(titles()).toContain("Compact the conversation"));
+    act(() =>
+      source.put({ sessions: [session("a", { title: "Finished task", state: "working" })] }),
+    );
+    await waitFor(() => expect(titles()).not.toContain("Compact the conversation"));
+    act(() => source.put({ sessions: [session("a", { title: "Finished task", state: "done" })] }));
+    await waitFor(() => expect(titles()).toContain("Compact the conversation"));
+    act(() => source.put({ sessions: [session("a", { title: "Finished task", state: "idle" })] }));
+    await waitFor(() => expect(titles()).not.toContain("Compact the conversation"));
+    expect(screen.getByRole("dialog", { name: "Command palette" })).toBe(dialog);
+  });
+
   test("the command menu archives the open session, never preselected, with Undo in the sidebar, and snoozes it for a chosen time, with Undo", async () => {
     const { user, archive, unarchive, snooze } = startWith([
       session("a", { title: "Finished task" }),
