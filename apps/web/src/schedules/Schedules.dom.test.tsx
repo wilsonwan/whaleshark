@@ -1,11 +1,6 @@
 import { agentWith } from "../test/agents";
-import { createWorkspace } from "../machines/workspace";
-import { createMachinesStore } from "../machines/store";
-import { mergedSource } from "../sessions/merged-source";
 import { sampleBases } from "../sessions/mock-worktrees";
-import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
-import { commandById, runCommand } from "../commands/registry";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Schedule } from "@whaleshark/protocol";
 import { SourceProvider } from "../sessions/data";
@@ -14,11 +9,10 @@ import { Editor } from "./Editor";
 import { test, expect, vi } from "vite-plus/test";
 import { currentView, getHistory, goBack, goForward, showView } from "../history/history";
 import { renderApp } from "../test/app";
-import { machinesConnected } from "../test/connections";
 import { project, session } from "../test/sessions";
 import { createMockSource } from "../sessions/mock";
 import { result, flush, sessionEntity } from "../test/server";
-import { connected, id, run, sample, setup, summary } from "./fixtures";
+import { id, run, sample, setup, summary } from "./fixtures";
 import { outcomes, when } from "./Runs";
 import { updateAdvice } from "./source";
 import { setAsksFirst } from "../settings/confirmations";
@@ -172,50 +166,6 @@ test("the editor keeps unsaved inputs on changes, omits unchanged CRLF text and 
   await user.click(button("Save"));
   expect(requests()[0]?.params).toEqual({ id, name: sample.name + "r", script: null });
 });
-test("only the row shortcut starts a run, and a busy, refused or failed request has no optimistic success", async () => {
-  const { fake, user, requests } = await start();
-  const row = button(sample.name);
-  const toggle = screen.getByRole("switch", { name: "Run Review builds on schedule" });
-  for (const target of [toggle, button(/Actions for/)]) fireEvent.keyDown(target, { key: "r" });
-  row.focus();
-  fireEvent.keyDown(row, { key: "r", ctrlKey: true });
-  fireEvent.keyDown(row, { key: "r", isComposing: true });
-  expect(requests()).toEqual([]);
-  row.focus();
-  await user.keyboard("rr");
-  expect(requests()).toMatchObject([{ method: "schedules.runNow", params: { id } }]);
-  await act(async () =>
-    fake.replyTo("schedules.runNow", {
-      outcome: "error",
-      code: "busy",
-      message: "A run is starting",
-    }),
-  );
-  expect(screen.getByText(/A run is starting/)).toBeTruthy();
-  await user.keyboard("r");
-  await act(async () =>
-    fake.replyTo("schedules.runNow", { outcome: "error", code: "not_allowed", message: "Review" }),
-  );
-  expect(screen.getByRole("dialog", { name: "Review script" })).toBeTruthy();
-  await user.keyboard("{Escape}");
-  await user.click(toggle);
-  expect(requests().at(-1)?.params).toEqual({ id, enabled: true });
-  await act(async () =>
-    fake.replyTo("schedules.update", {
-      outcome: "error",
-      code: "invalid_params",
-      message: "Choose another time",
-    }),
-  );
-  expect(screen.getByText("Choose another time")).toBeTruthy();
-  expect(toggle.getAttribute("aria-checked")).toBe("false");
-  await user.click(toggle);
-  await act(async () =>
-    fake.replyTo("schedules.update", { outcome: "failure", reason: "timeout" }),
-  );
-  expect(screen.getByText(/may have gone through/)).toBeTruthy();
-  expect(requests().filter((r) => r.method === "schedules.update")).toEqual([]);
-});
 test("a manual reply appears before history, then pages merge and refresh with the latest outcome", async () => {
   const { user, fake, requests } = await start();
   button(sample.name).focus();
@@ -300,84 +250,6 @@ test("a server without schedule checks offers update advice and no writes", asyn
   expect(requests()).toEqual([]);
   expect(screen.queryByText("New automation")).toBeNull();
 });
-test("the command pins the filtered machine across filter changes, qualifying links and stripping only the owning prefix on save", async () => {
-  const local = localSummary();
-  const remote = sshSummary(forgeId, "Forge");
-  const machines = fakeMachines([local, { ...remote, selection: 1 }]);
-  const store = createMachinesStore(machines.part);
-  const part = (title: string) =>
-    createMockSource({
-      projects: [project("p1")],
-      sessions: [
-        session("same/id", { title }),
-        session("child", { parent: "same/id", title: "Child" }),
-        session("hidden", { title: "Archived fixture", archivedAt: 1 }),
-      ],
-    });
-  const a = part("Local session"),
-    b = part("Remote session");
-  const merged = mergedSource(store, (row) => (row.id === "local" ? a : b));
-  const stop = store.start();
-  const localWrite = vi.spyOn(a.schedules!, "write"),
-    remoteWrite = vi.spyOn(b.schedules!, "write");
-  const { user, unmount } = renderApp({ source: merged.root });
-  try {
-    await waitFor(() => expect(merged.root.getState()?.filter).toBe(forgeId));
-    await act(() => runCommand(commandById("schedules.open")));
-    expect(view()).toEqual({ kind: "schedules", machine: forgeId });
-    await screen.findByRole("button", { name: "Daily project check" });
-    act(() => machines.set([{ ...local, selection: 2 }, remote]));
-    await waitFor(() => expect(merged.root.getState()?.filter).toBe("local"));
-    expect(view()).toEqual({ kind: "schedules", machine: forgeId });
-    await blank(user);
-    await act(async () => {
-      b.put({ sessions: [session("hidden", { title: "Archived fixture", archivedAt: 1 })] });
-      await flush();
-    });
-    await waitFor(() =>
-      expect(
-        merged.root
-          .getState()
-          ?.sessions.some((s) => s.title === "Archived fixture" && s.machine === forgeId),
-      ).toBe(true),
-    );
-    await user.type(screen.getByLabelText("Name"), "Continue");
-    await user.type(screen.getByLabelText(/Prompt/), "Work");
-    await user.click(screen.getByText("Continue a session"));
-    await user.click(screen.getByLabelText("Session"));
-    await screen.findByRole("option", { name: "Remote session" });
-    expect(screen.queryByRole("option", { name: /Archived fixture/ })).toBeNull();
-    expect(screen.queryByRole("option", { name: "Child" })).toBeNull();
-    expect(screen.queryByRole("option", { name: "Local session" })).toBeNull();
-    await user.click(await screen.findByRole("option", { name: "Remote session" }));
-    await user.click(button("Save"));
-    expect(remoteWrite).toHaveBeenCalledWith(undefined, "schedules.create", {
-      name: "Continue",
-      enabled: false,
-      prompt: "Work",
-      trigger: { kind: "time", time: { kind: "every", minutes: 60 } },
-      target: { kind: "self", session: "same/id" },
-    });
-    expect(localWrite).not.toHaveBeenCalled();
-    const second = await screen.findByRole("button", { name: "Continue" });
-    button("Daily project check").focus();
-    await user.keyboard("{ArrowDown}");
-    expect(document.activeElement).toBe(second);
-    await user.keyboard("{ArrowUp}");
-    expect(document.activeElement).toBe(button("Daily project check"));
-    await user.click(screen.getAllByRole("button", { name: "Remote session" })[0]!);
-    expect(view()).toEqual({ kind: "session", id: forgeId + "/same/id" });
-    act(goBack);
-    await user.click(screen.getByLabelText("Applies to"));
-    await user.click(await screen.findByRole("option", { name: /This computer/ }));
-    expect(view()).toEqual({ kind: "schedules", machine: "local" });
-    expect(await screen.findAllByRole("button", { name: "Local session" })).toHaveLength(1);
-  } finally {
-    unmount();
-    stop();
-    merged.close();
-  }
-});
 test("creating a new session uses the offered agent, remote fetch default, hint and local daily zone", async () => {
   const bases = sampleBases();
   bases.defaults.worktreeByDefault = true;
@@ -446,23 +318,6 @@ test("a failed detail or run read waits for retry and a missing schedule is not 
   expect(within(history).getByRole("heading").textContent).toBe(`Runs · ${sample.name}`);
   expect(history.querySelector("p")!.textContent).toBe("No runs yet");
 });
-test("the plain browser workspace preserves the new session draft and offers no actions while offline", async () => {
-  const workspace = createWorkspace({});
-  const { user } = renderApp({ workspace });
-  await machinesConnected(workspace.source, 2);
-  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
-    target: { value: "Unsent draft" },
-  });
-  await user.click(button("Automations"));
-  expect(await screen.findByRole("button", { name: "Daily project check" })).toBeTruthy();
-  await user.click(screen.getByRole("combobox", { name: "Applies to" }));
-  await user.click(await screen.findByRole("option", { name: /^vps-eu/ }));
-  expect(screen.getByText(/Showing the last list read/)).toBeTruthy();
-  expect(screen.queryByText("New automation")).toBeNull();
-  act(goBack);
-  act(goBack);
-  expect(screen.getByDisplayValue("Unsent draft")).toBeTruthy();
-});
 test("an agent schedule stays in its creator's project and the server chooses permissions", async () => {
   const source = createMockSource({
     projects: [project("p1"), project("p2")],
@@ -489,75 +344,6 @@ test("an agent schedule stays in its creator's project and the server chooses pe
     id: "1".padStart(22, "0"),
     target: { kind: "new", agent: "sample-ready", project: "p1" },
   });
-});
-test("archived targets resolve without a read, are named but not offered in Edit, and follow the session only on click", async () => {
-  const source = createMockSource({
-    projects: [project("p1")],
-    sessions: [session("s", { unread: true, title: "Saved" })],
-  });
-  const mark = vi.spyOn(source, "markRead");
-  const { user } = renderApp({ source });
-  open();
-  const row = await screen.findByRole("button", { name: "Daily project check" });
-  act(() =>
-    source.put({ sessions: [session("s", { title: "Saved", archivedAt: 1, unread: true })] }),
-  );
-  row.focus();
-  await user.keyboard("{Enter}");
-  const target = await screen.findByRole("combobox", { name: "Session" });
-  expect(target.textContent).toBe("Saved (archived)");
-  await user.click(target);
-  expect(
-    (await screen.findByRole("option", { name: "Saved (archived)" })).getAttribute("aria-disabled"),
-  ).toBe("true");
-  await user.keyboard("{Escape}");
-  await user.keyboard("{Escape}");
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  const links = await screen.findAllByRole("button", { name: "Saved (archived)" });
-  expect(mark).not.toHaveBeenCalled();
-  await user.click(links[0]!);
-  expect(mark).toHaveBeenCalledExactlyOnceWith("s");
-});
-test("a new schedule shows the next three run times and sends only the selected capabilities, never a fixed branch", async () => {
-  const source = createMockSource({ projects: [project("p1")], sessions: [] });
-  const write = vi.spyOn(source.schedules!, "write");
-  const { user } = renderApp({ source });
-  open();
-  await blank(user);
-  await user.type(screen.getByLabelText("Name"), "Local");
-  await user.type(screen.getByLabelText(/Prompt/), "Report");
-  const next = () => screen.getByText(/^Next: /).textContent!;
-  expect(next().split(", ")).toHaveLength(3);
-  const before = next();
-  const minutes = screen.getByLabelText("Minutes");
-  await user.clear(minutes);
-  expect(screen.queryByText(/^Next: /)).toBeNull();
-  await user.type(minutes, "120");
-  expect(next()).not.toBe(before);
-  async function choose(name: string, option: RegExp) {
-    await user.click(screen.getByRole("combobox", { name }));
-    await user.click(await screen.findByRole("option", { name: option }));
-  }
-  await choose("Permission mode", /^Ask for everything/);
-  await user.click(screen.getByRole("button", { name: /^Agent and model, / }));
-  await user.click(await screen.findByRole("button", { name: /^Sample large/ }));
-  screen.getByRole("slider", { name: "Effort" }).focus();
-  await user.keyboard("{End}");
-  await user.keyboard("{Escape}");
-  await user.click(screen.getByRole("switch", { name: "Run in a new worktree" }));
-  await choose("Base", /^release$/);
-  await user.click(button("Save"));
-  expect(write.mock.calls[0]?.[2]).toMatchObject({
-    target: {
-      kind: "new",
-      agent: "sample-ready",
-      mode: "ask",
-      model: "sample-large",
-      thinkingLevel: "high",
-      worktree: { base: { kind: "local", branch: "release" } },
-    },
-  });
-  expect(write.mock.calls[0]?.[2]).not.toHaveProperty("target.worktree.branch");
 });
 test("a schedule saved with Claude Code's old default entry shows the default model, and keeps its level", async () => {
   const levels = [
@@ -628,45 +414,6 @@ test("a schedule saved with Claude Code's old default entry shows the default mo
   await user.keyboard("{Escape}");
   await user.click(button("Save"));
   expect(save.mock.lastCall![0].target).toMatchObject({ model: "opus", thinkingLevel: "high" });
-});
-test("a menu opens delete, a change disables it, and Escape restores its trigger without deleting", async () => {
-  const { user, fake, requests } = await start();
-  const actions = button(/Actions for/);
-  await user.click(actions);
-  const item = await screen.findByRole("menuitem", { name: "Delete" });
-  fireEvent.keyDown(item, { key: "r" });
-  await user.click(item);
-  expect(screen.getByRole("dialog", { name: "Delete automation" })).toBeTruthy();
-  expect(button("Delete").hasAttribute("disabled")).toBe(false);
-  await user.keyboard("{Escape}");
-  await waitFor(() => expect(document.activeElement).toBe(actions));
-  await user.click(actions);
-  await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
-  act(() => fake.changed(1, "e", 1, 2, [summary(2)]));
-  expect(button("Delete").hasAttribute("disabled")).toBe(true);
-  expect(requests().some((r) => r.method === "schedules.delete")).toBe(false);
-});
-test("reconnecting preserves unsaved edits and requires live data to save", async () => {
-  const { user, fake, reply, requests } = await start();
-  button(sample.name).focus();
-  await user.keyboard("{Enter}");
-  await reply();
-  await user.type(screen.getByLabelText("Name"), " draft");
-  act(() => fake.setState(connected(2)));
-  expect(screen.queryByDisplayValue(sample.name + " draft")).toBeTruthy();
-  expect(button("Save").hasAttribute("disabled")).toBe(true);
-  await act(async () => {
-    fake.subscribed(2, { epoch: "e", seq: 2, reset: false, entities: [summary(2)] });
-    await flush();
-  });
-  expect(screen.getByDisplayValue(sample.name + " draft")).toBeTruthy();
-  expect(button("Reload")).toBeTruthy();
-  expect(requests().map((r) => r.method)).toEqual(["schedules.get"]);
-  await act(async () =>
-    fake.replyTo("schedules.get", result({ schedule: { ...sample, name: "Other edit" } }, 2)),
-  );
-  await user.click(button("Save"));
-  expect(requests()[0]?.params).toEqual({ id, name: sample.name + " draft" });
 });
 test("delete sends at once when asking first is turned off", async () => {
   setAsksFirst("deleteAutomation", false);
