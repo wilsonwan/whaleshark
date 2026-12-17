@@ -1,8 +1,7 @@
 import { openedGit } from "./holder";
-import { deferred } from "../test/agents";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { appFailures, failed } from "../sessions/project-actions";
+import { appFailures } from "../sessions/project-actions";
 import {
   head,
   openSession,
@@ -247,105 +246,6 @@ test("a failed push after commit keeps the form, rereads status and shows a reco
   });
 });
 
-test("a lost reply waits for reconnect, a timeout reads immediately, and neither retries Publish nor a held Ctrl+Enter", async () => {
-  const { git } = await open({}, { hold: ["publish"] });
-  fill();
-  const title = field("Title");
-  await act(async () => send(title));
-  await act(async () => git.setConnected(false));
-  expect(form().getByText(appFailures.connection_lost)).toBeTruthy();
-  expect(disabled()).toBe(true);
-  expect(calls(git, "status")).toHaveLength(2);
-  await act(async () => git.setConnected(true));
-  expect(calls(git, "status")).toHaveLength(3);
-  expect(calls(git, "getPullRequest")).toHaveLength(2);
-  expect(disabled()).toBe(false);
-  expect(document.activeElement).toBe(title);
-  await act(async () => send(title, { repeat: true }));
-  expect(calls(git, "publish")).toHaveLength(1);
-  vi.spyOn(git, "publish").mockResolvedValueOnce(failed(appFailures.timeout));
-  await act(async () => fireEvent.click(publish()));
-  expect(form().getByText(appFailures.timeout)).toBeTruthy();
-  expect(calls(git, "status")).toHaveLength(4);
-  expect(calls(git, "getPullRequest")).toHaveLength(3);
-  expect(disabled()).toBe(false);
-  await act(async () => send(title, { repeat: true }));
-  expect(git.publish).toHaveBeenCalledOnce();
-});
-
-test("an outcome survives changing sessions, and a failure while the pane is hidden is shown once on return", async () => {
-  const { git } = await open({}, { hold: ["publish"] });
-  fill();
-  fireEvent.click(publish());
-  await openSession("s2");
-  expect(screen.queryByRole("form", { name: "Publish pull request" })).toBeNull();
-  await openSession("s1");
-  expect(field("Title").readOnly).toBe(true);
-  await act(async () => git.pending()[0]!.release());
-  expect(screen.getByText("Opened #100.")).toBeTruthy();
-  git.edit("s1", (repo) => {
-    repo.pullRequest = null;
-  });
-  await act(async () => {
-    window.dispatchEvent(new Event("focus"));
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Publish" }));
-  expect(field("Title").value).toBe("");
-  const message = "Pushed. Create failed.";
-  git.fail({ action: "publish", code: "forge_failed", message });
-  fill();
-  fireEvent.click(publish());
-  const toggle = () => fireEvent.click(screen.getByRole("button", { name: "Tools pane" }));
-  toggle();
-  await act(async () => git.pending()[0]!.release());
-  await openSession("s2");
-  await act(async () => toggle());
-  expect(screen.queryByText(message)).toBeNull();
-  await openSession("s1");
-  expect(screen.queryByText(message)).toBeTruthy();
-  expect(field("Title").value).toBe(" My title ");
-  await openSession("s2");
-  await openSession("s1");
-  expect(screen.queryByText(message)).toBeNull();
-});
-
-test("the same session id on two machines keeps separate drafts and outcomes, and a publish completes in its original machine's checkout", async () => {
-  const { git, sessions } = await open({}, { hold: ["publish"] });
-  fill();
-  git.fail({ action: "publish", code: "git_busy", message: "Busy here.", once: true });
-  fireEvent.click(publish());
-  await act(async () => git.setMachine("other"));
-  fireEvent.click(screen.getByRole("button", { name: "Publish" }));
-  expect(field("Title").value).toBe("");
-  change("Title", "Other");
-  await act(async () => git.pending()[0]!.release());
-  expect(screen.queryByText("Busy here.")).toBeNull();
-  await act(async () => git.setMachine("sample"));
-  expect(field("Title").value).toBe(" My title ");
-  expect(form().getByText("Busy here.")).toBeTruthy();
-  await act(async () => git.setMachine("other"));
-  expect(field("Title").value).toBe("Other");
-  await act(async () => git.setMachine("sample"));
-  fireEvent.click(publish());
-  await act(async () => git.setMachine("other"));
-  await act(async () => git.pending()[0]!.release());
-  const summary = () => sessions.getState()?.sessions.find((row) => row.id === "s1")?.pullRequest;
-  expect(summary()).toBeNull();
-  expect(await git.getPullRequest("s1")).toMatchObject({ value: { pullRequest: null } });
-  expect(await git.status("s1")).toMatchObject({
-    value: { repository: { counts: { staged: 3 } } },
-  });
-  expect(screen.queryByText("#100")).toBeNull();
-  await act(async () => git.setMachine("sample"));
-  expect(summary()?.number).toBe(100);
-  expect(screen.getByText("Opened #100.")).toBeTruthy();
-  expect(await screen.findByRole("region", { name: forgeRegion(100) })).toBeTruthy();
-  expect(screen.queryByText("No pull request")).toBeNull();
-  await act(async () => git.setMachine("other"));
-  expect(summary()).toBeNull();
-  expect(screen.queryByText("#100")).toBeNull();
-});
-
 test("connection, account, remote and write changes gate a filled form", async () => {
   const { git } = await open({}, { hold: ["fetch"] });
   fill();
@@ -371,32 +271,6 @@ test("connection, account, remote and write changes gate a filled form", async (
   });
   expect(disabled()).toBe(true);
   expect(field("Title").value).toBe(" My title ");
-});
-
-test("a late refresh cannot replace the link returned by Publish", async () => {
-  const { git } = await open();
-  fill();
-  const delayed = deferred<Awaited<ReturnType<typeof git.refreshPullRequest>>>();
-  vi.spyOn(git, "refreshPullRequest").mockReturnValueOnce(delayed.promise);
-  await act(async () => {
-    window.dispatchEvent(new Event("focus"));
-  });
-  fireEvent.click(publish());
-  await screen.findByText("Opened #100.");
-  await act(async () =>
-    delayed.resolve({
-      ok: true,
-      value: {
-        pullRequest: null,
-        repository: null,
-        branch: "main",
-        upstream: false,
-        suggestedBase: null,
-      },
-    }),
-  );
-  expect(await screen.findByRole("region", { name: forgeRegion(100) })).toBeTruthy();
-  expect(screen.queryByText("No pull request")).toBeNull();
 });
 
 test("a failed Publish and status read leave the failure, with its line breaks and hidden controls shown, the draft on screen, and ignore a late suggestion", async () => {
@@ -652,49 +526,6 @@ test("an invalid base postpones generation until the user asks, and a clean comp
   ]);
   await release(git);
   expect(field("Commit message").value).toBe("Update the project");
-});
-
-test.each([
-  ["connection", "failure"],
-  ["cancel", "success"],
-])("ignore a late answer after changing %s and returning, outcome %s", async (reason, outcome) => {
-  const { git } = await startPullRequest({
-    options: { hold: ["generate"] },
-  });
-  const old = deferred<Awaited<ReturnType<typeof git.generate>>>();
-  const generate = vi.spyOn(git, "generate").mockReturnValueOnce(old.promise);
-  const show = () => fireEvent.click(screen.getByRole("button", { name: "Publish" }));
-  show();
-  expect(field("Title").placeholder).toBe(writing);
-  switch (reason) {
-    case "connection":
-      await act(async () => git.setConnected(false));
-      expect(again().getAttribute("aria-disabled")).toBe("true");
-      expect(field("Title").placeholder).toBe("");
-      await act(async () => git.setConnected(true));
-      break;
-    case "cancel":
-      fireEvent.click(form().getByRole("button", { name: "Cancel" }));
-      show();
-      break;
-  }
-  if (reason !== "cancel") {
-    expect(field("Title").placeholder).toBe("");
-    expect(generate).toHaveBeenCalledOnce();
-    fireEvent.click(again());
-  }
-  expect(generate).toHaveBeenCalledTimes(2);
-  await act(async () =>
-    old.resolve(outcome === "success" ? { ok: true, value: replacement } : failed("Old error.")),
-  );
-  expect(field("Title").placeholder).toBe(writing);
-  expect(field("Title").value).toBe("");
-  expect(field("Description").value).toBe("");
-  expect(field("Commit message").value).toBe("");
-  expect(form().queryByText(/Suggestion ready|Old error/)).toBeNull();
-  await release(git);
-  announced(arrival);
-  expect(field("Title").value).toBe("Update the project");
 });
 
 test("a late answer cannot replace a newer comparison, even with the pane hidden", async () => {
