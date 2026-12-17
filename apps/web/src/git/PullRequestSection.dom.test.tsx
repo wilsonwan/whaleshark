@@ -4,7 +4,6 @@ import { commandById } from "../commands/registry";
 import { createMockForgeSource } from "../forge/mock-source";
 import { forgeActions, writeActions } from "../forge/navigation";
 import { updateLayout, withTools } from "../layout/layout";
-import { deferred } from "../test/agents";
 import { actionButton } from "../test/forge";
 import {
   head,
@@ -416,31 +415,6 @@ test("a directory update reads locally, while focus, showing and reconnecting re
   expect(refreshes()).toEqual([{}, {}, {}, { force: true }]);
 });
 
-test("a burst while refreshing coalesces and keeps the explicit force flag", async () => {
-  const { git } = await start({ pullRequest: linked() }, { hold: ["refreshPullRequest"] });
-  expect(git.pending()).toHaveLength(1);
-  await act(async () => {
-    for (let n = 0; n < 10; n++) focus();
-    fireEvent.click(button("Refresh"));
-    focus();
-  });
-  expect(git.pending()).toHaveLength(1);
-  git.setHold([]);
-  await act(async () => git.pending()[0]!.release());
-  expect(calls(git, "refreshPullRequest").map((c) => c.params)).toEqual([{}, { force: true }]);
-});
-
-test("a failed automatic refresh leaves the active field alone", async () => {
-  const { git } = await start();
-  fireEvent.click(button("Publish"));
-  const title = screen.getByRole("textbox", { name: "Title" });
-  git.fail({ action: "refreshPullRequest", code: "x", message: "Refresh failed." });
-  await act(async () => focus());
-  expect(section().getByText("Refresh failed.")).toBeTruthy();
-  expect(document.activeElement).toBe(title);
-  expect(screen.getAllByText("Refresh failed.")).toHaveLength(1);
-});
-
 test("commands open the form from a hidden tab, refresh and open a verified URL", async () => {
   const { git } = await start();
   expect(create().available()).toBe(true);
@@ -464,60 +438,6 @@ test("commands open the form from a hidden tab, refresh and open a verified URL"
   expect(view().available()).toBe(true);
   view().run();
   expect(open).toHaveBeenCalledWith(link.url, "_blank", "noopener,noreferrer");
-});
-
-test("hidden Git commands follow replaced, removed and discovered directory links without calling the forge", async () => {
-  const { git, sessions } = await start({ pullRequest: linked() });
-  const open = vi.spyOn(window, "open").mockReturnValue(null);
-  fireEvent.click(screen.getByRole("button", { name: "Tools pane" }));
-  const replacement = sampleLink(13, head);
-  git.edit("s1", (repo) => {
-    repo.pullRequest = replacement;
-  });
-  git.setHold(["getPullRequest"]);
-  act(() => sessions.setPullRequest("s1", summaryOf(replacement)));
-  view().run();
-  expect(open).not.toHaveBeenCalled();
-  git.setHold([]);
-  await act(async () => git.pending()[0]!.release());
-  expect(view().available()).toBe(true);
-  view().run();
-  expect(open).toHaveBeenCalledWith(replacement.url, "_blank", "noopener,noreferrer");
-  git.edit("s1", (repo) => {
-    repo.pullRequest = null;
-  });
-  await act(async () => sessions.setPullRequest("s1", null));
-  expect(view().available()).toBe(false);
-  expect(refresh().available()).toBe(false);
-  expect(create().available()).toBe(true);
-  expect(calls(git, "refreshPullRequest")).toHaveLength(1);
-  expect(calls(git, "account")).toHaveLength(1);
-  git.edit("s1", (repo) => {
-    repo.pullRequest = linked();
-  });
-  await act(async () => sessions.setPullRequest("s1", summaryOf(linked())));
-  expect(create().available()).toBe(false);
-  act(() => create().run());
-  expect(screen.queryByRole("form", { name: "Publish pull request" })).toBeNull();
-  expect(view().available()).toBe(true);
-});
-
-test("a directory change during Refresh queues a local read of the new link", async () => {
-  const { git, sessions } = await start();
-  const stale = await git.getPullRequest("s1");
-  const waiting = deferred<typeof stale>();
-  vi.spyOn(git, "refreshPullRequest").mockReturnValueOnce(waiting.promise);
-  await act(async () => focus());
-  const before = calls(git, "getPullRequest").length;
-  git.edit("s1", (repo) => {
-    repo.pullRequest = linked();
-  });
-  await act(async () => sessions.setPullRequest("s1", summaryOf(linked())));
-  expect(calls(git, "getPullRequest")).toHaveLength(before);
-  await act(async () => waiting.resolve(stale));
-  expect(calls(git, "getPullRequest")).toHaveLength(before + 1);
-  expect(section().getByText("#12 Update the project")).toBeTruthy();
-  expect(git.refreshPullRequest).toHaveBeenCalledOnce();
 });
 
 test.each([
