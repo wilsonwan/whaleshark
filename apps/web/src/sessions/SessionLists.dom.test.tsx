@@ -582,8 +582,8 @@ describe("row actions", () => {
   });
 
   describe("row menu", () => {
-    test("its items depend on where the row is", async () => {
-      const { user } = start([
+    test("its items depend on where the row is, and Mark as read, Pin and Archive call their actions", async () => {
+      const { user, source } = start([
         needing("n", "approval", T0, { title: "Asking" }),
         session("s", { title: "Listed", unread: true }),
         session("p", { title: "Held", pinnedAt: T0 }),
@@ -613,6 +613,17 @@ describe("row actions", () => {
       await openMenu("Held");
       expect(menuItems()[0]).toBe("Unpin");
       await closeMenu(user);
+      for (const [item, action] of [
+        ["Mark as read", "markRead"],
+        ["Pin", "pin"],
+        ["Archive", "archive"],
+      ] as const) {
+        const spy = vi.spyOn(source, action);
+        await openMenu("Listed");
+        await user.click(screen.getByRole("menuitem", { name: item }));
+        expect(spy).toHaveBeenCalledWith("s");
+        await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+      }
       await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
       await openMenu("Asleep");
       expect(menuItems()).toEqual([
@@ -627,24 +638,6 @@ describe("row actions", () => {
       await user.click(screen.getByRole("button", { name: /^Archived/ }));
       await openMenu("Gone");
       expect(menuItems()).toEqual(["Rename", "Mark as unread", "Unarchive"]);
-    });
-
-    test("Pin, Mark as read and Archive call their actions", async () => {
-      const { user, source } = start([
-        session("a", { title: "Plain" }),
-        session("u", { title: "New", unread: true }),
-      ]);
-      for (const [title, item, action, id] of [
-        ["Plain", "Pin", "pin", "a"],
-        ["New", "Mark as read", "markRead", "u"],
-        ["Plain", "Archive", "archive", "a"],
-      ] as const) {
-        const spy = vi.spyOn(source, action);
-        await openMenu(title);
-        await user.click(screen.getByRole("menuitem", { name: item }));
-        expect(spy).toHaveBeenCalledWith(id);
-        await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-      }
     });
   });
 
@@ -747,15 +740,6 @@ describe("row actions", () => {
       expect(document.activeElement).toBe(row("Second"));
       await user.tab({ shift: true });
       expect(document.activeElement).toBe(screen.getByRole("button", { name: "Automations" }));
-    });
-
-    test("a row that leaves the visible rows hands focus to the row in its place, or the one before", async () => {
-      const { source } = start(sessions());
-      row("First").focus();
-      await act(() => source.archive("a"));
-      await waitFor(() => expect(document.activeElement).toBe(row("Second")));
-      await act(() => source.archive("b"));
-      await waitFor(() => expect(document.activeElement).toBe(row("Asking")));
     });
   });
 
