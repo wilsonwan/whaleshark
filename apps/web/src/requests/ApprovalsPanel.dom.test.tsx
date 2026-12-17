@@ -180,7 +180,7 @@ describe("hidden characters", () => {
   const name = (code: number) => `U+${code.toString(16).toUpperCase().padStart(4, "0")}`;
 
   test.each([0x202e])(
-    "U+%i is marked in each field of an approval, a trust request and a secret request, whose label stays plain",
+    "U+%i is marked in each field of an approval, a trust request that shows its folder in the code font with why, Trust and Don't trust, and a secret request, whose label stays plain",
     async (code) => {
       const hidden = String.fromCodePoint(code);
       const subject = { kind: "command", command: `cat a${hidden}b` } as const;
@@ -189,10 +189,20 @@ describe("hidden characters", () => {
       expect(marked()).toEqual([name(code)]);
       cleanup();
       const folder = `/code/a${hidden}b\u200b`;
-      start([asking({ ...trustRequest(), folder })]);
+      const trust = start([asking({ ...trustRequest(), folder })]);
+      const answer = vi.spyOn(trust.source, "answer");
       await open();
       expect(marked()).toEqual([name(code), "U+200B"]);
-      expect(queryPanel()!.querySelector("p.font-code")!.textContent).toBe(folder);
+      const trustRegion = panel("Trust this folder?");
+      expect(trustRegion.querySelector("p.font-code")!.textContent).toBe(folder);
+      expect(
+        within(trustRegion).getByText("Its scripts run only in a trusted folder."),
+      ).toBeTruthy();
+      expect(buttonNames(trustRegion)).toEqual(["Trust", "Don't trust"]);
+      const trustButton = within(trustRegion).getByRole("button", { name: "Trust" });
+      expect(trustButton.className).toContain("bg-btn-primary");
+      await trust.user.click(trustButton);
+      expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "trust", trusted: true });
       cleanup();
       const what = `**key**${hidden}`;
       start([asking({ ...secretRequest(), what, why: "Why\u200b" })]);
@@ -383,30 +393,14 @@ describe("a secret", () => {
   });
 });
 
-describe("trust", () => {
-  test("shows the folder in the code font and why, with Trust and Don't trust", async () => {
-    const { user, source } = start([asking(trustRequest())]);
-    const answer = vi.spyOn(source, "answer");
-    await open();
-    const region = panel("Trust this folder?");
-    expect(within(region).getByText("/code/p1").className).toContain("font-code");
-    expect(within(region).getByText("Its scripts run only in a trusted folder.")).toBeTruthy();
-    expect(buttonNames(region)).toEqual(["Trust", "Don't trust"]);
-    expect(within(region).getByRole("button", { name: "Trust" }).className).toContain(
-      "bg-btn-primary",
-    );
-    await user.click(within(region).getByRole("button", { name: "Trust" }));
-    expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "trust", trusted: true });
-  });
-});
-
 describe("answering", () => {
-  test("while the answer is on its way every button is busy and in the tab order, the clicked one shows a pending clock", async () => {
+  test("Deny sends a refusal, every button is busy and in the tab order while it is on its way, the clicked one shows a pending clock, and focus then moves to the composer", async () => {
     const { user, source } = start([asking(approvalRequest())]);
-    const { release } = holdAnswers(source);
+    const { spy, release } = holdAnswers(source);
     await open();
     const region = panel("Run a command");
-    await user.click(within(region).getByRole("button", { name: "Approve once" }));
+    await user.click(within(region).getByRole("button", { name: "Deny" }));
+    expect(spy).toHaveBeenCalledWith("a", "r1", { kind: "approval", choice: "deny" });
     const choices = ["Approve once", "Approve for session", "Deny"].map((name) =>
       within(region).getByRole("button", { name }),
     );
@@ -415,20 +409,11 @@ describe("answering", () => {
       expect(button.getAttribute("aria-busy")).toBe("true");
       expect(button.tabIndex).toBe(0);
     }
-    expect(choices[0]!.querySelector("[data-pending]")).not.toBeNull();
-    expect(choices[1]!.querySelector("[data-pending]")).toBeNull();
+    expect(choices[2]!.querySelector("[data-pending]")).not.toBeNull();
+    expect(choices[0]!.querySelector("[data-pending]")).toBeNull();
     expect(queryPanel()).not.toBeNull();
     await release();
     expect(queryPanel()).toBeNull();
-  });
-
-  test("Deny sends a refusal, and when the panel goes with focus inside it, focus moves to the composer", async () => {
-    const { user, source } = start([asking(approvalRequest())]);
-    const answer = vi.spyOn(source, "answer");
-    await open();
-    await user.click(screen.getByRole("button", { name: "Deny" }));
-    expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "approval", choice: "deny" });
-    await waitFor(() => expect(queryPanel()).toBeNull());
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message" }));
   });
 });
