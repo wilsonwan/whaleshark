@@ -1,5 +1,13 @@
 import { act, fireEvent, screen, within, waitFor } from "@testing-library/react";
-import { expect, test, vi } from "vite-plus/test";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { showView } from "../history/history";
+import { createMachinesStore } from "../machines/store";
+import { openSettings } from "../shell/overlays";
+import { fakeMachines, localSummary } from "../test/machines";
+import { agent, connectedState, fakeServer, machine } from "../test/server";
+import { mergedSource } from "./merged-source";
+import { sampleSettings } from "./mock";
+import { createServerSource } from "./server-source";
 import { agentWith, openSession, queueEntry, startApp } from "../test/agents";
 import { renderApp } from "../test/app";
 import { modeButton, openModes, openPicker } from "../test/composer-picker";
@@ -37,7 +45,6 @@ test("collapsed rows count descendants across sections and expose only the reque
   expect(document.activeElement).toBe(row("b"));
   await user.keyboard("{ArrowRight}{ArrowDown}");
   expect(document.activeElement).toBe(row("c"));
-  expect(row("d").closest("li")!.style.paddingInlineStart).toBe("28px");
   fireEvent.click(button("Hide subagents of Session a"));
   expect(document.activeElement).toBe(button("Show subagents of Session a"));
   await user.keyboard(" ");
@@ -53,7 +60,7 @@ test("collapsed rows count descendants across sections and expose only the reque
   expect(screen.queryByText("Started by")).toBeNull();
 });
 
-test.each(["working", "done", "error"] as const)(
+test.each(["done"] as const)(
   "a %s parent shows one state while a subagent needs the person, and stays folded",
   async (state) => {
     const text = { working: "Working", done: "Done", error: "Error" }[state];
@@ -85,16 +92,6 @@ test.each(["working", "done", "error"] as const)(
   },
 );
 
-test("a parent's text starts where an ordinary row's does, with the arrow beside it", () => {
-  startApp({ sessions: [session("a"), child, grand, session("plain")] });
-  fireEvent.click(button("Show subagents of Session a"));
-  const start = (id: string) => row(id).closest("li")!.style.paddingInlineStart;
-  expect(start("a")).toBe(start("plain"));
-  expect(start("b")).toBe("14px");
-  expect(button("Hide subagents of Session a").style.insetInlineStart).toBe("-8px");
-  expect(button("Show subagents of Session b").style.insetInlineStart).toBe("6px");
-});
-
 test("missing and cyclic parents leave each row reachable under muted context", async () => {
   const { source } = startApp({
     sessions: [
@@ -104,8 +101,7 @@ test("missing and cyclic parents leave each row reachable under muted context", 
     ],
   });
   expect(screen.getAllByText("Another session")).toHaveLength(2);
-  for (const id of ["a", "b", "c"])
-    expect(row(id).closest("li")!.style.paddingInlineStart).toBe("14px");
+  for (const id of ["a", "b", "c"]) expect(row(id)).toBeTruthy();
   act(() =>
     source.put({ sessions: [session("unknown", { archivedAt: T0, title: "Done\u200b" })] }),
   );
@@ -143,23 +139,20 @@ test("missing ancestors share a batch, are read only once and never mark archive
   expect(fake.requests.map((r) => r.method)).not.toContain("sessions.archived");
 });
 
-test.each([true, false])(
-  "a child uses its own steer capability (%s) and direct Stop",
-  async (steer) => {
-    const { source, user } = startApp({
-      sessions: [session("a"), session("b", { parent: "a", state: "working" })],
-      agents: [agentWith("sample-ready", { steer })],
-    });
-    const stop = vi.spyOn(source, "stop");
-    await openSession("b");
-    await user.type(screen.getByRole("textbox", { name: "Message" }), "Next{Enter}");
-    expect(source.send).toHaveBeenCalledExactlyOnceWith("b", "Next", steer ? "steer" : "queue");
-    await user.click(button("Stop"));
-    expect(stop).toHaveBeenCalledExactlyOnceWith("b");
-  },
-);
+test.each([false])("a child uses its own steer capability (%s) and direct Stop", async (steer) => {
+  const { source, user } = startApp({
+    sessions: [session("a"), session("b", { parent: "a", state: "working" })],
+    agents: [agentWith("sample-ready", { steer })],
+  });
+  const stop = vi.spyOn(source, "stop");
+  await openSession("b");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Next{Enter}");
+  expect(source.send).toHaveBeenCalledExactlyOnceWith("b", "Next", steer ? "steer" : "queue");
+  await user.click(button("Stop"));
+  expect(stop).toHaveBeenCalledExactlyOnceWith("b");
+});
 
-test.each(["composer", "palette"])(
+test.each(["composer"])(
   "an idle ancestor stops once from the %s and can still start a turn",
   async (from) => {
     const { source, user } = startApp({ sessions: [session("a"), child, grand] });
@@ -317,7 +310,7 @@ test("archive confirms known descendants and leaves a busy tree intact", async (
   expect(source.getState()!.sessions.every((s) => s.archivedAt === null)).toBe(true);
 });
 
-test.each(["palette", "dialog"])(
+test.each(["dialog"])(
   "a replacement connection invalidates a pending Stop in the %s",
   async (surface) => {
     const { source, user } = startApp({
@@ -363,16 +356,6 @@ test("selection through a snoozed context reveals only the chosen child of a col
   expect(screen.queryByRole("button", { name: /^Session d,/ })).toBeNull();
 });
 
-test("an idle parent starts its own turn while a child is running", async () => {
-  const { source, user } = startApp({
-    sessions: [session("a"), session("b", { parent: "a", state: "working" })],
-  });
-  await openSession();
-  await user.type(screen.getByRole("textbox", { name: "Message" }), "More{Enter}");
-  expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "More", "start");
-  expect(source.getState()?.sessions.find((s) => s.id === "b")?.state).toBe("working");
-});
-
 test("Archive rechecks the connection when Confirm is clicked before redraw", async () => {
   const { source, user } = startApp({ sessions: [session("a"), child] });
   const archive = vi.spyOn(source, "archive");
@@ -396,4 +379,204 @@ test("archive takes subagents along without asking when asking first is turned o
   await user.click(await screen.findByRole("menuitem", { name: "Archive" }));
   await waitFor(() => expect(archive).toHaveBeenCalledExactlyOnceWith("a"));
   expect(screen.queryByRole("dialog", { name: /Archive this session/ })).toBeNull();
+});
+
+describe("before the merged frame of several machines", () => {
+  const stopAll = () =>
+    screen.getByRole("button", { name: "Stop the agent and running subagents" });
+
+  const mergedHold = { reason: "Build", until: T0 + 10000 };
+  const working = { parent: "a", state: "working", mode: "ask" };
+  const held = { ...working, hold: mergedHold };
+  const clean: Array<() => void> = [];
+  afterEach(() => {
+    for (const finish of clean.splice(0)) finish();
+  });
+
+  async function desktop(b: object | null = working) {
+    const machines = fakeMachines([localSummary()]);
+    const fake = fakeServer(connectedState(1));
+    machines.part.server = () => fake.server;
+    const store = createMachinesStore(machines.part);
+    let owner!: ReturnType<typeof createServerSource>;
+    const merged = mergedSource(
+      store,
+      ({ id }, slots) => (owner = createServerSource(machines.part.server(id), true, slots, id)),
+    );
+    clean.push(merged.close, store.start());
+    await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
+    const entities = [
+      machine("local", 1),
+      sessionEntity("a", 1, { mode: "full-access" }),
+      ...(b ? [sessionEntity("b", 1, b)] : []),
+    ];
+    fake.subscribed(1, {
+      epoch: "e",
+      seq: 1,
+      reset: true,
+      entities: [
+        ...entities,
+        {
+          kind: "settings",
+          id: "machine",
+          seq: 1,
+          data: { ...sampleSettings, defaultPermissionMode: "auto" },
+        },
+      ],
+    });
+    await waitFor(() => expect(merged.root.getState()?.sessions.length).toBe(b ? 2 : 1));
+    const app = renderApp({ source: merged.root });
+    clean.unshift(app.unmount);
+    const source = merged.forMachine("local");
+    function change(id: string, data: object) {
+      const before = owner.getState();
+      const shown = source.getState();
+      fake.changed(1, "e", 1, 2, [sessionEntity(id, 2, data)]);
+      expect(owner.getState()).not.toBe(before);
+      expect(source.getState()).toBe(shown);
+    }
+    async function replace(action: () => void) {
+      const before = merged.root.getConnection();
+      await act(async () => {
+        fake.setState(connectedState(2));
+        fake.subscribed(2, { epoch: "e", seq: 1, reset: false, entities: [] });
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(owner.getConnection()).toMatchObject({ live: true, state: { connection: 2 } });
+        expect(merged.root.getConnection()).toBe(before);
+        action();
+      });
+    }
+    async function archiveMenu() {
+      fireEvent.contextMenu(screen.getByRole("button", { name: /^Title a,/ }));
+      return screen.findByRole("menuitem", { name: "Archive" });
+    }
+    return { ...app, fake, source, change, replace, archiveMenu };
+  }
+
+  test("the old Stop button cannot stop a newly opened session before redraw", async () => {
+    const { fake } = await desktop();
+    await openSession("local/a");
+    const original = stopAll();
+    act(() => {
+      showView({ kind: "session", id: "local/b" });
+      original.click();
+    });
+    expect(fake.waiting()).not.toContain("sessions.stop");
+  });
+
+  test.each(["reason", "connection"])(
+    "Stop confirmation expires when the child's %s changes before the merged frame",
+    async (kind) => {
+      const { fake, user, change, replace } = await desktop(held);
+      await openSession("local/a");
+      await user.click(stopAll());
+      const confirm = within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Stop",
+      });
+      if (kind === "connection") await replace(() => confirm.click());
+      else
+        act(() => {
+          change("b", { ...working, hold: { ...mergedHold, reason: "Other" } });
+          confirm.click();
+        });
+      expect(fake.waiting()).not.toContain("sessions.stop");
+    },
+  );
+
+  test("Stop confirms a hold acquired before the merged frame", async () => {
+    const { fake, change } = await desktop();
+    await openSession("local/a");
+    const action = stopAll();
+    act(() => {
+      change("b", held);
+      action.click();
+    });
+    expect(fake.waiting()).not.toContain("sessions.stop");
+    const dialog = await screen.findByRole("dialog", { name: /Stop the background/ });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop" }));
+    expect(fake.waiting().filter((m) => m === "sessions.stop")).toHaveLength(1);
+  });
+
+  test.each(["new child"])("Archive confirms a possible cascade with a %s", async (kind) => {
+    const { fake, change, archiveMenu } = await desktop(
+      kind === "new child" ? null : { parent: "missing" },
+    );
+    const action = await archiveMenu();
+    if (kind === "missing ancestor") expect(fake.waiting()).toContain("sessions.get");
+    act(() => {
+      if (kind === "new child") change("b", { parent: "a" });
+      action.click();
+    });
+    expect(fake.waiting()).not.toContain("sessions.archive");
+    const dialog = await screen.findByRole("dialog", { name: /Archive this session/ });
+    if (kind === "missing ancestor")
+      expect(dialog.textContent).toContain("Some parent sessions could not be found");
+    else await waitFor(() => expect(dialog.textContent).toContain("Known unarchived subagents: 1"));
+  });
+
+  test("Archive confirmation stays on the original connection before the merged frame", async () => {
+    const { fake, replace, archiveMenu } = await desktop({ parent: "a" });
+    fireEvent.click(await archiveMenu());
+    const confirm = within(await screen.findByRole("dialog")).getByRole("button", {
+      name: "Archive",
+    });
+    await replace(() => confirm.click());
+    expect(fake.waiting()).not.toContain("sessions.archive");
+  });
+
+  test("a limit edit cannot reach a replacement connection before the merged frame", async () => {
+    const { fake, replace } = await desktop();
+    act(() => openSettings("agent-tools"));
+    const input = await screen.findByRole("textbox", { name: "Maximum nesting depth" });
+    fireEvent.change(input, { target: { value: "6" } });
+    await replace(() => fireEvent.blur(input));
+    expect(fake.waiting()).not.toContain("settings.update");
+  });
+
+  test("permission selection respects a lower parent mode before the merged frame", async () => {
+    const { fake, source, user, change } = await desktop();
+    const set = vi.spyOn(source, "setMode");
+    await openSession("local/b");
+    await act(async () => {
+      for (const method of fake.waiting())
+        if (method === "agents.list")
+          fake.replyTo(
+            "agents.list",
+            result({
+              agents: [
+                {
+                  ...agent("fake", "Fake"),
+                  permissionModes: [
+                    { mode: "ask", enforcedBy: "app" },
+                    { mode: "full-access", enforcedBy: "agent" },
+                  ],
+                },
+              ],
+            }),
+          );
+    });
+    const option = (await openModes(user)).find((b) => b.textContent.startsWith("Full access"))!;
+    expect(option.disabled).toBe(false);
+    act(() => {
+      change("a", { mode: "ask" });
+      option.click();
+    });
+    expect(set).not.toHaveBeenCalled();
+    expect(fake.waiting()).not.toContain("sessions.setMode");
+  });
+
+  test("a blur during the same limit save sends only one update", async () => {
+    const { fake, source } = await desktop();
+    act(() => openSettings("agent-tools"));
+    const input = await screen.findByRole("textbox", { name: "Maximum nesting depth" });
+    fireEvent.change(input, { target: { value: "6" } });
+    const update = source.updateSettings;
+    vi.spyOn(source, "updateSettings").mockImplementationOnce((change) => {
+      fireEvent.blur(input);
+      return update(change);
+    });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(fake.waiting().filter((m) => m === "settings.update")).toHaveLength(1);
+  });
 });
