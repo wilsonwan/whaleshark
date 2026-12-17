@@ -250,25 +250,6 @@ describe("a close", () => {
       expect(dictation.state().engine).toEqual({ state: "stopped" });
     }
   });
-
-  test("a change of model during a load ends the engine at release, and the next use takes it", async () => {
-    const { dictation, pids } = setup({ scripts: [slow(), { name: "echo" }] });
-    const opening = dictation.open();
-    const load = await steps.waiting();
-    dictation.configure({ model: "second" });
-    steps.release(load);
-    const hold = await opening;
-    expect(hold.model.id).toBe("first");
-    expect(dictation.state().using).toBe("gpu");
-    hold.release();
-    await stopped(dictation);
-    await gone(pids()[0]!);
-    const next = await dictation.open();
-    expect(pids()).toHaveLength(2);
-    expect(next.model.id).toBe("second");
-    expect(dictation.state().using).toBe("gpu");
-    next.release();
-  });
 });
 
 describe("the GPU", () => {

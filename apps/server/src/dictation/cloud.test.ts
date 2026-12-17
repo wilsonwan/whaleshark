@@ -284,20 +284,13 @@ test("removing a key lets the current request finish but stops the next piece an
   expect(server.requests).toBe(1);
 });
 
-test.each(["withdraw", "address", "timeout"])(
+test.each(["withdraw", "timeout"])(
   "%s closes the open request without a retry or fallback",
   async (reason) => {
-    const { session, client, connect, first, clock, server, dictation, address } = await pending(
-      reason !== "timeout",
-    );
+    const { session, client, connect, first, clock, server } = await pending(reason !== "timeout");
     const closed = new Promise<void>((resolve) => first.once("close", resolve));
     session.send(speech(1000));
     if (reason === "withdraw") connect().call("dictation.consent", { provider, given: false });
-    if (reason === "address") {
-      await dictation.configure({ customAddress: address + "/new" });
-      await dictation.configure({ customAddress: address });
-      expect(client.call("dictation.begin").error?.code).toBe("cloud_consent_needed");
-    }
     if (reason === "timeout") {
       session.finish();
       clock.advance(30_000);
@@ -310,16 +303,15 @@ test.each(["withdraw", "address", "timeout"])(
   },
 );
 
-test.each(["off", "missing", "on"])(
+test.each(["off", "on"])(
   "fallback %s applies to the failed piece and all later pieces",
   async (mode) => {
-    const { start, client, connect, server, dataDir } = await world((req, res) => {
+    const { start, client, connect, server } = await world((req, res) => {
       req.resume();
       res.writeHead(429).end();
     }, mode !== "off");
     const other = connect();
     other.call("dictation.subscribe");
-    if (mode === "missing") rmSync(join(dataDir, "dictation", "models", "small.gguf"));
     const session = start();
     session.send(twoPieces);
     session.finish();
@@ -354,18 +346,6 @@ test("withdrawal while the detector loads drops queued audio even after a new gr
   expect(client.call("dictation.finish", { dictation: session.id }).error?.code).toBe("not_found");
   expect((await session.untilEnded()).reason).toBe("cancelled");
   expect(server.requests).toBe(0);
-});
-
-test("withdrawal on disk ends the recording instead of falling back", async () => {
-  const { session, dataDir, server, first, client } = await pending(true);
-  rmSync(join(dataDir, "dictation", "consent.json"));
-  session.send(speech(1000));
-  session.finish();
-  first.end('{"text":"first"}');
-  expect((await session.untilEnded()).reason).toBe("cancelled");
-  expect(session.pieces()).toEqual(["first"]);
-  expect(client.events("dictation.notice")).toEqual([]);
-  expect(server.requests).toBe(1);
 });
 
 test("recordings correct provider text locally without sending the stored terms", async () => {

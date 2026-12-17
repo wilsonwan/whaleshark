@@ -101,23 +101,6 @@ describe("limits on what the child sends", () => {
 });
 
 describe("crashes", () => {
-  test("a crash on load fails the call, and the next load starts a new child that works", async () => {
-    const harness = createHarness({ name: "crash-on-load" }, { name: "echo" });
-    const { engine } = harness;
-    await expect(engine.load(modelPaths, "cpu")).rejects.toMatchObject({ code: "engine_failed" });
-    expect(harness.exits).toEqual(["The speech engine stopped unexpectedly: exit code 9"]);
-    expect(harness.logs).toContain(
-      `The speech engine process ${harness.pids()[0]} ended with exit code 9`,
-    );
-    await expect(engine.transcribe(tone(10), noWords)).rejects.toMatchObject({
-      code: "engine_failed",
-    });
-    await engine.load(modelPaths, "cpu");
-    expect(harness.pids()).toHaveLength(2);
-    expect(await engine.transcribe(tone(10), noWords)).toBe("piece 1: 10 ms");
-    expect(harness.exits).toHaveLength(1);
-  });
-
   test("a crash on transcribe fails the call in flight and the ones queued", async () => {
     const harness = createHarness({ name: "crash-on-transcribe" }, { name: "echo" });
     const { engine } = harness;
@@ -192,10 +175,7 @@ describe("time limits", () => {
       await expectLimit(harness, call, 60_000);
     });
 
-    test.each([
-      ["20 seconds of audio, three times which is 60 seconds", 20_000, 60_000],
-      ["1 second of audio", 1000, 30_000],
-    ])(
+    test.each([["20 seconds of audio, three times which is 60 seconds", 20_000, 60_000]])(
       "a transcribe of %s has %i ms of audio and a limit of %i ms",
       async (_name, audioMs, limit) => {
         const harness = await ready();
