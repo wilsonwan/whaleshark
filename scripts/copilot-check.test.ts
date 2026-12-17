@@ -40,19 +40,20 @@ function expectNoConfigReads(home: string) {
   ).toEqual([]);
 }
 
-async function temporary() {
+async function temporary(finished = onTestFinished) {
   const home = await mkdtemp(join(tmpdir(), "check-"));
-  onTestFinished(() => rm(home, { recursive: true, force: true }));
+  finished(() => rm(home, { recursive: true, force: true }));
   return home;
 }
 
-test.each(["normal", "approvals", "auth"])(
+test.concurrent.for(["normal", "approvals", "auth"])(
   "the Copilot check against the stand-in, %s",
-  async (scenario) => {
+  { timeout: 60000 },
+  async (scenario, { expect, onTestFinished }) => {
     const auth = scenario === "auth";
     const approvals = scenario === "approvals";
     expect(checkedAgents.copilot).toEqual({ hooks: copilot, configFiles: [] });
-    const home = await temporary();
+    const home = await temporary(onTestFinished);
     await mkdir(join(home, ".copilot"));
     await writeFile(join(home, ".copilot", "config.json"), "{}");
     const shell = join(home, "shell");
@@ -209,7 +210,6 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
     expect(output.every((line) => line.length <= maxTextLength)).toBe(true);
     expect(report).toContain("classification: not reported");
   },
-  60000,
 );
 
 test("the file comparison uses names and metadata alone, including unreadable and non-default locations", async () => {
