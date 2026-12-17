@@ -213,7 +213,7 @@ test("aborting a listing removes the working folder and ends the child", async (
           folder: string;
           pid: number;
         },
-      { timeout: 5000 },
+      { timeout: 5000, interval: 5 },
     );
     expect(existsSync(trace.folder)).toBe(true);
     controller.abort();

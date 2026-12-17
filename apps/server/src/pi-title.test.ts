@@ -136,14 +136,14 @@ test("the queue ends a hung title at the deadline from send", async () => {
         expect(call).toBeDefined();
         return call!;
       },
-      { timeout: 5000 },
+      { timeout: 5000, interval: 5 },
     );
     clock.advance(69999);
     expect(isRunning(call.pid)).toBe(true);
     expect(logs).toEqual([]);
     clock.advance(1);
     expect(logs).toEqual(["The title of session s timed out"]);
-    await vi.waitFor(() => expect(existsSync(call.folder)).toBe(false));
+    await vi.waitFor(() => expect(existsSync(call.folder)).toBe(false), { interval: 5 });
     expect(isRunning(call.pid)).toBe(false);
   } finally {
     await queue.close();

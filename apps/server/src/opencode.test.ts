@@ -11,6 +11,12 @@ import { MemoryProcesses, TestClock } from "./test-sessions.ts";
 useSessionServers();
 vi.setConfig({ testTimeout: 20_000 });
 
+const waitFor: typeof vi.waitFor = (callback, options) =>
+  vi.waitFor(callback, {
+    interval: 5,
+    ...(typeof options === "number" ? { timeout: options } : options),
+  });
+
 function setup(scenario = "normal", version = "2.5.1") {
   const clock = new TestClock();
   const processes = new MemoryProcesses();
@@ -125,7 +131,7 @@ test("ends a process that has not announced its address after 20 seconds", async
   const { adapter, options, clock, processes, raw } = setup("never");
   const session = await adapter.open(options);
   const opening = session.startTurn("test", []);
-  await vi.waitFor(() => expect(raw).toContain("stderr: Waiting to listen"), { timeout: 10000 });
+  await waitFor(() => expect(raw).toContain("stderr: Waiting to listen"), { timeout: 10000 });
   clock.advance(19_999);
   expect(clock.pending).toBe(1);
   clock.advance(1);
@@ -137,7 +143,7 @@ test("a silent prompt times out after 30 seconds and closes its server", async (
   const { adapter, options, clock, processes, raw, events } = setup();
   const session = await adapter.open(options);
   const turn = session.startTurn("silent", []);
-  await vi.waitFor(() => expect(raw).toContain("stderr: Waiting to reply"), { timeout: 10000 });
+  await waitFor(() => expect(raw).toContain("stderr: Waiting to reply"), { timeout: 10000 });
   clock.advance(29_999);
   expect(events.at(-1)?.type).toBe("commands");
   clock.advance(1);
@@ -155,7 +161,7 @@ test("close waits no more than one second for an interrupt", async () => {
   const { adapter, options, clock, processes, raw, events } = setup();
   const session = await adapter.open(options);
   await session.startTurn("deaf", []);
-  await vi.waitFor(() => expect(events.some((event) => event.type === "text-appended")).toBe(true));
+  await waitFor(() => expect(events.some((event) => event.type === "text-appended")).toBe(true));
   const closed = session.close();
   expect(session.close()).toBe(closed);
   expect(raw.filter((line) => line.includes("/interrupt?resume=false"))).toHaveLength(1);
@@ -170,7 +176,7 @@ test("a stop during the version check ends that process without starting serve",
   const { adapter, options, logs, events } = setup("normal", "hang");
   const session = await adapter.open(options);
   const turn = session.startTurn("never queued", []);
-  const pid = await vi.waitFor(
+  const pid = await waitFor(
     () => {
       const value = Number(readFileSync(join(home, "version-pid"), "utf8"));
       expect(value).toBeGreaterThan(0);
@@ -199,7 +205,7 @@ test("a switch before first use creates the session in the latest mode in its wo
     expect(await session.setMode("ask")).toEqual({ outcome: "switched" });
     expect(raw).toEqual([]);
     await session.startTurn("env", []);
-    await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
+    await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
     const reply = events.find((e) => e.type === "item-changed");
     if (reply?.type !== "item-changed") throw new Error("No worktree reply");
     expect(JSON.parse(String(reply.content.text))).toMatchObject({
@@ -222,7 +228,7 @@ test("refusal of a stored mode fails creation before any prompt", async () => {
   const session = await adapter.open({ ...options, mode: "ask" });
   try {
     await session.startTurn("test", []);
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(events).toContainEqual(
         expect.objectContaining({ type: "turn-ended", outcome: "failed" }),
       ),
@@ -243,7 +249,7 @@ test("a hung listing times out and leaves no process or folder", async () => {
     check: async () => ({ state: "ready", version: "2.5.1" }),
   });
   const result = listing.list(adapter).catch((error: unknown) => error);
-  const record = await vi.waitFor(
+  const record = await waitFor(
     () =>
       JSON.parse(readFileSync(join(home, "listing"), "utf8")) as { folder: string; pid: number },
     { timeout: 10000 },
@@ -252,7 +258,7 @@ test("a hung listing times out and leaves no process or folder", async () => {
   clock.advance(30000);
   expect(await result).toMatchObject({ code: "timed_out" });
   await waitUntilGone(record.pid);
-  await vi.waitFor(() => expect(existsSync(record.folder)).toBe(false));
+  await waitFor(() => expect(existsSync(record.folder)).toBe(false));
 });
 
 test("a partial switch never reports success", async () => {
@@ -260,10 +266,10 @@ test("a partial switch never reports success", async () => {
   const session = await adapter.open(options);
   try {
     await session.startTurn("slow", []);
-    await vi.waitFor(() => expect(events.some((e) => e.type === "text-appended")).toBe(true));
+    await waitFor(() => expect(events.some((e) => e.type === "text-appended")).toBe(true));
     const result = await session.setModel(null, null);
     expect(result).toMatchObject({ outcome: "failed" });
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(events).toContainEqual(expect.objectContaining({ outcome: "failed" })),
     );
   } finally {
@@ -283,7 +289,7 @@ test("a steer with attachments preserves order, and oversized messages are never
     await session.startTurn("steer", []);
     session.steer("too-large", "", large);
     session.steer("ok", "finish", [image, file]);
-    await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }), {
+    await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }), {
       timeout: 5000,
     });
     expect(logs).toContain(
