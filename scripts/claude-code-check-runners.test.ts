@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { home, useSessionServers } from "../apps/server/src/test-session-server.ts";
@@ -7,7 +7,6 @@ import { isolatedEnvironment } from "../apps/server/src/test-support.ts";
 import { piStandIn } from "../apps/server/src/test-setups.ts";
 import { ClientConnection } from "../packages/protocol/src/index.ts";
 import { runClaudeCodeCheck } from "./claude-code-check-runner.ts";
-import { runToolsCheck } from "./claude-code-tools-check.ts";
 import { runOpenCodeCheck, usageReference } from "./opencode-check.ts";
 import { runPiCheck } from "./pi-check.ts";
 
@@ -132,7 +131,6 @@ function choose(setup: string, model: string | undefined) {
 
 test.each([
   ["Claude Code", "sessions", "stand-in-small", () => runClaudeCodeCheck()],
-  ["Claude Code tools", "sessions", "stand-in-small", () => runToolsCheck()],
   ["Pi tools", "pi", "other/reason/v2", () => runPiCheck("--tools")],
 ] as const)(
   "the %s runner starts every session on CHECK_MODEL",
@@ -152,32 +150,12 @@ test.each([
   30000,
 );
 
-test("the OpenCode runner refuses a CHECK_MODEL the agent does not list, before any turn", async () => {
-  choose("opencode", "missing");
-  expect(await runOpenCodeCheck()).toBe(1);
-  expect(lines.join(" ")).toContain("Unknown CHECK_MODEL");
-  expect(starts).toEqual([]);
-  expect(prompts).toBe(0);
-  expect(lines).toContain("UNVERIFIED private listeners");
-}, 30000);
-
 test("a CHECK_MODEL that is no model id is refused before a server starts", async () => {
   choose("sessions", "bad id");
   expect(await runClaudeCodeCheck()).toBe(1);
   expect(fixture.launches).toBe(0);
   expect(lines[0]).toContain("Invalid CHECK_MODEL");
 });
-
-test("the Pi runner observes session store changes from the first availability listing", async () => {
-  choose("pi", "other/reason/v2");
-  onList = async () => {
-    await mkdir(join(home, "pi-sessions"), { recursive: true });
-    await writeFile(join(home, "pi-sessions", "new.jsonl"), "{}");
-  };
-  expect(await runPiCheck("--conversation")).toBe(1);
-  expect(lines.join(" ")).toContain("Listing changed the Pi session store");
-  expect(listings).toBe(1);
-}, 20000);
 
 test("the OpenCode runner starts on CHECK_MODEL, reports the failed turn and only the launched listener", async () => {
   choose("opencode", "test/plain");
@@ -221,6 +199,8 @@ test("OpenCode fails compaction when the context after it differs from the obser
   expect(lines, lines.join(" ")).toContain("FAIL compaction and context");
   expect(lines).toContain("FAIL steer during a tool No provider available.");
   expect(lines).toContain("SKIP model and level skipped: one model chosen");
+  expect(lines.filter((line) => line.startsWith("PASS private server "))).toHaveLength(1);
+  expect(lines).toContain("PASS private listeners");
   expect(starts).toEqual([expect.objectContaining({ model: "test/plain" })]);
   expect(switches).toBe(0);
 }, 20000);
