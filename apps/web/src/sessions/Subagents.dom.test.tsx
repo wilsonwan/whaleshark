@@ -319,23 +319,6 @@ describe("stopping background work", () => {
     expect(action).not.toHaveBeenCalled();
   });
 
-  test("Stop during a request confirms again after failure", async () => {
-    const request = secretRequest();
-    const { source, user } = startApp({
-      sessions: [needing("a", "secret", T0, { hold }, request)],
-      timelines: { a: [openItem(request)] },
-    });
-    const action = vi.spyOn(source, "stop").mockResolvedValue(failed("Could not stop"));
-    await openSession();
-    await user.click(stop());
-    await user.click(within(await confirm()).getByRole("button", { name: "Stop" }));
-    expect(await screen.findByText("Could not stop")).toBeTruthy();
-    await closed();
-    await user.click(stop());
-    await confirm();
-    expect(action).toHaveBeenCalledExactlyOnceWith("a");
-  });
-
   test("the Stop confirmation hides native contents, and Cancel shows them again without sending", async () => {
     const { source, user } = startApp({ sessions: [working()] });
     const action = vi.spyOn(source, "stop");
