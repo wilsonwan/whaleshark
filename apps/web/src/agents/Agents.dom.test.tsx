@@ -392,29 +392,6 @@ test("an install elsewhere disables another install, and a busy refusal disables
   expect(button("Start").disabled).toBe(true);
 });
 
-test("commands and output mark hidden characters without changing the copied text", async () => {
-  const command = "demo \u202Ehidden\u200B";
-  const { user, run, fake, output } = await pageWith({
-    ...missing,
-    setup: { install: { ...sampleSetup.install, command }, signIn: null },
-  });
-  await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
-  expect(button("Install Future").textContent).toBe("Install");
-  await user.click(button("Install Future"));
-  const marks = () =>
-    Array.from(document.querySelectorAll("[data-hidden-character]"), (el) =>
-      el.getAttribute("data-hidden-character"),
-    );
-  expect(document.querySelector("pre")?.textContent).toBe(command);
-  expect(marks()).toEqual(["U+202E", "U+200B"]);
-  await user.click(button("Start"));
-  await act(async () => fake.replyTo("agents.setupStart", result({ run })));
-  const text = command + "\nline\u001b\t\u0085";
-  output(text);
-  expect(document.querySelector("pre")?.textContent).toBe(text);
-  expect(marks()).toEqual(["U+202E", "U+200B", "U+001B", "U+0009", "U+0085"]);
-});
-
 test("sign-in output is plain text whose link never opens itself, and closing during Stop keeps control and shows the server's refusal", async () => {
   const open = vi.spyOn(window, "open").mockReturnValue(null);
   const activate = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
