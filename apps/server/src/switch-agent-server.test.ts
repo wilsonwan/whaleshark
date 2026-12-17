@@ -6,6 +6,7 @@ import { buildHandover, handoverOpening } from "./handover.ts";
 import { SessionStore } from "./session-store.ts";
 import { expect, test } from "vite-plus/test";
 import {
+  addProject,
   connect,
   dataDir,
   entityData,
@@ -52,15 +53,18 @@ test("the client sees the immutable switch before its directory update and reads
   ]);
 }, 60000);
 
-test.each(["pi", "opencode"])(
-  "%s accepts a maximum escaped prompt without logging the record",
-  async (agent) => {
-    const server = await start("switch-agent");
-    const session = await startSession(await connect());
-    await stop(server);
-    const db = new DatabaseSync(join(dataDir, "server.db"));
-    try {
-      const store = new SessionStore(db);
+test("pi and opencode each accept a maximum escaped prompt without logging the record", async () => {
+  const agents = ["pi", "opencode"];
+  const server = await start("switch-agent");
+  const client = await connect();
+  const project = await addProject(client);
+  const sessions: string[] = [];
+  for (const _ of agents) sessions.push(await startSession(client, "fake", project));
+  await stop(server);
+  const db = new DatabaseSync(join(dataDir, "server.db"));
+  try {
+    const store = new SessionStore(db);
+    for (const session of sessions) {
       const insert = (seq: number, text: string) => {
         const fields = { id: "message" + seq, seq, rev: seq, time: 1 };
         store.insertItem(session, {
@@ -73,22 +77,24 @@ test.each(["pi", "opencode"])(
       const used = buildHandover(store, session, new GivenSecrets()).handover.length;
       insert(15, "y".repeat(60000 - used - '["Message","user","",""]\n'.length));
       db.prepare("UPDATE sessions SET seq=15, state='done' WHERE id=?").run(session);
-    } finally {
-      db.close();
     }
-    const running = await start("switch-agent");
-    const client = await connect();
-    await client.client.call("sessions.switchAgent", { session, agent });
-    const item = (await timeline(client, session)).at(-1);
-    expect(item?.kind === "agent-switch" && item.handover.length).toBe(60000);
-    expect(await turn(client, session, "/" + "\0".repeat(99999))).toBe("done");
-    await stop(running);
-    const raw = readFileSync(join(dataDir, "logs", "agents.log"), "utf8");
-    expect(raw).toContain(session);
-    for (const log of [raw, running.stderr()]) {
-      expect(log).not.toContain(handoverOpening);
-      expect(log).not.toContain("x".repeat(100));
-    }
-  },
-  60000,
-);
+  } finally {
+    db.close();
+  }
+  const running = await start("switch-agent");
+  const next = await connect();
+  for (const [index, agent] of agents.entries()) {
+    const session = sessions[index] as string;
+    await next.client.call("sessions.switchAgent", { session, agent });
+    const item = (await timeline(next, session)).at(-1);
+    expect(item?.kind === "agent-switch" && item.handover.length, agent).toBe(60000);
+    expect(await turn(next, session, "/" + "\0".repeat(99999)), agent).toBe("done");
+  }
+  await stop(running);
+  const raw = readFileSync(join(dataDir, "logs", "agents.log"), "utf8");
+  for (const session of sessions) expect(raw).toContain(session);
+  for (const log of [raw, running.stderr()]) {
+    expect(log).not.toContain(handoverOpening);
+    expect(log).not.toContain("x".repeat(100));
+  }
+}, 60000);
