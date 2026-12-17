@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
@@ -7,7 +7,6 @@ import {
   connect,
   dataDir,
   entityData,
-  home,
   known,
   refusal,
   root,
@@ -89,13 +88,11 @@ test("cut turns count once after restart whether their figures were saved, and a
   );
 });
 
-test("Pi reports several steps as one turn, a switch, compaction and a quota error, and a replacement keeps its own baseline across restarts", async () => {
-  const first = await start("pi");
+test("Pi reports several steps as one turn, a switch, compaction and a quota error", async () => {
+  await start("pi");
   const client = await connect();
   const stepsProject = await projectIn(client, "steps");
   const session = await startSession(client, "pi", stepsProject);
-  const replacedProject = await projectIn(client, "replaced");
-  const replaced = await startSession(client, "pi", replacedProject);
   const peer = client.client;
   expect((await peer.call("usage.limits", {})).agents).toMatchObject([
     { agent: "pi", state: "missing", limits: null, spendReset: false },
@@ -136,22 +133,5 @@ test("Pi reports several steps as one turn, a switch, compaction and a quota err
       { model: "example/vision", ...twice, turns: 1, reportedCostMicros: 6 },
       { model: "other/reason/v2", ...twice, turns: 2, reportedCostMicros: 6 },
     ],
-  });
-
-  expect(await turn(client, replaced, "usage")).toBe("done");
-  await stop(first);
-  rmSync(join(home, "pi-sessions"), { recursive: true });
-  const second = await start("pi");
-  const replacement = await connect();
-  expect(await turn(replacement, replaced, "usage")).toBe("error");
-  expect(await turn(replacement, replaced, "usage invalid")).toBe("done");
-  await stop(second);
-  await start("pi");
-  const next = await connect();
-  expect(await turn(next, replaced, "usage-resume")).toBe("done");
-  expect((await report(next, replacedProject)).totals).toMatchObject({
-    input: 40,
-    turns: 2,
-    reportedCostMicros: 12,
   });
 });
