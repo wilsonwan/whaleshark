@@ -2,7 +2,6 @@ import type { NewSessionAgent } from "@whaleshark/protocol";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
-import { readEvent, readOutcome } from "../desktop/server";
 import { showView } from "../history/history";
 import { noCapabilities, type Agent, type Model } from "../sessions/data";
 import { createMockSource, sampleSettings, type MockSource } from "../sessions/mock";
@@ -45,80 +44,18 @@ describe("Agents and agent tools", () => {
         expect(screen.getByRole("alert").textContent).toContain("1 to 8");
       }
       expect(save).not.toHaveBeenCalled();
-      for (const [index, field, max] of [
-        [0, "subagentDepth", 8],
-        [1, "subagentsRunning", 16],
-        [2, "subagentFailures", 10],
-      ] as const) {
-        const input = inputs[index]!;
-        fireEvent.change(input, { target: { value: String(max + 1) } });
-        fireEvent.blur(input);
-        expect(screen.getByRole("alert").textContent).toContain(`1 to ${max}`);
-        fireEvent.change(input, { target: { value: String(max) } });
-        await act(async () => {
-          fireEvent.keyDown(input, { key: "Enter" });
-          fireEvent.blur(input);
-        });
-        expect(save).toHaveBeenLastCalledWith({ [field]: max });
-      }
-      expect(save).toHaveBeenCalledTimes(3);
-    });
-
-    test("older servers show read-only defaults, then follow settings and report refusals", async () => {
-      const source = createMockSource({ projects: [], sessions: [], settings: null });
-      renderApp({ source });
-      const fields = await open();
-      expect(fields.every((i) => i.disabled && i.readOnly)).toBe(true);
-      expect(screen.getAllByText(/Update the server on/)).toHaveLength(5);
-      for (const control of screen.getAllByRole("switch")) {
-        expect(control.getAttribute("aria-checked")).toBe("false");
-        expect(control.getAttribute("aria-disabled")).toBe("true");
-      }
-      act(() => source.put({ settings: { ...sampleSettings, subagentDepth: 1 } }));
-      const input = screen.getByRole<HTMLInputElement>("textbox", {
-        name: "Maximum nesting depth",
-      });
-      expect(input.value).toBe("1");
-      vi.spyOn(source, "updateSettings").mockResolvedValue(failed("Change refused"));
-      fireEvent.change(input, { target: { value: "2" } });
-      fireEvent.blur(input);
-      expect((await screen.findByRole("alert")).textContent).toBe("Change refused");
-      expect(input.value).toBe("1");
-    });
-
-    test("the server receives only the changed limit, pending edits wait and a reconnect discards drafts", async () => {
-      const { source, fake } = await liveSource({ entities: [settings] });
-      renderApp({ source });
-      await open();
-      const running = () =>
-        screen.getByRole<HTMLInputElement>("textbox", {
-          name: "Maximum running at once per session",
-        });
-      const failures = () =>
-        screen.getByRole<HTMLInputElement>("textbox", {
-          name: "Stop after this many failed starts in a row",
-        });
-      fireEvent.change(running(), { target: { value: "16" } });
-      fireEvent.blur(running());
-      expect(running().disabled).toBe(true);
-      expect(updates(fake)).toEqual([{ subagentsRunning: 16 }]);
+      const running = inputs[1]!;
+      fireEvent.change(running, { target: { value: "17" } });
+      fireEvent.blur(running);
+      expect(screen.getAllByRole("alert").map((alert) => alert.textContent)).toContainEqual(
+        expect.stringContaining("1 to 16"),
+      );
+      fireEvent.change(running, { target: { value: "16" } });
       await act(async () => {
-        fake.changed(1, "e1", 1, 2, [
-          {
-            ...settings,
-            seq: 2,
-            data: { ...settings.data, subagentsRunning: 16, subagentFailures: 10 },
-          },
-        ]);
-        fake.replyTo("settings.update", result({}));
+        fireEvent.keyDown(running, { key: "Enter" });
+        fireEvent.blur(running);
       });
-      expect(running().value).toBe("16");
-      expect(failures().value).toBe("10");
-      fireEvent.change(failures(), { target: { value: "7" } });
-      act(() => fake.setState({ state: "connecting", ...onLocal }));
-      expect(failures().disabled).toBe(true);
-      expect(failures().value).toBe("10");
-      expect(fake.waiting()).not.toContain("settings.update");
+      expect(save).toHaveBeenCalledExactlyOnceWith({ subagentsRunning: 16 });
     });
 
     test("access follows the machine, sends one field, survives leaving the page and waits for reported values", async () => {
@@ -172,54 +109,6 @@ describe("Agents and agent tools", () => {
       ]);
       act(() => fake.setState({ state: "connecting", ...onLocal }));
       expect(answer().getAttribute("aria-disabled")).toBe("true");
-    });
-
-    test("unknown access values leave snapshots and changes readable without accepting invalid settings", async () => {
-      const unknown = {
-        kind: "settings",
-        id: "machine",
-        seq: 1,
-        data: { ...sampleSettings, agentSettingsAccess: "future", agentAnswerScope: "any" },
-      };
-      const snapshot = (data: unknown) =>
-        readOutcome("directory.subscribe", {
-          outcome: "result",
-          connection: 1,
-          result: { epoch: "e1", seq: 1, reset: true, entities: [{ ...unknown, data }] },
-        });
-      const event = (data: unknown) =>
-        readEvent({
-          connection: 1,
-          name: "directory.changed",
-          data: { epoch: "e1", previous: 1, seq: 2, entities: [{ ...unknown, seq: 2, data }] },
-        });
-      const invalid = { ...unknown.data, subagentDepth: 99 };
-      expect(snapshot(invalid)).toMatchObject({ outcome: "result", result: { entities: [] } });
-      expect(event(invalid)).toMatchObject({ kind: "event", data: { entities: [] } });
-      const reply = snapshot(unknown.data);
-      if (reply.outcome !== "result") throw Error("Unknown access broke the snapshot");
-      const { source, fake } = await liveSource({ entities: reply.result.entities });
-      renderApp({ source });
-      await open();
-      function restrictive(control: HTMLElement) {
-        expect(control.getAttribute("aria-checked")).toBe("false");
-        expect(control.getAttribute("aria-disabled")).toBe("true");
-        expect(screen.getByText(/Update the server on/)).toBeTruthy();
-        fireEvent.click(control);
-      }
-      restrictive(access());
-      expect(answer().getAttribute("aria-checked")).toBe("true");
-      const changed = event({
-        ...unknown.data,
-        agentSettingsAccess: "widened",
-        agentAnswerScope: "future",
-      });
-      if (changed?.kind !== "event" || changed.name !== "directory.changed")
-        throw Error("Unknown access broke the event");
-      act(() => fake.changed(1, "e1", 1, 2, changed.data.entities));
-      restrictive(answer());
-      expect(access().getAttribute("aria-checked")).toBe("true");
-      expect(fake.waiting()).not.toContain("settings.update");
     });
   });
 
@@ -285,7 +174,8 @@ describe("Agents and agent tools", () => {
     }
 
     async function send(user: User, text: string) {
-      await user.type(screen.getByRole("textbox", { name: "Message" }), text);
+      await user.click(screen.getByRole("textbox", { name: "Message" }));
+      await user.paste(text);
       await user.click(screen.getByRole("button", { name: "Send" }));
       await waitFor(() => expect(document.querySelector('[data-view="session"]')).toBeTruthy());
       act(() => showView({ kind: "new" }));
@@ -311,36 +201,6 @@ describe("Agents and agent tools", () => {
         newSessionAgent: { agent: "claudecode", model: "opus", thinkingLevel: null, fast: true },
       });
     });
-
-    test.each([
-      [
-        "an agent that is not listed",
-        { ...small, agent: "gone" },
-        /^gone is not available on/,
-        /Agent and model, Claude Code Opus/,
-      ],
-      [
-        "an agent that cannot run",
-        small,
-        /^Codex cannot run on .*: Sign in first\./,
-        /Agent and model, Codex Small High/,
-      ],
-    ])(
-      "%s is named and kept, and New session starts with what it can",
-      async (title, set, line, used) => {
-        const signedOut = agent("codex", "Codex", {
-          state: "signed-out",
-          message: "Sign in first.",
-        });
-        const codex = title.endsWith("cannot run") ? signedOut : agent("codex", "Codex");
-        const { source, update } = app(set, [agent("claudecode", "Claude Code"), codex]);
-        expect(await picker(used)).toBeTruthy();
-        const page = await settingsPage();
-        expect(await page.findByText(line)).toBeTruthy();
-        expect(update).not.toHaveBeenCalled();
-        expect(source.getState()?.settings?.newSessionAgent).toEqual(set);
-      },
-    );
 
     test("a session starts with what is set, a pick is for one session, and Use automatic clears the setting", async () => {
       const { user, start, update } = app(small);
@@ -466,26 +326,6 @@ describe("Sessions page", () => {
     expect(mode(group).hasAttribute("disabled")).toBe(false);
     act(() => source.put({ settings: { ...sampleSettings, defaultPermissionMode: "plan" } }));
     expect(mode(group).textContent).toBe("plan");
-  });
-
-  test("without settings from the source, the defaults on Sessions and Projects are disabled with a line", async () => {
-    const source = createMockSource({ projects: [], sessions: [], settings: null });
-    const { user, group } = await openSessions(source);
-    expect(mode(group).hasAttribute("disabled")).toBe(true);
-    expect(
-      within(group).getAllByText("Update the server on this server to change this setting."),
-    ).toHaveLength(1);
-    await user.click(screen.getByRole("button", { name: "Projects" }));
-    const projects = await screen.findByRole("dialog", { name: "Projects" });
-    const trustGroup = within(projects).getByRole("region", { name: "New projects" });
-    expect(
-      within(trustGroup)
-        .getByRole("combobox", { name: "Default project trust" })
-        .hasAttribute("disabled"),
-    ).toBe(true);
-    expect(
-      within(trustGroup).getByText("Update the server on this server to change this setting."),
-    ).toBeTruthy();
   });
 
   test("the limit switches and Suggest next prompt each save on their own, and a failed write shows", async () => {

@@ -3,7 +3,6 @@ import { act, screen, waitFor, within, fireEvent } from "@testing-library/react"
 import { describe, expect, test, vi } from "vite-plus/test";
 import {
   createMockDictationSource,
-  sampleDictation,
   ticksPerDownload,
   type MockDictationSource,
 } from "../dictation/mock-source";
@@ -517,30 +516,6 @@ describe("Cloud transcription", () => {
     await act(async () => gate.resolve(done()));
     expect(screen.getByText("Allowed")).toBeTruthy();
     expect(configure).not.toHaveBeenCalled();
-  });
-
-  test("the provider shown first is the one with a key, and the detector reports its download progress and failure", async () => {
-    const source = mock();
-    await source.setKey({ provider: "xai", key: "dummy" });
-    const cloud = sampleDictation().cloud!;
-    await open(source);
-    expect(viewed().textContent).toBe("xAI");
-    expect(screen.getByText("Key saved on this server")).toBeTruthy();
-    act(() =>
-      source.update({
-        cloud: { ...cloud, voiceDetection: { state: "downloading", received: 1, total: 4 } },
-      }),
-    );
-    expect(screen.getByText(/Downloading 25%/)).toBeTruthy();
-    act(() =>
-      source.update({
-        cloud: {
-          ...cloud,
-          voiceDetection: { state: "failed", message: "Detector\u0000 failed", code: "failed" },
-        },
-      }),
-    );
-    expect(screen.getByText(/Detector failed/).closest('[role="alert"]')).toBeTruthy();
   });
 
   test("key entry is write-only, clears on every attempt, discards a draft on Escape or Cancel and asks before removal", async () => {

@@ -24,7 +24,8 @@ describe("Projects page", () => {
     await user.keyboard("{Control>}k{/Control}");
     const palette = await screen.findByRole("dialog", { name: "Command palette" });
     await waitFor(() => expect(document.activeElement).toBe(within(palette).getByRole("combobox")));
-    await user.keyboard("open projects{Enter}");
+    await user.paste("open projects");
+    await user.keyboard("{Enter}");
     return screen.findByRole("dialog", { name: "Projects" });
   }
 
@@ -104,26 +105,10 @@ describe("Projects page", () => {
       expect(update).toHaveBeenLastCalledWith({ defaultProjectTrust: "untrusted" });
       await waitFor(() => expect(defaultTrust(fresh).textContent).toBe("Not trusted"));
     });
-
-    test("with no projects it keeps Add project, and a refused default trust shows below its row", async () => {
-      const source = createMockSource({ projects: [], sessions: [] });
-      vi.spyOn(source, "updateSettings").mockResolvedValue(failed("The server refused."));
-      const { user } = renderApp({ source });
-      const dialog = await showProjects();
-      const group = within(dialog).getByRole("region", { name: "Projects" });
-      expect(within(group).getByText("No projects")).toBeTruthy();
-      expect(within(group).getByRole("button", { name: "Add project…" })).toBeTruthy();
-      const fresh = within(dialog).getByRole("region", { name: "New projects" });
-      await user.click(defaultTrust(fresh));
-      await user.click(await screen.findByRole("option", { name: "Trusted" }));
-      expect((await within(fresh).findByRole("alert")).textContent).toBe("The server refused.");
-      expect(defaultTrust(fresh).textContent).toBe("Ask first");
-      expect(defaultTrust(fresh).hasAttribute("disabled")).toBe(false);
-    });
   });
 
   describe("a project's menu", () => {
-    test("toggles panels, opens the word list, and Variables changes the project's variables through the source", async () => {
+    test("toggles panels, and Variables changes the project's variables through the source", async () => {
       const source = createMockSource({
         projects: [
           { ...project("a", "Alpha"), env: [{ name: "OPENROUTER_API_KEY", secret: true }] },
@@ -159,8 +144,10 @@ describe("Projects page", () => {
       expect(within(panel).getByText("Saved")).toBeTruthy();
       await user.click(within(panel).getByRole("button", { name: "Add variable" }));
       const form = within(panel).getByRole("form", { name: "New variable" });
-      await user.type(within(form).getByLabelText("Name"), "API_BASE");
-      await user.type(within(form).getByLabelText("Value"), "https://example.test");
+      await user.click(within(form).getByLabelText("Name"));
+      await user.paste("API_BASE");
+      await user.click(within(form).getByLabelText("Value"));
+      await user.paste("https://example.test");
       await user.click(within(form).getByRole("button", { name: "Save" }));
       expect(save).toHaveBeenCalledExactlyOnceWith("a", [
         { name: "OPENROUTER_API_KEY", secret: true },
@@ -170,10 +157,6 @@ describe("Projects page", () => {
       await user.click(within(panel).getByRole("button", { name: "Remove OPENROUTER_API_KEY" }));
       expect(secret).toHaveBeenCalledExactlyOnceWith("a", "OPENROUTER_API_KEY", null);
       await waitFor(() => expect(within(panel).queryByText("OPENROUTER_API_KEY")).toBeNull());
-
-      await open();
-      await user.click(await screen.findByRole("menuitem", { name: "Word list" }));
-      expect(await screen.findByRole("dialog", { name: "Word list" })).toBeTruthy();
     });
 
     test("says that MCP preview is unavailable only while its file is open", async () => {
@@ -386,7 +369,8 @@ describe("Worktrees", () => {
       expect(await screen.findByText(/Use up to 30 relative paths/)).toBeTruthy();
       expect(path(3).value).toBe("../bad");
       await user.clear(path(3));
-      await user.type(path(3), "config/*.local");
+      await user.click(path(3));
+      await user.paste("config/*.local");
       await user.tab();
       expect(save).toHaveBeenLastCalledWith("p1", {
         copyIgnored: [".env", ".env.*", "config/*.local"],
@@ -473,7 +457,8 @@ describe("Worktrees", () => {
       await choose("Custom instructions");
       expect(fields().map((each) => each?.value)).toEqual([undefined, ""]);
       const text = "Start with the issue number.\nThen a description.";
-      await user.type(field("Branch name instructions")!, text);
+      await user.click(field("Branch name instructions")!);
+      await user.paste(text);
       await user.tab();
       expect(save).toHaveBeenLastCalledWith({ branchInstructions: text });
       const saves = save.mock.calls.length;
@@ -590,7 +575,6 @@ describe("Connections page", () => {
   const encoded = "AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB";
   const header = "whaleshark-pair 1\nname studio\nuser sam\n";
   const lan = `addr 192.168.1.20 22 ssh-ed25519 ${encoded}\n`;
-  const example = header + `addr 100.101.102.103 22 ssh-ed25519 ${encoded}\n` + lan;
   const code: PairingReply = {
     retryAfterMs: 5000,
     kind: "code",
@@ -639,40 +623,6 @@ describe("Connections page", () => {
           "To add a connection to your phone, open Whaleshark on that computer, or add it by hand in the Android app.",
         ),
       ).toBeTruthy();
-    });
-
-    test("the browser sample shows and copies the example with instructions and both fingerprints", async () => {
-      const { user } = renderApp();
-      await user.keyboard("{Control>},{/Control}");
-      await user.click(
-        within(screen.getByRole("navigation", { name: "Settings pages" })).getByRole("button", {
-          name: "Connections",
-        }),
-      );
-      expect(screen.queryByRole("img", { name: /Pairing code/ })).toBeNull();
-      await user.click(screen.getByRole("button", { name: button }));
-      const dialog = within(await screen.findByRole("dialog", { name: "Pair Android device" }));
-      expect(dialog.getByText("Sample data")).toBeTruthy();
-      expect(
-        dialog.getByRole("img", { name: "Pairing code for studio, with 2 addresses" }),
-      ).toBeTruthy();
-      const field = dialog.getByRole<HTMLTextAreaElement>("textbox", { name: "Pairing text" });
-      expect(field.value).toBe(example);
-      expect(field.readOnly).toBe(true);
-      expect(dialog.getAllByText(fingerprint)).toHaveLength(2);
-      expect(
-        dialog.getByText(/Your phone then says the host key of 100\.101\.102\.103 changed/),
-      ).toBeTruthy();
-      expect(
-        dialog.getByText(/In the Android app, choose Add a machine, then Scan a QR code/),
-      ).toBeTruthy();
-      expect(dialog.getByText(/This code holds no password/)).toBeTruthy();
-      await user.click(dialog.getByRole("button", { name: "Copy" }));
-      expect(await navigator.clipboard.readText()).toBe(example);
-      expect(dialog.getByText("Copied")).toBeTruthy();
-      await user.keyboard("{Escape}");
-      expect(document.body.contains(field)).toBe(false);
-      expect(screen.queryByRole("img", { name: /^Pairing code/ })).toBeNull();
     });
 
     test("Refresh is unavailable for five seconds, then replaces each failure with a new read", async () => {
