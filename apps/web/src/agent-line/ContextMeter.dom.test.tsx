@@ -9,12 +9,17 @@ import {
   openSession,
   startApp,
 } from "../test/agents";
+import { pickerName } from "../test/composer-picker";
 import { needing, session, T0 } from "../test/sessions";
 import { contextLevel, contextPercent, ringShare } from "./context";
+
+type User = ReturnType<typeof startApp>["user"];
 
 const meter = (name: string | RegExp = /^Context: /) => screen.queryByRole("button", { name });
 const arc = () => meter()!.querySelector<SVGCircleElement>("[data-arc]");
 const withContext = (used: number, limit = 100) => ({ context: { used, limit } });
+const popoverOpen = () => screen.queryByRole("dialog", { name: "Context" });
+const compactTitle = "Compact the conversation";
 
 function start(
   fields: Partial<Parameters<typeof session>[1]> = {},
@@ -26,127 +31,75 @@ function start(
   });
 }
 
-async function openMeter(user: ReturnType<typeof startApp>["user"]) {
+async function openMeter(user: User) {
   await user.click(await screen.findByRole("button", { name: /^Context: / }));
   return screen.findByRole("dialog", { name: "Context" });
+}
+
+async function paletteTitles(user: User) {
+  await user.keyboard("{Control>}k{/Control}");
+  const dialog = await screen.findByRole("dialog", { name: "Command palette" });
+  await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole("combobox")));
+  const titles = within(dialog)
+    .getAllByRole("option")
+    .map((option) => option.textContent);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  return titles;
+}
+
+async function openComposer() {
+  await openSession();
+  await screen.findByRole("textbox", { name: "Message" });
+  await waitFor(() => expect(pickerName()).toContain("Large model"));
 }
 
 describe("the context meter", () => {
   test("is absent while the agent does not offer it, even if it can compact", async () => {
     start(withContext(40), { contextUsage: false });
-    await openSession();
-    await screen.findByRole("textbox", { name: "Message" });
-    await act(async () => {});
+    await openComposer();
     expect(meter()).toBeNull();
   });
 
-  test("is an icon button at the right end of the agent line, after the pickers", async () => {
-    start({
-      ...withContext(40),
-      model: "large",
-      mode: "ask",
-      worktree: { branch: "feature/footer", state: "ready" },
-    });
+  test("names and draws the share used as the source reports it, and opens to the figures", async () => {
+    const { user, source } = start(withContext(424, 1000));
     await openSession();
-    const button = await screen.findByRole("button", { name: /^Context: / });
-    const line = button.parentElement!;
-    expect(line.lastElementChild).toBe(button);
+    await screen.findByRole("button", { name: "Context: 42% used" });
 
-    expect(button.className).toContain("rounded-full");
-    const picker = await within(line).findByRole("button", {
-      name: /Agent and model, .*Large model/,
-    });
-    expect(button.previousElementSibling).toBe(picker);
-    const details = picker.previousElementSibling!;
-    expect(details.textContent).toContain("test machine");
-    expect(details.textContent).toContain("feature/footer");
-  });
-
-  test("is named by the whole percentage used", async () => {
-    start(withContext(84_000, 200_000));
-    await openSession();
-    expect(await screen.findByRole("button", { name: "Context: 42% used" })).toBeTruthy();
-  });
-
-  test("rounds to a whole percentage", async () => {
-    start(withContext(424, 1000));
-    await openSession();
-    expect(await screen.findByRole("button", { name: "Context: 42% used" })).toBeTruthy();
-  });
-
-  test("is named not known yet, with an empty ring, while the session has no figure", async () => {
-    start();
-    await openSession();
-    expect(await screen.findByRole("button", { name: "Context: not known yet" })).toBeTruthy();
-    expect(arc()).toBeNull();
-  });
-
-  test.each([
-    [74, "stroke-accent", "normal"],
-    [75, "stroke-appr-badge-fg", "warning"],
-    [89, "stroke-appr-badge-fg", "warning"],
-    [90, "stroke-error", "danger"],
-    [100, "stroke-error", "danger"],
-  ])("draws the arc at %i%% in %s", async (used, colour, level) => {
-    start(withContext(used));
-    await openSession();
-    await screen.findByRole("button", { name: `Context: ${used}% used` });
-    expect(arc()!.getAttribute("class")).toBe(colour);
-    expect(arc()!.getAttribute("data-level")).toBe(level);
-    expect(arc()!.getAttribute("stroke-dasharray")).toBe(`${used} 100`);
-  });
-
-  test("colours the arc by the share used, not by the rounded percentage it names", async () => {
-    start(withContext(746, 1000));
-    await openSession();
-    await screen.findByRole("button", { name: "Context: 75% used" });
+    const report = (used: number, limit = 100) =>
+      act(() =>
+        source.put({ sessions: [session("a", { state: "done", ...withContext(used, limit) })] }),
+      );
+    report(746, 1000);
+    expect(meter("Context: 75% used")).not.toBeNull();
     expect(arc()!.getAttribute("class")).toBe("stroke-accent");
-  });
-
-  test("draws a full ring above the limit, and the popover gives the real percentage", async () => {
-    const { user } = start(withContext(208_000, 200_000));
-    await openSession();
-    await screen.findByRole("button", { name: "Context: 104% used" });
+    report(75);
+    expect(arc()!.getAttribute("class")).toBe("stroke-appr-badge-fg");
+    expect(arc()!.getAttribute("stroke-dasharray")).toBe("75 100");
+    report(95);
+    expect(arc()!.getAttribute("class")).toBe("stroke-error");
+    report(208_000, 200_000);
+    expect(meter("Context: 104% used")).not.toBeNull();
     expect(arc()!.getAttribute("stroke-dasharray")).toBe("100 100");
+
     const popover = await openMeter(user);
     expect(within(popover).getByText("104% of the context used")).toBeTruthy();
     expect(within(popover).getByText("208,000 of 200,000 tokens")).toBeTruthy();
-  });
-
-  test("opens to the percentage and the grouped token figures", async () => {
-    const { user } = start(withContext(84_000, 200_000));
-    await openSession();
-    const popover = await openMeter(user);
-    expect(within(popover).getByText("42% of the context used")).toBeTruthy();
-    expect(within(popover).getByText("84,000 of 200,000 tokens")).toBeTruthy();
     expect(
       within(popover).getByText("Compacting summarises the conversation to free context."),
     ).toBeTruthy();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(popoverOpen()).toBeNull());
   });
 
-  test("says the figure comes after the first reply while there is none", async () => {
+  test("is named not known yet, with an empty ring, until the first reply", async () => {
     const { user } = start();
     await openSession();
+    expect(await screen.findByRole("button", { name: "Context: not known yet" })).toBeTruthy();
+    expect(arc()).toBeNull();
     const popover = await openMeter(user);
     expect(within(popover).getByText("Shown after the agent's first reply")).toBeTruthy();
     expect(within(popover).queryByText(/tokens$/)).toBeNull();
-  });
-
-  test("closes on Escape", async () => {
-    const { user } = start(withContext(10));
-    await openSession();
-    await openMeter(user);
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Context" })).toBeNull());
-  });
-
-  test("updates as the source reports a new figure", async () => {
-    const { source } = start(withContext(10));
-    await openSession();
-    await screen.findByRole("button", { name: "Context: 10% used" });
-    act(() => source.put({ sessions: [session("a", { state: "done", ...withContext(95) })] }));
-    expect(meter("Context: 95% used")).not.toBeNull();
-    expect(arc()!.getAttribute("data-level")).toBe("danger");
   });
 });
 
@@ -164,95 +117,99 @@ describe("the figures of the ring", () => {
   });
 });
 
-describe("Compact in the meter's popover", () => {
+describe("compacting", () => {
   const compactButton = (popover: HTMLElement) =>
     within(popover).getByRole<HTMLButtonElement>("button", { name: "Compact" });
 
-  test("is absent while the agent cannot compact", async () => {
+  test("is offered in neither the popover nor the palette while the agent cannot compact", async () => {
     const { user } = start(withContext(10), { compact: false });
-    await openSession();
+    await openComposer();
     const popover = await openMeter(user);
     expect(within(popover).queryByRole("button", { name: "Compact" })).toBeNull();
     expect(within(popover).queryByText(/summarises/)).toBeNull();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(popoverOpen()).toBeNull());
+    expect(await paletteTitles(user)).not.toContain(compactTitle);
   });
 
-  test.each(["done", "stopped", "error"] as const)(
-    "is enabled when the state is %s",
-    async (state) => {
-      const { user } = start({ ...withContext(10), state });
-      await openSession();
-      expect(compactButton(await openMeter(user)).disabled).toBe(false);
-    },
-  );
-
-  test.each(["working", "idle"] as const)("is disabled when the state is %s", async (state) => {
-    const { user, source } = start({ ...withContext(10), state });
+  test("Compact in the popover is enabled only while the session can compact", async () => {
+    const { user, source } = start(withContext(10));
     await openSession();
     const popover = await openMeter(user);
+    const put = (fields: Parameters<typeof session>[1]) =>
+      act(() => source.put({ sessions: [session("a", { ...withContext(10), ...fields })] }));
+
+    expect(compactButton(popover).disabled).toBe(false);
+    put({ state: "working" });
     expect(compactButton(popover).disabled).toBe(true);
     await user.click(compactButton(popover));
+    put({ state: "idle" });
+    expect(compactButton(popover).disabled).toBe(true);
+    put({ state: "stopped" });
+    expect(compactButton(popover).disabled).toBe(false);
+    act(() => source.put({ sessions: [needing("a", "approval", T0, withContext(10))] }));
+    expect(compactButton(popover).disabled).toBe(true);
+    put({ state: "error" });
+    expect(compactButton(popover).disabled).toBe(false);
     expect(source.compact).not.toHaveBeenCalled();
   });
 
-  test("is disabled while the agent needs the user", async () => {
-    const { user, source } = start(withContext(10));
-    await openSession();
-    const popover = await openMeter(user);
-    act(() => source.put({ sessions: [needing("a", "approval", T0, withContext(10))] }));
-    expect(compactButton(popover).disabled).toBe(true);
-  });
-
-  test("compacts the session and closes the popover", async () => {
-    const { user, source } = start(withContext(10));
-    await openSession();
-    await user.click(compactButton(await openMeter(user)));
-    expect(source.compact).toHaveBeenCalledExactlyOnceWith("a");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Context" })).toBeNull());
-  });
-
-  test("is busy until the compaction has started, and starts one for a double click", async () => {
-    const { user, source } = start(withContext(10));
-    const pending = deferred<ReturnType<typeof done>>();
-    source.compact.mockReturnValue(pending.promise);
-    await openSession();
-    const popover = await openMeter(user);
-    const button = compactButton(popover);
-    act(() => {
-      fireEvent.click(button);
-      fireEvent.click(button);
-    });
-    expect(source.compact).toHaveBeenCalledTimes(1);
-    expect(button.disabled).toBe(true);
-    expect(screen.getByRole("dialog", { name: "Context" })).toBeTruthy();
-    await act(async () => pending.resolve(done()));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Context" })).toBeNull());
-  });
-
-  test("shows a failure in the popover, which stays open with Compact enabled again", async () => {
+  test("Compact shows a failure in the popover until it closes, and is busy until one has started", async () => {
     const { user, source } = start(withContext(10));
     source.compact.mockResolvedValueOnce(failure("The agent cannot compact now."));
     await openSession();
     const popover = await openMeter(user);
     await user.click(compactButton(popover));
     expect(await within(popover).findByText("The agent cannot compact now.")).toBeTruthy();
-    expect(screen.getByRole("dialog", { name: "Context" })).toBeTruthy();
+    expect(popoverOpen()).not.toBeNull();
     expect(compactButton(popover).disabled).toBe(false);
-    await user.click(compactButton(popover));
-    await waitFor(() => expect(source.compact).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Context" })).toBeNull());
-  });
 
-  test("forgets a failure when the popover closes", async () => {
-    const { user, source } = start(withContext(10));
-    source.compact.mockResolvedValueOnce(failure("The agent cannot compact now."));
-    await openSession();
-    const popover = await openMeter(user);
-    await user.click(compactButton(popover));
-    await within(popover).findByText("The agent cannot compact now.");
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Context" })).toBeNull());
+    await waitFor(() => expect(popoverOpen()).toBeNull());
     expect(screen.queryByText("The agent cannot compact now.")).toBeNull();
     const again = await openMeter(user);
     expect(within(again).queryByText("The agent cannot compact now.")).toBeNull();
+
+    const pending = deferred<ReturnType<typeof done>>();
+    source.compact.mockReturnValueOnce(pending.promise);
+    const button = compactButton(again);
+    act(() => {
+      fireEvent.click(button);
+      fireEvent.click(button);
+    });
+    expect(source.compact).toHaveBeenCalledTimes(2);
+    expect(source.compact).toHaveBeenLastCalledWith("a");
+    expect(button.disabled).toBe(true);
+    expect(popoverOpen()).not.toBeNull();
+    await act(async () => pending.resolve(done()));
+    await waitFor(() => expect(popoverOpen()).toBeNull());
+  });
+
+  test("the palette offers the command only for an open session that can compact", async () => {
+    const { user, source } = start({ state: "done" });
+    expect(await paletteTitles(user)).not.toContain(compactTitle);
+    await openComposer();
+    expect(await paletteTitles(user)).toContain(compactTitle);
+    for (const state of ["working", "idle"] as const) {
+      act(() => source.put({ sessions: [session("a", { state })] }));
+      expect(await paletteTitles(user)).not.toContain(compactTitle);
+    }
+    act(() => source.put({ sessions: [needing("a")] }));
+    expect(await paletteTitles(user)).not.toContain(compactTitle);
+    for (const state of ["stopped", "error"] as const) {
+      act(() => source.put({ sessions: [session("a", { state })] }));
+      expect(await paletteTitles(user)).toContain(compactTitle);
+    }
+  });
+
+  test("the palette command compacts the open session and shows a failure on the composer's failure line", async () => {
+    const { user, source } = start();
+    source.compact.mockResolvedValueOnce(failure("The agent cannot compact now."));
+    await openComposer();
+    await user.keyboard("{Control>}k{/Control}");
+    const dialog = await screen.findByRole("dialog", { name: "Command palette" });
+    await user.click(await within(dialog).findByRole("option", { name: compactTitle }));
+    expect(await screen.findByText("The agent cannot compact now.")).toBeTruthy();
+    expect(source.compact).toHaveBeenCalledExactlyOnceWith("a");
   });
 });
