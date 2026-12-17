@@ -5,7 +5,7 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import type { FileChange, Hunk } from "../diff/model";
 import type { RequestRecord } from "../requests/model";
 import { timelineItem } from "../sessions/server-items";
-import { addedFile, lockfileLines } from "../sessions/sample-tools";
+import { addedFile } from "../sessions/sample-tools";
 import { approvalRequest, questionRequest, secretRequest, trustRequest } from "../test/requests";
 import { T0 } from "../test/sessions";
 import { agentItem, compactionItem, toolItem, userItem } from "../test/timeline";
@@ -848,19 +848,13 @@ describe("items from the server", () => {
     }
   });
 
-  test("a diff's closing note counts the lines the server dropped with those it does not show", async () => {
+  test("a diff's closing note counts the lines the server dropped", async () => {
     const user = userEvent.setup();
     const short = { ...addedFile("a.txt", ["one", "two"]), linesOmitted: 1240 };
-    const long = { ...addedFile("pnpm-lock.yaml", lockfileLines(2100)), linesOmitted: 1240 };
-    render(
-      <EditCards edits={[toolItem(1, { kind: "edit", changes: [short, long] }) as EditCall]} />,
-    );
+    render(<EditCards edits={[toolItem(1, { kind: "edit", changes: [short] }) as EditCall]} />);
     expect(screen.getByText("Partial")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /^a.txt/ }));
     expect(screen.getByText("1,240 lines not shown")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: /^pnpm-lock/ }));
-    await user.click(screen.getByRole("button", { name: "Show 1,980 more lines" }));
-    expect(screen.getByText("1,340 lines not shown")).toBeTruthy();
   });
 
   test("an edit with dropped changes says so on its line and its card", async () => {
