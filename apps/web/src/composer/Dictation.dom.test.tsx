@@ -776,6 +776,33 @@ describe("sending a recording as it is", () => {
     expect(bar().textContent).toContain("Listening");
     expect(upload).not.toHaveBeenCalled();
   });
+
+  test("a model changed to one that cannot hear says so, holds Send, and turns the recording into text", async () => {
+    setSendRecordings(true);
+    const { source, send, tick, record } = await setupRecording("sample-ear");
+    await record();
+    await act(async () => {
+      await source.setModel("a", null, null);
+    });
+    const notice = await screen.findByRole("status", {
+      name: (_name, element) => !!element.textContent?.includes("cannot hear"),
+    });
+    expect(notice.textContent).toContain("Sample large cannot hear recordings.");
+    expect(button("Dictate")).toBeTruthy();
+    change("Note");
+    await enter();
+    expect(send).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.click(within(notice).getByRole("button", { name: "Turn into text" }));
+    });
+    await waitFor(async () => {
+      await tick();
+      expect(field().value).toBe("Note Hello world");
+      expect(screen.queryByRole("group", { name: /^Recording\.wav/ })).toBeNull();
+    });
+    expect(screen.queryByText(/cannot hear recordings/)).toBeNull();
+  });
 });
 
 describe("where dictation runs", () => {
