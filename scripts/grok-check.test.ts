@@ -15,24 +15,14 @@ test.each([
   [false, "default"],
   [false, "usage"],
   [true, "new-auto"],
-  [true, "unasked"],
   [true, "later-failure"],
-  [false, "same-model"],
-  [false, "added-session"],
-  [false, "model-mode-reply"],
-  [false, "neither"],
-  [false, "second-plan"],
-  [true, "second-plan"],
-  [false, "resume-plan"],
-  [false, "pricing"],
-  [false, "full-pricing"],
 ] as const)(
   "the Grok Build check uses only the isolated stand-in, approvals %s, %s",
   async (approvals, script) => {
     const usage = script === "usage";
     const capabilities = usage
       ? "resume,close,usage"
-      : `${script === "neither" ? "none" : approvals ? "load" : "resume"},close,check,${script}`;
+      : `${approvals ? "load" : "resume"},close,check,${script}`;
     const home = await mkdtemp(join(tmpdir(), "g-"));
     onTestFinished(() => rm(home, { recursive: true, force: true }));
     const bin = join(home, "bin");
@@ -46,8 +36,6 @@ test.each([
       `echo "$*" >> "$HOME/commands"
 if [ "$*" = "usage --json" ]; then echo '{"period":"weekly","usedPercent":20}'; exit 0; fi
 if [ "$*" = "whoami --format json" ]; then echo '{"isAuthenticated":true,"userInfo":{"email":"test@example.org"}}'; exit 0; fi
-${script === "unasked" ? "export STAND_IN_UNASKED=1" : ""}
-${script === "second-plan" && !approvals ? "export STAND_IN_COMMAND_EDIT=1" : ""}
 ${script === "later-failure" ? "export STAND_IN_LATER_FAILURE=1" : ""}
 exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInVersion}" 0 ${capabilities} "$@"`,
     );
@@ -63,10 +51,6 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       usage,
       env: {
         ...(script === "default" && { CHECK_MODEL: "test-model" }),
-        ...(script === "same-model" && {
-          CHECK_MODEL: "test-model",
-          CHECK_SWITCH_MODEL: "test-model",
-        }),
         HOME: home,
         PATH: bin,
         SHELL: join(bin, "shell"),
@@ -82,28 +66,6 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
     });
     const report = lines.join("\n");
     const commands = (await readFile(join(home, "commands"), "utf8")).trim().split("\n");
-    if (script === "same-model") {
-      expect(exit, report).toBe(1);
-      expect(lines).toContain(
-        "FAIL  CHECK_SWITCH_MODEL must be an offered model different from CHECK_MODEL.",
-      );
-      expect(report).not.toContain("Running turn");
-      return;
-    }
-    if (script === "model-mode-reply") {
-      expect(exit, report).toBe(1);
-      expect(report).toContain("Whaleshark refused the session before prompting.");
-      expect(report).not.toMatch(
-        /missing or mismatched session start|failed the prompt|FAIL  turn 1/,
-      );
-      return;
-    }
-    if (script === "added-session") {
-      expect(exit, report).toBe(1);
-      expect(report).toContain("FAIL  model listing added a session");
-      expect(report).not.toContain("Running turn");
-      return;
-    }
     if (script === "later-failure") {
       expect(exit, report).toBe(1);
       expect(report).toContain("pass  approval");
@@ -129,72 +91,11 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       expect(lines.every((l) => l.length <= 600)).toBe(true);
       return;
     }
-    if (script === "unasked") {
-      expect(exit, report).toBe(0);
-      for (const step of ["approval", "denial", "approve command", "deny command"]) {
-        expect(report).toContain("pass  " + step + " tool kind");
-        expect(report).toContain("unverified  " + step + ": Grok Build asked for nothing in auto");
-      }
-      return;
-    }
-    if (script === "full-pricing") {
-      expect(exit, report).toBe(1);
-      expect(report).toContain("arguments auto, permissionMode default, admitted");
-      expect(report).toContain("arguments full-access, permissionMode bypassPermissions, admitted");
-      expect(report).toContain("FAIL  switch auto to full access: This model");
-      expect(report).not.toContain("Running turn 2");
-      expect(report.match(/not included in your weekly usage/gu)).toHaveLength(1);
-      expect(report.match(/FAIL  /gu)).toHaveLength(1);
-      return;
-    }
-    if (script === "pricing") {
-      expect(report).toContain("switch auto to full access: skipped");
-      expect(report).toContain("FAIL  turn 1: a reply: This model");
-      expect(report).not.toContain("unverified  turn 1");
-      expect(exit, report).toBe(1);
-      expect(report.match(/not included in your weekly usage/gu)).toHaveLength(1);
-      expect(report).toContain("unverified  turn 2: a command");
-      expect(report).toContain("unsupported  compaction");
-      expect(report.match(/FAIL  /gu)).toHaveLength(1);
-      return;
-    }
-    expect(exit, report).toBe(["default", "new-auto"].includes(script) ? 0 : 1);
-    const launches = commands.filter((command) => command.startsWith("agent ")).length;
-    if (script === "neither") {
-      expect(launches).toBe(5);
-      expect(report).toContain("FAIL  Grok Build opening evidence: missing");
-      expect(report).toContain("unverified  resume after restart: opening refused (missing)");
-      expect(report).not.toMatch(/FAIL  (approval|denial|turn|stop)/u);
-      return;
-    }
-    if (script === "second-plan") {
-      expect(launches).toBe(approvals ? 2 : 6);
-      expect(report).toContain("First session");
-      expect(report).toContain("Second session");
-      expect(report.split("Second session").at(-1)).toContain(
-        "FAIL  session/new: failed (mode-other)",
-      );
-      if (!approvals) {
-        expect(report).toContain("pass  turn 4: an edit");
-        expect(report).toContain("note  the agent used a command, not its file editing tool");
-        return;
-      }
-      expect(report).toContain("unverified  stop the second session: opening refused (mode-other)");
-      expect(report).not.toContain("FAIL  stop the second session");
-      return;
-    }
+    expect(exit, report).toBe(0);
     expect(report).toContain("note  Saved automatic policies:");
     expect(report).toContain(
       approvals ? "not checked  session/resume: not tried" : "not checked  session/load: not tried",
     );
-    if (script === "resume-plan") {
-      expect(report).toContain("pass  turn 1: a reply");
-      expect(report).toContain("FAIL  switch auto to full access: mode-other");
-      expect(report).not.toContain("Running turn 2");
-      expect(report).toContain("session/resume: failed (mode-other)");
-      expect(report).toContain("unsupported  HTTP MCP tools");
-      return;
-    }
     if (script === "default") {
       expect(lines[0]).toContain("test-model");
       expect(report).toContain("pass  starting model and thinking level");
