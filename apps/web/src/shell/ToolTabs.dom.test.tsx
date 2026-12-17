@@ -34,15 +34,23 @@ async function setWidth(width: number) {
   });
 }
 
-test("a tab closes, comes back from + with its letter or from a command, and each session keeps its own tabs", async () => {
+test("a tab closes, comes back from + with its letter or from a command, each session keeps its own tabs and width, and Make wide hides the conversation until the same button or Esc", async () => {
   const { user } = await start();
+  const tools = () => screen.getByRole("complementary", { name: "Tools" });
+  const resize = (key: string) =>
+    fireEvent.keyDown(screen.getByRole("separator", { name: "Resize tools pane" }), { key });
+  resize("ArrowLeft");
+  const widened = tools().style.width;
+  expect(widened).not.toBe("680px");
   await user.click(screen.getByRole("tab", { name: "Changes" }));
   await user.click(screen.getByRole("button", { name: "Close Changes" }));
   expect(tabs()).not.toContain("Changes");
   await openSession("s2");
   expect(tabs()).toContain("Changes");
+  resize("ArrowRight");
   await openSession("s1");
   expect(tabs()).not.toContain("Changes");
+  expect(tools().style.width).toBe(widened);
   await user.click(screen.getByRole("button", { name: "Open a tab" }));
   await screen.findByRole("menuitem", { name: /Changes/ });
   await user.keyboard("c");
@@ -53,6 +61,14 @@ test("a tab closes, comes back from + with its letter or from a command, and eac
   await act(async () => showToolsTab("files"));
   expect(tabs()).toContain("Files");
   expect(selected()).toBe("Files");
+  const main = () => screen.getByRole("main", { hidden: true });
+  await user.click(screen.getByRole("button", { name: "Make wide" }));
+  expect(main().hasAttribute("inert")).toBe(true);
+  await user.click(screen.getByRole("button", { name: "Show the conversation" }));
+  expect(main().hasAttribute("inert")).toBe(false);
+  await user.click(screen.getByRole("button", { name: "Make wide" }));
+  await user.keyboard("{Escape}");
+  expect(main().hasAttribute("inert")).toBe(false);
 });
 
 test("with every tab closed the pane lists them, keeps them closed when it comes back, and a letter opens one", async () => {
@@ -79,30 +95,6 @@ test("with every tab closed the pane lists them, keeps them closed when it comes
     .focus();
   await user.keyboard("p");
   expect(tabs()).toEqual(["Pull request"]);
-});
-
-test("each session keeps the pane's width, and Make wide hides the conversation until the same button or Esc", async () => {
-  const { user } = await start();
-  const tools = () => screen.getByRole("complementary", { name: "Tools" });
-  fireEvent.keyDown(screen.getByRole("separator", { name: "Resize tools pane" }), {
-    key: "ArrowLeft",
-  });
-  const widened = tools().style.width;
-  expect(widened).not.toBe("680px");
-  await openSession("s2");
-  fireEvent.keyDown(screen.getByRole("separator", { name: "Resize tools pane" }), {
-    key: "ArrowRight",
-  });
-  await openSession("s1");
-  expect(tools().style.width).toBe(widened);
-  const main = () => screen.getByRole("main", { hidden: true });
-  await user.click(screen.getByRole("button", { name: "Make wide" }));
-  expect(main().hasAttribute("inert")).toBe(true);
-  await user.click(screen.getByRole("button", { name: "Show the conversation" }));
-  expect(main().hasAttribute("inert")).toBe(false);
-  await user.click(screen.getByRole("button", { name: "Make wide" }));
-  await user.keyboard("{Escape}");
-  expect(main().hasAttribute("inert")).toBe(false);
 });
 
 test("Git and Pull request are greyed out with the reason where there is no repository", async () => {
