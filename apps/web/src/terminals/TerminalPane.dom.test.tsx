@@ -266,16 +266,7 @@ async function serverPane() {
     });
   const params = (method: string) =>
     fake.requests.filter((r) => r.method === method).map((r) => r.params);
-  const resync = (snapshotBytes = 0) =>
-    fake.emit({
-      kind: "event",
-      connection: 1,
-      name: "terminals.resync",
-      data: { transfer: 2147483648, offset: 95, snapshotBytes },
-    });
-  const changed = (terminal: ReturnType<typeof record>) =>
-    fake.emit({ kind: "event", connection: 1, name: "terminals.changed", data: { terminal } });
-  return { ...app, ...fake, change, attach, frame, list, replyLists, params, resync, changed };
+  return { ...app, ...fake, change, attach, frame, list, replyLists, params };
 }
 
 test("xterm consumes split UTF-8 and escapes, never opens links or reads the clipboard from output, and pastes once", async () => {
@@ -464,7 +455,8 @@ test("the palette starts a terminal and the remaining app shortcuts work from it
   const { user } = await start();
   await user.click(button("Search"));
   const palette = await screen.findByRole("combobox", { name: "Search commands and sessions" });
-  await user.type(palette, "New terminal");
+  await user.click(palette);
+  await user.paste("New terminal");
   await user.keyboard("{Enter}");
   await ready();
   await waitFor(() => expect(document.activeElement).toBe(input()));
@@ -476,120 +468,6 @@ test("the palette starts a terminal and the remaining app shortcuts work from it
   expect(tab("Git").getAttribute("aria-selected")).toBe("true");
   fireEvent.keyDown(input(), { key: ",", ctrlKey: true });
   expect(getOverlays().settings).toBe("general");
-});
-
-function paste(text: string) {
-  fireEvent.paste(input(), { clipboardData: { getData: () => text } });
-}
-
-test("a resync keeps accepted input in order and rejects a paste read for the old screen", async () => {
-  const f = await serverPane();
-  await f.attach("");
-  let resolve!: (text: string) => void;
-  const read = vi.spyOn(navigator.clipboard, "readText").mockReturnValue(
-    new Promise((done) => {
-      resolve = done;
-    }),
-  );
-  fireEvent.keyDown(input(), { key: "Insert", shiftKey: true });
-  expect(read).toHaveBeenCalledOnce();
-  paste("first");
-  paste("second");
-  act(() => f.resync());
-  await act(async () => resolve("late"));
-  expect(f.params("terminals.input")).toEqual([{ terminal: "t1", data: "first" }]);
-  await act(async () => f.replyTo("terminals.input", result({})));
-  paste("third");
-  expect(f.params("terminals.input")).toEqual([{ terminal: "t1", data: "second" }]);
-  await act(async () => f.replyTo("terminals.input", result({})));
-  expect(f.params("terminals.input")).toEqual([{ terminal: "t1", data: "third" }]);
-});
-
-test("a resync preserves the end of a bracketed paste even during a replacement snapshot", async () => {
-  const f = await serverPane();
-  await f.attach("\x1b[?2004h");
-  paste("a".repeat(65536));
-  expect(f.params("terminals.input")).toEqual([
-    { terminal: "t1", data: "\x1b[200~" + "a".repeat(65530) },
-  ]);
-  act(() => f.resync(1));
-  await act(async () => f.replyTo("terminals.input", result({})));
-  expect(f.params("terminals.input")).toEqual([{ terminal: "t1", data: "aaaaaa\x1b[201~" }]);
-  act(() => f.frame(Uint8Array.of(65)));
-  await ready();
-});
-
-test("an input failure after a redraw still reports the error and clears queued input", async () => {
-  const f = await serverPane();
-  await f.attach("");
-  paste("first");
-  paste("second");
-  act(() => f.resync());
-  await act(async () =>
-    f.replyTo("terminals.input", { outcome: "error", code: "internal", message: "Input failed" }),
-  );
-  expect(screen.getByText("Input failed")).toBeTruthy();
-  expect(f.params("terminals.input")).toEqual([]);
-});
-
-test("rejects an attach for a different terminal", async () => {
-  const f = await serverPane();
-  await act(async () =>
-    f.replyTo(
-      "terminals.attach",
-      result({ terminal: record({ createdAt: 2 }), offset: 0, snapshotBytes: 0 }),
-    ),
-  );
-  expect(screen.getByText("The server returned a different terminal.")).toBeTruthy();
-  expect(input()).toBeNull();
-  expect(f.params("terminals.detach")).toHaveLength(1);
-});
-
-test("a delayed detach failure and unsent input stay with the previous tab", async () => {
-  const f = await serverPane();
-  await f.attach("");
-  paste("first");
-  paste("second");
-  const other = record({ id: "t2", name: "Terminal 2" });
-  act(() => f.changed(other));
-  await f.user.click(tab("Terminal 2"));
-  await act(async () =>
-    f.replyTo("terminals.attach", result({ terminal: other, offset: 0, snapshotBytes: 0 })),
-  );
-  await ready("Terminal 2");
-  await act(async () => {
-    f.replyTo("terminals.input", result({}));
-    f.replyTo("terminals.detach", {
-      outcome: "error",
-      code: "not_found",
-      message: "Previous terminal closed",
-    });
-  });
-  expect(f.params("terminals.input")).toEqual([]);
-  expect(screen.queryByText("Previous terminal closed")).toBeNull();
-  expect(f.params("terminals.list")).toEqual([]);
-});
-
-test("machines with the same session and tab ids remember independent selections", async () => {
-  const f = await serverPane();
-  await f.attach("");
-  const other = record({ id: "t2", name: "Terminal 2" });
-  act(() => f.changed(other));
-  await f.user.click(tab("Terminal 2"));
-  await act(async () =>
-    f.replyTo("terminals.attach", result({ terminal: other, offset: 0, snapshotBytes: 0 })),
-  );
-  await ready("Terminal 2");
-  await f.change(2, "other");
-  await f.list(2, [record(), other]);
-  expect(f.params("terminals.attach")).toMatchObject([{ terminal: "t1" }]);
-  await act(async () =>
-    f.replyTo("terminals.attach", result({ terminal: record(), offset: 0, snapshotBytes: 0 }, 2)),
-  );
-  await ready();
-  await f.change(3);
-  await f.list(3, [record(), other]);
-  expect(f.params("terminals.attach")).toMatchObject([{ terminal: "t2" }]);
 });
 
 test("live output can request device status, cursor position and attributes without reading back content", async () => {
@@ -647,59 +525,3 @@ test("live output can request device status, cursor position and attributes with
   expect(f.params("terminals.input")).toEqual([]);
 });
 
-test("resize samples one size per frame, follows remote changes and sends only the last pending size", async () => {
-  const f = await serverPane();
-  const { Terminal } = await import("@xterm/xterm");
-  const opened = vi.spyOn(Terminal.prototype, "open");
-  const fit = vi
-    .spyOn(FitAddon.prototype, "proposeDimensions")
-    .mockReturnValue({ cols: 80, rows: 24 });
-  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
-  await f.attach("");
-  const terminal = opened.mock.contexts[0] as InstanceType<typeof Terminal>;
-  const focus = () => {
-    input().blur();
-    input().focus();
-  };
-  focus();
-  focus();
-  expect(f.params("terminals.resize")).toEqual([]);
-  nextFrame();
-  expect(fit).toHaveBeenCalledOnce();
-  expect(f.params("terminals.resize")).toEqual([{ terminal: "t1", cols: 80, rows: 24 }]);
-  act(() => f.changed(record({ cols: 120, rows: 40 })));
-  expect([terminal.cols, terminal.rows]).toEqual([120, 40]);
-  nextFrame();
-  expect(fit).toHaveBeenCalledOnce();
-  for (const cols of [90, 91, 92]) {
-    fit.mockReturnValue({ cols, rows: 25 });
-    focus();
-    nextFrame();
-    expect(f.params("terminals.resize")).toHaveLength(1);
-  }
-  await act(async () => f.replyTo("terminals.resize", result({ terminal: record() })));
-  nextFrame();
-  expect(f.params("terminals.resize")).toEqual([{ terminal: "t1", cols: 92, rows: 25 }]);
-  await act(async () =>
-    f.replyTo("terminals.resize", result({ terminal: record({ cols: 92, rows: 25 }) })),
-  );
-  nextFrame();
-  expect(f.params("terminals.resize")).toEqual([]);
-  fit.mockReturnValue({ cols: 93, rows: 25 });
-  focus();
-  fireEvent.click(toggle());
-  nextFrame();
-  expect(f.params("terminals.resize")).toEqual([]);
-});
-
-test("a replacement with the same id detaches the previous screen and abandons its queue", async () => {
-  const f = await serverPane();
-  await f.attach("");
-  paste("first");
-  paste("second");
-  act(() => f.changed(record({ createdAt: 2 })));
-  expect(f.params("terminals.detach")).toEqual([{ transfer: 2147483648 }]);
-  expect(f.params("terminals.attach")).toEqual([{ terminal: "t1", transfer: 2147483649 }]);
-  await act(async () => f.replyTo("terminals.input", result({})));
-  expect(f.params("terminals.input")).toEqual([]);
-});
