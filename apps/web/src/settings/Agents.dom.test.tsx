@@ -249,8 +249,10 @@ describe("Agents and agent tools", () => {
         { timeout: 3000 },
       );
       expect(within(set).getByLabelText("Fast mode")).toBeTruthy();
-      await user.type(screen.getByLabelText("Name"), "Nightly");
-      await user.type(screen.getByLabelText(/Prompt/), "Report");
+      await user.click(screen.getByLabelText("Name"));
+      await user.paste("Nightly");
+      await user.click(screen.getByLabelText(/Prompt/));
+      await user.paste("Report");
       await user.click(screen.getByRole("button", { name: "Save" }));
       expect(write.mock.lastCall?.[2]).toMatchObject({
         target: { agent: "codex", model: "small", thinkingLevel: "high", fast: true },

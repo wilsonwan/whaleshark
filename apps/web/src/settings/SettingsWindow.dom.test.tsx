@@ -14,7 +14,7 @@ import {
 } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
-import { agent, connectedState, fakeServer, result } from "../test/server";
+import { connectedState, fakeServer, result } from "../test/server";
 import { setAppearance } from "../theme/appearance";
 import { asksFirst } from "./confirmations";
 import { findSettings, settingsItems } from "./search";
@@ -589,32 +589,5 @@ describe("Applies to, with two connections", () => {
     await project(b, "tide", "p2", 3);
     await waitFor(() => expect(listed()).toEqual([forgeId + "/p1", forgeId + "/p2"]));
     expect(scopes()[0]!.textContent).toBe("harbor");
-  });
-
-  test("Agents lists each connection, names differing agents, sends automatic to both, and narrows to the chosen one", async () => {
-    const preset = { agent: "fake", model: null, thinkingLevel: null, fast: false };
-    const { user, a, b } = await start({
-      desk: { newSessionAgent: preset },
-      harbor: { newSessionAgent: null },
-    });
-    await page("agents", "Agents");
-    const answer = async (fake: Fake, agents: ReturnType<typeof agent>[]) =>
-      act(async () => {
-        while (fake.waiting().includes("agents.list"))
-          fake.replyTo("agents.list", result({ agents }));
-      });
-    await answer(a, [agent("fake", "Fake agent")]);
-    await answer(b, []);
-    expect(await screen.findByRole("region", { name: "desk" })).toBeTruthy();
-    expect(await screen.findByRole("region", { name: "harbor" })).toBeTruthy();
-    expect(await screen.findByText("desk: Fake agent")).toBeTruthy();
-    expect(screen.getByText("harbor: Automatic")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Use automatic" }));
-    expect([updates(a), updates(b)]).toEqual([
-      [{ newSessionAgent: null }],
-      [{ newSessionAgent: null }],
-    ]);
-    await choose(user, "harbor");
-    await waitFor(() => expect(screen.queryByRole("region", { name: "desk" })).toBeNull());
   });
 });

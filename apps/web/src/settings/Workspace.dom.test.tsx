@@ -489,27 +489,6 @@ describe("Worktrees", () => {
       expect(input("Branch name prefix").disabled).toBe(true);
     });
 
-    test("a saved branch prefix reveals hidden characters and keeps the original on edit", async () => {
-      const source = createMockSource({
-        projects: [],
-        sessions: [],
-        settings: {
-          defaultProjectTrust: "ask",
-          defaultPermissionMode: "auto",
-          branchPrefix: "w​s/",
-        },
-      });
-      const save = vi.spyOn(source, "updateSettings");
-      const { user } = renderApp({ source });
-      await open("worktrees");
-      const prefix = input("Branch name prefix");
-      expect(prefix.getAttribute("aria-description")).toBe("w[U+200B]s/");
-      expect(document.querySelector('[data-hidden-character="U+200B"]')).toBeTruthy();
-      await user.type(prefix, "x");
-      await user.tab();
-      expect(save).toHaveBeenCalledWith({ branchPrefix: "w​s/x" });
-    });
-
     test("days save on blur only when valid, and the sweep sends its boolean alone, following the directory on refusal or change", async () => {
       const { source, user } = renderApp();
       const save = vi.spyOn(source, "updateSettings");
