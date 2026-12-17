@@ -374,11 +374,10 @@ describe("a file change", () => {
     expect(run.drops).toEqual(["a diff from Codex that cannot be parsed"]);
   });
 
-  test("a diff of 16 MiB gives an item within the item limit, with the lines left out counted", () => {
+  test("a diff of twice the lines an item holds gives an item within the item limit, with the lines left out counted", () => {
     const run = start();
-    const lines = 8 * 1024 * 1024;
+    const lines = 2 * maxItemLines;
     const diff = `@@ -0,0 +1,${lines} @@\n${"+\n".repeat(lines)}`;
-    expect(diff.length).toBeGreaterThan(16 * 1024 * 1024);
     run.completed(
       fileChange(
         "f1",

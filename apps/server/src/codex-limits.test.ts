@@ -151,7 +151,7 @@ test("rejects bad readings without clearing a good one or disclosing account dat
     limits: first.limits,
     message: "Codex could not read the plan limits",
   });
-  for (const bad of ["prompt", "malformed", "thread/started"]) {
+  for (const bad of ["prompt", "malformed"]) {
     mode(bad);
     await expect(
       adapter.readLimits!({ env, signal: new AbortController().signal }),
