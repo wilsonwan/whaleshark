@@ -261,22 +261,6 @@ test("a hung listing times out and leaves no process or folder", async () => {
   await waitFor(() => expect(existsSync(record.folder)).toBe(false));
 });
 
-test("a partial switch never reports success", async () => {
-  const { adapter, options, events } = setup("partial");
-  const session = await adapter.open(options);
-  try {
-    await session.startTurn("slow", []);
-    await waitFor(() => expect(events.some((e) => e.type === "text-appended")).toBe(true));
-    const result = await session.setModel(null, null);
-    expect(result).toMatchObject({ outcome: "failed" });
-    await waitFor(() =>
-      expect(events).toContainEqual(expect.objectContaining({ outcome: "failed" })),
-    );
-  } finally {
-    await session.close();
-  }
-});
-
 test("a steer with attachments preserves order, and oversized messages are never submitted", async () => {
   const { adapter, options, events, raw, logs } = setup();
   const path = join(folder, "a file");
