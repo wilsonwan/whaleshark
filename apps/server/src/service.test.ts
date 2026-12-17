@@ -231,8 +231,8 @@ describe("status", () => {
     server = createServer((connection) => connection.resume());
     await new Promise<void>((resolve) => server?.listen(join(dataDir(), "server.sock"), resolve));
     const startedAt = Date.now();
-    expect(await status(context, dataDir())).toBe(1);
-    expect(Date.now() - startedAt).toBeLessThan(4000);
+    expect(await status(context, dataDir(), 200)).toBe(1);
+    expect(Date.now() - startedAt).toBeLessThan(2000);
     expect(out.at(-1)).toBe("Server answers: no");
   });
 

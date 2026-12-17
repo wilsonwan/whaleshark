@@ -298,11 +298,16 @@ export function uninstall(context: ServiceContext): number {
 }
 
 /**
- * Reports the user service and whether a server answers on the socket: whether, within 2 seconds,
- * it exchanges hellos and replies to `ping`. It never starts anything. The exit code is 0 when a
- * server answers, and 1 otherwise, including when the server is incompatible.
+ * Reports the user service and whether a server answers on the socket: whether, within
+ * `answerMs` (2 seconds by default), it exchanges hellos and replies to `ping`. It never starts
+ * anything. The exit code is 0 when a server answers, and 1 otherwise, including when the server
+ * is incompatible.
  */
-export async function status(context: ServiceContext, dataDir: string): Promise<number> {
+export async function status(
+  context: ServiceContext,
+  dataDir: string,
+  answerMs = 2000,
+): Promise<number> {
   const path = unitPath(context);
   context.out(`Installed: ${existsSync(path) ? `yes, ${path}` : "no"}`);
   context.out(`Program: ${describeProgram(path, programDir(context))}`);
@@ -321,7 +326,7 @@ export async function status(context: ServiceContext, dataDir: string): Promise<
     context.out(`Starts with this computer: ${unknown}`);
   }
   const socketPath = socketPathFor(dataDir);
-  const check = await checkServer(socketPath, 2000);
+  const check = await checkServer(socketPath, answerMs);
   context.out(`Socket: ${socketPath}`);
   switch (check.kind) {
     case "answers":
