@@ -1,3 +1,4 @@
+import { chooseSpeechMachine } from "../dictation/place";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { draftFor } from "../composer/drafts";
@@ -197,6 +198,32 @@ test("late setup, model, agent and base listings cannot repopulate an abandoned 
   expect(screen.queryByRole("combobox", { name: "Base" })).toBeNull();
   expect(message().value).toBe("build");
   expect(send().disabled).toBe(false);
+});
+
+test("audio and text stay on the selected machine when dictation is interrupted by a switch", async () => {
+  chooseSpeechMachine(build);
+  const { workspace, user, remote, local } = await sample();
+  const here = vi.spyOn(workspace.tools.get("local")!.dictation, "begin");
+  const voice = workspace.tools.get(build)!.dictation;
+  const begin = vi.spyOn(voice, "begin"),
+    cancel = vi.spyOn(voice, "cancel");
+  await remote();
+  write("before");
+  await user.click(screen.getByRole("button", { name: "Dictate" }));
+  await waitFor(() => expect(begin).toHaveBeenCalledOnce());
+  expect(begin.mock.calls[0]?.[1]).toEqual({
+    agent: "sample-ready",
+    project: picker("Project").textContent!.split(" · ")[0],
+    engine: "local",
+  });
+  expect(send().disabled).toBe(true);
+  await local();
+  await waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+  expect(message().value).toBe("");
+  expect(here).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Dictate" }).getAttribute("aria-pressed")).toBe(
+    "false",
+  );
 });
 
 test.each(["not-sent", "not-started"] as const)(
