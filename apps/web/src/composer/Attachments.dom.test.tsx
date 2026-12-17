@@ -408,7 +408,7 @@ test("a steer and a queued message carry uploaded ids", async () => {
 });
 
 const queued = { ...queueEntry("first", "follow-up", "Follow"), attachments: [stored, picture] };
-test("Edit puts ready chips back without uploading and blocks another edit", async () => {
+test("Edit puts ready chips back without uploading, and they block another Edit or Send now", async () => {
   const { source, user } = start();
   const upload = vi.spyOn(source, "upload");
   source.setQueue("a", [
@@ -427,6 +427,9 @@ test("Edit puts ready chips back without uploading and blocks another edit", asy
   expect(screen.getAllByRole("button", { name: "Edit" })[0]!.hasAttribute("data-disabled")).toBe(
     true,
   );
+  const sendNow = screen.getAllByRole("button", { name: "Send now" })[0]!;
+  expect(sendNow.hasAttribute("data-disabled")).toBe(true);
+  await user.click(sendNow);
   fireEvent.keyDown(field(), { key: "ArrowUp", altKey: true });
   expect(source.unqueue).toHaveBeenCalledExactlyOnceWith("a", "first");
   expect(upload).not.toHaveBeenCalled();
@@ -562,7 +565,7 @@ test("a late first send failure keeps a newer draft of one uploading chip and le
 });
 
 test.each(["send", "replace"])(
-  "New session forgets hidden attachments on %s on a different machine",
+  "New session keeps hidden attachments through an unedited round trip and forgets them on %s on a different machine",
   async (action) => {
     const { source, change } = withMachines();
     const startSession = vi
@@ -570,9 +573,14 @@ test.each(["send", "replace"])(
       .mockResolvedValue({ outcome: "started", session: "a" });
     vi.spyOn(source, "upload").mockResolvedValue(ok(stored));
     await screen.findByLabelText("Choose files or images");
-    fireEvent.change(field(), { target: { value: "first" } });
     drop(note());
     await chip(/notes.txt.*ready/);
+    fireEvent.change(field(), { target: { value: "first" } });
+    change("remote");
+    expect(screen.queryByText("notes.txt")).toBeNull();
+    change("local");
+    await chip(/notes.txt.*ready/);
+    expect(field().value).toBe("first");
     change("remote");
     await screen.findByLabelText("Choose files or images");
     expect(field().value).toBe("first");
@@ -611,20 +619,6 @@ test("clearing the New session text cancels an upload and drops the whole chip r
   expect(screen.queryByText("new.txt")).toBeNull();
 });
 
-test("Send now leaves the follow-up queued while a chip occupies the field", async () => {
-  const { source, user } = start();
-  source.setQueue("a", [queued]);
-  await openSession();
-  drop(note("other.txt"));
-  await chip(/other.txt.*ready/);
-  const sendNow = await screen.findByRole("button", { name: "Send now" });
-  await user.click(sendNow);
-  expect(source.unqueue).not.toHaveBeenCalled();
-  expect(sendNow.hasAttribute("data-disabled")).toBe(true);
-  expect(screen.getByText("+2 attachments")).toBeTruthy();
-  await chip(/other.txt.*ready/);
-});
-
 test("Send now reserves the field through unqueue and send, then releases it with the failed message", async () => {
   const { source, user } = start();
   const take = deferred<Outcome<void>>(),
@@ -647,20 +641,6 @@ test("Send now reserves the field through unqueue and send, then releases it wit
   expect(field().value).toBe("Follow");
   await chip(/notes.txt.*ready/);
   await chip(/dot.png.*ready/);
-});
-
-test("editing the shared text keeps this machine's chips through a round trip without other edits", async () => {
-  const { source, change } = withMachines();
-  vi.spyOn(source, "upload").mockResolvedValue(ok(stored));
-  await screen.findByLabelText("Choose files or images");
-  drop(note());
-  await chip(/notes.txt.*ready/);
-  fireEvent.change(field(), { target: { value: "with notes" } });
-  change("remote");
-  expect(screen.queryByText("notes.txt")).toBeNull();
-  change("local");
-  await chip(/notes.txt.*ready/);
-  expect(field().value).toBe("with notes");
 });
 
 test("a machine change while Send now takes an entry returns it to the original composer", async () => {
