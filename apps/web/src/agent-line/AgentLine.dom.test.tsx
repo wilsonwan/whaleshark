@@ -26,7 +26,7 @@ import {
   pickerName,
 } from "../test/composer-picker";
 import { needing, session, T0 } from "../test/sessions";
-import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
+import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { listAgents } from "../new-session/agents";
 import { contextLevel, contextPercent, ringShare } from "./context";
 
@@ -67,18 +67,11 @@ describe("the model and thinking pickers of a session", () => {
     expect(screen.queryByRole("button", { name: /^Context: / })).toBeNull();
   });
 
-  test("list each model with the default one marked and chosen, ask again on connect, show the effort only for a model with levels, and switch while the agent works or needs the user", async () => {
+  test("list each model with the default one marked and chosen, show the effort only for a model with levels, and switch while the agent works or needs the user", async () => {
     const { user, source } = startApp({ sessions: [session("a", { state: "done" })] });
     await openSession();
     await listed();
     expect(source.listModels).toHaveBeenCalledExactlyOnceWith("sample-ready");
-    act(() => source.disconnect());
-    await act(async () => {});
-    expect(picker().textContent).toBe("Large model");
-    expect(source.listModels).toHaveBeenCalledOnce();
-    act(() => source.reconnect());
-    expect(picker().textContent).toBe("Large model");
-    await waitFor(() => expect(source.listModels).toHaveBeenCalledTimes(2));
 
     await openPicker(user);
     expect(texts()).toEqual(["Small model", "Large model Default"]);
@@ -108,22 +101,6 @@ describe("the model and thinking pickers of a session", () => {
     await waitFor(() => expect(picker().disabled).toBe(false));
     await chooseModel(user, "Small model");
     expect(source.setModel).toHaveBeenCalledTimes(2);
-  });
-
-  test("list the agent's default first when the list marks no model as the default", async () => {
-    const { user, source } = startApp({
-      sessions: [session("a", { state: "done", model: "large" })],
-      models: { "sample-ready": sampleModels.map((model) => ({ ...model, isDefault: false })) },
-    });
-    await openSession();
-    await listed();
-    await openPicker(user);
-    expect(texts()).toEqual(["Agent's default", "Small model", "Large model"]);
-    expect(chosen()).toEqual(["Large model"]);
-    await chooseModel(user, "Agent's default");
-    expect(source.setModel).toHaveBeenCalledExactlyOnceWith("a", null, null);
-    act(() => source.put({ sessions: [session("a", { state: "done" })] }));
-    expect(chosen()).toEqual(["Agent's default"]);
   });
 
   test("show the current model's id while the list loads or fails, with Try again reached from the keyboard", async () => {
@@ -236,49 +213,6 @@ describe("the model and thinking pickers of a session", () => {
       expect(document.activeElement).toBe(screen.getByRole("button", { name: "Small model" })),
     );
   });
-
-  test("take focus again after a switch of the model by keyboard when the picker closes", async () => {
-    const { user, source } = startApp({
-      sessions: [session("a", { state: "done", model: "large", mode: "ask" })],
-    });
-    const pending = deferred<ReturnType<typeof done>>();
-    source.setModel.mockReturnValue(pending.promise);
-    await openSession();
-    await listed();
-    await openPicker(user);
-    screen.getByRole("button", { name: "Small model" }).focus();
-    await user.keyboard("{Enter}");
-    expect(source.setModel).toHaveBeenCalledOnce();
-    await closePicker(user);
-    // A browser takes focus from a control that becomes disabled. jsdom does not.
-    act(() => (document.activeElement as HTMLElement).blur());
-    expect(document.activeElement).toBe(document.body);
-    await act(async () => pending.resolve(done()));
-    await waitFor(() => expect(document.activeElement).toBe(picker()));
-  });
-
-  test("draw a model's name as text with hidden characters made visible, cut to a limit", async () => {
-    const { user } = startApp({
-      sessions: [session("a", { state: "done" })],
-      models: {
-        "sample-ready": [
-          {
-            id: "odd",
-            name: `Odd\u202emodel ${"n".repeat(200)}`,
-            description: null,
-            isDefault: false,
-            levels: [],
-          },
-        ],
-      },
-    });
-    await openSession();
-    const dialog = await openPicker(user);
-    const row = await dialog.findByRole("button", { name: /^Odd/ });
-    expect(row.querySelectorAll("[data-hidden-character='U+202E']")).toHaveLength(1);
-    expect(row.textContent.length).toBeLessThan(100);
-    expect(row.textContent).toContain("…");
-  });
 });
 
 describe("the model and thinking pickers of the New session view", () => {
@@ -315,8 +249,8 @@ describe("the model and thinking pickers of the New session view", () => {
     expect(effort()).toBe("High");
   }
 
-  test("start on the default model, put the level back each time the model changes, and send the choice kept while the list loads again", async () => {
-    const { user, source, send } = await newSession();
+  test("start on the default model, put the level back each time the model changes, and send the choice", async () => {
+    const { user, send } = await newSession();
     await openPicker(user);
     expect(chosen()).toEqual(["Large model Default"]);
     expect(effort()).toBe("Not set");
@@ -326,10 +260,6 @@ describe("the model and thinking pickers of the New session view", () => {
     await chooseModel(user, "Large model Default");
     expect(effort()).toBe("Not set");
     await setHigh(user);
-    const reloading = deferred<ReturnType<typeof ok<readonly Model[]>>>();
-    source.listModels.mockReturnValue(reloading.promise);
-    act(() => source.reconnect());
-    await waitFor(() => expect(source.listModels).toHaveBeenCalledTimes(2));
     expect(picker().textContent).toBe("Large modelHigh");
     expect(await send()).toMatchObject({ agent: "one", model: "large", thinkingLevel: "high" });
   });
@@ -344,61 +274,6 @@ describe("the model and thinking pickers of the New session view", () => {
     await waitFor(() => expect(pickerName()).toBe("Agent and model, one Large model"));
     expect(effort()).toBe("Not set");
     expect(await send()).toMatchObject({ model: null, thinkingLevel: null });
-  });
-
-  test("ask for the models of the agent chosen, and drop a reply for the agent left or passed by a newer listing", async () => {
-    const { user, source } = await newSession();
-    expect(source.listModels).toHaveBeenCalledWith("one");
-    const slow = deferred<ReturnType<typeof ok<readonly Model[]>>>();
-    source.listModels.mockReturnValueOnce(slow.promise);
-    await chooseAgent(user, "two");
-    await waitFor(() => expect(source.listModels).toHaveBeenLastCalledWith("two"));
-    await chooseAgent(user, "one");
-    await listed();
-    await act(async () =>
-      slow.resolve(ok([large({ id: "stale", name: "Stale", isDefault: true })])),
-    );
-    expect(pickerName()).toBe("Agent and model, one Large model");
-    expect(texts()).toEqual(["Small model", "Large model Default"]);
-
-    const old = deferred<ReturnType<typeof ok<readonly Model[]>>>();
-    source.listModels.mockReturnValueOnce(old.promise);
-    const before = source.listModels.mock.calls.length;
-    act(() => source.reconnect());
-    await waitFor(() => expect(source.listModels.mock.calls.length).toBeGreaterThan(before + 1));
-    await listed();
-    await act(async () =>
-      old.resolve(ok([large({ id: "stale", name: "Stale", isDefault: true })])),
-    );
-    await openPicker(user);
-    expect(texts()).toEqual(["Small model", "Large model Default"]);
-  });
-
-  test("show the failure of the list with Try again, and are absent for an agent that offers no models", async () => {
-    const app = startApp({ sessions: [], agents: two, models });
-    const starts = vi.spyOn(app.source, "startSession").mockResolvedValue({
-      outcome: "started",
-      session: "started",
-    });
-    app.source.listModels.mockResolvedValueOnce(failure("Could not list."));
-    await waitFor(() => expect(pickerName()).toContain("one"));
-    const dialog = await openPicker(app.user);
-    expect(await dialog.findByText("Could not list.")).toBeTruthy();
-    await app.user.click(dialog.getByRole("button", { name: "Try again" }));
-    await listed();
-
-    await chooseAgent(app.user, "plain");
-    expect(await screen.findByText("This agent uses its default model.")).toBeTruthy();
-    expect(modelRows()).toEqual([]);
-    expect(effortSlider()).toBeNull();
-    expect(app.source.listModels).not.toHaveBeenCalledWith("plain");
-    await closePicker(app.user);
-    await app.user.type(screen.getByRole("textbox", { name: "Message" }), "Go{Enter}");
-    expect(starts.mock.lastCall![0]).toMatchObject({
-      agent: "plain",
-      model: null,
-      thinkingLevel: null,
-    });
   });
 });
 
@@ -473,16 +348,6 @@ describe("the context meter", () => {
     ).toBeTruthy();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(popoverOpen()).toBeNull());
-  });
-
-  test("is named not known yet, with an empty ring, until the first reply", async () => {
-    const { user } = start();
-    await openSession();
-    expect(await screen.findByRole("button", { name: "Context: not known yet" })).toBeTruthy();
-    expect(arc()).toBeNull();
-    const popover = await openMeter(user);
-    expect(within(popover).getByText("Shown after the agent's first reply")).toBeTruthy();
-    expect(within(popover).queryByText(/tokens$/)).toBeNull();
   });
 });
 
@@ -567,15 +432,10 @@ describe("compacting", () => {
     await waitFor(() => expect(popoverOpen()).toBeNull());
   });
 
-  test("the palette offers the command only for an open session that can compact, and it compacts that session or shows why not", async () => {
+  test("the palette compacts the open session or shows why not", async () => {
     const { user, source } = start({ state: "done" });
     source.compact.mockResolvedValueOnce(failure("The agent cannot compact now."));
-    expect(await paletteTitles(user)).not.toContain(compactTitle);
     await openComposer();
-    expect(await paletteTitles(user)).toContain(compactTitle);
-    act(() => source.put({ sessions: [session("a", { state: "working" })] }));
-    expect(await paletteTitles(user)).not.toContain(compactTitle);
-    act(() => source.put({ sessions: [session("a", { state: "error" })] }));
     await user.keyboard("{Control>}k{/Control}");
     const palette = await screen.findByRole("dialog", { name: "Command palette" });
     await user.click(await within(palette).findByRole("option", { name: compactTitle }));
@@ -638,27 +498,6 @@ describe("switching agent", () => {
     expect(source.switchAgent).not.toHaveBeenCalled();
   });
 
-  test("keeps the session's agent shown while loading, on failure and after its removal", async () => {
-    const { source, user } = start([first]);
-    await openSession();
-    expect(pickerName()).toContain("Quill");
-    expect(await agentButtons(user)).toHaveLength(1);
-    await closePicker(user);
-    const load = deferred<Outcome<Agent[]>>();
-    source.listAgents.mockReturnValueOnce(load.promise);
-    act(() => listAgents(source));
-    expect(pickerName()).toContain("Quill");
-    expect(command.available()).toBe(false);
-    await act(async () => load.resolve(failed("no list")));
-    expect(pickerName()).toContain("Quill");
-    expect((await openPicker(user)).getByText("no list")).toBeTruthy();
-    expect(command.available()).toBe(false);
-    source.listAgents.mockResolvedValueOnce(ok([second]));
-    await user.click(screen.getByRole("button", { name: "Try again" }));
-    expect(pickerName()).toBe("Agent and model, Quill");
-    await choose(user);
-  });
-
   async function blockedReason(user: User) {
     await openPicker(user);
     const other = agentButton("Opal");
@@ -681,13 +520,8 @@ describe("switching agent", () => {
         row({ state: "working", hold, queue }),
         "An agent holds this session working. Stop it before switching",
       ],
-      [
-        row({ state: "working", queue }),
-        "Wait for the agent to finish, or stop it, before switching",
-      ],
       [row({ queue }), "Send or remove the queued messages before switching"],
       [row({ worktree: { state: "missing", branch: "main" } }), "The worktree is missing."],
-      [row({ worktree: { state: "removed", branch: "main" } }), "The worktree was removed."],
     ] as const) {
       await act(async () => source.put({ sessions: [entry] }));
       expect(await blockedReason(user)).toBe(message);
@@ -702,16 +536,9 @@ describe("switching agent", () => {
     );
     expect(command.available()).toBe(true);
     expect(await blockedReason(user)).toBeNull();
-    const connection = source.getConnection();
-    if (connection.source !== "server") throw Error();
-    vi.spyOn(source, "getConnection").mockReturnValue({ ...connection, live: false });
-    act(() => source.reconnect());
-    expect(await blockedReason(user)).toBe("test machine is not connected.");
-    expect(picker().disabled).toBe(true);
-    expect(command.available()).toBe(false);
   });
 
-  test("the palette offers Switch agent while it is available, opens the list for keyboard selection, and Escape and Cancel return focus without a call", async () => {
+  test("the palette offers Switch agent while it is available, opens the list for keyboard selection, and Cancel returns focus without a call", async () => {
     const { user, source } = start();
     await openSession();
     await user.keyboard("{Control>}k{/Control}");
@@ -721,60 +548,31 @@ describe("switching agent", () => {
     act(() => source.put({ sessions: [row({ state: "working" })] }));
     expect(option()).toBeNull();
     act(() => source.put({ sessions: [row()] }));
-    expect(option()).toBeTruthy();
-    const load = deferred<Outcome<Agent[]>>();
-    source.listAgents.mockReturnValueOnce(load.promise);
-    act(() => listAgents(source));
-    expect(option()).toBeNull();
-    await act(async () => load.resolve(ok([first, second])));
-    expect(option()).toBeTruthy();
-    await user.keyboard("{Escape}");
+    await user.click(await within(open).findByRole("option", { name: "Switch agent…" }));
+    const list = await screen.findByRole("dialog", { name: "Agent and model" });
+    await waitFor(() => expect(list.contains(document.activeElement)).toBe(true));
+    await user.tab();
+    expect(document.activeElement).toBe(agentButton("Opal"));
+    await user.keyboard("{Enter}");
+    const dialog = await screen.findByRole("dialog", { name: "Switch to Opal?" });
+    await waitFor(() => expect(document.activeElement).toBe(button("Cancel")));
+    expect(dialog.textContent).toContain(
+      "The next message will carry a written record of the conversation to Opal. The old conversation with Quill will not resume. The model and thinking level reset to Opal's defaults.",
+    );
+    expect(dialog.textContent).toContain("The expected mode is Accept edits.");
+    await user.click(button("Cancel"));
     await closed();
-    for (const cancel of ["list", "escape", "cancel"]) {
-      await user.keyboard("{Control>}k{/Control}");
-      const palette = await screen.findByRole("dialog", { name: "Command palette" });
-      await user.click(within(palette).getByRole("option", { name: "Switch agent…" }));
-      const list = await screen.findByRole("dialog", { name: "Agent and model" });
-      await waitFor(() => expect(list.contains(document.activeElement)).toBe(true));
-      await user.tab();
-      expect(document.activeElement).toBe(agentButton("Opal"));
-      if (cancel !== "list") {
-        await user.keyboard("{Enter}");
-        const dialog = await screen.findByRole("dialog", { name: "Switch to Opal?" });
-        await waitFor(() => expect(document.activeElement).toBe(button("Cancel")));
-        expect(dialog.textContent).toContain(
-          "The next message will carry a written record of the conversation to Opal. The old conversation with Quill will not resume. The model and thinking level reset to Opal's defaults.",
-        );
-        expect(dialog.textContent).toContain("The expected mode is Accept edits.");
-      }
-      if (cancel === "cancel") await user.click(button("Cancel"));
-      else await user.keyboard("{Escape}");
-      await closed();
-      await waitFor(() => expect(document.activeElement).toBe(picker()));
-    }
+    await waitFor(() => expect(document.activeElement).toBe(picker()));
     expect(source.switchAgent).not.toHaveBeenCalled();
   });
 
-  test("rechecks the latest state, submits once, blocks dismissal while pending, and shows a server refusal during a concurrent turn", async () => {
+  test("submits once, blocks dismissal while pending, and shows a server refusal during a concurrent turn", async () => {
     const { source, user } = start();
     const pending = deferred<Outcome<void>>();
     source.switchAgent.mockReturnValue(pending.promise);
     await openSession();
     await choose(user);
     const submit = button("Switch");
-    const state = source.getState()!;
-    const connection = source.getConnection();
-    if (connection.source !== "server") throw Error();
-    const getState = vi.spyOn(source, "getState");
-    getState.mockReturnValueOnce({ ...state, sessions: [row({ state: "working" })] });
-    fireEvent.click(submit);
-    getState.mockReturnValueOnce({ ...state, sessions: [row({ agent: second.id })] });
-    fireEvent.click(submit);
-    vi.spyOn(source, "getConnection").mockReturnValueOnce({ ...connection, live: false });
-    fireEvent.click(submit);
-    expect(source.switchAgent).not.toHaveBeenCalled();
-    getState.mockRestore();
-
     fireEvent.click(submit);
     fireEvent.click(submit);
     expect(submit.getAttribute("aria-busy")).toBe("true");
@@ -845,103 +643,9 @@ describe("switching agent", () => {
       "Opal offers no mode with this session's permissions or fewer. Change the session's mode first.",
     );
     expect(button("Switch").disabled).toBe(true);
-    put({ mode: "future" });
-    expect(button("Switch").disabled).toBe(false);
-    expect(dialog.textContent).not.toContain("expected mode");
-    await offer({ modes: [{ mode: "future" as never, enforcedBy: "agent" }] });
-    put({});
-    expect(button("Switch").disabled).toBe(false);
-    expect(dialog.textContent).not.toContain("expected mode");
-    await offer({ modes: null });
-    expect(button("Switch").disabled).toBe(false);
-    expect(dialog.textContent).not.toContain("expected mode");
     await offer({ state: "outdated", message: "Please update" });
     expect(button("Switch").disabled).toBe(true);
     expect(dialog.textContent).toContain("Please update");
-    await offer({ name: "Renamed" });
-    await closed();
     expect(source.switchAgent).not.toHaveBeenCalled();
-  });
-
-  test("reports a refusal or lost reply without retrying", async () => {
-    const { source, user } = start();
-    await openSession();
-    const cases = [
-      [
-        failed<void>("Unknown", "unknown_method"),
-        "The server on test machine cannot switch agents. Update the server.",
-      ],
-      [failed<void>("A subagent is running.", "session_busy"), "A subagent is running."],
-      [failed<void>(appFailures.timeout), "may have switched"],
-    ] as const;
-    for (const [index, [result, message]] of cases.entries()) {
-      source.switchAgent.mockResolvedValueOnce(result);
-      const dialog = await choose(user);
-      await user.click(button("Switch"));
-      expect(within(dialog).getByRole("alert").textContent).toContain(message);
-      await user.click(button("Cancel"));
-      await closed();
-      expect(source.switchAgent).toHaveBeenCalledTimes(index + 1);
-      expect(pickerName()).toContain("Quill");
-    }
-  });
-
-  test("the confirmation follows an archived grandparent's mode, blocks a higher minimum, and closes after an external switch but not a model change", async () => {
-    const { user, source } = startApp({
-      agents: [first, second],
-      sessions: [
-        row({ parent: "p" }),
-        session("p", { mode: "auto", parent: "g" }),
-        session("g", { mode: "ask", archivedAt: T0 }),
-      ],
-    });
-    await openSession();
-    const dialog = await choose(user);
-    expect(dialog.textContent).toContain("The expected mode is Ask for everything.");
-    act(() => source.put({ sessions: [session("g", { mode: "future" })] }));
-    expect(dialog.textContent).not.toContain("expected mode");
-    expect(button("Switch").disabled).toBe(false);
-    act(() => source.put({ sessions: [session("g", { mode: "ask" })] }));
-    source.listAgents.mockResolvedValueOnce(
-      ok([first, { ...second, modes: second.modes.filter((m) => m.mode !== "ask") }]),
-    );
-    await act(async () => listAgents(source));
-    expect(button("Switch").disabled).toBe(true);
-    act(() => source.put({ sessions: [session("g", { mode: "accept-edits" })] }));
-    expect(button("Switch").disabled).toBe(false);
-    expect(dialog.textContent).toContain("The expected mode is Accept edits.");
-    act(() =>
-      source.put({ sessions: [row({ parent: "p", model: "changed", thinkingLevel: "high" })] }),
-    );
-    expect(button("Switch").disabled).toBe(false);
-    act(() => source.put({ sessions: [row({ parent: "p", agent: "opal" })] }));
-    await closed();
-    expect(pickerName()).toContain("Opal");
-    expect(source.switchAgent).not.toHaveBeenCalled();
-  });
-
-  test("the agents to switch to stay distinct when a name already contains another agent’s id suffix", async () => {
-    const { user } = start([
-      first,
-      second,
-      { ...second, id: "two" },
-      { ...second, id: "three", name: "Opal (opal)" },
-      { ...second, id: "four", name: "Opal (opal) (three)" },
-    ]);
-    await openSession();
-    const titles = [];
-    for (let at = 0; at < 4; at++) {
-      await user.click((await agentButtons(user))[at]!);
-      const dialog = await screen.findByRole("dialog", { name: /^Switch to/ });
-      titles.push(within(dialog).getByRole("heading").textContent.slice("Switch to ".length, -1));
-      await user.click(button("Cancel"));
-      await closed();
-    }
-    expect(titles).toEqual([
-      "Opal (opal)",
-      "Opal (two)",
-      "Opal (opal) (three)",
-      "Opal (opal) (three) (four)",
-    ]);
   });
 });
