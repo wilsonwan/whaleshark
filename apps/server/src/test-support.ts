@@ -78,6 +78,11 @@ function onTerminate(signal: NodeJS.Signals): void {
  * no session variables, and fake service manager commands first on the PATH. The default data
  * folder is therefore inside the temporary home.
  */
+function childCoverage(): NodeJS.ProcessEnv {
+  const folder = process.env.WHALESHARK_CHILD_COVERAGE;
+  return folder ? { NODE_V8_COVERAGE: folder } : {};
+}
+
 export function isolatedEnvironment(): NodeJS.ProcessEnv {
   if (!isolated) {
     const root = mkdtempSync(join(tmpdir(), "ws-env-"));
@@ -97,6 +102,7 @@ export function isolatedEnvironment(): NodeJS.ProcessEnv {
         HOME: join(root, "home"),
         XDG_CONFIG_HOME: join(root, "config"),
         NODE_COMPILE_CACHE: compileCache,
+        ...childCoverage(),
       },
     };
     process.once("exit", removeIsolatedEnvironment);

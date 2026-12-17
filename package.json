@@ -17,6 +17,7 @@
     "lint": "vp check --deny-warnings",
     "test": "node scripts/test.ts",
     "test:windows": "node scripts/test-windows.ts",
+    "test:report": "node scripts/test-report.ts",
     "check": "pnpm lint && pnpm test",
     "smoke": "node apps/desktop/smoke.ts",
     "server": "node --disable-sigusr1 apps/server/src/main.ts",
@@ -24,6 +25,7 @@
   },
   "devDependencies": {
     "@types/node": "26.6.11",
+    "@vitest/coverage-v8": "5.1.2",
     "jsdom": "31.0.1",
     "typescript": "7.0.2",
     "vite-plus": "1.9.0"
