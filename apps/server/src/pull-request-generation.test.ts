@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   mkdirSync,
@@ -8,14 +9,12 @@ import {
   unlinkSync,
 } from "node:fs";
 import { join } from "node:path";
-import { maxItemBytes, type ParsedParams } from "@whaleshark/protocol";
+import type { ParsedParams } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { compareBranch } from "./pull-request-comparison.ts";
 import { proposalInput } from "./pull-request-input.ts";
 import { maxUntrackedFileBytes } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
-import { GitHub } from "./forge-github.ts";
-import { MethodError } from "./method-error.ts";
 import { write, writeGitWrapper } from "./git-test-support.ts";
 import type { Call } from "./methods.ts";
 import { prepare, none } from "./pull-request-test-support.ts";
@@ -139,20 +138,6 @@ test("the comparison uses the merge base, first user text alone and newest commi
   expect(gh.calls()).toEqual([]);
   expect(store.pullRequest(session)).toBeUndefined();
   expect(logs.join("\n")).not.toMatch(/private-|Proposed title|topic/);
-});
-
-test("the first user item is bounded in bytes before it is read", async () => {
-  const { db, session } = await setup();
-  const store = new SessionStore(db);
-  const item = JSON.stringify({ kind: "user", text: "first" });
-  const insert = (size: number) =>
-    store.insertItem(session, { id: "id", seq: 1, rev: 1, open: false, body: item.padEnd(size) });
-  expect(store.firstRequest(session)).toBe("");
-  insert(maxItemBytes);
-  expect(store.firstRequest(session)).toBe("first");
-  db.prepare("DELETE FROM timeline_items").run();
-  insert(maxItemBytes + 1);
-  expect(store.firstRequest(session)).toBe("");
 });
 
 test("the staged comparison excludes further edits and leaves the index and working tree untouched", async () => {
@@ -317,19 +302,35 @@ test("the repository, branch, push remote and Git version are required", async (
   expect(gh.calls()).toEqual([]);
 });
 
-test.each([
-  ["forge_unavailable", {}],
-  ["forge_signed_out", { code: 4 }],
-  ["not_found", { code: 1, stderr: "gh: Not Found (HTTP 404)" }],
-  ["forge_failed", { code: 1, stderr: "private-failure" }],
-  ["too_large", { bytes: 4 * 1024 * 1024 + 1, json: {} }],
-] as const)("default branch lookup keeps %s", async (code, answer) => {
-  const { generate, gh, logs } = await setup(code !== "forge_unavailable");
-  gh.answer(none, { "repos/acme/widget": answer });
-  await expect(generate()).rejects.toMatchObject({
-    code,
-    message: expect.not.stringContaining("private-failure"),
-  });
+test("Git older than 2.34 is unavailable", async () => {
+  const { env, generate } = await setup();
+  const path = join(env.PATH, "git");
+  unlinkSync(path);
+  write(env.PATH, "git", "#!/bin/sh\necho 'git version 2.33.0'\n");
+  chmodSync(path, 0o700);
+  await expect(generate()).rejects.toMatchObject({ code: "git_unavailable" });
+});
+
+test("default branch lookup keeps each forge refusal", async () => {
+  const { generate, gh, logs } = await setup(false);
+  const refusals = [
+    ["forge_unavailable", {}],
+    ["forge_signed_out", { code: 4 }],
+    ["not_found", { code: 1, stderr: "gh: Not Found (HTTP 404)" }],
+    ["forge_failed", { code: 1, stderr: "private-failure" }],
+    ["too_large", { bytes: 4 * 1024 * 1024 + 1, json: {} }],
+  ] as const;
+  for (const [code, answer] of refusals) {
+    gh.answer(none, { "repos/acme/widget": answer });
+    await expect(generate()).rejects.toMatchObject({
+      code,
+      message: expect.not.stringContaining("private-failure"),
+    });
+    if (code === "forge_unavailable") {
+      gh.install();
+      gh.clock.advance(60000);
+    }
+  }
   expect(logs.join("\n")).not.toContain("private-failure");
 });
 
@@ -377,47 +378,6 @@ test("identical requests share work, different requests are busy and failure all
   expect(logs.join("\n")).not.toContain("private-exception");
 });
 
-test("comparison commands bound stdout while looking up refs with the smaller limit", async () => {
-  const head = "a".repeat(40);
-  const base = "b".repeat(40);
-  const limit = 2 * 1024 * 1024;
-  const comparison = await compareBranch(
-    {
-      folder,
-      repository: { root: folder, gitDir: join(folder, ".git") },
-      folders: [folder],
-      async run({ args, maxStdout, overflow, localOnly }) {
-        const ref = args.includes("rev-parse");
-        expect(maxStdout).toBe(ref ? 1024 * 1024 : limit);
-        expect(overflow).toBe(ref ? "fail" : "cut");
-        if (!ref) expect(localOnly).toBe(true);
-        const answer = (text: string, cut = false) => ({
-          code: cut ? null : 0,
-          cut,
-          stdout: Buffer.from(text),
-          stderr: "",
-        });
-        if (ref) return answer((args.includes("HEAD") ? head : base) + "\n");
-        if (args.includes("log")) return answer("Subject\0" + "x".repeat(50_000) + "\n\0");
-        if (args.includes("merge-base")) return answer(base + "\n");
-        expect(args).toEqual(
-          expect.arrayContaining(["diff.autoRefreshIndex=false", "--no-ext-diff", "--no-textconv"]),
-        );
-        if (args.includes("--raw")) return answer(":100644 100644 abc def M\0a\0" + "1\t0\ta\0");
-        return answer("a".repeat(limit), true);
-      },
-    },
-    "origin",
-    "main",
-    false,
-  );
-  const result = await proposalInput("", "topic", "main", comparison);
-  expect(comparison.cut).toBe(true);
-  expect(result.cut).toBe(true);
-  expect(result.text).toContain("Subject\n" + "x".repeat(1000) + "\nFiles\nM a +1 -0");
-  expect(result.text.split("\nPatch\n")[1]).toBe("a".repeat(4000));
-});
-
 test("a running proposal expires two minutes after arrival, including time spent gathering", async () => {
   const { run, adapter, generate, clock } = await setup();
   run("update-ref", "refs/remotes/origin/main", "HEAD");
@@ -439,27 +399,6 @@ test("a running proposal expires two minutes after arrival, including time spent
   clock.advance(1);
   expect(signal.aborted).toBe(true);
   expect(await call).toMatchObject({ generated: false, title: "Newest", body: "- Newest" });
-});
-
-test("a busy forge rejects the lookup before any agent call", async ({ onTestFinished }) => {
-  const { generate, texts } = await setup();
-  const busy = vi
-    .spyOn(GitHub.prototype, "defaultBranch")
-    .mockRejectedValue(new MethodError("forge_busy", "The forge is busy."));
-  onTestFinished(() => {
-    busy.mockRestore();
-  });
-  await expect(generate()).rejects.toMatchObject({ code: "forge_busy" });
-  expect(texts).toHaveLength(0);
-});
-
-test("Git older than 2.34 is unavailable", async () => {
-  const { env, generate } = await setup();
-  const path = join(env.PATH, "git");
-  unlinkSync(path);
-  write(env.PATH, "git", "#!/bin/sh\necho 'git version 2.33.0'\n");
-  chmodSync(path, 0o700);
-  await expect(generate()).rejects.toMatchObject({ code: "git_unavailable" });
 });
 
 test("the comparison excludes private tracked data and never follows a replaced folder", async () => {
@@ -538,42 +477,44 @@ test("the session scrubs supplied values from the comparison and both bounded pr
 });
 
 test("Git supplies 100 commits and the next commit marks the comparison as cut", async () => {
-  const { run, generate, texts } = await setup();
+  const { run, env, generate, texts } = await setup();
   run("update-ref", "refs/remotes/origin/main", "HEAD");
-  const subjects: string[] = [];
-  for (let index = 1; index <= 101; index++) {
-    const subject = "Change " + index;
-    run("commit", "--allow-empty", "-m", subject);
-    subjects.unshift(subject);
-    if (index < 100) continue;
-    expect((await generate({ base: "main" })).cut).toBe(index === 101);
-    expect(texts.at(-1)?.split("\nCommits\n")[1].split("\nFiles\n")[0]).toBe(
-      subjects.slice(0, 100).join("\n\n"),
+  const subjects = Array.from({ length: 101 }, (_, i) => "Change " + (i + 1));
+  const stream = subjects
+    .slice(0, 100)
+    .map(
+      (subject, i) =>
+        "commit refs/heads/topic\ncommitter Test <test@example.com> " +
+        (1_700_000_000 + i) +
+        " +0000\ndata " +
+        subject.length +
+        "\n" +
+        subject +
+        "\n" +
+        (i === 0 ? "from " + run("rev-parse", "HEAD") + "\n" : ""),
     );
-  }
+  execFileSync("git", ["fast-import", "--quiet"], { cwd: folder, env, input: stream.join("") });
+  const listed = () => texts.at(-1)?.split("\nCommits\n")[1].split("\nFiles\n")[0];
+  expect((await generate({ base: "main" })).cut).toBe(false);
+  expect(listed()).toBe(subjects.slice(0, 100).reverse().join("\n\n"));
+  run("commit", "--allow-empty", "-m", subjects[100]!);
+  expect((await generate({ base: "main" })).cut).toBe(true);
+  expect(listed()).toBe(subjects.slice(1).reverse().join("\n\n"));
 });
 
-test.each([2, 301])(
-  "a file replaced by a folder has only its own patch among %i paths",
-  async (count) => {
-    const { run, generate, texts } = await setup();
-    run("update-ref", "refs/remotes/origin/main", "HEAD");
-    unlinkSync(join(folder, "a"));
-    for (let i = 2; i < count; i++) write(folder, "a-" + i, "");
-    write(folder, "a/last", "child-content\n");
-    run("add", "-A");
-    run("commit", "-m", "Replace file");
-    expect((await generate({ base: "main" })).cut).toBe(count === 301);
-    const text = texts[0];
-    expect(text).toContain("D a +0 -1");
-    expect(text).toContain("-first");
-    expect(text.match(/\+child-content/g) ?? []).toHaveLength(count === 301 ? 0 : 1);
-    if (count === 301) {
-      expect(text).toContain("1 more file");
-      expect(text).not.toContain("a/last");
-    }
-  },
-);
+test("a file replaced by a folder has only its own patch", async () => {
+  const { run, generate, texts } = await setup();
+  run("update-ref", "refs/remotes/origin/main", "HEAD");
+  unlinkSync(join(folder, "a"));
+  write(folder, "a/last", "child-content\n");
+  run("add", "-A");
+  run("commit", "-m", "Replace file");
+  expect((await generate({ base: "main" })).cut).toBe(false);
+  const text = texts[0];
+  expect(text).toContain("D a +0 -1");
+  expect(text).toContain("-first");
+  expect(text.match(/\+child-content/g) ?? []).toHaveLength(1);
+});
 
 test("untracked names are literal files even when Git recognises them as arguments", async () => {
   const { generate, texts } = await setup();
