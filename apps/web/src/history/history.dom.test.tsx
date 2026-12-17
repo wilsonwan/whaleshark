@@ -3,7 +3,6 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import { createMockSource } from "../sessions/mock";
 import { newSessionView, renderApp } from "../test/app";
 import { minute, project, session } from "../test/sessions";
-import { getHistory } from "./history";
 
 function start() {
   const now = Date.now();
@@ -31,19 +30,16 @@ function shown() {
 }
 
 describe("back and forward", () => {
-  test("the buttons sit in the sidebar's top bar, disabled with nowhere to go", () => {
-    start();
+  test("opening views adds them, and the buttons, Alt+arrows and mouse buttons move through them without adding", async () => {
+    const { user } = start();
+    const length = window.history.length;
+    const push = vi.spyOn(window.history, "pushState");
     expect(within(sidebar()!).getByRole("button", { name: "Go back" })).toBe(back());
     expect(disabled(back())).toBe(true);
     expect(disabled(forward())).toBe(true);
-  });
-
-  test("opening views adds them, and the buttons move through them without adding", async () => {
-    const { user } = start();
     await user.click(row("Alpha"));
     await user.click(row("Alpha"));
     await user.click(row("Beta"));
-    expect(getHistory().views).toHaveLength(3);
     expect(disabled(back())).toBe(false);
     await user.click(back());
     expect(shown()).toBe("Alpha");
@@ -54,35 +50,11 @@ describe("back and forward", () => {
     await user.click(forward());
     await user.click(forward());
     expect(shown()).toBe("Beta");
-    expect(getHistory().views).toHaveLength(3);
     expect(disabled(forward())).toBe(true);
-  });
-
-  test("opening a view after going back drops the views ahead", async () => {
-    const { user } = start();
-    await user.click(row("Alpha"));
-    await user.click(row("Beta"));
-    await user.click(back());
-    await user.click(row("Gamma"));
-    expect(disabled(forward())).toBe(true);
-    await user.click(back());
-    expect(shown()).toBe("Alpha");
-  });
-
-  test("Alt+Left and Alt+Right go back and forward", async () => {
-    const { user } = start();
-    await user.click(row("Alpha"));
-    await user.click(row("Beta"));
     await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
     expect(shown()).toBe("Alpha");
     await user.keyboard("{Alt>}{ArrowRight}{/Alt}");
     expect(shown()).toBe("Beta");
-  });
-
-  test("the mouse's back and forward buttons work anywhere in the window", async () => {
-    const { user } = start();
-    await user.click(row("Alpha"));
-    await user.click(row("Beta"));
     const down = fireEvent.mouseDown(main(), { button: 3 });
     fireEvent.mouseUp(main(), { button: 3 });
     expect(down).toBe(false);
@@ -90,33 +62,41 @@ describe("back and forward", () => {
     fireEvent.mouseDown(sidebar()!, { button: 4 });
     fireEvent.mouseUp(sidebar()!, { button: 4 });
     expect(shown()).toBe("Beta");
+    await user.click(back());
+    await user.click(back());
+    expect(shown()).toBeNull();
+    expect(disabled(back())).toBe(true);
+    await user.click(forward());
+    await user.click(row("Gamma"));
+    expect(disabled(forward())).toBe(true);
+    await user.click(back());
+    expect(shown()).toBe("Alpha");
+    expect(push).not.toHaveBeenCalled();
+    expect(window.history.length).toBe(length);
   });
 
-  test("the palette offers Go back and Go forward when there is somewhere to go", async () => {
+  test("nothing moves while the palette or the settings window is open, and the palette offers Go back", async () => {
     const { user } = start();
     await user.click(row("Alpha"));
+    await user.keyboard("{Control>}k{/Control}");
+    await screen.findByRole("dialog", { name: "Command palette" });
+    await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
+    fireEvent.mouseUp(document.body, { button: 3 });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(shown()).toBe("Alpha");
+    await user.keyboard("{Control>},{/Control}");
+    await screen.findByRole("dialog", { name: "General" });
+    await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
+    fireEvent.mouseUp(document.body, { button: 3 });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(shown()).toBe("Alpha");
     await user.keyboard("{Control>}k{/Control}");
     await screen.findByRole("dialog", { name: "Command palette" });
     await user.keyboard("go back{Enter}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(shown()).toBeNull();
-  });
-
-  test("nothing happens while the palette or the settings window is open", async () => {
-    const { user } = start();
-    await user.click(row("Alpha"));
-    await user.keyboard("{Control>}k{/Control}");
-    await screen.findByRole("dialog", { name: "Command palette" });
-    await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
-    fireEvent.mouseUp(document.body, { button: 3 });
-    expect(getHistory().index).toBe(1);
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await user.keyboard("{Control>},{/Control}");
-    await screen.findByRole("dialog", { name: "General" });
-    await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
-    fireEvent.mouseUp(document.body, { button: 3 });
-    expect(getHistory().index).toBe(1);
   });
 
   test("with the sidebar hidden, the buttons sit in the centre top bar and work", async () => {
@@ -134,7 +114,7 @@ describe("back and forward", () => {
     expect(shown()).toBeNull();
   });
 
-  test("the views of a removed session are skipped, and the open one gives way to the New session view", async () => {
+  test("the views of a removed session are skipped, the open one gives way to New session, and with every other view gone both buttons are disabled", async () => {
     const { user, source } = start();
     await user.click(row("Alpha"));
     await user.click(row("Beta"));
@@ -147,15 +127,7 @@ describe("back and forward", () => {
     await user.click(forward());
     await user.click(forward());
     expect(shown()).toBe("Gamma");
-  });
-
-  test("with every other view gone, both buttons are disabled", async () => {
-    const { user, source } = start();
-    await user.click(row("Alpha"));
-    await user.click(row("Beta"));
-    await user.click(back());
-    act(() => source.remove({ sessions: ["b"] }));
-    act(() => source.remove({ sessions: ["a"] }));
+    act(() => source.remove({ sessions: ["a", "c"] }));
     expect(shown()).toBeNull();
     expect(disabled(back())).toBe(true);
     expect(disabled(forward())).toBe(true);
@@ -192,15 +164,5 @@ describe("back and forward", () => {
     await user.click(back());
     expect(shown()).toBeNull();
     expect(disabled(back())).toBe(true);
-  });
-
-  test("the app adds nothing to the browser's history", async () => {
-    const { user } = start();
-    const length = window.history.length;
-    const push = vi.spyOn(window.history, "pushState");
-    await user.click(row("Alpha"));
-    await user.click(back());
-    expect(push).not.toHaveBeenCalled();
-    expect(window.history.length).toBe(length);
   });
 });
