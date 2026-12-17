@@ -107,26 +107,6 @@ test("an untrusted session keeps its grant private and replaces it on resume ind
   await privateOutput();
 });
 
-test("loaded tools return the dummy secret only to Pi", async () => {
-  const { client, session, items, privateOutput } = await open();
-  await client.client.call("sessions.send", { session, text: "mcp-find-secret" });
-  const [request] = await waitForOpenRequests(client, session);
-  expect(request?.details).toMatchObject({ kind: "secret", label: "check" });
-  const value = randomBytes(24).toString("hex");
-  await client.client.call("sessions.answer", {
-    session,
-    request: request!.request,
-    answer: { kind: "secret", value },
-  });
-  await waitForState(client, session, "done");
-  expect((await items()).at(-1)).toMatchObject({ text: digest(value) });
-  expect((await items()).filter((i) => i.kind === "tool")).toMatchObject([
-    { tool: { name: "mcp__whaleshark__find_tools" } },
-    { tool: { name: "mcp__whaleshark__ask_for_secret", output: "[secret]" } },
-  ]);
-  await privateOutput(value);
-});
-
 test("refusal gives one warning across two turns", async () => {
   const { server, client, session, items } = await open("pi-tools-refused");
   for (const text of ["tools-refused", "history"])
@@ -143,29 +123,44 @@ test("a token echoed on failed startup is scrubbed and revoked", async () => {
   await privateOutput();
 });
 
-test("a dialog shows the question and options without the tools token", async () => {
-  const { client, session, grant, privateOutput } = await open();
-  await client.client.call("timeline.subscribe", { session });
-  await client.client.call("sessions.send", { session, text: "mcp-dialog" });
-  const [request] = await waitForOpenRequests(client, session);
-  await grant();
-  await privateOutput();
-  expect(request?.details).toMatchObject({
-    kind: "question",
-    questions: [{ text: "Pick [secret]", options: [{ label: "Option [secret]" }] }],
+test("loaded tools, dialogs and agent output keep the tools token private", async () => {
+  const { client, project, session: secretSession, grant, privateOutput } = await open();
+  const items = async (session: string) => known(await timeline(client, session));
+  await client.client.call("sessions.send", { session: secretSession, text: "mcp-find-secret" });
+  const [secretRequest] = await waitForOpenRequests(client, secretSession);
+  expect(secretRequest?.details).toMatchObject({ kind: "secret", label: "check" });
+  const value = randomBytes(24).toString("hex");
+  await client.client.call("sessions.answer", {
+    session: secretSession,
+    request: secretRequest!.request,
+    answer: { kind: "secret", value },
   });
-});
+  await waitForState(client, secretSession, "done");
+  expect((await items(secretSession)).at(-1)).toMatchObject({ text: digest(value) });
+  expect((await items(secretSession)).filter((i) => i.kind === "tool")).toMatchObject([
+    { tool: { name: "mcp__whaleshark__find_tools" } },
+    { tool: { name: "mcp__whaleshark__ask_for_secret", output: "[secret]" } },
+  ]);
 
-test("stdout, stderr, decoded keys, split deltas, tool data and shutdown stay private", async () => {
-  const { client, session, items, grant, privateOutput } = await open();
-  await client.client.call("timeline.subscribe", { session });
-  expect(await turn(client, session, "mcp-echo")).toBe("done");
-  await grant();
-  expect((await items()).slice(-3)).toMatchObject([
+  const echo = await startSession(client, "pi", project);
+  await client.client.call("timeline.subscribe", { session: echo });
+  expect(await turn(client, echo, "mcp-echo")).toBe("done");
+  await grant(echo);
+  expect((await items(echo)).slice(-3)).toMatchObject([
     { tool: { input: '{"[secret]":"[secret]"}', output: "[secret]" } },
     { kind: "agent", text: "part [secret]." },
     { kind: "thinking", text: "part [secret]." },
   ]);
-  expect(readdirSync(join(home, "pi-sessions"))).toHaveLength(1);
-  await privateOutput();
+  expect(readdirSync(join(home, "pi-sessions"))).toHaveLength(2);
+
+  const dialog = await startSession(client, "pi", project);
+  await client.client.call("timeline.subscribe", { session: dialog });
+  await client.client.call("sessions.send", { session: dialog, text: "mcp-dialog" });
+  const [question] = await waitForOpenRequests(client, dialog);
+  await grant(dialog);
+  await privateOutput(value);
+  expect(question?.details).toMatchObject({
+    kind: "question",
+    questions: [{ text: "Pick [secret]", options: [{ label: "Option [secret]" }] }],
+  });
 });
