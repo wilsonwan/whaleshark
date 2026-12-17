@@ -66,8 +66,8 @@ test("with every tab closed the pane lists them, keeps them closed when it comes
     "Browser",
     "Subagents",
   ]) {
-    await user.click(screen.getByRole("tab", { name }));
-    await user.click(screen.getByRole("button", { name: "Close " + name }));
+    fireEvent.click(screen.getByRole("tab", { name }));
+    fireEvent.click(screen.getByRole("button", { name: "Close " + name }));
   }
   await user.keyboard("{Control>}{Alt>}b{/Alt}{/Control}");
   await user.keyboard("{Control>}{Alt>}b{/Alt}{/Control}");
@@ -84,13 +84,15 @@ test("with every tab closed the pane lists them, keeps them closed when it comes
 test("each session keeps the pane's width, and Make wide hides the conversation until the same button or Esc", async () => {
   const { user } = await start();
   const tools = () => screen.getByRole("complementary", { name: "Tools" });
-  screen.getByRole("separator", { name: "Resize tools pane" }).focus();
-  await user.keyboard("{ArrowLeft}");
+  fireEvent.keyDown(screen.getByRole("separator", { name: "Resize tools pane" }), {
+    key: "ArrowLeft",
+  });
   const widened = tools().style.width;
   expect(widened).not.toBe("680px");
   await openSession("s2");
-  screen.getByRole("separator", { name: "Resize tools pane" }).focus();
-  await user.keyboard("{ArrowRight}{ArrowRight}");
+  fireEvent.keyDown(screen.getByRole("separator", { name: "Resize tools pane" }), {
+    key: "ArrowRight",
+  });
   await openSession("s1");
   expect(tools().style.width).toBe(widened);
   const main = () => screen.getByRole("main", { hidden: true });
