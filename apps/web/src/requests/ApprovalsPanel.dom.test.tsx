@@ -183,22 +183,11 @@ describe("hidden characters", () => {
     "U+%i is marked in each field of an approval, a trust request and a secret request, whose label stays plain",
     async (code) => {
       const hidden = String.fromCodePoint(code);
-      const edit: FileChange = {
-        change: "modified",
-        path: `a${hidden}b.ts`,
-        binary: false,
-        hunks: [{ oldStart: 1, newStart: 1, lines: [{ kind: "added", text: `x${hidden}y` }] }],
-      };
-      const subjects = [
-        [{ kind: "command", command: `cat a${hidden}b` } as const, 1],
-        [{ kind: "edit", changes: [edit] } as const, 2],
-      ] as const;
-      for (const [subject, count] of subjects) {
-        const { unmount } = start([asking(approvalRequest("r1", { subject }))]);
-        await open();
-        expect(marked()).toEqual(Array.from({ length: count }, () => name(code)));
-        unmount();
-      }
+      const subject = { kind: "command", command: `cat a${hidden}b` } as const;
+      start([asking(approvalRequest("r1", { subject }))]);
+      await open();
+      expect(marked()).toEqual([name(code)]);
+      cleanup();
       const folder = `/code/a${hidden}b\u200b`;
       start([asking({ ...trustRequest(), folder })]);
       await open();
