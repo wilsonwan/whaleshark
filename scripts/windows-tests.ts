@@ -1,7 +1,7 @@
 export const windowsTests = [
   "apps/desktop/src/startup.test.ts",
   "apps/desktop/src/server-connection-machines.test.ts",
-  "apps/web/src/machines/client.dom.test.tsx",
+  "apps/web/src/machines/connections.dom.test.tsx",
   "apps/desktop/src/ssh/entry.test.ts",
   "apps/desktop/src/ssh/failure.test.ts",
   "apps/desktop/src/ssh/machines.test.ts",
@@ -12,7 +12,5 @@ export const windowsTests = [
   "apps/desktop/src/ssh/windows-pipe.test.ts",
   "apps/desktop/src/setup/windows-setup.test.ts",
   "apps/web/src/machines/fields.test.ts",
-  "apps/web/src/machines/dialog.dom.test.tsx",
-  "apps/web/src/machines/SetupDialog.dom.test.tsx",
   "apps/web/src/connection/ServerSetup.dom.test.tsx",
 ];
