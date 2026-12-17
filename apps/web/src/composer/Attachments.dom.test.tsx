@@ -101,7 +101,7 @@ test("a drop waits for the upload, follows its session, and sends the returned i
   const reply = deferred<Outcome<Attachment>>();
   const upload = vi.spyOn(source, "upload").mockReturnValue(reply.promise);
   await openSession();
-  await user.type(field(), "Hello");
+  await user.type(field(), "Hi");
   fireEvent.dragOver(field(), { dataTransfer: { types: ["Files"] } });
   expect(screen.getByText("Drop to attach").parentElement?.className).toContain("border-accent");
   drop(note());
@@ -118,9 +118,9 @@ test("a drop waits for the upload, follows its session, and sends the returned i
   expect(screen.queryByText("notes.txt")).toBeNull();
   await openSession();
   await chip(/notes.txt.*ready/);
-  expect(field().value).toBe("Hello");
+  expect(field().value).toBe("Hi");
   await user.dblClick(button("Send"));
-  expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Hello", "start", ["notes"]);
+  expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Hi", "start", ["notes"]);
   expect(screen.queryByText("notes.txt")).toBeNull();
   expect(screen.queryByRole("article", { name: "You" })).toBeNull();
 });
@@ -159,7 +159,7 @@ test("a failed upload explains itself and blocks Send until removed and attached
     .mockResolvedValueOnce(failed(message, "storage_full"))
     .mockResolvedValueOnce(ok(stored));
   await openSession();
-  await user.type(field(), "Title");
+  await user.type(field(), "T");
   paste(note());
   const failedChip = await chip(/notes.txt.*failed/);
   expect(document.getElementById(failedChip.getAttribute("aria-describedby")!)?.textContent).toBe(
@@ -185,7 +185,7 @@ test("a failed upload explains itself and blocks Send until removed and attached
   paste(note());
   await chip(/notes.txt.*ready/);
   enter();
-  expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Title", "start", ["notes"]);
+  expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "T", "start", ["notes"]);
 });
 
 test("no attachment capability leaves only Saved prompts in the menu and refuses paste and drop", async () => {
@@ -290,7 +290,7 @@ test("a failed send restores chips and text in an empty draft and marks the expi
     })
     .mockResolvedValueOnce(failed(expiredAttachmentText, "not_found"));
   await openSession();
-  await user.type(field(), "Again");
+  await user.type(field(), "A");
   paste(note("dot.png", "image/png"), note(), note("extra.txt"));
   await chip(/extra.txt.*ready/);
   await chip(/notes.txt.*ready/);
@@ -298,11 +298,11 @@ test("a failed send restores chips and text in an empty draft and marks the expi
   await chip(/dot.png.*failed/);
   await chip(/notes.txt.*ready/);
   await chip(/extra.txt.*ready/);
-  expect(field().value).toBe("Again");
+  expect(field().value).toBe("A");
   expect(screen.getAllByText(expiredAttachmentText).length).toBeGreaterThan(0);
   await user.click(button("Remove dot.png"));
   enter();
-  expect(source.send).toHaveBeenLastCalledWith("a", "Again", "start", ["notes", "extra"]);
+  expect(source.send).toHaveBeenLastCalledWith("a", "A", "start", ["notes", "extra"]);
   await chip(/notes.txt.*failed/);
   await chip(/extra.txt.*failed/);
   expect(screen.queryAllByRole("group", { name: /ready/ })).toHaveLength(0);
@@ -314,7 +314,7 @@ test("a new chip prevents an earlier failed send replacing the draft, and files 
   const reply = deferred<Outcome<void>>();
   source.send.mockReturnValue(reply.promise);
   await openSession();
-  await user.type(field(), "old{Enter}");
+  await user.type(field(), "o{Enter}");
   paste(note());
   await chip(/notes.txt.*ready/);
   await act(async () => reply.resolve(failed("Busy")));
@@ -495,9 +495,9 @@ test("changing the chosen agent keeps ready chips but cannot start an unsupporte
   enter();
   expect(start).not.toHaveBeenCalled();
   await user.click(button("Remove notes.txt"));
-  await user.type(field(), "go{Enter}");
+  await user.type(field(), "g{Enter}");
   expect(start).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ agent: "second", text: "go" }),
+    expect.objectContaining({ agent: "second", text: "g" }),
   );
 });
 
@@ -638,11 +638,11 @@ test("a switch in another client keeps text and attachments and blocks unsupport
   });
   vi.spyOn(source, "upload").mockResolvedValue(ok(stored));
   await openSession();
-  await user.type(field(), "review");
+  await user.type(field(), "r");
   drop(note());
   await chip(/notes.txt, 3 bytes, file, ready/);
   act(() => source.put({ sessions: [session("a", { agent: "two" })] }));
-  expect(field().value).toBe("review");
+  expect(field().value).toBe("r");
   expect(button("Send").getAttribute("aria-description")).toMatch(/Choose an agent/);
   enter();
   expect(source.send).not.toHaveBeenCalled();
