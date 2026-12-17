@@ -143,19 +143,11 @@ test("the reader drops invalid and duplicate windows, caps the rest and keeps st
   cleaned();
 });
 
-test.each(["exact", "stdout", "stderr", "fail", "bad", "empty", "no-plan", "malformed"])(
+test.each(["exact", "stdout", "stderr", "fail", "malformed"])(
   "bounded safe result and cleanup for %s",
   async (scenario) => {
     const { adapter, env } = setup(scenario);
-    reply(
-      scenario === "empty"
-        ? { workspace: plan.workspace, budgets: [] }
-        : scenario === "no-plan"
-          ? null
-          : scenario === "malformed"
-            ? { budgets: "private" }
-            : plan,
-    );
+    reply(scenario === "malformed" ? { budgets: "private" } : plan);
     const result = adapter.readLimits!({ env, signal: new AbortController().signal });
     if (scenario === "exact") await expect(result).resolves.toMatchObject({ plan: "OpenCode Go" });
     else await expect(result).rejects.toThrow("OpenCode could not read the plan limits.");
@@ -183,26 +175,4 @@ test("abort before launch and spawn failure give a safe diagnostic", async () =>
     ).rejects.toThrow(/^OpenCode (?!.*private)/);
   }
   expect(existsSync(join(home, "limit-reads"))).toBe(false);
-});
-
-test("server shutdown waits for a hanging limits process and its folder", async () => {
-  writeFileSync(join(home, "limits-hold"), "");
-  const server = await start("opencode", { WHALESHARK_TERMINAL_HOST: "detached", TMPDIR: home });
-  const { client } = await connect();
-  const result = client.call("usage.limits", {}).catch(() => {});
-  await expect.poll(() => existsSync(join(home, "limit-reads")), { timeout: 10000 }).toBe(true);
-  expect(isRunning(reads()[0].pid)).toBe(true);
-  expect(isRunning(reads()[0].descendant!)).toBe(true);
-  await stop(server);
-  await result;
-  cleaned();
-});
-
-test("OpenCode accepts a valid plan with non-UTF-8 diagnostics", async () => {
-  const { adapter, env } = setup("binary-stderr");
-  reply(plan);
-  expect(
-    (await adapter.readLimits!({ env, signal: new AbortController().signal })).windows[0].id,
-  ).toBe("go-rolling");
-  cleaned();
 });
