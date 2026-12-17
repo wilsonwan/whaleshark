@@ -210,13 +210,23 @@ test("no attachment capability leaves only Saved prompts in the menu and refuses
   expect(upload).not.toHaveBeenCalled();
 });
 
-test("an images-only agent refuses files, bounds the refused names, and blocks a file the server classified", async () => {
-  const { source } = startApp({
-    sessions: [session("a")],
-    agents: [agentWith("sample-ready", { images: true })],
+test("a switch to an images-only agent keeps text and chips but blocks the file; it refuses files, bounds the refused names, and blocks a file the server classified", async () => {
+  const { source, user } = startApp({
+    sessions: [session("a", { agent: "one" })],
+    agents: [agentWith("one", { files: true }), agentWith("two", { images: true })],
   });
   const upload = vi.spyOn(source, "upload").mockResolvedValue(ok(stored));
   await openSession();
+  await user.type(field(), "r");
+  drop(note());
+  await chip(/notes.txt, 3 bytes, file, ready/);
+  act(() => source.put({ sessions: [session("a", { agent: "two" })] }));
+  expect(field().value).toBe("r");
+  expect(button("Send").getAttribute("aria-description")).toMatch(/Choose an agent/);
+  enter();
+  expect(source.send).not.toHaveBeenCalled();
+  await user.click(button("Remove notes.txt"));
+
   expect(screen.getByLabelText("Choose files or images")).toBeTruthy();
   drop(note("thing"));
   expect(screen.getByText("thing: The agent does not take files.")).toBeTruthy();
@@ -224,7 +234,7 @@ test("an images-only agent refuses files, bounds the refused names, and blocks a
   expect(screen.getByText(/refused-0/).textContent).not.toContain(
     `refused-${maxMessageAttachments}.`,
   );
-  expect(upload).not.toHaveBeenCalled();
+  expect(upload).toHaveBeenCalledOnce();
   paste(note("false.png", "image/png"));
   await chip(/notes.txt.*file, ready/);
   enter();
@@ -629,22 +639,4 @@ test("a machine change while Send now takes an entry returns it to the original 
   expect(field().value).toBe("Follow");
   await chip(/notes.txt.*ready/);
   await chip(/dot.png.*ready/);
-});
-
-test("a switch in another client keeps text and attachments and blocks unsupported kinds", async () => {
-  const { source, user } = startApp({
-    sessions: [session("a", { agent: "one" })],
-    agents: [agentWith("one", { files: true }), agentWith("two", { images: true })],
-  });
-  vi.spyOn(source, "upload").mockResolvedValue(ok(stored));
-  await openSession();
-  await user.type(field(), "r");
-  drop(note());
-  await chip(/notes.txt, 3 bytes, file, ready/);
-  act(() => source.put({ sessions: [session("a", { agent: "two" })] }));
-  expect(field().value).toBe("r");
-  expect(button("Send").getAttribute("aria-description")).toMatch(/Choose an agent/);
-  enter();
-  expect(source.send).not.toHaveBeenCalled();
-  expect(button("Remove notes.txt")).toBeTruthy();
 });

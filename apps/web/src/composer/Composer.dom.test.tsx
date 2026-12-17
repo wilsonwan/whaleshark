@@ -43,7 +43,7 @@ const userMessages = () =>
     .map((article) => article.textContent);
 
 describe("sending", () => {
-  test("Enter sends the text trimmed; the field empties at once and keeps focus", async () => {
+  test("Enter sends the text trimmed, the field empties at once and keeps focus, and the timeline goes to its end and follows", async () => {
     const { user, source } = start();
     const send = vi.spyOn(source, "send");
     await openSession();
@@ -59,29 +59,39 @@ describe("sending", () => {
     const message = screen.getByRole("article", { name: "You" });
     expect(message.textContent).toContain("Hiyo");
     expect(message.querySelector("br")).not.toBeNull();
-  });
 
-  test("an empty or blank field, Shift+Enter and a composing input method send nothing", async () => {
-    const { user, source } = startApp({
-      sessions: [session("a", { state: "working" })],
-      agents: [withSteer],
+    const region = screen.getByRole("region", { name: "Conversation" });
+    const sizes = { scrollHeight: 2000, clientHeight: 500 };
+    let top = 0;
+    Object.defineProperties(region, {
+      scrollHeight: { configurable: true, get: () => sizes.scrollHeight },
+      clientHeight: { configurable: true, get: () => sizes.clientHeight },
+      scrollTop: {
+        configurable: true,
+        get: () => top,
+        set: (value: number) => {
+          top = Math.max(0, Math.min(value, sizes.scrollHeight - sizes.clientHeight));
+        },
+      },
     });
-    await openSession();
-    await user.click(field());
-    await user.keyboard("{Enter}{Alt>}{Enter}{/Alt}");
-    await user.keyboard("  {Shift>}{Enter}{/Shift} {Enter}{Alt>}{Enter}{/Alt}");
-    expect(field().value).toBe("  \n ");
-    await user.clear(field());
-    await user.keyboard("a{Shift>}{Enter}{/Shift}bか");
-    fireEvent.keyDown(field(), { key: "Enter", isComposing: true });
-    fireEvent.keyDown(field(), { key: "Enter", altKey: true, isComposing: true });
-    fireEvent.keyDown(field(), { key: "Enter", keyCode: 229 });
-    fireEvent.keyDown(field(), { key: "Enter", altKey: true, keyCode: 229 });
-    expect(field().value).toBe("a\nbか");
-    expect(source.send).not.toHaveBeenCalled();
+    region.scrollTop = 1500;
+    fireEvent.scroll(region);
+    fireEvent.wheel(region, { deltaY: -100 });
+    region.scrollTop = 300;
+    fireEvent.scroll(region);
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
+
+    await user.type(field(), "G{Enter}");
+    expect(region.scrollTop).toBe(1500);
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+    sizes.scrollHeight = 2400;
+    act(() => {
+      source.write("a", { id: "late", kind: "user", text: "More", time: Date.now() });
+    });
+    await waitFor(() => expect(region.scrollTop).toBe(1900));
   });
 
-  test("Enter queues until the agents are listed, then steers a running turn and starts one when none runs; Alt+Enter always queues", async () => {
+  test("Enter queues until the agents are listed, then steers a running turn and starts one when none runs; Alt+Enter always queues; blank text, Shift+Enter and a composing input method send nothing", async () => {
     const { user, source } = startApp({ sessions: [needing("a")], agents: [withSteer] });
     const listed = deferred<void>();
     const list = source.listAgents.getMockImplementation()!;
@@ -103,10 +113,23 @@ describe("sending", () => {
     await user.type(field(), "Q{Alt>}{Enter}{/Alt}");
     expect(source.send).toHaveBeenLastCalledWith("a", "Q", "queue");
     expect(field().value).toBe("");
+
+    await user.keyboard("{Enter}{Alt>}{Enter}{/Alt}");
+    await user.keyboard("  {Shift>}{Enter}{/Shift} {Enter}{Alt>}{Enter}{/Alt}");
+    expect(field().value).toBe("  \n ");
+    await user.clear(field());
+    await user.keyboard("a{Shift>}{Enter}{/Shift}bか");
+    fireEvent.keyDown(field(), { key: "Enter", isComposing: true });
+    fireEvent.keyDown(field(), { key: "Enter", altKey: true, isComposing: true });
+    fireEvent.keyDown(field(), { key: "Enter", keyCode: 229 });
+    fireEvent.keyDown(field(), { key: "Enter", altKey: true, keyCode: 229 });
+    expect(field().value).toBe("a\nbか");
+    expect(source.send).toHaveBeenCalledTimes(4);
+    await user.clear(field());
     for (const state of ["done", "idle"] as const) {
       act(() => source.put({ sessions: [session("a", { state })] }));
-      await user.type(field(), `${state}{Alt>}{Enter}{/Alt}`);
-      expect(source.send).toHaveBeenLastCalledWith("a", state, "queue");
+      await user.type(field(), `${state[0]}{Alt>}{Enter}{/Alt}`);
+      expect(source.send).toHaveBeenLastCalledWith("a", state[0], "queue");
     }
     await user.type(field(), "G{Enter}");
     expect(source.send).toHaveBeenLastCalledWith("a", "G", "start");
@@ -279,40 +302,6 @@ describe("drafts", () => {
     act(() => source.remove({ sessions: ["a"] }));
     expect(getDraft("a")).toBe("");
     expect(getDraft("b")).toBe("Bb");
-  });
-
-  test("sending takes the timeline to its end, and it follows", async () => {
-    const { user, source } = start([session("a", { state: "done" })]);
-    await openSession();
-    const region = screen.getByRole("region", { name: "Conversation" });
-    const sizes = { scrollHeight: 2000, clientHeight: 500 };
-    let top = 0;
-    Object.defineProperties(region, {
-      scrollHeight: { configurable: true, get: () => sizes.scrollHeight },
-      clientHeight: { configurable: true, get: () => sizes.clientHeight },
-      scrollTop: {
-        configurable: true,
-        get: () => top,
-        set: (value: number) => {
-          top = Math.max(0, Math.min(value, sizes.scrollHeight - sizes.clientHeight));
-        },
-      },
-    });
-    region.scrollTop = 1500;
-    fireEvent.scroll(region);
-    fireEvent.wheel(region, { deltaY: -100 });
-    region.scrollTop = 300;
-    fireEvent.scroll(region);
-    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
-
-    await user.type(field(), "G{Enter}");
-    expect(region.scrollTop).toBe(1500);
-    expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
-    sizes.scrollHeight = 2400;
-    act(() => {
-      source.write("a", { id: "late", kind: "user", text: "More", time: Date.now() });
-    });
-    await waitFor(() => expect(region.scrollTop).toBe(1900));
   });
 });
 
