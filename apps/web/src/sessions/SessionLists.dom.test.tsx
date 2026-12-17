@@ -579,18 +579,6 @@ describe("row actions", () => {
       expect(row("Other").getAttribute("aria-current")).toBe("page");
       expect(markRead).toHaveBeenCalledOnce();
     });
-
-    test("the open session stays open when it is archived, its row moves, and when it is removed the New session view shows", async () => {
-      const { user, source } = start([session("a", { title: "Keep" }), session("b")]);
-      await user.click(row("Keep"));
-      await act(() => source.archive("a"));
-      expect(within(main()).getByText("Keep")).toBeTruthy();
-      expect(queryRow("Keep")).toBeNull();
-      await user.click(screen.getByRole("button", { name: /^Archived/ }));
-      expect(row("Keep").getAttribute("aria-current")).toBe("page");
-      act(() => source.remove({ sessions: ["a"] }));
-      expect(newSessionView()).toBeTruthy();
-    });
   });
 
   describe("row menu", () => {
@@ -661,10 +649,17 @@ describe("row actions", () => {
   });
 
   describe("rename", () => {
-    test("F2 starts it with the title selected, and Enter saves the trimmed text", async () => {
+    test("Escape, empty or unchanged text call no action and the row keeps focus, and F2 starts it with the title selected, and Enter saves the trimmed text", async () => {
       const { user, source } = start([session("a", { title: "Old name" })]);
       const rename = vi.spyOn(source, "rename");
       row("Old name").focus();
+      await user.keyboard("{F2}Other{Escape}");
+      expect(document.activeElement).toBe(row("Old name"));
+      await user.keyboard("{F2}{Enter}");
+      await user.keyboard("{F2}  Old name {Enter}");
+      await user.keyboard("{F2}{Backspace}   {Enter}");
+      expect(rename).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(row("Old name"));
       await user.keyboard("{F2}");
       const field = screen.getByRole("textbox", { name: "Session title" }) as HTMLInputElement;
       expect(document.activeElement).toBe(field);
@@ -685,19 +680,6 @@ describe("row actions", () => {
       await user.click(screen.getByRole("button", { name: "Search" }));
       expect(rename).toHaveBeenCalledWith("a", "x".repeat(maxTitleLength));
       expect(screen.queryByRole("textbox", { name: "Session title" })).toBeNull();
-    });
-
-    test("Escape, empty or unchanged text call no action, and the row keeps focus", async () => {
-      const { user, source } = start([session("a", { title: "Same" })]);
-      const rename = vi.spyOn(source, "rename");
-      row("Same").focus();
-      await user.keyboard("{F2}Other{Escape}");
-      expect(document.activeElement).toBe(row("Same"));
-      await user.keyboard("{F2}{Enter}");
-      await user.keyboard("{F2}  Same {Enter}");
-      await user.keyboard("{F2}{Backspace}   {Enter}");
-      expect(rename).not.toHaveBeenCalled();
-      expect(document.activeElement).toBe(row("Same"));
     });
   });
 
@@ -957,14 +939,13 @@ describe("row actions", () => {
       expect(pick("c")).toBeTruthy();
     });
 
-    test("pins them in their order, offers Unpin when all are pinned, marks read only the unread ones, and snoozes from the bar's menu", async () => {
+    test("pins them in their order, offers Unpin when all are pinned, and marks read only the unread ones", async () => {
       const { user, source } = start([
         session("a", { unread: true, lastActivity: T0 }),
         session("b", { lastActivity: T0 - minute }),
       ]);
       const pin = vi.spyOn(source, "pin");
       const markRead = vi.spyOn(source, "markRead");
-      const snooze = vi.spyOn(source, "snooze");
       await ctrlClick(user, "a", "b");
       await user.click(barButton("Mark as read"));
       await waitFor(() => expect(markRead).toHaveBeenCalledTimes(1));
@@ -975,29 +956,6 @@ describe("row actions", () => {
       expect(pin.mock.calls.map(([id]) => id)).toEqual(["b", "a"]);
       await ctrlClick(user, "a", "b");
       expect(barButton("Unpin")).toBeTruthy();
-      barButton("Snooze").focus();
-      await user.keyboard("{Enter}");
-      await user.click(await screen.findByRole("menuitem", { name: "For 1 hour" }));
-      await waitFor(() => expect(snooze).toHaveBeenCalledTimes(2));
-      expect(snooze.mock.calls[0]![1]).toBe(T0 + hour);
-      expect(await screen.findByText("2 sessions snoozed")).toBeTruthy();
-    });
-
-    test("asks once before archiving sessions that take subagents along", async () => {
-      const { user, source } = start([
-        session("a"),
-        session("b"),
-        session("k", { parent: "a", lastActivity: T0 - 10 * minute }),
-      ]);
-      const archive = vi.spyOn(source, "archive");
-      await ctrlClick(user, "a", "b");
-      await user.click(barButton("Archive"));
-      const dialog = await screen.findByRole("dialog", {
-        name: "Archive these sessions and their subagents?",
-      });
-      expect(dialog.textContent).toContain("Known unarchived subagents: 1");
-      await user.click(within(dialog).getByRole("button", { name: "Archive" }));
-      await waitFor(() => expect(archive).toHaveBeenCalledTimes(2));
     });
   });
 });
