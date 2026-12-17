@@ -506,3 +506,31 @@ test.each(["Start a review", "Merge method"])(
     } else expect(single).toHaveBeenCalledTimes(1);
   },
 );
+test("Leave from the pending lines warning goes on, and a different item never asks", async () => {
+  await open();
+  await line();
+  await press("Start a review");
+  await press("Show list");
+  expect(within(dialog()).getByText("Leave with pending review comments?")).toBeTruthy();
+  await click(within(dialog()).getByText("Leave"));
+  expect(currentView(getHistory())).toEqual({
+    kind: "forge",
+    tab: "pullRequests",
+    project: "p1",
+    machine: "local",
+  });
+  await show(101);
+  await act(async () => showView({ kind: "new" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(currentView(getHistory())).toEqual({ kind: "new" });
+});
+test("a review with no pending line comments never asks before leaving", async () => {
+  await open();
+  await line();
+  await press("Start a review");
+  await press("Discard comment 1");
+  change("Review body", "review only");
+  await press("Show list");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(currentView(getHistory())).not.toHaveProperty("item");
+});
