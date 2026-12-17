@@ -29,6 +29,7 @@ let dataDir: string;
 let home: string;
 let shell: string;
 let host: ChildProcess | undefined;
+const inProcessHosts: TerminalHost[] = [];
 let client: HostClient | undefined;
 
 beforeEach(() => {
@@ -43,6 +44,7 @@ beforeEach(() => {
 afterEach(async () => {
   client?.close();
   client = undefined;
+  for (const each of inProcessHosts.splice(0)) each.end("after the test");
   const pid = host?.pid;
   if (pid !== undefined) {
     bestEffort(() => {
@@ -60,6 +62,25 @@ const environment = () => ({ HOME: home, PATH: "/usr/bin:/bin" });
 async function connectHost(version?: number): Promise<HostClient> {
   host = startHost(dataDir, environment(), version);
   client = await HostClient.connect(join(dataDir, terminalsSocketName), version);
+  return client;
+}
+
+async function listenInProcess(clock?: TestClock): Promise<number[]> {
+  const exits: number[] = [];
+  const inProcess = new TerminalHost({
+    dataDir,
+    log: () => {},
+    exit: (code) => exits.push(code),
+    clock,
+  });
+  inProcessHosts.push(inProcess);
+  await inProcess.listen();
+  return exits;
+}
+
+async function connectInProcess(): Promise<HostClient> {
+  await listenInProcess();
+  client = await HostClient.connect(join(dataDir, terminalsSocketName));
   return client;
 }
 
@@ -102,14 +123,29 @@ function lineText(screen: headless.Terminal, index: number): string {
 }
 
 describe("the terminal host", () => {
-  test("runs a shell: output, input, resize and an exit code", async () => {
-    const connection = await connectHost();
+  test("runs a shell with the terminal's variables: output, read, resize, an exit code and a signal", async () => {
+    const connection = await connectInProcess();
     const terminal = await create(connection);
     expect(terminal).toMatchObject({ state: "running", cols: 80, rows: 24, offset: 0 });
     expect(terminal.id).toMatch(/^[0-9a-f]{8}-1$/);
+    expect(processesWith(`WHALESHARK_TERMINAL=${terminal.id}\0`)).toEqual([
+      shellPid(connection, terminal),
+    ]);
+    expect(processesWith(`COLORTERM=truecolor\0`)).toContain(shellPid(connection, terminal));
 
-    await input(connection, terminal, "lines 3\n");
-    await connection.waitForText(terminal.number, "line 3\r\n");
+    await input(connection, terminal, "lines 5\n");
+    await connection.waitForText(terminal.number, "line 5\r\nws$ ");
+    const read = await connection.result<ReadResult>({
+      op: "read",
+      terminal: terminal.id,
+      lines: 3,
+    });
+    expect(read).toEqual({
+      lines: ["line 4", "line 5", "ws$"],
+      cursor: { row: 8, col: 4 },
+      alternate: false,
+      offset: connection.received(terminal.number),
+    });
     const { terminal: resized } = await connection.result<{ terminal: HostTerminal }>({
       op: "resize",
       terminal: terminal.id,
@@ -119,7 +155,9 @@ describe("the terminal host", () => {
     expect(resized).toMatchObject({ cols: 100, rows: 30 });
 
     await input(connection, terminal, "exit 7\n");
-    const exited = await connection.waitForChange((each) => each.state === "exited");
+    const exited = await connection.waitForChange(
+      (each) => each.id === terminal.id && each.state === "exited",
+    );
     expect(exited.exit).toEqual({ code: 7, signal: null });
     expect(exited.offset).toBe(connection.received(terminal.number));
     const refused = await connection.request({
@@ -129,27 +167,17 @@ describe("the terminal host", () => {
       from: "user",
     });
     expect(refused).toMatchObject({ error: { code: "terminal_exited" } });
-  });
 
-  test("reports the signal that ended a shell", async () => {
-    const connection = await connectHost();
-    const terminal = await create(connection);
-    await input(connection, terminal, "signal TERM\n");
-    const exited = await connection.waitForChange((each) => each.state === "exited");
-    expect(exited.exit).toEqual({ code: null, signal: "SIGTERM" });
-  });
-
-  test("gives the shell's environment the terminal's variables", async () => {
-    const connection = await connectHost();
-    const terminal = await create(connection);
-    expect(processesWith(`WHALESHARK_TERMINAL=${terminal.id}\0`)).toEqual([
-      shellPid(connection, terminal),
-    ]);
-    expect(processesWith(`COLORTERM=truecolor\0`)).toContain(shellPid(connection, terminal));
+    const signalled = await create(connection, undefined, { project: "p2" });
+    await input(connection, signalled, "signal TERM\n");
+    const killed = await connection.waitForChange(
+      (each) => each.id === signalled.id && each.state === "exited",
+    );
+    expect(killed.exit).toEqual({ code: null, signal: "SIGTERM" });
   });
 
   test("closing hangs up the shell, and kills one that ignores the hang-up", async () => {
-    const connection = await connectHost();
+    const connection = await connectInProcess();
     const terminal = await create(connection);
     const pid = shellPid(connection, terminal);
     await input(connection, terminal, "ignore-hangup\n");
@@ -163,7 +191,7 @@ describe("the terminal host", () => {
   });
 
   test("refuses a shell that does not exist, and lists no terminal", async () => {
-    const connection = await connectHost();
+    const connection = await connectInProcess();
     const reply = await connection.request({
       op: "create",
       target: { project: "p1" },
@@ -183,18 +211,17 @@ describe("the terminal host", () => {
     expect((await client.hello()).terminals).toEqual([]);
   });
 
-  test("serves one server at a time", async () => {
-    const connection = await connectHost();
-    const second = connect(join(dataDir, terminalsSocketName));
-    let received = 0;
-    second.on("data", (chunk: Buffer) => (received += chunk.length));
-    await new Promise((resolve) => second.once("close", resolve));
-    expect(received).toBe(0);
-    expect(connection.closed).toBe(false);
-  });
+  test("a snapshot holds the last 1,000 lines of scrollback, the text, its colours, the cursor and the alternate screen", async () => {
+    const connection = await connectInProcess();
+    const long = await create(connection, undefined, { project: "p2" });
+    await input(connection, long, "lines 1500\n");
+    await connection.waitForText(long.number, "line 1500\r\nws$ ");
+    const scrolled = await connection.result<{ snapshot: string }>({
+      op: "snapshot",
+      terminal: long.id,
+    });
+    expect((await restore(scrolled.snapshot, 80, 24)).buffer.active.length).toBe(1000 + 24);
 
-  test("a snapshot holds the text, its colours, the cursor and the alternate screen", async () => {
-    const connection = await connectHost();
     const terminal = await create(connection);
     await input(connection, terminal, "red\n");
     await connection.waitForText(terminal.number, "red text\u001b[0m\r\nws$ ");
@@ -237,21 +264,8 @@ describe("the terminal host", () => {
     });
   });
 
-  test("a snapshot keeps the last 1,000 lines of scrollback", async () => {
-    const connection = await connectHost();
-    const terminal = await create(connection);
-    await input(connection, terminal, "lines 1500\n");
-    await connection.waitForText(terminal.number, "line 1500\r\nws$ ");
-    const { snapshot } = await connection.result<{ snapshot: string }>({
-      op: "snapshot",
-      terminal: terminal.id,
-    });
-    const screen = await restore(snapshot, 80, 24);
-    expect(screen.buffer.active.length).toBe(1000 + 24);
-  });
-
   test("a snapshot over 4 MiB keeps fewer lines of scrollback", async () => {
-    const connection = await connectHost();
+    const connection = await connectInProcess();
     const terminal = await create(connection, { cols: 400, rows: 200 });
     await input(connection, terminal, "colours 1100\n");
     await connection.waitForText(terminal.number, "coloured", 30_000);
@@ -267,7 +281,7 @@ describe("the terminal host", () => {
   });
 
   test("a flood is paused while the server does not take it, and other terminals go on", async () => {
-    const connection = await connectHost();
+    const connection = await connectInProcess();
     const flooding = await create(connection);
     const quiet = await create(connection, undefined, { project: "p2" });
     connection.withheld.add(flooding.number);
@@ -295,24 +309,6 @@ describe("the terminal host", () => {
     await connection.result({ op: "close", terminal: flooding.id });
   });
 
-  test("reads the last lines down to the cursor", async () => {
-    const connection = await connectHost();
-    const terminal = await create(connection);
-    await input(connection, terminal, "lines 5\n");
-    await connection.waitForText(terminal.number, "line 5\r\nws$ ");
-    const read = await connection.result<ReadResult>({
-      op: "read",
-      terminal: terminal.id,
-      lines: 3,
-    });
-    expect(read).toEqual({
-      lines: ["line 4", "line 5", "ws$"],
-      cursor: { row: 8, col: 4 },
-      alternate: false,
-      offset: connection.received(terminal.number),
-    });
-  });
-
   test("a host that ends leaves alone a socket another host bound in its place", async () => {
     const connection = await connectHost();
     const path = join(dataDir, terminalsSocketName);
@@ -329,18 +325,25 @@ describe("the terminal host", () => {
     }
   });
 
-  test("a server of this version adopts the terminals a host holds", async () => {
-    const first = await connectHost();
+  test("a host serves one server at a time, and a server of this version adopts its terminals", async () => {
+    const first = await connectInProcess();
     const terminal = await create(first);
     await input(first, terminal, "lines 2\n");
     await first.waitForText(terminal.number, "line 2");
+    const refused = connect(join(dataDir, terminalsSocketName));
+    let received = 0;
+    refused.on("data", (chunk: Buffer) => (received += chunk.length));
+    await new Promise((resolve) => refused.once("close", resolve));
+    expect(received).toBe(0);
+    expect(first.closed).toBe(false);
+
     first.close();
     await until(() => first.closed, "the first server to leave");
     const second = await HostClient.connect(join(dataDir, terminalsSocketName));
     client = second;
     const hello = await second.hello();
     expect(hello.terminals.map((each) => each.id)).toEqual([terminal.id]);
-    expect(hello.pid).toBe(host?.pid);
+    expect(hello.pid).toBe(process.pid);
     await input(second, terminal, "lines 1\n");
     await second.waitForText(terminal.number, "line 1");
   });
@@ -369,14 +372,7 @@ describe("the terminal host", () => {
 describe("the host's exit when idle", () => {
   test("comes 60 seconds after its last running terminal ends", async () => {
     const clock = new TestClock();
-    const exits: number[] = [];
-    const inProcess = new TerminalHost({
-      dataDir,
-      log: () => {},
-      exit: (code) => exits.push(code),
-      clock,
-    });
-    await inProcess.listen();
+    const exits = await listenInProcess(clock);
     const connection = await HostClient.connect(join(dataDir, terminalsSocketName));
     client = connection;
     clock.advance(idleExitMs - 1);
