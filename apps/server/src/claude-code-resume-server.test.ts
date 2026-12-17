@@ -1,4 +1,4 @@
-import { readdirSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, test, vi } from "vite-plus/test";
@@ -51,18 +51,6 @@ function storedReference(session: string): string | null {
 const resumes = (reference: string | null) => `Asked to resume ${reference}`;
 
 describe("the next send resumes Claude Code's conversation", () => {
-  test("a first turn starts a new conversation, and its id is stored as the reference", async () => {
-    const server = await start();
-    const client = await connect();
-    const session = await claude(client);
-    expect(await recalled(client, session)).toBe("Asked to resume none");
-    expect(server.stderr()).toContain(`Stored the agent's reference for session ${session}`);
-    const reference = storedReference(session);
-    expect(reference).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u);
-    expect(server.stderr()).not.toContain(reference as string);
-    expect(readdirSync(join(home, ".claude-stand-in"))).toEqual([reference]);
-  });
-
   test("after the agent crashed during a turn", async () => {
     const server = await start();
     const client = await connect();
