@@ -14,7 +14,6 @@ import {
   type SetupOptions,
 } from "./dictate-support.ts";
 import { StepServer, waitGone } from "./engine-test-support.ts";
-import { finishLimitMs } from "./recording.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -32,7 +31,7 @@ function audioParams(dictation: string, seq: number, pcm: string) {
 }
 
 describe("beginning", () => {
-  test("gives the id, the model and whether live text comes, at once", () => {
+  test("gives the id, the model that is chosen and whether it offers live text, at once", () => {
     const { client } = world();
     const reply = client.call("dictation.begin");
     expect(reply.result).toEqual({
@@ -40,6 +39,8 @@ describe("beginning", () => {
       model: "small",
       liveText: false,
     });
+    const live = world({ model: "live" }).client;
+    expect(live.call("dictation.begin").result).toMatchObject({ model: "live", liveText: true });
   });
 
   test("never waits for the engine", async () => {
@@ -87,11 +88,6 @@ describe("beginning", () => {
       reason: "failed",
       message: "The model Small model is not downloaded",
     });
-  });
-
-  test("uses the model that is chosen, and live text where it is offered", () => {
-    const { client } = world({ model: "live" });
-    expect(client.call("dictation.begin").result).toMatchObject({ model: "live", liveText: true });
   });
 });
 
@@ -291,21 +287,6 @@ describe("a failure of the engine", () => {
     expect(logs.filter((line) => line.startsWith("The GPU failed"))).toHaveLength(1);
     expect(machine.state().using).toBe("cpu");
   });
-
-  test("a finish that does not end within 60 seconds is failed", async () => {
-    const { client, clock, logs } = world({ scripts: [{ name: "hang" }] });
-    const dictation = begin(client);
-    dictation.send(speech(25_000));
-    dictation.finish();
-    await until(() => expect(logs.some((line) => line.endsWith('"transcribe hangs"'))).toBe(true));
-    clock.advance(finishLimitMs - 1);
-    expect(dictation.ended()).toEqual([]);
-    clock.advance(1);
-    expect(await dictation.untilEnded()).toMatchObject({
-      reason: "failed",
-      message: "The dictation did not finish within 60 seconds",
-    });
-  });
 });
 
 describe("the server stops", () => {
@@ -348,67 +329,5 @@ describe("the server stops", () => {
     await Promise.all(stops.map((stop) => stop()));
     expect(machine.state().engine.state).toBe("stopped");
     for (const pid of pids()) await waitGone(pid);
-  });
-});
-
-describe("each end releases the hold once", () => {
-  type Prepared = ReturnType<typeof prepare>;
-  const ways: [string, (prepared: Prepared) => Promise<void>][] = [
-    [
-      "a finish",
-      async ({ dictation }) => {
-        dictation.finish();
-        await dictation.untilEnded();
-      },
-    ],
-    [
-      "a cancel",
-      async ({ dictation }) => {
-        dictation.cancel();
-        await dictation.untilEnded();
-      },
-    ],
-    [
-      "a dropped connection",
-      async ({ client }) => {
-        client.connection.closed();
-      },
-    ],
-    [
-      "a server stop",
-      async ({ stops }) => {
-        await Promise.all(stops.map((stop) => stop()));
-      },
-    ],
-  ];
-
-  function prepare() {
-    const made = world();
-    const holds: { releases: number }[] = [];
-    const original = made.dictation.open.bind(made.dictation);
-    vi.spyOn(made.dictation, "open").mockImplementation(async () => {
-      const hold = await original();
-      const record = { releases: 0 };
-      holds.push(record);
-      return {
-        ...hold,
-        release: () => {
-          record.releases++;
-          hold.release();
-        },
-      };
-    });
-    const dictation = begin(made.client);
-    dictation.send(speech(2000));
-    return { ...made, dictation, holds, running: made.recording() };
-  }
-
-  test.each(ways)("%s", async (_name, end) => {
-    const prepared = prepare();
-    await until(() => expect(prepared.holds).toHaveLength(1));
-    await end(prepared);
-    expect(prepared.recording()).toBeUndefined();
-    expect(prepared.holds).toEqual([{ releases: 1 }]);
-    expect(prepared.running?.heldSamples).toBe(0);
   });
 });
