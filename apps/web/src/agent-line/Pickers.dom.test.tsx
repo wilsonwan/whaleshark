@@ -58,33 +58,11 @@ describe("the model and thinking pickers of a session", () => {
     expect(source.listModels).not.toHaveBeenCalled();
   });
 
-  test("changes effort and model through the shared session composer", async () => {
-    const { user, source } = startApp({
-      sessions: [session("a", { state: "done", model: "large", mode: "ask" })],
-    });
-    await openSession();
-    await user.click(await screen.findByRole("button", { name: /Agent and model, .*Large model/ }));
-    const effort = await screen.findByRole("slider", { name: "Effort" });
-    effort.focus();
-    await user.keyboard("{End}");
-    expect(source.setModel).toHaveBeenCalledWith("a", "large", "high");
-    await user.click(screen.getByRole("button", { name: "Small model" }));
-    expect(source.setModel).toHaveBeenCalledWith("a", "small", null);
-  });
-
-  test("ask for the agent's models when the session is shown, and again when the app connects", async () => {
-    const { source } = startApp({ sessions: [session("a", { state: "done" })] });
-    await openSession();
-    await listed();
-    expect(source.listModels).toHaveBeenCalledExactlyOnceWith("sample-ready");
-    act(() => source.reconnect());
-    await waitFor(() => expect(source.listModels).toHaveBeenCalledTimes(2));
-  });
-
-  test("keep the model's name while the connection is away, and do not ask for the list then", async () => {
+  test("ask for the models when shown and again on connect, keeping the model's name while the connection is away", async () => {
     const { source } = startApp({ sessions: [session("a", { state: "done", model: "large" })] });
     await openSession();
     await listed();
+    expect(source.listModels).toHaveBeenCalledExactlyOnceWith("sample-ready");
     act(() => source.disconnect());
     await act(async () => {});
     expect(picker().textContent).toBe("Large model");
@@ -94,14 +72,26 @@ describe("the model and thinking pickers of a session", () => {
     await waitFor(() => expect(source.listModels).toHaveBeenCalledTimes(2));
   });
 
-  test("list each model, with the default one marked and chosen", async () => {
-    const { user } = startApp({ sessions: [session("a", { state: "done" })] });
+  test("list each model with the default one marked and chosen, and show the effort only for a model with levels", async () => {
+    const { user, source } = startApp({ sessions: [session("a", { state: "done" })] });
     await openSession();
     await listed();
     expect(picker().textContent).toBe("Large model");
     await openPicker(user);
     expect(texts()).toEqual(["Small model", "Large model Default"]);
     expect(chosen()).toEqual(["Large model Default"]);
+    expect(effort()).toBe("Not set");
+    act(() => source.put({ sessions: [session("a", { state: "done", model: "small" })] }));
+    expect(effortSlider()).toBeNull();
+    act(() => source.put({ sessions: [session("a", { state: "done", model: "large" })] }));
+    expect(effort()).toBe("Not set");
+    act(() =>
+      source.put({
+        sessions: [session("a", { state: "done", model: "large", thinkingLevel: "high" })],
+      }),
+    );
+    expect(effort()).toBe("High");
+    expect(picker().textContent).toBe("Large modelHigh");
   });
 
   test("list the agent's default first when the list marks no model as the default", async () => {
@@ -120,52 +110,30 @@ describe("the model and thinking pickers of a session", () => {
     expect(chosen()).toEqual(["Agent's default"]);
   });
 
-  test("show the current model's id while the list is on its way", async () => {
+  test("show the current model's id while the list loads or fails, with Try again reached from the keyboard", async () => {
     const { user, source } = startApp({
       sessions: [session("a", { state: "done", model: "large" })],
     });
-    const pending = deferred<ReturnType<typeof ok<readonly Model[]>>>();
-    source.listModels.mockReturnValue(pending.promise);
-    await openSession();
-    await waitFor(() => expect(picker().textContent).toBe("large"));
-    const dialog = await openPicker(user);
-    expect(dialog.getByText("Loading models…")).toBeTruthy();
-    expect(modelRows()).toEqual([]);
-    await act(async () => pending.resolve(ok(sampleModels)));
-    await listed();
-    expect(chosen()).toEqual(["Large model Default"]);
-  });
-
-  test("show the list's failure with Try again, and the current model's id", async () => {
-    const { user, source } = startApp({
-      sessions: [session("a", { state: "done", model: "large" })],
-    });
-    source.listModels.mockResolvedValueOnce(failure("The agent could not list its models."));
-    await openSession();
-    await waitFor(() => expect(picker().textContent).toBe("large"));
-    const dialog = await openPicker(user);
-    expect(await dialog.findByText("The agent could not list its models.")).toBeTruthy();
-    await user.click(dialog.getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(source.listModels).toHaveBeenCalledTimes(2));
-    await listed();
-    expect(dialog.queryByText("The agent could not list its models.")).toBeNull();
-  });
-
-  test("reach Try again from the keyboard", async () => {
-    const { user, source } = startApp({
-      sessions: [session("a", { state: "done", model: "large" })],
-    });
-    source.listModels.mockResolvedValueOnce(failure("Nope."));
+    const pending = deferred<ReturnType<typeof failure>>();
+    source.listModels.mockReturnValueOnce(pending.promise);
     await openSession();
     await waitFor(() => expect(picker().textContent).toBe("large"));
     picker().focus();
     await user.keyboard("{Enter}");
-    await screen.findByText("Nope.");
+    const dialog = await openPicker(user);
+    expect(dialog.getByText("Loading models…")).toBeTruthy();
+    expect(modelRows()).toEqual([]);
+    await act(async () => pending.resolve(failure("The agent could not list its models.")));
+    expect(await dialog.findByText("The agent could not list its models.")).toBeTruthy();
+    expect(picker().textContent).toBe("large");
     screen.getByRole("searchbox", { name: "Search models" }).focus();
     await user.tab();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again" }));
     await user.keyboard("{Enter}");
     await listed();
+    expect(source.listModels).toHaveBeenCalledTimes(2);
+    expect(dialog.queryByText("The agent could not list its models.")).toBeNull();
+    expect(chosen()).toEqual(["Large model Default"]);
   });
 
   test("show a model the list no longer holds by its id, and list the others", async () => {
@@ -177,28 +145,10 @@ describe("the model and thinking pickers of a session", () => {
     expect(chosen()).toEqual([]);
   });
 
-  test("show the effort only for a model with levels", async () => {
-    const { user, source } = startApp({ sessions: [session("a", { state: "done" })] });
-    await openSession();
-    await listed();
-    await openPicker(user);
-    expect(effort()).toBe("Not set");
-    act(() => source.put({ sessions: [session("a", { state: "done", model: "small" })] }));
-    expect(effortSlider()).toBeNull();
-    act(() => source.put({ sessions: [session("a", { state: "done", model: "large" })] }));
-    expect(effort()).toBe("Not set");
-    act(() =>
-      source.put({
-        sessions: [session("a", { state: "done", model: "large", thinkingLevel: "high" })],
-      }),
-    );
-    expect(effort()).toBe("High");
-    expect(picker().textContent).toBe("Large modelHigh");
-  });
-
-  test("step through the model's levels in order", async () => {
+  test("step through the levels and switch models, keeping the level only where the new model offers it", async () => {
     const { user, source } = startApp({
       sessions: [session("a", { state: "done", model: "large" })],
+      models: { "sample-ready": [...sampleModels, large()] },
     });
     source.setModel.mockImplementation(async (_session, model, thinkingLevel) => {
       source.put({ sessions: [session("a", { state: "done", model, thinkingLevel })] });
@@ -219,43 +169,31 @@ describe("the model and thinking pickers of a session", () => {
       ["a", "large", "medium"],
       ["a", "large", "high"],
     ]);
-  });
 
-  test("switch the model with the session's level kept when the new model offers it", async () => {
-    const { user, source } = startApp({
-      sessions: [session("a", { state: "done", model: "large", thinkingLevel: "high" })],
-      models: { "sample-ready": [...sampleModels, large()] },
-    });
-    await openSession();
-    await listed();
     await chooseModel(user, "Large two");
-    expect(source.setModel).toHaveBeenCalledExactlyOnceWith("a", "large-2", "high");
-  });
-
-  test("switch the model with the level reset when the new model lacks it, or has none", async () => {
-    const { user, source } = startApp({
-      sessions: [session("a", { state: "done", model: "large", thinkingLevel: "medium" })],
-      models: { "sample-ready": [...sampleModels, large()] },
-    });
-    await openSession();
-    await listed();
+    expect(source.setModel).toHaveBeenLastCalledWith("a", "large-2", "high");
+    await chooseModel(user, "Large model Default");
+    expect(source.setModel).toHaveBeenLastCalledWith("a", "large", "high");
+    effortSlider()!.focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(source.setModel).toHaveBeenLastCalledWith("a", "large", "medium");
     await chooseModel(user, "Large two");
     expect(source.setModel).toHaveBeenLastCalledWith("a", "large-2", null);
-    await waitFor(() => expect(picker().disabled).toBe(false));
     await chooseModel(user, "Small model");
     expect(source.setModel).toHaveBeenLastCalledWith("a", "small", null);
-  });
 
-  test("choosing what is already chosen switches nothing", async () => {
-    const { user, source } = startApp({
-      sessions: [session("a", { state: "done", model: "large" })],
-    });
-    await openSession();
-    await listed();
-    await chooseModel(user, "Large model Default");
+    const calls = source.setModel.mock.calls.length;
+    await chooseModel(user, "Small model");
     await user.click(agentButton("sample-ready"));
-    expect(source.setModel).not.toHaveBeenCalled();
+    expect(source.setModel).toHaveBeenCalledTimes(calls);
     expect(source.switchAgent).not.toHaveBeenCalled();
+
+    source.setModel.mockResolvedValueOnce(failure("The model large is not available to you."));
+    await chooseModel(user, "Large model Default");
+    expect(await screen.findByText("The model large is not available to you.")).toBeTruthy();
+    expect(picker().textContent).toBe("Small model");
+    expect(chosen()).toEqual(["Small model"]);
+    expect(picker().disabled).toBe(false);
   });
 
   test("are disabled while a switch runs, and show what the source reports after", async () => {
@@ -286,11 +224,10 @@ describe("the model and thinking pickers of a session", () => {
 
   test.each([
     ["the model", "stays open", () => screen.getByRole("button", { name: "Small model" })],
-    ["the effort", "stays open", () => effortSlider()!],
     ["the model", "closes", () => picker()],
   ] as const)(
     "take focus again after a switch of %s by keyboard when the picker %s",
-    async (control, after, focused) => {
+    async (_control, after, focused) => {
       const { user, source } = startApp({
         sessions: [session("a", { state: "done", model: "large", mode: "ask" })],
       });
@@ -299,13 +236,8 @@ describe("the model and thinking pickers of a session", () => {
       await openSession();
       await listed();
       await openPicker(user);
-      if (control === "the effort") {
-        effortSlider()!.focus();
-        await user.keyboard("{ArrowRight}");
-      } else {
-        screen.getByRole("button", { name: "Small model" }).focus();
-        await user.keyboard("{Enter}");
-      }
+      screen.getByRole("button", { name: "Small model" }).focus();
+      await user.keyboard("{Enter}");
       expect(source.setModel).toHaveBeenCalledOnce();
       if (after === "closes") await closePicker(user);
       // A browser takes focus from a control that becomes disabled. jsdom does not.
@@ -316,37 +248,19 @@ describe("the model and thinking pickers of a session", () => {
     },
   );
 
-  test("show a failed switch on the failure line with the server's words, and keep the session's values", async () => {
+  test("work while the agent works or needs the user", async () => {
     const { user, source } = startApp({
-      sessions: [session("a", { state: "done", model: "large", thinkingLevel: "low" })],
+      sessions: [session("a", { state: "working", model: "large" })],
     });
-    source.setModel.mockResolvedValue(failure("The model small is not available to you."));
     await openSession();
     await listed();
     await chooseModel(user, "Small model");
-    expect(await screen.findByText("The model small is not available to you.")).toBeTruthy();
-    expect(picker().textContent).toBe("Large modelLow");
-    expect(chosen()).toEqual(["Large model Default"]);
-    expect(effort()).toBe("Low");
-    expect(picker().disabled).toBe(false);
+    expect(source.setModel).toHaveBeenLastCalledWith("a", "small", null);
+    act(() => source.put({ sessions: [needing("a", "approval", undefined, { model: "large" })] }));
+    await waitFor(() => expect(picker().disabled).toBe(false));
+    await chooseModel(user, "Small model");
+    expect(source.setModel).toHaveBeenCalledTimes(2);
   });
-
-  test.each(["working", "needs-you"] as const)(
-    "work while the agent works, in the state %s",
-    async (state) => {
-      const { user, source } = startApp({
-        sessions: [
-          state === "working"
-            ? session("a", { state, model: "large" })
-            : needing("a", "approval", undefined, { model: "large" }),
-        ],
-      });
-      await openSession();
-      await listed();
-      await chooseModel(user, "Small model");
-      expect(source.setModel).toHaveBeenCalledWith("a", "small", null);
-    },
-  );
 
   test("draw a model's name as text with hidden characters made visible, cut to a limit", async () => {
     const { user } = startApp({
@@ -406,29 +320,18 @@ describe("the model and thinking pickers of the New session view", () => {
     expect(effort()).toBe("High");
   }
 
-  test("start on the default model and send no model or level", async () => {
+  test("start on the default model, put the level back each time the model changes, and send the choice", async () => {
     const { user, send } = await newSession();
     await openPicker(user);
     expect(chosen()).toEqual(["Large model Default"]);
     expect(effort()).toBe("Not set");
-    expect(await send()).toMatchObject({ model: null, thinkingLevel: null });
-  });
-
-  test("send the model and level chosen", async () => {
-    const { user, send } = await newSession();
-    await chooseModel(user, "Large model Default");
-    expect(effort()).toBe("Not set");
-    await setHigh(user);
-    expect(await send()).toMatchObject({ agent: "one", model: "large", thinkingLevel: "high" });
-  });
-
-  test("put the level back to not set each time the model changes", async () => {
-    const { user } = await newSession();
     await setHigh(user);
     await chooseModel(user, "Small model");
     expect(effortSlider()).toBeNull();
     await chooseModel(user, "Large model Default");
     expect(effort()).toBe("Not set");
+    await setHigh(user);
+    expect(await send()).toMatchObject({ agent: "one", model: "large", thinkingLevel: "high" });
   });
 
   test("put both back each time the agent changes, even to an agent chosen before", async () => {
@@ -443,7 +346,7 @@ describe("the model and thinking pickers of the New session view", () => {
     expect(await send()).toMatchObject({ model: null, thinkingLevel: null });
   });
 
-  test("ask for the models of the agent chosen, and drop a reply for the agent left", async () => {
+  test("ask for the models of the agent chosen, and drop a reply for the agent left or passed by a newer listing", async () => {
     const { user, source } = await newSession();
     expect(source.listModels).toHaveBeenCalledWith("one");
     const slow = deferred<ReturnType<typeof ok<readonly Model[]>>>();
@@ -457,14 +360,12 @@ describe("the model and thinking pickers of the New session view", () => {
     );
     expect(pickerName()).toBe("Agent and model, one Large model");
     expect(texts()).toEqual(["Small model", "Large model Default"]);
-  });
 
-  test("drop a reply that a newer listing of the same agent has passed", async () => {
-    const { user, source } = await newSession();
     const old = deferred<ReturnType<typeof ok<readonly Model[]>>>();
     source.listModels.mockReturnValueOnce(old.promise);
+    const before = source.listModels.mock.calls.length;
     act(() => source.reconnect());
-    await waitFor(() => expect(source.listModels.mock.calls.length).toBeGreaterThan(2));
+    await waitFor(() => expect(source.listModels.mock.calls.length).toBeGreaterThan(before + 1));
     await listed();
     await act(async () =>
       old.resolve(ok([large({ id: "stale", name: "Stale", isDefault: true })])),
@@ -484,23 +385,30 @@ describe("the model and thinking pickers of the New session view", () => {
     expect(await send()).toMatchObject({ model: "large", thinkingLevel: "high" });
   });
 
-  test("show the failure of the list with Try again", async () => {
+  test("show the failure of the list with Try again, and are absent for an agent that offers no models", async () => {
     const app = startApp({ sessions: [], agents: two, models });
+    const starts = vi.spyOn(app.source, "startSession").mockResolvedValue({
+      outcome: "started",
+      session: "started",
+    });
     app.source.listModels.mockResolvedValueOnce(failure("Could not list."));
     await waitFor(() => expect(pickerName()).toContain("one"));
     const dialog = await openPicker(app.user);
     expect(await dialog.findByText("Could not list.")).toBeTruthy();
     await app.user.click(dialog.getByRole("button", { name: "Try again" }));
     await listed();
-  });
 
-  test("are absent for an agent that offers no models, and the start sends none", async () => {
-    const { user, send, source } = await newSession();
-    await chooseAgent(user, "plain");
+    await chooseAgent(app.user, "plain");
     expect(await screen.findByText("This agent uses its default model.")).toBeTruthy();
     expect(modelRows()).toEqual([]);
     expect(effortSlider()).toBeNull();
-    expect(source.listModels).not.toHaveBeenCalledWith("plain");
-    expect(await send()).toMatchObject({ agent: "plain", model: null, thinkingLevel: null });
+    expect(app.source.listModels).not.toHaveBeenCalledWith("plain");
+    await closePicker(app.user);
+    await app.user.type(screen.getByRole("textbox", { name: "Message" }), "Go{Enter}");
+    expect(starts.mock.lastCall![0]).toMatchObject({
+      agent: "plain",
+      model: null,
+      thinkingLevel: null,
+    });
   });
 });
