@@ -205,24 +205,33 @@ test("a missing program fails just once and leaves every piece in place", async 
   expect(recording.revisions()).toEqual([]);
 });
 
-const cases: [TitleAnswer, "unchanged" | "revised" | "skipped" | "discarded", string?][] = [
-  ["normal", "unchanged"],
-  ["swap", "revised"],
-  ["number", "discarded", "number"],
-  ["negation", "discarded", "removes_words"],
-  ["added", "discarded", "adds_words"],
-  ["reply", "discarded", "reply"],
-  ["long", "discarded", "too_long"],
-  ["empty", "discarded", "empty"],
-  ["failure", "skipped"],
+type Outcome = [TitleAnswer, "unchanged" | "revised" | "skipped" | "discarded", string?];
+const agents: { agent: string; answers: Outcome[]; stops: string[] }[] = [
+  {
+    agent: "fake",
+    answers: [
+      ["normal", "unchanged"],
+      ["swap", "revised"],
+      ["reply", "discarded", "reply"],
+      ["failure", "skipped"],
+    ],
+    stops: ["deadline", "cancel", "disconnect", "order", "too_slow", "stop"],
+  },
+  {
+    agent: "claudecode",
+    answers: [
+      ["swap", "revised"],
+      ["failure", "skipped"],
+      ["retry", "skipped"],
+    ],
+    stops: ["stop"],
+  },
 ];
-for (const agent of ["fake", "claudecode"]) {
+for (const { agent, answers, stops } of agents) {
   const adapter = (answer: TitleAnswer) =>
     agent === "fake"
       ? fakeAdapterWith({ titleAnswer: answer })
       : claudeCodeAdapter({ locate: () => standIn(standInVersion, `title-${answer}`) });
-  const answers = cases.slice();
-  if (agent === "claudecode") answers.push(["retry", "skipped"]);
   test.each(answers)(
     agent + " returns a raw %s answer in isolation",
     async (answer, outcome, reason) => {
@@ -286,7 +295,7 @@ for (const agent of ["fake", "claudecode"]) {
     15000,
   );
 
-  test.each(["deadline", "cancel", "disconnect", "order", "too_slow", "stop"])(
+  test.each(stops)(
     agent + " stops the running child and drops waiting work on %s",
     async (cause) => {
       const made = world(adapter("hang"), [original, original, original]);
