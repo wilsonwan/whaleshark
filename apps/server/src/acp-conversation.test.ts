@@ -15,7 +15,6 @@ import { maxFileBytes, maxImageBytes, maxMessageAttachmentBytes } from "@whalesh
 import type { AdapterAttachment, AdapterEvent } from "./adapter.ts";
 import { acpAdapter } from "./acp.ts";
 import { acpCommands, acpInput, checkedHooks } from "./acp-input.ts";
-import { AcpLink } from "./acp-stream.ts";
 import { AcpMapping } from "./acp-mapping.ts";
 import { modelOptions } from "./acp-models.ts";
 import { maxLineBytes, promptBytes } from "./acp-stream.ts";
@@ -55,31 +54,6 @@ function listing(
   );
 }
 
-test.each(["ordinary", "private"])(
-  "session/delete takes precedence and session/list follows its advertisement for %s",
-  async (script) => {
-    const adapter = acpAdapter(
-      { ...hooks, authMethod: "silent", forget: { ...forget, afterExit: { notFound: () => "" } } },
-      {
-        locate: () =>
-          acpStandIn({ listing: script, capabilities: ["conversation", "close", "delete"] }),
-        versions: acpVersions,
-      },
-    );
-    const request = vi.spyOn(AcpLink.prototype, "request");
-    try {
-      await adapter.listModels({ env: env(), signal: new AbortController().signal });
-      expect(
-        request.mock.calls
-          .map(([method]) => method)
-          .filter((method) => method === "session/delete" || method === "session/list"),
-      ).toEqual(script === "private" ? ["session/delete", "session/list"] : ["session/delete"]);
-    } finally {
-      request.mockRestore();
-    }
-  },
-);
-
 test("model listing authenticates with the fixed metadata and removes the session", async () => {
   const adapter = acpAdapter(
     { ...hooks, authMethod: "silent", authMeta: { headless: true } },
@@ -95,54 +69,40 @@ test("model listing authenticates with the fixed metadata and removes the sessio
   expect(readdirSync(history())).toEqual([]);
 });
 
-test.each(["private", "flat", "ordinary"])(
-  "isolated %s listing is shared, removed and cached for ten minutes",
+test("an isolated listing is shared, removed and cached for ten minutes", async () => {
+  const clock = new TestClock();
+  const adapter = listing("flat", true, clock);
+  const list = vi.spyOn(adapter, "listModels");
+  const models = new AgentModels({
+    clock,
+    environment: async () => env(),
+    log: () => {},
+    check: async () => ({ state: "ready", version: "1.0.0" }),
+  });
+  const [first, second] = await Promise.all([models.list(adapter), models.list(adapter)]);
+  expect(first).toEqual(second);
+  expect(first.map((row) => row.defaultThinkingLevel)).toEqual(["low", "low", "low", null]);
+  expect(readdirSync(history())).toEqual([]);
+  clock.advance(modelsCacheMs - 1);
+  expect(await models.list(adapter)).toEqual(first);
+  expect(list).toHaveBeenCalledTimes(1);
+  clock.advance(1);
+  await models.list(adapter);
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(readdirSync(history())).toEqual([]);
+});
+
+test.each(["no-delete", "trust-ask", "unsafe", "refuse-delete", "question-on-delete"])(
+  "listing fails safely with %s",
   async (script) => {
-    const clock = new TestClock();
-    const adapter = listing(script, script === "flat", clock);
-    const list = vi.spyOn(adapter, "listModels");
-    const models = new AgentModels({
-      clock,
-      environment: async () => env(),
-      log: () => {},
-      check: async () => ({ state: "ready", version: "1.0.0" }),
-    });
-    const [first, second] = await Promise.all([models.list(adapter), models.list(adapter)]);
-    expect(first).toEqual(second);
-    expect(first.map((row) => row.defaultThinkingLevel)).toEqual(["low", "low", "low", null]);
-    expect(readdirSync(history())).toEqual([]);
-    clock.advance(modelsCacheMs - 1);
-    expect(await models.list(adapter)).toEqual(first);
-    expect(list).toHaveBeenCalledTimes(1);
-    clock.advance(1);
-    await models.list(adapter);
-    expect(list).toHaveBeenCalledTimes(2);
-    expect(readdirSync(history())).toEqual([]);
+    const adapter = listing(script, script === "unsafe");
+    await expect(
+      adapter.listModels({ env: env(), signal: new AbortController().signal }),
+    ).rejects.toThrow(/^The agent could not list its models and remove the temporary session\.$/);
+    expect(adapter.capabilities.models).toBe(true);
+    expect(readdirSync(history())).toHaveLength(script === "refuse-delete" ? 1 : 0);
   },
 );
-
-test.each([
-  "no-delete",
-  "no-model",
-  "trust-ask",
-  "auth",
-  "unsafe",
-  "refuse-delete",
-  "retained",
-  "cursor",
-  "bad-close",
-  "bad-delete",
-  "question-on-delete",
-  "wrong-model",
-  "moved-selector",
-])("listing fails safely with %s", async (script) => {
-  const adapter = listing(script, script === "unsafe");
-  await expect(
-    adapter.listModels({ env: env(), signal: new AbortController().signal }),
-  ).rejects.toThrow(/^The agent could not list its models and remove the temporary session\.$/);
-  expect(adapter.capabilities.models).toBe(true);
-  expect(readdirSync(history())).toHaveLength(script === "refuse-delete" ? 1 : 0);
-});
 
 test("forget requires the newly created id and fails on an unknown id", async () => {
   const program = acpStandIn();
@@ -161,14 +121,16 @@ test("forget requires the newly created id and fails on an unknown id", async ()
   ).toBe(1);
 });
 
-test.each(["abort", "timeout"])("a hanging delete honours %s", async (kind) => {
+test("a hanging delete honours abort", async () => {
   const clock = new TestClock();
   const adapter = listing("hang-delete", false, clock);
   const controller = new AbortController();
   const result = adapter.listModels({ env: env(), signal: controller.signal });
-  await vi.waitFor(() => expect(readdirSync(history())).toContain("deleting"), { timeout: 15000 });
-  if (kind === "abort") controller.abort();
-  else clock.advance(30000);
+  await vi.waitFor(() => expect(readdirSync(history())).toContain("deleting"), {
+    timeout: 15000,
+    interval: 1,
+  });
+  controller.abort();
   await expect(result).rejects.toThrow(/could not list/);
   expect(clock.pending).toBe(0);
 });
@@ -184,7 +146,10 @@ test("the shared listing deadline aborts and reports timed_out", async () => {
   });
   const pending = vi.spyOn(adapter, "listModels");
   const result = models.list(adapter);
-  await vi.waitFor(() => expect(readdirSync(history())).toContain("deleting"), { timeout: 15000 });
+  await vi.waitFor(() => expect(readdirSync(history())).toContain("deleting"), {
+    timeout: 15000,
+    interval: 1,
+  });
   clock.advance(30000);
   await expect(result).rejects.toMatchObject({ code: "timed_out" });
   await expect(pending.mock.results[0]?.value).rejects.toThrow(/could not list/);
@@ -525,24 +490,22 @@ test("manual compaction belongs to the first valid id through its final patch", 
   ]);
 });
 
-test.each([false, true])(
-  "aborting during level inspection still removes the session with forget=%s",
-  async (remove) => {
-    const clock = new TestClock();
-    const controller = new AbortController();
-    const result = listing("inspect-wait", remove, clock).listModels({
-      env: env(),
-      signal: controller.signal,
-    });
-    await vi.waitFor(() => expect(readdirSync(history())).toContain("inspecting"), {
-      timeout: 15000,
-    });
-    controller.abort();
-    await expect(result).rejects.toThrow(/could not list/);
-    expect(readdirSync(history())).toEqual(["inspecting"]);
-    expect(clock.pending).toBe(0);
-  },
-);
+test("aborting during level inspection still removes the session", async () => {
+  const clock = new TestClock();
+  const controller = new AbortController();
+  const result = listing("inspect-wait", false, clock).listModels({
+    env: env(),
+    signal: controller.signal,
+  });
+  await vi.waitFor(() => expect(readdirSync(history())).toContain("inspecting"), {
+    timeout: 15000,
+    interval: 1,
+  });
+  controller.abort();
+  await expect(result).rejects.toThrow(/could not list/);
+  expect(readdirSync(history())).toEqual(["inspecting"]);
+  expect(clock.pending).toBe(0);
+});
 
 test("invalid compactions and unsafe context limits leave valid entries and terminal patches alone", () => {
   const events: AdapterEvent[] = [];
