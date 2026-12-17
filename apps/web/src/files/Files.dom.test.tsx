@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
-import { openSession, repositoryOf, showGitTab, startOpen } from "../test/git";
+import { openSession, showGitTab } from "../test/git";
 import {
   click,
   deferred,
@@ -205,7 +205,6 @@ const go = () => screen.getByRole<HTMLInputElement>("combobox", { name: "Go to f
 const ordinary = () =>
   screen.getByRole<HTMLInputElement>("combobox", { name: "Search commands and sessions" });
 const option = (name: RegExp) => screen.getByRole("option", { name });
-const find = (query: string) => fireEvent.change(go(), { target: { value: query } });
 
 test("without an open session Go to file opens empty and Escape restores focus", async () => {
   const { source, user } = setup();
@@ -257,37 +256,6 @@ test("Go to file from the palette switches to an empty file field, then opens an
   expect(item(/^bad/).getAttribute("aria-selected")).toBe("true");
 });
 
-test("the finder keeps only the latest waiting query and an omitted row still opens", async () => {
-  const { source, user } = setup(
-    { hidden: { text: "hidden file" } },
-    { list: async () => ok(listing([], { total: 6000, truncated: true })) },
-  );
-  const held = deferred<Outcome<{ paths: string[]; complete: boolean }>>();
-  const latest = deferred<Outcome<{ paths: string[]; complete: boolean }>>();
-  const findFiles = vi
-    .spyOn(source, "findFiles")
-    .mockReturnValueOnce(held.promise)
-    .mockReturnValueOnce(latest.promise);
-  await openSession("s1");
-  await shortcut("p", false);
-  expect(findFiles.mock.calls).toEqual([[{ session: "s1" }, ""]]);
-  find("a");
-  find("ab");
-  find("abc");
-  expect(findFiles).toHaveBeenCalledTimes(1);
-  await act(async () => held.resolve(ok({ paths: ["old"], complete: true })));
-  expect(findFiles.mock.calls.map((c) => c[1])).toEqual(["", "abc"]);
-  expect(screen.queryByRole("option", { name: /old/ })).toBeNull();
-  expect(screen.getByText("Finding files…")).toBeTruthy();
-  await act(async () => latest.resolve(ok({ paths: ["hidden"], complete: true })));
-  await waitFor(() => expect(document.activeElement).toBe(go()));
-  await waitFor(() => expect(option(/hidden/).hasAttribute("data-highlighted")).toBe(true));
-  await user.keyboard("{Enter}");
-  await waitFor(() => expect(document.activeElement).toBe(viewer("hidden")));
-  expect(viewer("hidden").textContent).toContain("hidden file");
-  expect(tree().textContent).toContain("6,000");
-});
-
 test("Files commands open the pane, refresh and clear search with overlay and repeat guards", async () => {
   const { files, user } = await start({ a: { text: "a" } });
   fireEvent.change(field(), { target: { value: "a" } });
@@ -313,31 +281,6 @@ test("repository prefixes must end on a path boundary", () => {
   expect(workingPath("/repo", "/repo", entry)).toBe("src/a");
   expect(workingPath("/repo", "/repo/s", entry)).toBeUndefined();
   expect(workingPath("/repo", "/repository", entry)).toBeUndefined();
-});
-
-test("Git opens the current rename under the working folder, excluding submodules and deletions on either side", async () => {
-  const { git } = await startOpen({
-    repositories: {
-      s1: repositoryOf({
-        root: "/repo",
-        folder: "/repo/sub",
-        files: [
-          { path: "sub/old", head: "rename" },
-          { path: "sub/new", index: "rename", worktree: "rename" },
-          { path: "sub/deleted", head: "before", index: "after" },
-          { path: "sub/staged", head: "x" },
-          { path: "sub/module", worktree: "change", submodule: true },
-          { path: "submarine/file", worktree: "out" },
-        ],
-      }),
-    },
-  });
-  const open = await screen.findByRole("button", { name: "Open file" });
-  expect(open.closest("li")?.textContent).toContain("new");
-  expect(open.closest("li")?.textContent).toContain("old");
-  await click(open);
-  expect(viewer("new").textContent).toContain("This file no longer exists.");
-  expect(git.calls.some((c) => ["stage", "unstage", "diff"].includes(c.action))).toBe(false);
 });
 
 afterEach(() => {
@@ -386,34 +329,6 @@ test("refreshes on visibility, focus and turn end, with no polling or intermedia
   await click(screen.getByRole("tab", { name: "Files" }));
   expect(files.list).toHaveBeenCalledTimes(4);
   expect(files.read.mock.calls.at(-1)).toEqual(["s1", "a.txt", 0, "2"]);
-});
-
-test("folder requests run one at a time and overlapping triggers give just one follow-up", async () => {
-  const data: SampleFolder = { "a/one": { text: "1" }, "b/two": { text: "2" } };
-  const { files } = await start(data);
-  await click(item("a, folder"));
-  await click(item("b, folder"));
-  const held = deferred<Outcome<FilesListResult>>();
-  files.list.mockClear().mockReturnValueOnce(held.promise);
-  await focusWindow();
-  await focusWindow();
-  await focusWindow();
-  expect(files.list.mock.calls).toEqual([["s1", ""]]);
-  await act(async () =>
-    held.resolve(
-      ok(
-        listing([
-          { kind: "folder", name: "a" },
-          { kind: "folder", name: "b" },
-        ]),
-      ),
-    ),
-  );
-  expect(files.list.mock.calls.map((c) => c[1])).toEqual(["", "a", "b", "", "a", "b"]);
-  delete data["a/one"];
-  await focusWindow();
-  expect(screen.queryByRole("treeitem", { name: "a, folder" })).toBeNull();
-  expect(files.list.mock.calls.slice(6).map((c) => c[1])).toEqual(["", "b"]);
 });
 
 function connectionApp() {

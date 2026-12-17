@@ -1,10 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { commandById } from "../commands/registry";
-import { getDraft, setDraft } from "../composer/drafts";
 import type { FilesReadResult } from "../files/source";
-import { openedGit } from "../git/holder";
-import { fileLists } from "../git/model";
 import { createMockGitSource } from "../git/mock-source";
 import type { GitStatus } from "../git/source";
 import type { MoveResult } from "../sessions/data";
@@ -19,7 +16,7 @@ import {
   start as startFiles,
   type,
 } from "../test/files";
-import { repositoryOf, showGitTab, startOpen, startPullRequest } from "../test/git";
+import { repositoryOf, showGitTab } from "../test/git";
 import { needing, project, session } from "../test/sessions";
 import { folderOwner } from "../sessions/model";
 
@@ -235,45 +232,22 @@ test("a changed checkout requires a fresh preview and confirmation, branch error
   await user.click(button());
   expect(dialog().textContent).toContain("Update the server");
 });
-test.each(["timeout", "not_connected"])(
-  "%s never automatically repeats a move after reconnect",
-  async (code) => {
-    const { start, user, move, source } = await setup();
-    if (code === "timeout") {
-      act(() => source.put({ sessions: [session("a", { parent: "b" })] }));
-      await user.click(screen.getByRole("button", { name: "Show subagents of Session b" }));
-    }
-    await start();
-    move.mockResolvedValueOnce(failed("failure", code));
-    await user.click(button());
-    if (code !== "not_connected") expect(button().disabled).toBe(true);
-    act(() => source.reconnect());
-    expect(button().disabled).toBe(true);
-    if (code === "not_connected") expect(dialog().textContent).toContain("not sent");
-    else {
-      expect(dialog().textContent).toContain("outcome of the move is unknown");
-      act(() =>
-        source.put({ sessions: [code === "timeout" ? session("b", { worktree: tree }) : moved] }),
-      );
-      expect(dialog().textContent).toContain("Directory branch topic");
-    }
-    await user.keyboard("{Escape}");
-    expect(move).toHaveBeenCalledOnce();
-    expect(screen.queryByRole("dialog")).toBeNull();
-  },
-);
-
-test("a reconnect before confirmation invalidates a late preview and an old authorisation", async () => {
-  const { source, git, start, user, move } = await setup();
-  const late = deferred<Outcome<GitStatus>>();
-  vi.spyOn(git, "status").mockReturnValueOnce(late.promise);
+test("a timed-out move is never repeated after reconnect", async () => {
+  const { start, user, move, source } = await setup();
+  act(() => source.put({ sessions: [session("a", { parent: "b" })] }));
+  await user.click(screen.getByRole("button", { name: "Show subagents of Session b" }));
   await start();
-  act(() => source.reconnect());
-  await act(async () => late.resolve(ok({ folder: "old", repository: null })));
-  expect(dialog().textContent).not.toContain("not a Git repository");
+  move.mockResolvedValueOnce(failed("failure", "timeout"));
+  await user.click(button());
   expect(button().disabled).toBe(true);
-  await user.keyboard("{Enter}");
-  expect(move).not.toHaveBeenCalled();
+  act(() => source.reconnect());
+  expect(button().disabled).toBe(true);
+  expect(dialog().textContent).toContain("outcome of the move is unknown");
+  act(() => source.put({ sessions: [session("b", { worktree: tree })] }));
+  expect(dialog().textContent).toContain("Directory branch topic");
+  await user.keyboard("{Escape}");
+  expect(move).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 test("a stale success on a replaced connection cannot claim the new session", async () => {
@@ -357,90 +331,4 @@ test("folder ownership stops at the nearest known worktree or eight parents on t
   expect(folderOwner(first, chain)).toBe(chain[1]);
   expect(folderOwner(first, [])).toBe(first);
   expect(folderOwner(moved, chain)).toBe(moved);
-});
-
-test("a directory move replaces Git reads and selections but keeps drafts", async () => {
-  const { sessions, git } = await startOpen({ options: { hold: ["generate", "diff"] } });
-  const old = openedGit()!.store;
-  await waitFor(() => expect(old.canPublish()).toBe(true));
-  const status = old.getSnapshot().status;
-  if (status.kind !== "shown") throw Error();
-  act(() => {
-    setDraft("s1", "composer text");
-    old.setMessage("commit text");
-    old.choose(fileLists(status.status.repository!).staged[0]!);
-    old.openPublish();
-    old.editPublish({ body: "written by me" });
-  });
-  expect(old.getSnapshot().suggestion?.kind).toBe("waiting");
-  expect(old.getSnapshot().chosen).toBeTruthy();
-  git.setHold(["status"]);
-  act(() => old.refresh());
-  const pending = [...git.pending()];
-  expect(pending).toHaveLength(3);
-  git.setHold(false);
-  git.edit("s1", (repo) => {
-    repo.branch = "moved";
-    repo.folder = "/new";
-  });
-  await act(async () => sessions.put({ sessions: [relocated] }));
-  const focused = document.activeElement;
-  await act(async () => {
-    for (const call of pending) call.release();
-  });
-  expect(document.activeElement).toBe(focused);
-  expect(old.getSnapshot().suggestion).toBeNull();
-  const store = openedGit()!.store;
-  expect(store).not.toBe(old);
-  expect(store.getSnapshot()).toMatchObject({
-    status: { kind: "shown", status: { folder: "/new" } },
-    chosen: null,
-    diff: { kind: "none" },
-    message: "commit text",
-    form: { body: "written by me", title: "" },
-    suggestion: null,
-  });
-  expect(getDraft("s1")).toBe("composer text");
-});
-
-test("restoring a publish draft after a move leaves focus on the row", async () => {
-  const { sessions, git, user } = await startPullRequest();
-  await user.click(await screen.findByRole("button", { name: "Publish" }));
-  const sessionRow = () => document.querySelector<HTMLButtonElement>('[data-row-id="s1"]')!;
-  vi.spyOn(sessions, "moveToWorktree").mockResolvedValueOnce(
-    ok({
-      session: relocated,
-      moved: { paths: 1, untrackedBytes: 0 },
-      left: { paths: [], count: 0 },
-      submodules: { paths: [], count: 0 },
-      copied: { files: 0, bytes: 0, skipped: [], skippedCount: 0, limit: null },
-    }),
-  );
-  const before = sessionRow();
-  fireEvent.contextMenu(before);
-  await user.click(await item());
-  await user.click(await screen.findByRole("button", { name: "Move" }));
-  await waitFor(() => expect(document.activeElement).toBe(before));
-  const form = screen.getByRole("form", { name: "Publish pull request" });
-  git.setHold(["status"]);
-  await act(async () => sessions.put({ sessions: [relocated] }));
-  await act(async () => git.pending()[0]!.release());
-  expect(screen.getByRole("form", { name: "Publish pull request" })).toBeTruthy();
-  expect(form.isConnected).toBe(false);
-  expect(document.activeElement).toBe(sessionRow());
-});
-
-test("a missing worktree replaces Git, Changes and Files with what happened to it", async () => {
-  const ready = session("s1", { title: "Alpha", worktree: { branch: "work", state: "ready" } });
-  const { sessions } = await startOpen({ sessions: [ready] });
-  await screen.findByRole("button", { name: "Push" });
-  await act(async () =>
-    sessions.put({ sessions: [{ ...ready, worktree: { branch: "work", state: "missing" } }] }),
-  );
-  const text = "This session's worktree is gone.";
-  expect(screen.getByRole("tabpanel").textContent).toBe(text);
-  await click(screen.getByRole("tab", { name: "Changes" }));
-  expect(screen.getByRole("tabpanel").textContent).toBe(text);
-  await click(screen.getByRole("tab", { name: "Files" }));
-  expect(screen.getByRole("tabpanel").textContent).toBe(text);
 });

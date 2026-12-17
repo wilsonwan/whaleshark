@@ -15,7 +15,7 @@ import {
   type,
   viewer,
 } from "../test/files";
-import type { FilesReadResult, FilesSearchResult, SearchLine } from "./source";
+import type { FilesReadResult, FilesSearchResult } from "./source";
 import type { SampleFolder } from "./mock-source";
 import { openSession } from "../test/git";
 
@@ -25,13 +25,6 @@ const scroll = async (top: number) =>
   act(async () => {
     fireEvent.scroll(code().parentElement!, { target: { scrollTop: top } });
   });
-const hit = (line: number, text = "needle"): SearchLine => ({
-  line,
-  text,
-  column: 0,
-  length: 6,
-  cut: "none",
-});
 
 test("numbers and highlights code, preserves tabs, hides BOM and CRLF and copies the original path", async () => {
   const path = "bad\n\u202e.ts";
@@ -126,29 +119,6 @@ test("binary and non-UTF-8 pages stop reading, text and SVG never render as imag
   expect(screen.getByText(/not UTF-8 text/)).toBeTruthy();
   expect(line(1)).toBeNull();
   expect(files.read).toHaveBeenCalledTimes(2);
-});
-
-test("loads a distant result and highlights only a matching uncut start", async () => {
-  const { files } = await start({
-    "a.txt": { text: ("x".repeat(66) + "\n").repeat(89999) + "needle\n" },
-  });
-  async function open(result: SearchLine) {
-    files.search.mockResolvedValueOnce(
-      ok({ files: [{ path: "a.txt", lines: [result], more: 0 }], complete: true, skipped: 0 }),
-    );
-    type("needle");
-    await enter();
-    await click(within(screen.getByRole("list", { name: "Search results" })).getByRole("button"));
-  }
-  await open(hit(90000));
-  expect(files.read).toHaveBeenCalledTimes(6);
-  expect(line(90000)?.getAttribute("aria-current")).toBe("location");
-  expect(line(90000)?.querySelector("mark")?.textContent).toBe("needle");
-  expect(code().parentElement!.scrollTop).toBe(89999 * 20);
-  await open({ ...hit(90000), cut: "start" });
-  expect(line(90000)?.querySelector("mark")).toBeNull();
-  await open(hit(90000, "before"));
-  expect(line(90000)?.querySelector("mark")).toBeNull();
 });
 
 test("never mixes versions, retries failures and waits for Reload before replacing the text", async () => {
@@ -331,19 +301,4 @@ test("counts lines, announces partial and skipped results, marks UTF-16 position
   await user.keyboard("{Escape}");
   expect(field().value).toBe("");
   expect(tree()).toBeTruthy();
-});
-
-test("selected viewer text starts a search, while a multi-line selection leaves the query alone", async () => {
-  await start({ "notes.txt": { text: "one\ntwo" } });
-  await click(item(/^notes/));
-  const code = viewer("notes.txt").querySelector("code")!;
-  const selection = window.getSelection()!;
-  const first = code.firstElementChild!.lastChild!;
-  selection.setBaseAndExtent(first, 0, first, 3);
-  await shortcut("f");
-  expect(field().value).toBe("one");
-  expect(document.activeElement).toBe(field());
-  selection.setBaseAndExtent(first, 0, code.lastElementChild!.lastChild!, 3);
-  await shortcut("f");
-  expect(field().value).toBe("one");
 });

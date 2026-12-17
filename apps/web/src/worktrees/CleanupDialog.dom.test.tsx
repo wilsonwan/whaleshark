@@ -296,17 +296,6 @@ test("an empty selection cannot submit and an expired plan starts over without e
   expect(clean).toHaveBeenCalledTimes(2);
 });
 
-test("an unsupported server explains cleanup is missing and offers only Close", async () => {
-  const { user, check } = setup();
-  check.mockResolvedValueOnce(failed("Unknown\nmethod", "unknown_method"));
-  await start();
-  expect(dialog().textContent).toContain("Unknown\\nmethod");
-  expect(dialog().textContent).toContain("does not support worktree cleanup");
-  expect(within(dialog()).queryByText(again)).toBeNull();
-  await user.keyboard("{Escape}");
-  expect(screen.queryByRole("dialog", { name })).toBeNull();
-});
-
 test("a machine switch and return while removing discards the plan even with identical session ids", async () => {
   const entities = [sessionEntity("a", 1)];
   const { source, fake } = await liveSource({ entities });

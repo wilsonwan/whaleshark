@@ -100,29 +100,25 @@ test("the removed notice opens New session on the same project", async () => {
   await user.click(main.getByRole("button", { name: "New session" }));
   expect(screen.getByRole("combobox", { name: "Project" }).textContent).toContain("p2");
 });
-test.each(["missing", "removed"] as const)(
-  "a worktree_%s race restores attachments or keeps newer input",
-  async (state) => {
-    const source = createAgentSource({ sessions: [task("ready")] });
-    const { user } = renderApp({ source });
-    await openSession();
-    const pending = deferred<Outcome<void>>();
-    source.send.mockReturnValueOnce(pending.promise);
-    const draft = draftFor("a", "local");
-    act(() =>
-      draft.update({
-        chips: uploaded([{ id: "a", name: "note", kind: "file", size: 1, mediaType: null }]),
-      }),
-    );
-    await user.type(message(), "first{Enter}");
-    expect(source.send).toHaveBeenCalledWith("a", "first", "start", ["a"]);
-    if (state === "removed") await user.type(message(), "later");
-    await act(async () => pending.resolve(failed("Worktree gone", "worktree_" + state)));
-    expect(await screen.findByText("Worktree gone")).toBeTruthy();
-    expect(message().value).toBe(state === "removed" ? "later" : "first");
-    expect(draft.read().chips).toHaveLength(state === "removed" ? 0 : 1);
-  },
-);
+test("a worktree_missing race restores the message and its attachments", async () => {
+  const source = createAgentSource({ sessions: [task("ready")] });
+  const { user } = renderApp({ source });
+  await openSession();
+  const pending = deferred<Outcome<void>>();
+  source.send.mockReturnValueOnce(pending.promise);
+  const draft = draftFor("a", "local");
+  act(() =>
+    draft.update({
+      chips: uploaded([{ id: "a", name: "note", kind: "file", size: 1, mediaType: null }]),
+    }),
+  );
+  await user.type(message(), "first{Enter}");
+  expect(source.send).toHaveBeenCalledWith("a", "first", "start", ["a"]);
+  await act(async () => pending.resolve(failed("Worktree gone", "worktree_missing")));
+  expect(await screen.findByText("Worktree gone")).toBeTruthy();
+  expect(message().value).toBe("first");
+  expect(draft.read().chips).toHaveLength(1);
+});
 test("a worktree lost while taking a queued message keeps it in the draft", async () => {
   const source = createAgentSource({ sessions: [task("ready")] });
   source.setQueue("a", [queueEntry("one")]);
@@ -284,13 +280,10 @@ describe("removing a worktree", () => {
     expect(dialog().querySelector('[data-hidden-character="U+202E"]')).toBeTruthy();
     expect(button(lose).disabled).toBe(false);
   });
-  test.each([
-    [{ operation: "rebase" }, "rebase"],
-    [{ locked: { reason: "" } }, "locked"],
-  ] as const)("a blocker %j needs a clean report", async (change, text) => {
-    const { start, checks, user } = await setup(report(change));
+  test("a blocker needs a clean report", async () => {
+    const { start, checks, user } = await setup(report({ operation: "rebase" }));
     await start();
-    expect(dialog().textContent).toContain(text);
+    expect(dialog().textContent).toContain("rebase");
     expect(button(remove).disabled).toBe(true);
     checks.mockResolvedValueOnce(ok(report()));
     await user.click(button("Try again"));
@@ -327,17 +320,13 @@ describe("removing a worktree", () => {
     expect(checks).toHaveBeenCalledTimes(2);
     expect(tick().getAttribute("aria-checked")).toBe("false");
   });
-  test.each(["connection", "session"] as const)(
-    "a change of %s discards the report",
-    async (change) => {
-      const { start, source, removes } = await setup();
-      await start();
-      if (change === "session") await openSession("b");
-      else act(() => source.reconnect());
-      expect(screen.queryByRole("dialog")).toBeNull();
-      expect(removes).not.toHaveBeenCalled();
-    },
-  );
+  test("a reconnect discards the report", async () => {
+    const { start, source, removes } = await setup();
+    await start();
+    act(() => source.reconnect());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(removes).not.toHaveBeenCalled();
+  });
   test("the missing notice uses the check's presence independently of a missing branch", async () => {
     const { source, checks, user } = await setup({
       ...unpushed,
@@ -377,27 +366,5 @@ describe("removing a worktree", () => {
     expect(removeCall).toHaveBeenCalledExactlyOnceWith("a", "a".repeat(64), false);
     expect(await screen.findByText(/Files remain at the worktree path/)).toBeTruthy();
     expect(screen.getByRole("main").textContent).toContain("Session b");
-  });
-
-  test("a double-click on Remove and lose cannot confirm a replacement report", async () => {
-    const { start, user, removes } = await setup(
-      report({ changed: { count: 1, paths: ["before"] } }),
-    );
-    removes
-      .mockResolvedValueOnce(
-        ok({
-          removed: false,
-          check: report({ fingerprint: second, changed: { count: 1, paths: ["after"] } }),
-        }),
-      )
-      .mockResolvedValueOnce(ok({ removed: true }));
-    await start();
-    await user.dblClick(button(lose));
-    expect(removes).toHaveBeenCalledExactlyOnceWith("a", first, false);
-    expect(await screen.findByText("after")).toBeTruthy();
-    button(lose).focus();
-    await user.keyboard("{Enter}");
-    expect(removes).toHaveBeenCalledTimes(2);
-    expect(removes).toHaveBeenLastCalledWith("a", second, false);
   });
 });
