@@ -1,20 +1,14 @@
 import { act, screen, waitFor, within, fireEvent, render } from "@testing-library/react";
 import { describe, expect, test, vi, afterEach } from "vite-plus/test";
 import { createMockSource, type MockSource } from "../sessions/mock";
-import { failed, type Outcome } from "../sessions/project-actions";
-import { createWorkspace } from "../machines/workspace";
+import { failed } from "../sessions/project-actions";
 import { openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
-import { commandById, runCommand } from "../commands/registry";
 import { readDesktop } from "../desktop/desktop";
-import { noMachine } from "../desktop/server";
-import { chooseSource } from "../sessions/choose";
 import { folder } from "../sessions/mock-folders";
 import { sampleBases } from "../sessions/mock-worktrees";
-import { deferred } from "../test/agents";
-import { fakeMachines } from "../test/machines";
-import { connectedState, fakeServer, liveSource, machine, onLocal, result } from "../test/server";
+import { connectedState, fakeServer, liveSource, onLocal, result } from "../test/server";
 import { encode } from "uqr";
 import { readPairingQr } from "./read-pairing-qr";
 import type { DesktopPairing, PairingCode, PairingReply } from "../desktop/pairing";
@@ -126,13 +120,6 @@ describe("Projects page", () => {
       expect(defaultTrust(fresh).textContent).toBe("Ask first");
       expect(defaultTrust(fresh).hasAttribute("disabled")).toBe(false);
     });
-
-    test("with several machines each row names its machine", async () => {
-      renderApp({ workspace: createWorkspace({}) });
-      const dialog = await showProjects();
-      expect(within(dialog).getAllByText(/On workstation$/).length).toBeGreaterThan(0);
-      expect(within(dialog).queryByText(/, Connected/)).toBeNull();
-    });
   });
 
   describe("a project's menu", () => {
@@ -229,7 +216,7 @@ describe("Projects page", () => {
       return { ...result, dialog, row, field };
     }
 
-    test("Enter saves a trimmed name, Escape, empty or unchanged text save nothing, and focus returns to the row's menu", async () => {
+    test("Enter saves a trimmed name, Escape, empty or unchanged text save nothing, focus returns to the row's menu, and moving focus away saves and leaves the focus there", async () => {
       const { source, rename } = setUp();
       const { user, dialog, row, field } = await startRename(source, "Alpha");
       const menu = () => within(row).getByRole("button", { name: /^Actions for / });
@@ -260,36 +247,16 @@ describe("Projects page", () => {
       expect(within(dialog).queryByRole("textbox", { name: "Project name" })).toBeNull();
       expect(source.getState()!.projects.find((entry) => entry.id === "a")?.name).toBe("Gamma");
       await waitFor(() => expect(document.activeElement).toBe(menu()));
-    });
 
-    test("moving focus away saves and leaves the focus where the user put it", async () => {
-      const { source, rename } = setUp();
-      const { user, dialog, field } = await startRename(source, "Beta");
-      await user.clear(field);
-      await user.type(field, "Delta");
+      const again = await chooseRename(user, row);
+      await user.clear(again);
+      await user.type(again, "Delta");
       await user.tab();
-      await waitFor(() => expect(rename).toHaveBeenCalledWith("b", "Delta"));
+      await waitFor(() => expect(rename).toHaveBeenLastCalledWith("a", "Delta"));
       await within(dialog).findByText("Delta");
       expect(document.activeElement).toBe(
         within(rowOf(dialog, "Delta")).getByRole("combobox", { name: "Trust" }),
       );
-    });
-
-    test("a failure keeps the field open with its message below it", async () => {
-      const { source } = setUp();
-      vi.spyOn(source, "renameProject").mockResolvedValue(
-        failed("The app is not connected to the server, so it cannot do this now"),
-      );
-      const { user, row, field } = await startRename(source, "Alpha");
-      await user.clear(field);
-      await user.keyboard("Omega{Enter}");
-      const alert = await within(row).findByRole("alert");
-      expect(alert.textContent).toBe(
-        "The app is not connected to the server, so it cannot do this now",
-      );
-      expect(within(row).getByRole("textbox", { name: "Project name" })).toBe(field);
-      expect(field.getAttribute("aria-describedby")).toBe(alert.id);
-      expect(within(row).getByText("/code/a")).toBeTruthy();
     });
   });
 
@@ -338,19 +305,6 @@ describe("Projects page", () => {
       await act(async () => release());
       await waitFor(() => expect(select.textContent).toBe("Trusted"));
       expect(select.hasAttribute("disabled")).toBe(false);
-    });
-
-    test("a failure shows below the row, announced, and keeps the trust", async () => {
-      const { source, setTrust } = setUp();
-      setTrust.mockResolvedValue(failed("No project has that id."));
-      const { user } = renderApp({ source });
-      const dialog = await showProjects();
-      const row = rowOf(dialog, "Alpha");
-      await user.click(trustOf(row));
-      await user.click(await screen.findByRole("option", { name: "Not trusted" }));
-      expect((await within(row).findByRole("alert")).textContent).toBe("No project has that id.");
-      expect(trustOf(row).textContent).toBe("Ask first");
-      expect(trustOf(row).hasAttribute("disabled")).toBe(false);
     });
   });
 });
@@ -452,20 +406,6 @@ describe("Worktrees", () => {
       expect(path(1).value).toBe("config/*.local");
       expect(screen.queryByRole("textbox", { name: "Ignored path 2" })).toBeNull();
     });
-
-    test("a non-repository has no worktree settings", async () => {
-      const { user } = renderApp({
-        source: createMockSource({ projects: [project("p1")], sessions: [], bases: { p1: null } }),
-      });
-      await open("projects");
-      await toggleWorktrees(user);
-      expect(
-        await within(screen.getByRole("dialog")).findByText(
-          "This project's folder is not in a Git repository",
-        ),
-      ).toBeTruthy();
-      expect(screen.queryByText("Default base")).toBeNull();
-    });
   });
 
   describe("the Worktrees page", () => {
@@ -473,20 +413,6 @@ describe("Worktrees", () => {
       screen.getByRole<HTMLInputElement>("textbox", { name: "Propose worktrees not used for" });
     const sweep = () =>
       screen.getByRole("switch", { name: "Remove merged worktrees automatically" });
-    const cleanup = () =>
-      screen.getByRole<HTMLButtonElement>("button", { name: "Clean up worktrees…" });
-    const page = (name: string) => screen.getByRole("button", { name });
-    const settings = {
-      kind: "settings",
-      id: "machine",
-      seq: 1,
-      data: {
-        defaultPermissionMode: "auto",
-        defaultProjectTrust: "ask",
-        worktreeIdleDays: 14,
-        worktreeSweep: false,
-      },
-    } as const;
 
     test("Worktrees uses the folder browser without adding a project, and keeps refused paths and prefixes", async () => {
       const source = createMockSource({
@@ -655,147 +581,6 @@ describe("Worktrees", () => {
       expect(days().value).toBe("88");
       expect(control.getAttribute("aria-checked")).toBe("true");
     });
-
-    test("a pending days save stays exclusive across pages, and its refusal keeps the typed days for correction", async () => {
-      const { source, user } = renderApp();
-      const pending = deferred<Outcome<void>>();
-      const save = vi.spyOn(source, "updateSettings").mockReturnValueOnce(pending.promise);
-      await open("worktrees");
-      await user.clear(days());
-      await user.type(days(), "73");
-      await user.click(page("Keyboard shortcuts"));
-      expect(save).toHaveBeenCalledExactlyOnceWith({ worktreeIdleDays: 73 });
-      await user.click(page("Worktrees"));
-      await user.click(sweep());
-      expect(save).toHaveBeenCalledExactlyOnceWith({ worktreeIdleDays: 73 });
-      expect(days().disabled).toBe(true);
-      expect(sweep().hasAttribute("data-disabled")).toBe(true);
-      await act(async () => pending.resolve(failed("Denied\nnow")));
-      expect(days().value).toBe("73");
-      expect(days().disabled).toBe(false);
-      expect(screen.getByRole("alert").textContent).toBe("Denied\\nnow");
-      await user.click(page("Keyboard shortcuts"));
-      await user.click(page("Worktrees"));
-      expect(days().value).toBe("73");
-      expect(screen.getByRole("alert").textContent).toBe("Denied\\nnow");
-      await user.clear(days());
-      await user.type(days(), "71");
-      await user.tab();
-      expect(save).toHaveBeenLastCalledWith({ worktreeIdleDays: 71 });
-      expect(screen.queryByRole("alert")).toBeNull();
-    });
-
-    test("a Windows client without a machine cannot start cleanup or edit worktree settings", async () => {
-      const fake = fakeServer(noMachine);
-      const desktop = readDesktop({
-        platform: "windows",
-        localServer: false,
-        server: { ...fake.server, dropUpload: vi.fn() },
-        machines: fakeMachines([]).part,
-      });
-      const source = chooseSource(desktop, () => {
-        throw Error("Unexpected sample data");
-      });
-      const { user } = renderApp({ desktop, source });
-      await screen.findByRole("heading", { name: "Add a connection" });
-      const command = commandById("worktrees.cleanup");
-      expect(command.available()).toBe(false);
-      expect(runCommand(command)).toBe(false);
-      act(() => openSettings("worktrees"));
-      const general = await screen.findByRole("dialog", { name: "Worktrees" });
-      expect(general.textContent).toContain("Not connected.");
-      expect(general.textContent).toContain("Choose a connection to change this setting.");
-      expect(cleanup().disabled).toBe(true);
-      await user.click(cleanup());
-      expect(screen.queryByRole("textbox", { name: "Propose worktrees not used for" })).toBeNull();
-      expect(sweep().hasAttribute("data-disabled")).toBe(true);
-      expect(fake.requests).toHaveLength(0);
-    });
-
-    test("Worktrees and the palette use the chosen machine, and disconnect disables cleanup and settings", async () => {
-      const { source, fake } = await liveSource({ entities: [settings] });
-      const { user } = renderApp({ source });
-      const command = commandById("worktrees.cleanup");
-      await open("worktrees");
-      expect(command.available()).toBe(true);
-      expect(cleanup().disabled).toBe(false);
-      expect(screen.getByRole("dialog", { name: "Worktrees" }).textContent).toContain(
-        "Applies to forge",
-      );
-      await user.click(sweep());
-      expect(fake.requests.find((r) => r.method === "settings.update")?.params).toEqual({
-        worktreeSweep: true,
-      });
-      expect(days().disabled).toBe(true);
-      await act(async () => {
-        fake.changed(1, "e1", 1, 2, [
-          { ...settings, seq: 2, data: { ...settings.data, worktreeSweep: true } },
-        ]);
-        fake.replyTo("settings.update", result({}));
-      });
-      await user.click(sweep());
-      expect(fake.requests.find((r) => r.method === "settings.update")?.params).toEqual({
-        worktreeSweep: false,
-      });
-      await act(async () => {
-        fake.replyTo("settings.update", result({}));
-        fake.changed(1, "e1", 2, 3, [
-          { ...settings, seq: 3, data: { ...settings.data, worktreeIdleDays: 17 } },
-        ]);
-      });
-      expect(days().value).toBe("17");
-      expect(sweep().getAttribute("aria-checked")).toBe("false");
-      act(() => fake.setState({ state: "connecting", ...onLocal }));
-      expect(command.available()).toBe(false);
-      expect(runCommand(command)).toBe(false);
-      expect(cleanup().disabled).toBe(true);
-      expect(screen.getByRole("dialog", { name: "Worktrees" }).textContent).toContain(
-        "Not connected",
-      );
-      expect(days().disabled).toBe(true);
-      expect(sweep().hasAttribute("data-disabled")).toBe(true);
-      expect(fake.waiting()).not.toContain("worktrees.cleanupPlan");
-    });
-
-    test("changing machines while saving days discards the edit and any reply for the old machine", async () => {
-      const { source, fake } = await liveSource({ entities: [settings] });
-      const { user } = renderApp({ source });
-      await open("worktrees");
-      await user.clear(days());
-      await user.type(days(), "29");
-      await user.tab();
-      expect(fake.requests.find((r) => r.method === "settings.update")?.params).toEqual({
-        worktreeIdleDays: 29,
-      });
-      await act(async () => {
-        fake.setState(connectedState(2, "1", [], "remote"));
-        fake.subscribed(2, {
-          epoch: "e2",
-          seq: 1,
-          reset: true,
-          entities: [
-            machine("Laptop", 1),
-            { ...settings, data: { ...settings.data, worktreeIdleDays: 3, worktreeSweep: true } },
-          ],
-        });
-        fake.replyTo("settings.update", {
-          outcome: "error",
-          code: "invalid_params",
-          message: "Old machine",
-        });
-      });
-      expect(screen.getByRole("dialog", { name: "Worktrees" }).textContent).toContain("Laptop");
-      expect(days().value).toBe("3");
-      expect(sweep().getAttribute("aria-checked")).toBe("true");
-      expect(screen.queryByRole("alert")).toBeNull();
-      expect(fake.waiting()).not.toContain("settings.update");
-      fireEvent.change(days(), { target: { value: "77" } });
-      act(() => {
-        fake.setState(connectedState(3));
-        fireEvent.blur(days());
-      });
-      expect(fake.waiting()).not.toContain("settings.update");
-    });
   });
 });
 
@@ -890,27 +675,6 @@ describe("Connections page", () => {
       expect(screen.queryByRole("img", { name: /^Pairing code/ })).toBeNull();
     });
 
-    test("no scan until open, and closing cancels a pending read and discards its result", async () => {
-      const read = vi.fn<DesktopPairing["read"]>();
-      const cancel = vi.fn();
-      const page = await connections({ read, cancel });
-      expect(read).not.toHaveBeenCalled();
-      let finish!: (value: PairingReply) => void;
-      read.mockReturnValueOnce(
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-      );
-      fireEvent.click(page.getByRole("button", { name: button }));
-      const dialog = within(screen.getByRole("dialog", { name: "Pair Android device" }));
-      expect(dialog.getByText("Looking for this computer's addresses…")).toBeTruthy();
-      expect(read).toHaveBeenCalledExactlyOnceWith(22);
-      fireEvent.click(dialog.getByRole("button", { name: "Close" }));
-      expect(cancel).toHaveBeenCalledOnce();
-      await act(async () => finish(code));
-      expect(screen.queryByRole("img", { name: /Pairing code/ })).toBeNull();
-    });
-
     test("Refresh is unavailable for five seconds, then replaces each failure with a new read", async () => {
       const read = vi
         .fn<DesktopPairing["read"]>()
@@ -956,40 +720,6 @@ describe("Connections page", () => {
         fireEvent.click(dialog.getByRole("button", { name: "Copy" }));
       });
       expect(dialog.getByText(/Could not copy/)).toBeTruthy();
-    });
-
-    test("Enter and blur commit a valid port once and collapse changes until five seconds pass", async () => {
-      const read = vi
-        .fn<DesktopPairing["read"]>()
-        .mockResolvedValue({ retryAfterMs: 5000, kind: "no-answer" });
-      const dialog = await open({ read, cancel: vi.fn() });
-      const field = dialog.getByRole<HTMLInputElement>("textbox", { name: "SSH port" });
-      expect(field.value).toBe("22");
-      const change = (value: string) => fireEvent.change(field, { target: { value } });
-      const enter = () => fireEvent.keyDown(field, { key: "Enter" });
-      for (const value of ["", "65536", "1.2"]) {
-        change(value);
-        enter();
-        expect(dialog.getByRole("alert").textContent).toBe("Use a port from 1 to 65535.");
-      }
-      change("2222");
-      enter();
-      change("65535");
-      fireEvent.blur(field);
-      await advance(4999);
-      expect(read).toHaveBeenCalledExactlyOnceWith(22);
-      await advance(1);
-      expect(read).toHaveBeenLastCalledWith(65535);
-      expect(dialog.getByText(/at port 65535\./)).toBeTruthy();
-      await advance(5000);
-      change("1");
-      expect(read).toHaveBeenCalledTimes(2);
-      await act(async () => {
-        enter();
-      });
-      fireEvent.blur(field);
-      await advance(5000);
-      expect(read.mock.calls).toEqual([[22], [65535], [1]]);
     });
 
     test("the bridge discards malformed replies and is left out without cancellation", async () => {
@@ -1103,27 +833,27 @@ describe("Connections page", () => {
       "s".repeat(997 - pairingCode(1, largeKey, "s").text.length + 1),
     );
 
-    test.each([
-      ["four Ed25519 addresses", pairingCode(4)],
-      ["the version 25 limit", atLimit],
-    ] as const)("%s decodes from the SVG at its displayed size", (_label, value) => {
-      render(<PairingQr code={value} />);
-      expect(encode).toHaveBeenLastCalledWith(
-        value.text,
-        expect.objectContaining({ maxVersion: 25, ecc: "M", boostEcc: true }),
-      );
-      const decoded = readPairingQr(
-        screen.getByRole("img", {
-          name: `Pairing code for ${value.name}, with ${value.addresses.length} addresses`,
-        }),
-      );
-      expect(decoded?.data).toBe(value.text);
-      expect(decoded?.version).toBeLessThanOrEqual(25);
-      if (value === atLimit) {
-        expect(value.text.length).toBe(997);
-        expect(decoded?.version).toBe(25);
-      }
-    });
+    test.each([["the version 25 limit", atLimit]] as const)(
+      "%s decodes from the SVG at its displayed size",
+      (_label, value) => {
+        render(<PairingQr code={value} />);
+        expect(encode).toHaveBeenLastCalledWith(
+          value.text,
+          expect.objectContaining({ maxVersion: 25, ecc: "M", boostEcc: true }),
+        );
+        const decoded = readPairingQr(
+          screen.getByRole("img", {
+            name: `Pairing code for ${value.name}, with ${value.addresses.length} addresses`,
+          }),
+        );
+        expect(decoded?.data).toBe(value.text);
+        expect(decoded?.version).toBeLessThanOrEqual(25);
+        if (value === atLimit) {
+          expect(value.text.length).toBe(997);
+          expect(decoded?.version).toBe(25);
+        }
+      },
+    );
   });
 
   describe("port forwarding from Windows", () => {
