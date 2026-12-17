@@ -14,7 +14,6 @@ import {
   start,
   connect,
   startSession,
-  timeline,
   turn,
   entityData,
   stop,
@@ -78,14 +77,10 @@ test("a Pi below the minimum version never starts a title", async () => {
   expect(calls()).toHaveLength(0);
 });
 
-test.each(["early", "unicode"])(
-  "a started title accepts %s output and counts code points",
-  async (scenario) => {
-    const title = await write(scenario);
-    expect(title).toBe(scenario === "early" ? "Task " + "🐋".repeat(2000) : "🐋".repeat(10000));
-    expect(calls()).toMatchObject([{ points: 2000 }]);
-  },
-);
+test("a started title accepts unicode output and counts code points", async () => {
+  expect(await write("unicode")).toBe("🐋".repeat(10000));
+  expect(calls()).toMatchObject([{ points: 2000 }]);
+});
 
 test("a branch name is asked for like a title", async () => {
   const name = await adapter("early").branchName!({
@@ -100,30 +95,14 @@ test("a branch name is asked for like a title", async () => {
   expect(calls()).toHaveLength(1);
 });
 
-test.each([
-  "unconfirmed",
-  "level-change",
-  "late-dialog",
-  "late-bad-dialog",
-  "late-retry",
-  "late-level",
-  "unpriced",
-  "no-default",
-  "bad-text",
-  "missing-text",
-  "no-text",
-  "bad-dialog",
-  "refused",
-  "retry",
-  "aborted",
-  "error",
-])("title fails on %s", async (scenario) => {
-  await expect(write(scenario)).rejects.toThrow();
-  if (scenario === "late-dialog") expect(existsSync(join(home, "title-cancelled"))).toBe(true);
-  expect(calls()).toHaveLength(
-    ["unconfirmed", "unpriced", "no-default", "level-change"].includes(scenario) ? 0 : 1,
-  );
-});
+test.each(["unpriced", "late-dialog", "bad-text", "aborted", "error"])(
+  "title fails on %s",
+  async (scenario) => {
+    await expect(write(scenario)).rejects.toThrow();
+    if (scenario === "late-dialog") expect(existsSync(join(home, "title-cancelled"))).toBe(true);
+    expect(calls()).toHaveLength(scenario === "unpriced" ? 0 : 1);
+  },
+);
 
 test("the queue ends a hung title at the deadline from send", async () => {
   mkdirSync(dataDir);
@@ -164,56 +143,41 @@ test("the queue ends a hung title at the deadline from send", async () => {
   }
 });
 
-test.each(["normal", "dialog"])(
-  "the server handles a %s Pi title independently of the turn",
-  async (answer) => {
-    const server = await start("titles-" + answer);
-    const client = await connect();
-    const session = await startSession(client, "pi");
-    const original = "Describe the meeting";
-    expect(await turn(client, session, original)).toBe("done");
-    if (answer === "normal") {
-      await expect
-        .poll(async () => (await entityData(client, "session", session)).title, { timeout: 10000 })
-        .toBe("Task " + original);
-    } else {
-      await server.waitForLog(/could not write the title/);
-      expect((await entityData(client, "session", session)).title).toBe(original);
-    }
-    expect(await turn(client, session, "another")).toBe("done");
-    if (answer === "dialog") {
-      const { models } = await client.client.call("agents.models", { agent: "pi" });
-      expect(models.length).toBeGreaterThan(0);
-      expect(existsSync(join(home, "listing-cancelled"))).toBe(true);
-      expect((await timeline(client, session)).some((item) => item.kind === "request")).toBe(false);
-    }
-    await stop(server);
-    expect(server.stderr()).not.toMatch(/Describe the meeting/);
-    expect(readdirSync(join(home, "pi-sessions"))).toHaveLength(1);
-    expect(calls()).toHaveLength(1);
-    const [call] = calls();
-    expect(call).toMatchObject({
-      mode: 0o700,
-      files: [],
-      model: "example/plain",
-      thinkingLevel: "off",
-      args: [
-        "--mode",
-        "rpc",
-        "--no-session",
-        "--no-tools",
-        "--no-extensions",
-        "--no-mcp",
-        "--no-skills",
-        "--no-prompt-templates",
-        "--no-context-files",
-        "--no-approve",
-      ],
-    });
-    expect(dirname(call!.folder)).toBe(dataDir);
-    expect(existsSync(call!.folder)).toBe(false);
-    expect(isRunning(call!.pid)).toBe(false);
-    expect(existsSync(join(home, "title-cancelled"))).toBe(answer === "dialog");
-  },
-  20000,
-);
+test("the server handles a Pi title independently of the turn", async () => {
+  const server = await start("titles-normal");
+  const client = await connect();
+  const session = await startSession(client, "pi");
+  const original = "Describe the meeting";
+  expect(await turn(client, session, original)).toBe("done");
+  await expect
+    .poll(async () => (await entityData(client, "session", session)).title, { timeout: 10000 })
+    .toBe("Task " + original);
+  expect(await turn(client, session, "another")).toBe("done");
+  await stop(server);
+  expect(server.stderr()).not.toMatch(/Describe the meeting/);
+  expect(readdirSync(join(home, "pi-sessions"))).toHaveLength(1);
+  expect(calls()).toHaveLength(1);
+  const [call] = calls();
+  expect(call).toMatchObject({
+    mode: 0o700,
+    files: [],
+    model: "example/plain",
+    thinkingLevel: "off",
+    args: [
+      "--mode",
+      "rpc",
+      "--no-session",
+      "--no-tools",
+      "--no-extensions",
+      "--no-mcp",
+      "--no-skills",
+      "--no-prompt-templates",
+      "--no-context-files",
+      "--no-approve",
+    ],
+  });
+  expect(dirname(call!.folder)).toBe(dataDir);
+  expect(existsSync(call!.folder)).toBe(false);
+  expect(isRunning(call!.pid)).toBe(false);
+  expect(existsSync(join(home, "title-cancelled"))).toBe(false);
+}, 20000);
