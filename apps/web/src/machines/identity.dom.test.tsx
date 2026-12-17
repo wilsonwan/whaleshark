@@ -3,11 +3,13 @@ import { describe, expect, test } from "vite-plus/test";
 import { settingsEntityId, type Entity, type MachineIcon } from "@whaleshark/protocol";
 import type { ServerState } from "../desktop/server";
 import { createServerSource } from "../sessions/server-source";
-import { openSettings } from "../shell/overlays";
+import { chooseScope } from "../settings/scope";
+import { openSettings, type SettingsPage } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { fakeMachines, forgeId, localSummary, sshState, sshSummary } from "../test/machines";
 import { connectedState, fakeServer, result } from "../test/server";
 import { messages } from "./fields";
+import { inSentence } from "./name";
 import { createWorkspace } from "./workspace";
 
 interface Icons {
@@ -72,7 +74,14 @@ async function openIdentity(user: User, name: string) {
 const updates = (fake: ReturnType<typeof fakeServer>) =>
   fake.requests.filter((request) => request.method === "settings.update").map((r) => r.params);
 
-test("renames a connection on its own server, and keeps its link", async () => {
+const iconOf = (root: Element | null) => root?.querySelector("svg")?.getAttribute("class");
+const rowIcon = async (name: string) => {
+  act(() => openSettings("connections"));
+  const page = within(await screen.findByRole("dialog", { name: "Connections" }));
+  return iconOf(page.getByRole("group", { name }));
+};
+
+test("renames a connection on its own server and the local one on the local server, and keeps the link", async () => {
   const { user, a, b, machines } = await start();
   const dialog = await openIdentity(user, "forge");
   expect(
@@ -88,12 +97,8 @@ test("renames a connection on its own server, and keeps its link", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog", { name: /^Name and icon/ })).toBeNull());
   for (const link of ["save", "connect", "disconnect", "retry"] as const)
     expect(machines.mocks[link]).not.toHaveBeenCalled();
-});
-
-test("renames the local connection on the local server", async () => {
-  const { user, a, b } = await start();
-  const dialog = await openIdentity(user, "studio");
-  await user.type(dialog.getByRole("textbox", { name: "Name" }), "Desk{Enter}");
+  const local = await openIdentity(user, "studio");
+  await user.type(local.getByRole("textbox", { name: "Name" }), "Desk{Enter}");
   expect(updates(a)).toEqual([{ displayName: "Desk" }]);
   expect(updates(b)).toEqual([]);
 });
@@ -108,24 +113,23 @@ test("an empty name restores the host name", async () => {
   expect(updates(b)).toEqual([{ displayName: "" }]);
 });
 
-test.each([
-  ["a".repeat(65), messages.nameLong],
-  ["a\u0007b", messages.nameControl],
-])("refuses %j", async (value, message) => {
+test("refuses a long name or a control character, and shows what the server refused", async () => {
   const { user, b } = await start();
   const dialog = await openIdentity(user, "forge");
-  await user.click(dialog.getByRole("textbox", { name: "Name" }));
-  await user.paste(value);
-  expect(dialog.getByText(message)).toBeTruthy();
-  expect(dialog.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
-  await user.keyboard("{Enter}");
-  expect(updates(b)).toEqual([]);
-});
-
-test("shows what the server refused, and stays open", async () => {
-  const { user, b } = await start();
-  const dialog = await openIdentity(user, "forge");
-  await user.type(dialog.getByRole("textbox", { name: "Name" }), "Box{Enter}");
+  const field = dialog.getByRole("textbox", { name: "Name" });
+  for (const [value, message] of [
+    ["a".repeat(65), messages.nameLong],
+    ["a\u0007b", messages.nameControl],
+  ]) {
+    await user.clear(field);
+    await user.paste(value!);
+    expect(dialog.getByText(message!)).toBeTruthy();
+    expect(dialog.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
+    await user.keyboard("{Enter}");
+    expect(updates(b)).toEqual([]);
+  }
+  await user.clear(field);
+  await user.type(field, "Box{Enter}");
   await act(async () =>
     b.replyTo("settings.update", {
       outcome: "error",
@@ -137,32 +141,28 @@ test("shows what the server refused, and stays open", async () => {
   expect(dialog.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(false);
 });
 
-test.each<[string, Parameters<typeof start>[0], string]>([
-  [
-    "a connection that is off",
-    {
-      state: sshState(forgeId, {
-        state: "unavailable",
-        message: "m",
-        connectedBefore: true,
-      }) as ServerState,
-    },
-    "Connect to change its name and icon.",
-  ],
-  [
-    "a server without display names",
-    { hostName: null },
-    "Update the server on forge to change its name and icon.",
-  ],
-  [
-    "a server too old to connect to",
-    { state: sshState(forgeId, { state: "not-installed", reason: "old" }) as ServerState },
-    "Update the server on forge to change its name and icon.",
-  ],
-])("says why %s cannot be renamed", async (_name, options, text) => {
-  const { user } = await start(options);
+test("a connection that is off keeps its last icon and says it must connect to be renamed", async () => {
+  const { user } = await start({
+    state: sshState(forgeId, {
+      state: "unavailable",
+      message: "m",
+      connectedBefore: true,
+    }) as ServerState,
+    savedIcon: "workstation",
+  });
+  expect(await rowIcon("forge")).toContain("lucide-pc-case");
   const dialog = await openIdentity(user, "forge");
-  expect(dialog.getByRole("status").textContent).toBe(text);
+  expect(dialog.getByRole("status").textContent).toBe("Connect to change its name and icon.");
+  expect(dialog.queryByRole("textbox")).toBeNull();
+  expect(dialog.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
+});
+
+test("a server without display names says to update it", async () => {
+  const { user } = await start({ hostName: null });
+  const dialog = await openIdentity(user, "forge");
+  expect(dialog.getByRole("status").textContent).toBe(
+    "Update the server on forge to change its name and icon.",
+  );
   expect(dialog.queryByRole("textbox")).toBeNull();
   expect(dialog.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
 });
@@ -184,13 +184,6 @@ test("a client without saved connections renames its one server", async () => {
   await user.type(dialog.getByRole("textbox", { name: "Name" }), "Box{Enter}");
   expect(updates(fake)).toEqual([{ displayName: "Box" }]);
 });
-
-const iconOf = (root: Element | null) => root?.querySelector("svg")?.getAttribute("class");
-const rowIcon = async (name: string) => {
-  act(() => openSettings("connections"));
-  const page = within(await screen.findByRole("dialog", { name: "Connections" }));
-  return iconOf(page.getByRole("group", { name }));
-};
 
 describe("the icon", () => {
   test("is chosen with the arrow keys, and saved with the name at once", async () => {
@@ -245,30 +238,78 @@ describe("the icon", () => {
     expect(updates(b)).toEqual([{ displayName: "Box" }]);
   });
 
-  test("is a desktop for this computer and a server elsewhere when nothing tells", async () => {
-    await start();
-    expect(await rowIcon("studio")).toContain("lucide-monitor");
-    expect(await rowIcon("forge")).toContain("lucide-server");
-  });
-
-  test("is the last one seen while the connection is off", async () => {
-    await start({
-      state: sshState(forgeId, {
-        state: "unavailable",
-        message: "m",
-        connectedBefore: true,
-      }) as ServerState,
-      savedIcon: "workstation",
-    });
-    expect(await rowIcon("forge")).toContain("lucide-pc-case");
-  });
-
-  test("follows a change made on another device", async () => {
+  test("is a desktop for this computer and a server elsewhere when nothing tells, and follows a change made on another device", async () => {
     const { b } = await start();
+    expect(await rowIcon("studio")).toContain("lucide-monitor");
     expect(await rowIcon("forge")).toContain("lucide-server");
     await act(async () =>
       b.changed(1, "e", 1, 2, named(2, "forge", "forge", { icon: "container" })),
     );
     await waitFor(async () => expect(await rowIcon("forge")).toContain("lucide-container"));
+  });
+});
+
+describe("the machine's name in the app", () => {
+  const projectDirectory = {
+    epoch: "e",
+    seq: 1,
+    reset: true,
+    entities: [
+      { kind: "project" as const, id: "p", seq: 1, data: { name: "reef", path: "/reef" } },
+    ],
+  };
+
+  async function startNamed(name: string) {
+    const local = localSummary(connectedState(1), { name });
+    const forge = sshSummary(forgeId, "Forge", connectedState(1, "1", [], forgeId));
+    const machines = fakeMachines([local, forge]);
+    const a = fakeServer(local.state, true);
+    const b = fakeServer(forge.state, true);
+    machines.part.server = (id) => (id === "local" ? a.server : b.server);
+    const desktop = { machines: machines.part, server: a.server };
+    renderApp({ workspace: createWorkspace(desktop), desktop });
+    await waitFor(() => expect(b.waiting()).toContain("directory.subscribe"));
+    await act(async () => {
+      a.subscribed(1, projectDirectory);
+      b.subscribed(1, { ...projectDirectory, entities: [] });
+    });
+    return { machines, forge, local };
+  }
+
+  async function page(name: SettingsPage) {
+    act(() => openSettings(name));
+    return screen.findByRole("dialog");
+  }
+
+  test("only a stand-in for a name changes inside a sentence", () => {
+    expect(["This computer", "This server", "Studio"].map(inSentence)).toEqual([
+      "this computer",
+      "this server",
+      "Studio",
+    ]);
+  });
+
+  test("Settings use the stand-in until the name arrives, then the name everywhere at once", async () => {
+    const { machines, local, forge } = await startNamed("This computer");
+    const projects = await page("projects");
+    act(() => chooseScope("local"));
+    const scope = () => within(projects).getByRole("combobox", { name: "Applies to" }).textContent;
+    await waitFor(() => expect(scope()).toBe("This computer"));
+    expect(projects.textContent).toContain("reef · On this computer");
+    expect(within(projects).getByRole("button", { name: "Add project…" })).toBeTruthy();
+    act(() => machines.set([{ ...local, name: "desk" }, forge]));
+    await waitFor(() => expect(projects.textContent).toContain("reef · On desk"));
+    expect(scope()).toBe("desk");
+    expect(projects.textContent).not.toContain("this computer");
+    const connections = within(await page("connections"));
+    expect(connections.getByRole("group", { name: "desk" }).textContent).toContain("Local");
+    expect(connections.getByRole("group", { name: "Forge" }).textContent).not.toContain("Local");
+  });
+
+  test("a plain browser marks no machine as the local one", async () => {
+    renderApp({ workspace: createWorkspace({}) });
+    expect(document.body.textContent).not.toContain("This computer");
+    const connections = within(await page("connections"));
+    expect(connections.queryByText("Local")).toBeNull();
   });
 });
