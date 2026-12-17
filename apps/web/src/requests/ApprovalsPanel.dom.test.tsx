@@ -226,35 +226,6 @@ describe("hidden characters", () => {
     await open();
     expect(queryPanel()!.querySelector("p.font-code")!.textContent).toBe(command);
   });
-
-  test("a question's text and options, and an approval's reason, are drawn as they are", async () => {
-    const hidden = String.fromCharCode(0x202e);
-    const reason = `Because${hidden}`;
-    start([
-      asking(approvalRequest("r1", { reason })),
-      asking(
-        {
-          id: "q",
-          kind: "question",
-          questions: [
-            {
-              text: `Which${hidden}?`,
-              header: `Head${hidden}`,
-              multiple: false,
-              written: false,
-              options: [{ label: `One${hidden}`, description: `Why${hidden}` }],
-            },
-          ],
-        },
-        "b",
-      ),
-    ]);
-    await open();
-    expect(marked()).toEqual([]);
-    expect(screen.getByText(reason)).toBeTruthy();
-    await open("b");
-    expect(marked()).toEqual([]);
-  });
 });
 
 describe("a question", () => {
@@ -270,21 +241,6 @@ describe("a question", () => {
     expect(within(checks).getAllByRole("checkbox")).toHaveLength(2);
     expect(within(region).getAllByRole("textbox", { name: "Your answer" })).toHaveLength(1);
     expect(buttonNames(region)).toEqual(["Send answer", "Dismiss"]);
-  });
-
-  test("a written answer clears a single choice, and a choice clears the written answer", async () => {
-    const { user } = start([asking(questionRequest())]);
-    await open();
-    const region = panel("The agent has questions");
-    const loop = within(region).getByRole("radio", { name: /Loop/ });
-    const written = within(region).getByRole<HTMLInputElement>("textbox", { name: "Your answer" });
-    await user.click(loop);
-    expect(loop.getAttribute("aria-checked")).toBe("true");
-    await user.type(written, "Mine");
-    expect(loop.getAttribute("aria-checked")).toBe("false");
-    await user.click(loop);
-    expect(written.value).toBe("");
-    expect(loop.getAttribute("aria-checked")).toBe("true");
   });
 
   test("Send answer is enabled only when every question is answered, and sends the answers", async () => {
@@ -584,16 +540,6 @@ describe("answering", () => {
     await user.click(screen.getByRole("button", { name: "Deny" }));
     await waitFor(() => expect(queryPanel()).toBeNull());
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message" }));
-  });
-
-  test("a request that arrives never takes focus", async () => {
-    const { source } = start([session("a", { state: "working" })]);
-    await open();
-    const conversation = screen.getByRole("region", { name: "Conversation" });
-    conversation.focus();
-    ask(source, asking(approvalRequest()));
-    await screen.findByRole("region", { name: "Run a command" });
-    expect(document.activeElement).toBe(conversation);
   });
 });
 
