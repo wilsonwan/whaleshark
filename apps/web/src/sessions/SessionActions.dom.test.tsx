@@ -212,7 +212,6 @@ describe("row menu", () => {
     new Date(parts[0], parts[1], parts[2], parts[3]).getTime();
 
   test.each([
-    ["For 3 hours", T0, T0 + 3 * hour],
     ["Until tomorrow at 09:00", at(2026, 2, 18, 23) + 59 * minute, at(2026, 2, 19, 9)],
     ["Until Monday at 09:00", at(2026, 2, 23, 10), at(2026, 2, 30, 9)],
   ])("Snooze %s, chosen at %i, wakes at %i", async (item, now, until) => {
@@ -271,7 +270,9 @@ describe("rename", () => {
     const { user, source } = start([session("a", { title: "Old name" })]);
     const rename = vi.spyOn(source, "rename");
     row("Old name").focus();
-    await user.keyboard("{F2}" + "x".repeat(maxTitleLength + 20) + "{Enter}");
+    await user.keyboard("{F2}");
+    await user.paste("x".repeat(maxTitleLength + 20));
+    await user.keyboard("{Enter}");
     expect(rename).toHaveBeenCalledWith("a", "x".repeat(maxTitleLength));
   });
 

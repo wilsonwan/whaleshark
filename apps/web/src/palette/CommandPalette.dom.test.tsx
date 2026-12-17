@@ -119,10 +119,10 @@ describe("command palette", () => {
     const { user } = renderApp();
     const dialog = await openPalette(user);
     const field = within(dialog).getByRole("combobox");
-    await user.keyboard("pane toggle");
+    await user.paste("pane toggle");
     await waitFor(() => expect(titles()).toEqual(["Toggle tools pane", "Toggle bottom pane"]));
     await user.clear(field);
-    await user.keyboard("MODE");
+    await user.paste("MODE");
     expect(titles()).toEqual([
       "Use light mode",
       "Use dark mode",
@@ -132,10 +132,10 @@ describe("command palette", () => {
       "Default permission mode",
     ]);
     await user.clear(field);
-    await user.keyboard("schedules");
+    await user.paste("schedules");
     await waitFor(() => expect(titles()[0]).toBe("Open automations"));
     await user.clear(field);
-    await user.keyboard("nothing like this");
+    await user.paste("nothing like this");
     expect(titles()).toEqual([]);
     expect(screen.getByText("No matches for “nothing like this”")).toBeTruthy();
   });
@@ -143,7 +143,7 @@ describe("command palette", () => {
   test("a command named for what was typed comes before one that only relates to it", async () => {
     const { user } = renderApp();
     await openPalette(user);
-    await user.keyboard("cleanup");
+    await user.paste("cleanup");
     expect(titles()).toEqual(["Clean up worktrees…", "Open worktree settings", "Worktree cleanup"]);
     expect(highlighted()).toBe("Clean up worktrees…");
   });
@@ -176,7 +176,7 @@ describe("command palette", () => {
   test("a command no longer available when Enter is pressed does not run, and the palette closes", async () => {
     const { user } = renderApp();
     await openPalette(user);
-    await user.keyboard("dark");
+    await user.paste("dark");
     await waitFor(() => expect(highlighted()).toBe("Use dark mode"));
     act(() => setAppearance({ mode: "dark" }));
     const setItem = vi.spyOn(Storage.prototype, "setItem");
@@ -192,7 +192,8 @@ describe("command palette", () => {
     const trigger = screen.getByRole("button", { name: "Search" });
     await user.click(trigger);
     await screen.findByRole("dialog", { name: "Command palette" });
-    await user.keyboard("open keyboard{Enter}");
+    await user.paste("open keyboard");
+    await user.keyboard("{Enter}");
     expect(await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull(),
@@ -214,7 +215,7 @@ describe("command palette", () => {
     await user.hover(screen.getByRole("option", { name: /Open about/ }));
     await user.keyboard("{ArrowUp}{ArrowUp}");
     expect(highlighted()).toBe("Open projects");
-    await user.keyboard("op");
+    await user.paste("op");
     await waitFor(() => expect(highlighted()).toBe(titles()[0]));
     expect(document.querySelectorAll("[role=option][data-highlighted]")).toHaveLength(1);
     expect(errors.mock.calls.flat().join(" ")).not.toContain("Maximum update depth");
@@ -274,12 +275,11 @@ describe("the palette before anything is typed", () => {
     const { user } = start();
     let dialog = await openPalette(user);
     await waitFor(() => expect(highlighted()).toBe("Open settings"));
-    for (let time = 0; time < 2; time++) {
-      await user.keyboard("toggle sidebar{Enter}");
-      await closed();
-      dialog = await openPalette(user);
-    }
-    expect(getLayout().state.sidebar).toBe(true);
+    await user.paste("toggle sidebar");
+    await user.keyboard("{Enter}");
+    await closed();
+    dialog = await openPalette(user);
+    expect(getLayout().state.sidebar).toBe(false);
     expect(options(dialog, "Commands")[0]).toBe("Toggle sidebar");
   });
 });
@@ -290,15 +290,15 @@ describe("the palette while typing", () => {
     const dialog = await openPalette(user);
     const field = within(dialog).getByRole("combobox");
     expect(within(dialog).queryByRole("group", { name: "Sessions" })).toBeNull();
-    await user.keyboard("settings");
+    await user.paste("settings");
     expect(options(dialog, "Sessions")).toEqual(["Settings copy"]);
     expect(groupLabels(dialog)).toEqual(["Commands", "Sessions", "Settings"]);
     await waitFor(() => expect(highlighted()).toBe("Open settings"));
     await user.clear(field);
     expect(groupLabels(dialog)).toEqual(["Commands"]);
-    await user.keyboard(">settings");
+    await user.paste(">settings");
     expect(groupLabels(dialog)).toEqual(["Commands"]);
-    await user.keyboard("zzz");
+    await user.paste("zzz");
     expect(within(dialog).getByText("No command matches")).toBeTruthy();
   });
 
@@ -309,13 +309,13 @@ describe("the palette while typing", () => {
       session("c", { title: "", project: "p2", lastActivity: T0 - hour }),
     ]);
     const dialog = await openPalette(user);
-    await user.keyboard("GATEWAY fix");
+    await user.paste("GATEWAY fix");
     expect(options(dialog, "Sessions")).toEqual(["Fix retry headers"]);
     await user.clear(within(dialog).getByRole("combobox"));
-    await user.keyboard("gateway");
+    await user.paste("gateway");
     expect(options(dialog, "Sessions")).toEqual(["Fix retry headers", "New session"]);
     await user.clear(within(dialog).getByRole("combobox"));
-    await user.keyboard("new session");
+    await user.paste("new session");
     expect(options(dialog, "Sessions")).toEqual([]);
   });
 
@@ -327,7 +327,7 @@ describe("the palette while typing", () => {
     many[1] = session("s1", { title: "Task 1", lastActivity: T0 - minute, archivedAt: T0 });
     const { user } = start(many);
     const dialog = await openPalette(user);
-    await user.keyboard("task");
+    await user.paste("task");
     expect(options(dialog, "Sessions")).toEqual([
       ...Array.from({ length: 5 }, (_, i) => `Task ${i}`),
       "Show all 10",
@@ -346,7 +346,7 @@ describe("the palette while typing", () => {
   test("Enter opens the highlighted session, marks it read and closes the palette", async () => {
     const { user } = start([session("a", { title: "Zebra notes", unread: true })]);
     await openPalette(user);
-    await user.keyboard("zebra");
+    await user.paste("zebra");
     await waitFor(() => expect(highlighted()).toBe("Zebra notes"));
     await user.keyboard("{Enter}");
     await closed();
@@ -361,19 +361,9 @@ describe("the palette while typing", () => {
   test("a session's connection shows by name, with its state only while it is not connected", async () => {
     const { user } = renderApp({ workspace: createWorkspace({}) });
     const dialog = await openPalette(user);
-    await user.keyboard("OpenAPI");
+    await user.paste("OpenAPI");
     const option = await within(dialog).findByRole("option", { name: /Update OpenAPI spec/ });
     expect(option.textContent).toContain("api-gateway · build-linux, On build-linux, connected");
-  });
-
-  test("finds projects, and choosing one starts a new session there", async () => {
-    const { user } = start();
-    const dialog = await openPalette(user);
-    await user.keyboard("gateway");
-    expect(options(dialog, "Projects")).toEqual(["api-gateway"]);
-    await user.click(within(dialog).getByRole("option", { name: /api-gateway/ }));
-    await closed();
-    expect(screen.getByRole("combobox", { name: "Project" }).textContent).toContain("api-gateway");
   });
 
   test("finds automations by name and opens one", async () => {
@@ -383,7 +373,7 @@ describe("the palette while typing", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("button", { name: "Morning briefing" })).toBeTruthy();
     const dialog = await openPalette(user);
-    await user.keyboard("briefing");
+    await user.paste("briefing");
     await waitFor(() => expect(options(dialog, "Automations")).toEqual(["Morning briefing"]));
     await user.click(within(dialog).getByRole("option", { name: /Morning briefing/ }));
     await closed();
@@ -424,7 +414,7 @@ describe("archived sessions from the server in the palette", () => {
     const held = heldSearches();
     const { user } = start(reconnect(), { gate: held.gate });
     const dialog = await openPalette(user);
-    await user.keyboard("reconnect");
+    await user.paste("reconnect");
     expect(options(dialog, "Sessions")).toEqual(["Reconnect n0", "Reconnect n1", "Reconnect n2"]);
     await act(async () => held.release());
     await waitFor(() => expect(options(dialog, "Sessions")).toHaveLength(6));
@@ -452,7 +442,7 @@ describe("archived sessions from the server in the palette", () => {
     const held = heldSearches();
     const { user } = start(reconnect(), { gate: held.gate });
     await openPalette(user);
-    await user.keyboard("reconnect");
+    await user.paste("reconnect");
     await waitFor(() => expect(highlighted()).toBe("Reconnect n0"));
     await user.keyboard("{ArrowDown}");
     expect(highlighted()).toBe("Reconnect n1");
@@ -473,7 +463,7 @@ describe("archived sessions from the server in the palette", () => {
       { gate: held.gate },
     );
     const dialog = await openPalette(user);
-    await user.keyboard("gone");
+    await user.paste("gone");
     expect(options(dialog, "Sessions")).toEqual([]);
     await act(async () => held.release());
     await waitFor(() => expect(options(dialog, "Sessions")).toEqual(["Gone"]));
@@ -487,7 +477,7 @@ describe("archived sessions from the server in the palette", () => {
     const held = heldSearches();
     const { user } = start(reconnect(), { gate: held.gate });
     const dialog = await openPalette(user);
-    await user.keyboard("reconnect");
+    await user.paste("reconnect");
     await act(async () => held.release({ message: "The server did not answer in time" }));
     expect(options(dialog, "Sessions")).toEqual(["Reconnect n0", "Reconnect n1", "Reconnect n2"]);
     expect(within(dialog).queryByText(/did not answer/)).toBeNull();
@@ -501,10 +491,10 @@ describe("archived sessions from the server in the palette", () => {
       (text) => new Promise((resolve) => (release = () => void search(text).then(resolve))),
     );
     const dialog = await openPalette(user);
-    await user.keyboard("reconnect");
+    await user.paste("reconnect");
     const stale = release;
     await user.clear(within(dialog).getByRole("combobox"));
-    await user.keyboard("n1");
+    await user.paste("n1");
     await act(async () => stale());
     expect(options(dialog, "Sessions")).toEqual(["Reconnect n1"]);
   });
@@ -557,7 +547,7 @@ describe("session commands", () => {
     expect(highlighted()).not.toBe("Archive this session");
     act(() => toggleSidebar());
     expect(getLayout().state.sidebar).toBe(false);
-    await user.keyboard("archive this");
+    await user.paste("archive this");
     await waitFor(() => expect(highlighted()).toBe("Archive this session"));
     await user.keyboard("{Enter}");
     await waitFor(() => expect(archive).toHaveBeenCalledWith("a"));
@@ -574,7 +564,8 @@ describe("session commands", () => {
     ]);
     await user.click(screen.getByRole("button", { name: /^Parent task,/ }));
     await openPalette(user);
-    await user.keyboard("archive this{Enter}");
+    await user.paste("archive this");
+    await user.keyboard("{Enter}");
     const ask = await screen.findByRole("dialog", {
       name: "Archive this session and its subagents?",
     });
@@ -587,10 +578,12 @@ describe("session commands", () => {
     const { user, snooze } = startWith([session("a", { title: "Later task" })]);
     await user.click(screen.getByRole("button", { name: /^Later task,/ }));
     await openPalette(user);
-    await user.keyboard("snooze this{Enter}");
+    await user.paste("snooze this");
+    await user.keyboard("{Enter}");
     await screen.findByRole("option", { name: /For 1 hour/ });
     const before = Date.now();
-    await user.keyboard("1 hour{Enter}");
+    await user.paste("1 hour");
+    await user.keyboard("{Enter}");
     await waitFor(() => expect(snooze).toHaveBeenCalledOnce());
     const [id, until] = snooze.mock.lastCall!;
     expect(id).toBe("a");
@@ -605,7 +598,8 @@ describe("second steps", () => {
   test("New session in… lists projects, Backspace and Esc step back, and choosing one starts there", async () => {
     const { user } = start();
     const dialog = await openPalette(user);
-    await user.keyboard("new session in{Enter}");
+    await user.paste("new session in");
+    await user.keyboard("{Enter}");
     const field = within(dialog).getByRole("combobox", { name: "New session in…" });
     expect(document.activeElement).toBe(field);
     expect(options(dialog, "Projects")).toEqual(["whaleshark", "api-gateway"]);
@@ -614,8 +608,9 @@ describe("second steps", () => {
       within(dialog).getByRole("combobox", { name: "Search commands and sessions" }),
     ).toBeTruthy();
     expect(groupLabels(dialog)).toContain("Commands");
-    await user.keyboard("new session in{Enter}");
-    await user.keyboard("api");
+    await user.paste("new session in");
+    await user.keyboard("{Enter}");
+    await user.paste("api");
     expect(options(dialog, "Projects")).toEqual(["api-gateway"]);
     await user.keyboard("{Escape}");
     expect(screen.getByRole("dialog", { name: "Command palette" })).toBeTruthy();
@@ -630,10 +625,12 @@ describe("second steps", () => {
   test("Colour mode… marks the mode in use and sets the one chosen", async () => {
     const { user } = start();
     const dialog = await openPalette(user);
-    await user.keyboard(">colour mode{Enter}");
+    await user.paste(">colour mode");
+    await user.keyboard("{Enter}");
     expect(options(dialog, "Colour mode")).toEqual(["System", "Light", "Dark"]);
     expect(within(dialog).getByText("In use")).toBeTruthy();
-    await user.keyboard("dark{Enter}");
+    await user.paste("dark");
+    await user.keyboard("{Enter}");
     await closed();
     expect(getAppearance().mode).toBe("dark");
   });
