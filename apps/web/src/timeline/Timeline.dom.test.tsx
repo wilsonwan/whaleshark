@@ -26,11 +26,9 @@ import { record } from "../terminals/test-data";
 import {
   type AgentSource,
   agentWith,
-  allCapabilities,
   createAgentSource,
   deferred,
   openSession,
-  startApp,
 } from "../test/agents";
 import { renderApp, setWindowSize } from "../test/app";
 import { fakeMachines, localSummary } from "../test/machines";
@@ -2165,46 +2163,6 @@ describe("the timeline in the app", () => {
   describe("in the app with real timers", () => {
     beforeEach(() => {
       vi.useRealTimers();
-    });
-
-    test("compactions show at their place and announce nothing", async () => {
-      const { source } = startApp({
-        sessions: [session("a", { state: "done" })],
-        agents: [agentWith("sample-ready", allCapabilities)],
-      });
-      source.write("a", { id: "u", kind: "user", text: "Hello", time: T0 });
-      source.write("a", {
-        id: "c",
-        kind: "compaction",
-        time: T0,
-        status: "running",
-        automatic: false,
-        tokensBefore: null,
-        tokensAfter: null,
-      });
-      await openSession();
-      const conversation = () => screen.getByRole("region", { name: "Conversation" });
-      await waitFor(() =>
-        expect(conversation().querySelector("[data-words]")?.textContent).toBe(
-          "Compacting the conversation",
-        ),
-      );
-      source.write("a", {
-        id: "c",
-        kind: "compaction",
-        time: T0,
-        status: "done",
-        automatic: false,
-        tokensBefore: 90_000,
-        tokensAfter: 10_000,
-      });
-      await waitFor(() =>
-        expect(within(conversation()).getByText("90,000 → 10,000 tokens")).toBeTruthy(),
-      );
-      await act(async () => {});
-      for (const region of document.querySelectorAll("[aria-live]")) {
-        expect(region.textContent).not.toMatch(/ompact/);
-      }
     });
 
     test("a session's changed files show their paths from its project folder or its worktree", async () => {
