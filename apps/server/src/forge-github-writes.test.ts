@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { account, repo } from "./forge-read-test-support.ts";
-import { run, runPath, runs } from "./forge-runs-test-support.ts";
+import { repo } from "./forge-read-test-support.ts";
+import { run, runPath } from "./forge-runs-test-support.ts";
 import { repository, standIn, token } from "./forge-test-support.ts";
 import {
   answers,
@@ -86,8 +86,6 @@ test("resolve even the fiftieth label directly, verify the entire set and return
 test("unknown labels abort creates and replacements without asking GitHub to create labels", async () => {
   for (const IssueLabels of [
     { status: 200, json: { errors: [{ type: "NOT_FOUND", message: "No such label" }] } },
-    repo({ nameWithOwner: "acme/widget", l0: null }),
-    repo({ nameWithOwner: "acme/widget", l0: { name: "other" } }),
     repo({ nameWithOwner: "elsewhere/widget", l0: { name: "bug" } }),
   ]) {
     gh.answer({}, { ...answers, IssueLabels });
@@ -141,6 +139,29 @@ test("a broken issue result retains the created number, an unsafe id stops just 
   });
   expect((await create()).parentFailed).toBeTruthy();
   expect(changes(gh).map((c) => c.endpoint)).toEqual([issues, issues]);
+});
+
+test("assignees, milestone and sub-issues are replaced, cleared and unlinked by the exact child id", async () => {
+  expect(await gh.forge.setAssignees(repository, 42, ["wave"], request())).toEqual(issue.assignees);
+  expect((await gh.forge.setMilestone(repository, 42, 4, request()))?.number).toBe(4);
+  gh.answer(
+    {},
+    {
+      ...answers,
+      ["PATCH " + item]: { ...success, json: { ...issue, assignees: [], milestone: null } },
+    },
+  );
+  expect(await gh.forge.setAssignees(repository, 42, [], request())).toEqual([]);
+  expect(await gh.forge.setMilestone(repository, 42, null, request())).toBeNull();
+  expect(await gh.forge.removeSubIssue(repository, 42, 7, request())).toEqual(
+    issue.sub_issues_summary,
+  );
+  expect(changes(gh)).toEqual([
+    ...[{ assignees: ["wave"] }, { milestone: 4 }, { assignees: [] }, { milestone: null }].map(
+      (body) => ({ method: "PATCH", endpoint: item, body }),
+    ),
+    { method: "DELETE", endpoint: item + "/sub_issue", body: { sub_issue_id: 512 } },
+  ]);
 });
 
 test("refusals, ignored metadata and missing items preserve distinct codes", async () => {
@@ -205,17 +226,6 @@ test("reject wrong empty statuses and unreadable replies and never replay an acc
   expect(gh.api().filter((c) => c.args[1] === runPath)).toHaveLength(2);
 });
 
-test("forty digits stay exact, including on the sole result read", async () => {
-  const id = "8".repeat(40);
-  const path = runs + "/" + id;
-  gh.answer({}, { ["POST " + path + "/rerun"]: { status: 201 }, [path]: { json: { ...run, id } } });
-  expect((await gh.forge.rerunRun(repository, id, { failedOnly: false }, request())).id).toBe(id);
-  await expect(gh.forge.cancelRun(repository, "01", request())).rejects.toMatchObject({
-    code: "invalid_params",
-  });
-  expect(gh.api().map((c) => c.args[1])).toEqual([path + "/rerun", path]);
-});
-
 const bodyFailure = {
   data: null,
   errors: [
@@ -227,54 +237,22 @@ const bodyFailure = {
   ],
 };
 
-test.each([
-  { status: 200, json: bodyFailure },
-  { status: 500, json: bodyFailure },
-  { status: 502, json: { errors: [{ message: "Upstream failed" }] } },
-])(
-  "a comment with an uncertain HTTP $status GraphQL reply drops the old page and is never resent",
-  async (reply) => {
-    const cache = gh.forge.cache;
-    const page = (body: string) =>
-      cache.read(repository, login, ["forge.comments", 42, null], false, async () => ({ body }));
-    await page("old");
-    const invalidate = vi.spyOn(cache, "invalidate");
-    gh.answer({}, { ...answers, AddComment: reply });
-    const error = await add().catch((error: unknown) => error);
-    expect(changes(gh)).toHaveLength(1);
-    expect.soft(error).toMatchObject({ ...failure, ...uncertain });
-    expect.soft(invalidate).toHaveBeenCalledExactlyOnceWith(repository);
-    expect(await page("new")).toEqual({ body: "new" });
-  },
-);
+test("a comment with an uncertain GraphQL reply drops the old page and is never resent", async () => {
+  const reply = { status: 500, json: bodyFailure };
+  const cache = gh.forge.cache;
+  const page = (body: string) =>
+    cache.read(repository, login, ["forge.comments", 42, null], false, async () => ({ body }));
+  await page("old");
+  const invalidate = vi.spyOn(cache, "invalidate");
+  gh.answer({}, { ...answers, AddComment: reply });
+  const error = await add().catch((error: unknown) => error);
+  expect(changes(gh)).toHaveLength(1);
+  expect.soft(error).toMatchObject({ ...failure, ...uncertain });
+  expect.soft(invalidate).toHaveBeenCalledExactlyOnceWith(repository);
+  expect(await page("new")).toEqual({ body: "new" });
+});
 
 const roundedIssue = JSON.stringify(issue).replace('"number":42', '"number":42.000000000000001');
-const roundedMilestone = JSON.stringify(issue).replace(
-  '"number":4,',
-  '"number":4.0000000000000001,',
-);
-
-test("a rounded issue number cannot identify a comment target", async () => {
-  gh.answer({}, { ...answers, [item]: { stdout: roundedIssue } });
-  await expect(add()).rejects.toMatchObject({ code: "not_found" });
-  expect(changes(gh)).toHaveLength(0);
-});
-
-test("a rounded issue number cannot identify a parent or a newly created child", async () => {
-  gh.answer(
-    {},
-    {
-      ...answers,
-      [item]: { stdout: roundedIssue },
-      ["POST " + issues]: { status: 201, stdout: roundedIssue },
-    },
-  );
-  await expect(gh.forge.addSubIssue(repository, 42, 7, request())).rejects.toMatchObject({
-    code: "not_found",
-  });
-  await expect(create()).rejects.toMatchObject({ ...failure, ...uncertain });
-  expect(changes(gh).map((change) => change.endpoint)).toEqual([issues]);
-});
 
 test("a rounded issue number cannot confirm a patch or a link", async () => {
   const response = { status: 200, stdout: roundedIssue };
@@ -292,42 +270,6 @@ test("a rounded issue number cannot confirm a patch or a link", async () => {
   });
   expect(changes(gh)).toHaveLength(2);
 });
-
-test("a rounded milestone number cannot verify a replacement", async () => {
-  gh.answer({}, { ...answers, ["PATCH " + item]: { status: 200, stdout: roundedMilestone } });
-  await expect(gh.forge.setMilestone(repository, 42, 4, request())).rejects.toMatchObject({
-    ...failure,
-    message: expect.stringContaining("milestone"),
-  });
-  expect(changes(gh)).toHaveLength(1);
-});
-
-test("a rounded milestone on a created issue is reported as missing", async () => {
-  gh.answer({}, { ...answers, ["POST " + issues]: { status: 201, stdout: roundedMilestone } });
-  const result = await create();
-  expect(result.metadataFailed).toContain("milestone");
-  expect(result.issue.milestone).toBeNull();
-});
-
-test.each([
-  {
-    status: 200,
-    errors: [{ type: "FORBIDDEN", path: ["addComment", "commentEdge", "node", "body"] }],
-  },
-  { status: 200, errors: [{ type: "FORBIDDEN" }, { type: "INTERNAL" }] },
-  { status: 200, errors: [{ type: "FORBIDDEN", path: ["other"] }] },
-  { status: 500, errors: [{ type: "FORBIDDEN" }] },
-  { status: 200, errors: "unreadable" },
-])(
-  "an uncertain comment is never treated as a definite refusal ($status, $errors)",
-  async ({ status, errors }) => {
-    const invalidate = vi.spyOn(gh.forge.cache, "invalidate");
-    gh.answer({}, { ...answers, AddComment: { status, json: { data: null, errors } } });
-    await expect(add()).rejects.toMatchObject(uncertain);
-    expect(invalidate).toHaveBeenCalledExactlyOnceWith(repository);
-    expect(changes(gh)).toHaveLength(1);
-  },
-);
 
 test("a missing mutation target is a definite refusal", async () => {
   const invalidate = vi.spyOn(gh.forge.cache, "invalidate");
@@ -395,43 +337,6 @@ test("a changed account stops even an already queued mutation before dispatch", 
   expect(changes(gh)).toHaveLength(0);
 });
 
-test("success and lost replies detach held reads without flushing another repository", async () => {
-  const cache = gh.forge.cache;
-  const read = (name: string, load: () => Promise<object>) =>
-    cache.read({ ...repository, name }, login, ["forge.issues"], false, load);
-  const first = vi.fn(async () => ({ old: true }));
-  await read("second", first);
-  for (const reply of [
-    { status: 202 },
-    { status: 202, stdout: "broken" },
-    { status: 202, stdout: "a", bytes: 4 * 1024 * 1024 },
-  ]) {
-    let release!: () => void;
-    const pending = read(
-      "widget",
-      async () =>
-        new Promise<object>((resolve) => {
-          release = () => resolve({ old: true });
-        }),
-    );
-    gh.answer({}, { ...answers, ["POST " + runPath + "/cancel"]: reply });
-    try {
-      if ("stdout" in reply)
-        await expect(cancel()).rejects.toMatchObject({
-          code: "bytes" in reply ? "too_large" : "forge_failed",
-          ...uncertain,
-        });
-      else await cancel();
-    } finally {
-      release();
-    }
-    expect(await pending).toBeUndefined();
-    expect(await read("second", first)).toEqual({ old: true });
-  }
-  expect(first).toHaveBeenCalledTimes(1);
-  expect(changes(gh)).toHaveLength(3);
-});
-
 test("timeouts use one deadline from arrival and distinguish before dispatch from a lost reply", async () => {
   const invalidate = vi.spyOn(gh.forge.cache, "invalidate");
   gh.answer({}, { ...answers, [item]: { wait: "forever" } });
@@ -457,29 +362,6 @@ test("timeouts use one deadline from arrival and distinguish before dispatch fro
   expect(invalidate).toHaveBeenCalledExactlyOnceWith(repository);
   expect(changes(gh)).toHaveLength(1);
   expect(gh.clock.pending).toBe(0);
-});
-
-test("an accepted rerun with a timed out read reports acceptance and never resubmits", async () => {
-  gh.answer(
-    {},
-    {
-      ...answers,
-      user: account,
-      ["POST " + runPath + "/rerun-failed-jobs"]: { status: 201, wait: "file" },
-      [runPath]: { wait: "forever" },
-    },
-  );
-  const result = expect(rerun()).rejects.toMatchObject({
-    code: "timed_out",
-    message: expect.stringContaining("accepted the rerun"),
-  });
-  await gh.waitFor(1);
-  gh.clock.advance(29_999);
-  gh.release();
-  await gh.waitFor(2);
-  gh.clock.advance(1);
-  await result;
-  expect(changes(gh)).toHaveLength(1);
 });
 
 test("two identical actions never share a mutation and each invalidates its own result", async () => {

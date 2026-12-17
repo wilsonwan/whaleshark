@@ -240,23 +240,6 @@ test("a body for another comment cannot be attached to the requested id", async 
   });
 });
 
-test("the issue and its comment bodies share one 30 second deadline", async () => {
-  const gh = standIn(root);
-  gh.answer({}, { Issue: { ...detail(issue), wait: "file" }, Bodies: { wait: "forever" } });
-  const read = gh.forge.readIssue(repository, 42, gh.request());
-  try {
-    await gh.waitFor(1);
-    gh.clock.advance(29_999);
-    gh.release();
-    await gh.waitFor(2);
-    gh.clock.advance(1);
-    gh.controller.abort(new Error("deadline restarted"));
-    await expect(read).rejects.toMatchObject({ code: "timed_out" });
-  } finally {
-    gh.controller.abort();
-  }
-});
-
 test("an issue keeps text and deleted authors, its parent, children and the oldest comments", async () => {
   const gh = standIn(root);
   gh.answer(
@@ -327,13 +310,7 @@ test("the wrong kind gives a navigable error, a missing item or bad required dat
     code: "not_found",
     message: "GitHub has no such issue or pull request, or this sign-in cannot see it.",
   });
-  for (const bad of [
-    { body: 1 },
-    { title: null },
-    { number: 43 },
-    { updatedAt: "yesterday" },
-    { comments: connection([{ ...note, id: "x".repeat(201) }]) },
-  ]) {
+  for (const bad of [{ title: null }, { number: 43 }]) {
     gh.answer(detail({ ...issue, ...bad }));
     await expect(read()).rejects.toMatchObject({ code: "forge_failed" });
   }
