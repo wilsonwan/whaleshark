@@ -151,8 +151,8 @@ test("a new revision replaces the view even at equal size and title, then remova
   expect(desktop.open).toHaveBeenCalledTimes(4);
 });
 
-test("the page reports each failure without interpreting server text", async () => {
-  const { report, desktop } = await setup();
+test("the page reports each failure without interpreting server text, and a removed page can be read again from the list", async () => {
+  const { report, desktop, user } = await setup();
   fireEvent.click(await screen.findByRole("button", { name: "Open page Chart" }));
   for (const [state, message] of [
     ["offline", "Not connected to this server."],
@@ -176,6 +176,10 @@ test("the page reports each failure without interpreting server text", async () 
     fireEvent.click(button(code === "not_found" ? "Try again" : "Reload"));
   }
   expect(desktop.open).toHaveBeenCalledTimes(9);
+  report({ state: "error", code: "page_removed", message: "Removed" });
+  await user.click(button("Pages"));
+  await user.click(await screen.findByRole("menuitem", { name: "Chart" }));
+  expect(desktop.open).toHaveBeenCalledTimes(10);
 });
 
 test("hides beneath layers and while another tab is shown, keeps focus in the shell on Escape", async () => {
@@ -368,13 +372,4 @@ test("a stopped page opened from the menu stays stopped when its revision first 
   reset([page(), page("b", "Other")]);
   expect(desktop.open).toHaveBeenCalledTimes(2);
   expect(screen.getByText("This page stopped.")).toBeTruthy();
-});
-
-test("a listed page can be read again after a removed reply", async () => {
-  const { desktop, user, report } = await setup();
-  fireEvent.click(await screen.findByRole("button", { name: "Open page Chart" }));
-  report({ state: "error", code: "page_removed", message: "Removed" });
-  await user.click(button("Pages"));
-  await user.click(await screen.findByRole("menuitem", { name: "Chart" }));
-  expect(desktop.open).toHaveBeenCalledTimes(2);
 });

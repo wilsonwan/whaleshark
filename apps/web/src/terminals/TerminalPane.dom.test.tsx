@@ -63,14 +63,19 @@ const ready = async (name = "Terminal 1") => {
 async function start() {
   const source = createMockSource({
     projects: [project("p1")],
-    sessions: [session("s1"), session("s2"), session("s3", { archivedAt: 1 })],
+    sessions: [
+      session("s1"),
+      session("s2"),
+      session("s3", { archivedAt: 1 }),
+      session("s4", { worktree: { branch: "work", state: "removed" } }),
+    ],
   });
   const terminals = createMockTerminalSource(source);
   const app = renderApp({ source, terminals });
   await openSession("s1");
   return { ...app, terminals, port: terminals("local", 0, "s1") };
 }
-test("explicit open starts once, attaches, keeps shell keys, confirms close and restores focus", async () => {
+test("explicit open starts once, attaches, keeps shell keys, confirms close unless asking first is off, and restores focus", async () => {
   const { user } = await start();
   await user.click(toggle());
   await ready();
@@ -100,6 +105,12 @@ test("explicit open starts once, attaches, keeps shell keys, confirms close and 
   expect(getLayout().state.bottom).toBe(true);
   await user.click(within(dialog).getByText("Close"));
   await waitFor(() => expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull());
+  setAsksFirst("closeTerminal", false);
+  await user.click(button("New terminal"));
+  await ready();
+  await user.click(button("Close Terminal 1"));
+  expect(screen.queryByRole("dialog", { name: "Close Terminal 1?" })).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull());
 });
 test("hidden New, cycling, session switches, selection and Files are independent", async () => {
   await start();
@@ -121,6 +132,10 @@ test("hidden New, cycling, session switches, selection and Files are independent
   expect(tab("Files").getAttribute("aria-selected")).toBe("true");
   await openSession("s3");
   expect(commandById("terminal.new").available()).toBe(false);
+  await openSession("s4");
+  const pane = await screen.findByRole("region", { name: "Bottom pane" });
+  expect(within(pane).queryByRole("button", { name: "New terminal" })).toBeNull();
+  expect(within(pane).getByText("This session's worktree was removed.")).toBeTruthy();
 });
 test("restoring a pane, list and create errors, retry, attach failure and loss", async () => {
   localStorage.setItem(layoutStorageKey, JSON.stringify({ bottom: true }));
@@ -687,28 +702,4 @@ test("a replacement with the same id detaches the previous screen and abandons i
   expect(f.params("terminals.attach")).toEqual([{ terminal: "t1", transfer: 2147483649 }]);
   await act(async () => f.replyTo("terminals.input", result({})));
   expect(f.params("terminals.input")).toEqual([]);
-});
-
-test("a session whose worktree is removed offers no terminal and says why", async () => {
-  const source = createMockSource({
-    projects: [project("p1")],
-    sessions: [session("s1", { worktree: { branch: "work", state: "removed" } })],
-  });
-  const terminals = createMockTerminalSource(source);
-  const { user } = renderApp({ source, terminals });
-  await openSession("s1");
-  await user.click(toggle());
-  const pane = screen.getByRole("region", { name: "Bottom pane" });
-  expect(within(pane).queryByRole("button", { name: "New terminal" })).toBeNull();
-  expect(within(pane).getByText("This session's worktree was removed.")).toBeTruthy();
-});
-
-test("a running terminal closes without asking when asking first is turned off", async () => {
-  setAsksFirst("closeTerminal", false);
-  const { user } = await start();
-  await user.click(toggle());
-  await ready();
-  await user.click(button("Close Terminal 1"));
-  expect(screen.queryByRole("dialog", { name: "Close Terminal 1?" })).toBeNull();
-  await waitFor(() => expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull());
 });
