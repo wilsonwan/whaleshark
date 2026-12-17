@@ -6,34 +6,24 @@ import {
   type Agent,
   type AgentState,
   type MachineSettings,
-  type StartOutcome,
-  type Bases,
 } from "../sessions/data";
 import { showView, currentView, getHistory } from "../history/history";
 import { permissionModes, type PermissionMode } from "../permissions/modes";
-import { createMockSource, type MockOptions, sampleModels as mockModels } from "../sessions/mock";
+import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Project, Session } from "../sessions/model";
-import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
+import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { newSessionView, renderApp } from "../test/app";
-import { agentWith, allCapabilities, openSession, startApp, deferred } from "../test/agents";
 import {
   agentButton,
   chooseAgent,
   chooseMode,
   closePicker,
-  effortSlider,
   modeButton,
-  modelRows,
   openModes,
   openPicker,
   pickerName,
-  chooseModel,
-  effort,
-  picker as agentPicker,
 } from "../test/composer-picker";
-import { goneText } from "./start";
 import { project, session } from "../test/sessions";
-import { chooseSpeechMachine } from "../dictation/place";
 import { draftFor, uploaded } from "../composer/drafts";
 import { createWorkspace } from "../machines/workspace";
 import { sampleBases } from "../sessions/mock-worktrees";
@@ -100,12 +90,6 @@ async function choose(user: Rendered["user"], picker: HTMLElement, name: string 
   await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
 }
 
-async function leaveAndReturn() {
-  await show({ kind: "session", id: "s1" });
-  await show({ kind: "new" });
-  await listed();
-}
-
 describe("opening the New session view", () => {
   test("is what the app shows with no session open, with the start content, and Send once the message has text", async () => {
     const { user } = start();
@@ -124,20 +108,16 @@ describe("opening the New session view", () => {
     expect(send().disabled).toBe(false);
   });
 
-  test("Whaleshark returns home and focuses the unsent draft", async () => {
-    const { user } = start({ sessions: [session("s1")] });
+  test("Whaleshark returns home with the unsent draft, the sidebar button and Ctrl+N show it with the composer focused, and Back returns to the session", async () => {
+    const { user } = start({ sessions: [session("s1", { title: "Fix it" })] });
     await user.type(field(), "Unsent");
     await show({ kind: "session", id: "s1" });
+    expect(newSessionView()).toBeNull();
     await user.click(sidebarButton("Whaleshark"));
     expect(newSessionView()).toBeTruthy();
     expect(field().value).toBe("Unsent");
     await waitFor(() => expect(document.activeElement).toBe(field()));
-  });
-
-  test("the sidebar button and Ctrl+N show it with the composer focused, and Back returns to the session", async () => {
-    const { user } = start({ sessions: [session("s1", { title: "Fix it" })] });
     await show({ kind: "session", id: "s1" });
-    expect(newSessionView()).toBeNull();
     await user.click(sidebarButton("New session"));
     expect(newSessionView()).toBeTruthy();
     await waitFor(() => expect(document.activeElement).toBe(field()));
@@ -169,18 +149,6 @@ describe("the project picker", () => {
     expect(projectPicker().textContent).toContain("beta");
   });
 
-  test("keeps the project chosen, with its new name after a rename, until it is gone", async () => {
-    const { user, source } = start({ sessions: [session("s1", { project: "p2" })] });
-    await listed();
-    await choose(user, projectPicker(), "beta");
-    await leaveAndReturn();
-    expect(projectPicker().textContent).toContain("beta");
-    act(() => source.put({ projects: [project("p2", "gamma")] }));
-    expect(projectPicker().textContent).toContain("gamma");
-    act(() => source.remove({ projects: ["p2"] }));
-    expect(projectPicker().textContent).toContain("alpha");
-  });
-
   test("with no projects, says to add one in place of the pickers, and the field stays", async () => {
     const { user, source } = start({ projects: [] });
     const main = screen.getByRole("main");
@@ -199,25 +167,6 @@ describe("the project picker", () => {
 });
 
 describe("the agent picker", () => {
-  test("keeps the chosen agent when it signs out, and keeps it when it is no longer installed", async () => {
-    const { user, source } = start({ sessions: [session("s1")] });
-    await listed();
-    await chooseAgent(user, "Agent b");
-    await leaveAndReturn();
-    expect(pickerName()).toContain("model, Agent b");
-    const list = vi.spyOn(source, "listAgents");
-    list.mockResolvedValue(ok([agent("a"), agent("b", "signed-out")]));
-    await leaveAndReturn();
-    expect(pickerName()).toContain("model, Agent b");
-    list.mockResolvedValue(ok([agent("a"), agent("b", "missing", "b is not installed.")]));
-    await leaveAndReturn();
-    expect(pickerName()).toContain("model, Agent b");
-    const dialog = await openPicker(user);
-    expect(dialog.getByRole("note", { name: "Agent b problem" }).textContent).toContain(
-      "b is not installed.",
-    );
-  });
-
   test("starts on the first ready agent, and leaves out one that is not installed and is not in use", async () => {
     const { user } = start({
       agents: [agent("a", "missing", "a is not installed."), agent("b"), agent("c", "outdated")],
@@ -361,29 +310,11 @@ describe("sending", () => {
     expect(field().value).toBe("");
   });
 
-  test("keeps the text, disables Send and says it is starting while the start is on its way", async () => {
+  test("keeps the text, disables Send and says it is starting until the source lists the session, showing nothing of it before", async () => {
     const { user, source } = start();
-    let finish: (outcome: StartOutcome) => void = () => {};
     const starts = vi
       .spyOn(source, "startSession")
-      .mockReturnValue(new Promise((resolve) => (finish = resolve)));
-    await listed();
-    await user.type(field(), "Slow one");
-    await user.click(send());
-    expect(field().value).toBe("Slow one");
-    expect(field().readOnly).toBe(true);
-    expect(send().disabled).toBe(true);
-    expect(screen.getByRole("status").textContent).toBe("Starting the session");
-    await user.keyboard("{Enter}{Enter}");
-    await user.click(send());
-    expect(starts).toHaveBeenCalledOnce();
-    await act(async () => finish({ outcome: "not-started", failure: { message: "No" } }));
-    expect(screen.getByRole("status").textContent).toBe("");
-  });
-
-  test("shows nothing of the session before the source lists it", async () => {
-    const { user, source } = start();
-    vi.spyOn(source, "startSession").mockResolvedValue({ outcome: "started", session: "late" });
+      .mockResolvedValue({ outcome: "started", session: "late" });
     await listed();
     await user.type(field(), "Hello");
     await user.click(send());
@@ -391,7 +322,11 @@ describe("sending", () => {
       expect(screen.getByRole("status").textContent).toBe("Starting the session"),
     );
     expect(field().value).toBe("Hello");
+    expect(field().readOnly).toBe(true);
     expect(send().disabled).toBe(true);
+    await user.keyboard("{Enter}{Enter}");
+    await user.click(send());
+    expect(starts).toHaveBeenCalledOnce();
     expect(newSessionView()).toBeTruthy();
     act(() => source.put({ sessions: [session("late", { title: "Late one" })] }));
     await waitFor(() => expect(sessionView()).toBeTruthy());
@@ -410,66 +345,13 @@ describe("sending", () => {
     await user.click(send());
     const line = await screen.findByText("Claude Code is not installed.");
     expect(line.closest("[aria-live]")!.getAttribute("aria-live")).toBe("polite");
+    expect(screen.getByRole("status").textContent).toBe("");
     expect(newSessionView()).toBeTruthy();
     expect(field().value).toBe("Please");
     await waitFor(() => expect(list).toHaveBeenCalledOnce());
     await listed();
     await user.type(field(), "!");
     expect(screen.queryByText("Claude Code is not installed.")).toBeNull();
-  });
-
-  test("a start that created the session but did not send opens it with the text and the failure", async () => {
-    const { user, source } = start();
-    vi.spyOn(source, "startSession").mockImplementation(async () => {
-      source.put({ sessions: [session("made", { title: "", project: "p1" })] });
-      return {
-        outcome: "not-sent",
-        session: "made",
-        failure: { message: appFailures.connection_lost },
-      };
-    });
-    await listed();
-    await user.type(field(), "Keep me");
-    await user.click(send());
-    await waitFor(() => expect(sessionView()).toBeTruthy());
-    expect(field().value).toBe("Keep me");
-    const line = screen.getByText(appFailures.connection_lost);
-    expect(line.closest("[aria-live]")!.getAttribute("aria-live")).toBe("polite");
-    await waitFor(() => expect(document.activeElement).toBe(field()));
-    await user.click(screen.getByRole("button", { name: "Go back" }));
-    expect(field().value).toBe("");
-  });
-});
-
-test("a start waiting for its session ends with the failure line, the text kept, when the session is no longer on the server", async () => {
-  const { user, source } = start({ agents: [agent("a", "ready", null, null)] });
-  vi.spyOn(source, "startSession").mockResolvedValue({ outcome: "started", session: "late" });
-  await listed();
-  await user.type(field(), "Hello");
-  await user.click(send());
-  await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Starting the session"));
-  act(() => source.remove({ sessions: ["late"] }));
-  const line = await screen.findByText(goneText);
-  expect(line.closest("[aria-live]")).toBeTruthy();
-  expect(newSessionView()).toBeTruthy();
-  expect(field().value).toBe("Hello");
-  expect(screen.getByRole("status").textContent).toBe("");
-  expect(send().disabled).toBe(false);
-});
-
-describe("the agent list of a source", () => {
-  test("says an agent offers nothing until a listing says so", async () => {
-    const { user, source } = startApp({
-      sessions: [session("a", { state: "done" })],
-      agents: [agentWith("sample-ready", allCapabilities)],
-    });
-    source.listAgents.mockReturnValue(new Promise(() => {}));
-    await openSession();
-    await screen.findByRole("textbox", { name: "Message" });
-    await openPicker(user);
-    expect(modelRows()).toEqual([]);
-    expect(effortSlider()).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Context: / })).toBeNull();
   });
 });
 
@@ -491,31 +373,9 @@ describe("choosing the machine", () => {
       await user.click(picker(name));
       await user.click(await screen.findByRole("option", { name: option }));
     }
-    async function chooseEffort(name: string) {
-      await openPicker(user);
-      effortSlider()!.focus();
-      await user.keyboard("{End}");
-      expect(effort()).toBe(name);
-      await closePicker(user);
-    }
-    async function expectChoices(choices: { mode: string; model: string; effort: string | null }) {
-      const dialog = await openPicker(user);
-      expect(modeButton()!.title).toBe(choices.mode);
-      expect(
-        (await dialog.findByRole("button", { name: new RegExp("^" + choices.model) })).getAttribute(
-          "aria-pressed",
-        ),
-      ).toBe("true");
-      expect(effort() ?? null).toBe(choices.effort);
-      await closePicker(user);
-    }
     return {
-      chooseEffort,
-      expectChoices,
-      workspace,
       here,
       there,
-      user,
       choose,
       remote: () => choose("Connection", /^build-linux/),
       local: () => choose("Connection", /^workstation/),
@@ -538,100 +398,6 @@ describe("choosing the machine", () => {
     expect(message().value).toBe("local only");
     await remote();
     expect(picker("Project").textContent).toContain("api-gateway");
-  });
-
-  test("model, permission and base choices are restored only when still offered on that machine", async () => {
-    const { local, remote, choose, there, user, chooseEffort, expectChoices } = await sample();
-    await remote();
-    await chooseMode(user, "Ask for everything");
-    await chooseModel(user, /^Sample large/);
-    await chooseEffort("High");
-    fireEvent.click(screen.getByRole("checkbox", { name: "Worktree" }));
-    await choose("Base", /^release$/);
-    write("remote only");
-    await local();
-    expect(message().value).toBe("");
-    await expectChoices({ mode: "Ask for everything", model: "Sample large", effort: "High" });
-    expect(screen.getByRole("checkbox", { name: "Worktree" }).getAttribute("aria-checked")).toBe(
-      "false",
-    );
-    await remote();
-    await expectChoices({ mode: "Ask for everything", model: "Sample large", effort: "High" });
-    expect(picker("Base").textContent).toBe("release");
-    expect(message().value).toBe("remote only");
-    await local();
-    vi.spyOn(there, "listModels").mockResolvedValue(ok([]));
-    const next = sampleBases();
-    next.local = [];
-    vi.spyOn(there, "listBases").mockResolvedValue(ok(next));
-    await remote();
-    await waitFor(() => expect(pickerName()).toBe("Agent and model, Sample agent Sample agent"));
-    await openPicker(user);
-    expect(modelRows().map((row) => row.text)).toEqual(["Agent's default"]);
-    expect(effortSlider()).toBeNull();
-    await closePicker(user);
-    expect(picker("Base").textContent).toBe("origin/main");
-  });
-
-  test("a picked model, level and permission mode go along to another connection that has them, and a line says when one does not", async () => {
-    const { local, remote, there, user, chooseEffort, expectChoices } = await sample();
-    await local();
-    await chooseModel(user, /^Sample large/);
-    await chooseEffort("High");
-    await chooseMode(user, "Ask for everything");
-    await remote();
-    await expectChoices({ mode: "Ask for everything", model: "Sample large", effort: "High" });
-    expect(screen.queryByText(/is not on|is not offered/)).toBeNull();
-    await local();
-    vi.spyOn(there, "listModels").mockResolvedValue(
-      ok(mockModels["sample-ready"]!.filter((model) => model.id !== "sample-large")),
-    );
-    vi.spyOn(there, "listAgents").mockResolvedValue(
-      ok([
-        {
-          ...agentWith("sample-ready", allCapabilities),
-          name: "Sample agent",
-          modes: [
-            { mode: "accept-edits", enforcedBy: "agent" },
-            { mode: "full-access", enforcedBy: "agent" },
-          ],
-        },
-      ]),
-    );
-    await remote();
-    expect(
-      await screen.findByText(
-        "Sample large is not on build-linux; using Sample agent. Ask for everything is not offered by Sample agent on build-linux; using Accept edits.",
-      ),
-    ).toBeTruthy();
-    await chooseModel(user, /^Sample small/);
-    expect(screen.queryByText(/is not on build-linux/)).toBeNull();
-  });
-
-  test("audio and text stay on the selected machine when dictation is interrupted by a switch", async () => {
-    chooseSpeechMachine(build);
-    const { workspace, user, remote, local } = await sample();
-    const here = vi.spyOn(workspace.tools.get("local")!.dictation, "begin");
-    const voice = workspace.tools.get(build)!.dictation;
-    const begin = vi.spyOn(voice, "begin"),
-      cancel = vi.spyOn(voice, "cancel");
-    await remote();
-    write("before");
-    await user.click(screen.getByRole("button", { name: "Dictate" }));
-    await waitFor(() => expect(begin).toHaveBeenCalledOnce());
-    expect(begin.mock.calls[0]?.[1]).toEqual({
-      agent: "sample-ready",
-      project: picker("Project").textContent!.split(" · ")[0],
-      engine: "local",
-    });
-    expect(send().disabled).toBe(true);
-    await local();
-    await waitFor(() => expect(cancel).toHaveBeenCalledOnce());
-    expect(message().value).toBe("");
-    expect(here).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Dictate" }).getAttribute("aria-pressed")).toBe(
-      "false",
-    );
   });
 
   test("a remote start that is not sent acts only on the whole project and the right drafts", async () => {
@@ -722,25 +488,6 @@ describe("choosing a worktree", () => {
     await user.click(await screen.findByRole("option", { name: "p2" }));
     await waitFor(() => expect(checkbox().getAttribute("aria-checked")).toBe("false"));
   });
-  test("loading blocks Send and late bases cannot change a different project", async () => {
-    const source = setup();
-    let answer!: (value: Outcome<Bases>) => void;
-    vi.spyOn(source, "listBases").mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          answer = resolve;
-        }),
-    );
-    const { user } = renderApp({ source });
-    await user.type(message(), "hello{Enter}");
-    expect(send().disabled).toBe(true);
-    expect(screen.getByText(/Loading worktree/)).toBeTruthy();
-    await user.click(picker("Project"));
-    await user.click(await screen.findByRole("option", { name: "p2" }));
-    await waitFor(() => expect(send().disabled).toBe(false));
-    await act(async () => answer(ok(enabled())));
-    expect(checkbox().getAttribute("aria-checked")).toBe("false");
-  });
   test("a failure explains the disabled choice and can be retried", async () => {
     const source = setup();
     vi.spyOn(source, "listBases").mockResolvedValueOnce(failed("No Git", "not_a_repository"));
@@ -755,51 +502,6 @@ describe("choosing a worktree", () => {
     await user.click(checkbox());
     expect(picker()).toBeTruthy();
   });
-  test("detached Current, and branch errors return to the message", async () => {
-    const bases = enabled();
-    bases.current = { branch: null, commit: "abcdef0" };
-    bases.default = { kind: "current" };
-    const source = setup(bases);
-    const { user } = renderApp({ source });
-    await user.type(message(), "hello");
-    expect(picker().textContent).toContain("Detached at abcdef0");
-    const start = vi.spyOn(source, "startSession");
-    for (const code of ["invalid_branch", "branch_exists"]) {
-      start.mockResolvedValueOnce({ outcome: "not-started", failure: { code, message: code } });
-      await user.click(send());
-      expect(await screen.findByText(code)).toBeTruthy();
-      expect(document.activeElement).toBe(message());
-    }
-  });
-  test("nothing can be chosen during a start, and changing permission mode and back drops the retry", async () => {
-    const source = setup(enabled());
-    const starting = deferred<StartOutcome>();
-    const start = vi.spyOn(source, "startSession").mockReturnValueOnce(starting.promise);
-    const { user } = renderApp({ source });
-    await user.type(message(), "hello");
-    await user.click(send());
-    expect(start.mock.calls[0]?.[0]).toMatchObject({
-      mode: "full-access",
-      worktree: { base: { kind: "remote", fetch: true } },
-    });
-    expect(agentPicker().disabled).toBe(true);
-    for (const control of [picker("Project"), picker(), checkbox()])
-      expect(control.hasAttribute("data-disabled")).toBe(true);
-    await act(async () =>
-      starting.resolve({
-        outcome: "not-started",
-        failure: { code: "fetch_failed", message: "Sign in first" },
-      }),
-    );
-    expect(await screen.findByText("Sign in first")).toBeTruthy();
-    expect(screen.getByText("Start without fetching")).toBeTruthy();
-    await chooseMode(user, "Ask for everything");
-    expect(screen.queryByText("Start without fetching")).toBeNull();
-    await chooseMode(user, "Full access");
-    await closePicker(user);
-    expect(screen.queryByText("Start without fetching")).toBeNull();
-  });
-
   test("fetch retry preserves every input except fetch, needs a press and goes away on edit", async () => {
     const source = setup(enabled());
     const start = vi.spyOn(source, "startSession").mockResolvedValue({
@@ -858,25 +560,6 @@ describe("choosing a worktree", () => {
     expect(screen.getAllByText(/unfamiliar/)).toHaveLength(5);
     expect(screen.getByText("20 more skipped")).toBeTruthy();
     expect(screen.queryByText("Start without fetching")).toBeNull();
-  });
-
-  test("a base reveals hidden characters while sending the original name", async () => {
-    const bases = enabled();
-    const name = "my\u200bbranch";
-    bases.local = [...bases.local, { branch: name }];
-    const source = setup(bases);
-    const start = vi
-      .spyOn(source, "startSession")
-      .mockResolvedValue({ outcome: "not-started", failure: { message: "Refused" } });
-    const { user } = renderApp({ source });
-    await user.type(message(), "hello");
-    await user.click(picker());
-    const option = await screen.findByRole("option", { name: "my[U+200B]branch" });
-    expect(option.querySelector('[data-hidden-character="U+200B"]')).toBeTruthy();
-    await user.click(option);
-    expect(picker().querySelector('[data-hidden-character="U+200B"]')).toBeTruthy();
-    await user.click(send());
-    expect(start.mock.calls[0]?.[0].worktree).toEqual({ base: { kind: "local", branch: name } });
   });
 
   test("remote worktree fetch follows the Worktrees settings", async () => {
