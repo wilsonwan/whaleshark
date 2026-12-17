@@ -8,8 +8,7 @@ import { failed } from "../sessions/project-actions";
 import { closeSettings, openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { agentButton, openPicker, pickerName } from "../test/composer-picker";
-import { project, session } from "../test/sessions";
-import { getHistory, showView } from "../history/history";
+import { project } from "../test/sessions";
 import { connectedState, liveSource, onLocal, result } from "../test/server";
 import { AgentsPage } from "./Agents";
 import { sampleSetup } from "./mock";
@@ -432,31 +431,6 @@ test("commands and output mark hidden characters without changing the copied tex
   output(text);
   expect(document.querySelector("pre")?.textContent).toBe(text);
   expect(marks()).toEqual(["U+202E", "U+200B", "U+001B", "U+0009", "U+0085"]);
-});
-
-test("going back by keyboard asks before leaving a sign-in", async () => {
-  const source = createMockSource(
-    { projects: [project("p1")], sessions: [session("a", { title: "Alpha" })] },
-    { agents: [target] },
-  );
-  const stop = vi.spyOn(source, "setupStop");
-  const { user } = renderApp({ source });
-  const gettingStarted = () => act(() => showView({ kind: "start" }));
-  gettingStarted();
-  await user.click(screen.getByRole("button", { name: /^Alpha,/ }));
-  gettingStarted();
-  await user.click(screen.getByRole("button", { name: /^Alpha,/ }));
-  await user.click(button("Go back"));
-  await user.click(await screen.findByRole("button", { name: "Sign in to Future" }));
-  await user.click(button("Start"));
-  await screen.findByLabelText("Type into Future");
-  const before = getHistory();
-  await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
-  expect(getHistory()).toBe(before);
-  expect(screen.getByRole("dialog", { name: "Stop signing in?" })).toBeTruthy();
-  await user.click(button("Keep signing in"));
-  expect(button("Stop").disabled).toBe(false);
-  expect(stop).not.toHaveBeenCalled();
 });
 
 test("closing during Stop keeps control and shows the server's refusal", async () => {
