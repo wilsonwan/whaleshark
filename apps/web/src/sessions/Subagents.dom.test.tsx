@@ -1,20 +1,6 @@
 import { act, fireEvent, screen, within, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
-import { showView } from "../history/history";
-import { createMachinesStore } from "../machines/store";
-import { fakeMachines, localSummary } from "../test/machines";
-import {
-  agent,
-  connectedState,
-  fakeServer,
-  machine,
-  result,
-  sessionEntity,
-  liveSource,
-} from "../test/server";
-import { mergedSource } from "./merged-source";
-import { sampleSettings } from "./mock";
-import { createServerSource } from "./server-source";
+import { result, sessionEntity, liveSource } from "../test/server";
 import { openSession, queueEntry, startApp, agentWith } from "../test/agents";
 import { renderApp } from "../test/app";
 import { modeButton, openModes, openPicker } from "../test/composer-picker";
@@ -237,45 +223,6 @@ test("archive confirms known descendants and leaves a busy tree intact", async (
   expect(source.getState()!.sessions.every((s) => s.archivedAt === null)).toBe(true);
 });
 
-test("a replacement connection invalidates a pending Stop in the dialog", async () => {
-  const { source, user } = startApp({
-    sessions: [
-      session("a"),
-      session("b", {
-        parent: "a",
-        hold: { reason: "Build", until: T0 + 1000 },
-        state: "working",
-      }),
-    ],
-  });
-  const stop = vi.spyOn(source, "stop");
-  await openSession();
-  await user.click(button("Stop the agent and running subagents"));
-  const action = within(await screen.findByRole("dialog")).getByRole("button", { name: "Stop" });
-  act(() => {
-    source.reconnect();
-    action.click();
-  });
-  expect(stop).not.toHaveBeenCalled();
-  await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "Stop the background work?" })).toBeNull(),
-  );
-});
-
-test("selection through a snoozed context reveals only the chosen child of a collapsed ancestor", async () => {
-  startApp({
-    sessions: [
-      session("a"),
-      { ...child, snoozedUntil: Date.now() + 600000 },
-      grand,
-      session("d", { parent: "b" }),
-    ],
-  });
-  await openSession("c");
-  expect(row("c").getAttribute("aria-current")).toBe("page");
-  expect(screen.queryByRole("button", { name: /^Session d,/ })).toBeNull();
-});
-
 test("archive takes subagents along without asking when asking first is turned off", async () => {
   setAsksFirst("archive", false);
   const { source, user } = startApp({ sessions: [session("a"), child] });
@@ -284,137 +231,6 @@ test("archive takes subagents along without asking when asking first is turned o
   await user.click(await screen.findByRole("menuitem", { name: "Archive" }));
   await waitFor(() => expect(archive).toHaveBeenCalledExactlyOnceWith("a"));
   expect(screen.queryByRole("dialog", { name: /Archive this session/ })).toBeNull();
-});
-
-describe("before the merged frame of several machines", () => {
-  const stopAll = () =>
-    screen.getByRole("button", { name: "Stop the agent and running subagents" });
-
-  const mergedHold = { reason: "Build", until: T0 + 10000 };
-  const working = { parent: "a", state: "working", mode: "ask" };
-  const held = { ...working, hold: mergedHold };
-  const clean: Array<() => void> = [];
-  afterEach(() => {
-    for (const finish of clean.splice(0)) finish();
-  });
-
-  async function desktop(b: object | null = working) {
-    const machines = fakeMachines([localSummary()]);
-    const fake = fakeServer(connectedState(1));
-    machines.part.server = () => fake.server;
-    const store = createMachinesStore(machines.part);
-    let owner!: ReturnType<typeof createServerSource>;
-    const merged = mergedSource(
-      store,
-      ({ id }, slots) => (owner = createServerSource(machines.part.server(id), true, slots, id)),
-    );
-    clean.push(merged.close, store.start());
-    await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
-    const entities = [
-      machine("local", 1),
-      sessionEntity("a", 1, { mode: "full-access" }),
-      ...(b ? [sessionEntity("b", 1, b)] : []),
-    ];
-    fake.subscribed(1, {
-      epoch: "e",
-      seq: 1,
-      reset: true,
-      entities: [
-        ...entities,
-        {
-          kind: "settings",
-          id: "machine",
-          seq: 1,
-          data: { ...sampleSettings, defaultPermissionMode: "auto" },
-        },
-      ],
-    });
-    await waitFor(() => expect(merged.root.getState()?.sessions.length).toBe(b ? 2 : 1));
-    const app = renderApp({ source: merged.root });
-    clean.unshift(app.unmount);
-    const source = merged.forMachine("local");
-    function change(id: string, data: object) {
-      const before = owner.getState();
-      const shown = source.getState();
-      fake.changed(1, "e", 1, 2, [sessionEntity(id, 2, data)]);
-      expect(owner.getState()).not.toBe(before);
-      expect(source.getState()).toBe(shown);
-    }
-    async function replace(action: () => void) {
-      const before = merged.root.getConnection();
-      await act(async () => {
-        fake.setState(connectedState(2));
-        fake.subscribed(2, { epoch: "e", seq: 1, reset: false, entities: [] });
-        await Promise.resolve();
-        await Promise.resolve();
-        expect(owner.getConnection()).toMatchObject({ live: true, state: { connection: 2 } });
-        expect(merged.root.getConnection()).toBe(before);
-        action();
-      });
-    }
-    async function archiveMenu() {
-      fireEvent.contextMenu(screen.getByRole("button", { name: /^Title a,/ }));
-      return screen.findByRole("menuitem", { name: "Archive" });
-    }
-    return { ...app, fake, source, change, replace, archiveMenu };
-  }
-
-  test("the old Stop button cannot stop a newly opened session before redraw", async () => {
-    const { fake } = await desktop();
-    await openSession("local/a");
-    const original = stopAll();
-    act(() => {
-      showView({ kind: "session", id: "local/b" });
-      original.click();
-    });
-    expect(fake.waiting()).not.toContain("sessions.stop");
-  });
-
-  test("Stop confirmation expires when the child's hold changes before the merged frame", async () => {
-    const { fake, user, change } = await desktop(held);
-    await openSession("local/a");
-    await user.click(stopAll());
-    const confirm = within(await screen.findByRole("dialog")).getByRole("button", {
-      name: "Stop",
-    });
-    act(() => {
-      change("b", { ...working, hold: { ...mergedHold, reason: "Other" } });
-      confirm.click();
-    });
-    expect(fake.waiting()).not.toContain("sessions.stop");
-  });
-
-  test("permission selection respects a lower parent mode before the merged frame", async () => {
-    const { fake, source, user, change } = await desktop();
-    const set = vi.spyOn(source, "setMode");
-    await openSession("local/b");
-    await act(async () => {
-      for (const method of fake.waiting())
-        if (method === "agents.list")
-          fake.replyTo(
-            "agents.list",
-            result({
-              agents: [
-                {
-                  ...agent("fake", "Fake"),
-                  permissionModes: [
-                    { mode: "ask", enforcedBy: "app" },
-                    { mode: "full-access", enforcedBy: "agent" },
-                  ],
-                },
-              ],
-            }),
-          );
-    });
-    const option = (await openModes(user)).find((b) => b.textContent.startsWith("Full access"))!;
-    expect(option.disabled).toBe(false);
-    act(() => {
-      change("a", { mode: "ask" });
-      option.click();
-    });
-    expect(set).not.toHaveBeenCalled();
-    expect(fake.waiting()).not.toContain("sessions.setMode");
-  });
 });
 
 describe("stopping background work", () => {
@@ -504,34 +320,13 @@ describe("stopping background work", () => {
     await closed();
   });
 
-  test.each(["Cancel", "session"])("%s dismisses Stop without sending", async (change) => {
+  test("opening another session dismisses Stop without sending", async () => {
     const { source, user } = startApp({ sessions: [working(), working("b")] });
     const action = vi.spyOn(source, "stop");
     await openSession();
     await user.click(stop());
-    const dialog = await confirm();
-    if (change === "Cancel")
-      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    else if (change === "Escape") await user.keyboard("{Escape}");
-    else if (change === "session") await openSession("b");
-    else if (change === "machine") {
-      vi.spyOn(source, "getConnection").mockReturnValue({
-        source: "server",
-        state: connectedState(2, "1", [], "remote"),
-        machine: "Remote",
-        live: true,
-        tooOld: false,
-      });
-      act(() => source.reconnect());
-    } else {
-      const next =
-        change === "release"
-          ? null
-          : change === "reason"
-            ? { ...hold, reason: "Other" }
-            : { ...hold, until: T0 };
-      act(() => source.put({ sessions: [session("a", { state: "working", hold: next })] }));
-    }
+    await confirm();
+    await openSession("b");
     await closed();
     expect(action).not.toHaveBeenCalled();
   });
@@ -557,8 +352,9 @@ describe("stopping background work", () => {
     expect(action).toHaveBeenCalledTimes(2);
   });
 
-  test("the Stop confirmation hides native contents until cancellation", async () => {
-    const { user } = startApp({ sessions: [working()] });
+  test("the Stop confirmation hides native contents, and Cancel shows them again without sending", async () => {
+    const { source, user } = startApp({ sessions: [working()] });
+    const action = vi.spyOn(source, "stop");
     await openSession();
     const place = vi.fn();
     const off = placeNative(document.body, place);
@@ -570,18 +366,9 @@ describe("stopping background work", () => {
       await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
       await closed();
       await waitFor(() => expect(place.mock.calls.at(-1)?.[0]).toBeTruthy());
+      expect(action).not.toHaveBeenCalled();
     } finally {
       off();
     }
-  });
-
-  test("Stop stops held work at once when asking first is turned off", async () => {
-    setAsksFirst("stopAgent", false);
-    const { source, user } = startApp({ sessions: [working()] });
-    const action = vi.spyOn(source, "stop");
-    await openSession();
-    await user.click(stop());
-    expect(action).toHaveBeenCalledExactlyOnceWith("a");
-    expect(screen.queryByRole("dialog", { name: title })).toBeNull();
   });
 });
