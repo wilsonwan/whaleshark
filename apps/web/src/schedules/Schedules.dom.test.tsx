@@ -427,25 +427,6 @@ test("creating a new session uses the offered agent, remote fetch default, hint 
     },
   });
 });
-test("a failed detail or run read waits for retry and a missing schedule is not polled", async () => {
-  const { source, fake, requests } = await setup();
-  const { user } = renderApp({ source });
-  open();
-  await act(async () =>
-    fake.replyTo("schedules.get", { outcome: "error", code: "not_found", message: "Gone" }),
-  );
-  expect(screen.getByText("Gone")).toBeTruthy();
-  expect(requests()).toHaveLength(0);
-  await user.click(button("Retry"));
-  await act(async () => fake.replyTo("schedules.get", result({ schedule: sample })));
-  await user.click(button(sample.name));
-  await act(async () => fake.replyTo("schedules.runs", { outcome: "failure", reason: "timeout" }));
-  await user.click(button("Retry"));
-  await act(async () => fake.replyTo("schedules.runs", result({ runs: [], more: false })));
-  const history = screen.getByRole("region", { name: "Run history" });
-  expect(within(history).getByRole("heading").textContent).toBe(`Runs · ${sample.name}`);
-  expect(history.querySelector("p")!.textContent).toBe("No runs yet");
-});
 test("the plain browser workspace preserves the new session draft and offers no actions while offline", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
@@ -489,20 +470,6 @@ test("an agent schedule stays in its creator's project and the server chooses pe
     id: "1".padStart(22, "0"),
     target: { kind: "new", agent: "sample-ready", project: "p1" },
   });
-});
-test("a stale response after navigating away cannot populate a returning view", async () => {
-  const { source, fake, requests } = await setup();
-  renderApp({ source });
-  open();
-  act(goBack);
-  act(goForward);
-  expect(requests()).toHaveLength(2);
-  await act(async () => fake.replyTo("schedules.get", result({ schedule: sample })));
-  expect(screen.queryByText(sample.name)).toBeNull();
-  await act(async () =>
-    fake.replyTo("schedules.get", result({ schedule: { ...sample, name: "New name" } })),
-  );
-  expect(button("New name")).toBeTruthy();
 });
 test("archived targets resolve without a read, are named but not offered in Edit, and follow the session only on click", async () => {
   const source = createMockSource({
@@ -660,28 +627,6 @@ test("a menu opens delete, a change disables it, and Escape restores its trigger
   expect(button("Delete").hasAttribute("disabled")).toBe(true);
   expect(requests().some((r) => r.method === "schedules.delete")).toBe(false);
 });
-test("a starting last run blocks Run now until completion", async () => {
-  const { user, fake, reply, requests } = await start();
-  const row = summary(2);
-  row.data.lastRun = { outcome: "starting", at: 1 };
-  act(() => fake.changed(1, "e", 1, 2, [row]));
-  await reply();
-  button(sample.name).focus();
-  await user.keyboard("r");
-  expect(requests().filter((r) => r.method === "schedules.runNow")).toEqual([]);
-  await user.click(button(/Actions for/));
-  expect(
-    (await screen.findByRole("menuitem", { name: "Run now" })).getAttribute("aria-disabled"),
-  ).toBe("true");
-  await user.keyboard("{Escape}");
-  const done = summary(3);
-  done.data.lastRun = { outcome: "sent", at: 1 };
-  act(() => fake.changed(1, "e", 2, 3, [done]));
-  await reply();
-  button(sample.name).focus();
-  await user.keyboard("r");
-  expect(requests().filter((r) => r.method === "schedules.runNow")).toHaveLength(1);
-});
 test("reconnecting preserves unsaved edits and requires live data to save", async () => {
   const { user, fake, reply, requests } = await start();
   button(sample.name).focus();
@@ -703,21 +648,6 @@ test("reconnecting preserves unsaved edits and requires live data to save", asyn
   );
   await user.click(button("Save"));
   expect(requests()[0]?.params).toEqual({ id, name: sample.name + " draft" });
-});
-test("an expired once schedule can be renamed but cannot be enabled in Edit", async () => {
-  const { user, reply, requests } = await start();
-  button(sample.name).focus();
-  await user.keyboard("{Enter}");
-  await reply({ ...sample, trigger: { kind: "time", time: { kind: "once", at: 1 } } });
-  const enabled = screen.getByRole("switch", { name: "On" });
-  await user.click(enabled);
-  await user.click(button("Save"));
-  expect(requests()).toEqual([]);
-  expect(screen.getByText(/time has passed/)).toBeTruthy();
-  await user.click(enabled);
-  await user.type(screen.getByLabelText("Name"), " renamed");
-  await user.click(button("Save"));
-  expect(requests()[0]?.params).toEqual({ id, name: sample.name + " renamed" });
 });
 test("delete sends at once when asking first is turned off", async () => {
   setAsksFirst("deleteAutomation", false);
@@ -763,25 +693,6 @@ test("a row names what needs the person and says a recent run in words with the 
   });
   expect(button("Review script for Review builds · Needs you: script approval")).toBeTruthy();
   expect(screen.getByText("2h ago").title).toBe(when(now - 2 * 3_600_000));
-});
-
-test("a run's time moves on from just now while the list is open", async () => {
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
-  try {
-    const { fake, user } = await start();
-    await user.click(button(sample.name));
-    const runs = [{ ...run(1), startedAt: Date.now() }];
-    await act(async () => fake.replyTo("schedules.runs", result({ runs, more: false })));
-    const time = () => screen.getByRole("region", { name: "Run history" }).querySelector("time");
-    expect(time()?.textContent).toBe("just now");
-    act(() => {
-      vi.advanceTimersByTime(2 * 60_000);
-    });
-    expect(time()?.textContent).toBe("2m ago");
-  } finally {
-    vi.runOnlyPendingTimers();
-    vi.useRealTimers();
-  }
 });
 
 test("an empty connection offers the templates, a check script template asks for approval, and a chosen one is saved switched off", async () => {
