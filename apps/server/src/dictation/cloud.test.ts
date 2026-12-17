@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { join } from "node:path";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { afterAll, afterEach, expect, test, vi } from "vite-plus/test";
 import {
   begin,
   closeDictations,
@@ -24,10 +24,14 @@ import { testDictation } from "./test-dictation.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 const servers: Awaited<ReturnType<typeof startProvider>>[] = [];
+let shared: ReturnType<typeof setup> | undefined;
 afterEach(async () => {
   vi.restoreAllMocks();
   await closeDictations();
   for (const server of servers.splice(0)) await server.close();
+});
+afterAll(async () => {
+  await shared?.close();
 });
 
 const provider = "custom";
@@ -37,11 +41,11 @@ const twoPieces = join16(firstPiece, speech(4000));
 async function world(
   answer: Parameters<typeof startProvider>[0],
   fallback = false,
-  options?: Parameters<typeof setup>[0],
+  options?: Parameters<typeof setup>[0] | "shared",
 ) {
   const server = await startProvider(answer);
   servers.push(server);
-  const made = setup(options);
+  const made = options === "shared" ? (shared ??= setup({ kept: true })) : setup(options);
   const client = made.connect();
   const address = server.origin + "/v1";
   await made.dictation.configure({
@@ -60,12 +64,16 @@ async function world(
   return { ...made, client, server, address, allow, setKey, start };
 }
 
-async function pending(fallback = false, audio = firstPiece) {
+async function pending(fallback = false, audio = firstPiece, options?: "shared") {
   const replies: ServerResponse[] = [];
-  const made = await world((request, response) => {
-    request.resume();
-    replies.push(response);
-  }, fallback);
+  const made = await world(
+    (request, response) => {
+      request.resume();
+      replies.push(response);
+    },
+    fallback,
+    options,
+  );
   const session = made.start();
   session.send(audio, 16_000);
   await until(() => expect(replies.length).toBeGreaterThanOrEqual(1));
@@ -192,13 +200,17 @@ test("a saved address must be allowed and a custom model and address are require
 
 test("the hold sends its word list and chosen model only while consent is stored", async () => {
   const bodies: string[] = [];
-  const { dictation, dataDir, allow, setKey, server } = await world(async (req, res) => {
-    let body = "";
-    req.setEncoding("utf8");
-    for await (const part of req) body += part;
-    bodies.push(body);
-    res.end('{"text":"recognized"}');
-  });
+  const { dictation, dataDir, allow, setKey, server } = await world(
+    async (req, res) => {
+      let body = "";
+      req.setEncoding("utf8");
+      for await (const part of req) body += part;
+      bodies.push(body);
+      res.end('{"text":"recognized"}');
+    },
+    false,
+    "shared",
+  );
   setKey();
   await expect(dictation.open()).rejects.toMatchObject({ code: "cloud_consent_needed" });
   allow();
@@ -251,12 +263,17 @@ test("two pieces cut together upload one at a time before a provider change take
 
 test("cleaning an error for the log cannot reassemble a key", async () => {
   const key = randomUUID().replace("-", "?");
-  const { client, allow, logs } = await world((request, response) => {
-    request.resume();
-    response
-      .writeHead(500)
-      .end(JSON.stringify({ error: { message: `Bad ${key.replace("?", "🐳")}` } }));
-  });
+  const { client, allow, logs } = await world(
+    (request, response) => {
+      request.resume();
+      response
+        .writeHead(500)
+        .end(JSON.stringify({ error: { message: `Bad ${key.replace("?", "🐳")}` } }));
+    },
+    false,
+    "shared",
+  );
+  const earlier = logs.length;
   allow();
   client.call("dictation.setKey", { provider, key });
   const session = begin(client);
@@ -265,11 +282,11 @@ test("cleaning an error for the log cannot reassemble a key", async () => {
   const end = await session.untilEnded();
   expect(end.message?.includes(key)).toBe(false);
   expect(logs.some((line) => line.includes(key))).toBe(false);
-  expect(logs.some((line) => line.endsWith("Custom failed: HTTP 500"))).toBe(true);
+  expect(logs.slice(earlier).some((line) => line.endsWith("Custom failed: HTTP 500"))).toBe(true);
 });
 
 test("removing a key lets the current request finish but stops the next piece and next begin", async () => {
-  const { session, client, server, first, dataDir } = await pending();
+  const { session, client, server, first, dataDir } = await pending(false, firstPiece, "shared");
   client.call("dictation.removeKey", { provider });
   expect(existsSync(join(dataDir, "dictation", "keys", provider))).toBe(false);
   session.send(speech(1000));
@@ -287,7 +304,11 @@ test("removing a key lets the current request finish but stops the next piece an
 test.each(["withdraw", "timeout"])(
   "%s closes the open request without a retry or fallback",
   async (reason) => {
-    const { session, client, connect, first, clock, server } = await pending(reason !== "timeout");
+    const { session, client, connect, first, clock, server } = await pending(
+      reason !== "timeout",
+      firstPiece,
+      "shared",
+    );
     const closed = new Promise<void>((resolve) => first.once("close", resolve));
     session.send(speech(1000));
     if (reason === "withdraw") connect().call("dictation.consent", { provider, given: false });
@@ -306,10 +327,14 @@ test.each(["withdraw", "timeout"])(
 test.each(["off", "on"])(
   "fallback %s applies to the failed piece and all later pieces",
   async (mode) => {
-    const { start, client, connect, server } = await world((req, res) => {
-      req.resume();
-      res.writeHead(429).end();
-    }, mode !== "off");
+    const { start, client, connect, server } = await world(
+      (req, res) => {
+        req.resume();
+        res.writeHead(429).end();
+      },
+      mode !== "off",
+      mode === "off" ? "shared" : undefined,
+    );
     const other = connect();
     other.call("dictation.subscribe");
     const session = start();
