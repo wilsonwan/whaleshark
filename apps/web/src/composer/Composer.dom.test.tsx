@@ -7,6 +7,7 @@ import { agentWith, allCapabilities, deferred, openSession, startApp } from "../
 import { renderApp } from "../test/app";
 import { requestOf } from "../test/requests";
 import { needing, openItem, project, session } from "../test/sessions";
+import { hoverForTooltip } from "../test/tooltip";
 import { getDraft } from "./drafts";
 
 const quietAgent: MockOptions = { agent: { reply: () => [], followUp: () => [] } };
@@ -24,18 +25,6 @@ const userMessages = () =>
   within(screen.getByRole("region", { name: "Conversation" }))
     .queryAllByRole("article", { name: "You" })
     .map((article) => article.textContent);
-
-async function hoverForTooltip(element: Element) {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  try {
-    fireEvent.pointerEnter(element, { pointerType: "mouse" });
-    fireEvent.mouseEnter(element);
-    fireEvent.mouseMove(element);
-    await act(async () => vi.advanceTimersByTime(1000));
-  } finally {
-    vi.useRealTimers();
-  }
-}
 
 describe("sending", () => {
   test("Enter sends the text trimmed; the field empties at once and keeps focus", async () => {
