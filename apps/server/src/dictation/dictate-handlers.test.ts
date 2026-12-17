@@ -1,7 +1,7 @@
 import { errorCode } from "@whaleshark/protocol";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import {
   base64,
   begin,
@@ -17,8 +17,6 @@ import { StepServer, waitGone } from "./engine-test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 
-afterEach(closeDictations);
-
 function world(options: SetupOptions = {}) {
   const made = setup({ device: "cpu", ...options });
   return { ...made, client: made.connect() };
@@ -30,18 +28,136 @@ function audioParams(dictation: string, seq: number, pcm: string) {
   return { dictation, seq, pcm };
 }
 
-describe("beginning", () => {
-  test("gives the id, the model that is chosen and whether it offers live text, at once", () => {
-    const { client } = world();
-    const reply = client.call("dictation.begin");
-    expect(reply.result).toEqual({
+describe("on one loaded engine", () => {
+  let shared: ReturnType<typeof setup>;
+  beforeAll(() => {
+    shared = setup({ device: "cpu" });
+  });
+  afterAll(closeDictations);
+
+  function onOneEngine() {
+    return { ...shared, client: shared.connect() };
+  }
+
+  test("beginning gives the id, the model that is chosen and whether it offers live text, at once", async () => {
+    const { client } = onOneEngine();
+    const started = begin(client);
+    expect(started.result).toEqual({
       dictation: expect.stringMatching(/^[0-9a-f-]{36}$/),
       model: "small",
       liveText: false,
     });
     const live = world({ model: "live" }).client;
     expect(live.call("dictation.begin").result).toMatchObject({ model: "live", liveText: true });
+    started.cancel();
+    await started.untilEnded();
   });
+
+  test("beginning a second dictation, from the same or another connection, is dictation_busy", async () => {
+    const { client, connect } = onOneEngine();
+    const first = begin(client);
+    expect(error(client.call("dictation.begin"))).toBe(errorCode.dictationBusy);
+    expect(error(connect().call("dictation.begin"))).toBe(errorCode.dictationBusy);
+    first.send(speech(1000));
+    first.finish();
+    await first.untilEnded();
+    const second = begin(connect());
+    expect(second.id).not.toBe(first.id);
+    second.cancel();
+    await second.untilEnded();
+  });
+
+  test("a call on a dictation that does not exist, has ended or belongs to another connection is not_found", async () => {
+    const { client, connect } = onOneEngine();
+    const other = connect();
+    const dictation = begin(client);
+    const params = audioParams(dictation.id, 0, base64(speech(200)));
+    for (const [method, body] of [
+      ["dictation.audio", params],
+      ["dictation.finish", { dictation: dictation.id }],
+      ["dictation.cancel", { dictation: dictation.id }],
+    ] as const) {
+      expect(error(other.call(method, body))).toBe(errorCode.notFound);
+      expect(error(client.call(method, { ...body, dictation: "no-such-dictation" }))).toBe(
+        errorCode.notFound,
+      );
+    }
+    expect(dictation.ended()).toEqual([]);
+    dictation.cancel();
+    await dictation.untilEnded();
+    for (const [method, body] of [
+      ["dictation.audio", params],
+      ["dictation.finish", { dictation: dictation.id }],
+      ["dictation.cancel", { dictation: dictation.id }],
+    ] as const) {
+      expect(error(client.call(method, body))).toBe(errorCode.notFound);
+    }
+  });
+
+  test("a call on a dictation: audio after a finish is not_found, and the finish still ends", async () => {
+    const { client } = onOneEngine();
+    const dictation = begin(client);
+    dictation.send(speech(1000));
+    expect(dictation.finish().result).toEqual({});
+    const reply = client.call("dictation.audio", audioParams(dictation.id, 5, base64(speech(200))));
+    expect(error(reply)).toBe(errorCode.notFound);
+    expect((await dictation.untilEnded()).reason).toBe("finished");
+    expect(dictation.texts()).toHaveLength(1);
+  });
+
+  test("a call on a dictation: a bad chunk is invalid_params and leaves the dictation running", async () => {
+    const { client } = onOneEngine();
+    const dictation = begin(client);
+    const odd = Buffer.alloc(3).toString("base64");
+    const big = Buffer.alloc(16_001 * 2).toString("base64");
+    for (const pcm of ["", odd, big, "not base64!", "AAA"]) {
+      const reply = client.call("dictation.audio", audioParams(dictation.id, 0, pcm));
+      expect(error(reply)).toBe(errorCode.invalidParams);
+    }
+    const largest = Buffer.alloc(16_000 * 2).toString("base64");
+    expect(client.call("dictation.audio", audioParams(dictation.id, 0, largest)).result).toEqual(
+      {},
+    );
+    expect(dictation.ended()).toEqual([]);
+    dictation.cancel();
+    await dictation.untilEnded();
+  });
+
+  test("a call on a dictation: a chunk out of order is audio_out_of_order, and cancels the dictation", async () => {
+    const { client, dictation: machine, recording } = onOneEngine();
+    const dictation = begin(client);
+    dictation.send(speech(200));
+    const reply = client.call("dictation.audio", audioParams(dictation.id, 2, base64(speech(200))));
+    expect(error(reply)).toBe(errorCode.audioOutOfOrder);
+    expect(await dictation.untilEnded()).toEqual({
+      dictation: dictation.id,
+      cleanUp: null,
+      reason: "cancelled",
+      message: null,
+    });
+    expect(recording()).toBeUndefined();
+    expect(machine.state().dictating).toBe(false);
+    expect(client.connection.subscriptions).toEqual([]);
+    const next = begin(client);
+    expect(next.id).not.toBe(dictation.id);
+    next.cancel();
+    await next.untilEnded();
+  });
+
+  test("a call on a dictation: the reply to a cancel comes before its end", async () => {
+    const { client } = onOneEngine();
+    const dictation = begin(client);
+    dictation.cancel();
+    await dictation.untilEnded();
+    const names = client.sent.map((message) =>
+      message.type === "event" ? message.name : message.type,
+    );
+    expect(names.indexOf("reply", names.length - 3)).toBeLessThan(names.indexOf("dictation.ended"));
+  });
+});
+
+describe("beginning", () => {
+  afterEach(closeDictations);
 
   test("never waits for the engine", async () => {
     const steps = await StepServer.start();
@@ -52,18 +168,6 @@ describe("beginning", () => {
     } finally {
       await steps.stop();
     }
-  });
-
-  test("a second dictation, from the same or another connection, is dictation_busy", async () => {
-    const { client, connect } = world();
-    const first = begin(client);
-    expect(error(client.call("dictation.begin"))).toBe(errorCode.dictationBusy);
-    expect(error(connect().call("dictation.begin"))).toBe(errorCode.dictationBusy);
-    first.send(speech(1000));
-    first.finish();
-    await first.untilEnded();
-    const second = begin(connect());
-    expect(second.id).not.toBe(first.id);
   });
 
   test("with no model downloaded is model_missing, and starts nothing", () => {
@@ -91,92 +195,9 @@ describe("beginning", () => {
   });
 });
 
-describe("a call on a dictation", () => {
-  test("that does not exist, has ended or belongs to another connection is not_found", async () => {
-    const { client, connect } = world();
-    const other = connect();
-    const dictation = begin(client);
-    const params = audioParams(dictation.id, 0, base64(speech(200)));
-    for (const [method, body] of [
-      ["dictation.audio", params],
-      ["dictation.finish", { dictation: dictation.id }],
-      ["dictation.cancel", { dictation: dictation.id }],
-    ] as const) {
-      expect(error(other.call(method, body))).toBe(errorCode.notFound);
-      expect(error(client.call(method, { ...body, dictation: "no-such-dictation" }))).toBe(
-        errorCode.notFound,
-      );
-    }
-    expect(dictation.ended()).toEqual([]);
-    dictation.cancel();
-    await dictation.untilEnded();
-    for (const [method, body] of [
-      ["dictation.audio", params],
-      ["dictation.finish", { dictation: dictation.id }],
-      ["dictation.cancel", { dictation: dictation.id }],
-    ] as const) {
-      expect(error(client.call(method, body))).toBe(errorCode.notFound);
-    }
-  });
-
-  test("audio after a finish is not_found, and the finish still ends", async () => {
-    const { client } = world();
-    const dictation = begin(client);
-    dictation.send(speech(1000));
-    expect(dictation.finish().result).toEqual({});
-    const reply = client.call("dictation.audio", audioParams(dictation.id, 5, base64(speech(200))));
-    expect(error(reply)).toBe(errorCode.notFound);
-    expect((await dictation.untilEnded()).reason).toBe("finished");
-    expect(dictation.texts()).toHaveLength(1);
-  });
-
-  test("a bad chunk is invalid_params and leaves the dictation running", () => {
-    const { client } = world();
-    const dictation = begin(client);
-    const odd = Buffer.alloc(3).toString("base64");
-    const big = Buffer.alloc(16_001 * 2).toString("base64");
-    for (const pcm of ["", odd, big, "not base64!", "AAA"]) {
-      const reply = client.call("dictation.audio", audioParams(dictation.id, 0, pcm));
-      expect(error(reply)).toBe(errorCode.invalidParams);
-    }
-    const largest = Buffer.alloc(16_000 * 2).toString("base64");
-    expect(client.call("dictation.audio", audioParams(dictation.id, 0, largest)).result).toEqual(
-      {},
-    );
-    expect(dictation.ended()).toEqual([]);
-  });
-
-  test("a chunk out of order is audio_out_of_order, and cancels the dictation", async () => {
-    const { client, dictation: machine, recording } = world();
-    const dictation = begin(client);
-    dictation.send(speech(200));
-    const reply = client.call("dictation.audio", audioParams(dictation.id, 2, base64(speech(200))));
-    expect(error(reply)).toBe(errorCode.audioOutOfOrder);
-    expect(await dictation.untilEnded()).toEqual({
-      dictation: dictation.id,
-      cleanUp: null,
-      reason: "cancelled",
-      message: null,
-    });
-    expect(recording()).toBeUndefined();
-    expect(machine.state().dictating).toBe(false);
-    expect(client.connection.subscriptions).toEqual([]);
-    expect(begin(client).id).not.toBe(dictation.id);
-  });
-
-  test("the reply to a cancel comes before its end", async () => {
-    const { client } = world();
-    const dictation = begin(client);
-    dictation.cancel();
-    await dictation.untilEnded();
-    const names = client.sent.map((message) =>
-      message.type === "event" ? message.name : message.type,
-    );
-    expect(names.indexOf("reply", names.length - 3)).toBeLessThan(names.indexOf("dictation.ended"));
-  });
-});
-
 describe("a connection that ends", () => {
+  afterEach(closeDictations);
+
   test("cancels its dictation at once, and another connection can begin one", async () => {
     const steps = await StepServer.start();
     try {
@@ -227,6 +248,8 @@ describe("a connection that ends", () => {
 });
 
 describe("a failure of the engine", () => {
+  afterEach(closeDictations);
+
   test("ends the dictation as failed after the text already sent, and the next dictation works", async () => {
     const { client, logs } = world({
       scripts: [{ name: "crash-on-transcribe", after: 1 }, { name: "echo" }],
@@ -290,6 +313,8 @@ describe("a failure of the engine", () => {
 });
 
 describe("the server stops", () => {
+  afterEach(closeDictations);
+
   test("during a dictation that is loading on the GPU: no GPU failure, and no engine process", async () => {
     const steps = await StepServer.start();
     try {
