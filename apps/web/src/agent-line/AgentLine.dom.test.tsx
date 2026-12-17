@@ -44,10 +44,14 @@ const large = (extra: Partial<Model> = {}): Model => ({
 });
 
 describe("the model and thinking pickers of a session", () => {
-  test("are absent for an agent that offers no models, which is not asked for any", async () => {
+  test("are absent for an agent that offers no models, which is not asked for any, and so is the context meter when it offers no context figure", async () => {
     const { user, source } = startApp({
-      sessions: [session("a", { state: "done", model: "large" })],
-      agents: [agentWith("sample-ready", { ...allCapabilities, models: false })],
+      sessions: [
+        session("a", { state: "done", model: "large", context: { used: 40, limit: 100 } }),
+      ],
+      agents: [
+        agentWith("sample-ready", { ...allCapabilities, models: false, contextUsage: false }),
+      ],
     });
     await openSession();
     await screen.findByRole("textbox", { name: "Message" });
@@ -57,9 +61,10 @@ describe("the model and thinking pickers of a session", () => {
     expect(screen.getByText("This agent uses its default model.")).toBeTruthy();
     expect(effortSlider()).toBeNull();
     expect(source.listModels).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /^Context: / })).toBeNull();
   });
 
-  test("list each model with the default one marked and chosen, ask again on connect, and show the effort only for a model with levels", async () => {
+  test("list each model with the default one marked and chosen, ask again on connect, show the effort only for a model with levels, and switch while the agent works or needs the user", async () => {
     const { user, source } = startApp({ sessions: [session("a", { state: "done" })] });
     await openSession();
     await listed();
@@ -92,6 +97,14 @@ describe("the model and thinking pickers of a session", () => {
     expect(picker().textContent).toBe("retired");
     expect(texts()).toEqual(["Small model", "Large model Default"]);
     expect(chosen()).toEqual([]);
+
+    act(() => source.put({ sessions: [session("a", { state: "working", model: "large" })] }));
+    await chooseModel(user, "Small model");
+    expect(source.setModel).toHaveBeenLastCalledWith("a", "small", null);
+    act(() => source.put({ sessions: [needing("a", "approval", undefined, { model: "large" })] }));
+    await waitFor(() => expect(picker().disabled).toBe(false));
+    await chooseModel(user, "Small model");
+    expect(source.setModel).toHaveBeenCalledTimes(2);
   });
 
   test("list the agent's default first when the list marks no model as the default", async () => {
@@ -187,7 +200,7 @@ describe("the model and thinking pickers of a session", () => {
     expect(picker().disabled).toBe(false);
   });
 
-  test("are disabled while a switch runs, and show what the source reports after", async () => {
+  test("are disabled while a switch runs, show what the source reports after, and give focus back to the model chosen by keyboard", async () => {
     const { user, source } = startApp({
       sessions: [session("a", { state: "done", model: "large", mode: "ask" })],
     });
@@ -195,7 +208,9 @@ describe("the model and thinking pickers of a session", () => {
     source.setModel.mockReturnValue(pending.promise);
     await openSession();
     await listed();
-    await chooseModel(user, "Small model");
+    await openPicker(user);
+    screen.getByRole("button", { name: "Small model" }).focus();
+    await user.keyboard("{Enter}");
     expect(picker().disabled).toBe(true);
     expect(modelRows().map((row) => row.disabled)).toEqual([true, true]);
     expect(effortSlider()!.hasAttribute("disabled")).toBe(true);
@@ -203,54 +218,40 @@ describe("the model and thinking pickers of a session", () => {
     await user.click(screen.getByRole("button", { name: "Large model Default" }));
     effortSlider()!.focus();
     await user.keyboard("{ArrowRight}");
-    expect(source.setModel).toHaveBeenCalledTimes(1);
+    expect(source.setModel).toHaveBeenCalledExactlyOnceWith("a", "small", null);
     act(() =>
       source.put({ sessions: [session("a", { state: "done", model: "small", mode: "ask" })] }),
     );
+    // A browser takes focus from a control that becomes disabled. jsdom does not.
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(document.activeElement).toBe(document.body);
     await act(async () => pending.resolve(done()));
     expect(picker().textContent).toBe("Small model");
     expect(picker().disabled).toBe(false);
     expect(effortSlider()).toBeNull();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Small model" })),
+    );
   });
 
-  test.each([
-    ["the model", "stays open", () => screen.getByRole("button", { name: "Small model" })],
-    ["the model", "closes", () => picker()],
-  ] as const)(
-    "take focus again after a switch of %s by keyboard when the picker %s",
-    async (_control, after, focused) => {
-      const { user, source } = startApp({
-        sessions: [session("a", { state: "done", model: "large", mode: "ask" })],
-      });
-      const pending = deferred<ReturnType<typeof done>>();
-      source.setModel.mockReturnValue(pending.promise);
-      await openSession();
-      await listed();
-      await openPicker(user);
-      screen.getByRole("button", { name: "Small model" }).focus();
-      await user.keyboard("{Enter}");
-      expect(source.setModel).toHaveBeenCalledOnce();
-      if (after === "closes") await closePicker(user);
-      // A browser takes focus from a control that becomes disabled. jsdom does not.
-      act(() => (document.activeElement as HTMLElement).blur());
-      expect(document.activeElement).toBe(document.body);
-      await act(async () => pending.resolve(done()));
-      await waitFor(() => expect(document.activeElement).toBe(focused()));
-    },
-  );
-
-  test("work while the agent works or needs the user", async () => {
+  test("take focus again after a switch of the model by keyboard when the picker closes", async () => {
     const { user, source } = startApp({
-      sessions: [session("a", { state: "working", model: "large" })],
+      sessions: [session("a", { state: "done", model: "large", mode: "ask" })],
     });
+    const pending = deferred<ReturnType<typeof done>>();
+    source.setModel.mockReturnValue(pending.promise);
     await openSession();
     await listed();
-    await chooseModel(user, "Small model");
-    expect(source.setModel).toHaveBeenLastCalledWith("a", "small", null);
-    act(() => source.put({ sessions: [needing("a", "approval", undefined, { model: "large" })] }));
-    await waitFor(() => expect(picker().disabled).toBe(false));
-    await chooseModel(user, "Small model");
-    expect(source.setModel).toHaveBeenCalledTimes(2);
+    await openPicker(user);
+    screen.getByRole("button", { name: "Small model" }).focus();
+    await user.keyboard("{Enter}");
+    expect(source.setModel).toHaveBeenCalledOnce();
+    await closePicker(user);
+    // A browser takes focus from a control that becomes disabled. jsdom does not.
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => pending.resolve(done()));
+    await waitFor(() => expect(document.activeElement).toBe(picker()));
   });
 
   test("draw a model's name as text with hidden characters made visible, cut to a limit", async () => {
@@ -440,12 +441,6 @@ async function openComposer() {
 }
 
 describe("the context meter", () => {
-  test("is absent while the agent does not offer it, even if it can compact", async () => {
-    start(withContext(40), { contextUsage: false });
-    await openComposer();
-    expect(meter()).toBeNull();
-  });
-
   test("names and draws the share used as the source reports it, and opens to the figures", async () => {
     const { user, source } = start(withContext(424, 1000));
     await openSession();

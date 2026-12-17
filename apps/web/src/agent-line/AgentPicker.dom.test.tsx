@@ -195,13 +195,26 @@ test("the palette offers Switch agent while it is available, opens the list for 
   expect(source.switchAgent).not.toHaveBeenCalled();
 });
 
-test("submits once, blocks dismissal while pending, and shows a server refusal during a concurrent turn", async () => {
+test("rechecks the latest state, submits once, blocks dismissal while pending, and shows a server refusal during a concurrent turn", async () => {
   const { source, user } = start();
   const pending = deferred<Outcome<void>>();
   source.switchAgent.mockReturnValue(pending.promise);
   await openSession();
   await choose(user);
   const submit = button("Switch");
+  const state = source.getState()!;
+  const connection = source.getConnection();
+  if (connection.source !== "server") throw Error();
+  const getState = vi.spyOn(source, "getState");
+  getState.mockReturnValueOnce({ ...state, sessions: [row({ state: "working" })] });
+  fireEvent.click(submit);
+  getState.mockReturnValueOnce({ ...state, sessions: [row({ agent: second.id })] });
+  fireEvent.click(submit);
+  vi.spyOn(source, "getConnection").mockReturnValueOnce({ ...connection, live: false });
+  fireEvent.click(submit);
+  expect(source.switchAgent).not.toHaveBeenCalled();
+  getState.mockRestore();
+
   fireEvent.click(submit);
   fireEvent.click(submit);
   expect(submit.getAttribute("aria-busy")).toBe("true");
@@ -424,22 +437,4 @@ test("the agents to switch to stay distinct when a name already contains another
     "Opal (opal) (three)",
     "Opal (opal) (three) (four)",
   ]);
-});
-
-test("Switch rechecks the latest busy, agent and connection state before submitting", async () => {
-  const { user, source } = start();
-  await openSession();
-  await choose(user);
-  const submit = button("Switch");
-  const state = source.getState()!;
-  const connection = source.getConnection();
-  if (connection.source !== "server") throw Error();
-  const getState = vi.spyOn(source, "getState");
-  getState.mockReturnValueOnce({ ...state, sessions: [row({ state: "working" })] });
-  fireEvent.click(submit);
-  getState.mockReturnValueOnce({ ...state, sessions: [row({ agent: second.id })] });
-  fireEvent.click(submit);
-  vi.spyOn(source, "getConnection").mockReturnValueOnce({ ...connection, live: false });
-  fireEvent.click(submit);
-  expect(source.switchAgent).not.toHaveBeenCalled();
 });

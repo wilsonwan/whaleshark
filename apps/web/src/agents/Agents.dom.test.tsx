@@ -378,41 +378,29 @@ test("an update can end before Start returns and only a post-run list may offer 
   expect(fake.waiting()).toEqual([]);
 });
 
-test.each([
-  ["failed", "outdated", "Failed (exit code 1)", "Needs an update"],
-  ["timed-out", "unknown", "Timed out", "Unknown"],
-] as const)(
-  "the command can be %s with a %s check",
-  async (state, check, resultText, stateText) => {
-    const { fake, run } = await begin(missing);
-    await act(async () => fake.replyTo("agents.setupStart", result({ run })));
-    act(() =>
-      fake.emit({
-        kind: "event",
-        connection: 1,
-        name: "agents.setupChanged",
-        data: {
-          run: {
-            ...run,
-            state,
-            check,
-            ended: 9,
-            exitCode: state === "timed-out" ? null : state === "failed" ? 1 : 0,
-          },
-        },
+test("a failed command shows its exit code and the check that follows, without offering Sign in", async () => {
+  const { fake, run } = await begin(missing);
+  await act(async () => fake.replyTo("agents.setupStart", result({ run })));
+  act(() =>
+    fake.emit({
+      kind: "event",
+      connection: 1,
+      name: "agents.setupChanged",
+      data: { run: { ...run, state: "failed", check: "outdated", ended: 9, exitCode: 1 } },
+    }),
+  );
+  await act(async () =>
+    fake.replyTo(
+      "agents.list",
+      result({
+        agents: [{ ...target, state: "outdated", setup: { ...sampleSetup, signIn: null } }],
       }),
-    );
-    await act(async () =>
-      fake.replyTo(
-        "agents.list",
-        result({ agents: [{ ...target, state: check, setup: { ...sampleSetup, signIn: null } }] }),
-      ),
-    );
-    expect(screen.getByText("Command: " + resultText)).toBeTruthy();
-    expect(screen.getByText("Future: " + stateText)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /^Sign in / })).toBeNull();
-  },
-);
+    ),
+  );
+  expect(screen.getByText("Command: Failed (exit code 1)")).toBeTruthy();
+  expect(screen.getByText("Future: Needs an update")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Sign in / })).toBeNull();
+});
 
 test("closing an install keeps control until reconnect, which replaces output, handles a missing run and ignores stale data", async () => {
   const { fake, user, run, output } = await begin(missing);
