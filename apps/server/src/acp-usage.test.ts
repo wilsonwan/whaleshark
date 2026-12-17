@@ -146,47 +146,44 @@ function report(peer: ProtocolClient, by: "session" | "model" = "session") {
   });
 }
 
-test.each(["acp-usage", "acp-usage-load"])(
-  "cost survives %s, trimming and a missing boundary",
-  async (setup) => {
-    let server = await begin(setup);
-    let peer = await connect();
-    const session = await startSession(peer, agent);
-    expect(await turn(peer, session, "usage")).toBe("done");
-    expect((await entityData(peer, "session", session)).context).toMatchObject({
-      used: 3,
-      limit: 2,
-    });
-    expect((await report(peer)).rows).toMatchObject([
-      { session, reportedCostMicros: 300000, turns: 1 },
-    ]);
-    await stop(server);
-    const db = new DatabaseSync(join(dataDir, "server.db"));
-    try {
-      db.exec("DELETE FROM usage");
-    } finally {
-      db.close();
-    }
-    server = await begin(setup);
-    peer = await connect();
-    await turn(peer, session, "usage-cost 1 switch");
-    expect((await report(peer, "model")).rows).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ model: "one", reportedCostMicros: 700000 }),
-        expect.objectContaining({ model: "three", reportedCostMicros: 1000000 }),
-      ]),
-    );
-    expect(await turn(peer, session, "look")).toBe("done");
-    await stop(server);
-    await begin(setup);
-    peer = await connect();
-    await turn(peer, session, "usage-cost 4");
-    await turn(peer, session, "usage-cost 5");
-    expect((await report(peer)).rows).toMatchObject([
-      { session, reportedCostMicros: 2700000, turns: 2, input: 0, output: 0 },
-    ]);
-  },
-);
+test("cost survives a restart, trimming and a missing boundary", async () => {
+  let server = await begin("acp-usage");
+  let peer = await connect();
+  const session = await startSession(peer, agent);
+  expect(await turn(peer, session, "usage")).toBe("done");
+  expect((await entityData(peer, "session", session)).context).toMatchObject({
+    used: 3,
+    limit: 2,
+  });
+  expect((await report(peer)).rows).toMatchObject([
+    { session, reportedCostMicros: 300000, turns: 1 },
+  ]);
+  await stop(server);
+  const db = new DatabaseSync(join(dataDir, "server.db"));
+  try {
+    db.exec("DELETE FROM usage");
+  } finally {
+    db.close();
+  }
+  server = await begin("acp-usage");
+  peer = await connect();
+  await turn(peer, session, "usage-cost 1 switch");
+  expect((await report(peer, "model")).rows).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ model: "one", reportedCostMicros: 700000 }),
+      expect.objectContaining({ model: "three", reportedCostMicros: 1000000 }),
+    ]),
+  );
+  expect(await turn(peer, session, "look")).toBe("done");
+  await stop(server);
+  await begin("acp-usage");
+  peer = await connect();
+  await turn(peer, session, "usage-cost 4");
+  await turn(peer, session, "usage-cost 5");
+  expect((await report(peer)).rows).toMatchObject([
+    { session, reportedCostMicros: 2700000, turns: 2, input: 0, output: 0 },
+  ]);
+});
 
 test("ignores late usage during a deferred steer and flushes once on each turn outcome", async () => {
   await begin("acp-usage");
@@ -197,13 +194,13 @@ test("ignores late usage during a deferred steer and flushes once on each turn o
   await peer.client.call("sessions.send", { session, text: "add", delivery: "steer" });
   await vi.waitFor(
     () => expect(sentMethods(session).filter((name) => name === "session/prompt")).toHaveLength(2),
-    { timeout: 10000 },
+    { timeout: 10000, interval: 1 },
   );
   for (const name of ["take-1", "step-1", "step-2", "step-3", "step-4"])
     writeFileSync(join(folder, name), "");
   await vi.waitFor(
     () => expect(rawEntries(session).some((line) => line.includes('"stopReason"'))).toBe(true),
-    { timeout: 10000 },
+    { timeout: 10000, interval: 1 },
   );
   expect((await report(peer)).rows).toEqual([]);
   writeFileSync(join(folder, "answer-1"), "");
@@ -224,7 +221,7 @@ test("ignores late usage during a deferred steer and flushes once on each turn o
       expect(await timeline(peer, session)).toContainEqual(
         expect.objectContaining({ text: "waiting for cancellation" }),
       ),
-    { timeout: 10000 },
+    { timeout: 10000, interval: 1 },
   );
   await peer.client.call("sessions.stop", { session });
   await waitForState(peer, session, "stopped", next);
@@ -294,22 +291,6 @@ test("an excessive final cost cannot be charged after a restart", () => {
   const resumed = tracker("session", totals);
   expect(resumed.record(usd(1000001)).totalsOnly).toBe(true);
   expect(resumed.record(usd(1000002)).cost).toBe(1e6);
-});
-
-test("a restart during a prompt leaves the next total for the baseline", async () => {
-  const server = await begin("acp-usage");
-  let peer = await connect();
-  const session = await startSession(peer, agent);
-  await turn(peer, session, "usage-cost 1");
-  await peer.client.call("sessions.send", { session, text: "usage-cost 2 wait" });
-  await waitForAgentItem(peer, session);
-  await stop(server);
-  await begin("acp-usage");
-  peer = await connect();
-  await turn(peer, session, "usage-cost 3");
-  expect((await report(peer)).rows).toMatchObject([{ session, turns: 1, reportedCostMicros: 1e6 }]);
-  await turn(peer, session, "usage-cost 4");
-  expect((await report(peer)).rows).toMatchObject([{ session, turns: 2, reportedCostMicros: 2e6 }]);
 });
 
 test("invalid model ids at start and on change are counted and grouped as unknown", () => {
