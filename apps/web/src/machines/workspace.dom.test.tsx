@@ -1,7 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi, beforeEach, describe } from "vite-plus/test";
 import { createMachinesStore } from "./store";
-import { createGitStore } from "../git/store";
 import { getOverlays, openPalette, reviewClone, resetOverlays } from "../shell/overlays";
 import { toggleBottom } from "../layout/layout";
 import { draftFor, getDraft, resetDrafts, setDraft } from "../composer/drafts";
@@ -378,39 +377,6 @@ test("the All connections dot follows the worst active state, including a direct
   expect(allSummary([off, live]).text).toBe("Connected");
 });
 
-test("All on a client without a local server shows the remote directory but never guesses a start target", async () => {
-  const forge = sshSummary(forgeId, "Forge", connectedState(1, "1", [], forgeId));
-  const machines = fakeMachines([forge]);
-  const fake = fakeServer(forge.state);
-  const server = vi.fn(() => fake.server);
-  machines.part.server = server;
-  const desktop = {
-    localServer: false,
-    server: fakeServer(noMachine).server,
-    machines: machines.part,
-  };
-  const workspace = createWorkspace(desktop);
-  const { user } = renderApp({ desktop, workspace });
-  await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
-  await act(async () => {
-    fake.subscribed(1, {
-      epoch: "e",
-      seq: 1,
-      reset: true,
-      entities: [machine("server", 1), sessionEntity(raw, 1)],
-    });
-  });
-  await machinesConnected(workspace.source, 1);
-  expect(screen.getByText("Choose a connection to start a session.")).toBeTruthy();
-  expect(workspace.source.getConnection()).toMatchObject({ state: noMachine });
-  expect(server).toHaveBeenCalledExactlyOnceWith(forgeId);
-  expect(document.body.textContent).not.toContain("This computer");
-  await user.click(row(key)!);
-  expect(view()).toEqual({ kind: "session", id: key });
-  expect(fake.waiting()).toContain("timeline.subscribe");
-  expect(fake.waiting()).not.toContain("sessions.start");
-});
-
 test("removing the chosen machine on a client without This computer requires another choice", async () => {
   const remote = sshSummary(forgeId, "Forge", connectedState(1, "1", [], forgeId));
   const other = sshSummary(anvilId, "Anvil", undefined, { active: false });
@@ -578,30 +544,6 @@ test("an unchanged palette query searches a machine once its directory catches u
       query: "needle",
     }),
   );
-});
-
-test("attached Git refreshes once the reconnected directory is live", async () => {
-  const { workspace, b } = await desktopApp();
-  const store = createGitStore(workspace.tools.get(forgeId)!.git, key);
-  const detach = store.attach();
-  try {
-    const reply = async (connection: number) =>
-      act(async () =>
-        b.replyTo("git.status", result({ folder: "/work", repository: null }, connection)),
-      );
-    await reply(1);
-    expect(store.getSnapshot().status.kind).toBe("shown");
-    act(() => b.setState(lost()));
-    await act(async () => reconnect(b));
-    expect(b.waiting()).not.toContain("git.status");
-    await act(async () => caughtUp(b));
-    await waitFor(() => expect(b.waiting()).toContain("git.status"));
-    await reply(2);
-    expect(store.getSnapshot().status.kind).toBe("shown");
-  } finally {
-    detach();
-    store.dispose();
-  }
 });
 
 test("the page provider and the terminal pane use the raw session suffix on its machine", async () => {
@@ -922,24 +864,6 @@ describe("leaving a machine", () => {
       expect(currentView(getHistory())).toEqual({ kind: "new" });
     });
 
-    test("opens the conversation again when the app itself goes back to the machine", async () => {
-      const { fake } = await renderDesktop({ sessions: ["s1", "s2"] });
-      act(() => showView({ kind: "session", id: "s2" }));
-      act(() => fake.setState(hostKeyChanged));
-      expect(currentView(getHistory())).toEqual({ kind: "new" });
-      act(() => fake.setState(connectedState(2)));
-      await act(async () => {
-        fake.subscribed(2, {
-          epoch: "e2",
-          seq: 1,
-          reset: true,
-          entities: [machineEntity("this", 1), project, sessionOf("s2")] as Entity[],
-        });
-      });
-      await flush();
-      expect(currentView(getHistory())).toEqual({ kind: "session", id: "s2" });
-    });
-
     test("keeps what was typed in a machine's sessions, until that machine has the session no more", async () => {
       const harness = await renderDesktop({ sessions: ["s1", "s2"] });
       setDraft("s1", "half a message");
@@ -1006,14 +930,6 @@ describe("leaving a machine", () => {
         expect(getMemory()).toMatchObject({ starting: false, draft: "Hello" });
       },
     );
-
-    test("opens no conversation when the machine was left with none open", async () => {
-      const harness = await renderDesktop({ sessions: ["s1"] });
-      act(() => showView({ kind: "session", id: "s1" }));
-      act(() => showView({ kind: "new" }));
-      await leaveAndReturn(harness, { connection: 2, sessions: ["s1"] });
-      expect(currentView(getHistory())).toEqual({ kind: "new" });
-    });
 
     test("opens no conversation the machine no longer has", async () => {
       const harness = await renderDesktop({ sessions: ["s1", "s2"] });

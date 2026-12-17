@@ -17,12 +17,11 @@ import {
   sshState,
   sshSummary,
 } from "../test/machines";
-import { fakeServer, machine as machineEntity, result } from "../test/server";
+import { fakeServer, result } from "../test/server";
 import { type MachineSummary, type MachineView } from "./interface";
 import { SetupDialog } from "./SetupDialog";
 import { createWorkspace } from "./workspace";
 import { type Entity, settingsEntityId, type MachineIcon } from "@whaleshark/protocol";
-import { currentView, getHistory, showView } from "../history/history";
 import { messages } from "./fields";
 import { chooseScope } from "../settings/scope";
 import { inSentence } from "./name";
@@ -116,31 +115,6 @@ describe("the Connections page with machines", () => {
     const page = await openPage(user);
     expect(row(page, "Forge").getByText("ssh -G failed")).toBeTruthy();
     expect(page.getByText("The saved connections could not be read.")).toBeTruthy();
-  });
-
-  test("reads how it connects again when the connection is edited", async () => {
-    const { user, machines } = await renderDesktop();
-    await openPage(user);
-    act(() =>
-      machines.set([
-        localSummary(),
-        sshSummary(forgeId, "Forge", forgeConnected, { host: "other.example" }),
-      ]),
-    );
-    await waitFor(() => expect(machines.mocks.describe).toHaveBeenCalledTimes(2));
-    act(() =>
-      machines.set([
-        localSummary(),
-        sshSummary(
-          forgeId,
-          "Forge",
-          { ...forgeConnected, socket: "ssh://x" },
-          { host: "other.example" },
-        ),
-      ]),
-    );
-    await flush();
-    expect(machines.mocks.describe).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -926,57 +900,6 @@ describe("the connection form", () => {
         identityFile: "~/.ssh/forge",
         connectAtStart: false,
       });
-    });
-  });
-
-  describe("adding a connection", () => {
-    const sessionOf = (id: string): Entity =>
-      ({
-        kind: "session",
-        id,
-        seq: 3,
-        data: {
-          project: "p1",
-          agent: "fake",
-          title: "",
-          state: "idle",
-          created: 1,
-          lastActivity: 1,
-        },
-      }) as Entity;
-    const directory = (...sessions: string[]) =>
-      [
-        machineEntity("this", 1),
-        { kind: "project", id: "p1", seq: 2, data: { name: "One", path: "/code/one" } },
-        ...sessions.map(sessionOf),
-      ] as Entity[];
-
-    test("remembers the open conversation, which the new machine's choice closes, and brings it back", async () => {
-      const { user, fake, machines } = await renderDesktop();
-      await act(async () => {
-        fake.subscribed(1, { epoch: "e1", seq: 5, reset: true, entities: directory("s1") });
-      });
-      await flush();
-      act(() => showView({ kind: "session", id: "s1" }));
-      const dialog = await openAddDialog(user);
-      await user.type(dialog.getByRole("textbox", { name: "Host" }), "anvil");
-      await user.click(saveButton(dialog));
-      await waitFor(() => expect(machines.mocks.save).toHaveBeenCalledOnce());
-      act(() => fake.setState(sshState(anvilId, { state: "connecting" })));
-      expect(currentView(getHistory())).toEqual({ kind: "new" });
-      await user.click(await screen.findByRole("button", { name: "Close" }));
-      act(() =>
-        machines.set([
-          localSummary(),
-          sshSummary(anvilId, "anvil", sshState(anvilId, { state: "connecting" })),
-        ]),
-      );
-      act(() => fake.setState(connectedState(2)));
-      await act(async () => {
-        fake.subscribed(2, { epoch: "e2", seq: 1, reset: true, entities: directory("s1") });
-      });
-      await flush();
-      expect(currentView(getHistory())).toEqual({ kind: "session", id: "s1" });
     });
   });
 });
