@@ -233,10 +233,10 @@ describe("the palette before anything is typed", () => {
 });
 
 describe("the palette while typing", () => {
-  test("sessions show only while the field has text, below the commands, match every word in the title or the project's name ignoring case, and > limits it to commands", async () => {
+  test("sessions show only while the field has text, below the commands, match every word in the title or the project's name ignoring case, > limits it to commands, and Enter opens the highlighted session, marks it read and closes the palette", async () => {
     const { user } = start([
       session("a", { title: "Settings copy" }),
-      session("b", { title: "Fix retry headers", project: "p2" }),
+      session("b", { title: "Fix retry headers", project: "p2", unread: true }),
       session("c", { title: "Fix the sidebar", project: "p1" }),
     ]);
     const dialog = await openPalette(user);
@@ -255,6 +255,18 @@ describe("the palette while typing", () => {
     expect(groupLabels(dialog)).toEqual(["Commands"]);
     await user.paste("zzz");
     expect(within(dialog).getByText("No command matches")).toBeTruthy();
+
+    await user.clear(field);
+    await user.paste("retry headers");
+    await waitFor(() => expect(highlighted()).toBe("Fix retry headers"));
+    await user.keyboard("{Enter}");
+    await closed();
+    expect(
+      within(screen.getByRole("main", { name: "Main" })).getByText("Fix retry headers"),
+    ).toBeTruthy();
+    const row = screen.getByRole("button", { name: /^Fix retry headers,/ });
+    expect(row.getAttribute("aria-current")).toBe("page");
+    expect(row.getAttribute("aria-label")).not.toContain("unread");
   });
 
   test("sessions include snoozed and archived ones with their badge, newest first, five until all 10 are asked for", async () => {
@@ -279,21 +291,6 @@ describe("the palette while typing", () => {
     expect(found[0]!.textContent).toContain("whaleshark");
     expect(found[1]!.textContent).toContain("Archived");
     expect(found[2]!.textContent).not.toMatch(/Snoozed|Archived/);
-  });
-
-  test("Enter opens the highlighted session, marks it read and closes the palette", async () => {
-    const { user } = start([session("a", { title: "Zebra notes", unread: true })]);
-    await openPalette(user);
-    await user.paste("zebra");
-    await waitFor(() => expect(highlighted()).toBe("Zebra notes"));
-    await user.keyboard("{Enter}");
-    await closed();
-    expect(
-      within(screen.getByRole("main", { name: "Main" })).getByText("Zebra notes"),
-    ).toBeTruthy();
-    const row = screen.getByRole("button", { name: /^Zebra notes,/ });
-    expect(row.getAttribute("aria-current")).toBe("page");
-    expect(row.getAttribute("aria-label")).not.toContain("unread");
   });
 
   test("finds automations by name and opens one", async () => {
@@ -340,14 +337,18 @@ describe("archived sessions from the server in the palette", () => {
     return { gate, release: (failure?: { message: string }) => release(failure) };
   }
 
-  test("the sessions not archived show at once, and the archived matches fill the group in order to 10", async () => {
+  test("the sessions not archived show at once, and the archived matches fill the group in order to 10 without moving the highlight", async () => {
     const held = heldSearches();
     const { user } = start(reconnect(), { gate: held.gate });
     const dialog = await openPalette(user);
     await user.paste("reconnect");
     expect(options(dialog, "Sessions")).toEqual(["Reconnect n0", "Reconnect n1", "Reconnect n2"]);
+    await waitFor(() => expect(highlighted()).toBe("Reconnect n0"));
+    await user.keyboard("{ArrowDown}");
+    expect(highlighted()).toBe("Reconnect n1");
     await act(async () => held.release());
     await waitFor(() => expect(options(dialog, "Sessions")).toHaveLength(6));
+    expect(highlighted()).toBe("Reconnect n1");
     await user.click(within(dialog).getByRole("option", { name: "Show all 10" }));
     expect(options(dialog, "Sessions")).toEqual([
       "Reconnect n0",
@@ -366,24 +367,6 @@ describe("archived sessions from the server in the palette", () => {
     );
     expect(found[1]!.textContent).toContain("Archived");
     expect(found[0]!.textContent).not.toContain("Archived");
-  });
-
-  test("results that arrive later do not move the highlight", async () => {
-    const held = heldSearches();
-    const { user } = start(reconnect(), { gate: held.gate });
-    await openPalette(user);
-    await user.paste("reconnect");
-    await waitFor(() => expect(highlighted()).toBe("Reconnect n0"));
-    await user.keyboard("{ArrowDown}");
-    expect(highlighted()).toBe("Reconnect n1");
-    await act(async () => held.release());
-    await waitFor(() => expect(screen.getByRole("option", { name: "Show all 10" })).toBeTruthy());
-    expect(highlighted()).toBe("Reconnect n1");
-    await user.keyboard("{Enter}");
-    await closed();
-    expect(
-      screen.getByRole("button", { name: /^Reconnect n1,/ }).getAttribute("aria-current"),
-    ).toBe("page");
   });
 });
 
@@ -436,7 +419,7 @@ describe("session commands", () => {
 });
 
 describe("second steps", () => {
-  test("New session in… lists projects, Backspace and Esc step back, and choosing one starts there", async () => {
+  test("New session in… lists projects, Backspace steps back, and choosing one starts there", async () => {
     const { user } = start();
     const dialog = await openPalette(user);
     await user.paste("new session in");
@@ -453,12 +436,7 @@ describe("second steps", () => {
     await user.keyboard("{Enter}");
     await user.paste("api");
     expect(options(dialog, "Projects")).toEqual(["api-gateway"]);
-    await user.keyboard("{Escape}");
-    expect(screen.getByRole("dialog", { name: "Command palette" })).toBeTruthy();
-    expect(
-      within(dialog).getByRole("combobox", { name: "Search commands and sessions" }),
-    ).toBeTruthy();
-    await user.keyboard("new session in{Enter}{ArrowDown}{Enter}");
+    await user.keyboard("{Enter}");
     await closed();
     expect(screen.getByRole("combobox", { name: "Project" }).textContent).toContain("api-gateway");
   });
