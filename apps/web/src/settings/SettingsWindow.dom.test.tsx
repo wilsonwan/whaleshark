@@ -143,7 +143,7 @@ describe("settings window", () => {
 });
 
 describe("General page", () => {
-  test("holds Appearance, Sidebar and Confirmations, and confirmations are kept in this browser", async () => {
+  test("holds Appearance, Sidebar and Confirmations, confirmations are kept in this browser, and Appearance sets the colour mode, the scale and the code font on the document root", async () => {
     const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
     await user.click(screen.getByRole("button", { name: "Settings" }));
     const dialog = await screen.findByRole("dialog", { name: "General" });
@@ -177,23 +177,18 @@ describe("General page", () => {
     expect(asksFirst("archive")).toBe(true);
     await user.click(terminal);
     expect(asksFirst("closeTerminal")).toBe(true);
-  });
 
-  test("Appearance sets the colour mode, the scale and the code font on the document root", async () => {
-    const { user } = renderApp();
-    await user.keyboard("{Control>},{/Control}");
-    const dialog = await screen.findByRole("dialog", { name: "General" });
     const mode = within(dialog).getByRole("group", { name: "Colour mode" });
-    const pressed = (name: string) =>
+    const modePressed = (name: string) =>
       within(mode).getByRole("button", { name }).getAttribute("aria-pressed");
-    expect(pressed("System")).toBe("true");
+    expect(modePressed("System")).toBe("true");
     await user.click(within(mode).getByRole("button", { name: "Dark" }));
     expect(root.dataset.mode).toBe("dark");
     await user.click(within(mode).getByRole("button", { name: "Light" }));
     expect(root.dataset.mode).toBe("light");
     act(() => setAppearance({ mode: "dark" }));
-    expect(pressed("Dark")).toBe("true");
-    expect(pressed("Light")).toBe("false");
+    expect(modePressed("Dark")).toBe("true");
+    expect(modePressed("Light")).toBe("false");
     const scale = within(dialog).getByRole("combobox", { name: "UI scale" });
     expect(scale.textContent).toContain("Default (100%)");
     await user.click(scale);
