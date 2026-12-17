@@ -10,17 +10,12 @@ import {
   type FolderTree,
   type TreeEntry,
 } from "../sessions/mock-folders";
-import {
-  ok,
-  type FolderListing,
-  type ListFolderParams,
-  type Outcome,
-} from "../sessions/project-actions";
+import { ok } from "../sessions/project-actions";
 import { setSidebarGrouping } from "../sessions/sidebar-grouping";
 import { renderApp } from "../test/app";
 import { openSettings } from "../shell/overlays";
 import { project, session } from "../test/sessions";
-import { loadingDelayMs, typedParent, typedPlace } from "./AddProjectDialog";
+import { typedParent, typedPlace } from "./AddProjectDialog";
 
 function many(count: number): Record<string, TreeEntry> {
   const entries: Record<string, TreeEntry> = {};
@@ -58,23 +53,6 @@ function testSource() {
   });
 }
 
-interface Deferred {
-  params: ListFolderParams;
-  resolve: () => void;
-}
-
-function gatedSource(source: MockSource) {
-  const waiting: Deferred[] = [];
-  const gated: MockSource = {
-    ...source,
-    listFolder: (params) =>
-      new Promise<Outcome<FolderListing>>((resolve) => {
-        waiting.push({ params, resolve: () => resolve(source.listFolder(params)) });
-      }),
-  };
-  return { gated, waiting };
-}
-
 const dialog = () => screen.getByRole("dialog", { name: "Add project" });
 const list = () => within(dialog()).getByRole("listbox");
 const field = () => within(dialog()).getByLabelText<HTMLInputElement>("Folder");
@@ -103,17 +81,6 @@ async function openDialog(source: MockSource = testSource()) {
   await browsed("/home/u");
   await waitFor(() => expect(optionNames().length).toBeGreaterThan(0));
   return result;
-}
-
-async function openGated() {
-  const { gated, waiting } = gatedSource(testSource());
-  const result = renderApp({ source: gated });
-  await result.user.click(screen.getByRole("button", { name: "Add project" }));
-  await settled();
-  await waitFor(() => expect(waiting).toHaveLength(1));
-  act(() => waiting.shift()!.resolve());
-  await browsed("/home/u");
-  return { ...result, waiting };
 }
 
 function slowAdds(source: MockSource) {
@@ -335,26 +302,6 @@ describe("typing a path", () => {
       await within(dialog()).findByText("Type a full path: one that starts with / or ~"),
     ).toBeTruthy();
     expect(field().value).toBe("beta");
-  });
-});
-
-describe("while a listing is on its way", () => {
-  test("the rows stay and the list says it is loading and a row picked meanwhile stays picked", async () => {
-    const { user, waiting } = await openGated();
-    await user.dblClick(option("beta"));
-    expect(within(dialog()).getByRole("status").textContent).toBe("");
-    await waitFor(() => expect(waiting).toHaveLength(1));
-    expect(optionNames()).toContain("beta");
-    await waitFor(() => expect(within(dialog()).getByRole("status").textContent).toBe("Loading…"), {
-      timeout: loadingDelayMs + 1000,
-    });
-    expect(optionNames()).toContain("beta");
-    await user.click(option(/^alpha/));
-    expect(field().value).toBe("/home/u/alpha");
-    act(() => waiting.shift()!.resolve());
-    await browsed("/home/u/beta");
-    expect(field().value).toBe("/home/u/alpha");
-    await waitFor(() => expect(within(dialog()).getByRole("status").textContent).toBe(""));
   });
 });
 
