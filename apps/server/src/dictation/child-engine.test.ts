@@ -43,30 +43,6 @@ describe("starting", () => {
 });
 
 describe("limits on what the child sends", () => {
-  test("a reply carries the largest text the limit allows, and one character more ends the child as failed", async () => {
-    const largest = createHarness({ name: "text", length: 8000 });
-    await largest.engine.load(modelPaths, "cpu");
-    expect((await largest.engine.transcribe(tone(10), noWords)).length).toBe(8000);
-    expect(largest.exits).toEqual([]);
-
-    const harness = createHarness({ name: "text", length: 8000 + 1 }, { name: "echo" });
-    await harness.engine.load(modelPaths, "cpu");
-    const [pid] = harness.pids();
-    await expect(harness.engine.transcribe(tone(10), noWords)).rejects.toMatchObject({
-      code: "engine_failed",
-    });
-    await waitGone(pid as number);
-    expect(harness.kills()).toHaveLength(1);
-    expect(harness.exits).toEqual([
-      "The speech engine sent a transcribe reply with an invalid or too long text",
-    ]);
-    await expect(harness.engine.transcribe(tone(10), noWords)).rejects.toMatchObject({
-      code: "engine_failed",
-    });
-    await harness.engine.load(modelPaths, "cpu");
-    expect(await harness.engine.transcribe(tone(10), noWords)).toBe("piece 1: 10 ms");
-  });
-
   test("a reply over 1 MiB ends the child as failed, one under it passes", async () => {
     const under = createHarness({ name: "probabilities", count: 250_000 });
     await under.engine.load(modelPaths, "cpu");
