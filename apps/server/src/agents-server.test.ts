@@ -167,34 +167,49 @@ function executable(path: string, text: string): void {
   chmodSync(path, 0o755);
 }
 
-function bareLoginShell(path?: string): string {
+function bareLoginShell(path: string): string {
   const tools = join(root, "tools");
-  const empty = join(root, "empty");
   const agentHome = join(root, "agent-home");
-  for (const folder of [tools, empty, agentHome]) mkdirSync(folder);
+  for (const folder of [tools, agentHome]) mkdirSync(folder);
   executable(
     join(tools, "env"),
-    `#!/bin/sh\nexec /usr/bin/env -i HOME=${agentHome} PATH=${path ?? empty} /usr/bin/env "$@"\n`,
+    `#!/bin/sh\nexec /usr/bin/env -i HOME=${agentHome} PATH=${path} /usr/bin/env "$@"\n`,
   );
   const shell = join(root, "login-shell");
   executable(shell, `#!/bin/sh\nPATH=${tools} exec /bin/sh -c "$3"\n`);
   return shell;
 }
 
-describe("the production server on a machine without Claude Code", () => {
+describe("the production server on a machine with Codex and without Claude Code", () => {
   useSessionServers();
 
-  test("lists claudecode as missing and refuses to start a session with it", async () => {
+  test("lists claudecode as missing and refuses to start a session with it, and lists codex after it as ready and starts a session with it without sending it a message", async () => {
     const serverBin = join(root, "server-bin");
+    const programs = join(root, "programs");
     mkdirSync(serverBin);
+    mkdirSync(programs);
     executable(join(serverBin, "claude"), "#!/bin/sh\nexit 1\n");
-    await start("production", {
-      SHELL: bareLoginShell(),
+    executable(join(serverBin, "codex"), "#!/bin/sh\nexit 1\n");
+    executable(
+      join(programs, "codex"),
+      `#!/bin/sh\ncase "$1" in\n  --version) echo "codex-cli ${codexStandInVersion}" ;;\n  login) exit 0 ;;\n  *) exit 1 ;;\nesac\n`,
+    );
+    const server = await start("production", {
+      SHELL: bareLoginShell(programs),
       PATH: `${serverBin}:/usr/bin:/bin`,
       HOME: home,
     });
     const client = await connect();
     const { agents } = await client.client.call("agents.list", {});
+    expect(agents.map((agent) => agent.id)).toEqual([
+      "claudecode",
+      "codex",
+      "antigravity",
+      "pi",
+      "opencode",
+      "copilot",
+      "grok",
+    ]);
     expect(agents.filter((agent) => agent.id !== "antigravity")).toEqual([
       {
         id: "claudecode",
@@ -222,12 +237,7 @@ describe("the production server on a machine without Claude Code", () => {
         version: null,
         message: expect.stringContaining("not installed"),
       },
-      {
-        ...codexRow,
-        state: "missing",
-        version: null,
-        message: expect.stringContaining("not installed"),
-      },
+      { ...codexRow, state: "ready", version: codexStandInVersion, message: null },
       expect.objectContaining({ id: "pi", state: "missing" }),
       {
         id: "opencode",
@@ -268,48 +278,11 @@ describe("the production server on a machine without Claude Code", () => {
     ).toMatchObject({ code: errorCode.agentUnavailable, message: missingMessage });
     const snapshot = await client.client.call("directory.subscribe", {});
     expect(snapshot.entities.filter((entity) => entity.kind === "session")).toEqual([]);
-  });
-});
 
-describe("the production server with Codex installed", () => {
-  useSessionServers();
-
-  test("lists codex after claudecode, and starts a session with it without sending it a message", async () => {
-    const serverBin = join(root, "server-bin");
-    const programs = join(root, "programs");
-    mkdirSync(serverBin);
-    mkdirSync(programs);
-    executable(join(serverBin, "codex"), "#!/bin/sh\nexit 1\n");
-    executable(
-      join(programs, "codex"),
-      `#!/bin/sh\ncase "$1" in\n  --version) echo "codex-cli ${codexStandInVersion}" ;;\n  login) exit 0 ;;\n  *) exit 1 ;;\nesac\n`,
-    );
-    const server = await start("production", {
-      SHELL: bareLoginShell(programs),
-      PATH: `${serverBin}:/usr/bin:/bin`,
-      HOME: home,
-    });
-    const client = await connect();
-    const { agents } = await client.client.call("agents.list", {});
-    expect(agents.map((agent) => agent.id)).toEqual([
-      "claudecode",
-      "codex",
-      "antigravity",
-      "pi",
-      "opencode",
-      "copilot",
-      "grok",
-    ]);
-    expect(agents[1]).toEqual({
-      ...codexRow,
-      state: "ready",
-      version: codexStandInVersion,
-      message: null,
-    });
-    const session = await startSession(client, "codex");
+    const session = await startSession(client, "codex", project);
     expect(session).toEqual(expect.any(String));
-    const snapshot = await client.client.call("directory.subscribe", {});
-    expect(snapshot.entities.filter((entity) => entity.kind === "session")).toHaveLength(1);
+    const after = await client.client.call("directory.subscribe", {});
+    expect(after.entities.filter((entity) => entity.kind === "session")).toHaveLength(1);
     expect(server.stderr()).not.toContain("Started the agent process");
   });
 });
