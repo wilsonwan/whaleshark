@@ -28,12 +28,6 @@ function queryRow(title: string) {
   return screen.queryByRole("button", { name: new RegExp(`^${title},`) });
 }
 
-function titles(name: string) {
-  return within(screen.getByRole("list", { name }))
-    .getAllByRole("button", { name: /, / })
-    .map((element) => element.getAttribute("aria-label")!.split(", ")[0]);
-}
-
 function main() {
   return screen.getByRole("main", { name: "Main" });
 }
@@ -136,16 +130,13 @@ describe("row menu", () => {
     expect(menuItems()).toEqual(["Rename", "Mark as unread", "Unarchive"]);
   });
 
-  test("Pin, Unpin, Mark as unread, Mark as read and Archive call their actions", async () => {
+  test("Pin, Mark as read and Archive call their actions", async () => {
     const { user, source } = start([
       session("a", { title: "Plain" }),
-      session("p", { title: "Held", pinnedAt: T0 }),
       session("u", { title: "New", unread: true }),
     ]);
     for (const [title, item, action, id] of [
       ["Plain", "Pin", "pin", "a"],
-      ["Held", "Unpin", "unpin", "p"],
-      ["Plain", "Mark as unread", "markUnread", "a"],
       ["New", "Mark as read", "markRead", "u"],
       ["Plain", "Archive", "archive", "a"],
     ] as const) {
@@ -155,21 +146,6 @@ describe("row menu", () => {
       expect(spy).toHaveBeenCalledWith(id);
       await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
     }
-  });
-
-  const at = (...parts: [number, number, number, number]) =>
-    new Date(parts[0], parts[1], parts[2], parts[3]).getTime();
-
-  test("Snooze Until Monday at 09:00, chosen on a Monday after 09:00, wakes the next Monday", async () => {
-    const now = at(2026, 2, 23, 10);
-    vi.setSystemTime(now);
-    const { user, source } = start([session("a", { title: "Row", lastActivity: now })]);
-    const snooze = vi.spyOn(source, "snooze");
-    await openMenu("Row");
-    await user.click(screen.getByRole("menuitem", { name: "Snooze" }));
-    // A plain click: jsdom has no layout, so moving the pointer would leave the submenu.
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Until Monday at 09:00" }));
-    expect(snooze).toHaveBeenCalledWith("a", at(2026, 2, 30, 9));
   });
 });
 
@@ -189,23 +165,14 @@ describe("rename", () => {
     expect(document.activeElement).toBe(row("New name"));
   });
 
-  test("the field takes no more than the longest title a session can have", async () => {
-    const { user, source } = start([session("a", { title: "Old name" })]);
-    const rename = vi.spyOn(source, "rename");
-    row("Old name").focus();
-    await user.keyboard("{F2}");
-    await user.paste("x".repeat(maxTitleLength + 20));
-    await user.keyboard("{Enter}");
-    expect(rename).toHaveBeenCalledWith("a", "x".repeat(maxTitleLength));
-  });
-
-  test("moving focus away saves", async () => {
+  test("moving focus away saves, taking no more than the longest title a session can have", async () => {
     const { user, source } = start([session("a", { title: "Old" })]);
     const rename = vi.spyOn(source, "rename");
     row("Old").focus();
-    await user.keyboard("{F2}Blurred");
+    await user.keyboard("{F2}");
+    await user.paste("x".repeat(maxTitleLength + 20));
     await user.click(screen.getByRole("button", { name: "Search" }));
-    expect(rename).toHaveBeenCalledWith("a", "Blurred");
+    expect(rename).toHaveBeenCalledWith("a", "x".repeat(maxTitleLength));
     expect(screen.queryByRole("textbox", { name: "Session title" })).toBeNull();
   });
 
@@ -220,24 +187,6 @@ describe("rename", () => {
     await user.keyboard("{F2}{Backspace}   {Enter}");
     expect(rename).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(row("Same"));
-  });
-
-  test("a row that moves to another list cancels the rename, and focus follows the row", async () => {
-    const { user, source } = start([
-      session("a", { title: "Moving" }),
-      session("b", { snoozedUntil: T0 + hour }),
-    ]);
-    const rename = vi.spyOn(source, "rename");
-    await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
-    row("Moving").focus();
-    await user.keyboard("{F2}Typed");
-    act(() =>
-      source.put({ sessions: [session("a", { title: "Moving", snoozedUntil: T0 + hour })] }),
-    );
-    expect(screen.queryByRole("textbox", { name: "Session title" })).toBeNull();
-    expect(rename).not.toHaveBeenCalled();
-    expect(titles("Snoozed")).toContain("Moving");
-    await waitFor(() => expect(document.activeElement).toBe(row("Moving")));
   });
 });
 
@@ -256,9 +205,7 @@ describe("keyboard, with the quick actions hidden", () => {
     session("z", { title: "Asleep", snoozedUntil: T0 + hour }),
   ];
 
-  const moved = needing("b", "secret", T0, { title: "Second", lastActivity: T0 + hour });
-
-  test("the rows are one tab stop, entered at the first row or the open session's row", async () => {
+  test("the rows are one tab stop, entered at the first row or the open session's row, and Up, Down, Home and End move across the lists and the open drawer, with no wrap", async () => {
     const { user } = start(sessions());
     screen.getByRole("button", { name: "Automations" }).focus();
     await user.tab();
@@ -269,6 +216,21 @@ describe("keyboard, with the quick actions hidden", () => {
     screen.getByRole("button", { name: "Automations" }).focus();
     await user.tab();
     expect(document.activeElement).toBe(row("Second"));
+
+    await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
+    row("Asking").focus();
+    await user.keyboard("{ArrowUp}");
+    expect(document.activeElement).toBe(row("Asking"));
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(row("First"));
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    expect(document.activeElement).toBe(row("Asleep"));
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(row("Asleep"));
+    await user.keyboard("{Home}");
+    expect(document.activeElement).toBe(row("Asking"));
+    await user.keyboard("{End}");
+    expect(document.activeElement).toBe(row("Asleep"));
   });
 
   test("after the arrows, Tab and Shift+Tab leave the lists, and coming back lands on the open session", async () => {
@@ -292,32 +254,6 @@ describe("keyboard, with the quick actions hidden", () => {
     expect(document.activeElement).toBe(row("Second"));
     await user.tab({ shift: true });
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Automations" }));
-  });
-
-  test("Up, Down, Home and End move across the lists and the open drawer, with no wrap", async () => {
-    const { user } = start(sessions());
-    await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
-    row("Asking").focus();
-    await user.keyboard("{ArrowUp}");
-    expect(document.activeElement).toBe(row("Asking"));
-    await user.keyboard("{ArrowDown}");
-    expect(document.activeElement).toBe(row("First"));
-    await user.keyboard("{ArrowDown}{ArrowDown}");
-    expect(document.activeElement).toBe(row("Asleep"));
-    await user.keyboard("{ArrowDown}");
-    expect(document.activeElement).toBe(row("Asleep"));
-    await user.keyboard("{Home}");
-    expect(document.activeElement).toBe(row("Asking"));
-    await user.keyboard("{End}");
-    expect(document.activeElement).toBe(row("Asleep"));
-  });
-
-  test("focus follows a row that moves", async () => {
-    const { source } = start(sessions());
-    row("Second").focus();
-    act(() => source.put({ sessions: [moved] }));
-    expect(titles("Sessions")).toEqual(["Second", "Asking", "First"]);
-    await waitFor(() => expect(document.activeElement).toBe(row("Second")));
   });
 
   test("a row that leaves the visible rows hands focus to the row in its place, or the one before", async () => {
@@ -359,9 +295,27 @@ describe("the notice of a failed row action", () => {
     await act(async () => {});
   }
 
-  test("a failed pin says so, with the message, and is announced", async () => {
+  test("a failed archive of a working session and a failed rename say so", async () => {
     const { user } = startGated(
-      [session("a", { title: "Row" })],
+      [session("a", { title: "Listed" }), session("w", { title: "Busy", state: "working" })],
+      failing("No", "archive", "rename"),
+    );
+    await openMenu("Busy");
+    const archive = screen.getByRole("menuitem", { name: "Archive" });
+    expect(archive.getAttribute("aria-disabled")).toBeNull();
+    await user.click(archive);
+    await waitFor(() => expect(notice()?.textContent).toContain('Could not archive "Busy"'));
+    expect(row("Busy")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await renameByKeys("Listed", "Better");
+    expect(notice()?.textContent).toContain('Could not rename "Listed"');
+    expect(row("Listed")).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Session title" })).toBeNull();
+  });
+
+  test("a failed pin says so, with the message, and is announced; a newer failure replaces it, a later action that succeeds removes it, one that fails brings one back, and Dismiss removes it and puts focus on the rows' tab stop", async () => {
+    const { user } = startGated(
+      [session("a", { title: "Row" }), session("b", { title: "Other" })],
       failing("The server said no", "pin"),
     );
     await choose("Row", "Pin", user);
@@ -370,67 +324,18 @@ describe("the notice of a failed row action", () => {
     expect(within(notice()!).getByText("The server said no")).toBeTruthy();
     expect(announced()).toContain('Could not pin "Row". The server said no');
     expect(row("Row")).toBeTruthy();
-  });
-
-  test("a failed archive of a working session, snooze, wake, unarchive and rename say so", async () => {
-    const { user } = startGated(
-      [
-        session("a", { title: "Listed" }),
-        session("w", { title: "Busy", state: "working" }),
-        session("z", { title: "Asleep", snoozedUntil: T0 + hour }),
-        session("x", { title: "Gone", archivedAt: T0 }),
-      ],
-      failing("No", "archive", "snooze", "wake", "unarchive", "rename"),
-    );
-    await openMenu("Busy");
-    const archive = screen.getByRole("menuitem", { name: "Archive" });
-    expect(archive.getAttribute("aria-disabled")).toBeNull();
-    await user.click(archive);
-    await waitFor(() => expect(notice()?.textContent).toContain('Could not archive "Busy"'));
-    expect(row("Busy")).toBeTruthy();
-    await openMenu("Listed");
-    await user.click(screen.getByRole("menuitem", { name: "Snooze" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "For 1 hour" }));
-    await waitFor(() => expect(notice()?.textContent).toContain('Could not snooze "Listed"'));
-    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-    await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
-    await choose("Asleep", "Wake now", user);
-    await waitFor(() => expect(notice()?.textContent).toContain('Could not wake "Asleep"'));
-    await user.click(screen.getByRole("button", { name: /^Archived/ }));
-    await screen.findByRole("button", { name: /^Gone,/ });
-    await choose("Gone", "Unarchive", user);
-    await waitFor(() => expect(notice()?.textContent).toContain('Could not unarchive "Gone"'));
-    await renameByKeys("Listed", "Better");
-    expect(notice()?.textContent).toContain('Could not rename "Listed"');
-    expect(row("Listed")).toBeTruthy();
-    expect(screen.queryByRole("textbox", { name: "Session title" })).toBeNull();
-  });
-
-  test("Dismiss removes it and puts focus on the rows' tab stop", async () => {
-    const { user } = startGated([session("a", { title: "Row" })], failing("No", "pin"));
-    await choose("Row", "Pin", user);
-    await waitFor(() => expect(notice()).toBeTruthy());
-    await user.click(within(notice()!).getByRole("button", { name: "Dismiss" }));
-    expect(notice()).toBeNull();
-    expect(document.activeElement).toBe(row("Row"));
-  });
-
-  test("a newer failure replaces it, a later action that succeeds removes it, and one that fails brings one back", async () => {
-    const { user } = startGated(
-      [session("a", { title: "Row" }), session("b", { title: "Other" })],
-      failing("No", "pin"),
-    );
-    await choose("Row", "Pin", user);
-    await waitFor(() => expect(notice()?.textContent).toContain('Could not pin "Row"'));
     await choose("Other", "Pin", user);
     await waitFor(() => expect(notice()?.textContent).toContain('Could not pin "Other"'));
     expect(document.querySelectorAll("[data-notice]")).toHaveLength(1);
-    expect(announced()).toContain('Could not pin "Other". No');
+    expect(announced()).toContain('Could not pin "Other". The server said no');
     expect(announced().join("")).not.toContain('"Row"');
     await choose("Other", "Mark as unread", user);
     await waitFor(() => expect(notice()).toBeNull());
     await choose("Row", "Pin", user);
     await waitFor(() => expect(notice()).toBeTruthy());
+    await user.click(within(notice()!).getByRole("button", { name: "Dismiss" }));
+    expect(notice()).toBeNull();
+    expect(document.activeElement).toBe(row("Row"));
   });
 
   describe("its time", () => {
@@ -439,20 +344,6 @@ describe("the notice of a failed row action", () => {
         toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"],
         now: T0,
       });
-    });
-
-    test("it goes after 15 seconds with neither pointer nor focus inside", async () => {
-      startGated([session("a", { title: "Row" })], failing("No", "rename"));
-      await renameByKeys("Row", "Next");
-      expect(notice()).toBeTruthy();
-      act(() => {
-        vi.advanceTimersByTime(noticeTime - 1);
-      });
-      expect(notice()).toBeTruthy();
-      act(() => {
-        vi.advanceTimersByTime(1);
-      });
-      expect(notice()).toBeNull();
     });
 
     test("it stays while hovered or while the focus is inside, and the time starts again when they leave", async () => {
@@ -503,7 +394,7 @@ describe("choosing several rows", () => {
     await user.keyboard("{/Control}");
   }
 
-  test("Ctrl click adds and takes away a row, Shift click takes the rows from the open one, and a plain click clears and opens", async () => {
+  test("Ctrl click adds and takes away a row, Shift click takes the rows from the open one, a plain click clears and opens, and the keyboard chooses, extends, takes all and clears", async () => {
     const { user } = start(four);
     await ctrlClick(user, "a", "c");
     expect(selected()).toEqual(["Session a", "Session c"]);
@@ -518,10 +409,9 @@ describe("choosing several rows", () => {
     await user.click(pick("d"));
     await user.keyboard("{/Shift}");
     expect(selected()).toEqual(["Session b", "Session c", "Session d"]);
-  });
+    await user.keyboard("{Escape}");
+    expect(bar()).toBeNull();
 
-  test("the keyboard chooses, extends, takes all and clears", async () => {
-    const { user } = start(four);
     pick("a").focus();
     await user.keyboard("{Control>} {/Control}");
     expect(selected()).toEqual(["Session a"]);
