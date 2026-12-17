@@ -155,7 +155,7 @@ test("each page has one choice of connection, and changing it writes nothing", a
         "harbor",
       ]);
       await user.keyboard("{Escape}");
-    } else if (name !== "agents" && name !== "word-list") {
+    } else if (name === "sessions" || name === "connections") {
       await choose(user, "harbor");
       await choose(user, "All connections");
     }

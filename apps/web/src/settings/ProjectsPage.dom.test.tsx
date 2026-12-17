@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import { createMockSource, type MockSource } from "../sessions/mock";
 import { failed } from "../sessions/project-actions";
 import { createWorkspace } from "../machines/workspace";
+import { openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
 
@@ -13,6 +14,11 @@ async function openProjects(user: User) {
   const palette = await screen.findByRole("dialog", { name: "Command palette" });
   await waitFor(() => expect(document.activeElement).toBe(within(palette).getByRole("combobox")));
   await user.keyboard("open projects{Enter}");
+  return screen.findByRole("dialog", { name: "Projects" });
+}
+
+async function showProjects() {
+  act(() => openSettings("projects"));
   return screen.findByRole("dialog", { name: "Projects" });
 }
 
@@ -92,7 +98,7 @@ describe("Projects page", () => {
     const source = createMockSource({ projects: [], sessions: [] });
     vi.spyOn(source, "updateSettings").mockResolvedValue(failed("The server refused."));
     const { user } = renderApp({ source });
-    const dialog = await openProjects(user);
+    const dialog = await showProjects();
     const group = within(dialog).getByRole("region", { name: "Projects" });
     expect(within(group).getByText("No projects")).toBeTruthy();
     expect(within(group).getByRole("button", { name: "Add project…" })).toBeTruthy();
@@ -105,8 +111,8 @@ describe("Projects page", () => {
   });
 
   test("with several machines each row names its machine", async () => {
-    const { user } = renderApp({ workspace: createWorkspace({}) });
-    const dialog = await openProjects(user);
+    renderApp({ workspace: createWorkspace({}) });
+    const dialog = await showProjects();
     expect(within(dialog).getAllByText(/On workstation$/).length).toBeGreaterThan(0);
     expect(within(dialog).queryByText(/, Connected/)).toBeNull();
   });
@@ -121,7 +127,7 @@ describe("a project's menu", () => {
     const { user } = renderApp({ source });
     const save = vi.spyOn(source, "setProjectVariables");
     const secret = vi.spyOn(source, "setProjectSecret");
-    const dialog = await openProjects(user);
+    const dialog = await showProjects();
     const open = () =>
       user.click(within(dialog).getByRole("button", { name: "Actions for Alpha" }));
     await open();
@@ -166,7 +172,7 @@ describe("a project's menu", () => {
     const source = createMockSource({ projects: [project("a", "Alpha")], sessions: [] });
     vi.spyOn(source, "getState").mockReturnValue({ ...source.getState()!, mcp: undefined });
     const { user } = renderApp({ source });
-    const dialog = await openProjects(user);
+    const dialog = await showProjects();
     const note = () => within(dialog).queryByText(/^MCP preview unavailable on /);
     expect(note()).toBeNull();
     for (const shown of [true, false]) {
@@ -196,7 +202,7 @@ describe("renaming a project", () => {
 
   async function startRename(source: MockSource, name: string) {
     const result = renderApp({ source });
-    const dialog = await openProjects(result.user);
+    const dialog = await showProjects();
     const row = rowOf(dialog, name);
     const field = await chooseRename(result.user, row);
     return { ...result, dialog, row, field };
@@ -293,7 +299,7 @@ describe("Project trust", () => {
         }),
     );
     const { user } = renderApp({ source });
-    const dialog = await openProjects(user);
+    const dialog = await showProjects();
     expect(trustOf(rowOf(dialog, "Alpha")).textContent).toBe("Ask first");
     expect(trustOf(rowOf(dialog, "Beta")).textContent).toBe("Trusted");
     expect(trustOf(rowOf(dialog, "Gamma")).textContent).toBe("Not trusted");
@@ -317,7 +323,7 @@ describe("Project trust", () => {
     const { source, setTrust } = setUp();
     setTrust.mockResolvedValue(failed("No project has that id."));
     const { user } = renderApp({ source });
-    const dialog = await openProjects(user);
+    const dialog = await showProjects();
     const row = rowOf(dialog, "Alpha");
     await user.click(trustOf(row));
     await user.click(await screen.findByRole("option", { name: "Not trusted" }));

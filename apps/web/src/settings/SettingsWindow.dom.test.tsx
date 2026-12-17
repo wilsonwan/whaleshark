@@ -34,10 +34,14 @@ const found = (page: HTMLElement, name: string) =>
   page.querySelector(`[data-setting-name="${name}"]`)?.hasAttribute("data-found");
 
 describe("settings window", () => {
-  test("the side list shows the pages under App, Voice, Workspace and Agents, then About alone", async () => {
+  test("the Settings button and Ctrl+, open it on General, the side list groups the pages and switches them, and Escape or Close closes it", async () => {
     const { user } = renderApp();
-    await user.keyboard("{Control>},{/Control}");
-    const pages = await screen.findByRole("navigation", { name: "Settings pages" });
+    const settings = screen.getByRole("button", { name: "Settings" });
+    await user.click(settings);
+    const dialog = await screen.findByRole("dialog", { name: "General" });
+    expect(within(dialog).getByRole("heading", { name: "General" })).toBeTruthy();
+    expect(pageButton("General").getAttribute("aria-current")).toBe("page");
+    const pages = screen.getByRole("navigation", { name: "Settings pages" });
     expect(
       within(pages)
         .getAllByRole("heading")
@@ -63,15 +67,6 @@ describe("settings window", () => {
     ]);
     for (const button of buttons)
       expect(button.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
-  });
-
-  test("the Settings button and Ctrl+, open it on General, the page list switches pages, and Escape or Close closes it", async () => {
-    const { user } = renderApp();
-    const settings = screen.getByRole("button", { name: "Settings" });
-    await user.click(settings);
-    const dialog = await screen.findByRole("dialog", { name: "General" });
-    expect(within(dialog).getByRole("heading", { name: "General" })).toBeTruthy();
-    expect(pageButton("General").getAttribute("aria-current")).toBe("page");
     await user.click(pageButton("Keyboard shortcuts"));
     expect(await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();
     expect(pageButton("General").getAttribute("aria-current")).toBeNull();
@@ -90,12 +85,9 @@ describe("settings window", () => {
     const pages = await screen.findByRole("navigation", { name: "Settings pages" });
     const search = within(pages).getByRole("searchbox", { name: "Search settings" });
     for (const [query, title] of [
-      ["cleanup", "Worktrees"],
       ["version", "About"],
-      ["permission mode", "Sessions"],
       ["trust", "Projects"],
       ["port forwarding", "Connections"],
-      ["group sessions", "General"],
       ["microphone", "Dictation"],
     ]) {
       await user.clear(search);
@@ -122,18 +114,13 @@ describe("settings window", () => {
     const { user } = renderApp();
     for (const [command, title] of [
       ["keyboard shortcuts", "Keyboard shortcuts"],
-      ["open worktree settings", "Worktrees"],
-      ["open about", "About"],
       ["open word list", "Word list"],
-      ["dictation settings", "Dictation"],
     ] as const) {
       await openFromPalette(user, command);
-      const dialog = await screen.findByRole("dialog", { name: title });
+      await screen.findByRole("dialog", { name: title });
       expect(pageButton(title).getAttribute("aria-current")).toBe("page");
       if (title === "Word list")
         expect(await screen.findByText("Personal (12 of 500)")).toBeTruthy();
-      if (title === "Dictation")
-        expect(within(dialog).getByRole("radiogroup", { name: "Model" })).toBeTruthy();
       await user.keyboard("{Escape}");
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     }

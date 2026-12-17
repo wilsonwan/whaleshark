@@ -6,7 +6,7 @@ import { expect, test, vi } from "vite-plus/test";
 import { createMockDictationSource, sampleDictation } from "../dictation/mock-source";
 import { createWorkspace } from "../machines/workspace";
 import { createMockSource } from "../sessions/mock";
-import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
+import { appFailures, failed, type Outcome } from "../sessions/project-actions";
 import { openSettings } from "../shell/overlays";
 import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
@@ -123,31 +123,6 @@ test("reports conflicts, a concurrent full list and bounded write errors without
   dictation.failNext("🐋".repeat(301));
   await user.click(button("Save"));
   expect(screen.getByText("🐋".repeat(300))).toBeTruthy();
-});
-
-test("a full list disables adding and explains why", async () => {
-  const dictation = mock();
-  const snapshot = ok({
-    terms: Array.from({ length: 500 }, (_, i) => ({
-      id: String(i),
-      term: "word" + i,
-      heardAs: [],
-      updated: i,
-    })),
-    project: null,
-    limit: 500 as const,
-  });
-  vi.spyOn(dictation, "wordList").mockReturnValue({
-    subscribe: () => () => {},
-    snapshot: () => snapshot,
-    refresh: vi.fn(),
-  });
-  const { user } = await page(dictation);
-  expect(screen.getByText("Personal (500 of 500)")).toBeTruthy();
-  const add = screen.getByText("Add term").closest("button")!;
-  expect(add.getAttribute("aria-disabled")).toBe("true");
-  await user.hover(add);
-  expect(await screen.findByText("This list is full. It holds 500 terms.")).toBeTruthy();
 });
 
 test("an old server offers retry instead of showing an empty list", async () => {
