@@ -945,34 +945,6 @@ describe("an agent's settings and models", () => {
     return popup();
   }
 
-  test("a hidden model leaves the picker and comes back in its saved place", async () => {
-    const { user, update, source } = app();
-    const page = await codexDetail(user);
-    expect(page.getByText("2 models, 2 shown, 0 favorites")).toBeTruthy();
-    await user.click(page.getByRole("switch", { name: "Show Small in the picker" }));
-    expect(update).toHaveBeenLastCalledWith({ agentPreferences: { codex: { hidden: ["small"] } } });
-    await page.findByText("2 models, 1 shown, 0 favorites");
-    await user.click(page.getByRole("button", { name: "Actions for Small" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Move up" }));
-    await waitFor(() =>
-      expect(source.getState()?.settings?.agentPreferences).toEqual({
-        codex: { hidden: ["small"], order: ["small", "large"] },
-      }),
-    );
-    let picker = await pickerOutsideSettings(user);
-    await user.click(picker.getByRole("button", { name: "Codex" }));
-    expect(picker.queryByRole("button", { name: /^Small/ })).toBeNull();
-    expect(picker.getByRole("button", { name: /^Large/ })).toBeTruthy();
-    const shownAgain = await codexDetail(user);
-    await user.click(shownAgain.getByRole("button", { name: "Show all" }));
-    picker = await pickerOutsideSettings(user);
-    await user.click(picker.getByRole("button", { name: "Codex" }));
-    const rows = picker
-      .getAllByRole("button", { name: /^(Small|Large)/ })
-      .map((row) => row.textContent);
-    expect(rows).toEqual([expect.stringMatching(/^Small/), expect.stringMatching(/^Large/)]);
-  });
-
   test("an added model shows as added, refuses a duplicate, and starts a session", async () => {
     const { user, update, start } = app();
     const page = await codexDetail(user);
@@ -998,8 +970,8 @@ describe("an agent's settings and models", () => {
     expect(await start.mock.results[0]!.value).toMatchObject({ outcome: "started" });
   });
 
-  test("a turned-off agent leaves the picker until turned on, and the default agent cannot be turned off", async () => {
-    const { user } = app({
+  test("a turned-off agent leaves the picker until turned on, a hidden model leaves it and comes back in its saved place, and the default agent cannot be turned off", async () => {
+    const { user, update, source } = app({
       agent: "claudecode",
       model: "sonnet",
       thinkingLevel: null,
@@ -1018,6 +990,32 @@ describe("an agent's settings and models", () => {
     await user.click(again.getByRole("switch", { name: "Turned on" }));
     picker = await pickerOutsideSettings(user);
     expect(picker.getByRole("button", { name: "Codex" })).toBeTruthy();
+
+    const models = await codexDetail(user);
+    expect(models.getByText("2 models, 2 shown, 0 favorites")).toBeTruthy();
+    await user.click(models.getByRole("switch", { name: "Show Small in the picker" }));
+    expect(update).toHaveBeenLastCalledWith({ agentPreferences: { codex: { hidden: ["small"] } } });
+    await models.findByText("2 models, 1 shown, 0 favorites");
+    await user.click(models.getByRole("button", { name: "Actions for Small" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Move up" }));
+    await waitFor(() =>
+      expect(source.getState()?.settings?.agentPreferences).toEqual({
+        codex: { hidden: ["small"], order: ["small", "large"] },
+      }),
+    );
+    picker = await pickerOutsideSettings(user);
+    await user.click(picker.getByRole("button", { name: "Codex" }));
+    expect(picker.queryByRole("button", { name: /^Small/ })).toBeNull();
+    expect(picker.getByRole("button", { name: /^Large/ })).toBeTruthy();
+    const shownAgain = await codexDetail(user);
+    await user.click(shownAgain.getByRole("button", { name: "Show all" }));
+    picker = await pickerOutsideSettings(user);
+    await user.click(picker.getByRole("button", { name: "Codex" }));
+    const rows = picker
+      .getAllByRole("button", { name: /^(Small|Large)/ })
+      .map((row) => row.textContent);
+    expect(rows).toEqual([expect.stringMatching(/^Small/), expect.stringMatching(/^Large/)]);
+
     act(() => openSettings("agents"));
     const agents = within(await screen.findByRole("dialog", { name: "Agents" }));
     await user.click(agents.getByRole("button", { name: "Claude Code settings and models" }));
