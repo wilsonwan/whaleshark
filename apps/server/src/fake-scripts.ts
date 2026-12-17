@@ -1089,13 +1089,14 @@ async function slow(player: Player): Promise<void> {
 }
 
 async function steps(player: Player, takes: boolean): Promise<void> {
+  const stepMs = Number(process.env.WHALESHARK_FAKE_STEP_MS ?? 500);
   for (let step = 1; step <= 5; step++) {
     const command = await Item.add(player, running(commandTool(`pnpm run step-${step}`)));
-    await player.sleep(500);
+    await player.sleep(stepMs);
     await command.changeTool({ exitCode: 0 }, { status: "done" });
     if (step === 5) break;
     if (takes) await player.take();
-    await player.sleep(500);
+    await player.sleep(stepMs);
   }
   await Item.add(player, agent("All five steps are done.", false));
   await player.emit(done);
