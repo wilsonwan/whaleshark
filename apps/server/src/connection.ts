@@ -116,6 +116,8 @@ export interface ConnectionOptions {
    * handle, such as a damaged database.
    */
   escalate?: (error: unknown) => void;
+  /** The most unsent output held for this connection: `maxHeldOutputBytes` unless a test says. */
+  maxHeldOutputBytes?: number;
 }
 
 export class ServerConnection {
@@ -137,6 +139,7 @@ export class ServerConnection {
   #handlers: Handlers;
   #disconnect?: () => void;
   #escalate: (error: unknown) => void;
+  #maxHeldOutputBytes: number;
   #subscriptions = new Map<string, { unsubscribe: () => void }>();
   #transfers = new Map<number, { ended: () => void; received?: (data: Uint8Array) => void }>();
   #strayFrames = 0;
@@ -162,6 +165,7 @@ export class ServerConnection {
     this.#clock = options.clock ?? systemClock;
     this.#handlers = options.handlers;
     this.#escalate = options.escalate ?? (() => {});
+    this.#maxHeldOutputBytes = options.maxHeldOutputBytes ?? maxHeldOutputBytes;
     this.#hello = {
       type: "hello",
       protocol: protocolMajor,
@@ -528,9 +532,9 @@ export class ServerConnection {
     }
     if (this.#failed) return false;
     const unsent = this.#io.unsentBytes();
-    if (unsent > maxHeldOutputBytes) {
+    if (unsent > this.#maxHeldOutputBytes) {
       this.#fail(
-        `its unsent output of ${unsent} bytes passed ${maxHeldOutputBytes / (1024 * 1024)} MiB`,
+        `its unsent output of ${unsent} bytes passed ${this.#maxHeldOutputBytes / (1024 * 1024)} MiB`,
         true,
       );
       return false;

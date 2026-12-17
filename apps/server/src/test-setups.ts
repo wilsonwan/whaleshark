@@ -656,6 +656,28 @@ function withFake(fake: (dataDir: string) => AgentAdapter, clock?: SessionClock)
   };
 }
 
+/** The held output, per connection and in total, past which the `small-output` setups cut. */
+export const smallOutputLimits = { connection: 2 * 1024 * 1024, total: 4 * 1024 * 1024 };
+
+function withOutputLimits(outputLimits: NonNullable<ServerSetup["outputLimits"]>): ServerSetup {
+  return {
+    migrations,
+    outputLimits,
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs,
+        checkCacheMs,
+        adapters: testAgents,
+        environment: serverEnvironmentReader,
+        dictation: fakeDictation,
+        tools: testTools(),
+      }),
+    hostName: systemHostName,
+  };
+}
+
 async function untilReleased(file: string): Promise<void> {
   while (!existsSync(file)) await new Promise((resolve) => setTimeout(resolve, 20));
 }
@@ -1063,6 +1085,8 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
+  "small-output": withOutputLimits({ maxHeldOutputBytes: smallOutputLimits.connection }),
+  "small-total-output": withOutputLimits({ maxHeldBytes: smallOutputLimits.total }),
   "few-sessions": {
     migrations,
     handlers: (parts) =>

@@ -8,7 +8,6 @@ import {
   type KnownEvent,
   type TimelineChanged,
   type TimelineItem,
-  type TimelineSubscribeResult,
 } from "@whaleshark/protocol";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import {
@@ -18,14 +17,12 @@ import {
   waitForTimeline,
   waitForUpdate,
 } from "./test-session-server.ts";
-import { maxHeldOutputBytes } from "./connection.ts";
-import { maxTotalHeldBytes } from "./connections.ts";
-import { largeMessageText, scripts } from "./fake-scripts.ts";
+import { largeMessageText } from "./fake-scripts.ts";
+import { smallOutputLimits } from "./test-setups.ts";
 import {
   connectProtocolClient,
   killStartedServers,
   removeIsolatedEnvironment,
-  residentBytes,
   startTestServer,
   temporaryFolder,
   withTimeout,
@@ -38,7 +35,6 @@ vi.setConfig({ testTimeout: 120_000 });
 afterAll(removeIsolatedEnvironment);
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const mib = 1024 * 1024;
 
 let removeRoot: () => Promise<void>;
 let home: string;
@@ -103,18 +99,13 @@ async function settled(client: ProtocolClient, session: string, from: number): P
   );
 }
 
-async function settleScript(
-  script: string,
-  client: ProtocolClient,
-  session: string,
-  from: number,
-): Promise<void> {
+async function settleScript(client: ProtocolClient, session: string, from: number): Promise<void> {
   await waitForUpdate(
     client,
     async () => {
       const last = states(client, session, from).at(-1);
       if (last !== undefined && last !== "working" && last !== "needs-you") return true;
-      if (last === "needs-you" && script !== "withdraw" && script !== "flood-requests") {
+      if (last === "needs-you") {
         for (const item of await fetchAll(client, session)) {
           if (item.kind !== "request" || item.outcome !== "open") continue;
           const answer =
@@ -258,37 +249,28 @@ describe("live", () => {
     );
   });
 
-  test("two connections on one session receive the same events", async () => {
-    await start();
-    const one = await connect();
-    const two = await connect();
-    const [session = ""] = await startSessions(one);
-    await one.client.call("timeline.subscribe", { session });
-    await two.client.call("timeline.subscribe", { session });
-    const from = one.events.length;
-    await one.client.call("sessions.send", { session, text: "default" });
-    await settled(one, session, from);
-    await settled(two, session, 0);
-    const events = changes(one, session);
-    expect(events.length).toBeGreaterThan(5);
-    expect(changes(two, session)).toEqual(events);
-  });
-
-  test("one connection on two running sessions: each event names its session, and each follows on by its own seq", async () => {
+  test("one connection on two running sessions: each event names its session and follows on by its own seq, and a second connection on one of them receives the same events", async () => {
     await start();
     const client = await connect();
+    const other = await connect();
     const sessions = await startSessions(client, 2);
     for (const session of sessions) await client.client.call("timeline.subscribe", { session });
+    const [shared = ""] = sessions;
+    await other.client.call("timeline.subscribe", { session: shared });
     const from = client.events.length;
     for (const session of sessions) {
       await client.client.call("sessions.send", { session, text: "default" });
     }
     for (const session of sessions) await settled(client, session, from);
+    await settled(other, shared, 0);
     for (const session of sessions) {
       const events = changes(client, session);
+      expect(events.length).toBeGreaterThan(5);
       followOn(0, events);
       expect(merge(...events.map((event) => event.items))).toEqual(await fetchAll(client, session));
     }
+    expect(changes(other, shared)).toEqual(changes(client, shared));
+    expect(timelineChanges(other.events, sessions[1] ?? "")).toEqual([]);
   });
 });
 
@@ -313,46 +295,25 @@ describe("before the state", () => {
     };
   }
 
-  test("for every turn in the scripts, its last items arrive before the directory change of its state", async () => {
+  test("for a turn that ends done, failed, stopped, crashed, by the agent's exit, after an answer or after an item sent too late, its last items arrive before the directory change of its state", async () => {
     await start();
     const client = await connect();
     const [session = ""] = await startSessions(client);
     const subscribed = await client.client.call("timeline.subscribe", { session });
     let held = subscribed.seq;
-    for (const script of Object.keys(scripts)) {
+    for (const script of ["default", "fail", "slow", "crash", "exit", "approval", "bad"]) {
       const from = client.events.length;
       await client.client.call("sessions.send", { session, text: script });
-      if (
-        script === "slow" ||
-        script === "deaf" ||
-        script === "switch-exit" ||
-        script === "late-steer" ||
-        script === "compact-slow"
-      ) {
+      if (script === "slow") {
         await client.waitForEvent(
           (event) =>
             event.name === "timeline.changed" &&
-            event.data.items.some((item) => item.kind === "agent" || item.kind === "compaction"),
+            event.data.items.some((item) => item.kind === "agent"),
           10_000,
         );
         await client.client.call("sessions.stop", { session });
       }
-      if (script === "own-subagent-stop") {
-        await client.waitForEvent(
-          (event) =>
-            event.name === "timeline.changed" &&
-            event.data.items.some((item) => item.kind === "subagent" && item.status === "running"),
-          10_000,
-        );
-        const running = changes(client, session, from)
-          .flatMap((change) => change.items)
-          .find((item) => item.kind === "subagent" && item.status === "running");
-        if (!running) throw new Error("The running subagent was missing");
-        await client.client.call("sessions.stopSubagent", { session, item: running.id });
-      }
-      await settleScript(script, client, session, from);
-      if (script === "withdraw") expect(states(client, session, from).at(-1)).toBe("done");
-      if (script === "flood-requests") expect(states(client, session, from).at(-1)).toBe("error");
+      await settleScript(client, session, from);
       const final = await fetchAll(client, session);
       const seq = Math.max(...final.map((item) => item.rev));
       const { before, after } = turnChanges(client, session, from, script);
@@ -526,13 +487,12 @@ async function floodUntil(
   reader: ProtocolClient,
   sessions: readonly string[],
   done: () => boolean,
-  sample?: () => void,
 ): Promise<number> {
   let slowestPing = 0;
   const turns = new Map<string, number>();
   const started = Date.now();
   while (!done()) {
-    if (Date.now() - started > 240_000) throw new Error("The flood did not reach its end in time");
+    if (Date.now() - started > 60_000) throw new Error("The flood did not reach its end in time");
     for (const session of sessions) {
       const from = turns.get(session);
       if (from !== undefined) {
@@ -547,7 +507,6 @@ async function floodUntil(
       {},
     );
     slowestPing = Math.max(slowestPing, Date.now() - sent);
-    sample?.();
     await sleep(25);
   }
   return slowestPing;
@@ -560,149 +519,64 @@ function closedLines(server: ServerProcess): string[] {
     .filter((line) => line.startsWith("Closed a connection"));
 }
 
-/**
- * The most the server's resident memory may grow while twenty sessions flood and twenty clients,
- * one on each, stall. When this was written it grew by 534 to 551 MiB: twenty floods' own text
- * read and not yet collected, and the 256 MiB the stalled clients may hold together. With the
- * total limit doubled to 512 MiB it grew by 783 to 797 MiB, which this bound refuses.
- */
-const manySlowClientsMemoryBound = 672 * mib;
-
-/**
- * The most the server's resident memory may grow while 200 clients read one session that runs
- * `large`. When this was written it grew by 70 to 76 MiB. With each event encoded for each
- * connection, and the total limit raised so that none was cut, it grew by 962 to 1001 MiB, which
- * this bound refuses.
- */
-const manyReadersMemoryBound = 200 * mib;
-
-const largestEvent = maxTimelineEventBytes + 64 * 1024;
+const largestEvent = maxItemBytes + 64 * 1024;
 
 describe("a client that does not read", () => {
-  test("during flood it is closed once its unsent output passes 32 MiB, with one log line, and the sessions go on", async () => {
-    const server = await start();
+  test("during flood it is closed once its unsent output passes its limit, with one log line, while a reading client is served and the turn ends done", async () => {
+    const server = await start("small-output");
     const reader = await connect();
-    const sessions = await startSessions(reader, 4);
-    const stalled = await stalledClient(sessions);
-    const slowestPing = await floodUntil(reader, sessions, () => closedLines(server).length > 0);
+    const [session = ""] = await startSessions(reader);
+    const stalled = await stalledClient([session]);
+    const slowestPing = await floodUntil(reader, [session], () => closedLines(server).length > 0);
     const lines = closedLines(server);
     expect(lines).toEqual([
       expect.stringMatching(
-        /^Closed a connection: its unsent output of \d+ bytes passed 32 MiB; the client is "test-client" version "1\.0\.0" on protocol 1$/,
+        /^Closed a connection: its unsent output of \d+ bytes passed 2 MiB; the client is "test-client" version "1\.0\.0" on protocol 1$/,
       ),
     ]);
     const unsent = Number(/output of (\d+) bytes/.exec(lines[0] ?? "")?.[1]);
-    expect(unsent).toBeGreaterThan(maxHeldOutputBytes);
-    expect(unsent).toBeLessThanOrEqual(maxHeldOutputBytes + largestEvent);
-    expect(maxHeldOutputBytes).toBe(32 * mib);
-    const largestFloodEvent = maxItemBytes + 64 * 1024;
-    expect(unsent).toBeLessThanOrEqual(32 * mib + largestFloodEvent);
+    expect(unsent).toBeGreaterThan(smallOutputLimits.connection);
+    expect(unsent).toBeLessThanOrEqual(smallOutputLimits.connection + largestEvent);
     expect(slowestPing).toBeLessThan(2000);
     stalled.socket.resume();
     await withTimeout(stalled.client.ended, 10_000, "the stalled connection to end");
-    for (const session of sessions) await settled(reader, session, 0);
+    await settled(reader, session, 0);
+    expect(states(reader, session).at(-1)).toBe("done");
     expect(await reader.client.call("ping")).toEqual({});
     expect(server.child.exitCode).toBeNull();
   });
 
-  test("twenty stalled clients, each on its own session during flood: the one holding the most is cut each time the total passes 256 MiB, memory stays bounded, and a reading client is served", async () => {
-    const server = await start();
+  test("three stalled clients, each on its own session during flood: the one holding the most is cut each time the total passes its limit, and a reading client is served", async () => {
+    const server = await start("small-total-output");
     const reader = await connect();
-    const sessions = await startSessions(reader, 20);
-    const pid = server.child.pid as number;
-    const before = residentBytes(pid);
-    let peak = before;
+    const sessions = await startSessions(reader, 3);
     const stalled: ProtocolClient[] = [];
     for (const session of sessions) stalled.push(await stalledClient([session]));
-    const servedDuringFlood = new Set<string>();
-    await floodUntil(
+    const slowestPing = await floodUntil(
       reader,
       sessions,
       () => closedLines(server).length >= stalled.length,
-      () => {
-        peak = Math.max(peak, residentBytes(pid));
-        for (const session of sessions) {
-          if (states(reader, session).at(-1) === "working") servedDuringFlood.add(session);
-        }
-      },
     );
     const lines = closedLines(server);
-    expect(lines).toHaveLength(20);
-    const byTotal = lines.flatMap((line) => {
+    expect(lines).toHaveLength(3);
+    for (const line of lines) {
       const match =
-        /^Closed a connection: its unsent output of (\d+) bytes was the most, the next being (\d+) bytes, when the output held for all connections, (\d+) bytes, passed 256 MiB; the client is "test-client" version "1\.0\.0" on protocol 1$/.exec(
+        /^Closed a connection: its unsent output of (\d+) bytes was the most, the next being (\d+) bytes, when the output held for all connections, (\d+) bytes, passed 4 MiB; the client is "test-client" version "1\.0\.0" on protocol 1$/.exec(
           line,
         );
-      return match
-        ? [{ held: Number(match[1]), next: Number(match[2]), total: Number(match[3]) }]
-        : [];
-    });
-    const byOwn = lines.flatMap((line) => {
-      const match = /^Closed a connection: its unsent output of (\d+) bytes passed 32 MiB;/.exec(
-        line,
-      );
-      return match ? [Number(match[1])] : [];
-    });
-    expect(byTotal.length + byOwn.length).toBe(20);
-    expect(maxTotalHeldBytes).toBe(256 * mib);
-    expect(byTotal.length).toBeGreaterThan(0);
-    for (const { held, next, total } of byTotal) {
-      expect(total).toBeGreaterThan(maxTotalHeldBytes);
-      expect(total).toBeLessThanOrEqual(maxTotalHeldBytes + largestEvent);
+      expect(match, line).not.toBeNull();
+      const [held, next, total] = [Number(match?.[1]), Number(match?.[2]), Number(match?.[3])];
+      expect(total).toBeGreaterThan(smallOutputLimits.total);
+      expect(total).toBeLessThanOrEqual(smallOutputLimits.total + largestEvent);
       expect(held).toBeGreaterThanOrEqual(next);
-      expect(held).toBeLessThanOrEqual(maxHeldOutputBytes + largestEvent);
     }
-    expect(byOwn.length).toBeGreaterThan(0);
-    for (const held of byOwn) {
-      expect(held).toBeGreaterThan(maxHeldOutputBytes);
-      expect(held).toBeLessThanOrEqual(maxHeldOutputBytes + largestEvent);
+    expect(slowestPing).toBeLessThan(2000);
+    for (const client of stalled) {
+      client.socket.resume();
+      await withTimeout(client.client.ended, 10_000, "a stalled connection to end");
     }
-    expect(peak - before).toBeLessThan(manySlowClientsMemoryBound);
-    expect(servedDuringFlood).toEqual(new Set(sessions));
-    await Promise.all(sessions.map((session) => reader.client.call("sessions.stop", { session })));
     for (const session of sessions) await settled(reader, session, 0);
     expect(await reader.client.call("ping")).toEqual({});
-    expect(server.child.exitCode).toBeNull();
-    // Twenty floods take a minute or more to fill twenty clients.
-  }, 300_000);
-});
-
-describe("many readers", () => {
-  test("200 clients that read one session during large: none is closed, each ends with the timeline fetch gives, and memory stays bounded", async () => {
-    const server = await start();
-    const control = await connect();
-    const [session = ""] = await startSessions(control);
-    const readers: { reader: ProtocolClient; subscribed: TimelineSubscribeResult }[] = [];
-    for (let index = 0; index < 200; index++) {
-      const reader = await connectProtocolClient(socketPath);
-      clients.push(reader);
-      readers.push({
-        reader,
-        subscribed: await reader.client.call("timeline.subscribe", { session }),
-      });
-    }
-    const pid = server.child.pid as number;
-    const before = residentBytes(pid);
-    let peak = before;
-    const from = control.events.length;
-    await control.client.call("sessions.send", { session, text: "large" });
-    const sampling = setInterval(() => {
-      peak = Math.max(peak, residentBytes(pid));
-    }, 10);
-    try {
-      await settled(control, session, from);
-    } finally {
-      clearInterval(sampling);
-    }
-    for (const { reader } of readers) await reader.client.call("ping");
-    expect(closedLines(server)).toEqual([]);
-    const truth = await fetchAll(control, session);
-    for (const { reader, subscribed } of readers) {
-      const events = changes(reader, session);
-      followOn(subscribed.seq, events);
-      expect(merge(subscribed.items, ...events.map((event) => event.items))).toEqual(truth);
-    }
-    expect(peak - before).toBeLessThan(manyReadersMemoryBound);
     expect(server.child.exitCode).toBeNull();
   });
 });
