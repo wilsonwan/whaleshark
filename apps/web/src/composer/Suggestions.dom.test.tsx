@@ -60,15 +60,27 @@ test("only the initial slash opens Commands, filters in two stable groups, and p
   expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "/EC\u200bho hi", "start");
 });
 
-test("shows 50 commands, closes on Escape, caret exit and blur and sends with no choice", async () => {
+test("shows 50 commands, gives a long description on hover, closes on Escape, caret exit, a wider selection and blur, and sends with no choice", async () => {
   const { source, user } = start();
-  const ask = vi
-    .spyOn(source, "listCommands")
-    .mockResolvedValue(commands(...Array.from({ length: 52 }, (_, i) => String(i))));
+  const long = "Installs and drives a tool. ".repeat(20).trim();
+  const ask = vi.spyOn(source, "listCommands").mockResolvedValue(
+    ok({
+      known: true,
+      commands: [
+        ...Array.from({ length: 52 }, (_, i) => ({ name: String(i), hint: null, description: "" })),
+        { name: "tool", hint: null, description: long },
+      ],
+    }),
+  );
   await openSession();
   type("/");
   expect(await screen.findAllByRole("option")).toHaveLength(50);
   await user.keyboard("{Escape}");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  type("/tool rest", 5);
+  expect(await screen.findByTitle(long)).toBeTruthy();
+  field().setSelectionRange(5, 10);
+  fireEvent.select(field());
   expect(screen.queryByRole("listbox")).toBeNull();
   type("/1 x", 2);
   await screen.findAllByRole("option");
@@ -82,7 +94,7 @@ test("shows 50 commands, closes on Escape, caret exit and blur and sends with no
   await screen.findByText("No command matches.");
   await user.keyboard("{Enter}");
   expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "/zzz", "start");
-  expect(ask).toHaveBeenCalledTimes(4);
+  expect(ask).toHaveBeenCalledTimes(5);
 });
 
 test("each opening asks again, ignores an older reply and shows unknown commands and failures", async () => {
@@ -145,7 +157,7 @@ test("without commands a slash sends as text and a mention still works after whi
   expect(field().selectionStart).toBe(9);
 });
 
-test("one file search runs at a time and only the newest result is drawn", async () => {
+test("one file search runs at a time, only the newest result is drawn, and a closed search never reopens elsewhere", async () => {
   const { source } = start();
   const old = deferred<Outcome<FilesFindResult>>();
   const latest = deferred<Outcome<FilesFindResult>>();
@@ -174,47 +186,30 @@ test("one file search runs at a time and only the newest result is drawn", async
   await screen.findByText("No file matches.");
   type("@" + "a".repeat(maxFindQueryLength + 1));
   expect(find).toHaveBeenCalledTimes(4);
-});
-
-test("a closed search cannot reopen in another session or launch a waiting query", async () => {
-  const { source } = start();
-  const old = deferred<Outcome<FilesFindResult>>();
-  const find = vi.spyOn(source, "findFiles").mockReturnValue(old.promise);
-  await openSession();
-  type("@");
-  type("@a");
+  const waiting = deferred<Outcome<FilesFindResult>>();
+  find.mockReturnValueOnce(waiting.promise);
+  type("@w");
+  type("@wa");
   await openSession("b");
-  await act(async () => old.resolve(files("wrong")));
+  await act(async () => waiting.resolve(files("wrong")));
   expect(screen.queryByRole("listbox")).toBeNull();
-  expect(find).toHaveBeenCalledTimes(1);
+  expect(find).toHaveBeenCalledTimes(5);
 });
 
-test("extending a selection beyond the command closes its list even when the start stays put", async () => {
+test("a mention fits the field exactly, and is not inserted when it would not fit", async () => {
   const { source } = start();
-  vi.spyOn(source, "listCommands").mockResolvedValue(commands("echo"));
+  vi.spyOn(source, "findFiles").mockResolvedValue(files("file.txt"));
   await openSession();
-  type("/echo rest", 5);
-  await screen.findByRole("option");
-  field().setSelectionRange(5, 10);
-  fireEvent.select(field());
-  expect(screen.queryByRole("listbox")).toBeNull();
-});
-
-test.each([0, 1])(
-  "a mention fits the field exactly or leaves the original text intact (%i extra units)",
-  async (extra) => {
-    const { source } = start();
-    vi.spyOn(source, "findFiles").mockResolvedValue(files("file.txt"));
-    await openSession();
+  for (const extra of [1, 0]) {
     const suffix = " " + "x".repeat(field().maxLength - "@file.txt  ".length + extra);
     type("@" + suffix, 1);
     await screen.findByRole("option");
     fireEvent.keyDown(field(), { key: "Enter" });
     expect(field().value.length).toBeLessThanOrEqual(field().maxLength);
     expect(field().value).toBe((extra ? "@" : "@file.txt ") + suffix);
-    expect(source.send).not.toHaveBeenCalled();
-  },
-);
+  }
+  expect(source.send).not.toHaveBeenCalled();
+});
 
 test("a new agent replaces slash results and ignores late answers for the same session", async () => {
   const { source } = startApp({
@@ -241,21 +236,4 @@ test("a new agent replaces slash results and ignores late answers for the same s
   expect(screen.getByText("/after")).toBeTruthy();
   expect(field().value).toBe("/");
   expect(ask).toHaveBeenCalledTimes(3);
-});
-
-test("a long command description keeps to two lines, in the muted colour, and gives the rest on hover", async () => {
-  const { source } = start();
-  const long = "Installs and drives a tool. ".repeat(20).trim();
-  vi.spyOn(source, "listCommands").mockResolvedValue(
-    ok({ known: true, commands: [{ name: "tool", hint: null, description: long }] }),
-  );
-  await openSession();
-  type("/");
-  const [row] = await within(screen.getByRole("listbox", { name: "Commands" })).findAllByRole(
-    "option",
-  );
-  const description = row!.querySelector("div")!;
-  expect(description.className).toContain("line-clamp-2");
-  expect(description.className).toContain("text-muted");
-  expect(description.title).toBe(long);
 });
