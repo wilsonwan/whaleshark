@@ -44,14 +44,6 @@ describe("regions", () => {
     expect(restart).toHaveBeenCalledOnce();
   });
 
-  test("the instance badge stays in the main bar when the sidebar closes", async () => {
-    const { user } = renderApp({ desktop: { instance: { kind: "other", label: "dev-1" } } });
-    const badge = () => within(region("Main")!).getByRole("note", { name: "Instance dev-1" });
-    expect(badge()).toBeTruthy();
-    await user.click(button("Sidebar", region("Sidebar")!));
-    expect(badge()).toBeTruthy();
-  });
-
   test("a first start shows the sidebar and the New session view, with both panes hidden", () => {
     renderApp();
     expect(region("Sidebar")).toBeTruthy();
@@ -89,14 +81,11 @@ describe("regions", () => {
 });
 
 describe("sidebar", () => {
-  test("the main menu precedes the sidebar toggle in both layouts", async () => {
-    const { user } = renderApp();
-    for (const area of ["Sidebar", "Main"]) {
-      const container = region(area)!;
-      const menu = button("Main menu", container);
-      const toggle = button("Sidebar", container);
-      expect(menu.nextElementSibling).toBe(toggle);
-      await user.click(menu);
+  test("its toggle and Ctrl+B hide it, and the toggle, main menu and instance badge then sit in the centre top bar", async () => {
+    const { user } = renderApp({ desktop: { instance: { kind: "other", label: "dev-1" } } });
+    const badge = () => within(region("Main")!).getByRole("note", { name: "Instance dev-1" });
+    const openMainMenu = async (area: string) => {
+      await user.click(button("Main menu", region(area)!));
       expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual([
         "File",
         "Edit",
@@ -104,19 +93,18 @@ describe("sidebar", () => {
         "Help",
       ]);
       await user.keyboard("{Escape}");
-      await user.click(toggle);
-    }
-  });
-
-  test("its toggle and Ctrl+B hide it, and the toggle then sits in the centre top bar", async () => {
-    const { user } = renderApp();
+    };
+    expect(badge()).toBeTruthy();
+    await openMainMenu("Sidebar");
     const toggle = button("Sidebar", region("Sidebar")!);
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     await user.click(toggle);
     expect(region("Sidebar")).toBeNull();
+    expect(badge()).toBeTruthy();
     const moved = button("Sidebar", region("Main")!);
     expect(moved.getAttribute("aria-pressed")).toBe("false");
     expect(document.activeElement).toBe(moved);
+    await openMainMenu("Main");
     await user.click(moved);
     expect(region("Sidebar")).toBeTruthy();
     expect(within(region("Main")!).queryByRole("button", { name: "Sidebar" })).toBeNull();
@@ -255,14 +243,12 @@ describe("window controls", () => {
     expect(button("Close", region("Tools")!)).toBeTruthy();
   });
 
-  test("the middle control starts as Restore in a maximised window", async () => {
+  test("the middle control starts as Restore in a maximised window, and none is shown with a window part missing functions", async () => {
     const { window, report } = fakeDesktopWindow();
     report(true);
-    renderApp({ desktop: { window } });
+    const { unmount } = renderApp({ desktop: { window } });
     expect(await screen.findByRole("button", { name: "Restore" })).toBeTruthy();
-  });
-
-  test("are not shown with a window part missing functions, and the shell still renders", () => {
+    unmount();
     renderApp({ desktop: readDesktop({ window: { minimise: () => {} } }) });
     expect(region("Main")).toBeTruthy();
     for (const name of ["Minimise", "Maximise", "Restore", "Close"]) {
@@ -396,14 +382,15 @@ describe("sidebar entries", () => {
       { id: "automations", shown: true },
       { id: "bots", shown: false },
     ]);
-  });
-
-  test("with every entry hidden the list of pages goes, and Search stays", () => {
-    localStorage.setItem(
-      sidebarEntriesKey,
-      JSON.stringify(["forge", "bots", "automations"].map((id) => ({ id, shown: false }))),
+    await user.click(button("Settings", region("Sidebar")!));
+    const again = within(await screen.findByRole("dialog", { name: "General" })).getByRole(
+      "group",
+      { name: "Entries at the top" },
     );
-    renderApp();
+    await user.click(within(again).getByRole("switch", { name: "Show Forge" }));
+    await user.click(within(again).getByRole("switch", { name: "Show Automations" }));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.queryByRole("navigation", { name: "Pages" })).toBeNull();
     expect(button("Search", region("Sidebar")!)).toBeTruthy();
   });

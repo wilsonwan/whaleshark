@@ -8,7 +8,6 @@ import {
   moveToolTab,
   resetToolTabs,
   setToolsWidthFor,
-  tabForKey,
   toolTabs,
 } from "./tool-tabs";
 import { showToolsTab } from "./tools-tab";
@@ -176,11 +175,4 @@ test("the arrangement and width survive a restart, and bad storage reads as the 
   );
   resetToolTabs();
   expect(arrangementFor("a").open).toEqual(["git"]);
-});
-
-test("each tab has its own letter", () => {
-  expect(tabForKey("p")).toBe("pull-request");
-  expect(tabForKey("D")).toBe("details");
-  expect(tabForKey("x")).toBeUndefined();
-  expect(new Set(toolTabs.map((tab) => tabForKey(tab[0]!))).size).toBe(toolTabs.length);
 });

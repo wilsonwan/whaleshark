@@ -45,7 +45,7 @@ describe("read marks while a session is shown", () => {
     expect(unread("Other")).toBe(true);
   });
 
-  test("a shown session that becomes unread is marked seen with focus, and without focus only once the window gains it", async () => {
+  test("a shown session that becomes unread or gets an item is marked seen only with focus, and a mark the user made stays", async () => {
     const { user, source, markSeen } = start([session("a", { title: "Shown" }), session("b")]);
     await user.click(row("Shown"));
     expect(markSeen).not.toHaveBeenCalled();
@@ -63,11 +63,7 @@ describe("read marks while a session is shown", () => {
     });
     expect(markSeen).toHaveBeenCalledWith("a");
     await waitFor(() => expect(unread("Shown")).toBe(false));
-  });
-
-  test("an item that arrives marks the unread shown session seen only while the window has focus", async () => {
-    const { user, source, markSeen } = start([session("a", { title: "Shown" })]);
-    await user.click(row("Shown"));
+    markSeen.mockClear();
     focused = false;
     act(() => source.put({ sessions: [session("a", { title: "Shown", unread: true })] }));
     act(() => void source.write("a", { id: "u", kind: "user", text: "Hello", time: Date.now() }));
@@ -76,11 +72,7 @@ describe("read marks while a session is shown", () => {
     focused = true;
     act(() => void source.write("a", { id: "v", kind: "user", text: "Again", time: Date.now() }));
     expect(markSeen).toHaveBeenCalledWith("a");
-  });
-
-  test("a mark the user made stays while the session is shown", async () => {
-    const { user, source } = start([session("a", { title: "Shown" })]);
-    await user.click(row("Shown"));
+    await waitFor(() => expect(unread("Shown")).toBe(false));
     await act(async () => {
       await source.markUnread("a");
     });
@@ -129,7 +121,7 @@ describe("read marks on the server's data", () => {
     expect(marks(fake)).toEqual([{ session: "a", seq: 11 }]);
   });
 
-  test("going back to a session that became unread marks it once its timeline has loaded", async () => {
+  test("going back to a session that became unread marks it once its timeline has loaded, and leaving it stops following its timeline", async () => {
     const { user, fake } = await startLive([
       ["a", "First"],
       ["b", "Second"],
@@ -146,14 +138,10 @@ describe("read marks on the server's data", () => {
     expect(marks(fake)).toEqual([]);
     await startOver(fake, 1, 11);
     expect(marks(fake)).toEqual([{ session: "a", seq: 11 }]);
-  });
-
-  test("a session's timeline is no longer followed once another view is shown", async () => {
-    const { user, fake } = await startLive([["a", "Shown"]]);
-    await user.click(row("Shown"));
-    await startOver(fake, 1, 10);
-    expect(fake.waiting()).not.toContain("timeline.unsubscribe");
+    const unsubscribes = () =>
+      fake.waiting().filter((method) => method === "timeline.unsubscribe").length;
+    const before = unsubscribes();
     act(() => goBack());
-    expect(fake.waiting()).toContain("timeline.unsubscribe");
+    expect(unsubscribes()).toBe(before + 1);
   });
 });
