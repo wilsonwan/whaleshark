@@ -151,9 +151,25 @@ test("the picker and command follow directory restrictions even if the queue rea
   expect(command.available()).toBe(false);
 });
 
-test("the palette opens the list for keyboard selection, Escape and Cancel return focus without a call", async () => {
+test("the palette offers Switch agent while it is available, opens the list for keyboard selection, and Escape and Cancel return focus without a call", async () => {
   const { user, source } = start();
   await openSession();
+  await user.keyboard("{Control>}k{/Control}");
+  const open = await screen.findByRole("dialog", { name: "Command palette" });
+  const option = () => within(open).queryByRole("option", { name: "Switch agent…" });
+  expect(option()).toBeTruthy();
+  act(() => source.put({ sessions: [row({ state: "working" })] }));
+  expect(option()).toBeNull();
+  act(() => source.put({ sessions: [row()] }));
+  expect(option()).toBeTruthy();
+  const load = deferred<Outcome<Agent[]>>();
+  source.listAgents.mockReturnValueOnce(load.promise);
+  act(() => listAgents(source));
+  expect(option()).toBeNull();
+  await act(async () => load.resolve(ok([first, second])));
+  expect(option()).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await closed();
   for (const cancel of ["list", "escape", "cancel"]) {
     await user.keyboard("{Control>}k{/Control}");
     const palette = await screen.findByRole("dialog", { name: "Command palette" });
@@ -214,7 +230,8 @@ test("changes only through the directory and follows the new capabilities, modes
   await openSession();
   expect(button("Context: 50% used")).toBeTruthy();
   const text = screen.getByLabelText<HTMLTextAreaElement>("Message");
-  await user.type(text, "keep me");
+  await user.click(text);
+  await user.paste("keep me");
   await choose(user);
   act(() => source.put({ sessions: [row({ model: "small" })] }));
   await user.click(button("Switch"));
@@ -258,8 +275,11 @@ test("tracks the actual parent, offered modes, readiness and holds while confirm
   put({ mode: "future" });
   expect(button("Switch").disabled).toBe(false);
   expect(dialog.textContent).not.toContain("expected mode");
-  await offer({ modes: null });
+  await offer({ modes: [{ mode: "future" as never, enforcedBy: "agent" }] });
   put({});
+  expect(button("Switch").disabled).toBe(false);
+  expect(dialog.textContent).not.toContain("expected mode");
+  await offer({ modes: null });
   expect(button("Switch").disabled).toBe(false);
   expect(dialog.textContent).not.toContain("expected mode");
   await offer({ state: "outdated", message: "Please update" });
@@ -270,59 +290,69 @@ test("tracks the actual parent, offered modes, readiness and holds while confirm
   expect(source.switchAgent).not.toHaveBeenCalled();
 });
 
-test("discards a stale confirmation after an external switch but not a model change", async () => {
+test("ignores late results after reconnect, which cannot close a new confirmation", async () => {
   const { source, user } = start();
+  const first = deferred<Outcome<void>>();
+  const second = deferred<Outcome<void>>();
+  source.switchAgent.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
   await openSession();
-  await choose(user);
-  act(() => source.put({ sessions: [row({ model: "changed", thinkingLevel: "high" })] }));
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await choose(user);
+    await user.click(button("Switch"));
+    act(() => source.reconnect());
+    await closed();
+    expect(screen.getByRole("alert").textContent).toContain("may have switched");
+  }
+  const dialog = await choose(user);
+  await act(async () => first.resolve(ok(undefined)));
+  await act(async () => second.resolve(failed("Late failure")));
+  expect(screen.getByRole("dialog")).toBe(dialog);
   expect(button("Switch").disabled).toBe(false);
-  act(() => source.put({ sessions: [row({ agent: "opal" })] }));
-  await closed();
-  expect(pickerName()).toContain("Opal");
-  expect(source.switchAgent).not.toHaveBeenCalled();
+  expect(screen.queryByText("Late failure")).toBeNull();
+  expect(source.switchAgent).toHaveBeenCalledTimes(2);
 });
 
-test.each(["reconnect", "navigate"])("ignores a late result after %s", async (action) => {
+test("ignores a late result after navigate", async () => {
   const { source, user } = start();
   const reply = deferred<Outcome<void>>();
   source.switchAgent.mockReturnValueOnce(reply.promise);
   await openSession();
   await choose(user);
   await user.click(button("Switch"));
-  if (action === "reconnect") act(() => source.reconnect());
-  else await openSession("b");
+  await openSession("b");
   await closed();
-  if (action === "reconnect")
-    expect(screen.getByRole("alert").textContent).toContain("may have switched");
-  else expect(screen.queryByText(/may have switched/)).toBeNull();
+  expect(screen.queryByText(/may have switched/)).toBeNull();
   await act(async () => reply.resolve(failed("Late failure")));
   expect(screen.queryByText("Late failure")).toBeNull();
   expect(source.switchAgent).toHaveBeenCalledOnce();
 });
 
-test.each([
-  [
-    failed<void>("Unknown", "unknown_method"),
-    "The server on test machine cannot switch agents. Update the server.",
-  ],
-  [failed<void>("A subagent is running.", "session_busy"), "A subagent is running."],
-  [failed<void>(appFailures.timeout), "may have switched"],
-  [failed<void>(appFailures.connection_lost), "may have switched"],
-  [failed<void>(appFailures.invalid), "may have switched"],
-] as const)("reports a refusal or lost reply without retrying %j", async (result, message) => {
+test("reports a refusal or lost reply without retrying", async () => {
   const { source, user } = start();
-  source.switchAgent.mockResolvedValueOnce(result);
   await openSession();
-  await choose(user);
-  await user.click(button("Switch"));
-  expect(screen.getByRole("alert").textContent).toContain(message);
-  await user.click(button("Cancel"));
-  await closed();
-  expect(source.switchAgent).toHaveBeenCalledOnce();
-  expect(pickerName()).toContain("Quill");
+  const cases = [
+    [
+      failed<void>("Unknown", "unknown_method"),
+      "The server on test machine cannot switch agents. Update the server.",
+    ],
+    [failed<void>("A subagent is running.", "session_busy"), "A subagent is running."],
+    [failed<void>(appFailures.timeout), "may have switched"],
+    [failed<void>(appFailures.connection_lost), "may have switched"],
+    [failed<void>(appFailures.invalid), "may have switched"],
+  ] as const;
+  for (const [index, [result, message]] of cases.entries()) {
+    source.switchAgent.mockResolvedValueOnce(result);
+    const dialog = await choose(user);
+    await user.click(button("Switch"));
+    expect(within(dialog).getByRole("alert").textContent).toContain(message);
+    await user.click(button("Cancel"));
+    await closed();
+    expect(source.switchAgent).toHaveBeenCalledTimes(index + 1);
+    expect(pickerName()).toContain("Quill");
+  }
 });
 
-test("the picker follows an archived grandparent's mode and blocks a higher minimum", async () => {
+test("the confirmation follows an archived grandparent's mode, blocks a higher minimum, and closes after an external switch but not a model change", async () => {
   const { user, source } = startApp({
     agents: [first, second],
     sessions: [
@@ -346,6 +376,14 @@ test("the picker follows an archived grandparent's mode and blocks a higher mini
   act(() => source.put({ sessions: [session("g", { mode: "accept-edits" })] }));
   expect(button("Switch").disabled).toBe(false);
   expect(dialog.textContent).toContain("The expected mode is Accept edits.");
+  act(() =>
+    source.put({ sessions: [row({ parent: "p", model: "changed", thinkingLevel: "high" })] }),
+  );
+  expect(button("Switch").disabled).toBe(false);
+  act(() => source.put({ sessions: [row({ parent: "p", agent: "opal" })] }));
+  await closed();
+  expect(pickerName()).toContain("Opal");
+  expect(source.switchAgent).not.toHaveBeenCalled();
 });
 
 test.each([
@@ -396,68 +434,20 @@ test("the agents to switch to stay distinct when a name already contains another
   ]);
 });
 
-test("the open palette drops and restores Switch agent as availability changes", async () => {
+test("Switch rechecks the latest busy, agent and connection state before submitting", async () => {
   const { user, source } = start();
   await openSession();
-  await user.keyboard("{Control>}k{/Control}");
-  const palette = await screen.findByRole("dialog", { name: "Command palette" });
-  const option = () => within(palette).queryByRole("option", { name: "Switch agent…" });
-  expect(option()).toBeTruthy();
-  act(() => source.put({ sessions: [row({ state: "working" })] }));
-  expect(option()).toBeNull();
-  act(() => source.put({ sessions: [row()] }));
-  expect(option()).toBeTruthy();
-  const load = deferred<Outcome<Agent[]>>();
-  source.listAgents.mockReturnValueOnce(load.promise);
-  act(() => listAgents(source));
-  expect(option()).toBeNull();
-  await act(async () => load.resolve(ok([first, second])));
-  expect(option()).toBeTruthy();
-});
-
-test.each(["busy", "agent", "connection"])(
-  "Switch rechecks the latest %s state before submitting",
-  async (change) => {
-    const { user, source } = start();
-    await openSession();
-    await choose(user);
-    const submit = button("Switch");
-    if (change === "connection") {
-      const current = source.getConnection();
-      if (current.source !== "server") throw Error();
-      vi.spyOn(source, "getConnection").mockReturnValueOnce({ ...current, live: false });
-    } else {
-      const current = source.getState()!;
-      const changed = change === "busy" ? row({ state: "working" }) : row({ agent: second.id });
-      vi.spyOn(source, "getState").mockReturnValueOnce({ ...current, sessions: [changed] });
-    }
-    fireEvent.click(submit);
-    expect(source.switchAgent).not.toHaveBeenCalled();
-  },
-);
-
-test("an old successful request cannot close a new confirmation after reconnect", async () => {
-  const { source, user } = start();
-  const pending = deferred<Outcome<void>>();
-  source.switchAgent.mockReturnValueOnce(pending.promise);
-  await openSession();
   await choose(user);
-  await user.click(button("Switch"));
-  await act(async () => source.reconnect());
-  await closed();
-  const dialog = await choose(user);
-  await act(async () => pending.resolve(ok(undefined)));
-  expect(screen.getByRole("dialog")).toBe(dialog);
-  expect(button("Switch").disabled).toBe(false);
-});
-
-test("an unknown offered mode leaves the decision to the server", async () => {
-  const { user } = start([
-    first,
-    { ...second, modes: [{ mode: "future" as never, enforcedBy: "agent" }] },
-  ]);
-  await openSession();
-  const dialog = await choose(user);
-  expect(button("Switch").disabled).toBe(false);
-  expect(dialog.textContent).not.toContain("expected mode");
+  const submit = button("Switch");
+  const state = source.getState()!;
+  const connection = source.getConnection();
+  if (connection.source !== "server") throw Error();
+  const getState = vi.spyOn(source, "getState");
+  getState.mockReturnValueOnce({ ...state, sessions: [row({ state: "working" })] });
+  fireEvent.click(submit);
+  getState.mockReturnValueOnce({ ...state, sessions: [row({ agent: second.id })] });
+  fireEvent.click(submit);
+  vi.spyOn(source, "getConnection").mockReturnValueOnce({ ...connection, live: false });
+  fireEvent.click(submit);
+  expect(source.switchAgent).not.toHaveBeenCalled();
 });
