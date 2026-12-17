@@ -53,6 +53,21 @@ afterEach(() => vi.unstubAllGlobals());
 
 const session = "000000000001/s01";
 
+function sized(region: HTMLElement, sizes: { scrollHeight: number; clientHeight: number }) {
+  let top = 0;
+  Object.defineProperties(region, {
+    scrollHeight: { configurable: true, get: () => sizes.scrollHeight },
+    clientHeight: { configurable: true, get: () => sizes.clientHeight },
+    scrollTop: {
+      configurable: true,
+      get: () => top,
+      set: (value: number) => {
+        top = Math.max(0, Math.min(value, sizes.scrollHeight - sizes.clientHeight));
+      },
+    },
+  });
+}
+
 async function openReply() {
   const workspace = createWorkspace({});
   const app = renderApp({ workspace });
@@ -62,8 +77,11 @@ async function openReply() {
   return { ...app, workspace, button: buttons.at(-1)! };
 }
 
-test("a finished reply is read aloud with a player above the message box", async () => {
+test('a finished reply is read aloud with a player above the message box, keeps "Jump to latest" to when the end is out of view, and stops on leaving the session', async () => {
   const { user, button } = await openReply();
+  const region = screen.getByRole("region", { name: "Conversation" });
+  const sizes = { scrollHeight: 500, clientHeight: 500 };
+  sized(region, sizes);
   await user.click(button);
   const player = await screen.findByRole("group", { name: "Reading aloud" });
   expect(button.getAttribute("aria-label")).toBe("Stop reading");
@@ -71,7 +89,16 @@ test("a finished reply is read aloud with a player above the message box", async
   await waitFor(() => expect(context.started.length).toBeGreaterThan(0));
   await waitFor(() => expect(within(player).getByText("Reading aloud")).toBeTruthy());
   await waitFor(() => expect(document.querySelector("[data-reading]")).not.toBeNull());
+  fireEvent.scroll(region);
   expect(screen.queryByRole("button", { name: /Jump to latest/ })).toBeNull();
+  sizes.scrollHeight = 2000;
+  region.scrollTop = 600;
+  fireEvent.scroll(region);
+  expect(screen.getByRole("button", { name: /Jump to latest/ })).toBeTruthy();
+  region.scrollTop = 1500;
+  fireEvent.scroll(region);
+  expect(screen.queryByRole("button", { name: /Jump to latest/ })).toBeNull();
+
   await user.click(within(player).getByRole("button", { name: "Pause" }));
   expect(context.state).toBe("suspended");
   expect(within(player).getByText("Paused")).toBeTruthy();
@@ -82,14 +109,13 @@ test("a finished reply is read aloud with a player above the message box", async
   expect(context.state).toBe("closed");
   expect(document.querySelector("[data-reading]")).toBeNull();
   expect(button.getAttribute("aria-label")).toBe("Read aloud");
-});
 
-test("leaving the session stops the reading", async () => {
-  const { user, button } = await openReply();
   await user.click(button);
   await screen.findByRole("group", { name: "Reading aloud" });
+  const again = FakeAudioContext.made.at(-1)!;
+  expect(again).not.toBe(context);
   act(() => showView({ kind: "new" }));
-  await waitFor(() => expect(FakeAudioContext.made[0]!.state).toBe("closed"));
+  await waitFor(() => expect(again.state).toBe("closed"));
 });
 
 test("with no voice ready, the button opens the Read aloud settings", async () => {
@@ -118,38 +144,4 @@ test("the settings page chooses where the voice comes from, the voice, the speed
   expect(await within(page).findByRole("button", { name: "Stop" })).toBeTruthy();
   await user.click(within(page).getByRole("button", { name: "Remove" }));
   expect(await within(page).findByRole("button", { name: "Download" })).toBeTruthy();
-});
-
-function sized(region: HTMLElement, sizes: { scrollHeight: number; clientHeight: number }) {
-  let top = 0;
-  Object.defineProperties(region, {
-    scrollHeight: { configurable: true, get: () => sizes.scrollHeight },
-    clientHeight: { configurable: true, get: () => sizes.clientHeight },
-    scrollTop: {
-      configurable: true,
-      get: () => top,
-      set: (value: number) => {
-        top = Math.max(0, Math.min(value, sizes.scrollHeight - sizes.clientHeight));
-      },
-    },
-  });
-}
-
-test('reading leaves the end, and "Jump to latest" shows only while the end is out of view', async () => {
-  const { user, button } = await openReply();
-  const region = screen.getByRole("region", { name: "Conversation" });
-  const sizes = { scrollHeight: 500, clientHeight: 500 };
-  sized(region, sizes);
-  await user.click(button);
-  await waitFor(() => expect(document.querySelector("[data-reading]")).not.toBeNull());
-  fireEvent.scroll(region);
-  expect(screen.queryByRole("button", { name: /Jump to latest/ })).toBeNull();
-
-  sizes.scrollHeight = 2000;
-  region.scrollTop = 600;
-  fireEvent.scroll(region);
-  expect(screen.getByRole("button", { name: /Jump to latest/ })).toBeTruthy();
-  region.scrollTop = 1500;
-  fireEvent.scroll(region);
-  expect(screen.queryByRole("button", { name: /Jump to latest/ })).toBeNull();
 });
