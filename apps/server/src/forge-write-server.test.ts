@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
-import { author, date, label } from "./forge-read-test-support.ts";
+import { account, author, date, label } from "./forge-read-test-support.ts";
 import { token } from "./forge-test-support.ts";
 import {
   answers,
@@ -191,4 +191,31 @@ test("reject invalid fields, changed destinations and stale edits before mutatio
   gh.answer({ status: 401 });
   expect((await refusal(edit())).code).toBe("forge_signed_out");
   expect(changes(gh)).toEqual([]);
+});
+
+test("a second step rechecks the sign-in and never hides the first outcome", async () => {
+  const { gh, params, client, destination } = await setup();
+  const changed = { json: { login: "changed" } };
+  gh.answer({}, { ...answers, user: [account, changed, account, changed] });
+  const closed = () =>
+    client.call("forge.setIssueState", { ...params, state: "closed", comment: hostile });
+  expect(await refusal(closed())).toMatchObject({
+    code: "forge_conflict",
+    message: expect.stringMatching(/^Commented\. /),
+  });
+  const created = await client.call("forge.createIssue", { ...destination, ...creation });
+  expect(created.parentFailed).toContain("sign-in");
+  expect(changes(gh).map((c) => c.endpoint)).toEqual(["graphql", issues]);
+  gh.answer({}, { ...answers, AddComment: { status: 403 } });
+  expect((await refusal(closed())).code).toBe("forge_no_permission");
+  expect(changes(gh)).toHaveLength(3);
+  gh.answer(
+    {},
+    { ...answers, ["PATCH " + item]: { status: 422, json: { message: "Already closed" } } },
+  );
+  expect(await refusal(closed())).toEqual({
+    code: "forge_failed",
+    message: "Commented. Already closed",
+  });
+  expect(changes(gh)).toHaveLength(5);
 });
