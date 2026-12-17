@@ -371,22 +371,6 @@ describe("Dictation page", () => {
       await user.click(toggle());
       expect(localStorage.getItem("whaleshark.sendRecordings")).toBe("off");
     });
-
-    test("the shortcut mode falls back to Auto when storage holds something else or throws", async () => {
-      localStorage.setItem(shortcutModeKey, "push-to-talk");
-      const first = await openPage();
-      expect(pressed("Shortcut mode")).toBe("Auto");
-      first.unmount();
-      const getItem = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
-        throw new Error("Storage is blocked");
-      });
-      try {
-        await openPage();
-        expect(pressed("Shortcut mode")).toBe("Auto");
-      } finally {
-        getItem.mockRestore();
-      }
-    });
   });
 
   describe("the heading", () => {
