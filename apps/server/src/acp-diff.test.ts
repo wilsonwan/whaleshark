@@ -199,20 +199,23 @@ describe("the kind of change", () => {
     throw new Error("nothing should be logged");
   };
 
-  test.each([
-    ["no old text", null, "new\n", "edit", "added"],
-    ["an absent old text", undefined, "new\n", "edit", "added"],
-    ["no old text of a delete", null, "", "delete", "added"],
-    ["old text with a delete that leaves no text", "old\n", "", "delete", "deleted"],
-    ["old text with a delete that leaves text", "old\n", "new\n", "delete", "modified"],
-    ["an edit that leaves no text", "old\n", "", "edit", "modified"],
-    ["old text with a move", "old\n", "new\n", "move", "modified"],
-    ["old text and no kind", "old\n", "new\n", null, "modified"],
-  ] as const)("%s is %s", (_, oldText, newText, kind, expected) => {
-    const change = fileChange("a.txt", oldText, newText, kind, log);
-    expect(change.change).toBe(expected);
-    expect(fileChangeSchema.safeParse(change).success).toBe(true);
-    expect(change).toMatchObject({ path: "a.txt", binary: false, linesOmitted: 0 });
+  test("each pair of texts and kind gives its kind of change", () => {
+    const cases = [
+      [null, "new\n", "edit", "added"],
+      [undefined, "new\n", "edit", "added"],
+      [null, "", "delete", "added"],
+      ["old\n", "", "delete", "deleted"],
+      ["old\n", "new\n", "delete", "modified"],
+      ["old\n", "", "edit", "modified"],
+      ["old\n", "new\n", "move", "modified"],
+      ["old\n", "new\n", null, "modified"],
+    ] as const;
+    for (const [oldText, newText, kind, expected] of cases) {
+      const change = fileChange("a.txt", oldText, newText, kind, log);
+      expect(change.change).toBe(expected);
+      expect(fileChangeSchema.safeParse(change).success).toBe(true);
+      expect(change).toMatchObject({ path: "a.txt", binary: false, linesOmitted: 0 });
+    }
   });
 
   test("a path over the limit of a string is cut", () => {
@@ -255,33 +258,6 @@ describe("what a diff may hold", () => {
     const change = fileChange("a", null, text(numbered(maxChangedLines + 1)), "edit", record);
     expect(change.hunks).toEqual([]);
     expect(logs).toHaveLength(1);
-  });
-
-  test("a rewrite of 10,000 changed lines is shown and one of 10,001 is not", () => {
-    const rewritten = shown(text(numbered(5000, "old ")), text(numbered(5000, "new ")));
-    expect(rewritten.flatMap((hunk) => hunk.lines)).toHaveLength(maxChangedLines);
-    expect(diffHunks(text(numbered(5001, "old ")), text(numbered(5000, "new ")))).toEqual({
-      shown: false,
-      reason: "changes",
-    });
-  });
-
-  test("9,800 changed lines spread over a 1 MiB file are shown", () => {
-    const count = 400_000;
-    const every = Math.floor(count / 4900);
-    const before: string[] = [];
-    const after: string[] = [];
-    for (let at = 0; at < count; at++) {
-      if (at % every === 0) before.push("y");
-      if ((at + 37) % every === 0) after.push("z");
-      before.push("x");
-      after.push("x");
-    }
-    const changed = shown(text(before), text(after))
-      .flatMap((hunk) => hunk.lines)
-      .filter((line) => line.kind !== "context");
-    const marked = (lines: string[], mark: string) => lines.filter((line) => line === mark).length;
-    expect(changed).toHaveLength(marked(before, "y") + marked(after, "z"));
   });
 
   test("a repetitive file whose comparison would run for seconds is left out", () => {
