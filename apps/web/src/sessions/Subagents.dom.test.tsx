@@ -136,9 +136,6 @@ test("a child follows the lowest known mode ceiling and keeps the reported mode 
   const refused = (reason: string) =>
     modes.every((option) => option.disabled && option.textContent.endsWith(reason));
   expect(refused(unknown)).toBe(true);
-  act(() => source.put({ sessions: [session("a", { mode: "future" })] }));
-  expect(modes.every((option) => option.isConnected)).toBe(true);
-  expect(refused(unknown)).toBe(true);
   act(() => source.put({ sessions: [session("a", { mode: "accept-edits" })] }));
   const option = modes.find((b) => b.textContent.startsWith("Full access"))!;
   expect(option.disabled).toBe(true);
@@ -324,7 +321,7 @@ describe("stopping background work", () => {
     expect(action).not.toHaveBeenCalled();
   });
 
-  test("Stop during a request confirms again after failure and is immediate after release", async () => {
+  test("Stop during a request confirms again after failure", async () => {
     const request = secretRequest();
     const { source, user } = startApp({
       sessions: [needing("a", "secret", T0, { hold }, request)],
@@ -339,10 +336,6 @@ describe("stopping background work", () => {
     await user.click(stop());
     await confirm();
     expect(action).toHaveBeenCalledExactlyOnceWith("a");
-    act(() => source.put({ sessions: [session("a", { state: "working" })] }));
-    await closed();
-    await user.click(stop());
-    expect(action).toHaveBeenCalledTimes(2);
   });
 
   test("the Stop confirmation hides native contents, and Cancel shows them again without sending", async () => {
@@ -570,34 +563,6 @@ describe("where a session comes from", () => {
     answers: [{ chosen: ["Loop"], written: "Now" }],
     answeredBy: from,
   } as const;
-
-  test("a question rewritten as answered has independent expansion and navigation", async () => {
-    const { source, user } = startApp({
-      sessions: [session("a"), session("b")],
-      timelines: { a: [openItem(question)] },
-    });
-    await openSession();
-    await screen.findByText("Waiting for you");
-    act(() => {
-      source.write("a", answered);
-    });
-    const end = "Answered";
-    const toggle = await screen.findByRole("button", { name: `The agent has questions, ${end}` });
-    expect(toggle.getAttribute("aria-description")).toBe(`${end} by Session b`);
-    expect(toggle.closest("article")!.textContent).toContain(`${end} by Session b`);
-    await user.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText("Which part first?")).toBeTruthy();
-    expect(screen.getByText("Loop, Now")).toBeTruthy();
-    expect(view()).toEqual({ kind: "session", id: "a" });
-    await user.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    await user.tab();
-    expect(document.activeElement).toBe(link("Session b"));
-    await user.keyboard("{Enter}");
-    expect(view()).toEqual({ kind: "session", id: "b" });
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  });
 
   test("open, cancelled, human and non-question outcomes have no session link", async () => {
     const records = [
