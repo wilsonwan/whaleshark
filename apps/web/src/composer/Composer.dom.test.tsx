@@ -183,23 +183,23 @@ describe("the send and stop buttons", () => {
       return titles;
     }
     const palette = await openPalette();
+    expect(within(palette).queryByRole("option", { name: "Stop the agent" })).toBeNull();
     await user.keyboard("Alpha");
     await user.click(await within(palette).findByRole("option", { name: /Alpha/ }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(field()));
 
-    expect(await paletteTitles()).not.toContain("Stop the agent");
     act(() => source.put({ sessions: [needing("a", "approval", undefined, { title: "Alpha" })] }));
     expect(await paletteTitles()).toContain("Stop the agent");
-    act(() => source.put({ sessions: [session("a", { title: "Alpha", state: "working" })] }));
     const stop = vi.spyOn(source, "stop");
     const dialog = await openPalette();
-    await user.keyboard("stop agent");
+    await user.keyboard("stop");
     await user.click(within(dialog).getByRole("option", { name: "Stop the agent" }));
     expect(stop).toHaveBeenCalledWith("a");
     await waitFor(() =>
       expect(source.getState()!.sessions.find((entry) => entry.id === "a")?.state).toBe("stopped"),
     );
+    expect(await paletteTitles()).not.toContain("Stop the agent");
 
     const row = screen.getByRole("button", { name: /^Alpha,/ });
     await user.click(row);
@@ -343,10 +343,10 @@ describe("the queue", () => {
     await screen.findByRole("list", { name: "Queued messages" });
   }
 
-  test("shows each kind of entry oldest first, with the actions and waiting line the session's state allows", async () => {
+  test("shows each kind of entry oldest first with its full text on hover, and the actions and waiting line the session's state and the field allow", async () => {
     const longRow = "x".repeat(rowTextLimit + 50);
     const longFull = `${"y".repeat(fullTextLimit)}tail`;
-    const { source } = startQueue(
+    const { user, source } = startQueue(
       [
         queueEntry("s1", "steer", "Go left"),
         queueEntry("f1", "follow-up", "a‮b"),
@@ -373,6 +373,19 @@ describe("the queue", () => {
     expect(unknown!.textContent).toContain("Queued:");
     expect(rowButtons(unknown!)).toEqual([]);
     expect(screen.queryByText(waitingLine)).toBeNull();
+
+    const tooltip = () => screen.queryByText("From the future", { selector: ".floating-layer" });
+    expect(tooltip()).toBeNull();
+    await hoverForTooltip(within(unknown!).getAllByText("From the future")[0]!);
+    expect(tooltip()).not.toBeNull();
+    await user.type(field(), "D");
+    const edit = rowButton(hidden!, "Edit")!;
+    expect(edit.hasAttribute("data-disabled")).toBe(true);
+    await user.click(edit);
+    await hoverForTooltip(edit);
+    expect(screen.getByText(/Empty the field first/)).toBeTruthy();
+    await user.clear(field());
+    expect(edit.hasAttribute("data-disabled")).toBe(false);
 
     const cases: [State, boolean][] = [
       ["done", false],
@@ -408,55 +421,13 @@ describe("the queue", () => {
     expect(source.unqueue).not.toHaveBeenCalled();
   });
 
-  test("a row's tooltip gives its full text, and Edit with text in the field is disabled and says why", async () => {
-    const { user, source } = startQueue([queueEntry("f1", "follow-up", "Hover to read all")]);
-    await openQueue();
-    const [rowText] = within(rows()[0]!).getAllByText("Hover to read all");
-    const tooltip = () => screen.queryByText("Hover to read all", { selector: ".floating-layer" });
-    expect(tooltip()).toBeNull();
-    await hoverForTooltip(rowText!);
-    expect(tooltip()).not.toBeNull();
-
-    await user.type(field(), "D");
-    const edit = rowButton(rows()[0]!, "Edit")!;
-    expect(edit.hasAttribute("data-disabled")).toBe(true);
-    await user.click(edit);
-    expect(source.unqueue).not.toHaveBeenCalled();
-    await hoverForTooltip(edit);
-    expect(screen.getByText(/Empty the field first/)).toBeTruthy();
-    await user.clear(field());
-    expect(edit.hasAttribute("data-disabled")).toBe(false);
-  });
-
-  test("reads when the session is shown and when its queue version changes, keeping entries through a failed read", async () => {
-    const { source } = startQueue([queueEntry("f1", "follow-up", "Kept")]);
-    await openQueue();
-    expect(source.queue).toHaveBeenCalledExactlyOnceWith("a");
-    act(() =>
-      source.setQueue(
-        "a",
-        Array.from({ length: 25 }, (_, index) => queueEntry(`f${index}`)),
-      ),
-    );
-    await waitFor(() => expect(rows()).toHaveLength(20));
-    expect(source.queue).toHaveBeenCalledTimes(2);
-
-    source.queue.mockResolvedValueOnce(failure("The server could not read the queue."));
-    act(() => source.setQueue("a", [queueEntry("f1", "follow-up", "Kept")]));
-    expect(await screen.findByText("The server could not read the queue.")).toBeTruthy();
-    expect(rows()).toHaveLength(20);
-
-    source.queue.mockReturnValue(new Promise(() => {}));
-    act(() => source.put({ sessions: [session("a", { queue: { count: 0, version: 50 } })] }));
-    expect(list()).toBeNull();
-  });
-
-  test("drops a reply that a newer version has passed, or that is for a session the user has left", async () => {
+  test("reads when the session is shown and when its queue version changes, keeps entries through a failed read, and drops stale replies", async () => {
     const { source } = startQueue([queueEntry("old")]);
     source.setQueue("b", [queueEntry("b1", "follow-up", "Belongs to b")]);
     const first = deferred<{ ok: true; value: readonly QueueEntry[] }>();
     source.queue.mockReturnValueOnce(first.promise);
     await openSession();
+    expect(source.queue).toHaveBeenCalledExactlyOnceWith("a");
     act(() => source.setQueue("a", [queueEntry("new", "follow-up", "The newer entry")]));
     await waitFor(() => expect(shown()).toContain("The newer entry"));
     await act(async () =>
@@ -464,6 +435,19 @@ describe("the queue", () => {
     );
     expect(shown()).not.toContain("The older entry");
     expect(shown()).toContain("The newer entry");
+
+    act(() =>
+      source.setQueue(
+        "a",
+        Array.from({ length: 25 }, (_, index) => queueEntry(`f${index}`)),
+      ),
+    );
+    await waitFor(() => expect(rows()).toHaveLength(20));
+    expect(source.queue).toHaveBeenCalledTimes(3);
+    source.queue.mockResolvedValueOnce(failure("The server could not read the queue."));
+    act(() => source.setQueue("a", [queueEntry("f1")]));
+    expect(await screen.findByText("The server could not read the queue.")).toBeTruthy();
+    expect(rows()).toHaveLength(20);
 
     const slow = deferred<{ ok: true; value: readonly QueueEntry[] }>();
     source.queue.mockReturnValueOnce(slow.promise);
@@ -475,6 +459,12 @@ describe("the queue", () => {
     );
     expect(shown()).not.toContain("Belongs to a");
     expect(shown()).toContain("Belongs to b");
+
+    source.queue.mockReturnValue(new Promise(() => {}));
+    act(() =>
+      source.put({ sessions: [session("b", { state: "done", queue: { count: 0, version: 50 } })] }),
+    );
+    expect(list()).toBeNull();
   });
 
   test("Edit takes the entry out once, and puts its text, before anything typed meanwhile, in the focused field", async () => {
@@ -702,7 +692,7 @@ describe("suggestions", () => {
     expect(document.activeElement).toBe(messageField());
   });
 
-  test("without commands a slash sends as text and a mention still works after white space", async () => {
+  test("without commands a slash sends as text, and a mention works after white space and is inserted only where it fits", async () => {
     const { source, user } = startApp({
       sessions: [session("a")],
       agents: [agentWith("sample-ready", {})],
@@ -726,6 +716,17 @@ describe("suggestions", () => {
     await user.keyboard("{ArrowDown}{Tab}");
     expect(messageField().value).toBe("see\n@two  tail");
     expect(messageField().selectionStart).toBe(9);
+
+    find.mockResolvedValue(files("file.txt"));
+    for (const extra of [1, 0]) {
+      const suffix = " " + "x".repeat(messageField().maxLength - "@file.txt  ".length + extra);
+      typeInto("@" + suffix, 1);
+      await screen.findByRole("option", { name: /file.txt/ });
+      fireEvent.keyDown(messageField(), { key: "Enter" });
+      expect(messageField().value.length).toBeLessThanOrEqual(messageField().maxLength);
+      expect(messageField().value).toBe((extra ? "@" : "@file.txt ") + suffix);
+    }
+    expect(source.send).toHaveBeenCalledOnce();
   });
 
   test("one file search runs at a time, only the newest result is drawn, and a closed search never reopens elsewhere", async () => {
@@ -767,21 +768,6 @@ describe("suggestions", () => {
     await act(async () => waiting.resolve(files("wrong")));
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(find).toHaveBeenCalledTimes(5);
-  });
-
-  test("a mention fits the field exactly, and is not inserted when it would not fit", async () => {
-    const { source } = startTwo();
-    vi.spyOn(source, "findFiles").mockResolvedValue(files("file.txt"));
-    await openSession();
-    for (const extra of [1, 0]) {
-      const suffix = " " + "x".repeat(messageField().maxLength - "@file.txt  ".length + extra);
-      typeInto("@" + suffix, 1);
-      await screen.findByRole("option");
-      fireEvent.keyDown(messageField(), { key: "Enter" });
-      expect(messageField().value.length).toBeLessThanOrEqual(messageField().maxLength);
-      expect(messageField().value).toBe((extra ? "@" : "@file.txt ") + suffix);
-    }
-    expect(source.send).not.toHaveBeenCalled();
   });
 
   test("a new agent replaces slash results and ignores late answers for the same session", async () => {
