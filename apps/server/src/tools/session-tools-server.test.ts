@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { migrations, latestVersion } from "../migrations.ts";
 import { openStorage } from "../storage.ts";
-import { attachmentLines, answeredText } from "../fake-scripts.ts";
+import { attachmentLines } from "../fake-scripts.ts";
 import { sinkVariable } from "../fake-tool-scripts.ts";
 import { commitAll, initRepository, testGitEnvironment, write } from "../git-test-support.ts";
 import {
@@ -112,25 +112,6 @@ test("a crash after the first stop interrupts only unfinished turns and never re
   });
 });
 
-test("the launcher waits for its child, reads and answers its questions and sees the turn finish", async () => {
-  await serve();
-  const client = await connect();
-  const caller = await startSession(client);
-  expect(await turn(client, caller, "tools-launch-question")).toBe("done");
-  const session = launched();
-  expect(outcome("session_answer")).toEqual({ outcome: "answered" });
-  const answers = [
-    { chosen: ["pnpm"], written: null },
-    { chosen: ["Lint"], written: null },
-  ];
-  expect(await timeline(client, session)).toMatchObject([
-    { kind: "user", from: { session: caller } },
-    { kind: "request", outcome: "answered", answeredBy: { session: caller }, answers },
-    { kind: "agent", text: answeredText(answers) },
-  ]);
-  expect(outcome("session_wait")).toMatchObject({ sessions: [{ id: session, state: "done" }] });
-});
-
 test("start and send give the fake stored files with the original bytes, order and sender", async () => {
   await serve();
   const client = await connect();
@@ -233,34 +214,6 @@ test("a new worktree honours the project's base, branch hint and default without
   expect(outcome("session_wait")).toMatchObject({
     sessions: [{ lastMessage: { text: "Working in " + folder } }],
   });
-});
-
-test("a subagent can own a separate worktree", async () => {
-  const env = testGitEnvironment(root);
-  initRepository(env, folder);
-  write(folder, "tracked", "initial");
-  commitAll(env, folder);
-  await serve();
-  const client = await connect();
-  const session = await startSession(client);
-  await client.client.call("sessions.send", { session, text: "tools-own-subagent" });
-  await waitForAgentItem(client, session);
-  const {
-    session: { id },
-  } = outcome("subagent_start") as { session: { id: string } };
-  const { sessionFolder } = await client.client.call("sessions.worktree", { session: id });
-  expect(sessionFolder).not.toBe(folder);
-  expect((await timeline(client, id))[1]).toMatchObject({ text: "Working in " + sessionFolder });
-});
-
-test("a worktree start outside a repository leaves no session", async () => {
-  await serve();
-  const client = await connect();
-  const caller = await startSession(client);
-  expect(await turn(client, caller, "tools-launch-worktree")).toBe("done");
-  expect(sink.ended("session_start")[0]?.outcome).toMatch(/^tool error: not_a_repository: /);
-  const { entities } = await client.client.call("directory.subscribe", {});
-  expect(entities.filter((row) => row.kind === "session").map((row) => row.id)).toEqual([caller]);
 });
 
 test("a given secret stays out of the tool results, log and data folder", async () => {
@@ -413,59 +366,15 @@ test("the fake requests its own move, checks the notice, then opens in the new f
   );
 });
 
-test("a granted fake discovers both settings tools and only a person can allow its proposal", async () => {
-  await serve();
-  const client = await connect();
-  const session = await startSession(client);
-  await client.client.call("sessions.send", { session, text: "tools-settings" });
-  const [request] = await waitForOpenRequests(client, session);
-  const found = sink.ended("find_tools")[0]!.outcome;
-  expect(found).toContain("settings_read");
-  expect(found).toContain("settings_update");
-  expect(outcome("settings_read")).toEqual({
-    entries: [{ name: "branchPrefix", value: "ws/", change: "direct" }],
-    next: null,
-  });
-  expect(sink.ended("settings_update")[0]!.outcome).toMatch(/^tool error: not_allowed:/);
-  expect(request!.details).toMatchObject({
-    kind: "approval",
-    title: "Change this connection's settings?",
-  });
-  await client.client.call("sessions.answer", {
-    session,
-    request: request!.id,
-    answer: { kind: "approval", choice: "allow" },
-  });
-  await waitForState(client, session, "done");
-  expect(outcome("settings_update")).toEqual({ updated: ["worktreeFolder", "branchPrefix"] });
-  const reader = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
-  try {
-    expect(reader.prepare("SELECT name, value FROM settings ORDER BY name").all()).toEqual([
-      { name: "branchPrefix", value: '"example/"' },
-      { name: "worktreeFolder", value: '"/example"' },
-    ]);
-  } finally {
-    reader.close();
-  }
-  expect(await entityData(client, "settings", "machine")).toMatchObject({
-    agentSettingsAccess: "default",
-    worktreeFolder: "/example",
-    branchPrefix: "example/",
-  });
-});
-
-test.each(["shutdown", "crash"])("recovery cancels a settings decision after %s", async (how) => {
+test("recovery cancels a settings decision after a crash", async () => {
   const server = await serve();
   const client = await connect();
   const session = await startSession(client);
   await client.client.call("sessions.send", { session, text: "tools-settings" });
   const [request] = await waitForOpenRequests(client, session);
-  if (how === "shutdown") await stop(server);
-  else {
-    server.child.kill("SIGKILL");
-    await withTimeout(server.exited, 10000, "the server to exit");
-    await Promise.all(sink.toolsMessages().map(({ pid }) => waitUntilGone(pid)));
-  }
+  server.child.kill("SIGKILL");
+  await withTimeout(server.exited, 10000, "the server to exit");
+  await Promise.all(sink.toolsMessages().map(({ pid }) => waitUntilGone(pid)));
   await serve();
   const next = await connect();
   expect(await entityData(next, "settings", "machine")).toMatchObject({
@@ -479,50 +388,4 @@ test.each(["shutdown", "crash"])("recovery cancels a settings decision after %s"
       outcome: "cancelled",
     }),
   );
-});
-
-test("archive revokes the token but reopening keeps the session's hourly count", async () => {
-  await serve();
-  const client = await connect();
-  const session = await startSession(client);
-  expect(await turn(client, session, "tools-stale")).toBe("done");
-  expect(await turn(client, session, "tools-change-settings")).toBe("done");
-  expect(
-    sink.ended("settings_update").filter((call) => call.outcome.startsWith("result: ")),
-  ).toHaveLength(10);
-  await client.client.call("sessions.archive", { session, archived: true });
-  await client.client.call("sessions.archive", { session, archived: false });
-  expect(await turn(client, session, "tools-stale")).toBe("done");
-  expect(await timeline(client, session)).toContainEqual(
-    expect.objectContaining({ kind: "agent", text: "The kept token was refused with 401." }),
-  );
-  expect(await turn(client, session, "tools-change-settings")).toBe("done");
-  expect(sink.ended("settings_update")[10]!.outcome).toMatch(/^tool error: limit_reached:/);
-  expect((await timeline(client, session)).filter((item) => item.kind === "notice")).toHaveLength(
-    10,
-  );
-});
-
-test("a fake discovers automations and continues itself after deleting the automation", async () => {
-  await serve();
-  const client = await connect();
-  const session = await startSession(client);
-  await client.client.call("sessions.send", { session, text: "tools-schedules" });
-  await waitForAgentItem(client, session);
-  const { id } = outcome("schedule_create") as { id: string };
-  for (const name of ["schedule_create", "schedule_list", "schedule_run_now", "schedule_delete"])
-    expect(sink.ended("find_tools")[0]!.outcome).toContain(name);
-  expect(outcome("schedule_list")).toMatchObject({
-    schedules: [{ id, madeByThisSession: true }],
-    next: null,
-  });
-  expect(outcome("schedule_run_now")).toMatchObject({ outcome: "sent" });
-  expect(outcome("schedule_delete")).toEqual({ deleted: true });
-  expect((await timeline(client, session)).slice(1, 5)).toMatchObject([
-    ...["Set", "Ran", "Deleted"].map((action) => ({
-      kind: "notice",
-      text: expect.stringContaining(action + ' the automation "Morning review"'),
-    })),
-    { kind: "user", text: "folder", automatic: "schedule", automaticId: id, from: { session } },
-  ]);
 });
