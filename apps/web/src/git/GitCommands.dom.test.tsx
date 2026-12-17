@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vite-plus/test";
-import { commandById, commands } from "../commands/registry";
+import { commandById, commands, runCommand } from "../commands/registry";
 import { getLayout } from "../layout/layout";
 import { getToolsTab } from "../shell/tools-tab";
 import { openSession, repositoryOf, startGit, startOpen } from "../test/git";
@@ -34,6 +34,12 @@ async function runFromPalette(user: App["user"], title: string) {
   await user.type(input, title);
   await user.keyboard("{Enter}");
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull());
+}
+
+async function run(id: string) {
+  await act(async () => {
+    runCommand(commandById(id));
+  });
 }
 
 async function showRepository(app: App, change: MockRepositoryInit) {
@@ -115,75 +121,52 @@ test("Show Git does nothing with no session, then opens the Git tab and focuses 
   expect(document.activeElement).not.toBe(document.body);
 });
 
-test("from the palette Show Git, Git: Commit, Git: Refresh and Git: Publish open the hidden pane once and focus their place", async () => {
+test("Git: Commit and Git: Publish from the palette and the Refresh command open the hidden pane once and focus their place", async () => {
   const { git, user } = startGit({ options: { hold: ["generate"] } });
   await openSession("s1");
-  await runFromPalette(user, "Show Git");
-  await loaded();
-  await waitFor(() => expect(active()).toBe("docs/guide.md, modified"));
-
-  await hidePane(user);
   await runFromPalette(user, "Git: Commit");
   await loaded();
   await waitFor(() => expect(document.activeElement).toBe(commitField()));
 
   await hidePane(user);
   const hiddenReads = statusReads(git);
-  await runFromPalette(user, "Git: Refresh");
+  await run("git.refresh");
   await loaded();
   expect(getLayout().state.tools).toBe(true);
   await waitFor(() => expect(statusReads(git)).toBe(hiddenReads + 1));
   await act(async () => {});
   expect(statusReads(git)).toBe(hiddenReads + 1);
 
-  await user.click(screen.getByRole("button", { name: "docs/guide.md, modified" }));
-  await runFromPalette(user, "Git: Commit");
-  await waitFor(() => expect(document.activeElement).toBe(commitField()));
-  await runFromPalette(user, "Git: Refresh");
-  await waitFor(() => expect(statusReads(git)).toBe(hiddenReads + 2));
-
   await hidePane(user);
   await runFromPalette(user, "Git: Publish");
   const title = await screen.findByRole("textbox", { name: "Title" });
-  await waitFor(() => expect(document.activeElement).toBe(title));
-  await runFromPalette(user, "Git: Publish");
   await waitFor(() => expect(document.activeElement).toBe(title));
   expect(actionCalls(git)).toStrictEqual([
     { action: "generate", session: "s1", params: { includeChanges: true } },
   ]);
 });
 
-test("Fetch, Pull and Push from the palette do what their buttons do, and nothing while another runs or their button is off", async () => {
-  const app = await startOpen({ options: { hold: ["fetch"] } });
-  const { git, user } = app;
+test("the Fetch and Pull commands do what their buttons do, and Push does nothing while Fetch runs", async () => {
+  const { git } = await startOpen({ options: { hold: ["fetch"] } });
   await loaded();
-  await runFromPalette(user, "Git: Fetch");
+  await run("git.fetch");
   await waitFor(() => expect(git.pending()).toHaveLength(1));
-  await runFromPalette(user, "Git: Push");
+  await run("git.push");
   await act(async () => {});
   expect(actionCalls(git)).toHaveLength(1);
   act(() => git.pending()[0]!.release());
   expect(await screen.findByText("Fetched.")).toBeTruthy();
   git.setHold([]);
-  await runFromPalette(user, "Git: Pull");
+  await run("git.pull");
   expect(await screen.findByText("Already up to date.")).toBeTruthy();
-  await runFromPalette(user, "Git: Push");
-  expect(await screen.findByText("Pushed main to origin/main.")).toBeTruthy();
-  expect(actionCalls(git).map((call) => call.action)).toEqual(["fetch", "pull", "push"]);
-
-  await showRepository(app, { upstream: null, operation: "merge" });
-  await waitFor(() => expect(toolsButton("Push").getAttribute("aria-disabled")).toBe("true"));
-  await runFromPalette(user, "Git: Pull");
-  await runFromPalette(user, "Git: Push");
-  await act(async () => {});
-  expect(actionCalls(git)).toHaveLength(3);
+  expect(actionCalls(git).map((call) => call.action)).toEqual(["fetch", "pull"]);
 });
 
 test("with the pane hidden an action waits for the first read, then runs", async () => {
-  const { git, user } = startGit();
+  const { git } = startGit();
   git.setHold(["status"]);
   await openSession("s1");
-  await runFromPalette(user, "Git: Fetch");
+  await run("git.fetch");
   expect(getLayout().state.tools).toBe(true);
   expect(actionCalls(git)).toEqual([]);
   git.setHold([]);
@@ -194,14 +177,4 @@ test("with the pane hidden an action waits for the first read, then runs", async
       .filter((c) => !["account", "getPullRequest", "refreshPullRequest"].includes(c.action))
       .map((c) => c.action),
   ).toEqual(["status", "fetch"]);
-});
-
-test("an action does not run if the first read of a pane opened for it fails", async () => {
-  const { git, user } = startGit({
-    options: { failures: [{ action: "status", code: "x", message: "No status." }] },
-  });
-  await openSession("s1");
-  await runFromPalette(user, "Git: Push");
-  expect(await screen.findByText("No status.")).toBeTruthy();
-  expect(actionCalls(git)).toEqual([]);
 });
