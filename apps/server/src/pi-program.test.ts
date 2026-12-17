@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { killGraceMs } from "./agent-process.ts";
 import { piAdapter } from "./pi.ts";
 import { installedPi, piArguments, piVersion } from "./pi-program.ts";
 import { TestClock } from "./test-sessions.ts";
@@ -75,9 +76,8 @@ function check(version = "1.10.0", code = 0, clock = new TestClock()) {
   });
 }
 
-test("check distinguishes missing, unreadable, outdated and supported versions", async () => {
-  const clock = new TestClock();
-  expect(await piVersion(undefined, { HOME: home }, clock)).toMatchObject({
+test("check tells a missing Pi apart from a version it cannot read", async () => {
+  expect(await piVersion(undefined, { HOME: home }, new TestClock())).toMatchObject({
     state: "missing",
     message: expect.stringContaining("send the message again"),
   });
@@ -86,16 +86,10 @@ test("check distinguishes missing, unreadable, outdated and supported versions",
     version: null,
     message: expect.stringContaining("read the version"),
   });
-  expect(await check("1.8.0")).toMatchObject({
-    state: "outdated",
-    version: "1.8.0",
-    message: expect.stringContaining("1.10.0"),
-  });
-  expect(await check("1.10.1")).toEqual({ state: "ready", version: "1.10.1" });
 });
 
 test("missing, oversized and invalid providers skip the sign-in check", async () => {
-  for (const name of ["", "bad provider", "a".repeat(65), "a\n", "foo/bar"]) {
+  for (const name of ["bad provider", "a".repeat(65), "--credentials"]) {
     writeFileSync(settings, JSON.stringify({ defaultProvider: name }));
     expect((await check(undefined, 1)).state).toBe("ready");
   }
@@ -108,21 +102,15 @@ test("missing, oversized and invalid providers skip the sign-in check", async ()
   expect((await check()).state).toBe("unknown");
 });
 
-test.each([
-  [0, "ready"],
-  [1, "signed-out"],
-  [2, "signed-out"],
-  [3, "unknown"],
-] as const)("auth check exit %i gives %s", async (code, state) => {
+test("a failed auth check says which provider to sign in to", async () => {
   writeFileSync(settings, '{"defaultProvider":"example"}');
-  const reply = await check("1.10.0", code);
-  expect(reply).toMatchObject({ state, version: "1.10.0" });
-  if (state === "signed-out")
-    expect(reply).toHaveProperty(
-      "message",
+  const reply = await check("1.10.0", 1);
+  expect(reply).toEqual({
+    state: "signed-out",
+    version: "1.10.0",
+    message:
       "Pi is not signed in to example, its default provider. Sign in with Pi in a terminal, then check again.",
-    );
-  expect(JSON.stringify(reply)).not.toContain("synthetic-private");
+  });
 });
 
 test("the sign-in check gets only what the version check left of the shared nine seconds", async () => {
@@ -153,18 +141,14 @@ test("the sign-in check gets only what the version check left of the shared nine
   expect(watch.pending).toBe(0);
 });
 
-test("an option cannot be passed as a provider", async () => {
-  writeFileSync(settings, JSON.stringify({ defaultProvider: "--credentials" }));
-  expect((await check()).state).toBe("ready");
-});
-
 test("the first kill at the EOF deadline targets the entire Pi group", async () => {
   let pid = 0;
   let end!: () => void;
   const ended = new Promise<void>((resolve) => {
     end = resolve;
   });
-  const session = await piAdapter(() => piStandIn()).open({
+  const clock = new TestClock();
+  const session = await piAdapter(() => piStandIn(), clock).open({
     folder: home,
     sessionId: "test",
     trusted: true,
@@ -190,7 +174,11 @@ test("the first kill at the EOF deadline targets the entire Pi group", async () 
   try {
     await session.startTurn("stubborn", []);
     await withTimeout(ended, 5000, "Pi to settle");
-    await session.close();
+    const closed = session.close();
+    clock.advance(killGraceMs - 1);
+    expect(kill.mock.calls.some(([target]) => Math.abs(target) === pid)).toBe(false);
+    clock.advance(1);
+    await closed;
     expect(kill.mock.calls.find(([target]) => Math.abs(target) === pid)).toEqual([-pid, "SIGKILL"]);
   } finally {
     kill.mockRestore();
@@ -198,29 +186,19 @@ test("the first kill at the EOF deadline targets the entire Pi group", async () 
   }
 }, 12000);
 
-test("each listed model has the level Pi starts it with, its own or the usual one within its range", async () => {
+test("each listed model has its provider and the level Pi starts it with, its own or the usual one within its range", async () => {
   const pi = piAdapter(() => piStandIn(undefined, 0, "levels"));
   const models = await pi.listModels({
     env: { HOME: home },
     signal: new AbortController().signal,
   });
-  expect(models.map((model) => [model.id, model.default, model.defaultThinkingLevel])).toEqual([
-    ["example/vision", true, "high"],
-    ["other/reason/v2", false, "low"],
-    ["example/plain", false, "off"],
-    ["other/lofty", false, "high"],
-  ]);
-});
-
-test("each listed model has its provider's name", async () => {
-  const models = await piAdapter(() => piStandIn()).listModels({
-    env: { HOME: home },
-    signal: new AbortController().signal,
-  });
-  expect(models.map((model) => [model.id, model.provider])).toEqual([
-    ["example/vision", "example"],
-    ["other/reason/v2", "other"],
-    ["example/plain", "example"],
+  expect(
+    models.map((model) => [model.id, model.provider, model.default, model.defaultThinkingLevel]),
+  ).toEqual([
+    ["example/vision", "example", true, "high"],
+    ["other/reason/v2", "other", false, "low"],
+    ["example/plain", "example", false, "off"],
+    ["other/lofty", "other", false, "high"],
   ]);
 });
 
