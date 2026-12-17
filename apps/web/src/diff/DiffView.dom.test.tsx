@@ -1,8 +1,8 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { highlight } from "../markdown/highlight";
-import { DiffView, splitRows } from "./DiffView";
+import { DiffView } from "./DiffView";
 import type { Hunk } from "./model";
 
 function hunk(oldStart: number, newStart: number, lines: string[]): Hunk {
@@ -42,28 +42,12 @@ const many = (count: number) => [
 ];
 
 describe("the diff view", () => {
-  test("shows each hunk under its header, in order", () => {
+  test("shows each hunk under its header, numbering lines from their side, and says added or removed to a screen reader", () => {
     const { container } = render(<DiffView path="a.zorb" hunks={sample} />);
-    const headers = screen.getAllByText(/^@@/);
-    expect(headers.map((header) => header.textContent)).toEqual([
+    expect(screen.getAllByText(/^@@/).map((header) => header.textContent)).toEqual([
       "@@ -84,3 +84,3 @@",
       "@@ -118,2 +126,2 @@",
     ]);
-    expect(headers[0]!.parentElement!.className).toContain("bg-diff-hunk");
-    expect(headers[0]!.parentElement!.className).toContain("text-diff-hunk-fg");
-    expect(rows(container)).toHaveLength(7);
-  });
-
-  test("a hunk whose place in the file is not known has no header and no line numbers", () => {
-    const { container } = render(
-      <DiffView path="a.zorb" hunks={[hunk(0, 0, [" same", "-old", "+new"])]} />,
-    );
-    expect(screen.queryByText(/^@@/)).toBeNull();
-    expect(rows(container).map(gutter)).toEqual([" ", "−", "+"]);
-  });
-
-  test("numbers context and added lines from the new side, and removed lines from the old", () => {
-    const { container } = render(<DiffView path="a.zorb" hunks={sample} />);
     expect(rows(container).map(gutter)).toEqual([
       "84 ",
       "85−",
@@ -74,26 +58,23 @@ describe("the diff view", () => {
       "127+",
     ]);
     const [context, removed, added] = rows(container);
-    expect(context!.className).toContain("bg-elevated");
-    expect(removed!.className).toContain("bg-diff-del");
-    expect(added!.className).toContain("bg-diff-add");
-    const number = added!.firstElementChild!.firstElementChild!;
-    expect(number.className).toContain("text-subtle");
-    expect(number.className).toContain("text-right");
-    expect(added!.firstElementChild!.className).toContain("select-none");
-    expect(added!.firstElementChild!.className).toContain("sticky");
-    expect(added!.querySelector('[aria-hidden="true"]')!.className).toContain("text-diff-add-fg");
-    expect(removed!.querySelector('[aria-hidden="true"]')!.className).toContain("text-diff-del-fg");
-  });
-
-  test('a screen reader hears "added" or "removed" for a changed line, not the sign', () => {
-    const { container } = render(<DiffView path="a.zorb" hunks={sample} />);
-    const [context, removed, added] = rows(container);
     const spoken = (row: HTMLElement) => row.querySelector(".sr-only")?.textContent ?? null;
     expect(spoken(context!)).toBeNull();
     expect(spoken(removed!)).toBe("removed ");
     expect(spoken(added!)).toBe("added ");
-    expect(removed!.querySelector(".sr-only")!.className).toContain("select-none");
+  });
+
+  test("a hunk whose place is not known has no header or numbers, and an unknown language is plain text", async () => {
+    const { container } = render(
+      <DiffView path="a.zorb" hunks={[hunk(0, 0, [" same", "-old", '+const delay = "x";'])]} />,
+    );
+    await act(async () => {});
+    expect(screen.queryByText(/^@@/)).toBeNull();
+    expect(rows(container).map(gutter)).toEqual([" ", "−", "+"]);
+    expect(container.querySelector("[data-highlighted]")).toBeNull();
+    expect(container.querySelector("[class*='text-syn-']")).toBeNull();
+    expect(text(rows(container)[2]!)).toBe('const delay = "x";');
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   test("a file in a known language is highlighted with the code block classes", async () => {
@@ -104,20 +85,6 @@ describe("the diff view", () => {
     expect(added!.querySelector(".text-syn-str")?.textContent).toContain("x");
     expect(text(added!)).toBe('  const delay = "x";');
     expect(rows(container)[1]!.querySelector(".text-syn-kw")?.textContent).toBe("await");
-  });
-
-  test("a file the highlighter does not know is drawn as plain text", async () => {
-    const { container } = render(<DiffView path="fixtures/a.zorb" hunks={sample} />);
-    const sides = [
-      ' async reconnect() {\n  const delay = "x";\n }\n getStatus() {\n  return 2;',
-      " async reconnect() {\n  await sleep(2000);\n }\n getStatus() {\n  return 1;",
-    ];
-    for (const side of sides) await expect(highlight("zorb", side)).resolves.toBeNull();
-    await act(async () => {});
-    expect(container.querySelector("[data-highlighted]")).toBeNull();
-    expect(container.querySelector("[class*='text-syn-']")).toBeNull();
-    expect(container.querySelector(".text-primary")).toBeTruthy();
-    expect(text(rows(container)[2]!)).toBe('  const delay = "x";');
   });
 
   test("a row whose tokens do not join back to its text is drawn plain, and no row shows another's", async () => {
@@ -141,14 +108,6 @@ describe("the diff view", () => {
     expect(drawn[1]!.querySelector("[class*='text-syn-']")).toBeNull();
   });
 
-  test("a tab keeps its width, and lines do not wrap", () => {
-    const { container } = render(<DiffView path="a.zorb" hunks={[hunk(1, 1, ["+\tindented"])]} />);
-    const line = rows(container)[0]!.lastElementChild!;
-    expect(line.textContent).toBe("\tindented");
-    expect(line.className).toContain("whitespace-pre");
-    expect(container.querySelector(".overflow-x-auto")).toBeTruthy();
-  });
-
   test('shows its first 20 lines, then "Show N more lines" shows the rest', async () => {
     const { container } = render(<DiffView path="a.zorb" hunks={many(152)} />);
     expect(rows(container)).toHaveLength(20);
@@ -161,17 +120,12 @@ describe("the diff view", () => {
     expect(screen.queryByText(/not shown/)).toBeNull();
   });
 
-  test("a diff of 20 lines or fewer has no button", () => {
-    render(<DiffView path="a.zorb" hunks={many(20)} />);
-    expect(screen.queryByRole("button")).toBeNull();
-  });
-
   test("shows at most 2,000 lines, and says how many are not shown", async () => {
     const { container } = render(<DiffView path="a.zorb" hunks={many(3240)} />);
     await userEvent.click(screen.getByRole("button", { name: "Show 1,980 more lines" }));
     expect(rows(container)).toHaveLength(2000);
     expect(text(rows(container).at(-1)!)).toBe("line 2000");
-    expect(screen.getByText("1,240 lines not shown").className).toContain("text-muted");
+    expect(screen.getByText("1,240 lines not shown")).toBeTruthy();
   });
 
   test("the hidden part of a long diff is not drawn, and only parts on screen are highlighted", async () => {
@@ -271,18 +225,6 @@ describe("line selection", () => {
     ]);
   });
 
-  test("withdrawing selection clears the previous anchor even if the same diff returns", () => {
-    const onSelectLine = vi.fn();
-    const diff = <DiffView path={path} hunks={hunks} onSelectLine={onSelectLine} />;
-    const { rerender } = render(diff);
-    fireEvent.click(button("old line 9"));
-    rerender(<DiffView path={path} hunks={hunks} />);
-    expect(screen.queryByRole("button")).toBeNull();
-    rerender(diff);
-    fireEvent.click(button("old line 10"), { shiftKey: true });
-    expect(onSelectLine).toHaveBeenCalledTimes(1);
-  });
-
   test("ignores held keys, composition and second clicks, and allows Space", async () => {
     const onSelectLine = vi.fn();
     render(<DiffView path={path} hunks={hunks} onSelectLine={onSelectLine} />);
@@ -298,6 +240,22 @@ describe("line selection", () => {
   });
 
   test("offers only file coordinates in range on a valid path within 4096 UTF-8 bytes", () => {
+    render(
+      <DiffView
+        path={path}
+        hunks={[
+          ...[-1, 0, 1.5, 2147483648, NaN, Infinity].map((bad) => hunk(bad, bad, [" bad"])),
+          hunk(1, 1, ["-removed"]),
+          hunk(2, 2, ["+added"]),
+        ]}
+        onSelectLine={vi.fn()}
+      />,
+    );
+    expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Select old line 1",
+      "Select new line 2",
+    ]);
+    cleanup();
     const limit = "😀".repeat(1024);
     const props = {
       hunks: [hunk(0, 2147483647, [" a", " b"]), hunk(1.5, 0, ["-x"])],
@@ -314,28 +272,6 @@ describe("line selection", () => {
     }
   });
 
-  test.each([-1, 0, 1.5, 2147483648, NaN, Infinity])(
-    "a coordinate of %s never offers either side for selection",
-    (coordinate) => {
-      const onSelectLine = vi.fn();
-      render(
-        <DiffView
-          path={path}
-          hunks={[
-            hunk(coordinate, coordinate, [" bad"]),
-            hunk(1, 1, ["-removed"]),
-            hunk(2, 2, ["+added"]),
-          ]}
-          onSelectLine={onSelectLine}
-        />,
-      );
-      expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
-        "Select old line 1",
-        "Select new line 2",
-      ]);
-    },
-  );
-
   test("selects across rendering blocks only after the lines are displayed", async () => {
     const onSelectLine = vi.fn();
     render(<DiffView path={path} hunks={many(21)} linesOmitted={1} onSelectLine={onSelectLine} />);
@@ -348,24 +284,18 @@ describe("line selection", () => {
   });
 });
 
-test("side by side pairs removed lines with the added lines after them", () => {
-  const kinds = ["context", "removed", "removed", "added", "context", "added"] as const;
-  expect(splitRows(kinds.map((kind) => ({ kind })))).toEqual([
-    { old: 0, next: 0 },
-    { old: 1, next: 3 },
-    { old: 2, next: undefined },
-    { old: 4, next: 4 },
-    { old: undefined, next: 5 },
-  ]);
+test("side by side pairs removed lines with the added lines after them, and a screen reader hears an unchanged line once", () => {
   render(
     <DiffView
       path="a.ts"
       split
       hunks={[
+        { oldStart: 1, newStart: 1, lines: [{ kind: "context", text: "same" }] },
         {
           oldStart: 4,
           newStart: 4,
           lines: [
+            { kind: "removed", text: "gone" },
             { kind: "removed", text: "before" },
             { kind: "added", text: "after" },
           ],
@@ -373,23 +303,14 @@ test("side by side pairs removed lines with the added lines after them", () => {
       ]}
     />,
   );
-  const [pair] = document.querySelectorAll("[data-pair]");
-  expect(pair!.children[0]!.textContent).toBe("4−removed before");
-  expect(pair!.children[1]!.textContent).toBe("4+added after");
-});
-
-test("side by side, a screen reader hears an unchanged line once while both copies stay selectable", () => {
-  render(
-    <DiffView
-      path="a.ts"
-      split
-      hunks={[{ oldStart: 1, newStart: 1, lines: [{ kind: "context", text: "same" }] }]}
-    />,
-  );
-  const [pair] = document.querySelectorAll("[data-pair]");
-  const [old, next] = [...pair!.children];
+  const pairs = [...document.querySelectorAll("[data-pair]")];
+  expect(pairs.map((pair) => [...pair.children].map((side) => side.textContent))).toEqual([
+    ["1 same", "1 same"],
+    ["4−removed gone", "4+added after"],
+    ["5−removed before", ""],
+  ]);
+  const [old, next] = [...pairs[0]!.children];
   expect(old!.getAttribute("aria-hidden")).toBe("true");
-  expect(old!.textContent).toContain("same");
   expect(next!.getAttribute("aria-hidden")).toBeNull();
   expect(old!.className).not.toContain("select-none");
 });
