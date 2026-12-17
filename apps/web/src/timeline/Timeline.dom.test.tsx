@@ -2237,8 +2237,8 @@ describe("the timeline in the app", () => {
         const drafts: ItemDraft[] = [];
         for (let index = 1; index <= 21; index++) {
           drafts.push(userDraft(`u${index}`, `Question ${index}`));
-          drafts.push(agentDraft(`a${index}`, `Answer ${index}`, { model: null }));
         }
+        drafts.push(agentDraft("a1", "The answer", { model: null }));
         drafts.push({
           id: "auto",
           kind: "user",
@@ -2265,7 +2265,7 @@ describe("the timeline in the app", () => {
         await user.keyboard("{Escape}");
         await act(async () => showView({ kind: "session", id: "a" }));
         const conversation = await screen.findByRole("region", { name: "Conversation" });
-        await within(conversation).findByText("Answer 21");
+        await within(conversation).findByText("The answer");
         await user.click(screen.getByRole("button", { name: "Your messages" }));
         const popup = await screen.findByRole("dialog", { name: "Your messages" });
         const listed = () =>
