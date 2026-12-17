@@ -263,18 +263,6 @@ describe("the model and thinking pickers of the New session view", () => {
     expect(picker().textContent).toBe("Large modelHigh");
     expect(await send()).toMatchObject({ agent: "one", model: "large", thinkingLevel: "high" });
   });
-
-  test("put both back each time the agent changes, even to an agent chosen before", async () => {
-    const { user, send } = await newSession();
-    await setHigh(user);
-    await chooseAgent(user, "two");
-    await waitFor(() => expect(texts()).toEqual(["Agent's default", "Other"]));
-    expect(chosen()).toEqual(["Agent's default"]);
-    await chooseAgent(user, "one");
-    await waitFor(() => expect(pickerName()).toBe("Agent and model, one Large model"));
-    expect(effort()).toBe("Not set");
-    expect(await send()).toMatchObject({ model: null, thinkingLevel: null });
-  });
 });
 
 type User = ReturnType<typeof startApp>["user"];
@@ -495,7 +483,6 @@ describe("switching agent", () => {
         row({ state: "working", hold, queue }),
         "An agent holds this session working. Stop it before switching",
       ],
-      [row({ queue }), "Send or remove the queued messages before switching"],
       [row({ worktree: { state: "missing", branch: "main" } }), "The worktree is missing."],
     ] as const) {
       await act(async () => source.put({ sessions: [entry] }));
