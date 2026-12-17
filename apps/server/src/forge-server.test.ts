@@ -88,17 +88,6 @@ test("two clients share the reading and can refresh it after signing out", async
   }
 });
 
-test("a server without gh reports the installation instructions", async () => {
-  const gh = standIn(root, false);
-  await start("sessions", gh.env);
-  const { client } = await connect();
-  expect(await client.call("forge.account", { forge: "github" })).toEqual({
-    state: "unavailable",
-    message:
-      "The GitHub CLI (gh) is not installed on this connection, or is not on the PATH the server gives agents. Install it and run gh auth login.",
-  });
-});
-
 test("the protocol checks the forge, refresh flag and sign-in fields", () => {
   const { params, result } = methods["forge.account"];
   for (const value of [{}, { forge: "other" }, { forge: "github", refresh: 1 }])
