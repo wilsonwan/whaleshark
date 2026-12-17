@@ -9,19 +9,23 @@ import {
 } from "../sessions/data";
 import { showView, currentView, getHistory } from "../history/history";
 import { permissionModes, type PermissionMode } from "../permissions/modes";
-import { createMockSource, type MockOptions } from "../sessions/mock";
+import { createMockSource, type MockOptions, sampleModels as mockModels } from "../sessions/mock";
 import type { Project, Session } from "../sessions/model";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { newSessionView, renderApp } from "../test/app";
+import { agentWith, allCapabilities } from "../test/agents";
 import {
   agentButton,
   chooseAgent,
   chooseMode,
   closePicker,
+  effortSlider,
   modeButton,
   openModes,
   openPicker,
   pickerName,
+  chooseModel,
+  effort,
 } from "../test/composer-picker";
 import { project, session } from "../test/sessions";
 import { draftFor, uploaded } from "../composer/drafts";
@@ -373,31 +377,68 @@ describe("choosing the machine", () => {
       await user.click(picker(name));
       await user.click(await screen.findByRole("option", { name: option }));
     }
+    async function chooseEffort(name: string) {
+      await openPicker(user);
+      effortSlider()!.focus();
+      await user.keyboard("{End}");
+      expect(effort()).toBe(name);
+      await closePicker(user);
+    }
+    async function expectChoices(choices: { mode: string; model: string; effort: string | null }) {
+      const dialog = await openPicker(user);
+      expect(modeButton()!.title).toBe(choices.mode);
+      expect(
+        (await dialog.findByRole("button", { name: new RegExp("^" + choices.model) })).getAttribute(
+          "aria-pressed",
+        ),
+      ).toBe("true");
+      expect(effort() ?? null).toBe(choices.effort);
+      await closePicker(user);
+    }
     return {
+      chooseEffort,
+      expectChoices,
       here,
       there,
-      choose,
+      user,
       remote: () => choose("Connection", /^build-linux/),
       local: () => choose("Connection", /^workstation/),
     };
   }
 
-  test("the remembered project selects a machine until a person chooses one, then each keeps its own project and agent options", async () => {
-    const { local, remote, choose } = await sample();
-    act(() => showView({ kind: "session", id: build + "/s01" }));
-    act(() => showView({ kind: "new" }));
-    expect(picker("Connection").textContent).toBe("build-linux");
-    expect(picker("Project").textContent).toContain("whaleshark");
-    await choose("Project", /^api-gateway/);
+  test("a picked model, level and permission mode go along to another connection that has them, and a line says when one does not", async () => {
+    const { local, remote, there, user, chooseEffort, expectChoices } = await sample();
     await local();
-    await choose("Project", /^whaleshark/);
-    write("local only");
-    act(() => showView({ kind: "session", id: build + "/s02" }));
-    act(() => showView({ kind: "new" }));
-    expect(picker("Connection").textContent).toContain("workstation");
-    expect(message().value).toBe("local only");
+    await chooseModel(user, /^Sample large/);
+    await chooseEffort("High");
+    await chooseMode(user, "Ask for everything");
     await remote();
-    expect(picker("Project").textContent).toContain("api-gateway");
+    await expectChoices({ mode: "Ask for everything", model: "Sample large", effort: "High" });
+    expect(screen.queryByText(/is not on|is not offered/)).toBeNull();
+    await local();
+    vi.spyOn(there, "listModels").mockResolvedValue(
+      ok(mockModels["sample-ready"]!.filter((model) => model.id !== "sample-large")),
+    );
+    vi.spyOn(there, "listAgents").mockResolvedValue(
+      ok([
+        {
+          ...agentWith("sample-ready", allCapabilities),
+          name: "Sample agent",
+          modes: [
+            { mode: "accept-edits", enforcedBy: "agent" },
+            { mode: "full-access", enforcedBy: "agent" },
+          ],
+        },
+      ]),
+    );
+    await remote();
+    expect(
+      await screen.findByText(
+        "Sample large is not on build-linux; using Sample agent. Ask for everything is not offered by Sample agent on build-linux; using Accept edits.",
+      ),
+    ).toBeTruthy();
+    await chooseModel(user, /^Sample small/);
+    expect(screen.queryByText(/is not on build-linux/)).toBeNull();
   });
 
   test("a remote start that is not sent acts only on the whole project and the right drafts", async () => {
