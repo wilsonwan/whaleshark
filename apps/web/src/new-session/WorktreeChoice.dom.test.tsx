@@ -223,8 +223,8 @@ test("a copy limit reached with no skipped paths is announced and can be dismiss
   await screen.findByPlaceholderText("Send a message");
   const notice = screen.getByText("Copy limit reached (1,000 files).");
   expect(notice.closest("[aria-live]")?.getAttribute("aria-live")).toBe("polite");
-  expect(screen.queryByText(/files copied/)).toBeNull();
   await user.click(screen.getByText("Dismiss"));
+  expect(screen.queryByText(/files copied/)).toBeNull();
 });
 test("a first send failure shows the copy notice with only five paths and the total remaining", async () => {
   const source = setup(enabled());

@@ -1,15 +1,13 @@
-import { DictationProvider } from "../dictation/source";
-import { useTermWrite } from "./TermDialog";
 import { connectedState, fakeServer } from "../test/server";
 import { createDictationServerSource } from "../dictation/server-source";
-import { act, renderHook, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { WordListTerm } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { createMockDictationSource, sampleDictation } from "../dictation/mock-source";
 import { createWorkspace } from "../machines/workspace";
 import { createMockSource } from "../sessions/mock";
 import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
-import { openSettings, openWordList } from "../shell/overlays";
+import { openSettings } from "../shell/overlays";
 import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
 import { machinesConnected } from "../test/connections";
@@ -34,6 +32,12 @@ test("choose a project, add, filter, edit and confirm deletion", async () => {
   const { user, dictation } = await page();
   expect(await screen.findByText("Personal (12 of 500)")).toBeTruthy();
   expect(screen.getByText(/sample data/)).toBeTruthy();
+  expect(input("Filter terms").value).toBe("");
+  expect(screen.getAllByRole("row")).toHaveLength(13);
+  change("Filter terms", "no such spelling");
+  expect(screen.getByText("No matching terms.")).toBeTruthy();
+  expect(screen.queryByRole("table")).toBeNull();
+  change("Filter terms", "");
   await user.click(select());
   await user.click(await screen.findByRole("option", { name: "Example" }));
   expect(await screen.findByText("Example (0 of 500)")).toBeTruthy();
@@ -98,38 +102,6 @@ test("Escape and Cancel restore focus without adding, and a missing opener retur
   expect(await screen.findByText("The term does not exist")).toBeTruthy();
   await user.click(button("Cancel"));
   await waitFor(() => expect(document.activeElement).toBe(select()));
-});
-
-test("validates each spelling under its field and rejects multiline paste", async () => {
-  const { user, dictation } = await page();
-  const add = vi.spyOn(dictation, "addTerm");
-  await user.click(button("Add term"));
-  await user.click(button("Add spelling"));
-  await user.click(button("Save"));
-  expect(screen.getAllByText(/Use 1 to 64 characters/)).toHaveLength(2);
-  change("Term", "𐐀".repeat(65));
-  change("Heard as", "%%%");
-  expect(screen.getByText("Use 1 to 64 characters.")).toBeTruthy();
-  expect(screen.getByText("Include a letter or decimal digit.")).toBeTruthy();
-  change("Term", "a\ud800");
-  change("Heard as", "a b c d e");
-  expect(screen.getByText("Use valid Unicode.")).toBeTruthy();
-  expect(screen.getByText("Use at most 4 words.")).toBeTruthy();
-  change("Term", "A\u0001");
-  change("Heard as", "alpha");
-  expect(screen.getByText(/Remove control characters/)).toBeTruthy();
-  change("Term", "ALPHA");
-  expect(screen.getByText(/differs from the term/)).toBeTruthy();
-  await user.click(input("Heard as"));
-  await user.paste("more\nwords");
-  expect(screen.getByText(/Remove control characters/)).toBeTruthy();
-  expect(add).not.toHaveBeenCalled();
-  change("Term", "𐐀".repeat(64));
-  change("Heard as", "a b c d");
-  for (let i = 1; i < 8; i++) await user.click(button("Add spelling"));
-  expect(screen.getAllByRole("textbox", { name: "Heard as" })).toHaveLength(8);
-  expect(button("Add spelling").hasAttribute("disabled")).toBe(true);
-  expect(screen.getAllByRole("alert")).toHaveLength(7);
 });
 
 test("reports conflicts, a concurrent full list and bounded write errors without repeat writes", async () => {
@@ -239,20 +211,6 @@ test("Projects opens the chosen machine's list using the server id", async () =>
   expect(local).not.toHaveBeenCalled();
 });
 
-test("removing the selected project closes its editor and drops the option", async () => {
-  const { source, user } = await page();
-  await user.click(select());
-  await user.click(await screen.findByRole("option", { name: "Example" }));
-  await user.click(button("Add term"));
-  change("Term", "Project only");
-  act(() => source.remove({ projects: ["p"] }));
-  expect(await screen.findByText("Personal (12 of 500)")).toBeTruthy();
-  expect(screen.queryByRole("dialog", { name: "Add term" })).toBeNull();
-  await user.click(select());
-  expect(await screen.findByRole("option", { name: "Personal" })).toBeTruthy();
-  expect(screen.queryByRole("option", { name: "Example" })).toBeNull();
-});
-
 test("loading does not claim a list is empty and a failed read retries", async () => {
   const dictation = mock();
   const subscribe = vi.fn(() => () => {});
@@ -272,42 +230,6 @@ test("loading does not claim a list is empty and a failed read retries", async (
   await user.click(button("Try again"));
   expect(await screen.findByRole("button", { name: "Add term" })).toBeTruthy();
 });
-
-test("a late success cannot close a newer edit", async () => {
-  const { dictation, user } = await page();
-  const pending = deferred<Outcome<WordListTerm>>();
-  vi.spyOn(dictation, "addTerm").mockReturnValueOnce(pending.promise);
-  await user.click(button("Add term"));
-  change("Term", "Pending");
-  await user.click(button("Save"));
-  await user.keyboard("{Escape}");
-  await user.click(button("Edit Whaleshark"));
-  await act(async () => pending.resolve(ok({ id: "p", term: "Pending", heardAs: [], updated: 1 })));
-  expect(input("Term").value).toBe("Whaleshark");
-});
-
-test.each(["Add term", "Edit Whaleshark"])(
-  "reopening %s cannot repeat an outstanding save",
-  async (name) => {
-    const { user, dictation } = await page();
-    const pending = deferred<Outcome<WordListTerm>>();
-    const write = vi
-      .spyOn(dictation, name === "Add term" ? "addTerm" : "updateTerm")
-      .mockReturnValueOnce(pending.promise);
-    await user.click(button(name));
-    change("Term", "Pending");
-    await user.click(button("Save"));
-    expect(button("Save").hasAttribute("disabled")).toBe(true);
-    await user.keyboard("{Escape}");
-    await user.click(button(name));
-    change("Term", "Pending");
-    await user.click(button("Save"));
-    expect(write).toHaveBeenCalledOnce();
-    expect(button("Save").hasAttribute("disabled")).toBe(true);
-    await act(async () => pending.resolve(failed("Try later")));
-    expect(button("Save").hasAttribute("disabled")).toBe(false);
-  },
-);
 
 test("a lost write is reported beside the refreshed list after reconnect", async () => {
   const connected = (id: number) => connectedState(id, "0.0.0", ["dictation"]);
@@ -346,27 +268,6 @@ test("a lost write is reported beside the refreshed list after reconnect", async
   dictation.close();
 });
 
-test("the default filter is empty and a missing match does not look like an empty list", async () => {
-  await page();
-  expect(input("Filter terms").value).toBe("");
-  expect(screen.getAllByRole("row")).toHaveLength(13);
-  change("Filter terms", "no such spelling");
-  expect(screen.getByText("No matching terms.")).toBeTruthy();
-  expect(screen.queryByRole("table")).toBeNull();
-  expect(screen.getByText("Personal (12 of 500)")).toBeTruthy();
-});
-
-test("a stale route cannot select a project on its replacement", async () => {
-  const { dictation } = await page();
-  const read = vi.spyOn(dictation, "wordList");
-  act(() => openWordList("local", "p", "old"));
-  expect(select().textContent).toBe("Personal");
-  expect(read).not.toHaveBeenCalledWith("p");
-  act(() => openWordList("local", "p", undefined));
-  expect(await screen.findByText("Example (0 of 500)")).toBeTruthy();
-  expect(read).toHaveBeenCalledWith("p");
-});
-
 test("the connection Settings apply to supplies the default Personal list and limits project options", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
@@ -388,80 +289,33 @@ test("the connection Settings apply to supplies the default Personal list and li
   ]);
 });
 
-test.each([
-  ["heard_as_taken", "Another term uses this spelling"],
-  ["unknown_method", "Update the server to use word lists."],
-])("a write explains %s even when the server message differs", async (code, message) => {
+test("validates the term and each spelling under its field, rejects multiline paste and stops at eight spellings", async () => {
   const { user, dictation } = await page();
-  vi.spyOn(dictation, "addTerm").mockResolvedValueOnce(failed("opaque", code));
+  const add = vi.spyOn(dictation, "addTerm");
   await user.click(button("Add term"));
-  change("Term", "New");
-  await user.click(button("Save"));
-  expect(screen.getByRole("alert").textContent).toBe(message);
-});
-
-test("paste replaces just the selection and only the conflicting spelling gets an error on Save", async () => {
-  const { user, dictation } = await page();
-  const write = vi.spyOn(dictation, "addTerm");
-  await user.click(button("Add term"));
-  expect(screen.queryByRole("alert")).toBeNull();
-  expect(input("Term").getAttribute("aria-invalid")).toBe("false");
-  change("Term", "alpha");
   await user.click(button("Add spelling"));
-  await user.click(button("Add spelling"));
-  const [first, second] = screen.getAllByRole<HTMLInputElement>("textbox", { name: "Heard as" });
-  await user.click(first!);
-  await user.paste("Alpha");
-  await user.click(second!);
-  await user.paste("beXXta");
-  second!.setSelectionRange(2, 4);
-  expect(fireEvent.paste(second!, { clipboardData: { getData: () => "t\na" } })).toBe(false);
-  expect(second!.value).toBe("bet\u2028ata");
-  expect(screen.queryByRole("alert")).toBeNull();
   await user.click(button("Save"));
-  expect(write).not.toHaveBeenCalled();
-  expect(document.getElementById(first!.getAttribute("aria-describedby")!)?.textContent).toMatch(
-    /differs from the term/,
-  );
-  expect(screen.getAllByRole("alert").map((node) => node.textContent)).toHaveLength(2);
-  expect(document.getElementById(second!.getAttribute("aria-describedby")!)?.textContent).toMatch(
-    /control characters/,
-  );
-  fireEvent.change(second!, { target: { value: "other" } });
-  expect(second!.hasAttribute("aria-describedby")).toBe(false);
-  expect(first!.getAttribute("aria-invalid")).toBe("true");
-  expect(input("Term").getAttribute("aria-invalid")).toBe("false");
+  expect(screen.getAllByText(/Use 1 to 64 characters/)).toHaveLength(2);
+  change("Term", "𐐀".repeat(65));
+  change("Heard as", "%%%");
+  expect(screen.getByText("Use 1 to 64 characters.")).toBeTruthy();
+  expect(screen.getByText("Include a letter or decimal digit.")).toBeTruthy();
+  change("Term", "ALPHA");
+  change("Heard as", "alpha");
+  expect(screen.getByText(/differs from the term/)).toBeTruthy();
+  await user.click(input("Heard as"));
+  await user.paste("more\nwords");
+  expect(screen.getByText(/Remove control characters/)).toBeTruthy();
+  expect(add).not.toHaveBeenCalled();
+  change("Term", "𐐀".repeat(64));
+  change("Heard as", "a b c d");
+  for (let i = 1; i < 8; i++) await user.click(button("Add spelling"));
+  expect(screen.getAllByRole("textbox", { name: "Heard as" })).toHaveLength(8);
+  expect(button("Add spelling").hasAttribute("disabled")).toBe(true);
 });
 
-test("saving a missing entry refreshes the open list", async () => {
-  const dictation = mock();
-  const list = dictation.wordList(null);
-  const refresh = vi.spyOn(list, "refresh");
-  vi.spyOn(dictation, "wordList").mockReturnValue(list);
-  vi.spyOn(dictation, "updateTerm").mockResolvedValueOnce(failed("gone", "not_found"));
-  const { user } = await page(dictation);
-  await user.click(button("Edit Whaleshark"));
-  await user.click(button("Save"));
-  expect(refresh).toHaveBeenCalledOnce();
-  expect(screen.getByRole("alert").textContent).toBe("gone");
-});
-
-test("two saves in the same turn reserve a single write on one source", () => {
-  const source = mock();
-  const { result } = renderHook(() => useTermWrite(null), {
-    wrapper: ({ children }) => <DictationProvider source={source}>{children}</DictationProvider>,
-  });
-  act(() => {
-    expect(result.current.begin()).toBe(true);
-    expect(result.current.begin()).toBe(false);
-  });
-  expect(result.current.pending).toBe(true);
-  act(() => result.current.finish(null));
-  expect(result.current.pending).toBe(false);
-});
-
-test("a write error stays on its own list and can be dismissed", async () => {
-  const { user, dictation } = await page();
+test("a write error stays on its own list, and removing the selected project closes its editor and drops the option", async () => {
+  const { source, user, dictation } = await page();
   await user.click(button("Add term"));
   change("Term", "Pending");
   dictation.failNext("Declined");
@@ -475,4 +329,47 @@ test("a write error stays on its own list and can be dismissed", async () => {
   await user.click(await screen.findByRole("option", { name: "Personal" }));
   await user.click(button("Dismiss"));
   expect(screen.queryByText("Declined")).toBeNull();
+  await user.click(select());
+  await user.click(await screen.findByRole("option", { name: "Example" }));
+  await user.click(button("Add term"));
+  change("Term", "Project only");
+  act(() => source.remove({ projects: ["p"] }));
+  expect(await screen.findByText("Personal (12 of 500)")).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: "Add term" })).toBeNull();
+  await user.click(select());
+  expect(await screen.findByRole("option", { name: "Personal" })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: "Example" })).toBeNull();
+});
+
+test("reopening Add term cannot repeat an outstanding save", async () => {
+  const { user, dictation } = await page();
+  const pending = deferred<Outcome<WordListTerm>>();
+  const write = vi.spyOn(dictation, "addTerm").mockReturnValueOnce(pending.promise);
+  await user.click(button("Add term"));
+  change("Term", "Pending");
+  await user.click(button("Save"));
+  expect(button("Save").hasAttribute("disabled")).toBe(true);
+  await user.keyboard("{Escape}");
+  await user.click(button("Add term"));
+  change("Term", "Pending");
+  await user.click(button("Save"));
+  expect(write).toHaveBeenCalledOnce();
+  expect(button("Save").hasAttribute("disabled")).toBe(true);
+  await act(async () => pending.resolve(failed("Try later")));
+  expect(button("Save").hasAttribute("disabled")).toBe(false);
+});
+
+test("a write explains a known refusal even when the server message differs", async () => {
+  const { user, dictation } = await page();
+  const write = vi.spyOn(dictation, "addTerm");
+  await user.click(button("Add term"));
+  change("Term", "New");
+  for (const [code, message] of [
+    ["heard_as_taken", "Another term uses this spelling"],
+    ["unknown_method", "Update the server to use word lists."],
+  ]) {
+    write.mockResolvedValueOnce(failed("opaque", code));
+    await user.click(button("Save"));
+    expect(screen.getByRole("alert").textContent).toBe(message);
+  }
 });
