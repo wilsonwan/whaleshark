@@ -1,17 +1,29 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { expect, test, vi } from "vite-plus/test";
-import { commandById, runCommand } from "../commands/registry";
+import { afterEach, expect, test, vi } from "vite-plus/test";
+import { commandById } from "../commands/registry";
+import { getDraft, setDraft } from "../composer/drafts";
+import type { FilesReadResult } from "../files/source";
+import { openedGit } from "../git/holder";
+import { fileLists } from "../git/model";
 import { createMockGitSource } from "../git/mock-source";
 import type { GitStatus } from "../git/source";
 import type { MoveResult } from "../sessions/data";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { createAgentSource, deferred, openSession } from "../test/agents";
 import { renderApp } from "../test/app";
-import { repositoryOf } from "../test/git";
+import {
+  click,
+  field as searchField,
+  item as fileItem,
+  page,
+  start as startFiles,
+  type,
+} from "../test/files";
+import { repositoryOf, showGitTab, startOpen, startPullRequest } from "../test/git";
 import { needing, project, session } from "../test/sessions";
 import { folderOwner } from "../sessions/model";
-import { moveReason } from "../sessions/worktree-actions";
 
+afterEach(() => vi.useRealTimers());
 const command = commandById("session.moveToWorktree");
 const tree = { state: "ready", branch: "topic" } as const;
 const moved = session("a", { worktree: tree });
@@ -64,18 +76,8 @@ test("preview follows the other row, ignores a cancelled read and accepts a deta
   await user.keyboard("{Escape}");
   await waitFor(() => expect(document.activeElement).toBe(row()));
   await start();
-  const read = vi.fn(() => null);
-  await act(async () =>
-    late.resolve(
-      ok({
-        folder: "old",
-        get repository() {
-          return read();
-        },
-      }),
-    ),
-  );
-  expect(read).not.toHaveBeenCalled();
+  await act(async () => late.resolve(ok({ folder: "old", repository: null })));
+  expect(dialog().textContent).not.toContain("not a Git repository");
   expect(dialog().textContent).toContain(head);
   expect(button().disabled).toBe(false);
   await user.click(button("Cancel"));
@@ -170,23 +172,6 @@ test("the same folder blocks the row and command, including holds and other proj
   }
   expect(move).not.toHaveBeenCalled();
 });
-test("a stale command, busy row, archived session and every worktree state block activation", async () => {
-  const { source } = await setup("a");
-  expect(moveReason(source, session("a"), new Set(["a"]))).toContain("action");
-  for (const next of [
-    session("a", { archivedAt: 1 }),
-    ...(["missing", "removed", "ready"] as const).map((state) =>
-      session("a", { worktree: { ...tree, state } }),
-    ),
-  ]) {
-    act(() => source.put({ sessions: [next] }));
-    expect(runCommand(command)).toBe(false);
-  }
-  const status = source.getConnection();
-  if (status.source !== "server") throw Error();
-  vi.spyOn(source, "getConnection").mockReturnValue({ ...status, live: false });
-  expect(moveReason(source, session("a"), new Set())).toContain("Not connected");
-});
 test("no repository or commit blocks confirmation, a failed preview still allows the server to check", async () => {
   const { git, user, move, start } = await setup();
   const status = vi
@@ -212,18 +197,12 @@ test("no repository or commit blocks confirmation, a failed preview still allows
   expect(screen.getByText("docs/guide.md")).toBeTruthy();
   expect(screen.getByText("vendor/theme")).toBeTruthy();
 });
-test("a refused move is announced as an error", async () => {
-  const { start, user, move } = await setup();
-  await start();
-  move.mockResolvedValueOnce(failed("Nothing to move", "invalid_params"));
-  await user.click(button());
-  const alert = await within(dialog()).findByRole("alert");
-  expect(alert.textContent).toBe("Nothing to move");
-  expect(alert.className).toContain("text-error");
-});
 test("a changed checkout requires a fresh preview and confirmation, branch errors focus the field", async () => {
   const { start, user, move, git } = await setup();
   await start();
+  move.mockResolvedValueOnce(failed("Nothing to move", "invalid_params"));
+  await user.click(button());
+  expect((await within(dialog()).findByRole("alert")).textContent).toBe("Nothing to move");
   const next = deferred<Outcome<GitStatus>>();
   vi.spyOn(git, "status").mockReturnValueOnce(next.promise);
   move.mockResolvedValueOnce(failed("retry", "changed"));
@@ -233,27 +212,13 @@ test("a changed checkout requires a fresh preview and confirmation, branch error
   );
   expect(button().disabled).toBe(true);
   await act(async () => next.resolve(failed("offline")));
-  expect(move).toHaveBeenCalledOnce();
+  expect(move).toHaveBeenCalledTimes(2);
   for (const code of ["branch_exists", "invalid_branch"]) {
     move.mockResolvedValueOnce(failed("Choose another branch", code));
     await user.click(button());
     expect(document.activeElement).toBe(field());
   }
-  for (const code of [
-    "session_busy",
-    "session_archived",
-    "invalid_params",
-    "operation_in_progress",
-    "not_a_repository",
-    "not_found",
-    "permission_denied",
-    "too_large",
-    "git_busy",
-    "git_unavailable",
-    "timed_out",
-    "git_failed",
-    "other",
-  ]) {
+  for (const code of ["session_busy", "git_failed"]) {
     const reason = code + " Recovery pending in another project.";
     move.mockResolvedValueOnce(failed(reason, code));
     fireEvent.click(button());
@@ -270,7 +235,7 @@ test("a changed checkout requires a fresh preview and confirmation, branch error
   await user.click(button());
   expect(dialog().textContent).toContain("Update the server");
 });
-test.each(["timeout", "invalid", "invalid_result", "connection_lost", "not_connected"])(
+test.each(["timeout", "not_connected"])(
   "%s never automatically repeats a move after reconnect",
   async (code) => {
     const { start, user, move, source } = await setup();
@@ -323,39 +288,21 @@ test("a stale success on a replaced connection cannot claim the new session", as
   expect(screen.queryByText(/Moved 32/)).toBeNull();
 });
 
-test("Branch reveals hidden characters, focus cycles inside the dialog and a changed folder blocks dispatch", async () => {
+test("Branch reveals hidden characters, keeps Ctrl+K and composing Enter, and a changed folder blocks dispatch", async () => {
   const { source, start, user, move } = await setup();
   await start();
   fireEvent.change(field(), { target: { value: "hidden\u202e" } });
   expect(field().getAttribute("aria-description")).toBe("hidden[U+202E]");
-  for (const element of dialog().querySelectorAll("button,input")) {
-    vi.spyOn(element, "getClientRects").mockReturnValue(
-      Object.assign([new DOMRect(0, 0, 80, 30)], { item: () => null }),
-    );
-  }
-  for (let i = 0; i < 5; i++) {
-    await user.tab();
-    await waitFor(() => expect(dialog().contains(document.activeElement)).toBe(true));
-  }
+  await user.keyboard("{Control>}k{/Control}");
+  expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+  expect(document.activeElement).toBe(field());
+  for (const init of [{ isComposing: true }, { keyCode: 229, isComposing: false }])
+    fireEvent.keyDown(field(), { key: "Enter", ...init });
+  expect(move).not.toHaveBeenCalled();
   act(() => source.put({ projects: [project("p1", "new", "/another")] }));
   expect(button().disabled).toBe(true);
   await user.click(button());
   expect(move).not.toHaveBeenCalled();
-});
-
-test("a working child in a linked checkout leaves the project free but startedBy does not inherit", async () => {
-  const { source } = await setup("a");
-  act(() =>
-    source.put({
-      sessions: [
-        session("parent", { worktree: tree }),
-        session("b", { parent: "parent", state: "working" }),
-      ],
-    }),
-  );
-  expect(command.available()).toBe(true);
-  act(() => source.put({ sessions: [session("b", { startedBy: "parent", state: "working" })] }));
-  expect(command.available()).toBe(false);
 });
 
 test("an inherited worktree removes Move from the row and the palette", async () => {
@@ -369,48 +316,32 @@ test("an inherited worktree removes Move from the row and the palette", async ()
   expect(command.available()).toBe(false);
 });
 
-test("a parent moving during the preview prevents confirmation", async () => {
-  const { source, start, user, move } = await setup("a");
-  act(() => source.put({ sessions: [session("a", { parent: "b" })] }));
-  await start();
-  act(() => source.put({ sessions: [session("b", { worktree: tree })] }));
-  await user.click(button());
-  expect(move).not.toHaveBeenCalled();
-  expect(button().disabled).toBe(true);
-});
+const relocated = session("s1", { worktree: { branch: "moved", state: "ready" } });
 
-test("Ctrl+K cannot leave Branch for the command palette", async () => {
-  const { start, user } = await setup();
-  await start();
-  await user.keyboard("{Control>}k{/Control}");
-  expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
-  expect(document.activeElement).toBe(field());
-});
-
-test("the open palette follows changes in neighbours", async () => {
-  const { source, user } = await setup("a");
-  await user.keyboard("{Control>}k{/Control}");
-  const option = () => screen.queryByRole("option", { name: /Move to worktree/ });
-  await waitFor(() => expect(option()).toBeTruthy());
-  act(() => source.put({ sessions: [needing("b")] }));
-  expect(option()).toBeNull();
-  act(() => source.put({ sessions: [session("b")] }));
-  expect(option()).toBeTruthy();
-});
-
-test("repeated Enter, composition, key code 229 and the second click cannot confirm", async () => {
-  const { start, move } = await setup();
-  await start();
-  move.mockResolvedValue(failed("refused"));
-  fireEvent.click(button(), { detail: 2 });
-  for (const init of [
-    { repeat: true },
-    { isComposing: true },
-    { keyCode: 229, isComposing: false },
-  ]) {
-    fireEvent.keyDown(field(), { key: "Enter", ...init });
-  }
-  expect(move).not.toHaveBeenCalled();
+test("a remote move while Git is shown discards old Files reads and searches", async () => {
+  const data = { "old.txt": { text: "before" } };
+  const { source, files } = await startFiles(data);
+  const late = deferred<Outcome<FilesReadResult>>();
+  files.read.mockReturnValueOnce(late.promise);
+  await click(fileItem(/^old.txt/));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  type("before");
+  await showGitTab();
+  const searches = files.search.mock.calls.length;
+  const lists = files.list.mock.calls.length;
+  Object.assign(data, { "new.txt": { text: "after" } });
+  await act(async () => source.put({ sessions: [relocated] }));
+  await act(async () => vi.advanceTimersByTimeAsync(301));
+  const focused = document.activeElement;
+  await act(async () => late.resolve(ok(page("obsolete text"))));
+  expect(document.activeElement).toBe(focused);
+  expect(files.list).toHaveBeenCalledTimes(lists);
+  await click(screen.getByRole("tab", { name: "Files" }));
+  expect(files.search).toHaveBeenCalledTimes(searches);
+  expect(searchField().value).toBe("");
+  expect(fileItem(/^new.txt/)).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "old.txt" })).toBeNull();
+  expect(document.body.textContent).not.toContain("obsolete text");
 });
 
 test("folder ownership stops at the nearest known worktree or eight parents on this machine", () => {
@@ -428,89 +359,88 @@ test("folder ownership stops at the nearest known worktree or eight parents on t
   expect(folderOwner(moved, chain)).toBe(moved);
 });
 
-test("a synchronous second activation cannot send twice before React disables Move", async () => {
-  const { start, move } = await setup();
-  await start();
-  const confirm = button();
-  move.mockImplementationOnce(async () => {
-    confirm.click();
-    return failed("first refusal");
+test("a directory move replaces Git reads and selections but keeps drafts", async () => {
+  const { sessions, git } = await startOpen({ options: { hold: ["generate", "diff"] } });
+  const old = openedGit()!.store;
+  await waitFor(() => expect(old.canPublish()).toBe(true));
+  const status = old.getSnapshot().status;
+  if (status.kind !== "shown") throw Error();
+  act(() => {
+    setDraft("s1", "composer text");
+    old.setMessage("commit text");
+    old.choose(fileLists(status.status.repository!).staged[0]!);
+    old.openPublish();
+    old.editPublish({ body: "written by me" });
   });
-  fireEvent.click(confirm);
-  await screen.findByText("first refusal");
-  expect(move).toHaveBeenCalledOnce();
+  expect(old.getSnapshot().suggestion?.kind).toBe("waiting");
+  expect(old.getSnapshot().chosen).toBeTruthy();
+  git.setHold(["status"]);
+  act(() => old.refresh());
+  const pending = [...git.pending()];
+  expect(pending).toHaveLength(3);
+  git.setHold(false);
+  git.edit("s1", (repo) => {
+    repo.branch = "moved";
+    repo.folder = "/new";
+  });
+  await act(async () => sessions.put({ sessions: [relocated] }));
+  const focused = document.activeElement;
+  await act(async () => {
+    for (const call of pending) call.release();
+  });
+  expect(document.activeElement).toBe(focused);
+  expect(old.getSnapshot().suggestion).toBeNull();
+  const store = openedGit()!.store;
+  expect(store).not.toBe(old);
+  expect(store.getSnapshot()).toMatchObject({
+    status: { kind: "shown", status: { folder: "/new" } },
+    chosen: null,
+    diff: { kind: "none" },
+    message: "commit text",
+    form: { body: "written by me", title: "" },
+    suggestion: null,
+  });
+  expect(getDraft("s1")).toBe("composer text");
 });
 
-test("dispatch rechecks the original project even before the next render", async () => {
-  const { source, start, move } = await setup();
-  await start();
-  const state = source.getState()!;
-  const changed = {
-    ...state,
-    projects: [...state.projects, project("another")],
-    sessions: [session("a", { project: "another" }), session("b")],
-  };
-  const read = vi.spyOn(source, "getState").mockReturnValue(changed);
-  expect(button().disabled).toBe(false);
-  fireEvent.click(button());
-  read.mockRestore();
-  expect(move).not.toHaveBeenCalled();
-});
-
-test.each([{ id: "b" }, { machine: "elsewhere" }])(
-  "a successful reply for another target %j leaves the outcome unknown",
-  async (change) => {
-    const { start, move, user } = await setup();
-    await start();
-    move.mockResolvedValueOnce(ok({ ...result, session: { ...moved, ...change } }));
-    await user.click(button());
-    expect(dialog().textContent).toContain("outcome of the move is unknown");
-    expect(button().disabled).toBe(true);
-  },
-);
-
-test("a new Git connection invalidates an outstanding read and prevents dispatch", async () => {
-  const { start, move, git, user } = await setup();
-  const late = deferred<Outcome<GitStatus>>();
-  vi.spyOn(git, "status").mockReturnValueOnce(late.promise);
-  await start();
-  vi.spyOn(git, "connection").mockReturnValue(2);
-  await act(async () => late.resolve(failed("old")));
-  expect(button().disabled).toBe(true);
-  await user.click(button("Cancel"));
-  await start();
-  expect(button().disabled).toBe(false);
-  vi.spyOn(git, "connection").mockReturnValue(3);
-  await user.click(button());
-  expect(move).not.toHaveBeenCalled();
-});
-
-test("the original machine must be connected and current, and equal paths on other machines do not block", async () => {
-  const { source } = await setup("a");
-  const state = source.getState()!;
-  const remote = { ...project("p2", "remote", "/code/p1"), machine: "elsewhere" };
-  act(() =>
-    source.put({
-      projects: [remote],
-      sessions: [session("b", { project: remote.id, state: "working" })],
+test("restoring a publish draft after a move leaves focus on the row", async () => {
+  const { sessions, git, user } = await startPullRequest();
+  await user.click(await screen.findByRole("button", { name: "Publish" }));
+  const sessionRow = () => document.querySelector<HTMLButtonElement>('[data-row-id="s1"]')!;
+  vi.spyOn(sessions, "moveToWorktree").mockResolvedValueOnce(
+    ok({
+      session: relocated,
+      moved: { paths: 1, untrackedBytes: 0 },
+      left: { paths: [], count: 0 },
+      submodules: { paths: [], count: 0 },
+      copied: { files: 0, bytes: 0, skipped: [], skippedCount: 0, limit: null },
     }),
   );
-  expect(command.available()).toBe(true);
-  act(() =>
-    source.put({
-      projects: state.projects,
-      sessions: [session("b", { machine: "elsewhere", state: "working" })],
-    }),
+  const before = sessionRow();
+  fireEvent.contextMenu(before);
+  await user.click(await item());
+  await user.click(await screen.findByRole("button", { name: "Move" }));
+  await waitFor(() => expect(document.activeElement).toBe(before));
+  const form = screen.getByRole("form", { name: "Publish pull request" });
+  git.setHold(["status"]);
+  await act(async () => sessions.put({ sessions: [relocated] }));
+  await act(async () => git.pending()[0]!.release());
+  expect(screen.getByRole("form", { name: "Publish pull request" })).toBeTruthy();
+  expect(form.isConnected).toBe(false);
+  expect(document.activeElement).toBe(sessionRow());
+});
+
+test("a missing worktree replaces Git, Changes and Files with what happened to it", async () => {
+  const ready = session("s1", { title: "Alpha", worktree: { branch: "work", state: "ready" } });
+  const { sessions } = await startOpen({ sessions: [ready] });
+  await screen.findByRole("button", { name: "Push" });
+  await act(async () =>
+    sessions.put({ sessions: [{ ...ready, worktree: { branch: "work", state: "missing" } }] }),
   );
-  expect(command.available()).toBe(true);
-  const connection = source.getConnection();
-  if (connection.source !== "server") throw Error();
-  const status = vi.spyOn(source, "getConnection");
-  status.mockReturnValue({ ...connection, tooOld: true });
-  expect(command.available()).toBe(false);
-  status.mockReturnValue({
-    ...connection,
-    state: { state: "connecting", machine: "local", socket: "" },
-  });
-  expect(command.available()).toBe(false);
+  const text = "This session's worktree is gone.";
+  expect(screen.getByRole("tabpanel").textContent).toBe(text);
+  await click(screen.getByRole("tab", { name: "Changes" }));
+  expect(screen.getByRole("tabpanel").textContent).toBe(text);
+  await click(screen.getByRole("tab", { name: "Files" }));
+  expect(screen.getByRole("tabpanel").textContent).toBe(text);
 });

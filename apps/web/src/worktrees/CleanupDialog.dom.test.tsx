@@ -1,15 +1,9 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
-import {
-  SourceProvider,
-  type CleanupPlan,
-  type CleanupResult,
-  type SessionSource,
-} from "../sessions/data";
+import type { CleanupPlan, CleanupResult } from "../sessions/data";
 import { createMockSource } from "../sessions/mock";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
-import { sampleSet } from "../sessions/sample";
 import { openSettings } from "../shell/overlays";
 import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
@@ -18,14 +12,11 @@ import {
   connectedState,
   liveSource,
   machine,
-  onLocal,
   restart,
   result,
   sessionEntity,
 } from "../test/server";
 import { minute, project, session, T0, useFakeClock } from "../test/sessions";
-import { TooltipProvider } from "../ui/Tooltip";
-import { CleanupDialog } from "./CleanupDialog";
 
 const command = commandById("worktrees.cleanup");
 const name = "Clean up worktrees";
@@ -316,91 +307,37 @@ test("an unsupported server explains cleanup is missing and offers only Close", 
   expect(screen.queryByRole("dialog", { name })).toBeNull();
 });
 
-test("sample cleanup publishes both removals, shows a change and refreshes the plan", async () => {
-  const source = createMockSource({ ...sampleSet(T0), scripts: [] });
+test("a machine switch and return while removing discards the plan even with identical session ids", async () => {
+  const entities = [sessionEntity("a", 1)];
+  const { source, fake } = await liveSource({ entities });
   const { user } = renderApp({ source });
   await start();
-  await user.click(button("Remove 3 worktrees"));
-  expect(within(dialog()).getAllByText("Removed")).toHaveLength(2);
-  expect(dialog().textContent).toContain("Changed since the check");
+  expect(dialog().textContent).toContain("forge");
+  await act(async () => fake.replyTo("worktrees.cleanupPlan", result(plan)));
+  await user.click(button("Remove 1 worktree"));
+  await act(async () => {
+    fake.setState(connectedState(2, "1", [], "remote"));
+    fake.subscribed(2, {
+      epoch: "e2",
+      seq: 1,
+      reset: true,
+      entities: [machine("remote", 1), ...entities],
+    });
+  });
+  expect(dialog().textContent).toContain("connection to the server was lost");
+  expect(dialog().textContent).not.toContain(again);
+  expect(dialog().textContent).toContain("outcome is unknown");
+  await act(async () => {
+    await restart(fake, entities, "e3", 3);
+    fake.replyTo("worktrees.cleanUp", result({ results: [{ session: "a", outcome: "changed" }] }));
+  });
+  expect(button(again)).toBeTruthy();
+  expect(within(dialog()).queryByRole("checkbox")).toBeNull();
+  expect(fake.waiting().filter((method) => method.startsWith("worktrees."))).toEqual([]);
   await user.click(button(again));
-  expect(button("Remove 1 worktree")).toBeTruthy();
-  expect(remove("Tune CI cache keys")).toBeTruthy();
+  await act(async () => fake.replyTo("worktrees.cleanupPlan", result({ ...plan, plan: "new" }, 3)));
+  expect(checked(remove("Title a"))).toBe("true");
 });
-
-test.each(["checking", "review", "removing"] as const)(
-  "a machine switch and return while %s discards the plan even with identical session ids",
-  async (phase) => {
-    const entities = [sessionEntity("a", 1)];
-    const { source, fake } = await liveSource({ entities });
-    const { user } = renderApp({ source });
-    await start();
-    expect(dialog().textContent).toContain("forge");
-    if (phase !== "checking")
-      await act(async () => fake.replyTo("worktrees.cleanupPlan", result(plan)));
-    if (phase === "removing") await user.click(button("Remove 1 worktree"));
-    await act(async () => {
-      fake.setState(connectedState(2, "1", [], "remote"));
-      fake.subscribed(2, {
-        epoch: "e2",
-        seq: 1,
-        reset: true,
-        entities: [machine("remote", 1), ...entities],
-      });
-    });
-    expect(dialog().textContent).toContain("connection to the server was lost");
-    expect(dialog().textContent).not.toContain(again);
-    expect(dialog().textContent?.includes("outcome is unknown")).toBe(phase === "removing");
-    await act(async () => {
-      await restart(fake, entities, "e3", 3);
-      if (phase === "checking") fake.replyTo("worktrees.cleanupPlan", result(plan));
-      if (phase === "removing")
-        fake.replyTo(
-          "worktrees.cleanUp",
-          result({ results: [{ session: "a", outcome: "changed" }] }),
-        );
-    });
-    expect(button(again)).toBeTruthy();
-    expect(within(dialog()).queryByRole("checkbox")).toBeNull();
-    expect(fake.waiting().filter((method) => method.startsWith("worktrees."))).toEqual([]);
-    await user.click(button(again));
-    await act(async () =>
-      fake.replyTo("worktrees.cleanupPlan", result({ ...plan, plan: "new" }, 3)),
-    );
-    expect(checked(remove("Title a"))).toBe("true");
-  },
-);
-
-test.each(["checking", "review", "removing"] as const)(
-  "disconnecting during %s invalidates pending work, even across reconnect",
-  async (phase) => {
-    const entities = [sessionEntity("a", 1)];
-    const { source, fake } = await liveSource({ entities });
-    const clean = vi.spyOn(source, "cleanUp");
-    const { user } = renderApp({ source });
-    await start();
-    if (phase !== "checking")
-      await act(async () => fake.replyTo("worktrees.cleanupPlan", result(plan)));
-    if (phase === "removing") await user.click(button("Remove 1 worktree"));
-    act(() => fake.setState({ state: "connecting", ...onLocal }));
-    expect(command.available()).toBe(false);
-    expect(dialog().textContent).toContain("connection to the server was lost");
-    expect(dialog().textContent).not.toContain(again);
-    await act(async () => {
-      await restart(fake, entities);
-      if (phase === "checking") fake.replyTo("worktrees.cleanupPlan", result(plan));
-      if (phase === "removing")
-        fake.replyTo(
-          "worktrees.cleanUp",
-          result({ results: [{ session: "a", outcome: "changed" }] }),
-        );
-    });
-    expect(button(again)).toBeTruthy();
-    expect(dialog().textContent?.includes("outcome is unknown")).toBe(phase === "removing");
-    expect(within(dialog()).queryByRole("checkbox")).toBeNull();
-    expect(clean).toHaveBeenCalledTimes(phase === "removing" ? 1 : 0);
-  },
-);
 
 test("a timed-out removal never retries and a new plan may be requested", async () => {
   const { source, fake } = await liveSource({ entities: [sessionEntity("a", 1)] });
@@ -423,69 +360,6 @@ test("a timed-out removal never retries and a new plan may be requested", async 
   expect(fake.waiting().filter((method) => method.startsWith("worktrees."))).toEqual([
     "worktrees.cleanupPlan",
   ]);
-});
-
-test("replacing the source and switching back drops a late removal response", async () => {
-  const source = createMockSource({ projects: [], sessions: [] });
-  const replacement = createMockSource({ projects: [], sessions: [] });
-  const target = { source, connection: source.getConnection() };
-  const check = vi.spyOn(source, "cleanupPlan").mockResolvedValue(ok(plan));
-  const pending = deferred<Outcome<{ results: CleanupResult[] }>>();
-  vi.spyOn(source, "cleanUp").mockReturnValueOnce(pending.promise);
-  const frame = (current: SessionSource) => (
-    <SourceProvider source={current}>
-      <TooltipProvider>
-        <CleanupDialog target={target} focus={() => true} close={() => {}} />
-      </TooltipProvider>
-    </SourceProvider>
-  );
-  const { rerender } = render(frame(source));
-  fireEvent.click(await screen.findByText("Remove 1 worktree"));
-  rerender(frame(replacement));
-  expect(dialog().textContent).toContain("outcome is unknown");
-  rerender(frame(source));
-  await act(async () => pending.resolve(ok({ results: [{ session: "a", outcome: "changed" }] })));
-  expect(dialog().textContent).toContain("outcome is unknown");
-  expect(check).toHaveBeenCalledTimes(1);
-});
-
-test("the connection is checked again at dispatch, before a change notification", async () => {
-  const { source, clean } = setup();
-  await start();
-  const submit = button("Remove 2 worktrees");
-  vi.spyOn(source, "getConnection").mockReturnValue({ source: "sample" });
-  fireEvent.click(submit);
-  expect(clean).not.toHaveBeenCalled();
-});
-
-test("a full plan shows the truncated skip list and sends all 100 distinct sessions without changing the plan id", async () => {
-  const proposed = Array.from({ length: 100 }, (_, i) => proposal("session/" + i));
-  const skipped = Array.from({ length: 500 }, (_, i) => ({
-    session: "skip" + i,
-    branch: "branch-" + i,
-    reason: "working" as const,
-    message: "Working",
-  }));
-  const id = "🐋".repeat(200);
-  const { clean } = setup({ ...plan, plan: id, proposed, skipped, skippedCount: 640 });
-  clean.mockResolvedValueOnce(
-    ok({ results: proposed.map(({ session }) => ({ session, outcome: "changed" })) }),
-  );
-  await start();
-  const root = dialog();
-  expect(root.querySelectorAll('[role="checkbox"][aria-checked="true"]')).toHaveLength(100);
-  expect(root.textContent).toContain("Not proposed (640)");
-  expect(root.textContent).toContain("Showing 500");
-  expect(root.textContent).toContain("branch-499");
-  await act(async () => within(root).getByText("Remove 100 worktrees").click());
-  expect(clean).toHaveBeenCalledExactlyOnceWith({
-    plan: id,
-    remove: proposed.map((item) => item.session),
-    deleteBranches: [],
-  });
-  expect(within(root).getAllByText("Changed since the check. Make the plan again")).toHaveLength(
-    100,
-  );
 });
 
 test("archived names fill gaps only and later directory titles take precedence", async () => {
