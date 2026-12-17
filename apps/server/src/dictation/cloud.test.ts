@@ -38,6 +38,11 @@ const provider = "custom";
 const firstPiece = join16(speech(4000), silence(700));
 const twoPieces = join16(firstPiece, speech(4000));
 
+function sharedWorld() {
+  shared ??= setup({ kept: true });
+  return shared;
+}
+
 async function world(
   answer: Parameters<typeof startProvider>[0],
   fallback = false,
@@ -45,7 +50,7 @@ async function world(
 ) {
   const server = await startProvider(answer);
   servers.push(server);
-  const made = options === "shared" ? (shared ??= setup({ kept: true })) : setup(options);
+  const made = options === "shared" ? sharedWorld() : setup(options);
   const client = made.connect();
   const address = server.origin + "/v1";
   await made.dictation.configure({
@@ -81,7 +86,7 @@ async function pending(fallback = false, audio = firstPiece, options?: "shared")
 }
 
 test("older clients accept the begin reply of every provider", async () => {
-  const { dictation, connect } = setup();
+  const { dictation, connect } = sharedWorld();
   const client = connect();
   const address = "http://127.0.0.1:8080/v1";
   await dictation.configure({ customAddress: address, cloudModels: { custom: "demo" } });
@@ -375,11 +380,15 @@ test("withdrawal while the detector loads drops queued audio even after a new gr
 
 test("recordings correct provider text locally without sending the stored terms", async () => {
   let body = "";
-  const { client, start } = await world(async (req, res) => {
-    req.setEncoding("utf8");
-    for await (const part of req) body += part;
-    res.end('{"text":"well shark"}');
-  });
+  const { client, start } = await world(
+    async (req, res) => {
+      req.setEncoding("utf8");
+      for await (const part of req) body += part;
+      res.end('{"text":"well shark"}');
+    },
+    false,
+    "shared",
+  );
   client.call("dictation.addHeardAs", { project: null, term: "Whaleshark", heardAs: "well shark" });
   const session = start();
   session.send(firstPiece);
