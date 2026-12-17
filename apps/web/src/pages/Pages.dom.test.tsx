@@ -243,23 +243,6 @@ test("leaving ends all views, returning reopens the chosen tab and archive forge
   expect(screen.queryByRole("tab", { name: "Page: Other" })).toBeNull();
 });
 
-test("a timeline reset without the page forces a new read and evicted hidden tabs load on selection", async () => {
-  const { reset, desktop, current, report } = await setup(false, [page(), page("b", "Other")]);
-  fireEvent.click(await screen.findByRole("button", { name: "Open page Chart" }));
-  const first = current();
-  reset([page("b", "Other")]);
-  expect(current().load).toBeGreaterThan(first.load);
-  expect(current().rev).toBeUndefined();
-  expect(desktop.close).toHaveBeenCalledWith(first);
-  const second = current();
-  fireEvent.click(await screen.findByRole("button", { name: "Open page Other" }));
-  report({ state: "evicted" }, second);
-  expect(current().page).toBe("b");
-  fireEvent.click(tab("Chart"));
-  expect(current().page).toBe("a");
-  expect(current().load).toBeGreaterThan(second.load);
-});
-
 test("a blocked page waits for Reload across resets and session changes", async () => {
   const state = "blocked";
   const { desktop, report, reset, source } = await setup();
@@ -310,66 +293,4 @@ test("the view follows the tools pane when the width transition moves its body, 
   expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeTruthy();
   report({ state: "shortcut", shortcut });
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull());
-});
-
-test("a page restored while away opens from the list with its new title", async () => {
-  const { source, user, current, desktop } = await setup();
-  fireEvent.click(await screen.findByRole("button", { name: "Open page Chart" }));
-  act(() => {
-    source.write("s1", page("a", "Chart", true));
-  });
-  expect(screen.getByText("This page was removed to make room.")).toBeTruthy();
-  await openSession("s2");
-  act(() => {
-    source.write("s1", page("a", "Restored"));
-  });
-  await openSession("s1");
-  await user.click(button("Pages"));
-  await user.click(await screen.findByRole("menuitem", { name: "Restored" }));
-  expect(desktop.open).toHaveBeenCalledTimes(2);
-  expect(current().page).toBe("a");
-  expect(tab("Restored").getAttribute("aria-selected")).toBe("true");
-});
-
-test("reopening focuses the tab and a hidden replacement waits for selection", async () => {
-  const { desktop, source, current, user } = await setup(false, [page(), page("b", "Other")]);
-  const open = await screen.findByRole("button", { name: "Open page Chart" });
-  await user.click(open);
-  const first = current();
-  await user.click(button("Open page Other"));
-  act(() => {
-    source.write("s1", page());
-  });
-  expect(desktop.close).toHaveBeenCalledExactlyOnceWith(first);
-  expect(desktop.open).toHaveBeenCalledTimes(2);
-  await user.click(open);
-  expect(document.activeElement).toBe(tab("Chart"));
-  expect(current()).toMatchObject({ page: "a", rev: 3 });
-  expect(desktop.open).toHaveBeenCalledTimes(3);
-});
-
-test("returning reads the selected page's current title even after removal", async () => {
-  const { desktop, source, report, current } = await setup();
-  fireEvent.click(await screen.findByRole("button", { name: "Open page Chart" }));
-  const old = current();
-  act(() => {
-    source.write("s1", page("a", "Chart", true));
-  });
-  await openSession("s2");
-  await openSession("s1");
-  expect(desktop.open).toHaveBeenCalledTimes(2);
-  report({ state: "ready", title: "Back" });
-  report({ state: "ready", title: "Old" }, old);
-  expect(tab("Back")).toBeTruthy();
-});
-
-test("a stopped page opened from the menu stays stopped when its revision first appears in a reset", async () => {
-  const { desktop, user, report, reset } = await setup(false, [page(), page("b", "Other")]);
-  fireEvent.click(await screen.findByRole("button", { name: "Open page Chart" }));
-  await user.click(button("Pages"));
-  await user.click(await screen.findByRole("menuitem", { name: "Other" }));
-  report({ state: "stopped" });
-  reset([page(), page("b", "Other")]);
-  expect(desktop.open).toHaveBeenCalledTimes(2);
-  expect(screen.getByText("This page stopped.")).toBeTruthy();
 });

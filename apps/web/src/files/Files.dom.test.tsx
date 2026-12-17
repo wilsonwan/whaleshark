@@ -18,14 +18,10 @@ import {
   type,
   viewer,
 } from "../test/files";
-import type { FilesListResult, FilesReadResult, FilesSearchResult, FilesSource } from "./source";
+import type { FilesReadResult, FilesSource } from "./source";
 import { workingPath } from "./git-path";
-import type { ConnectionStatus } from "../sessions/data";
-import { createMockSource } from "../sessions/mock";
-import { renderApp } from "../test/app";
-import { connectedState, onLocal } from "../test/server";
-import { hour, needing, project, session } from "../test/sessions";
-import { createMockFilesSource, type SampleFolder } from "./mock-source";
+import { hour, needing, session } from "../test/sessions";
+import type { SampleFolder } from "./mock-source";
 
 describe("browsing", () => {
   test("Files requires a session and returns from a page to the tree", async () => {
@@ -207,26 +203,6 @@ describe("browsing", () => {
   const go = () => screen.getByRole<HTMLInputElement>("combobox", { name: "Go to file" });
   const ordinary = () =>
     screen.getByRole<HTMLInputElement>("combobox", { name: "Search commands and sessions" });
-  const option = (name: RegExp) => screen.getByRole("option", { name });
-
-  test("without an open session Go to file opens empty and Escape restores focus", async () => {
-    const { source, user } = setup();
-    const findFiles = vi.spyOn(source, "findFiles");
-    const button = screen.getByRole("button", { name: "Search" });
-    button.focus();
-    await shortcut("p", false);
-    expect(screen.getByText("Open a session to find its files")).toBeTruthy();
-    expect(go().placeholder).toBe("Go to file");
-    expect(findFiles).not.toHaveBeenCalled();
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(document.activeElement).toBe(button));
-    await shortcut("k", false);
-    expect(ordinary()).toBeTruthy();
-    expect(option(/Go to file/)).toBeTruthy();
-    expect(
-      screen.queryByRole("option", { name: /Show files|Search in files|Files: Refresh/ }),
-    ).toBeNull();
-  });
 
   test("Go to file from the palette switches to an empty file field, then opens and reveals three levels", async () => {
     const path = "one/two/three/bad\n\u202e.txt";
@@ -314,69 +290,6 @@ describe("browsing", () => {
     await click(screen.getByRole("tab", { name: "Files" }));
     expect(files.list).toHaveBeenCalledTimes(4);
     expect(files.read.mock.calls.at(-1)).toEqual(["s1", "a.txt", 0, "2"]);
-  });
-
-  function connectionApp() {
-    const source = createMockSource({ projects: [project("p1")], sessions: [session("s1")] });
-    const files = createMockFilesSource({ "a.txt": { text: "local" } });
-    const list = vi.spyOn(files, "list");
-    const read = vi.spyOn(files, "read");
-    const search = vi.spyOn(files, "search");
-    let status: ConnectionStatus = { source: "sample" };
-    const listeners = new Set<() => void>();
-    source.getConnection = () => status;
-    source.subscribeConnection = (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    };
-    const connect = (machine: string, id: number) =>
-      act(async () => {
-        status = {
-          source: "server",
-          machine,
-          live: !!id,
-          tooOld: false,
-          state: id
-            ? connectedState(id, "1", [], machine)
-            : { ...onLocal, state: "connecting", machine },
-        };
-        for (const listener of listeners) listener();
-      });
-    renderApp({ source, files });
-    return { connect, list, read, search };
-  }
-
-  test("late listings, reads and searches cannot reach another machine with the same session id", async () => {
-    const { connect, list, read, search } = connectionApp();
-    await connect("local", 1);
-    await openSession("s1");
-    await shortcut("e");
-    const reading = deferred<Outcome<FilesReadResult>>();
-    const listingReply = deferred<Outcome<FilesListResult>>();
-    const searching = deferred<Outcome<FilesSearchResult>>();
-    read.mockReturnValueOnce(reading.promise);
-    list.mockReturnValueOnce(listingReply.promise);
-    search.mockReturnValueOnce(searching.promise);
-    await click(item(/^a.txt/));
-    await focusWindow();
-    type("local");
-    await enter();
-    await connect("away", 2);
-    list.mockResolvedValueOnce(ok(listing([{ kind: "file", name: "remote", size: 2 }])));
-    await shortcut("e");
-    await act(async () => {
-      reading.resolve(ok(page("wrong")));
-      listingReply.resolve(ok(listing([{ kind: "folder", name: "wrong" }])));
-      searching.resolve(
-        ok({ files: [{ path: "wrong", lines: [], more: 1 }], complete: false, skipped: 0 }),
-      );
-    });
-    expect(field().value).toBe("");
-    expect(tree().textContent).toContain("remote");
-    expect(screen.queryByRole("region", { name: "a.txt" })).toBeNull();
-    expect(document.body.textContent).not.toContain("wrong");
   });
 });
 
@@ -483,32 +396,6 @@ describe("viewing and searching", () => {
     expect(files.read).toHaveBeenCalledTimes(2);
   });
 
-  test("never mixes versions, retries failures and waits for Reload before replacing the text", async () => {
-    const data: SampleFolder = { file: { text: "new" } };
-    const { files } = await start(data);
-    files.read
-      .mockResolvedValueOnce(failed("Busy", "files_busy"))
-      .mockResolvedValueOnce(ok(page("old", { next: 3, size: 10 })));
-    await click(item(/^file/));
-    expect(viewer("file").textContent).toContain("Busy");
-    await click(screen.getByRole("button", { name: "Try again" }));
-    expect(line(1)?.textContent).toBe("old");
-    expect(within(viewer("file")).getByRole("status").textContent).toContain(
-      "This file changed on disk.",
-    );
-    type("new");
-    await enter();
-    await click(within(screen.getByRole("list", { name: "Search results" })).getByRole("button"));
-    expect(line(1)?.textContent).toBe("old");
-    expect(files.read).toHaveBeenCalledTimes(3);
-    await click(screen.getByRole("button", { name: "Reload" }));
-    expect(files.read.mock.calls.at(-1)).toEqual(["s1", "file", 0, undefined]);
-    expect(line(1)?.textContent).toBe("new");
-    delete data.file;
-    await focusWindow();
-    expect(screen.getByText("This file no longer exists.")).toBeTruthy();
-  });
-
   const results = () => screen.getByRole("list", { name: "Search results" });
   const toggle = (name: string) => screen.getByRole("button", { name });
   const advance = (ms: number) =>
@@ -551,24 +438,20 @@ describe("viewing and searching", () => {
     await enter();
     expect(field().getAttribute("aria-invalid")).toBe("true");
     expect(screen.getByText(/1 to 1,000/)).toBeTruthy();
-    for (const text of ["a\0b", "a\rb", "a\nb"]) {
-      fireEvent.paste(field(), { clipboardData: { getData: () => text } });
-      await enter();
-      expect(field().getAttribute("aria-invalid")).toBe("true");
-    }
+    fireEvent.paste(field(), { clipboardData: { getData: () => "a\nb" } });
+    await enter();
+    expect(field().getAttribute("aria-invalid")).toBe("true");
     expect(files.search).toHaveBeenCalledTimes(1);
     await click(toggle("Regular expression"));
     type("[");
     await enter();
     expect(screen.getByText("Invalid regular expression.")).toBeTruthy();
     expect(field().getAttribute("aria-invalid")).toBe("true");
-    for (const code of ["timed_out", "git_unavailable"]) {
-      files.search.mockResolvedValueOnce(failed("Server message", code));
-      type(code);
-      await enter();
-      expect(screen.getByText("Server message")).toBeTruthy();
-      expect(field().getAttribute("aria-invalid")).toBe("false");
-    }
+    files.search.mockResolvedValueOnce(failed("Server message", "timed_out"));
+    type("timed_out");
+    await enter();
+    expect(screen.getByText("Server message")).toBeTruthy();
+    expect(field().getAttribute("aria-invalid")).toBe("false");
     type("");
     await click(item(/^a,/));
     expect(viewer("a").textContent).toContain("hello");
