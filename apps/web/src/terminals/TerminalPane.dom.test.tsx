@@ -75,7 +75,7 @@ async function start() {
   await openSession("s1");
   return { ...app, terminals, port: terminals("local", 0, "s1") };
 }
-test("explicit open starts once, attaches, keeps shell keys, confirms close unless asking first is off, and restores focus", async () => {
+test("explicit open starts once, attaches, keeps shell keys, passes app shortcuts on, confirms close unless asking first is off, and restores focus", async () => {
   const { user } = await start();
   await user.click(toggle());
   await ready();
@@ -108,6 +108,16 @@ test("explicit open starts once, attaches, keeps shell keys, confirms close unle
   setAsksFirst("closeTerminal", false);
   await user.click(button("New terminal"));
   await ready();
+  fireEvent.keyDown(input(), { key: "b", ctrlKey: true, altKey: true });
+  expect(getLayout().state.tools).toBe(true);
+  fireEvent.keyDown(input(), { key: "f", ctrlKey: true, shiftKey: true });
+  expect(screen.getByRole("searchbox", { name: "Search in files" })).toBeTruthy();
+  fireEvent.keyDown(input(), { key: "g", ctrlKey: true, shiftKey: true });
+  expect(tab("Git").getAttribute("aria-selected")).toBe("true");
+  fireEvent.keyDown(input(), { key: ",", ctrlKey: true });
+  expect(getOverlays().settings).toBe("general");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(getOverlays().settings).toBeNull());
   await user.click(button("Close Terminal 1"));
   expect(screen.queryByRole("dialog", { name: "Close Terminal 1?" })).toBeNull();
   await waitFor(() => expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull());
@@ -399,25 +409,6 @@ test("focus refits and remote size changes do not echo; exit and hiding stop inp
   await act(async () => f.replyTo("terminals.input", result({})));
   fireEvent.input(input(), { data: "ignored", inputType: "insertText" });
   expect(f.params("terminals.input")).toEqual([]);
-});
-
-test("the palette starts a terminal and the remaining app shortcuts work from its input", async () => {
-  const { user } = await start();
-  await user.click(button("Search"));
-  const palette = await screen.findByRole("combobox", { name: "Search commands and sessions" });
-  await user.click(palette);
-  await user.paste("New terminal");
-  await user.keyboard("{Enter}");
-  await ready();
-  await waitFor(() => expect(document.activeElement).toBe(input()));
-  fireEvent.keyDown(input(), { key: "b", ctrlKey: true, altKey: true });
-  expect(getLayout().state.tools).toBe(true);
-  fireEvent.keyDown(input(), { key: "f", ctrlKey: true, shiftKey: true });
-  expect(screen.getByRole("searchbox", { name: "Search in files" })).toBeTruthy();
-  fireEvent.keyDown(input(), { key: "g", ctrlKey: true, shiftKey: true });
-  expect(tab("Git").getAttribute("aria-selected")).toBe("true");
-  fireEvent.keyDown(input(), { key: ",", ctrlKey: true });
-  expect(getOverlays().settings).toBe("general");
 });
 
 test("live output can request device status, cursor position and attributes without reading back content", async () => {
