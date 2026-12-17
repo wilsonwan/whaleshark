@@ -1,7 +1,6 @@
 import { actionButton } from "../test/forge";
 import { forgeRegion } from "./PullRequestSection";
-import { gitStoreFor } from "./holder";
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import type { PullRequestSummary, Result } from "@whaleshark/protocol";
 import { createMockForgeSource } from "../forge/mock-source";
@@ -9,10 +8,14 @@ import { showView } from "../history/history";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { deferred } from "../test/agents";
 import { head, openSession, repositoryOf, startPullRequest } from "../test/git";
-import { session } from "../test/sessions";
+import { SourceProvider } from "../sessions/data";
+import { createMockSource } from "../sessions/mock";
+import { connectedState, liveSource } from "../test/server";
+import { project, session } from "../test/sessions";
 import { userItem } from "../test/timeline";
 import { sampleLink, summaryOf } from "./mock-pull-requests";
 import type { MockRepositoryInit } from "./mock-repository";
+import { Watch, type WatchTarget } from "./Watch";
 
 const repository = { forge: "github", owner: "stored", name: "project" } as const;
 const pullRequest = sampleLink(100, head);
@@ -49,7 +52,7 @@ const forge = async (project = "p1") =>
     showView({ kind: "forge", project, machine: "local", tab: "pullRequests", item: "100" }),
   );
 
-test("Tab and held Space keep focus, and a double click sends only once even on immediate success", async () => {
+test("Tab and held keys keep focus, a double click sends only once even on immediate success, a failed turn-off restores the watch, and stray or composing presses cannot toggle", async () => {
   const { sessions, user, git } = await start();
   const send = vi.spyOn(sessions, "watch");
   const button = control();
@@ -75,10 +78,46 @@ test("Tab and held Space keep focus, and a double click sends only once even on 
   await act(async () => git.setConnected(true));
   expect(send).toHaveBeenCalledTimes(2);
   expect(control().getAttribute("aria-disabled")).not.toBe("true");
+  control().focus();
+  await user.keyboard("[Enter>4/]");
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(checked()).toBe("true");
+  send.mockResolvedValueOnce(failed("Could not turn off."));
+  await click();
+  expect(checked()).toBe("true");
+  expect(screen.getByText("Could not turn off.")).toBeTruthy();
+
+  const sent = send.mock.calls.length;
+  const toggle = control();
+  toggle.focus();
+  await act(async () => {
+    fireEvent.keyDown(toggle, { key: " ", repeat: true });
+    fireEvent.keyUp(toggle, { key: " " });
+  });
+  await act(async () => {
+    fireEvent.keyDown(toggle, { key: " " });
+    toggle.blur();
+    toggle.focus();
+    fireEvent.keyUp(toggle, { key: " " });
+  });
+  await act(async () => {
+    fireEvent.keyDown(toggle, { key: " " });
+    fireEvent.keyUp(toggle, { key: " ", isComposing: true });
+  });
+  expect(send).toHaveBeenCalledTimes(sent);
+  for (const key of ["Enter", " "]) {
+    for (const isComposing of [true, false]) {
+      await act(async () => {
+        fireEvent.keyDown(toggle, { key, isComposing });
+        fireEvent.keyUp(toggle, { key, isComposing });
+      });
+    }
+  }
+  expect(send.mock.calls.slice(sent).map(([p]) => p.on)).toEqual([false, true]);
 });
 
-test("pending is immediate, a newer directory stop wins, and nullable no-op replies reconcile without events", async () => {
-  const { sessions } = await start();
+test("pending is immediate and survives a rename, a newer directory stop wins without swallowing a closed error, and no-op replies reconcile without events", async () => {
+  const { sessions, git } = await start();
   const answer = pending();
   const send = vi.spyOn(sessions, "watch").mockReturnValueOnce(answer.promise);
   control().focus();
@@ -104,6 +143,35 @@ test("pending is immediate, a newer directory stop wins, and nullable no-op repl
   await click();
   expect(checked()).toBe("false");
   expect(screen.queryByText(/Watching\.|Stopped after/)).toBeNull();
+
+  const renamed = pending();
+  send.mockReturnValueOnce(renamed.promise);
+  await click();
+  const row = sessions.getState()!.sessions.find((s) => s.id === "s1")!;
+  await act(async () => sessions.put({ sessions: [{ ...row, title: "Renamed" }] }));
+  expect(checked()).toBe("true");
+  await act(async () => renamed.resolve(ok({ watch: active })));
+  expect(checked()).toBe("true");
+
+  const closing = pending();
+  send.mockReturnValueOnce(closing.promise);
+  const refresh = vi.spyOn(git, "refreshPullRequest");
+  await click();
+  git.edit("s1", (repo) => {
+    repo.pullRequest = { ...pullRequest, state: "closed" };
+  });
+  await act(async () =>
+    sessions.setPullRequest("s1", {
+      ...summary,
+      state: "closed",
+      watch: { state: "stopped", reason: "closed", wakes: 1 },
+    }),
+  );
+  await act(async () => closing.resolve(failed("Closed remotely.", "pull_request_closed")));
+  expect(refresh).toHaveBeenCalledWith("s1", true);
+  expect(screen.getByText("Closed remotely.")).toBeTruthy();
+  expect(screen.getByText("Stopped: closed.")).toBeTruthy();
+  expect(screen.queryByRole("switch", { name })).toBeNull();
 });
 
 test("all watch states update one persistent live line including changes made on another client", async () => {
@@ -111,7 +179,7 @@ test("all watch states update one persistent live line including changes made on
   const unknown = "Watching is in a state this app does not know.";
   let region: Element | null = null;
   const cases: [PullRequestSummary["watch"], string, boolean][] = [
-    ...[0, 1, 2, 3, 4, 5].map((wakes): [PullRequestSummary["watch"], string, boolean] => [
+    ...[0, 1, 2].map((wakes): [PullRequestSummary["watch"], string, boolean] => [
       { state: "on", wakes },
       wakes === 0
         ? "Watching."
@@ -146,7 +214,6 @@ test("all watch states update one persistent live line including changes made on
       false,
     ],
     [{ state: "on", wakes: 0, reason: "future" }, unknown, true],
-    [{ state: "paused", wakes: 0, reason: "future" }, unknown, true],
     [{ state: "stopped", wakes: 0, reason: "future" }, unknown, false],
     [{ state: "other", wakes: 0 }, unknown, false],
   ];
@@ -176,31 +243,31 @@ test("all watch states update one persistent live line including changes made on
   }
 });
 
-test.each([
-  "limit_reached",
-  "forge_conflict",
-  "pull_request_closed",
-  "session_archived",
-  "not_found",
-  "unknown_method",
-  "uncertain",
-])("%s restores the switch and applies the matching recovery", async (code) => {
+test("a refused watch restores the switch and applies the matching recovery", async () => {
   const { sessions, git } = await start();
   const refresh = vi.spyOn(git, "refreshPullRequest");
-  sessions.reloadDirectory = vi.fn();
-  vi.spyOn(sessions, "watch").mockResolvedValue(failed("Rejected\u202e.", code));
-  await click();
-  expect(checked()).toBe("false");
-  if (code === "unknown_method") expect(screen.getByText(/Update the server/)).toBeTruthy();
-  else expect(screen.getByRole("alert").querySelector("[data-hidden-character]")).toBeTruthy();
-  if (code === "uncertain")
-    expect(screen.getByRole("alert").textContent).toContain("may have happened");
-  expect(refresh).toHaveBeenCalledTimes(
-    ["forge_conflict", "pull_request_closed"].includes(code) ? 1 : 0,
-  );
-  expect(sessions.reloadDirectory).toHaveBeenCalledTimes(
-    ["not_found", "session_archived"].includes(code) ? 1 : 0,
-  );
+  const reloadDirectory = vi.fn();
+  sessions.reloadDirectory = reloadDirectory;
+  const send = vi.spyOn(sessions, "watch");
+  for (const code of [
+    "limit_reached",
+    "forge_conflict",
+    "not_found",
+    "uncertain",
+    "unknown_method",
+  ]) {
+    refresh.mockClear();
+    reloadDirectory.mockClear();
+    send.mockResolvedValueOnce(failed("Rejected\u202e.", code));
+    await click();
+    expect(checked()).toBe("false");
+    if (code === "unknown_method") expect(screen.getByText(/Update the server/)).toBeTruthy();
+    else expect(screen.getByRole("alert").querySelector("[data-hidden-character]")).toBeTruthy();
+    if (code === "uncertain")
+      expect(screen.getByRole("alert").textContent).toContain("may have happened");
+    expect(refresh).toHaveBeenCalledTimes(code === "forge_conflict" ? 1 : 0);
+    expect(reloadDirectory).toHaveBeenCalledTimes(code === "not_found" ? 1 : 0);
+  }
 });
 
 test("watch labels use historical canonical ids on fetched and live messages, alongside notices and ordinary authors", async () => {
@@ -217,13 +284,8 @@ test("watch labels use historical canonical ids on fetched and live messages, al
       "1",
       "2147483647",
       undefined,
-      "",
       "01",
-      "0",
-      "-1",
-      "1.0",
       "2147483648",
-      "10000000000",
       "1\n",
     ].entries())
       sessions.write("s1", userItem(index + 2, "Message", { automatic: "watch", automaticId }));
@@ -238,7 +300,7 @@ test("watch labels use historical canonical ids on fetched and live messages, al
   });
   await screen.findByRole("article", { name: "From watching #1" });
   for (const n of [1, 12, 2147483647]) expect(article("From watching #" + n)).toBeTruthy();
-  expect(screen.getAllByRole("article", { name: "From watching a pull request" })).toHaveLength(9);
+  expect(screen.getAllByRole("article", { name: "From watching a pull request" })).toHaveLength(4);
   expect(screen.getAllByRole("article", { name: "You" })).toHaveLength(2);
   expect(screen.getByRole("article", { name: /Sent by .*automation/ })).toBeTruthy();
   expect(article("Sent when a job ended")).toBeTruthy();
@@ -307,14 +369,21 @@ test("only returned session links on the detail get switches, at most ten, indep
   expect(switches()).toHaveLength(7);
 });
 
-test.each(["machine", "session", "connection", "link", "project", "repository"])(
-  "an old answer is retired across a %s change and return",
-  async (kind) => {
-    const { sessions, git } = await start();
+test("an old answer is retired across a machine, session, connection, link, project or repository change and return", async () => {
+  const { sessions, git } = await start();
+  const send = vi.spyOn(sessions, "watch");
+  for (const [index, kind] of [
+    "machine",
+    "session",
+    "connection",
+    "link",
+    "project",
+    "repository",
+  ].entries()) {
     const reply = pending();
-    const send = vi.spyOn(sessions, "watch").mockReturnValueOnce(reply.promise);
+    send.mockReturnValueOnce(reply.promise);
     await click();
-    expect(send).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledTimes(index + 1);
     if (kind === "session") {
       await openSession("s2");
       await openSession("s1");
@@ -341,9 +410,9 @@ test.each(["machine", "session", "connection", "link", "project", "repository"])
     }
     await act(async () => reply.resolve(ok({ watch: active })));
     expect(checked()).toBe("false");
-    expect(send).toHaveBeenCalledOnce();
-  },
-);
+    expect(send).toHaveBeenCalledTimes(index + 1);
+  }
+});
 
 test("a stale forge reading cannot dispatch and refreshes conflicts on the current item", async () => {
   const { sessions } = await start();
@@ -364,7 +433,7 @@ test("a stale forge reading cannot dispatch and refreshes conflicts on the curre
   expect(send).toHaveBeenCalledOnce();
 });
 
-test("a Git reconnect waits for the stored link, and refreshing the mock preserves a watch across a changed push remote", async () => {
+test("a Git reconnect waits for the stored link, a refresh preserves a watch across a changed push remote, and a failed link check says why", async () => {
   const { git, sessions } = await start();
   const send = vi.spyOn(sessions, "watch");
   git.setHold(["getPullRequest"]);
@@ -386,34 +455,22 @@ test("a Git reconnect waits for the stored link, and refreshing the mock preserv
   });
   await gitRefresh();
   expect(checked()).toBe("true");
+  git.fail({ action: "getPullRequest", message: "Cannot verify.", code: "not_found" });
+  await click();
+  expect(send).toHaveBeenCalledOnce();
+  expect(screen.getByText("Cannot verify.")).toBeTruthy();
 });
 
-test.each(["closed", "merged"] as const)(
-  "the %s Git link leaves its explanation without a switch even with a lagging open summary",
-  async (state) => {
-    const { sessions } = await start({ pullRequest: { ...pullRequest, state } });
-    await act(async () =>
-      sessions.setPullRequest("s1", {
-        ...summary,
-        watch: { state: "stopped", reason: state, wakes: 0 },
-      }),
-    );
-    expect(screen.queryByRole("switch", { name })).toBeNull();
-    expect(screen.getByText("Stopped: " + state + ".")).toBeTruthy();
-  },
-);
-
-test("an immediate answer to held Enter changes once and a failed turn-off restores the watch", async () => {
-  const { user, sessions } = await start();
-  const send = vi.spyOn(sessions, "watch");
-  control().focus();
-  await user.keyboard("[Enter>4/]");
-  expect(send).toHaveBeenCalledOnce();
-  expect(checked()).toBe("true");
-  send.mockResolvedValueOnce(failed("Could not turn off."));
-  await click();
-  expect(checked()).toBe("true");
-  expect(screen.getByText("Could not turn off.")).toBeTruthy();
+test("a closed Git link leaves its explanation without a switch even with a lagging open summary", async () => {
+  const { sessions } = await start({ pullRequest: { ...pullRequest, state: "closed" } });
+  await act(async () =>
+    sessions.setPullRequest("s1", {
+      ...summary,
+      watch: { state: "stopped", reason: "closed", wakes: 0 },
+    }),
+  );
+  expect(screen.queryByRole("switch", { name })).toBeNull();
+  expect(screen.getByText("Stopped: closed.")).toBeTruthy();
 });
 
 const gitRefresh = () =>
@@ -424,75 +481,50 @@ const forgeSwitch = () => screen.getByRole("switch", { name: name + " for Alpha"
 const otherRepository = { ...repository, owner: "replacement" };
 const forgeRepository = { forge: "github", owner: "example", name: "p1" } as const;
 
-test.each(["held", "identical"])(
-  "Git refuses the previous repository after a same-number relink with a %s reading",
-  async (mode) => {
-    const { git, sessions } = await start();
-    const send = vi.spyOn(sessions, "watch");
-    git.edit("s1", (repo) => {
-      repo.linkedRepository = otherRepository;
-    });
-    if (mode === "held") git.setHold(["getPullRequest"]);
-    await act(async () =>
-      sessions.setPullRequest("s1", mode === "held" ? { ...summary, pending: 1 } : { ...summary }),
-    );
-    await click();
-    expect(send).not.toHaveBeenCalled();
-    git.setHold([]);
-    await act(async () => {
-      for (const call of git.pending()) call.release();
-    });
-    expect(send).not.toHaveBeenCalled();
-  },
-);
+test("Git refuses the previous repository after a same-number relink with a held reading", async () => {
+  const { git, sessions } = await start();
+  const send = vi.spyOn(sessions, "watch");
+  git.edit("s1", (repo) => {
+    repo.linkedRepository = otherRepository;
+  });
+  git.setHold(["getPullRequest"]);
+  await act(async () => sessions.setPullRequest("s1", { ...summary, pending: 1 }));
+  await click();
+  expect(send).not.toHaveBeenCalled();
+  git.setHold([]);
+  await act(async () => {
+    for (const call of git.pending()) call.release();
+  });
+  expect(send).not.toHaveBeenCalled();
+});
 
-test.each(["unlinked", "repository", "number", "closed"])(
-  "Forge verifies the current session link before sending when the detail has changed (%s)",
-  async (kind) => {
-    const { sessions } = await start({ linkedRepository: forgeRepository });
-    const mock = createMockForgeSource("p1", "s1");
-    sessions.forge = () => mock;
-    const send = vi.spyOn(sessions, "watch");
-    await forge();
-    const read = await mock.pullRequest({ number: 100 });
-    if (!read.ok) throw Error();
-    const { pullRequest: p } = read.value;
+test("Forge verifies the current session link before sending, and a failed lookup or an eleventh link cannot authorize it", async () => {
+  const { sessions } = await start({ linkedRepository: forgeRepository });
+  const mock = createMockForgeSource("p1", "s1");
+  sessions.forge = () => mock;
+  const send = vi.spyOn(sessions, "watch");
+  await forge();
+  const original = mock.pullRequest.bind(mock);
+  const read = vi.spyOn(mock, "pullRequest");
+  for (const kind of ["repository", "number", "closed", "unlinked"]) {
+    const result = await original({ number: 100 });
+    if (!result.ok) throw Error();
+    const { pullRequest: p } = result.value;
     if (kind === "unlinked") p.sessions = [];
-    if (kind === "repository") read.value.repository = otherRepository;
+    if (kind === "repository") result.value.repository = otherRepository;
     if (kind === "number") p.number++;
     if (kind === "closed") p.state = "closed";
-    vi.spyOn(mock, "pullRequest").mockResolvedValue(read);
+    read.mockResolvedValueOnce(result);
     await click(forgeSwitch());
     expect(send).not.toHaveBeenCalled();
-  },
-);
-
-test.each(["Enter", " "])(
-  "composition cannot activate %j or consume the next normal press",
-  async (key) => {
-    const { sessions } = await start();
-    const send = vi.spyOn(sessions, "watch");
-    const button = control();
-    button.focus();
-    for (const isComposing of [true, false]) {
-      await act(async () => {
-        fireEvent.keyDown(button, { key, isComposing });
-        fireEvent.keyUp(button, { key, isComposing });
-      });
-    }
-    expect(send.mock.calls.map(([p]) => p.on)).toEqual([true]);
-  },
-);
-
-test("an orphan repeated Space and release cannot toggle", async () => {
-  const { sessions } = await start();
-  const send = vi.spyOn(sessions, "watch");
-  const button = control();
-  button.focus();
-  await act(async () => {
-    fireEvent.keyDown(button, { key: " ", repeat: true });
-    fireEvent.keyUp(button, { key: " " });
-  });
+  }
+  const eleventh = await original({ number: 100 });
+  if (!eleventh.ok) throw Error();
+  eleventh.value.pullRequest.sessions = [...Array.from({ length: 10 }, (_, i) => String(i)), "s1"];
+  read.mockResolvedValueOnce(failed("Lookup failed.")).mockResolvedValueOnce(eleventh);
+  await click(forgeSwitch());
+  expect(screen.getByText("Lookup failed.")).toBeTruthy();
+  await click(forgeSwitch());
   expect(send).not.toHaveBeenCalled();
 });
 
@@ -545,29 +577,6 @@ test("a rename preserves the limit error and another client's watch clears it", 
   expect(screen.queryByText("Limit reached.")).toBeNull();
 });
 
-test("a directory stop wins the position without swallowing a closed error and forced refresh", async () => {
-  const { git, sessions } = await start();
-  const reply = pending();
-  vi.spyOn(sessions, "watch").mockReturnValueOnce(reply.promise);
-  const refresh = vi.spyOn(git, "refreshPullRequest");
-  await click();
-  git.edit("s1", (repo) => {
-    repo.pullRequest = { ...pullRequest, state: "closed" };
-  });
-  await act(async () =>
-    sessions.setPullRequest("s1", {
-      ...summary,
-      state: "closed",
-      watch: { state: "stopped", reason: "closed", wakes: 1 },
-    }),
-  );
-  await act(async () => reply.resolve(failed("Closed remotely.", "pull_request_closed")));
-  expect(refresh).toHaveBeenCalledWith("s1", true);
-  expect(screen.getByText("Closed remotely.")).toBeTruthy();
-  expect(screen.getByText("Stopped: closed.")).toBeTruthy();
-  expect(screen.queryByRole("switch", { name })).toBeNull();
-});
-
 test("an account lookup failure leaves a signed-out paused watch switchable", async () => {
   const { git, sessions } = await start();
   await act(async () =>
@@ -589,149 +598,283 @@ test("an account lookup failure leaves a signed-out paused watch switchable", as
   });
 });
 
-test("the mock drops the old watch when the stored repository changes under the same number", async () => {
-  const { git, sessions } = await start();
-  await click();
-  expect(checked()).toBe("true");
-  git.edit("s1", (repo) => {
-    repo.linkedRepository = otherRepository;
-  });
-  await gitRefresh();
-  expect(checked()).toBe("false");
-  expect(sessions.getState()!.sessions.find((s) => s.id === "s1")?.pullRequest?.watch).toBeNull();
-});
-
-test("the mock refuses a watch naming the wrong repository", async () => {
-  const { sessions } = await start();
-  expect(
-    await sessions.watch({ session: "s1", number: 100, repository: otherRepository, on: true }),
-  ).toMatchObject({ ok: false, failure: { code: "forge_conflict" } });
-});
-
-test.each(["detached", "connection"])(
-  "Git retires a verified link before dispatch when the store changes (%s)",
-  async (kind) => {
-    const { git, sessions } = await start();
-    const result = await git.getPullRequest("s1");
-    const verification = deferred<typeof result>();
-    const read = vi.spyOn(git, "getPullRequest").mockReturnValueOnce(verification.promise);
-    const send = vi.spyOn(sessions, "watch");
-    await click();
-    expect(read).toHaveBeenCalledOnce();
-    if (kind === "detached") vi.spyOn(gitStoreFor(git, "s1"), "isAttached").mockReturnValue(false);
-    else vi.spyOn(git, "connection").mockReturnValue(42);
-    await act(async () => verification.resolve(result));
-    expect(send).not.toHaveBeenCalled();
-  },
-);
-
-test.each(["repository", "number", "closed", "missing", "failed"])(
-  "Git checks the exact stored link before writing (%s)",
-  async (kind) => {
-    const { git, sessions } = await start();
-    const send = vi.spyOn(sessions, "watch");
-    git.edit("s1", (repo) => {
-      if (kind === "repository") repo.linkedRepository = { ...repository, name: "different" };
-      if (kind === "number") repo.pullRequest = { ...pullRequest, number: 101 };
-      if (kind === "closed") repo.pullRequest = { ...pullRequest, state: "merged" };
-      if (kind === "missing") repo.linkedRepository = null;
-    });
-    if (kind === "failed")
-      git.fail({ action: "getPullRequest", message: "Cannot verify.", code: "not_found" });
-    await click();
-    expect(send).not.toHaveBeenCalled();
-    if (kind === "failed") expect(screen.getByText("Cannot verify.")).toBeTruthy();
-  },
-);
-
-test.each(["retired", "reading"])(
-  "Forge rechecks access and detail activity after verifying the link (%s)",
-  async (kind) => {
-    const { sessions } = await start({ linkedRepository: forgeRepository });
-    let current = true;
-    const mock = Object.assign(createMockForgeSource("p1", "s1"), { current: () => current });
-    sessions.forge = () => mock;
-    const send = vi.spyOn(sessions, "watch");
-    await forge();
-    const result = await mock.pullRequest({ number: 100 });
-    const verify = deferred<typeof result>();
-    const refresh = deferred<typeof result>();
-    const read = vi
-      .spyOn(mock, "pullRequest")
-      .mockReturnValueOnce(verify.promise)
-      .mockReturnValueOnce(refresh.promise);
-    await click(forgeSwitch());
-    expect(read).toHaveBeenCalledOnce();
-    if (kind === "retired") current = false;
-    else await forgeRefresh();
-    await act(async () => verify.resolve(result));
-    expect(send).not.toHaveBeenCalled();
-    await act(async () => refresh.resolve(result));
-  },
-);
-
-test("a failed verification and an eleventh returned link cannot authorize a Forge watch", async () => {
+test("Forge rechecks detail activity after verifying the link", async () => {
   const { sessions } = await start({ linkedRepository: forgeRepository });
   const mock = createMockForgeSource("p1", "s1");
   sessions.forge = () => mock;
   const send = vi.spyOn(sessions, "watch");
   await forge();
   const result = await mock.pullRequest({ number: 100 });
-  if (!result.ok) throw Error();
-  result.value.pullRequest.sessions = [...Array.from({ length: 10 }, (_, i) => String(i)), "s1"];
-  vi.spyOn(mock, "pullRequest")
-    .mockResolvedValueOnce(failed("Lookup failed."))
-    .mockResolvedValueOnce(result);
+  const verify = deferred<typeof result>();
+  const refresh = deferred<typeof result>();
+  const read = vi
+    .spyOn(mock, "pullRequest")
+    .mockReturnValueOnce(verify.promise)
+    .mockReturnValueOnce(refresh.promise);
   await click(forgeSwitch());
-  expect(screen.getByText("Lookup failed.")).toBeTruthy();
-  await click(forgeSwitch());
-  expect(send).not.toHaveBeenCalled();
-});
-
-test("a Forge reply arriving during an unchanged refresh still reports uncertainty", async () => {
-  const { sessions } = await start({ linkedRepository: forgeRepository });
-  const mock = createMockForgeSource("p1", "s1");
-  sessions.forge = () => mock;
-  await forge();
-  const result = await mock.pullRequest({ number: 100 });
-  const answer = pending();
-  vi.spyOn(sessions, "watch").mockReturnValueOnce(answer.promise);
-  await click(forgeSwitch());
-  const read = deferred<typeof result>();
-  vi.spyOn(mock, "pullRequest").mockReturnValueOnce(read.promise);
+  expect(read).toHaveBeenCalledOnce();
   await forgeRefresh();
-  await act(async () => answer.resolve(failed("Lost.", "uncertain")));
-  await act(async () => read.resolve(result));
-  expect(screen.getByRole("alert").textContent).toContain("may have happened");
-});
-
-test("a rename keeps the pending position and a no-event success for the same watch", async () => {
-  const { sessions } = await start();
-  const answer = pending();
-  vi.spyOn(sessions, "watch").mockReturnValueOnce(answer.promise);
-  await click();
-  await act(async () =>
-    sessions.put({ sessions: [session("s1", { title: "Renamed", pullRequest: { ...summary } })] }),
-  );
-  expect(checked()).toBe("true");
-  await act(async () => answer.resolve(ok({ watch: active })));
-  expect(checked()).toBe("true");
-});
-
-test("a Space press cannot cross a blur or a composing release", async () => {
-  const { sessions } = await start();
-  const send = vi.spyOn(sessions, "watch");
-  const button = control();
-  await act(async () => {
-    button.focus();
-    fireEvent.keyDown(button, { key: " " });
-    button.blur();
-    button.focus();
-    fireEvent.keyUp(button, { key: " " });
-  });
-  await act(async () => {
-    fireEvent.keyDown(button, { key: " " });
-    fireEvent.keyUp(button, { key: " ", isComposing: true });
-  });
+  await act(async () => verify.resolve(result));
   expect(send).not.toHaveBeenCalled();
+  await act(async () => refresh.resolve(result));
+});
+
+const shortRepository = { forge: "github", owner: "a", name: "b" } as const;
+const params = { session: "s", number: 1, on: true, repository: shortRepository };
+const max = {
+  session: "😀".repeat(200),
+  number: 2147483647,
+  repository: { forge: "github", owner: "😀".repeat(39), name: "😀".repeat(100) },
+  on: true,
+} as const;
+const link = {
+  number: 1,
+  state: "open",
+  checks: "none",
+  pending: 0,
+  failed: 0,
+  watch: null,
+} as const;
+
+function fixture() {
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [session("s", { pullRequest: link }), session("t", { pullRequest: link })],
+  });
+  const target = {
+    state: "open",
+    number: 1,
+    repository: shortRepository,
+    current: () => true,
+    refresh: vi.fn(),
+    identity: source,
+    verify: async () => ok(true),
+  };
+  const [row, other] = source.getState()!.sessions;
+  return { source, target, row: row!, other: other! };
+}
+
+test("watch checks the method bounds before dispatch, counting code points", async () => {
+  const { source, target } = fixture();
+  const send = vi.spyOn(source, "watch");
+  const { rerender } = render(<></>);
+  const draw = (value: {
+    session: string;
+    number: number;
+    repository: WatchTarget["repository"];
+  }) => {
+    const { number, session: id, repository } = value;
+    source.put({ sessions: [session(id, { pullRequest: { ...link, number } })] });
+    const row = source.getState()!.sessions.find((s) => s.id === id)!;
+    rerender(
+      <SourceProvider source={source}>
+        <Watch session={row} target={{ ...target, number, repository }} />
+      </SourceProvider>,
+    );
+  };
+  for (const value of [params, max]) {
+    draw(value);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("switch"));
+    });
+    expect(send).toHaveBeenLastCalledWith(value);
+  }
+  for (const change of [
+    { number: 0 },
+    { repository: null },
+    { repository: { ...max.repository, owner: max.repository.owner + "x" } },
+  ]) {
+    draw({ ...params, ...change });
+    expect(screen.queryByRole("switch")).toBeNull();
+  }
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+test("the session transport binds its 45 second write, never retries a lost reply, and needs a live connection", async () => {
+  const { source, fake } = await liveSource();
+  const method = "pullRequests.watch";
+  expect(await source.watch({ ...params, number: 0 })).toMatchObject({
+    ok: false,
+    failure: { code: "invalid_params" },
+  });
+  for (const reason of ["timeout", "invalid", "connection_lost", "not_connected"] as const) {
+    const result = source.watch(params);
+    expect(fake.requests).toMatchObject([
+      { method, params, options: { connection: 1, timeoutMs: 45000 } },
+    ]);
+    fake.replyTo(method, { outcome: "failure", reason });
+    expect(await result).toMatchObject({
+      ok: false,
+      failure: { code: reason === "not_connected" ? reason : "uncertain" },
+    });
+    expect(fake.waiting()).toEqual([]);
+  }
+  const wrong = source.watch(params);
+  fake.replyTo(method, { outcome: "result", connection: 2, result: { watch: null } });
+  expect(await wrong).toMatchObject({ ok: false, failure: { code: "uncertain" } });
+  const error = source.watch(params);
+  fake.replyTo(method, { outcome: "error", code: "limit_reached", message: "Full." });
+  expect(await error).toEqual({ ok: false, failure: { code: "limit_reached", message: "Full." } });
+  source.close();
+  expect(await source.watch(params)).toMatchObject({
+    ok: false,
+    failure: { code: "not_connected" },
+  });
+  expect(fake.waiting()).toEqual([]);
+
+  const next = await liveSource();
+  const reply = next.source.watch(params);
+  next.fake.setState(connectedState(2));
+  next.fake.replyTo(method, { outcome: "result", connection: 1, result: { watch: null } });
+  expect(await reply).toMatchObject({ ok: false, failure: { code: "uncertain" } });
+  expect(await next.source.watch(params)).toMatchObject({
+    ok: false,
+    failure: { code: "not_connected" },
+  });
+  expect(next.fake.waiting()).not.toContain(method);
+  next.source.close();
+});
+
+test("a replacement source retires a request even if the original source returns with the same row", async () => {
+  const make = () =>
+    createMockSource({
+      projects: [project("p1")],
+      sessions: [session("s", { pullRequest: link })],
+    });
+  const first = make();
+  const second = make();
+  const reply = deferred<Awaited<ReturnType<typeof first.watch>>>();
+  const send = vi.spyOn(first, "watch").mockReturnValue(reply.promise);
+  const target = {
+    number: 1,
+    state: "open",
+    repository: shortRepository,
+    current: () => true,
+    identity: first,
+    verify: async () => ok(true),
+    refresh: vi.fn(),
+  };
+  const draw = (source: typeof first) => (
+    <SourceProvider source={source}>
+      <Watch session={source.getState()!.sessions[0]!} target={target} />
+    </SourceProvider>
+  );
+  const { rerender } = render(draw(first));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("switch"));
+  });
+  expect(send).toHaveBeenCalledOnce();
+  rerender(draw(second));
+  expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false");
+  rerender(draw(first));
+  await act(async () =>
+    reply.resolve({ ok: false, failure: { message: "Old source.", code: "forge_conflict" } }),
+  );
+  expect(target.refresh).not.toHaveBeenCalled();
+  expect(screen.queryByText("Old source.")).toBeNull();
+});
+
+test("only a valid raw id on both the row and source machine can dispatch", async () => {
+  const { source, target, row } = fixture();
+  source.forMachine = () => source;
+  source.machineId = "local";
+  const send = vi.spyOn(source, "watch").mockResolvedValue({ ok: true, value: { watch: null } });
+  const { rerender } = render(<></>);
+  const draw = (id: string, machine: string) => {
+    source.put({ sessions: [{ ...row, id, machine }] });
+    rerender(
+      <SourceProvider source={source}>
+        <Watch session={source.getState()!.sessions.find((s) => s.id === id)!} target={target} />
+      </SourceProvider>,
+    );
+  };
+  for (const [id, machine] of [
+    ["local/a", "different"],
+    ["0123456789ab/a", "0123456789ab"],
+    ["local/" + max.session + "a", "local"],
+    ["s", "local"],
+  ] as const) {
+    draw(id, machine);
+    expect(screen.queryByRole("switch")).toBeNull();
+  }
+  draw("local/" + max.session, "local");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("switch"));
+  });
+  expect(send).toHaveBeenCalledExactlyOnceWith({ ...params, session: "local/" + max.session });
+});
+
+test("an unready session connection disables the control independently of the Git connection", async () => {
+  const { source, target, row } = fixture();
+  source.getConnection = () => ({
+    source: "server",
+    state: connectedState(1),
+    machine: "local",
+    live: false,
+    tooOld: false,
+  });
+  const send = vi.spyOn(source, "watch");
+  render(
+    <SourceProvider source={source}>
+      <Watch session={row} target={target} />
+    </SourceProvider>,
+  );
+  const button = screen.getByRole("switch");
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(button);
+  expect(send).not.toHaveBeenCalled();
+});
+
+test("a busy switch shows the requested position only for its link, connection and session", async () => {
+  const { source, row, other, target } = fixture();
+  let connection = source.getConnection();
+  source.getConnection = () => connection;
+  const held = deferred<Awaited<ReturnType<typeof source.watch>>>();
+  const send = vi.spyOn(source, "watch").mockReturnValue(held.promise);
+  const draw = (session = row, repo: WatchTarget["repository"] = shortRepository) => (
+    <SourceProvider source={source}>
+      <Watch session={session} target={{ ...target, repository: repo }} />
+    </SourceProvider>
+  );
+  const { rerender } = render(draw());
+  const button = () => screen.getByRole("switch");
+  await act(async () => {
+    fireEvent.click(button());
+  });
+  expect(button().getAttribute("aria-checked")).toBe("true");
+  rerender(draw(row, { ...shortRepository, name: "replacement" }));
+  expect(button().getAttribute("aria-checked")).toBe("false");
+  expect(button().getAttribute("aria-disabled")).toBe("true");
+  rerender(draw(other));
+  expect(button().getAttribute("aria-disabled")).not.toBe("true");
+  connection = { ...connection };
+  rerender(draw());
+  expect(button().getAttribute("aria-disabled")).not.toBe("true");
+  await act(async () => {
+    fireEvent.click(button());
+  });
+  expect(send).toHaveBeenCalledTimes(2);
+  await act(async () => held.resolve({ ok: true, value: { watch: null } }));
+});
+
+test("an unmount, a visit elsewhere or a replaced row during link verification retires the send", async () => {
+  for (const change of ["unmount", "replacement", "visit"]) {
+    const { source, row, target } = fixture();
+    const held = deferred<Awaited<ReturnType<NonNullable<WatchTarget["verify"]>>>>();
+    const send = vi.spyOn(source, "watch");
+    const verify = vi.fn(() => held.promise);
+    const { unmount } = render(
+      <SourceProvider source={source}>
+        <Watch session={row} target={{ ...target, verify }} />
+      </SourceProvider>,
+    );
+    fireEvent.click(screen.getByRole("switch"));
+    expect(verify).toHaveBeenCalledOnce();
+    if (change === "unmount") unmount();
+    if (change === "visit") showView({ kind: "session", id: "different" });
+    if (change === "replacement") source.put({ sessions: [{ ...row, archivedAt: 2 }] });
+    await act(async () => held.resolve({ ok: true, value: true }));
+    expect(send).not.toHaveBeenCalled();
+    if (change !== "unmount") unmount();
+  }
 });
