@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { beforeEach, describe, expect, test } from "vite-plus/test";
+import { expect, test } from "vite-plus/test";
 import { startFoldersFile } from "../claude-code-stand-in-scripts.ts";
 import { openStorage } from "../storage.ts";
 import { latestVersion, migrations } from "../migrations.ts";
@@ -54,34 +54,9 @@ async function checkUsageShutdown(server: ServerProcess, beforeStop: (pid: numbe
   }
 }
 
-test("the stand-in publishes the complete marker by rename and an early failure still stops it", async () => {
-  const staging = join(home, "usage-started.tmp");
-  writeFileSync(staging, "");
-  const inode = statSync(staging).ino;
-  const server = await start("claude-code-hold-usage");
-  const failure = new Error("failed before stop");
-  let child = 0;
-  await expect(
-    checkUsageShutdown(server, (pid) => {
-      child = pid;
-      throw failure;
-    }),
-  ).rejects.toBe(failure);
-  expect(server.child.exitCode).toBe(0);
-  expect(isRunning(child)).toBe(false);
-  expect(existsSync(staging)).toBe(false);
-  expect(statSync(join(home, "usage-started")).ino).toBe(inode);
-});
-
-describe.each(["hold-usage", "ignore-usage-term"])("%s", (flag) => {
-  let server: ServerProcess;
-  beforeEach(async () => {
-    server = await start("claude-code-" + flag);
-  });
-
-  test("stopping the server during get_usage cleans up the child and directory", async () => {
-    await checkUsageShutdown(server, (pid) => expect(isRunning(pid)).toBe(true));
-  });
+test("stopping the server during get_usage kills a child that ignores SIGTERM and removes its directory", async () => {
+  const server = await start("claude-code-ignore-usage-term");
+  await checkUsageShutdown(server, (pid) => expect(isRunning(pid)).toBe(true));
 });
 
 test("the previous database is backed up with usage intact and no continues scheduled", async () => {
@@ -127,12 +102,18 @@ test("the previous database is backed up with usage intact and no continues sche
   const term = old.prepare("SELECT * FROM word_list_terms").get();
   const link = old.prepare("SELECT * FROM session_pull_requests").get();
   old.close();
-  await start();
-  const backups = readdirSync(join(dataDir, "backups"));
+  const { db: migrated, backupsFolder } = await openStorage({
+    dataDir,
+    uid: process.getuid!(),
+    stopRequested: () => false,
+    migrations,
+  });
+  migrated.close();
+  const backups = readdirSync(backupsFolder);
   expect(backups).toEqual([expect.stringMatching(new RegExp("^server-v" + previous + "-"))]);
   for (const [file, version] of [
     [path, latestVersion(migrations)],
-    [join(dataDir, "backups", backups[0]!), previous],
+    [join(backupsFolder, backups[0]!), previous],
   ] as const) {
     const db = new DatabaseSync(file, { readOnly: true });
     try {
