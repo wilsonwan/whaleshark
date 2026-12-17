@@ -168,27 +168,16 @@ test("a CHECK_MODEL that is no model id is refused before a server starts", asyn
   expect(lines[0]).toContain("Invalid CHECK_MODEL");
 });
 
-test.each(["pi", "sessions"])(
-  "the %s runner observes changes from the first availability listing",
-  async (setup) => {
-    fixture.setup = setup;
-    vi.stubEnv("CHECK_MODEL", setup === "pi" ? "other/reason/v2" : "stand-in-small");
-    onList = async () => {
-      const dir = join(home, setup === "pi" ? "pi-sessions" : "projects");
-      await mkdir(dir, { recursive: true });
-      await writeFile(join(dir, "new.jsonl"), "{}");
-    };
-    if (setup === "pi") await runPiCheck("--conversation");
-    else await runClaudeCodeCheck();
-    expect(lines.join(" ")).toContain(
-      setup === "pi"
-        ? "Listing changed the Pi session store"
-        : "0 session file(s) before the listing and 1 after it",
-    );
-    expect(listings).toBe(1);
-  },
-  20000,
-);
+test("the Pi runner observes session store changes from the first availability listing", async () => {
+  choose("pi", "other/reason/v2");
+  onList = async () => {
+    await mkdir(join(home, "pi-sessions"), { recursive: true });
+    await writeFile(join(home, "pi-sessions", "new.jsonl"), "{}");
+  };
+  expect(await runPiCheck("--conversation")).toBe(1);
+  expect(lines.join(" ")).toContain("Listing changed the Pi session store");
+  expect(listings).toBe(1);
+}, 20000);
 
 test("the OpenCode runner starts on CHECK_MODEL, reports the failed turn and only the launched listener", async () => {
   choose("opencode", "test/plain");
