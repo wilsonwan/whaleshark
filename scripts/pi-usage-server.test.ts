@@ -1,14 +1,16 @@
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import {
+  addProject,
   connect,
   dataDir,
   entityData,
   home,
   known,
   refusal,
+  root,
   start,
   startSession,
   stop,
@@ -23,13 +25,14 @@ import type { ProtocolClient } from "../apps/server/src/test-support.ts";
 vi.setConfig({ testTimeout: 60_000 });
 useSessionServers();
 
-function report({ client }: ProtocolClient) {
+function report({ client }: ProtocolClient, project?: string) {
   const now = Date.now();
   return client.call("usage.report", {
     by: "model",
     agent: "pi",
     since: now - 86400000,
     until: now + 86400000,
+    ...(project && { project }),
   });
 }
 
@@ -83,23 +86,6 @@ test("Pi reports several steps as one turn, then a switch, compaction and quota 
   });
 });
 
-test("a cut turn whose figures were saved counts once after restart", async () => {
-  const server = await start("pi");
-  const client = await connect();
-  const session = await startSession(client, "pi");
-  expect(await turn(client, session, "usage-resume")).toBe("done");
-  await stop(server);
-  const db = new DatabaseSync(join(dataDir, "server.db"));
-  db.exec("UPDATE sessions SET state = 'working'; UPDATE usage SET at = NULL");
-  db.close();
-  await start("pi");
-  const next = await connect();
-  expect(known(await timeline(next, session)).at(-1)).toMatchObject({ outcome: "interrupted" });
-  expect((await report(next)).totals.turns).toBe(1);
-  expect(await turn(next, session, "usage-resume")).toBe("done");
-  expect((await report(next)).totals).toMatchObject({ ...twice, turns: 2, reportedCostMicros: 6 });
-});
-
 test("a replacement keeps its own baseline even when its first reading fails before restart", async () => {
   const first = await start("pi");
   const client = await connect();
@@ -122,28 +108,48 @@ test("a replacement keeps its own baseline even when its first reading fails bef
   });
 });
 
-test("an unsaved cut turn counts once after restart, and a model switch attributes only separable work", async () => {
+test("cut turns count once after restart whether their figures were saved, and a model switch attributes only separable work", async () => {
   const server = await start("pi");
   const client = await connect();
-  const session = await startSession(client, "pi");
-  await client.client.call("sessions.send", { session, text: "usage hold" });
-  await waitForAgentItem(client, session);
+  const savedProject = await addProject(client);
+  const saved = await startSession(client, "pi", savedProject);
+  const unsavedFolder = join(root, "unsaved");
+  mkdirSync(unsavedFolder);
+  const unsavedProject = (await client.client.call("projects.add", { path: unsavedFolder })).project
+    .id;
+  await client.client.call("projects.setTrust", { project: unsavedProject, trust: "trusted" });
+  const unsaved = await startSession(client, "pi", unsavedProject);
+  expect(await turn(client, saved, "usage-resume")).toBe("done");
+  await client.client.call("sessions.send", { session: unsaved, text: "usage hold" });
+  await waitForAgentItem(client, unsaved);
   await stop(server);
+  const db = new DatabaseSync(join(dataDir, "server.db"));
+  db.prepare("UPDATE sessions SET state = 'working' WHERE id = ?").run(saved);
+  db.prepare("UPDATE usage SET at = NULL WHERE session_id = ?").run(saved);
+  db.close();
   await start("pi");
   const next = await connect();
-  expect(known(await timeline(next, session)).at(-1)).toMatchObject({ outcome: "interrupted" });
-  expect((await report(next)).totals.turns).toBe(0);
+  for (const session of [saved, unsaved])
+    expect(known(await timeline(next, session)).at(-1)).toMatchObject({ outcome: "interrupted" });
+  expect((await report(next, savedProject)).totals.turns).toBe(1);
+  expect((await report(next, unsavedProject)).totals.turns).toBe(0);
+  expect(await turn(next, saved, "usage-resume")).toBe("done");
+  expect((await report(next, savedProject)).totals).toMatchObject({
+    ...twice,
+    turns: 2,
+    reportedCostMicros: 6,
+  });
   await next.client.call("sessions.setModel", {
-    session,
+    session: unsaved,
     model: "other/reason/v2",
     thinkingLevel: "high",
   });
-  expect(await turn(next, session, "usage-resume")).toBe("done");
-  expect((await report(next)).rows).toMatchObject([
+  expect(await turn(next, unsaved, "usage-resume")).toBe("done");
+  expect((await report(next, unsavedProject)).rows).toMatchObject([
     { model: null, ...twice, turns: 1, reportedCostMicros: 6 },
   ]);
-  expect(await turn(next, session, "usage-resume")).toBe("done");
-  expect((await report(next)).rows).toContainEqual(
+  expect(await turn(next, unsaved, "usage-resume")).toBe("done");
+  expect((await report(next, unsavedProject)).rows).toContainEqual(
     expect.objectContaining({ model: "other/reason/v2", input: 10 }),
   );
 });
