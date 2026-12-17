@@ -560,7 +560,7 @@ test("a late retirement cannot clear a replacement's key", async () => {
   );
   send(fake, waiting);
   send(fake, { ...waiting, id: "new" });
-  await finish();
+  finish();
   await settle();
   close();
   expect(part.close).toHaveBeenCalledExactlyOnceWith(key);
