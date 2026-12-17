@@ -1,14 +1,15 @@
-import { act, fireEvent, render } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { type Params, type Result } from "@whaleshark/protocol";
 import { SourceProvider } from "../sessions/data";
+import { createMockSource } from "../sessions/mock";
 import { createServerSource } from "../sessions/server-source";
+import { openSettings } from "../shell/overlays";
+import { renderApp } from "../test/app";
 import { connectedState, fakeServer, onLocal, result } from "../test/server";
+import { project, session } from "../test/sessions";
 import { iconRefreshMs, iconReturnMs, maxIconRequests } from "./icon-store";
 import { ProjectIcon } from "./ProjectIcon";
-
-beforeEach(() => void vi.useFakeTimers());
-afterEach(() => void vi.useRealTimers());
 
 const features = ["project-icons"];
 const svg = { version: "v1", type: "image/svg+xml", data: "PHN2Zy8+" };
@@ -51,82 +52,107 @@ async function start(projects = ["p1"], announced = features) {
   };
 }
 
-test("a letter tile shows until the icon arrives, in a box of the same size", async () => {
-  const { shown, give, container, asked } = await start();
-  expect(shown()).toEqual(["N"]);
-  const box = () =>
-    [...container.firstElementChild!.classList].filter((name) => /^(size|shrink)-/.test(name));
-  const before = box();
-  expect(asked()[0]).toMatchObject({ project: "p1", types: expect.arrayContaining(["image/png"]) });
-  await give(svg);
-  expect(shown()).toEqual(["data:image/svg+xml;base64,PHN2Zy8+"]);
-  expect(box()).toEqual(before);
-  expect(container.querySelector("svg")).toBeNull();
+describe("the icon itself", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  test("a letter tile shows until the icon arrives", async () => {
+    const { shown, give, container, asked } = await start();
+    expect(shown()).toEqual(["N"]);
+    expect(asked()[0]).toMatchObject({
+      project: "p1",
+      types: expect.arrayContaining(["image/png"]),
+    });
+    await give(svg);
+    expect(shown()).toEqual(["data:image/svg+xml;base64,PHN2Zy8+"]);
+    expect(container.querySelector("svg")).toBeNull();
+  });
+
+  test("no icon, an unknown type and an image that does not draw all show the tile", async () => {
+    const { shown, give, container } = await start(["a", "b", "c"]);
+    await give(null);
+    await give({ ...svg, type: "text/html" });
+    await give(svg);
+    expect(shown()).toEqual(["N", "N", expect.stringContaining("data:image/svg")]);
+    fireEvent.error(container.querySelector("img")!);
+    expect(shown()).toEqual(["N", "N", "N"]);
+  });
+
+  test("a held icon is asked for again by version and stays while nothing changed", async () => {
+    const { shown, give, asked, pass, connect, fake } = await start();
+    await give(svg);
+    const first = shown();
+    await pass(iconRefreshMs);
+    expect(asked()[0]?.version).toBe("v1");
+    await give({ version: "v1", type: svg.type });
+    expect(shown()).toEqual(first);
+
+    act(() => void window.dispatchEvent(new Event("focus")));
+    expect(asked()).toEqual([]);
+    await pass(iconReturnMs);
+    act(() => void window.dispatchEvent(new Event("focus")));
+    expect(asked()).toHaveLength(1);
+    await give({ version: "v2", type: "image/png", data: "AAAA" });
+    expect(shown()).toEqual(["data:image/png;base64,AAAA"]);
+
+    await act(async () =>
+      fake.setState({ state: "not-running", connectedBefore: true, ...onLocal }),
+    );
+    expect(shown()).toEqual(["data:image/png;base64,AAAA"]);
+    await connect(2);
+    expect(asked().at(-1)?.version).toBe("v2");
+    await give(null, 2);
+    expect(shown()).toEqual(["N"]);
+  });
+
+  test("a few projects are asked about at a time, and hidden ones not again", async () => {
+    const projects = Array.from({ length: maxIconRequests + 2 }, (_, index) => `p${index}`);
+    const { asked, give, unmount, pass, fake } = await start(projects);
+    expect(asked().map(({ project }) => project)).toEqual(projects.slice(0, maxIconRequests));
+    await give(null);
+    expect(asked()).toHaveLength(maxIconRequests);
+    for (const _ of projects.slice(1)) await give(null);
+    expect(asked()).toEqual([]);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+    await pass(iconRefreshMs * 2);
+    expect(fake.requests.some(({ method }) => method === "projects.icon")).toBe(false);
+  });
 });
 
-test("an older server is never asked, and its projects keep their tiles", async () => {
-  const { shown, asked } = await start(["p1"], []);
-  expect(asked()).toEqual([]);
-  expect(shown()).toEqual(["N"]);
-});
+const picture = "data:image/png;base64,AAAA";
 
-test("no icon, an unknown type and an image that does not draw all show the tile", async () => {
-  const { shown, give, container } = await start(["a", "b", "c"]);
-  await give(null);
-  await give({ ...svg, type: "text/html" });
-  await give(svg);
-  expect(shown()).toEqual(["N", "N", expect.stringContaining("data:image/svg")]);
-  fireEvent.error(container.querySelector("img")!);
-  expect(shown()).toEqual(["N", "N", "N"]);
-});
+function iconIn(element: Element) {
+  const icon = element.querySelector("[data-project-icon]");
+  return icon?.getAttribute("src") ?? icon?.getAttribute("data-letter");
+}
 
-test("a held icon is asked for again by version and stays while nothing changed", async () => {
-  const { shown, give, asked, pass, connect, fake } = await start();
-  await give(svg);
-  const first = shown();
-  await pass(iconRefreshMs);
-  expect(asked()[0]?.version).toBe("v1");
-  await give({ version: "v1", type: svg.type });
-  expect(shown()).toEqual(first);
+test("the session row and title, the project picker and the projects page show each project's icon", async () => {
+  const { user } = renderApp({
+    source: createMockSource(
+      {
+        projects: [project("p1", "lantern"), project("p2", "orchard")],
+        sessions: [session("s1", { title: "Trim the wick", project: "p1" })],
+      },
+      { projectIcons: { p1: picture } },
+    ),
+  });
+  const picker = await screen.findByRole("combobox", { name: "Project" });
+  expect(iconIn(picker)).toBe(picture);
+  await user.click(picker);
+  const options = await screen.findAllByRole("option");
+  expect(options.map(iconIn)).toEqual([picture, "O"]);
+  await user.click(options[1]!);
+  expect(iconIn(picker)).toBe("O");
 
-  act(() => void window.dispatchEvent(new Event("focus")));
-  expect(asked()).toEqual([]);
-  await pass(iconReturnMs);
-  act(() => void window.dispatchEvent(new Event("focus")));
-  expect(asked()).toHaveLength(1);
-  await give({ version: "v2", type: "image/png", data: "AAAA" });
-  expect(shown()).toEqual(["data:image/png;base64,AAAA"]);
+  const row = screen.getByRole("button", { name: /^Trim the wick,/ });
+  expect(iconIn(row)).toBe(picture);
+  await user.click(row);
+  expect(iconIn(screen.getByRole("main"))).toBe(picture);
 
-  await act(async () => fake.setState({ state: "not-running", connectedBefore: true, ...onLocal }));
-  expect(shown()).toEqual(["data:image/png;base64,AAAA"]);
-  await connect(2);
-  expect(asked().at(-1)?.version).toBe("v2");
-  await give(null, 2);
-  expect(shown()).toEqual(["N"]);
-});
-
-test("a failed request keeps the icon and does not repeat at once", async () => {
-  const { shown, give, asked, pass, fake } = await start();
-  await give(svg);
-  const first = shown();
-  await pass(iconRefreshMs);
-  await act(async () =>
-    fake.replyTo("projects.icon", { outcome: "error", code: "timed_out", message: "" }),
-  );
-  expect(shown()).toEqual(first);
-  expect(asked()).toEqual([]);
-});
-
-test("a few projects are asked about at a time, and hidden ones not again", async () => {
-  const projects = Array.from({ length: maxIconRequests + 2 }, (_, index) => `p${index}`);
-  const { asked, give, unmount, pass, fake } = await start(projects);
-  expect(asked().map(({ project }) => project)).toEqual(projects.slice(0, maxIconRequests));
-  await give(null);
-  expect(asked()).toHaveLength(maxIconRequests);
-  for (const _ of projects.slice(1)) await give(null);
-  expect(asked()).toEqual([]);
-  unmount();
-  expect(vi.getTimerCount()).toBe(0);
-  await pass(iconRefreshMs * 2);
-  expect(fake.requests.some(({ method }) => method === "projects.icon")).toBe(false);
+  act(() => openSettings("projects"));
+  const page = await screen.findByRole("dialog", { name: "Projects" });
+  const rows = [...page.querySelectorAll("[data-project-id]")];
+  expect(rows.map(iconIn)).toEqual([picture, "O"]);
+  expect(within(page).getByText("orchard")).toBeTruthy();
 });

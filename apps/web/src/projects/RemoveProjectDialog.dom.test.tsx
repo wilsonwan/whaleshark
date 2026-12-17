@@ -49,16 +49,20 @@ async function openFromSettings(user: ReturnType<typeof renderApp>["user"]) {
 afterEach(() => act(() => setSidebarGrouping("none")));
 
 describe("removing a project", () => {
-  test("the dialog says the folder is kept, lists what will go, and the worktrees kept", async () => {
-    const { user } = start();
-    const dialog = await openFromSettings(user);
+  test("the dialog lists what goes, Cancel keeps it, and counts that changed are shown before removing", async () => {
+    const { user, counts, remove } = start();
+    let dialog = await openFromSettings(user);
     expect(within(dialog).getByText(/The project folder on disk is not changed/).textContent).toBe(
       "The project folder on disk is not changed: /code/alpha",
     );
     const list = await within(dialog).findByRole("list", {
       name: "What the removal stops and deletes",
     });
-    expect([...list.querySelectorAll("li")].map((item) => item.textContent)).toEqual([
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual([
       "3 sessions will be deleted, archived ones included",
       "1 running agent will be stopped",
       "2 open terminals will be closed",
@@ -72,60 +76,43 @@ describe("removing a project", () => {
     expect(within(dialog).getByText("/code/alpha-worktrees/fix")).toBeTruthy();
     expect(within(dialog).queryByRole("textbox")).toBeNull();
     expect(within(dialog).queryByRole("checkbox")).toBeNull();
-    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeTruthy();
-  });
-
-  test("Remove project checks the counts again, removes it, and every list drops it", async () => {
-    const { user, counts, remove } = start();
-    const dialog = await openFromSettings(user);
-    await within(dialog).findByRole("list", { name: "What the removal stops and deletes" });
-    await user.click(within(dialog).getByRole("button", { name: "Remove project" }));
-    await waitFor(() => expect(remove).toHaveBeenCalledExactlyOnceWith("a"));
-    expect(counts).toHaveBeenCalledTimes(2);
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: 'Remove "Alpha"?' })).toBeNull(),
-    );
-    const projects = screen.getByRole("dialog", { name: "Projects" });
-    expect(within(projects).queryByText("Alpha")).toBeNull();
-    expect(within(projects).getByText("Beta")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /^Alpha work/ })).toBeNull();
-  });
-
-  test("counts that changed since they were shown are shown again and nothing is removed", async () => {
-    const { user, counts, remove } = start();
-    const dialog = await openFromSettings(user);
-    await within(dialog).findByRole("list", { name: "What the removal stops and deletes" });
-    counts.mockResolvedValue(ok({ ...removal, running: 2 }));
-    await user.click(within(dialog).getByRole("button", { name: "Remove project" }));
-    expect(await within(dialog).findByText(countsChangedText)).toBeTruthy();
-    expect(within(dialog).getByText("2 running agents will be stopped")).toBeTruthy();
-    expect(remove).not.toHaveBeenCalled();
-    await user.click(within(dialog).getByRole("button", { name: "Remove project" }));
-    await waitFor(() => expect(remove).toHaveBeenCalledExactlyOnceWith("a"));
-  });
-
-  test("Cancel closes it and removes nothing", async () => {
-    const { user, remove } = start();
-    const dialog = await openFromSettings(user);
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: 'Remove "Alpha"?' })).toBeNull(),
     );
     expect(remove).not.toHaveBeenCalled();
+
+    const projects = screen.getByRole("dialog", { name: "Projects" });
+    await user.click(within(projects).getByRole("button", { name: "Actions for Alpha" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Remove project…" }));
+    dialog = await screen.findByRole("dialog", { name: 'Remove "Alpha"?' });
+    await within(dialog).findByRole("list", { name: "What the removal stops and deletes" });
+    const shown = counts.mock.calls.length;
+    counts.mockResolvedValue(ok({ ...removal, running: 2 }));
+    await user.click(within(dialog).getByRole("button", { name: "Remove project" }));
+    expect(await within(dialog).findByText(countsChangedText)).toBeTruthy();
+    expect(within(dialog).getByText("2 running agents will be stopped")).toBeTruthy();
+    expect(counts).toHaveBeenCalledTimes(shown + 1);
+    expect(remove).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Remove project" }));
+    await waitFor(() => expect(remove).toHaveBeenCalledExactlyOnceWith("a"));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: 'Remove "Alpha"?' })).toBeNull(),
+    );
+    expect(within(projects).queryByText("Alpha")).toBeNull();
+    expect(within(projects).getByText("Beta")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Alpha work/ })).toBeNull();
   });
 
-  test("the sidebar's project heading offers it when sessions are grouped by project", async () => {
+  test("the sidebar's project heading offers it, and a session open in the removed project closes with a notice", async () => {
     const { user } = start();
     act(() => setSidebarGrouping("project"));
+    await user.click(await screen.findByRole("button", { name: /^Alpha work/ }));
     await user.click(await screen.findByRole("button", { name: "Actions for Alpha" }));
     await user.click(await screen.findByRole("menuitem", { name: "Remove project…" }));
-    expect(await screen.findByRole("dialog", { name: 'Remove "Alpha"?' })).toBeTruthy();
-  });
-
-  test("a session open in the removed project closes with a notice", async () => {
-    const { user, source } = start();
-    await user.click(await screen.findByRole("button", { name: /^Alpha work/ }));
-    await act(() => source.removeProject("a"));
+    const dialog = await screen.findByRole("dialog", { name: 'Remove "Alpha"?' });
+    await within(dialog).findByRole("list", { name: "What the removal stops and deletes" });
+    await user.click(within(dialog).getByRole("button", { name: "Remove project" }));
     expect(await screen.findByText("The project Alpha was removed")).toBeTruthy();
   });
 });
