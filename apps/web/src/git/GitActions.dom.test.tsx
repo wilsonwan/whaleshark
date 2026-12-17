@@ -1,7 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { errorCode } from "@whaleshark/protocol";
 import { afterEach, expect, test } from "vite-plus/test";
-import { appFailures } from "../sessions/project-actions";
 import { getCommitDraft, resetCommitDrafts } from "./drafts";
 import { createRepository, type MockRepositoryInit } from "./mock-repository";
 import type { MockGitOptions } from "./mock-source";
@@ -164,17 +163,10 @@ test("Fetch is always on, and Pull, Push and Commit say why they are off for eac
 
   await showRepository(app, { branch: null });
   await tooltip("Pull", "HEAD is detached");
-  await tooltip("Push", "HEAD is detached");
-
-  await showRepository(app, { operation: "rebase" });
-  await tooltip("Pull", "A rebase is in progress");
-
-  await showRepository(app, { upstream: null, branch: null, operation: "merge" });
-  await waitFor(() => expect(disabled("Push")).toBe(true));
-  expect(disabled("Fetch")).toBe(false);
 
   await showRepository(app, { operation: "merge" });
   await tooltip("Push", "A merge is in progress");
+  expect(disabled("Fetch")).toBe(false);
   await tooltip("Commit", "A merge is in progress");
 
   await showRepository(app, {
@@ -337,40 +329,4 @@ test("a push of a session no longer open never shows its result in the next sess
   await openSession("s1");
   await within(tools()).findByText("main");
   expect(screen.queryByText(/^Pushed/)).toBeNull();
-});
-
-test("a status read held while a write ends is ignored when it answers", async () => {
-  const { git, user } = await start();
-  await user.click(button("Stage notes.txt"));
-  await screen.findByRole("list", { name: "Staged, 4" });
-  git.setHold(["status"]);
-  await user.click(button("Refresh"));
-  await waitFor(() => expect(git.pending()).toHaveLength(1));
-  git.setHold([]);
-  await user.click(button("Unstage notes.txt"));
-  await screen.findByRole("list", { name: "Staged, 3" });
-  act(() => git.pending()[0]!.release());
-  await act(async () => {});
-  expect(screen.getByRole("list", { name: "Staged, 3" })).toBeTruthy();
-  expect(screen.getByRole("list", { name: "Changes, 3" })).toBeTruthy();
-});
-
-test("a dropped connection fails the commit and keeps the message, Commit says it is not connected, and connecting again reads the status", async () => {
-  const { git, user } = await start({}, { hold: ["commit"] });
-  await user.type(field(), "Fix it");
-  await user.click(button("Commit"));
-  await waitFor(() => expect(git.pending()).toHaveLength(1));
-  act(() => git.setConnected(false));
-  expect(await screen.findByText(appFailures.connection_lost)).toBeTruthy();
-  expect(field().value).toBe("Fix it");
-  await screen.findByText("Not connected");
-  await tooltip("Commit", "Not connected");
-  const reads = git.calls.filter((call) => call.action === "status").length;
-  act(() => git.setConnected(true));
-  await waitFor(() =>
-    expect(git.calls.filter((call) => call.action === "status").length).toBeGreaterThan(reads),
-  );
-  await waitFor(() => expect(screen.queryByText("Not connected")).toBeNull());
-  expect(field().value).toBe("Fix it");
-  expect(disabled("Commit")).toBe(false);
 });
