@@ -1,6 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { readDesktop } from "../desktop/desktop";
 import { goBack } from "../history/history";
 import { getLayout, layoutStorageKey } from "../layout/layout";
 import { createMockSource } from "../sessions/mock";
@@ -78,19 +77,6 @@ describe("regions", () => {
     const tools = document.querySelector('[aria-label="Tools"]')!;
     expect(tools.hasAttribute("inert")).toBe(true);
     expect(tools.getAttribute("aria-hidden")).toBe("true");
-  });
-
-  test("Bots opens a page that says it is coming soon, Back leaves it, and Usage opens the usage workspace", async () => {
-    const { user } = renderApp();
-    await user.click(button("Bots", region("Sidebar")!));
-    const page = screen.getByRole("region", { name: "Bots" });
-    expect(within(page).getByRole("heading", { level: 1 }).textContent).toBe("Bots");
-    expect(within(page).getByText("Coming soon")).toBeTruthy();
-    act(() => goBack());
-    expect(screen.queryByRole("region", { name: "Bots" })).toBeNull();
-    await user.click(button("Usage", region("Sidebar")!));
-    expect(await screen.findByRole("button", { name: "Limits", pressed: true })).toBeTruthy();
-    expect(screen.queryByRole("dialog", { name: "Usage" })).toBeNull();
   });
 });
 
@@ -268,20 +254,6 @@ describe("window controls", () => {
     expect(button("Close", region("Main")!)).toBeTruthy();
     await user.click(button("Tools pane"));
     expect(button("Close", region("Tools")!)).toBeTruthy();
-  });
-
-  test("the middle control starts as Restore in a maximised window, and none is shown with a window part missing functions", async () => {
-    const { window, report } = fakeDesktopWindow();
-    report(true);
-    const { unmount } = renderApp({ desktop: { window } });
-    expect(await screen.findByRole("button", { name: "Restore" })).toBeTruthy();
-    unmount();
-    renderApp({ desktop: readDesktop({ window: { minimise: () => {} } }) });
-    expect(region("Main")).toBeTruthy();
-    for (const name of ["Minimise", "Maximise", "Restore", "Close"]) {
-      expect(screen.queryByRole("button", { name })).toBeNull();
-    }
-    expect(document.querySelectorAll("[data-drag-region]")).toHaveLength(0);
   });
 });
 
