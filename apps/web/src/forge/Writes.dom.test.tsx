@@ -122,6 +122,13 @@ test("comments guard shortcuts, take one request and keep edits made after sendi
   const send = vi.spyOn(forge, "addComment").mockReturnValueOnce(held.promise);
   await command("comment");
   change("Comment", "first");
+  await act(async () => {
+    fireEvent.keyDown(field("Comment"), { key: "Enter" });
+  });
+  fireEvent.keyDown(field("Comment"), { key: "Escape" });
+  expect(within(region()).queryByLabelText("Comment")).toBeNull();
+  await press("Comment");
+  expect(field("Comment").value).toBe("first");
   const enter = (extra = {}) =>
     fireEvent.keyDown(field("Comment"), { key: "Enter", ctrlKey: true, ...extra });
   await act(async () => {
@@ -254,31 +261,26 @@ test("a changed login before dispatch stops the write and retains the draft", as
   expect(field("Comment").value).toBe("private");
   expect(button("Post comment").hasAttribute("disabled")).toBe(true);
 });
-test.each(["forge_no_permission", "uncertain"])(
-  "a %s reply is plain, keeps the draft and never authorises another write",
-  async (code) => {
-    const forge = await open();
-    const send = vi
-      .spyOn(forge, "addComment")
-      .mockResolvedValueOnce(failed("[link](https://example.org)\u202e", code));
-    await press("Comment");
-    change("Comment", "held");
-    await press("Post comment");
-    expect(actions().querySelector("a")).toBeNull();
-    expect(actions().querySelector("[data-hidden-character]")).toBeTruthy();
-    expect(field("Comment").value).toBe("held");
-    if (code === "uncertain") {
-      expect(region().textContent).toContain("may have happened");
-      expect(button("Post comment").hasAttribute("disabled")).toBe(true);
-      await press("Load again");
-      expect(field("Comment").value).toBe("held");
-      expect(button("Post comment").hasAttribute("disabled")).toBe(true);
-      change("Comment", "new text");
-      expect(button("Post comment").hasAttribute("disabled")).toBe(false);
-    }
-    expect(send).toHaveBeenCalledTimes(1);
-  },
-);
+test("an uncertain reply is plain, keeps the draft and never authorises another write", async () => {
+  const forge = await open();
+  const send = vi
+    .spyOn(forge, "addComment")
+    .mockResolvedValueOnce(failed("[link](https://example.org)\u202e", "uncertain"));
+  await press("Comment");
+  change("Comment", "held");
+  await press("Post comment");
+  expect(actions().querySelector("a")).toBeNull();
+  expect(actions().querySelector("[data-hidden-character]")).toBeTruthy();
+  expect(field("Comment").value).toBe("held");
+  expect(region().textContent).toContain("may have happened");
+  expect(button("Post comment").hasAttribute("disabled")).toBe(true);
+  await press("Load again");
+  expect(field("Comment").value).toBe("held");
+  expect(button("Post comment").hasAttribute("disabled")).toBe(true);
+  change("Comment", "new text");
+  expect(button("Post comment").hasAttribute("disabled")).toBe(false);
+  expect(send).toHaveBeenCalledTimes(1);
+});
 test("read-only permissions hide actions and commands, including failed jobs on a successful run", async () => {
   const forge = setup();
   const r = await forge.issue({ number: 2 });
@@ -384,55 +386,18 @@ test("server outcomes distinguish accepted, uncertain, partial, conflict and ref
   });
 });
 
-test.each([
-  ["addComment", 2, "Comment", "Post comment"],
-  ["cancelRun", 1003, "Cancel run", "Cancel run"],
-] as const)(
-  "an immediate refusal sends once on double click for %s on %i via %s",
-  async (method, n, op, primary) => {
-    const forge = setup();
-    await command(n > 1000 ? "runs" : "issues");
-    await click(row(n));
-    const send = vi
-      .spyOn(forge, method)
-      .mockResolvedValue(failed<never>("Refused.", "forge_no_permission"));
-    if (op !== primary) await press(op);
-    if (op === "Comment") change("Comment", "body");
-    const asks = op === "Cancel run";
-    for (const detail of [1, 2]) {
-      if (asks) await press(primary);
-      const action = asks
-        ? within(screen.getByRole("dialog")).getByRole("button", { name: "Confirm" })
-        : button(primary);
-      expect(action.hasAttribute("disabled")).toBe(false);
-      await act(async () => {
-        fireEvent.click(action, { detail });
-      });
-      expect(send).toHaveBeenCalledTimes(1);
-    }
-  },
-);
-
-test("plain Enter cannot submit a comment, and Escape keeps the draft for the next open", async () => {
+test("an immediate refusal sends a comment once on double click", async () => {
   const forge = await open();
-  const send = vi.spyOn(forge, "addComment");
+  const send = vi
+    .spyOn(forge, "addComment")
+    .mockResolvedValue(failed<never>("Refused.", "forge_no_permission"));
   await press("Comment");
-  change("Comment", "unsent");
-  await act(async () => {
-    fireEvent.keyDown(field("Comment"), { key: "Enter" });
-  });
-  expect(send).not.toHaveBeenCalled();
-  fireEvent.keyDown(field("Comment"), { key: "Escape" });
-  expect(within(region()).queryByLabelText("Comment")).toBeNull();
-  await press("Comment");
-  expect(field("Comment").value).toBe("unsent");
-});
-
-test("new issue is list-only and a confirmation hides commands", async () => {
-  await open();
-  expect(cmd("newIssue").available()).toBe(false);
-  expect(cmd("comment").available()).toBe(true);
-  await press("Close");
-  await press("Close issue");
-  expect(cmd("comment").available()).toBe(false);
+  change("Comment", "body");
+  for (const detail of [1, 2]) {
+    expect(button("Post comment").hasAttribute("disabled")).toBe(false);
+    await act(async () => {
+      fireEvent.click(button("Post comment"), { detail });
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+  }
 });

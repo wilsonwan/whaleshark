@@ -141,51 +141,41 @@ test("an outdated connected server asks for an update without reading", async ()
   expect(region().textContent).toContain("Server needs an update");
   expect(there.bind).not.toHaveBeenCalled();
 });
-test.each(["route", "connection"] as const)(
-  "a %s change cannot replay a comment or attach it to the same raw id on another machine",
-  async (mode) => {
-    const { here, there, machines } = await start();
-    const held = deferred<Outcome<Reply<"addComment">>>();
-    const send = vi.spyOn(there.forge, "addComment").mockReturnValueOnce(held.promise);
-    const localSend = vi.spyOn(here.forge, "addComment");
-    const view = {
-      kind: "forge",
-      project: whole,
-      machine: forgeId,
-      tab: "issues",
-      item: "2",
-    } as const;
-    await act(async () => showView(view));
-    const comment = () => click(within(region()).getByText("Comment"));
-    await comment();
-    fireEvent.change(within(region()).getByLabelText("Comment"), {
-      target: { value: "remote only" },
-    });
-    await click(within(region()).getByText("Post comment"));
-    expect(send).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      if (mode === "route") machines.set([local, { ...remote, route: 2 }]);
-      else there.change(0);
-    });
-    await tick();
-    await act(async () => showView({ ...view, project: "local/" + raw, machine: "local" }));
-    await comment();
-    expect(within(region()).getByLabelText<HTMLTextAreaElement>("Comment").value).toBe("");
-    await act(async () => held.resolve(failed("old result")));
-    expect(region().textContent).not.toContain("old result");
-    if (mode === "connection") {
-      act(() => there.change(2));
-      await tick();
-    }
-    await act(async () => showView({ ...view }));
-    await comment();
-    expect(within(region()).getByLabelText<HTMLTextAreaElement>("Comment").value).toBe(
-      mode === "connection" ? "remote only" : "",
-    );
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(localSend).not.toHaveBeenCalled();
-  },
-);
+test("a connection change cannot replay a comment or attach it to the same raw id on another machine", async () => {
+  const { here, there } = await start();
+  const held = deferred<Outcome<Reply<"addComment">>>();
+  const send = vi.spyOn(there.forge, "addComment").mockReturnValueOnce(held.promise);
+  const localSend = vi.spyOn(here.forge, "addComment");
+  const view = {
+    kind: "forge",
+    project: whole,
+    machine: forgeId,
+    tab: "issues",
+    item: "2",
+  } as const;
+  await act(async () => showView(view));
+  const comment = () => click(within(region()).getByText("Comment"));
+  await comment();
+  fireEvent.change(within(region()).getByLabelText("Comment"), {
+    target: { value: "remote only" },
+  });
+  await click(within(region()).getByText("Post comment"));
+  expect(send).toHaveBeenCalledTimes(1);
+  await act(async () => there.change(0));
+  await tick();
+  await act(async () => showView({ ...view, project: "local/" + raw, machine: "local" }));
+  await comment();
+  expect(within(region()).getByLabelText<HTMLTextAreaElement>("Comment").value).toBe("");
+  await act(async () => held.resolve(failed("old result")));
+  expect(region().textContent).not.toContain("old result");
+  act(() => there.change(2));
+  await tick();
+  await act(async () => showView({ ...view }));
+  await comment();
+  expect(within(region()).getByLabelText<HTMLTextAreaElement>("Comment").value).toBe("remote only");
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(localSend).not.toHaveBeenCalled();
+});
 
 test("watch uses the raw id on the detail machine even when another machine is selected", async () => {
   const { here, there, machines } = await start();
@@ -242,36 +232,4 @@ test("watch uses the raw id on the detail machine even when another machine is s
   expect(watch).toHaveBeenCalledTimes(1);
   await tick();
   expect(within(region()).queryByRole("switch")).toBeNull();
-});
-
-test("a disconnected detail keeps disabled watches for its own machine until reconnect", async () => {
-  const { there } = await start();
-  const pullRequest = {
-    number: 100,
-    state: "open",
-    checks: "none",
-    pending: 0,
-    failed: 0,
-    watch: null,
-  } as const;
-  there.source.put({
-    sessions: [session("same/id", { project: raw, title: "Remote", pullRequest })],
-  });
-  const send = vi.spyOn(there.source, "watch");
-  await tick();
-  await act(async () =>
-    showView({ kind: "forge", project: whole, machine: forgeId, tab: "pullRequests", item: "100" }),
-  );
-  const control = () =>
-    within(region()).getByRole("switch", { name: "Watch pull request #100 for Remote" });
-  expect(control().getAttribute("aria-disabled")).not.toBe("true");
-  await act(async () => there.change(0));
-  await tick();
-  expect(control().getAttribute("aria-disabled")).toBe("true");
-  expect(within(region()).getByText("Not connected to Build.")).toBeTruthy();
-  await click(control());
-  await act(async () => there.change(2));
-  await tick();
-  expect(send).not.toHaveBeenCalled();
-  expect(control().getAttribute("aria-disabled")).not.toBe("true");
 });

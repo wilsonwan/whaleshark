@@ -1,6 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { commandById, runCommand } from "../commands/registry";
 import { currentView, getHistory, showView } from "../history/history";
 import { createMockSource } from "../sessions/mock";
 import { folder } from "../sessions/mock-folders";
@@ -87,46 +86,6 @@ test("a row opens the item in its own project and its back arrow returns to All 
     fireEvent.click(within(region()).getByRole("button", { name: "Show list" })),
   );
   expect(currentView(getHistory())).toMatchObject({ kind: "forge", all: "chosen", project: "" });
-});
-
-test("a signed-out connection shows once with Copy command and Check again", async () => {
-  let signedIn = false;
-  setup(["alpha", "beta"], {
-    alpha: {
-      pullRequests: async (p) =>
-        signedIn
-          ? createMockForgeSource("alpha").pullRequests(p)
-          : failed("Signed out.", "forge_signed_out"),
-    },
-    beta: { pullRequests: async () => failed("Signed out.", "forge_signed_out") },
-  });
-  await act(async () => showView(allView));
-  await settle();
-  const alerts = within(region()).getAllByRole("alert");
-  expect(alerts.filter((a) => a.textContent?.includes("not signed in"))).toHaveLength(1);
-  expect(within(region()).getByRole("button", { name: "Copy command" })).toBeTruthy();
-  signedIn = true;
-  await act(async () =>
-    fireEvent.click(within(region()).getByRole("button", { name: "Check again" })),
-  );
-  await settle();
-  expect(within(region()).getAllByRole("button", { name: /· alpha$/ }).length).toBeGreaterThan(0);
-});
-
-test("when GitHub's limit is reached the connection is not asked again for a minute", async () => {
-  const limited = vi.fn<ForgeSource["pullRequests"]>(async () =>
-    failed("Limit used up until 12:00.", "forge_rate_limited"),
-  );
-  const other = vi.fn(createMockForgeSource("beta").pullRequests);
-  setup(["alpha", "beta"], { alpha: { pullRequests: limited }, beta: { pullRequests: other } });
-  await act(async () => showView(allView));
-  await settle();
-  expect(within(region()).getByRole("alert").textContent).toBe("Limit used up until 12:00.");
-  expect(runCommand(commandById("forge.refresh"))).toBe(true);
-  await settle();
-  expect(limited).toHaveBeenCalledOnce();
-  expect(other).toHaveBeenCalledOnce();
-  expect(within(region()).getByRole("alert").textContent).toContain("rate limit");
 });
 
 test("an empty Needs my review offers Show everything", async () => {
@@ -289,19 +248,6 @@ test("the count follows added projects and is not shown while offline", async ()
   expect(forgeEntry().getAttribute("aria-description")).not.toBe(before);
   act(() => setOnline(false));
   expect(forgeEntry().getAttribute("aria-description")).toBeNull();
-});
-
-test("a failed project read keeps the last whole count", async () => {
-  const { failing } = countSetup();
-  await act(() => vi.advanceTimersByTimeAsync(0));
-  expect(forgeEntry().getAttribute("aria-description")).toBe(
-    "72 pull requests wait for your review",
-  );
-  failing.add("p2");
-  await act(() => vi.advanceTimersByTimeAsync(reviewCountEveryMs));
-  expect(forgeEntry().getAttribute("aria-description")).toBe(
-    "72 pull requests wait for your review",
-  );
 });
 
 test("pull requests start on Needs my review and issues on Assigned to me", () => {

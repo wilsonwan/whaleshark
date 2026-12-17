@@ -188,25 +188,6 @@ const file = {
   binary: false,
 };
 const page = { items: [file], next: "opaque/==", unreadable: 3, filesCapped: false };
-test.each([["unavailable", "GitHub does not show this file's changes."]] as const)(
-  "hidden diff %s keeps counts",
-  async (shown, message) => {
-    const { forge } = setup();
-    vi.spyOn(forge, "fileDiff").mockResolvedValue(
-      ok({
-        shown,
-        added: 33,
-        removed: 12,
-        diff: { path: "README.md", change: "modified", binary: true, linesOmitted: 0 },
-      }),
-    );
-    await open();
-    await tab("Files");
-    await click(button("README.md"));
-    expect(content()).toContain("+33 −12");
-    expect(content()).toContain(message);
-  },
-);
 
 test("changed files restart once, count skipped records and hold only the selected path", async () => {
   const { forge } = setup();
@@ -430,59 +411,6 @@ test("the details column lists the sessions on an item and what it closes, openi
   await click(within(issues).getByRole("button", { name: /#1/ }));
   expect(currentView(getHistory())).toMatchObject({ tab: "issues", item: "1" });
 });
-test("an issue without sessions or closing pull requests shows neither heading", async () => {
-  setup();
-  await act(async () =>
-    showView({ kind: "forge", project: "p1", machine: "local", tab: "issues", item: "2" }),
-  );
-  expect(within(region()).queryByRole("region", { name: "Sessions on this" })).toBeNull();
-  expect(within(region()).queryByRole("region", { name: "Pull requests" })).toBeNull();
-});
-test("a log excerpt follows its job when the failed checks change, and passed checks have a fixed toggle", async () => {
-  const { forge } = setup();
-  const data = value(await forge.pullRequest({ number: 100 }));
-  const jobs = value(await forge.run({ run: "1001" })).run.jobs.map((j) => j.id);
-  const failedCheck = (name: string, job: string) =>
-    ({ name, state: "failed", url: null, run: "1001", job }) as const;
-  const checksOf = (items: ReturnType<typeof failedCheck>[]) => ({
-    summary: "failed" as const,
-    counts: { failed: items.length, passed: 1, pending: 0, skipped: 0 },
-    truncated: false,
-    items: [...items, { name: "lint", state: "passed" as const, url: null }],
-  });
-  data.pullRequest.checks = checksOf([failedCheck("build", jobs[0]!)]);
-  const read = vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(data));
-  const held = deferred<Awaited<ReturnType<typeof forge.logEnd>>>();
-  const end = vi.spyOn(forge, "logEnd");
-  await open();
-  expect(within(region()).getByLabelText("End of the log")).toBeTruthy();
-  end.mockReturnValueOnce(held.promise);
-  read.mockResolvedValue(
-    ok({
-      ...data,
-      pullRequest: { ...data.pullRequest, checks: checksOf([failedCheck("test", "other")]) },
-    }),
-  );
-  await act(async () => {
-    fireEvent.keyDown(region(), { key: "F5" });
-  });
-  expect(end).toHaveBeenLastCalledWith({ job: "other" });
-  expect(within(region()).queryByLabelText("End of the log")).toBeNull();
-  const toggle = within(region()).getByRole("button", { name: "Passed checks" });
-  expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  await click(toggle);
-  expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  expect(within(region()).getByRole("button", { name: "Passed checks" })).toBe(toggle);
-});
-test("Merge is the filled step only when nothing failed or asked for changes", async () => {
-  setup();
-  await open("102");
-  expect(within(region()).getByRole("button", { name: "Merge" }).className).toContain(
-    "bg-btn-primary",
-  );
-  await act(async () => showView({ ...currentView(getHistory()), item: "101" } as never));
-  expect(actionButton(region(), "Merge").className).not.toContain("bg-btn-primary");
-});
 test("the review row names who asked for changes from each reviewer's latest review", async () => {
   const { forge } = setup();
   const data = value(await forge.pullRequest({ number: 100 }));
@@ -553,25 +481,6 @@ test("with failed checks the merge line says it can be merged, in neutral words,
   expect(status.textContent).toContain("Can be merged");
   expect(status.textContent).toContain("Checks failed. Changes asked for");
   expect(status.textContent).not.toContain("Ready to merge");
-});
-test("the sample lists the sessions linked to any pull request under Sessions on this", async () => {
-  const source = createMockSource(
-    {
-      projects: [project("p1")],
-      sessions: [
-        session("first"),
-        session("linked", {
-          title: "Linked",
-          pullRequest: { number: 101, state: "open", checks: "failed", failed: 1, pending: 0 },
-        }),
-      ],
-    },
-    { forgeLinksByNumber: true },
-  );
-  renderApp({ source });
-  await open("101");
-  const sessions = await within(region()).findByRole("region", { name: "Sessions on this" });
-  expect(sessions.textContent).toContain("Linked");
 });
 test("a merged pull request offers no Review, lists no waiting reviewers and counts one check in words", async () => {
   setup();

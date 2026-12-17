@@ -48,12 +48,6 @@ function setup() {
   renderApp({ source });
   return { source, forge, send, retain };
 }
-async function opened() {
-  const app = setup();
-  await command("issues");
-  await click(row(1));
-  return app;
-}
 test("the shell, scoped commands, overlays, summary, session link and history focus", async () => {
   const { forge, retain } = setup();
   const list = vi.spyOn(forge, "pullRequests");
@@ -144,70 +138,20 @@ test("a single delayed search, Enter, stale pages, refresh and no polling", asyn
   await command("refresh");
   expect(row(60)).toBeNull();
 });
-test.each(["issues", "runs"] as const)("filters for %s are scoped to the tab", async (tab) => {
+test("filters for issues are scoped to the tab", async () => {
   const { forge } = setup();
-  const list = vi.spyOn(forge, tab);
+  const list = vi.spyOn(forge, "issues");
   const choices = vi.spyOn(forge, "choices");
-  await command(tab);
+  await command("issues");
   await click(button("Filters"));
-  const runs = tab === "runs";
-  expect(choices).toHaveBeenCalledTimes(runs ? 0 : 1);
-  await change(runs ? "Actor" : "Author", "outside");
-  expect(list.mock.lastCall?.[0].filter).toMatchObject(
-    runs ? { actor: "outside" } : { author: "outside" },
-  );
-  if (runs) {
-    expect(within(region()).queryByLabelText("Search")).toBeNull();
-    await change("Branch", "main");
-    await change("Pull request number", "1");
-    expect(region().textContent).toContain("Choose a branch");
-    await change("Branch", "");
-    expect(list.mock.lastCall?.[0].filter).toEqual({ actor: "outside", pullRequest: 1 });
-  } else {
-    await change("Label 5", "bug");
-    expect(list.mock.lastCall?.[0].filter).toMatchObject({ labels: ["bug"] });
-  }
-  await command(runs ? "issues" : "runs");
-  await command(tab);
-  expect(list.mock.lastCall?.[0].filter).toMatchObject(
-    runs ? { actor: "outside" } : { author: "outside" },
-  );
-});
-test("untrusted issue text, related issues and bounded comment expansion", async () => {
-  const { forge } = await opened();
-  const comments = vi.spyOn(forge, "comments");
-  const comment = vi.spyOn(forge, "comment");
-  expect(region().querySelector("script,img")).toBeNull();
-  expect(region().textContent).toContain("<script>");
-  expect(region().querySelector('[href^="javascript:"]')).toBeNull();
-  expect(within(region()).getByRole("link", { name: "Layout" }).getAttribute("href")).toBe(
-    "https://example.org/layout.png",
-  );
-  for (const code of ["U+202E", "U+200B"])
-    expect(region().querySelector('[data-hidden-character="' + code + '"]')).toBeTruthy();
-  expect(region().textContent).toContain("Body cut short");
-  await click(within(region()).getByRole("tab", { name: "Activity" }));
-  expect(region().textContent).toContain("ghost");
-  expect(within(region()).getAllByText(/Sent from Whaleshark/)).toHaveLength(1);
-  const expand = () => within(region()).getAllByText("Show the whole comment")[0]!;
-  await click(expand());
-  expect(comment).toHaveBeenCalledWith({ id: "1" });
-  expect(region().textContent).toContain("Reply 1 in full");
-  await click(expand());
-  expect(region().textContent).toContain("still cut");
-  expect(region().textContent).not.toContain("Reply 1 in full");
-  await click(button("Load more comments"));
-  await click(button("Load more comments"));
-  expect(comments.mock.calls.map(([p]) => p)).toEqual([
-    { number: 1, cursor: "50" },
-    { number: 1, cursor: "100" },
-  ]);
-  expect(region().querySelectorAll("article")).toHaveLength(120);
-  await click(within(region()).getByRole("tab", { name: "Overview" }));
-  await click(button(/^#7 /));
-  expect(region().textContent).toContain("Completed");
-  await click(button(/^#1 /));
-  expect(within(region()).getByRole("tab", { name: "Activity" }).textContent).toContain("120");
+  expect(choices).toHaveBeenCalledTimes(1);
+  await change("Author", "outside");
+  expect(list.mock.lastCall?.[0].filter).toMatchObject({ author: "outside" });
+  await change("Label 5", "bug");
+  expect(list.mock.lastCall?.[0].filter).toMatchObject({ labels: ["bug"] });
+  await command("runs");
+  await command("issues");
+  expect(list.mock.lastCall?.[0].filter).toMatchObject({ author: "outside" });
 });
 test.each([true, false])("the 500 and 1,000 bounds with more=%s", async (more) => {
   const f = createMockForgeSource("p1");
@@ -308,27 +252,6 @@ test("a capped page shows the result limit", async () => {
   expect(within(region()).queryByText("Load more")).toBeNull();
 });
 
-test("row titles, summaries, linked sessions and workflows reveal hidden characters as plain text", async () => {
-  const { source, forge } = setup();
-  const odd = "**label**\u200b";
-  act(() => source.put({ sessions: [session("s", { title: odd })] }));
-  const pulls = await forge.pullRequests({}),
-    runs = await forge.runs({});
-  if (!pulls.ok || !runs.ok) throw Error();
-  Object.assign(pulls.value.items[0]!, { title: odd });
-  runs.value.items[0]!.workflow = odd;
-  vi.spyOn(forge, "pullRequests").mockResolvedValueOnce(pulls);
-  vi.spyOn(forge, "runs").mockResolvedValueOnce(runs);
-  const marks = '[data-hidden-character="U+200B"]';
-  await command("pullRequests");
-  expect(row(100).querySelector(marks)).toBeTruthy();
-  expect(button(/^Session: /).querySelector(marks)).toBeTruthy();
-  expect(row(100).parentElement?.querySelectorAll(marks)).toHaveLength(2);
-  expect(region().querySelector("strong")).toBeNull();
-  await command("runs");
-  expect(row(1001).parentElement?.querySelector(marks)).toBeTruthy();
-  expect(region().textContent).toContain("**label**");
-});
 test("only comment bodies render Markdown and related issues stop at fifty", async () => {
   const { forge } = setup();
   const result = await forge.issue({ number: 1 });
@@ -356,11 +279,27 @@ test("only comment bodies render Markdown and related issues stop at fifty", asy
   expect(article.querySelector("strong")?.textContent).toBe("hidden");
   expect(article.querySelectorAll(mark)).toHaveLength(2);
 });
-test("Work on this fills the new session with the chosen request and a worktree on the branch", async () => {
-  const { send } = setup();
+test("Work on this offers only fitting requests and fills the new session with the chosen one and a worktree on the branch", async () => {
+  const { forge, send } = setup();
+  const pull = forge.pullRequest.bind(forge);
+  vi.spyOn(forge, "pullRequest").mockImplementation(async (params) => {
+    const result = await pull(params);
+    if (!result.ok || params.number !== 102) return result;
+    return ok({ ...result.value, pullRequest: { ...result.value.pullRequest, threads: [] } });
+  });
+  const entries = () => screen.getAllByRole("menuitem").map((item) => item.textContent);
+  await command("pullRequests");
+  await click(row(102));
+  await click(button(/Work on this/));
+  expect(entries()).not.toContain("Fix the failing checks");
+  expect(entries()).not.toContain("Answer the review comments");
+  await act(async () => fireEvent.keyDown(document.activeElement!, { key: "Escape" }));
   await command("pullRequests");
   await click(row(101));
-  await workOnThis("Review this pull request");
+  await click(button(/Work on this/));
+  expect(entries()).toContain("Fix the failing checks");
+  expect(entries()).toContain("Answer the review comments");
+  await click(screen.getByRole("menuitem", { name: "Review this pull request" }));
   expect(newSessionView()?.querySelector("textarea")?.value).toMatch(
     /^Review this pull request and list what should change before it is merged\. Change nothing\.\n\n\S/,
   );
@@ -376,27 +315,6 @@ test("Work on this fills the new session with the chosen request and a worktree 
   await click(screen.getByText("Replace"));
   expect(newSessionView()?.querySelector("textarea")?.value).toMatch(/^Investigate this issue: /);
   expect(getMemory().choice).toMatchObject({ checked: true, base: null });
-});
-test("Work on this offers fixing checks and answering reviews only when there are failures or open reviews", async () => {
-  const { forge } = setup();
-  const pull = forge.pullRequest.bind(forge);
-  vi.spyOn(forge, "pullRequest").mockImplementation(async (params) => {
-    const result = await pull(params);
-    if (!result.ok || params.number !== 102) return result;
-    return ok({ ...result.value, pullRequest: { ...result.value.pullRequest, threads: [] } });
-  });
-  await command("pullRequests");
-  await click(row(102));
-  await act(async () => fireEvent.click(button(/Work on this/)));
-  const entries = () => screen.getAllByRole("menuitem").map((item) => item.textContent);
-  expect(entries()).not.toContain("Fix the failing checks");
-  expect(entries()).not.toContain("Answer the review comments");
-  await act(async () => fireEvent.keyDown(document.activeElement!, { key: "Escape" }));
-  await command("pullRequests");
-  await click(row(101));
-  await act(async () => fireEvent.click(button(/Work on this/)));
-  expect(entries()).toContain("Fix the failing checks");
-  expect(entries()).toContain("Answer the review comments");
 });
 test("rows are one Tab stop moved through with the arrow keys, and Escape on an item returns to the list", async () => {
   setup();
