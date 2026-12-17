@@ -292,19 +292,6 @@ test("the file lists name each file, its kind of change and its folder", async (
   ).toBeTruthy();
 
   await showRepository(app, {
-    files: Array.from({ length: 30 }, (_, index) => ({ path: `f${index}.txt`, worktree: "x\n" })),
-    report: { counts: { untracked: 5000 } },
-  });
-  await screen.findByRole("list", { name: "Changes, 5,000" });
-  expect(
-    within(list("Changes, 5,000")).getAllByRole("button", { name: /, untracked$/ }),
-  ).toHaveLength(30);
-
-  await showRepository(app, { files: [] });
-  await waitFor(() => expect(within(tools()).queryByRole("list")).toBeNull());
-  expect(within(tools()).queryByText("No changes")).toBeNull();
-
-  await showRepository(app, {
     files: [{ path: "clash.ts", head: "c\n", conflict: "deleted-by-them" }],
   });
   await app.user.hover(

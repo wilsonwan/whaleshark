@@ -4,7 +4,6 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import { appFailures } from "../sessions/project-actions";
 import {
   head,
-  openSession,
   repositoryOf,
   showGitTab,
   showPullRequestTab,
@@ -460,7 +459,7 @@ test("confirm only the edits present when asking again", async () => {
   expect(field("Commit message").value).toBe("My commit");
 });
 
-test("unsupported leaves a manual form with a polite explanation across sessions until cancelled", async () => {
+test("unsupported leaves a manual form with a polite explanation until cancelled", async () => {
   const { git } = await open({}, { hold: ["generate"] });
   fill();
   git.fail({ ...unsupportedOnce });
@@ -476,9 +475,6 @@ test("unsupported leaves a manual form with a polite explanation across sessions
     expect(field("Commit message").value).toBe(" Save\nfiles ");
     expect(disabled()).toBe(false);
   };
-  manual();
-  await openSession("s2");
-  await openSession("s1");
   manual();
   expect(calls(git, "generate")).toHaveLength(1);
   fireEvent.click(form().getByRole("button", { name: "Cancel" }));

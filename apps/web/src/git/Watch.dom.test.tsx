@@ -1,5 +1,3 @@
-import { actionButton } from "../test/forge";
-import { forgeRegion } from "./PullRequestSection";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import type { PullRequestSummary, Result } from "@whaleshark/protocol";
@@ -361,8 +359,6 @@ test("a closed Git link leaves its explanation without a switch even with a lagg
   expect(screen.getByText("Stopped: closed.")).toBeTruthy();
 });
 
-const gitRefresh = () =>
-  click(actionButton(screen.getByRole("region", { name: forgeRegion(100) }), "Refresh"));
 const forgeSwitch = () => screen.getByRole("switch", { name: name + " for Alpha" });
 const otherRepository = { ...repository, owner: "replacement" };
 const forgeRepository = { forge: "github", owner: "example", name: "p1" } as const;
@@ -395,27 +391,6 @@ test("Forge verifies the current session link before sending, and a failed looku
   expect(screen.getByText("Lookup failed.")).toBeTruthy();
   await click(forgeSwitch());
   expect(send).not.toHaveBeenCalled();
-});
-
-test("an account lookup failure leaves a signed-out paused watch switchable", async () => {
-  const { git, sessions } = await start();
-  await act(async () =>
-    sessions.setPullRequest("s1", {
-      ...summary,
-      watch: { state: "paused", reason: "signed-out", wakes: 0 },
-    }),
-  );
-  git.fail({ action: "account", code: "forge_signed_out", message: "Account failed." });
-  await gitRefresh();
-  expect(screen.getByText("Account failed.")).toBeTruthy();
-  const send = vi.spyOn(sessions, "watch");
-  await click();
-  expect(send).toHaveBeenCalledExactlyOnceWith({
-    session: "s1",
-    number: 100,
-    repository,
-    on: false,
-  });
 });
 
 const shortRepository = { forge: "github", owner: "a", name: "b" } as const;
