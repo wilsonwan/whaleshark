@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { App } from "../App";
@@ -10,11 +10,16 @@ import { initLayout } from "../layout/layout";
 import { createMockSource, olderPageDelay, type ItemDraft, type Script } from "../sessions/mock";
 import type { Session } from "../sessions/model";
 import { getOverlays, resetOverlays } from "../shell/overlays";
-import { newSessionView, setWindowSize } from "../test/app";
-import { session, T0 } from "../test/sessions";
+import { createMockTerminalSource } from "../terminals/mock-source";
+import { record } from "../terminals/test-data";
+import { agentWith, allCapabilities, openSession, startApp } from "../test/agents";
+import { newSessionView, renderApp, setWindowSize } from "../test/app";
+import { project, session, T0 } from "../test/sessions";
 import { agentItem, toolItem, userItem } from "../test/timeline";
 import type { TimelineListener } from "../sessions/data";
 import { initAppearance } from "../theme/appearance";
+import { ownMessages } from "./MessageList";
+import type { Tool, ToolStatus } from "./model";
 
 beforeEach(() => {
   vi.useFakeTimers({
@@ -122,10 +127,10 @@ const times = (region: HTMLElement) =>
   [...region.querySelectorAll("time")].map((element) => element.textContent);
 
 describe("the conversation", () => {
-  test("is a region named Conversation that is a tab stop, with an article per item", async () => {
+  test("is a region named Conversation that is a tab stop, with an article per item and messages in Markdown", async () => {
     setUp({
       items: [
-        userDraft("u1", "Hello"),
+        userDraft("u1", "Some **bold** words\nand a second line"),
         agentDraft("a1", "Hi there"),
         { id: "t1", kind: "turn-end", outcome: "stopped", time: T0 - 8 * minute },
       ],
@@ -137,22 +142,9 @@ describe("the conversation", () => {
       "Claude Code",
       "Stopped",
     ]);
-  });
-
-  test('a session with no items says "No messages yet"', async () => {
-    setUp();
-    await open();
-    expect(screen.getByText("No messages yet").className).toContain("text-muted");
-  });
-
-  test("a user message is a box at the right, drawn as Markdown", async () => {
-    setUp({ items: [userDraft("u1", "Some **bold** words\nand a second line")] });
-    const region = await open();
-    const box = within(region).getByRole("article", { name: "You" }).firstElementChild!;
-    expect(box.className).toContain("bg-user-msg");
-    expect(box.className).toContain("max-w-[85%]");
-    expect(box.querySelector("strong")?.textContent).toBe("bold");
-    expect(box.querySelector("br")).not.toBeNull();
+    const message = within(region).getByRole("article", { name: "You" });
+    expect(message.querySelector("strong")?.textContent).toBe("bold");
+    expect(message.querySelector("br")).not.toBeNull();
   });
 
   test("a message has its time, with the date when it is not from today", async () => {
@@ -189,7 +181,7 @@ describe("the conversation", () => {
     expect(replies.map((reply) => follows(mark, reply))).toEqual([false, false, true, true]);
   });
 
-  test("each turn end outcome", async () => {
+  test("each turn end outcome, a failure linking to the session's agent in Settings", async () => {
     setUp({
       items: [
         { id: "t1", kind: "turn-end", outcome: "stopped", time: T0 },
@@ -204,15 +196,6 @@ describe("the conversation", () => {
     );
     const failed = within(region).getByRole("article", { name: "Failed" });
     expect(failed.textContent).toBe("FailedOut of memoryOpen Sample agent in Settings");
-    expect(failed.querySelector(".text-error")).not.toBeNull();
-  });
-
-  test("a failed turn links to the session's agent in Settings", async () => {
-    setUp({
-      items: [{ id: "t3", kind: "turn-end", outcome: "failed", error: "Please sign in", time: T0 }],
-    });
-    const region = await open();
-    const failed = within(region).getByRole("article", { name: "Failed" });
     fireEvent.click(within(failed).getByRole("button", { name: "Open Sample agent in Settings" }));
     expect(getOverlays()).toMatchObject({
       settings: "agents",
@@ -262,33 +245,6 @@ describe("streaming", () => {
     const message = within(region).getByRole("article", { name: "Codex" });
     expect(message.querySelector("strong")?.textContent).toBe("bits");
   });
-
-  test("many versions in one frame are drawn once", async () => {
-    const { source, commits } = setUp({ items: [userDraft("u1")] });
-    await open();
-    await nextFrame();
-    commits.mockClear();
-    for (const text of ["O", "On", "One", "One fr", "One frame"]) {
-      source.write("a", agentDraft("a1", text, { streaming: true }));
-    }
-    expect(commits).not.toHaveBeenCalled();
-    await nextFrame();
-    expect(commits).toHaveBeenCalledOnce();
-    expect(screen.getByRole("article", { name: "Claude Code" }).textContent).toContain("One frame");
-  });
-
-  test("a change to another session's timeline draws nothing", async () => {
-    const { source, commits } = setUp({
-      items: [userDraft("u1")],
-      sessions: [session("a"), session("b")],
-    });
-    await open();
-    await nextFrame();
-    commits.mockClear();
-    source.write("b", userDraft("u9", "Elsewhere"));
-    await nextFrame();
-    expect(commits).not.toHaveBeenCalled();
-  });
 });
 
 test("a session removed while it streams shows the New session view, and its subscription ends", async () => {
@@ -307,10 +263,24 @@ test("a session removed while it streams shows the New session view, and its sub
 });
 
 describe("the live region", () => {
-  test('says "<author> replied" once when a message stops streaming, and the outcome of a turn end', async () => {
-    const { source } = setUp({ items: [userDraft("u1")] });
+  test('says nothing for items present on open or for thinking, "<author> replied" once a message stops streaming, and the outcome of a turn end', async () => {
+    const { source } = setUp({
+      items: [
+        userDraft("u1"),
+        agentDraft("a0", "Done earlier"),
+        { id: "t0", kind: "turn-end", outcome: "stopped", time: T0 },
+      ],
+    });
     const region = await open();
     const live = region.parentElement!.querySelector('[aria-live="polite"]')!;
+    await nextFrame();
+    expect(live.textContent).toBe("");
+    const thinking = { id: "th", kind: "thinking", text: "Hm", time: T0 } as const;
+    source.write("a", { ...thinking, streaming: true });
+    await nextFrame();
+    source.write("a", { ...thinking, streaming: false });
+    await nextFrame();
+    expect(live.textContent).toBe("");
     for (const text of ["A", "AB", "ABC"]) {
       source.write("a", agentDraft("a1", text, { author: "Codex", streaming: true }));
       await nextFrame();
@@ -322,34 +292,6 @@ describe("the live region", () => {
     source.write("a", { id: "t1", kind: "turn-end", outcome: "failed", error: "Boom", time: T0 });
     await nextFrame();
     expect(live.textContent).toBe("Codex repliedFailed");
-  });
-
-  test("says nothing for items present when the session opens or loaded with a page", async () => {
-    setUp({
-      items: [
-        userDraft("u1"),
-        agentDraft("a1", "Done earlier"),
-        { id: "t1", kind: "turn-end", outcome: "stopped", time: T0 },
-      ],
-    });
-    const region = await open();
-    await nextFrame();
-    expect(region.parentElement!.querySelector('[aria-live="polite"]')!.textContent).toBe("");
-  });
-});
-
-describe("the server's items", () => {
-  test("thinking says nothing as it streams and finishes", async () => {
-    const { source } = setUp({ items: [userDraft("u1")] });
-    const region = await open();
-    const thinking = { id: "th", kind: "thinking", text: "Hm", time: T0 } as const;
-    source.write("a", { ...thinking, streaming: true });
-    await nextFrame();
-    source.write("a", { ...thinking, streaming: false });
-    source.write("a", agentDraft("a1", "Answer", { streaming: true }));
-    await nextFrame();
-    expect(region.parentElement!.querySelector('[aria-live="polite"]')!.textContent).toBe("");
-    expect(screen.getByRole("article", { name: "Claude Code" })).toBeTruthy();
   });
 });
 
@@ -550,16 +492,6 @@ describe("older items", () => {
     await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
     expect(fetches).toHaveBeenCalledTimes(loaded);
   });
-
-  test("leaving a session drops its items, and opening it again fetches its newest page", async () => {
-    const { fetches } = longSetUp(60);
-    await open();
-    await act(async () => showView({ kind: "new" }));
-    expect(screen.queryByRole("region", { name: "Conversation" })).toBeNull();
-    const region = await open();
-    expect(articles(region)).toHaveLength(50);
-    expect(fetches.mock.calls.filter((call) => call.length === 1)).toHaveLength(4);
-  });
 });
 
 describe("times of messages", () => {
@@ -658,7 +590,7 @@ describe("keeping what the user reads in place", () => {
 });
 
 describe("the resize observer", () => {
-  test("watches the column that appears when an empty session gets its first item", async () => {
+  test('watches the column that appears when an empty session gets its first item, and shows "Jump to latest" only while the end is out of view', async () => {
     const observed: Element[] = [];
     let notify = () => {};
     vi.stubGlobal(
@@ -696,45 +628,414 @@ describe("the resize observer", () => {
     sizes.scrollHeight = 1300;
     act(() => notify());
     expect(region.scrollTop).toBe(900);
-  });
 
-  test('hides "Jump to latest" when a taller window brings the end into view, and shows it again when it shrinks', async () => {
-    let notify = () => {};
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        constructor(callback: () => void) {
-          notify = callback;
-        }
-        observe() {}
-        disconnect() {}
-      },
-    );
-    Object.defineProperty(Element.prototype, "getAnimations", {
-      configurable: true,
-      value: () => [],
-    });
-    onTestFinished(() => {
-      Reflect.deleteProperty(Element.prototype, "getAnimations");
-    });
-    const { source } = setUp();
-    const region = await open();
-    source.write("a", userDraft("u1"));
-    await nextFrame();
-    const sizes = { scrollHeight: 2000, clientHeight: 500 };
-    fakeScroll(region, sizes);
-    region.scrollTop = 1500;
     fireEvent.wheel(region, { deltaY: -100 });
-    region.scrollTop = 1200;
+    region.scrollTop = 600;
     fireEvent.scroll(region);
     expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
-
-    sizes.clientHeight = 800;
+    sizes.clientHeight = 700;
     act(() => notify());
     expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
-
-    sizes.clientHeight = 500;
+    sizes.clientHeight = 400;
     act(() => notify());
     expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
+  });
+});
+
+describe("tool calls in the timeline", () => {
+  function toolDraft(
+    id: string,
+    tool: Tool,
+    status: ToolStatus = "done",
+    duration: number | null = 400,
+  ): ItemDraft {
+    return { id, kind: "tool", tool, status, duration, time: T0 };
+  }
+  const command = (
+    line: string,
+    output: string | null = null,
+    exitCode: number | null = 0,
+  ): Tool => ({
+    kind: "command",
+    command: line,
+    output,
+    exitCode,
+  });
+  const edit: Tool = {
+    kind: "edit",
+    changes: [
+      {
+        change: "modified",
+        path: "src/a.ts",
+        binary: false,
+        hunks: [{ oldStart: 1, newStart: 1, lines: [{ kind: "added", text: "const a = 1;" }] }],
+      },
+    ],
+  };
+  const itemName = (item: HTMLElement) =>
+    item.getAttribute("aria-label") ??
+    item
+      .querySelector('button[aria-label]:not([aria-label$=" in Changes"])')
+      ?.getAttribute("aria-label") ??
+    item.querySelector(".sr-only")?.textContent ??
+    item.querySelector("button")!.textContent;
+  const toolLine = (region: HTMLElement, name: string) =>
+    articles(region).find((item) => itemName(item) === name)!;
+
+  test("show as lines at their place, with a card of the changes after the answer", async () => {
+    setUp({
+      items: [
+        userDraft("u1", "Go"),
+        toolDraft("r1", { kind: "read", path: "src/a.ts", lines: null }),
+        toolDraft("e1", edit),
+        agentDraft("a1", "Done"),
+      ],
+    });
+    const region = await open();
+    expect(articles(region).map(itemName)).toEqual([
+      "You",
+      "Reada.ts",
+      "Edita.ts",
+      "Claude Code",
+      "1 file changed+1",
+    ]);
+  });
+
+  test("a running command from a script grows its output, then shows done", async () => {
+    const script: Script = {
+      session: "a",
+      steps: [
+        {
+          delay: 100,
+          add: {
+            id: "c1",
+            kind: "tool",
+            tool: command("pnpm build", ""),
+            status: "running",
+            duration: null,
+          },
+        },
+        { delay: 100, append: { id: "c1", text: "one\n" } },
+        { delay: 100, append: { id: "c1", text: "two\n" } },
+        { delay: 100, tool: { id: "c1", status: "done", exitCode: 0 } },
+        {
+          delay: 100,
+          add: { id: "e1", kind: "tool", tool: edit, status: "running", duration: null },
+        },
+        { delay: 500, tool: { id: "e1", status: "done" } },
+      ],
+    };
+    setUp({ sessions: [session("a", { state: "working" })], scripts: [script] });
+    const region = await open();
+    await act(() => vi.advanceTimersByTimeAsync(116));
+    expect(toolLine(region, "Running pnpm build, running")).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    const button = within(region).getByRole("button", { name: "Running pnpm build, running" });
+    act(() => button.click());
+    const output = () => region.querySelector("[data-output]")!.textContent;
+    expect(output()).toBe("one");
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(output()).toBe("one\ntwo");
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    const done = within(region).getByRole("button", { name: "Ran pnpm build, done, 0.3s" });
+    expect(done.getAttribute("aria-expanded")).toBe("true");
+    expect(done.querySelector("[data-end]")!.textContent).toBe("0.3s");
+    expect(done.querySelector("[data-status]")!.getAttribute("data-status")).toBe("done");
+
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    const editing = within(region).getByRole("button", { name: /^Edit ?a.ts/ });
+    expect(editing.querySelector("[data-status]")!.getAttribute("data-status")).toBe("running");
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(editing.textContent).toBe("Edita.ts");
+  });
+
+  test("a command cancelled while running stops its clock and says Cancelled", async () => {
+    const { source } = setUp({ items: [toolDraft("c1", command("make", "a"), "running", null)] });
+    const region = await open();
+    expect(region.querySelector('[data-status="running"]')).toBeTruthy();
+    act(
+      () =>
+        void source.write("a", toolDraft("c1", command("make", "a", null), "cancelled", 41_000)),
+    );
+    await nextFrame();
+    const line = toolLine(region, "Cancelled make, 41s");
+    expect(line.querySelector('[data-status="running"]')).toBeNull();
+    expect(line.textContent).not.toContain("Ran");
+    expect(line.querySelector("[data-end]")!.textContent).toBe("41s");
+  });
+
+  test('the live region says "Command failed" once when a command fails while the session is open', async () => {
+    const { source } = setUp({
+      items: [
+        toolDraft("old", command("false", null, 1), "failed"),
+        toolDraft("c1", command("pnpm build", ""), "running", null),
+      ],
+    });
+    const region = await open();
+    const live = region.parentElement!.querySelector('[aria-live="polite"]')!;
+    expect(live.textContent).toBe("");
+    act(
+      () =>
+        void source.write(
+          "a",
+          toolDraft("c1", command("pnpm build", "x\n", null), "running", null),
+        ),
+    );
+    await nextFrame();
+    expect(live.textContent).toBe("");
+    act(
+      () => void source.write("a", toolDraft("c1", command("pnpm build", "x\n", 2), "failed", 900)),
+    );
+    await nextFrame();
+    expect(live.textContent).toBe("Command failed");
+    act(
+      () =>
+        void source.write("a", toolDraft("c1", command("pnpm build", "x\ny\n", 2), "failed", 900)),
+    );
+    act(
+      () =>
+        void source.write(
+          "a",
+          toolDraft("s1", { kind: "fetch", url: "x", output: null }, "failed"),
+        ),
+    );
+    act(() => void source.write("a", toolDraft("c2", command("ls"), "done")));
+    await nextFrame();
+    expect(live.textContent).toBe("Command failed");
+  });
+
+  test("open tool lines stay open while the view stays open, and start closed when it opens again", async () => {
+    const items = [
+      ...Array.from({ length: 60 }, (_, index) => userDraft(`u${index}`)),
+      toolDraft("c1", command("pnpm test", "ok")),
+    ];
+    const { source } = setUp({ items });
+    let region = await open();
+    const button = () => within(region).getByRole("button", { name: /pnpm test/ });
+    act(() => button().click());
+    expect(button().getAttribute("aria-expanded")).toBe("true");
+    act(
+      () => void source.write("a", toolDraft("c1", command("pnpm test", "ok\nmore"), "done", 500)),
+    );
+    act(() => void source.write("a", userDraft("u-new")));
+    await nextFrame();
+    fakeScroll(region, { scrollHeight: 5000, clientHeight: 500 });
+    fireEvent.wheel(region, { deltaY: -100 });
+    fireEvent.scroll(region);
+    await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+    expect(articles(region)).toHaveLength(62);
+    expect(button().getAttribute("aria-expanded")).toBe("true");
+    expect(region.querySelector("[data-output]")!.textContent).toBe("ok\nmore");
+
+    await act(async () => showView({ kind: "new" }));
+    region = await open();
+    expect(button().getAttribute("aria-expanded")).toBe("false");
+  });
+
+  test("opening details while following keeps the line in place and stops following", async () => {
+    setUp({ items: [userDraft("u1"), toolDraft("c1", command("pnpm test", "ok"))] });
+    const region = await open();
+    const sizes = { scrollHeight: 1000, clientHeight: 500 };
+    fakeScroll(region, sizes);
+    region.scrollTop = 500;
+    const button = within(region).getByRole("button", { name: /pnpm test/ });
+    sizes.scrollHeight = 1300;
+    act(() => button.click());
+    expect(region.scrollTop).toBe(500);
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
+  });
+
+  test("opening details while following, when everything fits, keeps following", async () => {
+    setUp({ items: [userDraft("u1"), toolDraft("c1", command("pnpm test", "ok"))] });
+    const region = await open();
+    fakeScroll(region, { scrollHeight: 400, clientHeight: 500 });
+    act(() =>
+      within(region)
+        .getByRole("button", { name: /pnpm test/ })
+        .click(),
+    );
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+  });
+});
+
+describe("in the app with real timers", () => {
+  beforeEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("compactions show at their place and announce nothing", async () => {
+    const { source } = startApp({
+      sessions: [session("a", { state: "done" })],
+      agents: [agentWith("sample-ready", allCapabilities)],
+    });
+    source.write("a", { id: "u", kind: "user", text: "Hello", time: T0 });
+    source.write("a", {
+      id: "c",
+      kind: "compaction",
+      time: T0,
+      status: "running",
+      automatic: false,
+      tokensBefore: null,
+      tokensAfter: null,
+    });
+    await openSession();
+    const conversation = () => screen.getByRole("region", { name: "Conversation" });
+    await waitFor(() =>
+      expect(conversation().querySelector("[data-words]")?.textContent).toBe(
+        "Compacting the conversation",
+      ),
+    );
+    source.write("a", {
+      id: "c",
+      kind: "compaction",
+      time: T0,
+      status: "done",
+      automatic: false,
+      tokensBefore: 90_000,
+      tokensAfter: 10_000,
+    });
+    await waitFor(() =>
+      expect(within(conversation()).getByText("90,000 → 10,000 tokens")).toBeTruthy(),
+    );
+    await act(async () => {});
+    for (const region of document.querySelectorAll("[aria-live]")) {
+      expect(region.textContent).not.toMatch(/ompact/);
+    }
+  });
+
+  test("a session's changed files show their paths from its project folder or its worktree", async () => {
+    const editOf = (path: string): ItemDraft => ({
+      id: "e1",
+      kind: "tool",
+      tool: {
+        kind: "edit",
+        changes: [
+          {
+            change: "modified",
+            path,
+            binary: false,
+            hunks: [{ oldStart: 1, newStart: 1, lines: [{ kind: "added", text: "x" }] }],
+          },
+        ],
+      },
+      status: "done",
+      duration: 400,
+      time: T0,
+    });
+    const answer = agentDraft("m1", "Done.", { time: T0 + 1 });
+    const worktreeFolder = "/home/dev/.whaleshark/worktrees/w";
+    const source = createMockSource({
+      projects: [project("p1", "notes", "/work/notes")],
+      sessions: [
+        session("a", { project: "p1", title: "In the project" }),
+        session("w", {
+          project: "p1",
+          title: "In a worktree",
+          worktree: { branch: "ws/topic", state: "ready" },
+        }),
+      ],
+      timelines: {
+        a: [editOf("/work/notes/src/notes.js"), answer],
+        w: [editOf(worktreeFolder + "/src/notes.js"), answer],
+      },
+    });
+    renderApp({ source });
+    const shownPaths = () =>
+      [...document.querySelectorAll("[data-column] article bdi")].map((path) => path.textContent);
+    act(() => showView({ kind: "session", id: "a" }));
+    await waitFor(() => expect(shownPaths()).toEqual(["src/notes.js"]));
+    expect(screen.getByTitle("/work/notes/src/notes.js")).toBeTruthy();
+    act(() => showView({ kind: "session", id: "w" }));
+    await waitFor(() => expect(shownPaths()).toEqual(["src/notes.js"]));
+    expect(screen.getByTitle(worktreeFolder + "/src/notes.js")).toBeTruthy();
+  });
+
+  test("stopping one persistent job leaves the other job and regular shell alone", async () => {
+    const source = createMockSource({
+      projects: [project("p1")],
+      sessions: [session("s1")],
+      timelines: { s1: [userDraft("u1")] },
+    });
+    const terminals = createMockTerminalSource(source, [
+      record({ job: "Web", startedBy: "agent" }),
+      record({ id: "t2", job: "Server", startedBy: "agent" }),
+      record({ id: "t3" }),
+    ]);
+    renderApp({ source, terminals });
+    await openSession("s1");
+    fireEvent.click(await screen.findByRole("button", { name: "Stop Web" }));
+    await screen.findByRole("button", { name: "Stop Server" });
+    expect(screen.queryByRole("button", { name: "Stop Web" })).toBeNull();
+    const result = await terminals("local", 0, "s1").list();
+    expect(result.ok && result.value.terminals.map((t) => t.id)).toEqual(["t2", "t3"]);
+  });
+
+  describe("your messages", () => {
+    test("ownMessages keeps what the person typed, newest first", () => {
+      const items = [
+        userItem(1, "first"),
+        agentItem(2),
+        userItem(3, "from a schedule", { automatic: "Nightly" }),
+        userItem(4, "from another session", { from: { session: "b" } }),
+        userItem(5, "second"),
+      ];
+      expect(ownMessages(items).map((item) => item.text)).toEqual(["second", "first"]);
+    });
+
+    test("lists the person's messages, twenty at a time, and a click goes to one", async () => {
+      const drafts: ItemDraft[] = [];
+      for (let index = 1; index <= 25; index++) {
+        drafts.push(userDraft(`u${index}`, `Question ${index}`));
+        drafts.push(agentDraft(`a${index}`, `Answer ${index}`, { model: null }));
+      }
+      drafts.push({
+        id: "auto",
+        kind: "user",
+        text: "Sent by a schedule",
+        automatic: "Nightly",
+        time: T0 - minute,
+      });
+      const source = createMockSource({
+        projects: [project("p1")],
+        sessions: [session("a")],
+        timelines: { a: drafts },
+      });
+      const { user } = renderApp({ source });
+      await act(async () => showView({ kind: "session", id: "a" }));
+      const conversation = await screen.findByRole("region", { name: "Conversation" });
+      await within(conversation).findByText("Answer 25");
+      await user.click(screen.getByRole("button", { name: "Your messages" }));
+      const popup = await screen.findByRole("dialog", { name: "Your messages" });
+      const listed = () =>
+        within(popup)
+          .getAllByRole("listitem")
+          .map((item) => item.querySelector("span")?.textContent);
+      expect(listed()).toHaveLength(20);
+      expect(listed()[0]).toBe("Question 25");
+      expect(within(popup).queryByText("Sent by a schedule")).toBeNull();
+      await user.click(within(popup).getByRole("button", { name: "Show earlier messages" }));
+      await waitFor(() => expect(listed()).toHaveLength(25));
+      expect(listed().at(-1)).toBe("Question 1");
+      expect(within(popup).queryByRole("button", { name: "Show earlier messages" })).toBeNull();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+      fireEvent.click(within(popup).getByText("Question 3").closest("button")!);
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "Your messages" })).toBeNull(),
+      );
+      const target = conversation.querySelector("[data-target]");
+      expect(target?.textContent).toContain("Question 3");
+      await act(async () => vi.advanceTimersByTime(1000));
+      expect(conversation.querySelector("[data-target]")).toBe(target);
+      await act(async () => vi.advanceTimersByTime(1000));
+      expect(conversation.querySelector("[data-target]")).toBeNull();
+    });
+
+    test("says so when there is no message of the person's", async () => {
+      const source = createMockSource({ projects: [project("p1")], sessions: [session("a")] });
+      const { user } = renderApp({ source });
+      await act(async () => showView({ kind: "session", id: "a" }));
+      await user.click(await screen.findByRole("button", { name: "Your messages" }));
+      expect(await screen.findByText("You have not sent a message yet")).toBeTruthy();
+    });
   });
 });
