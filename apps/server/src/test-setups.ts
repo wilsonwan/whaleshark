@@ -588,10 +588,6 @@ function onlyOpenCode(
   );
 }
 
-function diskFull(): number {
-  throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
-}
-
 export const filesOnlyAdapter: AgentAdapter = {
   ...fakeAdapter,
   id: "filesonly",
@@ -939,8 +935,6 @@ export const testSetups: Record<string, ServerSetup> = {
   "titles-unpriced": withAdapters([piAdapter(() => piStandIn(undefined, 0, "unpriced"))]),
   "pi-failed-start": withAdapters([piAdapter(() => piStandIn(undefined, 0, "failed-start"))]),
   "pi-tools-refused": withAdapters([piAdapter(() => piStandIn(undefined, 0, "tools-refused"))]),
-  "pi-missing": withAdapters([piAdapter(() => undefined)]),
-  "pi-old": withAdapters([piAdapter(() => piStandIn("1.8.0"))]),
   "pi-signed-out": withAdapters([piAdapter(() => piStandIn("1.10.0", 2))]),
   one: withMigrations([first]),
   three: withMigrations([first, table(2, "two"), table(3, "three")]),
@@ -1010,22 +1004,6 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
-  "disk-full": {
-    migrations,
-    handlers: (parts) =>
-      createHandlers(parts, {
-        maxProjects,
-        maxSessions,
-        idleCloseMs,
-        checkCacheMs,
-        adapters: testAgents,
-        environment: serverEnvironmentReader,
-        dictation: fakeDictation,
-        tools: testTools(),
-        attachments: { write: diskFull },
-      }),
-    hostName: systemHostName,
-  },
   "switch-agent": withAdapters([
     fakeAdapter,
     { ...fakeAdapterWith({}), id: "other", name: "Other agent" },
@@ -1049,34 +1027,11 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
-  "gone-references": {
-    migrations,
-    handlers: (parts) => {
-      parts.db.exec("UPDATE sessions SET agent_reference = 'gone-' || id");
-      return createHandlers(parts, {
-        maxProjects,
-        maxSessions,
-        idleCloseMs,
-        checkCacheMs,
-        adapters: testAgents,
-        environment: serverEnvironmentReader,
-        dictation: fakeDictation,
-        tools: testTools(),
-      });
-    },
-    hostName: systemHostName,
-  },
   "real-four": withMigrations(migrations.slice(0, 4)),
-  "real-five": withMigrations(migrations.slice(0, 5)),
   "real-six": withMigrations(migrations.slice(0, 6)),
-  "real-seven": withMigrations(migrations.slice(0, 7)),
-  "real-eight": withMigrations(migrations.slice(0, 8)),
   "real-nine": withMigrations(migrations.slice(0, 9)),
-  "real-ten": withMigrations(migrations.slice(0, 10)),
   "real-eleven": withMigrations(migrations.slice(0, 11)),
-  "real-twelve": withMigrations(migrations.slice(0, 12)),
-  "real-fourteen": withMigrations(migrations.slice(0, 14)),
-  // The same, on a database that can grow by only 64 pages: a disk that fills while a turn runs.
+  // A database that can grow by only 64 pages: a disk that fills while a turn runs.
   "full-disk": {
     migrations,
     handlers: (parts) => {
@@ -1115,37 +1070,6 @@ export const testSetups: Record<string, ServerSetup> = {
   },
   "small-output": withOutputLimits({ maxHeldOutputBytes: smallOutputLimits.connection }),
   "small-total-output": withOutputLimits({ maxHeldBytes: smallOutputLimits.total }),
-  "few-sessions": {
-    migrations,
-    handlers: (parts) =>
-      createHandlers(parts, {
-        maxProjects,
-        maxSessions: fewSessions,
-        idleCloseMs,
-        checkCacheMs,
-        adapters: testAgents,
-        environment: serverEnvironmentReader,
-        dictation: fakeDictation,
-        tools: testTools(),
-      }),
-    hostName: systemHostName,
-  },
-  "few-queued": {
-    migrations,
-    handlers: (parts) =>
-      createHandlers(parts, {
-        maxProjects,
-        maxSessions,
-        maxQueued: fewQueued,
-        idleCloseMs,
-        checkCacheMs,
-        adapters: testAgents,
-        environment: serverEnvironmentReader,
-        dictation: fakeDictation,
-        tools: testTools(),
-      }),
-    hostName: systemHostName,
-  },
   dictation: {
     migrations,
     handlers: (parts) =>
@@ -1239,30 +1163,18 @@ export const testSetups: Record<string, ServerSetup> = {
         acpStandIn({ version: copilotStandInVersion, capabilities: ["resume", "close", "judge"] }),
     }),
   ]),
-  "acp-load": onlyAcp({ capabilities: ["load", "close"] }),
   "acp-no-close": onlyAcp({ capabilities: ["resume"] }),
   "acp-missing": onlyAcp(null),
   "acp-old": onlyAcp({ version: acpOldStandInVersion }),
-  "acp-unreadable": onlyAcp({ version: "unreadable" }),
   "acp-signed-out": onlyAcp({ signInExit: 1 }),
-  "acp-unknown-sign-in": onlyAcp({ signInExit: 2 }),
   "acp-missing-later-short-cache": onlyAcpChanging(() => undefined, shortCheckCacheMs),
   opencode: onlyOpenCode(),
   "opencode-no-steer": onlyOpenCode("normal", "2.5.1", ["steer"]),
-  "opencode-old": onlyOpenCode("normal", "1.9.0"),
-  "opencode-unknown": onlyOpenCode("normal", "unreadable"),
-  "opencode-missing": onlyOpenCode("missing"),
   "opencode-nonloopback": onlyOpenCode("nonloopback"),
   "opencode-unprotected": onlyOpenCode("unprotected"),
   "opencode-never": onlyOpenCode("never"),
-  "opencode-foreground": onlyOpenCode("foreground", "2.5.1", undefined, scaledClock(10)),
   "opencode-starting": onlyOpenCode("starting", "2.5.1", undefined, scaledClock(10)),
   "opencode-taken": onlyOpenCode("taken"),
-  "claude-code-hold-usage": onlyClaudeCode(
-    () => () => standIn(standInVersion, "hold-usage"),
-    checkCacheMs,
-    scaledClock(10),
-  ),
   "claude-code-ignore-usage-term": onlyClaudeCode(
     () => () => standIn(standInVersion, "ignore-usage-term"),
     checkCacheMs,
@@ -1270,35 +1182,14 @@ export const testSetups: Record<string, ServerSetup> = {
   ),
   "claude-code-missing": onlyClaudeCode(() => () => undefined),
   "claude-code-old": onlyClaudeCode(() => () => standIn(oldStandInVersion)),
-  "claude-code-unreadable": onlyClaudeCode(() => () => standIn("unreadable")),
   "claude-code-signed-out": onlyClaudeCode(() => () => standIn(standInVersion, "signed-out")),
-  "claude-code-unreadable-status": onlyClaudeCode(
-    () => () => standIn(standInVersion, "unreadable"),
-  ),
   "claude-code-missing-later": onlyClaudeCodeChanging(() => undefined),
-  "claude-code-missing-later-short-cache": onlyClaudeCodeChanging(
-    () => undefined,
-    shortCheckCacheMs,
-  ),
   "claude-code-old-later": onlyClaudeCodeChanging(() => standIn(oldStandInVersion)),
-  "claude-code-unreadable-later": onlyClaudeCodeChanging(() => standIn("unreadable")),
   codex: onlyCodex(() => () => codexStandIn(codexStandInVersion)),
-  "codex-missing": onlyCodex(() => () => undefined),
-  "codex-old": onlyCodex(() => () => codexStandIn(oldCodexVersion)),
-  "codex-unreadable": onlyCodex(() => () => codexStandIn("unreadable")),
-  "codex-hanging-version": onlyCodex(() => () => codexStandIn("hang")),
-  "codex-signed-out": onlyCodex(() => () => codexStandIn(codexStandInVersion, "signed-out")),
-  "codex-hanging-status": onlyCodex(() => () => codexStandIn(codexStandInVersion, "hang")),
   "acp-usage": withAdapters([
     acpAdapter(usageHooks, {
       versions: acpVersions,
       locate: () => acpStandIn({ capabilities: ["resume", "close", "conversation"] }),
-    }),
-  ]),
-  "acp-usage-load": withAdapters([
-    acpAdapter(usageHooks, {
-      versions: acpVersions,
-      locate: () => acpStandIn({ capabilities: ["load", "close", "conversation"] }),
     }),
   ]),
   "acp-conversation": withScaledClock((clock) => [
@@ -1309,30 +1200,9 @@ export const testSetups: Record<string, ServerSetup> = {
         acpStandIn({ capabilities: ["resume", "close", "conversation", "delete", "image"] }),
     }),
   ]),
-  "acp-conversation-load": withScaledClock((clock) => [
-    acpAdapter(conversationHooks, {
-      versions: acpVersions,
-      clock,
-      locate: () =>
-        acpStandIn({ capabilities: ["load", "close", "conversation", "delete", "image"] }),
-    }),
-  ]),
-  "acp-steer-keep": withScaledClock((clock) => [
-    acpAdapter(
-      { ...conversationHooks, steer: undefined },
-      {
-        versions: acpVersions,
-        clock,
-        locate: () =>
-          acpStandIn({ capabilities: ["resume", "close", "conversation", "delete", "image"] }),
-      },
-    ),
-  ]),
   "acp-tools": withAcpTools("resume"),
-  "acp-tools-load": withAcpTools("load"),
   "acp-tools-no-http": withAcpTools("no-http"),
   "acp-tools-no-origin": withAcpTools("no-origin"),
-  "acp-tools-missing": withAcpTools("missing"),
   ...Object.fromEntries(
     acpTitleAnswers.map((answer) => ["acp-title-" + answer, withAcpTitle(answer)]),
   ),
