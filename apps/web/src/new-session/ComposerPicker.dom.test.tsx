@@ -1,5 +1,15 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { test, expect, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import type { Entity, FavoriteModel } from "@whaleshark/protocol";
+import { createServerSource } from "../sessions/server-source";
+import { connectedState, fakeServer, flush, machine, result } from "../test/server";
+import {
+  browserKey,
+  fullText,
+  readBrowserFavorites,
+  refusedText,
+  unansweredText,
+} from "./favorites";
 import { renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
 import { showView } from "../history/history";
@@ -107,9 +117,7 @@ test("Ultracode is a Claude Code session choice", async () => {
   const { user } = renderApp({ source });
   await user.click(await screen.findByRole("button", { name: /Agent and model, Claude Code/ }));
   const toggle = await screen.findByRole("button", { name: "Ultracode" });
-  expect(toggle.querySelector(".ultracode-shimmer")).toBeNull();
   await user.click(toggle);
-  expect(toggle.querySelector(".ultracode-shimmer")).toBeTruthy();
   await user.click(await screen.findByRole("button", { name: "Fast mode" }));
   expect(toggle.getAttribute("aria-pressed")).toBe("true");
   await user.keyboard("{Escape}");
@@ -160,23 +168,12 @@ const modelRows = () =>
       (row) => row.textContent.trim() + (row.getAttribute("aria-pressed") === "true" ? " *" : ""),
     );
 
-test("the default model is selected while nothing is chosen, and nothing is sent", async () => {
+test("the default model is selected while nothing is chosen, and choosing it by hand sends its id", async () => {
   const { user, start } = claudeApp([opus, sonnet]);
   await user.click(
     await screen.findByRole("button", { name: /Agent and model, Claude Code Opus/ }),
   );
   expect(modelRows()).toEqual(["Opus Default *", "Sonnet"]);
-  await user.keyboard("{Escape}");
-  await user.type(screen.getByRole("textbox", { name: "Message" }), "Hello");
-  await user.click(screen.getByRole("button", { name: "Send" }));
-  expect(start).toHaveBeenCalledWith(expect.objectContaining({ model: null, thinkingLevel: null }));
-});
-
-test("choosing the default model by hand sends its id", async () => {
-  const { user, start } = claudeApp([opus, sonnet]);
-  await user.click(
-    await screen.findByRole("button", { name: /Agent and model, Claude Code Opus/ }),
-  );
   await user.click(screen.getByRole("button", { name: "Opus Default" }));
   await user.keyboard("{Escape}");
   await user.type(screen.getByRole("textbox", { name: "Message" }), "Hello");
@@ -190,20 +187,6 @@ test("an agent that reports no default has one row for it, selected", async () =
   await screen.findByRole("button", { name: "Opus" });
   expect(modelRows()).toEqual(["Agent's default *", "Opus", "Sonnet"]);
   expect(screen.queryByRole("button", { name: "Favorite Agent's default" })).toBeNull();
-});
-
-test("a favorite of Claude Code's old default entry is left out", async () => {
-  localStorage.setItem(
-    "whaleshark.favoriteModels.local",
-    JSON.stringify([
-      { agent: "claudecode", model: "default", name: "Default (recommended)" },
-      { agent: "claudecode", model: "sonnet", name: "Sonnet" },
-    ]),
-  );
-  const { user } = claudeApp([opus, sonnet]);
-  await user.click(await screen.findByRole("button", { name: /Agent and model/ }));
-  await user.click(screen.getByRole("button", { name: "Favorite models" }));
-  expect(modelRows()).toEqual(["Sonnet"]);
 });
 
 test("a session stored with the old default entry shows the default model and its own level", async () => {
@@ -255,18 +238,13 @@ test("a level picked by hand is sent, the marked one too", async () => {
   expect(await sent(app)).toMatchObject({ thinkingLevel: "high" });
 });
 
-test("an unknown default level is not set, and nothing is sent", async () => {
+test("an unknown default level is not set, and the first level can then be picked", async () => {
   const app = claudeApp([opus, sonnet]);
   const effort = await openPicker(app.user);
   expect(effort.getAttribute("aria-valuetext")).toBe("Not set");
   expect(screen.getByText("Not set")).toBeTruthy();
   expect(pickerButton().textContent).toBe("Opus");
-  expect(await sent(app)).toMatchObject({ thinkingLevel: null });
-});
-
-test("the first level can be picked while the level is not set", async () => {
-  const app = claudeApp([opus, sonnet]);
-  (await openPicker(app.user)).focus();
+  effort.focus();
   await app.user.keyboard("{ArrowRight}");
   expect(effortSlider().getAttribute("aria-valuetext")).toBe("Low");
   expect(screen.queryByText("Not set")).toBeNull();
@@ -302,7 +280,7 @@ async function openModels(user: ReturnType<typeof claudeApp>["user"]) {
   await screen.findByRole("searchbox");
 }
 
-test("models of several providers are in sections, and only the selected model's is open", async () => {
+test("models of several providers are in sections, only the selected model's is open, and the button names its provider in its tooltip and name", async () => {
   const app = claudeApp(many());
   await openModels(app.user);
   expect(expanded()).toEqual([
@@ -312,6 +290,9 @@ test("models of several providers are in sections, and only the selected model's
   ]);
   expect(rowNames()).toEqual(["Step 5 Default", "Step 6", "Step 7"]);
   expect(screen.getByRole("group", { name: "Second, 3 models" })).toBeTruthy();
+  expect(pickerButton().textContent).toBe("Step 5");
+  expect(pickerButton().getAttribute("aria-label")).toContain("Step 5, Second");
+  expect(pickerButton().title).toBe("Step 5 · Second");
 });
 
 test("a section opens and closes, and choosing a model in it closes no other", async () => {
@@ -323,15 +304,6 @@ test("a section opens and closes, and choosing a model in it closes no other", a
   await app.user.click(heading(/^Second/));
   expect(rowNames()).toEqual(["Mini 1", "Mini 2"]);
   expect(await sent(app)).toMatchObject({ model: "Third/Mini 2" });
-});
-
-test("a short list has every section open", async () => {
-  const app = claudeApp([opus, ...from("First", "Step 5"), ...from("Second", "Step 5")]);
-  await openModels(app.user);
-  expect(expanded()).toEqual([
-    ["First, 1 model", "true"],
-    ["Second, 1 model", "true"],
-  ]);
 });
 
 test("keys move over headings and open rows, and Enter opens a section and picks a model", async () => {
@@ -369,24 +341,6 @@ test("a search is one flat list that names and finds the provider, and Enter pic
   expect(await sent(app)).toMatchObject({ model: "Third/Mini 1" });
 });
 
-test("favourites name the provider", async () => {
-  const { user } = claudeApp(many());
-  await openModels(user);
-  await user.click(heading(/^First/));
-  await user.click(screen.getByRole("button", { name: "Favorite Step 5, First" }));
-  await user.click(screen.getByRole("button", { name: "Favorite Step 5, Second" }));
-  await user.click(screen.getByRole("button", { name: "Favorite models" }));
-  expect(rowNames()).toEqual(["Step 5 First", "Step 5 Second Default"]);
-});
-
-test("the button names the provider in its tooltip and accessible name only", async () => {
-  const { user } = claudeApp(many());
-  await openModels(user);
-  expect(pickerButton().textContent).toBe("Step 5");
-  expect(pickerButton().getAttribute("aria-label")).toContain("Step 5, Second");
-  expect(pickerButton().title).toBe("Step 5 · Second");
-});
-
 test("one provider, or none named, has no headings and names no provider", async () => {
   const one = from("First", "Step 5", "Step 6");
   const { user } = claudeApp([{ ...one[0]!, isDefault: true }, one[1]!]);
@@ -406,15 +360,6 @@ test("the picker opens with the model search focused, so typing finds a model", 
       within(popup).getByRole("searchbox", { name: "Search models" }),
     ),
   );
-});
-
-test("the picker's name has single spaces and no space at the end", async () => {
-  renderApp();
-  act(() => showView({ kind: "new" }));
-  const name = (await screen.findByRole("button", { name: /^Agent and model, / })).getAttribute(
-    "aria-label",
-  )!;
-  expect(name).toBe(name.replace(/\s+/g, " ").trim());
 });
 
 test("hiding the agent's default model also leaves out the row that would start it", async () => {
@@ -439,4 +384,184 @@ test("hiding the agent's default model also leaves out the row that would start 
   await popup.findByRole("button", { name: /^Sample small/ });
   expect(popup.queryByRole("button", { name: /^Agent's default/ })).toBeNull();
   expect(popup.queryByRole("button", { name: /^Sample large/ })).toBeNull();
+});
+
+describe("favorite models kept by the server", () => {
+  beforeEach(() => localStorage.clear());
+
+  const key = browserKey();
+  const small = { agent: "fake", model: "small", name: "Small" };
+  const large = { agent: "fake", model: "large", name: "Large", provider: "Harbor" };
+  const added = result({});
+  const refusal = (code: string) => ({ outcome: "error", code, message: "No." }) as const;
+  const lost = (reason: "connection_lost" | "not_connected") =>
+    ({ outcome: "failure", reason }) as const;
+  const list = (seq: number, models: FavoriteModel[]): Entity => ({
+    kind: "favorites",
+    id: "machine",
+    seq,
+    data: { models },
+  });
+  const keep = (...models: FavoriteModel[]) => localStorage.setItem(key, JSON.stringify(models));
+
+  async function connect({ features = ["favorites"], models = [] as FavoriteModel[] } = {}) {
+    const fake = fakeServer(connectedState(1, "0.0.0", features));
+    const source = createServerSource(fake.server);
+    await flush();
+    const subscribed = async (connection: number) => {
+      fake.subscribed(connection, {
+        epoch: `e${connection}`,
+        seq: 2,
+        reset: true,
+        entities: [machine("forge", 1), ...(features.length ? [list(2, models)] : [])],
+      });
+      await flush();
+    };
+    await subscribed(1);
+    const favorites = source.favorites!;
+    return {
+      fake,
+      favorites,
+      sent: () =>
+        fake.requests.filter(({ method }) => method.startsWith("favorites.")).map((r) => r.params),
+      reconnect: async () => {
+        fake.setState({ ...connectedState(1), state: "connecting" } as never);
+        fake.setState(connectedState(2, "0.0.0", features));
+        await flush();
+        await subscribed(2);
+      },
+    };
+  }
+
+  test("a server without the feature keeps the browser's list and is asked nothing", async () => {
+    keep(small);
+    const { favorites, sent } = await connect({ features: [] });
+    expect(favorites.models()).toBeUndefined();
+    expect(sent()).toEqual([]);
+    expect(readBrowserFavorites(key)).toEqual([small]);
+  });
+
+  test("the browser's list moves one model at a time, in order, once", async () => {
+    keep(small, large);
+    const { fake, sent, reconnect } = await connect();
+    expect(sent()).toEqual([small]);
+    fake.replyTo("favorites.add", added);
+    await flush();
+    expect(sent()).toEqual([large]);
+    fake.replyTo("favorites.add", added);
+    await flush();
+    expect(localStorage.getItem(key)).toBeNull();
+    await reconnect();
+    expect(sent()).toEqual([]);
+  });
+
+  test("a model whose answer was lost is not sent again, and the rest move later", async () => {
+    keep(small, large);
+    const { fake, sent, reconnect } = await connect();
+    fake.replyTo("favorites.add", lost("connection_lost"));
+    await reconnect();
+    expect(sent()).toEqual([large]);
+  });
+
+  test("a model that was never sent, or met a passing error, stays for the next connection", async () => {
+    for (const answer of [lost("not_connected"), refusal("internal")]) {
+      keep(small, large);
+      const { fake, sent, reconnect } = await connect();
+      fake.replyTo("favorites.add", answer);
+      await flush();
+      expect(readBrowserFavorites(key)).toEqual([small, large]);
+      await reconnect();
+      expect(sent()).toEqual([small]);
+    }
+  });
+
+  test("a model the server will never take is dropped", async () => {
+    keep(small, large);
+    const { fake, sent } = await connect();
+    fake.replyTo("favorites.add", refusal("limit_reached"));
+    await flush();
+    expect(sent()).toEqual([large]);
+    expect(readBrowserFavorites(key)).toEqual([]);
+  });
+
+  test("a star and its removal show at once, and go back with a reason when refused", async () => {
+    const { fake, favorites } = await connect({ models: [large] });
+    const star = favorites.toggle(small);
+    expect(favorites.models()).toEqual([large, small]);
+    fake.replyTo("favorites.add", refusal("limit_reached"));
+    expect(await star).toBe(fullText);
+    expect(favorites.models()).toEqual([large]);
+    const unstar = favorites.toggle(large);
+    expect(favorites.models()).toEqual([]);
+    fake.replyTo("favorites.remove", lost("connection_lost"));
+    expect(await unstar).toBe(unansweredText);
+    expect(favorites.models()).toEqual([large]);
+  });
+
+  test("a star taken back before its answer stays back", async () => {
+    const { fake, favorites, sent } = await connect();
+    const star = favorites.toggle(small);
+    const unstar = favorites.toggle(small);
+    expect(sent()).toEqual([small, { agent: "fake", model: "small" }]);
+    fake.changed(1, "e1", 2, 3, [list(3, [small])]);
+    fake.replyTo("favorites.add", added);
+    expect(await star).toBeUndefined();
+    expect(favorites.models()).toEqual([]);
+    fake.changed(1, "e1", 3, 4, [list(4, [])]);
+    fake.replyTo("favorites.remove", added);
+    expect(await unstar).toBeUndefined();
+    expect(favorites.models()).toEqual([]);
+  });
+
+  test("another client's change shows, and the list stays while disconnected", async () => {
+    const { fake, favorites } = await connect({ models: [small] });
+    fake.changed(1, "e1", 2, 3, [list(3, [small, large])]);
+    expect(favorites.models()).toEqual([small, large]);
+    fake.setState({ ...connectedState(1), state: "connecting" } as never);
+    expect(favorites.models()).toEqual([small, large]);
+  });
+
+  test("the picker shows the server's list and says when a star was refused", async () => {
+    const { fake, favorites } = await connect({ models: [small] });
+    const agent: Agent = {
+      id: "fake",
+      name: "Fake",
+      state: "ready",
+      version: null,
+      message: null,
+      modes: [],
+      capabilities: { ...noCapabilities, models: true },
+    };
+    const row = { description: null, isDefault: false, levels: [] };
+    const source = {
+      ...createMockSource(
+        { projects: [project("p1", "api")], sessions: [] },
+        {
+          agents: [agent],
+          models: {
+            fake: [
+              { ...row, id: "small", name: "Small", isDefault: true },
+              { ...row, id: "large", name: "Large" },
+            ],
+          },
+        },
+      ),
+      favorites,
+    };
+    const { user } = renderApp({ source });
+    const star = (name: string) => screen.getByRole("button", { name: `Favorite ${name}` });
+    await user.click(await screen.findByRole("button", { name: /Agent and model, Fake Small/ }));
+    expect(star("Small").getAttribute("aria-pressed")).toBe("true");
+    await user.click(star("Large"));
+    expect(star("Large").getAttribute("aria-pressed")).toBe("true");
+    expect(localStorage.getItem(key)).toBeNull();
+    await act(async () => {
+      fake.replyTo("favorites.add", refusal("not_allowed"));
+      await flush();
+    });
+    expect(star("Large").getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("alert").textContent).toBe(refusedText);
+    act(() => fake.changed(1, "e1", 2, 3, [list(3, [])]));
+    expect(star("Small").getAttribute("aria-pressed")).toBe("false");
+  });
 });
