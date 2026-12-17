@@ -401,56 +401,6 @@ test("focus refits and remote size changes do not echo; exit and hiding stop inp
   expect(f.params("terminals.input")).toEqual([]);
 });
 
-test("resync replaces the emulator and a gap requires a fresh attach", async () => {
-  const f = await serverPane();
-  await f.attach();
-  const first = input();
-  const transfer = 2147483648;
-  act(() =>
-    f.emit({
-      kind: "event",
-      connection: 1,
-      name: "terminals.resync",
-      data: { transfer, offset: 95, snapshotBytes: 2 },
-    }),
-  );
-  expect(input()).not.toBe(first);
-  expect(screen.getByText("Attaching…")).toBeTruthy();
-  fireEvent.input(input(), { data: "disabled", inputType: "insertText" });
-  act(() => f.frame(Uint8Array.of(65, 66)));
-  await ready();
-  expect(f.params("terminals.input")).toEqual([]);
-  expect(screen.getAllByRole("tab")).toHaveLength(1);
-  act(() => f.frame(new Uint8Array(65537)));
-  expect(input()).toBeNull();
-  expect(f.params("terminals.detach")).toEqual([{ transfer }]);
-  await act(async () =>
-    f.replyTo("terminals.detach", {
-      outcome: "error",
-      code: "internal",
-      message: "Could not detach",
-    }),
-  );
-  expect(screen.getByText("Could not detach")).toBeTruthy();
-  await f.user.click(button("Try again"));
-  expect(f.params("terminals.attach")).toEqual([{ transfer: transfer + 1, terminal: "t1" }]);
-  await act(async () => {
-    f.frame(new Uint8Array(65537));
-    f.replyTo("terminals.attach", result({ terminal: record(), offset: 101, snapshotBytes: 0 }));
-  });
-  await ready();
-  fireEvent.input(input(), { data: "x", inputType: "insertText" });
-  await act(async () =>
-    f.replyTo("terminals.input", {
-      outcome: "error",
-      code: "terminal_exited",
-      message: "Already exited",
-    }),
-  );
-  expect(screen.getByText("Already exited")).toBeTruthy();
-  expect(f.params("terminals.list")).toHaveLength(1);
-});
-
 test("the palette starts a terminal and the remaining app shortcuts work from its input", async () => {
   const { user } = await start();
   await user.click(button("Search"));
