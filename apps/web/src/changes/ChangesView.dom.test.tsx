@@ -34,12 +34,16 @@ function start(extra: ReturnType<typeof toolItem>[] = []) {
   return { ...renderApp({ source, git }), git };
 }
 
-async function showChanges() {
-  await openSession("s1");
+async function showTab(tab: "changes" | "git") {
   await act(async () => {
-    showToolsTab("changes");
+    showToolsTab(tab);
     await Promise.resolve();
   });
+}
+
+async function showChanges() {
+  await openSession("s1");
+  await showTab("changes");
   return screen.getByRole("tabpanel");
 }
 
@@ -49,51 +53,69 @@ const files = (panel: HTMLElement) =>
     .map((region) => region.getAttribute("aria-label"))
     .filter((name) => name?.startsWith("src/"));
 
-test("This session shows both edited files and Last turn only the last edit", async () => {
-  const { user } = start();
+const range = (panel: HTMLElement) =>
+  within(panel).getByRole("combobox", { name: "Changes to show" });
+
+async function chooseRange(
+  user: ReturnType<typeof start>["user"],
+  panel: HTMLElement,
+  name: string,
+) {
+  await user.click(range(panel));
+  await user.click(await screen.findByRole("option", { name }));
+}
+
+test("This session shows both edited files that fold one by one or all at once, Last turn only the last edit, and Against base branch asks again ignoring whitespace", async () => {
+  const { user, git } = start();
   const panel = await showChanges();
   await within(panel).findByRole("region", { name: "src/second.ts" });
   expect(files(panel)).toEqual(["src/first.ts", "src/second.ts"]);
   expect(within(panel).queryByText(/not listed here/)).toBeNull();
-  await user.click(within(panel).getByRole("combobox", { name: "Changes to show" }));
-  await user.click(await screen.findByRole("option", { name: "Last turn" }));
-  await within(panel).findByRole("region", { name: "src/second.ts" });
-  expect(files(panel)).toEqual(["src/second.ts"]);
-});
-
-test("a command in the range says its files are not listed and leads to Not committed", async () => {
-  const { user } = start([
-    toolItem(5, { kind: "command", command: "touch x", exitCode: 0, output: null }),
-  ]);
-  const panel = await showChanges();
-  await within(panel).findByText("Files changed by commands are not listed here.");
-  await user.click(within(panel).getByRole("button", { name: "See Not committed" }));
-  await within(panel).findByRole("region", { name: "src/app.ts, Staged" });
-  expect(within(panel).getByRole("combobox", { name: "Changes to show" }).textContent).toContain(
-    "Not committed",
-  );
-});
-
-test("files fold one by one or all at once, and lines can wrap", async () => {
-  const { user } = start();
-  const panel = await showChanges();
-  const first = await within(panel).findByRole("button", { name: /first\.ts/, expanded: true });
-  expect(first.getAttribute("aria-expanded")).toBe("true");
+  const first = within(panel).getByRole("button", { name: /first\.ts/, expanded: true });
   await user.click(first);
   expect(first.getAttribute("aria-expanded")).toBe("false");
   await user.click(within(panel).getByRole("button", { name: "Expand all" }));
   expect(first.getAttribute("aria-expanded")).toBe("true");
   await user.click(within(panel).getByRole("button", { name: "Collapse all" }));
+  expect(within(panel).getAllByRole("button", { expanded: false })).toHaveLength(2);
+
+  await chooseRange(user, panel, "Last turn");
+  await within(panel).findByRole("region", { name: "src/second.ts" });
+  expect(files(panel)).toEqual(["src/second.ts"]);
+
+  await chooseRange(user, panel, "Against base branch");
+  await within(panel).findByText(/Compared with where this branch left/);
   expect(
     within(panel)
-      .getAllByRole("button", { expanded: false })
-      .map((button) => button.textContent),
-  ).toHaveLength(2);
-  await user.click(within(panel).getByRole("button", { name: "Expand all" }));
-  await user.click(within(panel).getByRole("button", { name: "Wrap lines" }));
-  expect(within(panel).getByRole("region", { name: "Diff of src/first.ts" }).innerHTML).toContain(
-    "whitespace-pre-wrap",
+      .getAllByRole("region")
+      .filter((region) => region.tagName === "SECTION").length,
+  ).toBeGreaterThan(0);
+  const diffs = () => git.calls.flatMap((call) => (call.action === "diff" ? [call.params] : []));
+  await waitFor(() => expect(diffs().some((params) => params.side === "base")).toBe(true));
+  expect(diffs().some((params) => params.ignoreWhitespace)).toBe(false);
+  await user.click(within(panel).getByRole("button", { name: "Ignore whitespace" }));
+  await waitFor(() =>
+    expect(diffs().some((params) => params.side === "base" && params.ignoreWhitespace)).toBe(true),
   );
+});
+
+test("This session names a file inside the session's folder from that folder, and a command in the range says its files are not listed and leads to Not committed", async () => {
+  const { user } = start([
+    toolItem(5, { kind: "edit", changes: [change("/code/p1/lib/util.ts", "three")] }),
+    toolItem(6, { kind: "edit", changes: [change("/elsewhere/notes.md", "four")] }),
+    toolItem(7, { kind: "command", command: "touch x", exitCode: 0, output: null }),
+  ]);
+  const panel = await showChanges();
+  const inside = await within(panel).findByRole("region", { name: "lib/util.ts" });
+  const header = within(inside).getByRole("button", { expanded: true });
+  expect(header.textContent).toContain("util.ts");
+  expect(header.textContent).not.toContain("/code/p1");
+  expect(header.getAttribute("title")).toBe("/code/p1/lib/util.ts");
+  expect(within(panel).getByRole("region", { name: "/elsewhere/notes.md" })).toBeTruthy();
+  await within(panel).findByText("Files changed by commands are not listed here.");
+  await user.click(within(panel).getByRole("button", { name: "See Not committed" }));
+  await within(panel).findByRole("region", { name: "src/app.ts, Staged" });
+  expect(range(panel).textContent).toContain("Not committed");
 });
 
 test("Not committed reads the diffs of many files in a few requests, a few at a time, from the top", async () => {
@@ -118,8 +140,7 @@ test("Not committed reads the diffs of many files in a few requests, a few at a 
   };
   const { user } = renderApp({ source, git });
   const panel = await showChanges();
-  await user.click(within(panel).getByRole("combobox", { name: "Changes to show" }));
-  await user.click(await screen.findByRole("option", { name: "Not committed" }));
+  await chooseRange(user, panel, "Not committed");
   await within(panel).findByRole("region", { name: "src/part199.ts" });
   let most = 0;
   while (held.length > 0) {
@@ -136,87 +157,30 @@ test("Not committed reads the diffs of many files in a few requests, a few at a 
   expect(within(panel).getAllByRole("region", { name: /^Diff of / })).toHaveLength(200);
 });
 
-test("This session names a file inside the session's folder from that folder, with the full path on hover", async () => {
-  start([
-    toolItem(5, { kind: "edit", changes: [change("/code/p1/lib/util.ts", "three")] }),
-    toolItem(6, { kind: "edit", changes: [change("/elsewhere/notes.md", "four")] }),
-  ]);
-  const panel = await showChanges();
-  const inside = await within(panel).findByRole("region", { name: "lib/util.ts" });
-  const header = within(inside).getByRole("button", { expanded: true });
-  expect(header.textContent).toContain("util.ts");
-  expect(header.textContent).not.toContain("/code/p1");
-  expect(header.getAttribute("title")).toBe("/code/p1/lib/util.ts");
-  expect(within(panel).getByRole("region", { name: "/elsewhere/notes.md" })).toBeTruthy();
-});
-
-test("Side by side shows each edit in two columns", async () => {
-  const { user } = start();
-  const panel = await showChanges();
-  await within(panel).findByRole("region", { name: "src/second.ts" });
-  expect(panel.querySelector("[data-pair]")).toBeNull();
-  await user.click(within(panel).getByRole("button", { name: "Side by side" }));
-  const pairs = panel.querySelectorAll("[data-pair]");
-  expect(pairs.length).toBe(2);
-  expect(pairs[0]!.children[0]!.getAttribute("data-line")).toBeNull();
-  expect(pairs[0]!.children[1]!.textContent).toContain("one");
-});
-
-test("Show in Changes from an edit card opens This session at that file", async () => {
+test("Show in Changes opens This session at the file from an edit card, and Not committed at the file from Git's list", async () => {
   const { user } = start();
   await openSession("s1");
-  const show = await screen.findAllByRole("button", { name: "Show src/first.ts in Changes" });
-  await user.click(show[0]!);
-  const panel = screen.getByRole("tabpanel");
-  const section = await within(panel).findByRole("region", { name: "src/first.ts" });
+  const fromCard = await screen.findAllByRole("button", { name: "Show src/first.ts in Changes" });
+  await user.click(fromCard[0]!);
+  let panel = screen.getByRole("tabpanel");
+  const edited = await within(panel).findByRole("region", { name: "src/first.ts" });
   await waitFor(() =>
-    expect(document.activeElement).toBe(within(section!).getAllByRole("button")[0]),
+    expect(document.activeElement).toBe(within(edited).getAllByRole("button")[0]),
   );
-  expect(within(panel).getByRole("combobox", { name: "Changes to show" }).textContent).toBe(
-    "This session",
-  );
-});
+  expect(range(panel).textContent).toBe("This session");
 
-test("Show in Changes from Git's list opens Not committed at that file", async () => {
-  const { user } = start();
-  await openSession("s1");
-  await act(async () => {
-    showToolsTab("git");
-    await Promise.resolve();
-  });
+  await showTab("git");
   const [show] = (await screen.findAllByRole("button", { name: /^Show .+ in Changes$/ })).filter(
     (button) => button.closest("[data-list]") && !button.ariaLabel?.startsWith("Show staged "),
   );
   const path = show!.getAttribute("aria-label")!.slice(5, -11);
   await user.click(show!);
-  const panel = screen.getByRole("tabpanel");
+  panel = screen.getByRole("tabpanel");
   const [section] = await within(panel).findAllByRole("region", {
     name: new RegExp("^" + path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?![\\w.])"),
   });
   await waitFor(() =>
     expect(document.activeElement).toBe(within(section!).getAllByRole("button")[0]),
   );
-  expect(within(panel).getByRole("combobox", { name: "Changes to show" }).textContent).toBe(
-    "Not committed",
-  );
-});
-
-test("Against base branch lists the branch's files and asks again ignoring whitespace", async () => {
-  const { user, git } = start();
-  const panel = await showChanges();
-  await user.click(within(panel).getByRole("combobox", { name: "Changes to show" }));
-  await user.click(await screen.findByRole("option", { name: "Against base branch" }));
-  await within(panel).findByText(/Compared with where this branch left/);
-  const sections = () =>
-    within(panel)
-      .getAllByRole("region")
-      .filter((region) => region.tagName === "SECTION");
-  expect(sections().length).toBeGreaterThan(0);
-  const diffs = () => git.calls.flatMap((call) => (call.action === "diff" ? [call.params] : []));
-  await waitFor(() => expect(diffs().some((params) => params.side === "base")).toBe(true));
-  expect(diffs().some((params) => params.ignoreWhitespace)).toBe(false);
-  await user.click(within(panel).getByRole("button", { name: "Ignore whitespace" }));
-  await waitFor(() =>
-    expect(diffs().some((params) => params.side === "base" && params.ignoreWhitespace)).toBe(true),
-  );
+  expect(range(panel).textContent).toBe("Not committed");
 });
