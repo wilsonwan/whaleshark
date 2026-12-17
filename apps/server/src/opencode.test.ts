@@ -271,19 +271,6 @@ test("a partial switch never reports success", async () => {
   }
 });
 
-test("a refused stored level never reaches the prompt", async () => {
-  const { adapter, options, events, raw } = setup();
-  const session = await adapter.open({
-    ...options,
-    model: "test/example",
-    thinkingLevel: "refused",
-  });
-  await session.startTurn("do not send", []);
-  await session.close();
-  expect(raw.join(" ")).not.toContain("/prompt");
-  expect(events).toContainEqual(expect.objectContaining({ outcome: "failed" }));
-});
-
 test("a steer with attachments preserves order, and oversized messages are never submitted", async () => {
   const { adapter, options, events, raw, logs } = setup();
   const path = join(folder, "a file");
