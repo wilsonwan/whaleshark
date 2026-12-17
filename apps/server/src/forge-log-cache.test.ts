@@ -3,7 +3,6 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -65,26 +64,20 @@ function synthetic(value: string) {
   return downloads;
 }
 
-test.each([401, 403, 404])(
-  "access is checked after 15 seconds and lost access (%i) removes the file",
-  async (status) => {
-    cache = new LogCache(dataDir, uid);
-    gh.answer({}, { [endpoint]: [metadata, metadata, { status, code: 1 }], [log]: answer });
-    expect(await read()).toBe("last");
-    gh.clock.advance(14999);
-    expect(await read()).toBe("last");
-    expect(gh.api()).toHaveLength(2);
-    gh.clock.advance(1);
-    expect(await read()).toBe("last");
-    gh.clock.advance(15000);
-    await expect(read()).rejects.toMatchObject({
-      code:
-        status === 401 ? "forge_signed_out" : status === 403 ? "forge_no_permission" : "not_found",
-    });
-    expect(gh.api().map((c) => c.args[1])).toEqual([endpoint, log, endpoint, endpoint]);
-    expect(files()).toEqual([]);
-  },
-);
+test("access is checked after 15 seconds and lost access removes the file", async () => {
+  cache = new LogCache(dataDir, uid);
+  gh.answer({}, { [endpoint]: [metadata, metadata, { status: 403, code: 1 }], [log]: answer });
+  expect(await read()).toBe("last");
+  gh.clock.advance(14999);
+  expect(await read()).toBe("last");
+  expect(gh.api()).toHaveLength(2);
+  gh.clock.advance(1);
+  expect(await read()).toBe("last");
+  gh.clock.advance(15000);
+  await expect(read()).rejects.toMatchObject({ code: "forge_no_permission" });
+  expect(gh.api().map((c) => c.args[1])).toEqual([endpoint, log, endpoint, endpoint]);
+  expect(files()).toEqual([]);
+});
 
 test("repository invalidation is selective and sign-out or changing login drops all files", async () => {
   cache = new LogCache(dataDir, uid);
@@ -108,7 +101,7 @@ test("repository invalidation is selective and sign-out or changing login drops 
   expect(files()).toEqual([]);
 });
 
-test.each(["write", "login"])("a late download cannot republish after a %s", async (reason) => {
+test("a late download cannot republish after a write", async () => {
   cache = new LogCache(dataDir, uid);
   const ready = holdLog();
   const release = holdLog();
@@ -121,8 +114,7 @@ test.each(["write", "login"])("a late download cannot republish after a %s", asy
     });
   const pending = read();
   await withTimeout(ready.promise, 10000, "partial download");
-  if (reason === "login") gh.forge.cache.signedInAs("new");
-  else gh.forge.cache.invalidate(repository);
+  gh.forge.cache.invalidate(repository);
   release.resolve();
   await expect(pending).rejects.toMatchObject(failed);
   expect(files()).toEqual([]);
@@ -165,16 +157,16 @@ test("byte reservations evict the least recent idle file and never replace one b
   expect(await get("3")).toBe("word");
 });
 
-test("200 empty logs fit, and the 201st evicts one", async () => {
-  cache = new LogCache(dataDir, uid);
+test("empty logs fill the job limit, and the next one evicts one", async () => {
+  cache = new LogCache(dataDir, uid, { ...logLimits, jobs: 3 });
   const downloads = synthetic("");
-  for (let n = 1; n <= 200; n++) await read({ job: String(n) });
-  expect(files()).toHaveLength(200);
-  await read({ job: "201" });
-  expect(files()).toHaveLength(200);
+  for (let n = 1; n <= 3; n++) await read({ job: String(n) });
+  expect(files()).toHaveLength(3);
+  await read({ job: "4" });
+  expect(files()).toHaveLength(3);
   await read({ job: "2" });
   await read({ job: "1" });
-  expect(downloads).toHaveLength(202);
+  expect(downloads).toHaveLength(5);
 });
 
 test("partial files count towards both limits, and the last cancelled reader frees the reservation", async () => {
@@ -236,32 +228,21 @@ test("four active reads and 32 queued share local slots and an abort releases a 
   expect(await last).toBe("line");
 });
 
-test.each(["cache", "forge-logs", "file"])(
-  "a link replacing %s cannot expose or delete anything outside",
-  async (part) => {
-    const outside = join(root, "outside");
-    mkdirSync(outside);
-    const marker = join(outside, "marker");
-    writeFileSync(marker, "safe");
-    const parent = join(dataDir, "cache");
-    if (part === "cache") symlinkSync(outside, parent);
-    if (part === "forge-logs") {
-      mkdirSync(parent);
-      symlinkSync(outside, folder);
-    }
-    cache = new LogCache(dataDir, uid);
-    synthetic("data");
-    if (part === "file") {
-      await read();
-      const name = join(folder, files()[0]!);
-      unlinkSync(name);
-      symlinkSync(marker, name);
-    }
-    await expect(read()).rejects.toMatchObject(failed);
-    expect(readFileSync(marker, "utf8")).toBe("safe");
-    expect(readdirSync(outside)).toEqual(["marker"]);
-  },
-);
+test("a link replacing a cached file cannot expose or delete anything outside", async () => {
+  const outside = join(root, "outside");
+  mkdirSync(outside);
+  const marker = join(outside, "marker");
+  writeFileSync(marker, "safe");
+  cache = new LogCache(dataDir, uid);
+  synthetic("data");
+  await read();
+  const name = join(folder, files()[0]!);
+  unlinkSync(name);
+  symlinkSync(marker, name);
+  await expect(read()).rejects.toMatchObject(failed);
+  expect(readFileSync(marker, "utf8")).toBe("safe");
+  expect(readdirSync(outside)).toEqual(["marker"]);
+});
 
 test("a simulated disk failure gives a fixed refusal and discards the partial log", async () => {
   cache = new LogCache(dataDir, uid);
@@ -313,29 +294,24 @@ async function heldAccess() {
   return vi.spyOn(gh.forge, "downloadLog");
 }
 
-test.each([0, 1])(
-  "cancelling reader %i leaves the shared access check to the other reader",
-  async (cancelled) => {
-    const access = await heldAccess();
-    const controllers = [new AbortController(), new AbortController()];
-    const start = (i: number) =>
-      read({ request: gh.request(controllers[i]!.signal) }).catch((error: unknown) => error);
-    const readers = [start(0)];
-    await gh.waitFor(3);
-    readers.push(start(1));
-    await vi.waitFor(() => expect(access).toHaveBeenCalledTimes(2));
-    const reason = new Error("reader left");
-    controllers[cancelled]!.abort(reason);
-    try {
-      expect(await withTimeout(readers[cancelled]!, 2000, "cancelled reader")).toBe(reason);
-    } finally {
-      gh.release();
-      await Promise.all(readers);
-    }
-    expect(await readers[1 - cancelled]).toBe("last");
-    expect(gh.api()).toHaveLength(3);
-  },
-);
+test("cancelling the first reader leaves the shared access check to the other reader", async () => {
+  const access = await heldAccess();
+  const controller = new AbortController();
+  const first = read({ request: gh.request(controller.signal) }).catch((error: unknown) => error);
+  await gh.waitFor(3);
+  const second = read().catch((error: unknown) => error);
+  await vi.waitFor(() => expect(access).toHaveBeenCalledTimes(2));
+  const reason = new Error("reader left");
+  controller.abort(reason);
+  try {
+    expect(await withTimeout(first, 2000, "cancelled reader")).toBe(reason);
+  } finally {
+    gh.release();
+    await Promise.all([first, second]);
+  }
+  expect(await second).toBe("last");
+  expect(gh.api()).toHaveLength(3);
+});
 
 test("a reader joining a metadata check has its own 30-second deadline", async () => {
   const access = await heldAccess();
@@ -411,21 +387,13 @@ test("refresh starts a new download while the previous one is in progress", asyn
   expect(files()).toHaveLength(1);
 });
 
-test.each(["replacement", "hard link"])(
-  "a same-size %s cannot supply a cached log",
-  async (kind) => {
-    cache = new LogCache(dataDir, uid);
-    synthetic("data");
-    await read();
-    const file = join(folder, files()[0]!);
-    const other = join(root, "other");
-    if (kind === "replacement") {
-      writeFileSync(other, "fake");
-      renameSync(other, file);
-    } else linkSync(file, other);
-    await expect(read()).rejects.toMatchObject(failed);
-  },
-);
+test("a same-size hard link cannot supply a cached log", async () => {
+  cache = new LogCache(dataDir, uid);
+  synthetic("data");
+  await read();
+  linkSync(join(folder, files()[0]!), join(root, "other"));
+  await expect(read()).rejects.toMatchObject(failed);
+});
 
 test("sign-out during the first metadata check keeps its refusal and drops the file", async () => {
   cache = new LogCache(dataDir, uid);

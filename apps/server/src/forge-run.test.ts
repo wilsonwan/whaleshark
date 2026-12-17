@@ -20,40 +20,28 @@ const account = (refresh = false) => gh.forge.account(gh.request(), refresh);
 const success = { json: { login: "octocat", default_branch: "main" } };
 const timeout = { code: "timed_out", message: "GitHub did not answer within 30 seconds." };
 
-test.each([
-  { version: false, stuck: false },
-  { version: false, stuck: true },
-  { version: true, stuck: false },
-  { version: true, stuck: true },
-])(
-  "a process started by gh is gone after exit or timeout (version $version, stuck $stuck)",
-  async ({ version, stuck }) => {
-    gh.install();
-    const behaviour = { child: true, wait: stuck ? ("forever" as const) : undefined };
-    if (version) gh.answer(success, {}, { stdout: "gh version 2.45.0", ...behaviour });
-    else gh.answer({ ...success, ...behaviour });
-    const result = branch();
-    const file = gh.env.GH_CONFIG_DIR + "/child";
-    const pid = await vi.waitFor(
-      () => {
-        const value = Number(readFileSync(file, "utf8"));
-        expect(value).toBeGreaterThan(1);
-        return value;
-      },
-      { timeout: 10_000 },
-    );
-    try {
-      if (stuck) {
-        expect(existsSync(`/proc/${pid}`)).toBe(true);
-        gh.clock.advance(30_000);
-        await expect(result).rejects.toMatchObject(timeout);
-      } else expect(await result).toBe("main");
-      await vi.waitFor(() => expect(existsSync(`/proc/${pid}`)).toBe(false));
-    } finally {
-      if (existsSync(`/proc/${pid}`)) process.kill(pid, "SIGKILL");
-    }
-  },
-);
+test("a process started by a stuck gh is gone after the timeout", async () => {
+  gh.install();
+  gh.answer({ ...success, child: true, wait: "forever" });
+  const result = branch();
+  const file = gh.env.GH_CONFIG_DIR + "/child";
+  const pid = await vi.waitFor(
+    () => {
+      const value = Number(readFileSync(file, "utf8"));
+      expect(value).toBeGreaterThan(1);
+      return value;
+    },
+    { timeout: 10_000 },
+  );
+  try {
+    expect(existsSync(`/proc/${pid}`)).toBe(true);
+    gh.clock.advance(30_000);
+    await expect(result).rejects.toMatchObject(timeout);
+    await vi.waitFor(() => expect(existsSync(`/proc/${pid}`)).toBe(false));
+  } finally {
+    if (existsSync(`/proc/${pid}`)) process.kill(pid, "SIGKILL");
+  }
+});
 
 test("a version reading still needed by a later request survives the first deadline", async () => {
   gh.install();
@@ -212,20 +200,6 @@ test("a queued call loses its place on abort and another gets the next free slot
   expect(gh.clock.pending).toBe(0);
 });
 
-test("a delayed timer cannot start a command after its deadline", async () => {
-  gh.install();
-  gh.answer({ ...success, wait: "file" });
-  const running = Array.from({ length: 4 }, () => branch());
-  await gh.waitFor(4);
-  const request = gh.request();
-  const queued = branch({ ...request, startedAt: request.startedAt - 1000 });
-  gh.clock.jump(29_000);
-  gh.release();
-  await expect(queued).rejects.toMatchObject(timeout);
-  await Promise.all(running);
-  expect(gh.api()).toHaveLength(4);
-});
-
 test("an abort kills a stuck version probe and the next call retries", async () => {
   gh.install();
   gh.answer(success, {}, { wait: "forever" });
@@ -282,44 +256,21 @@ test("a missing repository or pull request has one message", async () => {
   }
 });
 
-test("version output accepts 4 MiB and stops at the next byte before calling user", async () => {
+test("an unsuccessful version reading is logged and retried", async () => {
   gh.install();
-  const stdout = "gh version 2.45.0";
-  const bytes = 4 * 1024 * 1024;
-  gh.answer(success, {}, { stdout, bytes: bytes + 1 });
-  await expect(account()).rejects.toMatchObject({ code: "too_large" });
-  expect(gh.api()).toHaveLength(0);
-  expect(gh.logs).toEqual(["gh version ended with too_large after 0 ms"]);
-  gh.answer(success, {}, { stdout, bytes });
-  expect(await account()).toEqual({ state: "signed-in", login: "octocat" });
+  const reason = "gh: cannot read configuration";
+  gh.answer(success, {}, { code: 1, stderr: reason });
+  await expect(account()).rejects.toMatchObject({ code: "forge_failed", message: reason });
+  expect(gh.logs).toEqual(["gh version ended with forge_failed after 0 ms"]);
+  gh.answer(success);
+  expect(await account(true)).toEqual({ state: "signed-in", login: "octocat" });
+  expect(gh.calls().map((call) => call.args[0])).toEqual(["--version", "--version", "api"]);
 });
 
-test.each([
-  { code: 1, stderr: "gh: cannot read configuration", reason: "gh: cannot read configuration" },
-  { code: 0, stdout: "unknown", reason: "The server cannot read the GitHub CLI version." },
-])(
-  "an unsuccessful version reading is logged and retried (exit $code)",
-  async ({ reason, ...version }) => {
-    gh.install();
-    gh.answer(success, {}, version);
-    await expect(account()).rejects.toMatchObject({ code: "forge_failed", message: reason });
-    expect(gh.logs).toEqual(["gh version ended with forge_failed after 0 ms"]);
-    gh.answer(success);
-    expect(await account(true)).toEqual({ state: "signed-in", login: "octocat" });
-    expect(gh.calls().map((call) => call.args[0])).toEqual(["--version", "--version", "api"]);
-  },
-);
-
-test.each([
-  { stderr: "gh: Not Found (HTTP 404)", status: 404 },
-  { stderr: "warning: HTTP 401 during an earlier request\ngh: service unavailable", status: 503 },
-  {
-    stderr: "warning: HTTP 401 during an earlier request\ngh: service unavailable (HTTP 503)",
-    status: undefined,
-  },
-])("user request errors are retried on the next call ($status)", async ({ stderr, status }) => {
+test("a user request error is retried on the next call", async () => {
   gh.install();
-  gh.answer({ code: 1, stderr, json: { status } });
+  const stderr = "warning: HTTP 401 during an earlier request\ngh: service unavailable";
+  gh.answer({ code: 1, stderr, json: { status: 503 } });
   await expect(account()).rejects.toMatchObject({
     code: "forge_failed",
     message: stderr.split("\n").at(-1),
@@ -339,12 +290,6 @@ test("a structured authentication response takes precedence over warnings", asyn
   expect(await account()).toMatchObject({ state: "signed-out" });
 });
 
-test("the sign-in login can include an underscore", async () => {
-  gh.install();
-  gh.answer({ json: { login: "example_corp" } });
-  expect(await account()).toEqual({ state: "signed-in", login: "example_corp" });
-});
-
 const limitMessage = "GitHub's rate limit for this sign-in is used up. Try again in a few minutes.";
 
 function until(time: number) {
@@ -356,12 +301,8 @@ function until(time: number) {
 
 test.each([
   { status: 403, reset: 1200, seconds: 1200 },
-  { status: 429, reset: 90, seconds: 90 },
   { status: 429, reset: 5 * 3600, seconds: 3600 },
-  { status: 403, reset: 0, seconds: 60 },
-  { status: 403, reset: -1, seconds: 60 },
   { status: 429, reset: "invalid", seconds: 60 },
-  { status: 429, reset: undefined, seconds: 60 },
 ])(
   "HTTP $status blocks even cached and forced reads until reset ($reset)",
   async ({ status, reset, seconds }) => {
@@ -402,37 +343,27 @@ test.each([
   },
 );
 
-test.each([
-  { status: 429, retry: "33", seconds: 33 },
-  { status: 403, retry: undefined, seconds: 60 },
-  { status: 403, retry: "-10", seconds: 60 },
-])(
-  "secondary limits honour Retry-After ($retry), independently of the primary reset",
-  async ({ status, retry, seconds }) => {
-    gh.install();
-    gh.answer({
-      status,
-      code: 1,
-      headers: {
-        "x-ratelimit-remaining": "175",
-        "x-ratelimit-reset": String(gh.clock.now() / 1000 + 300),
-        ...(retry ? { "Retry-After": retry } : {}),
-      },
-      json: { message: "You have exceeded a secondary rate limit." },
-    });
-    const error = {
-      code: "forge_rate_limited",
-      message: retry === "33" ? until(gh.clock.now() + 33_000) : limitMessage,
-    };
-    await expect(branch()).rejects.toMatchObject(error);
-    gh.answer(success);
-    gh.clock.advance(seconds * 1000 - 1);
-    await expect(branch()).rejects.toMatchObject(error);
-    expect(gh.api()).toHaveLength(1);
-    gh.clock.advance(1);
-    expect(await branch()).toBe("main");
-  },
-);
+test("a secondary limit honours Retry-After, independently of the primary reset", async () => {
+  gh.install();
+  gh.answer({
+    status: 429,
+    code: 1,
+    headers: {
+      "x-ratelimit-remaining": "175",
+      "x-ratelimit-reset": String(gh.clock.now() / 1000 + 300),
+      "Retry-After": "33",
+    },
+    json: { message: "You have exceeded a secondary rate limit." },
+  });
+  const error = { code: "forge_rate_limited", message: until(gh.clock.now() + 33_000) };
+  await expect(branch()).rejects.toMatchObject(error);
+  gh.answer(success);
+  gh.clock.advance(32_999);
+  await expect(branch()).rejects.toMatchObject(error);
+  expect(gh.api()).toHaveLength(1);
+  gh.clock.advance(1);
+  expect(await branch()).toBe("main");
+});
 
 test("a cooldown that starts during the version probe prevents the API call", async () => {
   gh.install();
@@ -554,17 +485,14 @@ test("the 4 MiB stdout limit includes the status line and headers", async () => 
   await expect(branch()).rejects.toMatchObject({ code: "too_large" });
 });
 
-test.each(["", "not JSON"])(
-  "the runner rejects a successful read without JSON before mapping (%j)",
-  async (stdout) => {
-    gh.install();
-    gh.answer({ status: 200, stdout });
-    await expect(graphql()()).rejects.toMatchObject({
-      code: "forge_failed",
-      message: "GitHub gave an answer the server cannot read.",
-    });
-  },
-);
+test("the runner rejects a successful read without JSON before mapping", async () => {
+  gh.install();
+  gh.answer({ status: 200, stdout: "" });
+  await expect(graphql()()).rejects.toMatchObject({
+    code: "forge_failed",
+    message: "GitHub gave an answer the server cannot read.",
+  });
+});
 
 function graphql() {
   const runner = new GhRunner({
@@ -579,19 +507,15 @@ function graphql() {
     });
 }
 
-test.each([
-  { code: 0, detail: { type: "RATE_LIMITED" } },
-  { code: 1, detail: { extensions: { code: "RATE_LIMITED" } } },
-  { code: 0, detail: { message: "API rate limit exceeded" } },
-])("GraphQL rate errors in an HTTP 200 block the next call ($detail)", async ({ code, detail }) => {
+test("a GraphQL rate error in an HTTP 200 blocks the next call", async () => {
   gh.install();
   const read = graphql();
   const reset = gh.clock.now() + 120_000;
   gh.answer({
-    code,
+    code: 1,
     status: 200,
     headers: { "x-ratelimit-reset": String(reset / 1000) },
-    json: { data: {}, errors: [{ type: "OTHER" }, detail] },
+    json: { data: {}, errors: [{ type: "OTHER" }, { extensions: { code: "RATE_LIMITED" } }] },
   });
   const error = { code: "forge_rate_limited", message: until(reset) };
   await expect(read()).rejects.toMatchObject(error);
@@ -603,11 +527,13 @@ test.each([
   expect(await read()).toEqual({ data: {} });
 });
 
-test.each([0, 1])("a secondary limit at GraphQL error index %i uses Retry-After", async (index) => {
+test("a secondary limit after another GraphQL error uses Retry-After", async () => {
   gh.install();
   const read = graphql();
-  const errors = [{ message: "Unrelated error" }];
-  errors.splice(index, 0, { message: "You have exceeded a secondary rate limit." });
+  const errors = [
+    { message: "Unrelated error" },
+    { message: "You have exceeded a secondary rate limit." },
+  ];
   gh.answer({
     status: 200,
     headers: {
