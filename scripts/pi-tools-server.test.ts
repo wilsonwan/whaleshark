@@ -72,7 +72,23 @@ async function open(setup = "pi") {
   return { server, client, session, project, items, grant, privateOutput };
 }
 
-test("an untrusted session keeps its grant private and replaces it on resume independently of a neighbour", async () => {
+test("refusal gives one warning across two turns", async () => {
+  const { server, client, session, items } = await open("pi-tools-refused");
+  for (const text of ["tools-refused", "history"])
+    expect(await turn(client, session, text)).toBe("done");
+  const warning = "Pi could not load Whaleshark's tools for this session.";
+  expect((await items()).filter((i) => i.kind === "notice")).toMatchObject([{ text: warning }]);
+  expect(server.stderr().split(warning)).toHaveLength(2);
+});
+
+test("a token echoed on failed startup is scrubbed and revoked", async () => {
+  const { client, session, grant, privateOutput } = await open("pi-failed-start");
+  expect(await turn(client, session, "start")).toBe("error");
+  expect(await (await grant()).status()).toBe(401);
+  await privateOutput();
+});
+
+test("untrusted Pi sessions keep the tools token private through grants, resume, loaded tools, dialogs and output", async () => {
   const { server, client, session, project, items, grant, privateOutput } = await open();
   expect(await turn(client, session, "mcp-message")).toBe("done");
   const first = await grant();
@@ -104,28 +120,10 @@ test("an untrusted session keeps its grant private and replaces it on resume ind
   expect(first.token === resumed.token).toBe(false);
   expect(await first.status()).toBe(401);
   expect(await second.status()).toBe(415);
-  await privateOutput();
-});
 
-test("refusal gives one warning across two turns", async () => {
-  const { server, client, session, items } = await open("pi-tools-refused");
-  for (const text of ["tools-refused", "history"])
-    expect(await turn(client, session, text)).toBe("done");
-  const warning = "Pi could not load Whaleshark's tools for this session.";
-  expect((await items()).filter((i) => i.kind === "notice")).toMatchObject([{ text: warning }]);
-  expect(server.stderr().split(warning)).toHaveLength(2);
-});
-
-test("a token echoed on failed startup is scrubbed and revoked", async () => {
-  const { client, session, grant, privateOutput } = await open("pi-failed-start");
-  expect(await turn(client, session, "start")).toBe("error");
-  expect(await (await grant()).status()).toBe(401);
-  await privateOutput();
-});
-
-test("loaded tools, dialogs and agent output keep the tools token private", async () => {
-  const { client, project, session: secretSession, grant, privateOutput } = await open();
-  const items = async (session: string) => known(await timeline(client, session));
+  const itemsOf = async (id: string) => known(await timeline(client, id));
+  const secretSession = await startSession(client, "pi", project);
+  await client.client.call("timeline.subscribe", { session: secretSession });
   await client.client.call("sessions.send", { session: secretSession, text: "mcp-find-secret" });
   const [secretRequest] = await waitForOpenRequests(client, secretSession);
   expect(secretRequest?.details).toMatchObject({ kind: "secret", label: "check" });
@@ -136,22 +134,23 @@ test("loaded tools, dialogs and agent output keep the tools token private", asyn
     answer: { kind: "secret", value },
   });
   await waitForState(client, secretSession, "done");
-  expect((await items(secretSession)).at(-1)).toMatchObject({ text: digest(value) });
-  expect((await items(secretSession)).filter((i) => i.kind === "tool")).toMatchObject([
+  expect((await itemsOf(secretSession)).at(-1)).toMatchObject({ text: digest(value) });
+  expect((await itemsOf(secretSession)).filter((i) => i.kind === "tool")).toMatchObject([
     { tool: { name: "mcp__whaleshark__find_tools" } },
     { tool: { name: "mcp__whaleshark__ask_for_secret", output: "[secret]" } },
   ]);
 
   const echo = await startSession(client, "pi", project);
   await client.client.call("timeline.subscribe", { session: echo });
+  const stored = readdirSync(join(home, "pi-sessions")).length;
   expect(await turn(client, echo, "mcp-echo")).toBe("done");
   await grant(echo);
-  expect((await items(echo)).slice(-3)).toMatchObject([
+  expect((await itemsOf(echo)).slice(-3)).toMatchObject([
     { tool: { input: '{"[secret]":"[secret]"}', output: "[secret]" } },
     { kind: "agent", text: "part [secret]." },
     { kind: "thinking", text: "part [secret]." },
   ]);
-  expect(readdirSync(join(home, "pi-sessions"))).toHaveLength(2);
+  expect(readdirSync(join(home, "pi-sessions"))).toHaveLength(stored + 1);
 
   const dialog = await startSession(client, "pi", project);
   await client.client.call("timeline.subscribe", { session: dialog });
