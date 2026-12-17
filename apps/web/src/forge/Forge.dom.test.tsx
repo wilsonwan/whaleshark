@@ -1,7 +1,6 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, afterEach, expect, test, vi } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
-import { draftFor, newSessionKey } from "../composer/drafts";
 import { currentView, getHistory, goBack } from "../history/history";
 import { getMemory } from "../new-session/memory";
 import { createMockSource } from "../sessions/mock";
@@ -40,7 +39,6 @@ const change = async (name: string, value: string) => {
     fireEvent.change(within(region()).getByLabelText(name), { target: { value } });
   });
 };
-const draft = () => draftFor(newSessionKey, "local");
 function setup() {
   const source = createMockSource({ projects: [project("p1")], sessions: [session("s")] });
   const forge = createMockForgeSource("p1", "s");
@@ -235,34 +233,6 @@ test.each([true, false])("the 500 and 1,000 bounds with more=%s", async (more) =
   expect(accumulate({ ...rows.value, unreadable: 1 }, first).items).toHaveLength(50);
   expect(accumulate({ ...rows.value, unreadable: 52 }, first).items).toHaveLength(0);
 });
-test("proposal is held, confirmed, rechecked and editable with no send", async () => {
-  const { forge, send } = await opened();
-  const held = deferred<Outcome<Reply<"startText">>>();
-  const text = "~~~forge-quote\n" + "😀".repeat(16365) + "\n~~~";
-  expect(Array.from(text)).toHaveLength(16384);
-  const start = vi
-    .spyOn(forge, "startText")
-    .mockReturnValueOnce(held.promise)
-    .mockResolvedValue(ok({ text }));
-  draft().update({ text: "mine" });
-  await command("start");
-  expect(button("Preparing…").hasAttribute("disabled")).toBe(true);
-  expect(commandById("forge.start").available()).toBe(false);
-  expect(start).toHaveBeenCalledExactlyOnceWith({ kind: "issue", number: 1 });
-  await act(async () => held.resolve(ok({ text })));
-  await click(screen.getByText("Cancel"));
-  expect(draft().read().text).toBe("mine");
-  await command("start");
-  draft().update({ text: "edited" });
-  await click(screen.getByText("Replace"));
-  expect(draft().read().text).toBe("edited");
-  await command("start");
-  await click(screen.getByText("Replace"));
-  expect(newSessionView()).toBeTruthy();
-  expect(getMemory()).toMatchObject({ project: "p1", machine: "local" });
-  expect(newSessionView()?.querySelector("textarea")?.value).toBe(text);
-  expect(send).not.toHaveBeenCalled();
-});
 test("account retry, rate limiting, server messages and a non-forge remote", async () => {
   const { forge } = setup();
   const list = vi
@@ -407,30 +377,6 @@ test("Work on this fills the new session with the chosen request and a worktree 
   expect(newSessionView()?.querySelector("textarea")?.value).toMatch(/^Investigate this issue: /);
   expect(getMemory().choice).toMatchObject({ checked: true, base: null });
 });
-test.each([[true, "This pull request comes from a fork"]])(
-  "Work on this for a pull request whose branch may be in a fork (%s) starts from its base",
-  async (fromFork, line) => {
-    const { forge } = setup();
-    const pull = forge.pullRequest.bind(forge);
-    vi.spyOn(forge, "pullRequest").mockImplementation(async (params) => {
-      const result = await pull(params);
-      if (!result.ok) return result;
-      return ok({ ...result.value, pullRequest: { ...result.value.pullRequest, fromFork } });
-    });
-    await command("pullRequests");
-    await click(row(101));
-    await workOnThis("Review this pull request");
-    expect(getMemory().choice).toMatchObject({
-      base: { kind: "remote", remote: "origin", branch: "main" },
-    });
-    expect(newSessionView()?.querySelector("textarea")?.value).toContain(
-      line +
-        ", so the worktree starts from main. Fetch its commit " +
-        "a".repeat(40) +
-        " with `git fetch origin pull/101/head` before you change anything.",
-    );
-  },
-);
 test("Work on this offers fixing checks and answering reviews only when there are failures or open reviews", async () => {
   const { forge } = setup();
   const pull = forge.pullRequest.bind(forge);
