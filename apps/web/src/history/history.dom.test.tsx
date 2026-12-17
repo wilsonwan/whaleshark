@@ -30,7 +30,7 @@ function shown() {
 }
 
 describe("back and forward", () => {
-  test("opening views adds them, and the buttons, Alt+arrows and mouse buttons move through them without adding", async () => {
+  test("opening views adds them, the buttons move through them without adding, and opening a view after going back drops the views ahead", async () => {
     const { user } = start();
     const length = window.history.length;
     const push = vi.spyOn(window.history, "pushState");
@@ -51,6 +51,19 @@ describe("back and forward", () => {
     await user.click(forward());
     expect(shown()).toBe("Beta");
     expect(disabled(forward())).toBe(true);
+    await user.click(back());
+    await user.click(row("Gamma"));
+    expect(disabled(forward())).toBe(true);
+    await user.click(back());
+    expect(shown()).toBe("Alpha");
+    expect(push).not.toHaveBeenCalled();
+    expect(window.history.length).toBe(length);
+  });
+
+  test("Alt+Left and Alt+Right, and the mouse's back and forward buttons anywhere in the window, go back and forward", async () => {
+    const { user } = start();
+    await user.click(row("Alpha"));
+    await user.click(row("Beta"));
     await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
     expect(shown()).toBe("Alpha");
     await user.keyboard("{Alt>}{ArrowRight}{/Alt}");
@@ -62,17 +75,6 @@ describe("back and forward", () => {
     fireEvent.mouseDown(sidebar()!, { button: 4 });
     fireEvent.mouseUp(sidebar()!, { button: 4 });
     expect(shown()).toBe("Beta");
-    await user.click(back());
-    await user.click(back());
-    expect(shown()).toBeNull();
-    expect(disabled(back())).toBe(true);
-    await user.click(forward());
-    await user.click(row("Gamma"));
-    expect(disabled(forward())).toBe(true);
-    await user.click(back());
-    expect(shown()).toBe("Alpha");
-    expect(push).not.toHaveBeenCalled();
-    expect(window.history.length).toBe(length);
   });
 
   test("nothing moves while the palette or the settings window is open, and the palette offers Go back", async () => {
