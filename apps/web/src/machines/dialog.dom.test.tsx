@@ -116,7 +116,7 @@ describe("the connection dialog", () => {
     await user.clear(host);
     expect(describedBy(host)).toBe(messages.hostEmpty);
     expect(saveButton(dialog).hasAttribute("disabled")).toBe(true);
-    await user.type(host, "anvil.example");
+    await user.paste("anvil.example");
     expect(describedBy(host)).toBeUndefined();
     expect(host.getAttribute("aria-invalid")).toBeNull();
     await user.click(saveButton(dialog));
@@ -133,7 +133,8 @@ describe("the connection dialog", () => {
     const { user } = await renderDesktop();
     const dialog = await openAddDialog(user);
     const host = dialog.getByRole("textbox", { name: "Host" });
-    await user.type(host, "good.example");
+    await user.click(host);
+    await user.paste("good.example");
     for (const [label, value, message] of [
       ["Host", "-oProxyCommand=x", messages.hostDash],
       ["Host", "for ge", messages.host],
@@ -158,10 +159,15 @@ describe("the connection dialog", () => {
   test("saves every field, with the port as a number and the switch as chosen", async () => {
     const { user, machines } = await renderDesktop();
     const dialog = await openAddDialog(user);
-    await user.type(dialog.getByRole("textbox", { name: "Host" }), "anvil.example");
-    await user.type(dialog.getByRole("textbox", { name: "User" }), "grace");
-    await user.type(dialog.getByRole("textbox", { name: "Port" }), "2200");
-    await user.type(dialog.getByRole("textbox", { name: "Identity file" }), "~/.ssh/anvil");
+    for (const [name, value] of [
+      ["Host", "anvil.example"],
+      ["User", "grace"],
+      ["Port", "2200"],
+      ["Identity file", "~/.ssh/anvil"],
+    ]) {
+      await user.click(dialog.getByRole("textbox", { name }));
+      await user.paste(value);
+    }
     await user.click(dialog.getByRole("switch", { name: "Connect when Whaleshark starts" }));
     await user.click(saveButton(dialog));
     expect(machines.mocks.save).toHaveBeenCalledExactlyOnceWith({

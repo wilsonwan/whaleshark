@@ -305,11 +305,4 @@ describe("the machine's name in the app", () => {
     expect(connections.getByRole("group", { name: "desk" }).textContent).toContain("Local");
     expect(connections.getByRole("group", { name: "Forge" }).textContent).not.toContain("Local");
   });
-
-  test("a plain browser marks no machine as the local one", async () => {
-    renderApp({ workspace: createWorkspace({}) });
-    expect(document.body.textContent).not.toContain("This computer");
-    const connections = within(await page("connections"));
-    expect(connections.queryByText("Local")).toBeNull();
-  });
 });

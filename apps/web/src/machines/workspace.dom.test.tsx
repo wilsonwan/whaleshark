@@ -48,12 +48,25 @@ async function chooseMachine(user: ReturnType<typeof renderApp>["user"], name: R
   await user.click(await screen.findByRole("option", { name }));
 }
 
-test("a limit to one connection filters the sidebar alone without leaving a conversation or moving its recording", async () => {
+const notice = () => screen.queryByRole("group", { name: "Sessions shown" });
+
+async function search(user: ReturnType<typeof renderApp>["user"], query: string) {
+  await user.keyboard("{Control>}k{/Control}");
+  const palette = within(await screen.findByRole("dialog", { name: "Command palette" }));
+  await waitFor(() => expect(document.activeElement).toBe(palette.getByRole("combobox")));
+  await user.paste(query);
+  return palette
+    .queryAllByRole("option", { name: /^Show sessions from/ })
+    .map((option) => option.textContent);
+}
+
+test("the palette limits the sidebar to one connection without leaving a conversation or moving its recording, and the sidebar ends it", async () => {
   chooseSpeechMachine(build);
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
   await machinesConnected(workspace.source, 2);
   expect(button("Connections: Sample data")).toBeTruthy();
+  expect(document.body.textContent).not.toContain("This computer");
   const state = workspace.source.getState()!;
   expect(state.machines.map((m) => m.name)).toEqual(["workstation", "build-linux", "vps-eu"]);
   expect(state.projects.filter((p) => p.name === "whaleshark").length).toBeGreaterThan(1);
@@ -76,7 +89,14 @@ test("a limit to one connection filters the sidebar alone without leaving a conv
   await waitFor(() => expect(begin).toHaveBeenCalledTimes(1));
   expect(here).not.toHaveBeenCalled();
   const history = getHistory();
-  act(() => workspace.store.desktop.choose("local"));
+  expect(notice()).toBeNull();
+  expect(await search(user, "show sessions from")).toEqual([
+    "Show sessions from workstation",
+    "Show sessions from build-linux",
+    "Show sessions from vps-eu",
+  ]);
+  await user.click(screen.getByRole("option", { name: "Show sessions from workstation" }));
+  await waitFor(() => expect(notice()?.textContent).toContain("Only workstation"));
   expect(row(id)).toBeNull();
   expect(row("000000000002/s03")).toBeTruthy();
   expect(row(build + "/s02")).toBeTruthy();
@@ -84,15 +104,32 @@ test("a limit to one connection filters the sidebar alone without leaving a conv
   expect(cancel).not.toHaveBeenCalled();
   expect(button("Dictate").getAttribute("aria-pressed")).toBe("true");
   await user.click(button("Dictate"));
+  expect(await search(user, "show sessions from")).toEqual([
+    "Show sessions from all connections",
+    "Show sessions from build-linux",
+    "Show sessions from vps-eu",
+  ]);
+  await user.keyboard("{Escape}");
   await user.click(button("Settings"));
   await user.click(button("Projects"));
   const projects = [...document.querySelectorAll<HTMLElement>("[data-project-id]")];
   expect(projects.length).toBeGreaterThan(0);
   expect(new Set(projects.map((p) => p.dataset.projectId!.split("/")[0])).size).toBe(3);
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Connections" }));
+  const connections = within(await screen.findByRole("dialog", { name: "Connections" }));
+  expect(connections.queryByText("Local")).toBeNull();
   await user.keyboard("{Escape}");
   await user.click(button("Show sessions from all connections"));
+  await waitFor(() => expect(notice()).toBeNull());
   expect(row(id)).toBeTruthy();
   expect(view()).toEqual({ kind: "session", id });
+  expect(document.activeElement).toBe(button("Search"));
+});
+
+test("without several connections there is nothing to choose", async () => {
+  const { user } = renderApp();
+  expect(await search(user, "show sessions from")).toEqual([]);
+  expect(notice()).toBeNull();
 });
 
 const raw = "s/1",
@@ -749,55 +786,4 @@ test("the composer lists local and uninstalled machines even before session data
   state.mockRestore();
   await user.click(target);
   expect(screen.getByRole("combobox", { name: "Connection" }).textContent).toBe("This computer");
-});
-
-const owners = () =>
-  new Set(
-    [...document.querySelectorAll("[data-row-id]")].map(
-      (row) => row.getAttribute("data-row-id")!.split("/")[0],
-    ),
-  );
-const notice = () => screen.queryByRole("group", { name: "Sessions shown" });
-
-async function search(user: ReturnType<typeof renderApp>["user"], query: string) {
-  await user.keyboard("{Control>}k{/Control}");
-  const palette = within(await screen.findByRole("dialog", { name: "Command palette" }));
-  await waitFor(() => expect(document.activeElement).toBe(palette.getByRole("combobox")));
-  await user.keyboard(query);
-  return palette
-    .queryAllByRole("option", { name: /^Show sessions from/ })
-    .map((option) => option.textContent);
-}
-
-test("the palette limits the sidebar to one connection, and the sidebar says so and ends it", async () => {
-  const workspace = createWorkspace({});
-  const { user } = renderApp({ workspace });
-  await waitFor(() => expect(workspace.source.getState()?.machines).toHaveLength(3));
-  expect(notice()).toBeNull();
-  const everyone = owners();
-  expect(await search(user, "show sessions from")).toEqual([
-    "Show sessions from workstation",
-    "Show sessions from build-linux",
-    "Show sessions from vps-eu",
-  ]);
-  await user.click(screen.getByRole("option", { name: "Show sessions from build-linux" }));
-  await waitFor(() => expect(workspace.source.getState()?.filter).toBe(build));
-  expect(notice()!.textContent).toContain("Only build-linux");
-  expect(owners().size).toBeLessThanOrEqual(everyone.size);
-  expect(await search(user, "show sessions from")).toEqual([
-    "Show sessions from all connections",
-    "Show sessions from workstation",
-    "Show sessions from vps-eu",
-  ]);
-  await user.keyboard("{Escape}");
-  await user.click(screen.getByRole("button", { name: "Show sessions from all connections" }));
-  await waitFor(() => expect(notice()).toBeNull());
-  expect(owners()).toEqual(everyone);
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Search" }));
-});
-
-test("without several connections there is nothing to choose", async () => {
-  const { user } = renderApp();
-  expect(await search(user, "show sessions from")).toEqual([]);
-  expect(notice()).toBeNull();
 });
