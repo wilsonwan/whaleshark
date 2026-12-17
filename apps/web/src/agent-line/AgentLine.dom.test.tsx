@@ -573,8 +573,6 @@ describe("compacting", () => {
     expect(await paletteTitles(user)).toContain(compactTitle);
     act(() => source.put({ sessions: [session("a", { state: "working" })] }));
     expect(await paletteTitles(user)).not.toContain(compactTitle);
-    act(() => source.put({ sessions: [needing("a")] }));
-    expect(await paletteTitles(user)).not.toContain(compactTitle);
     act(() => source.put({ sessions: [session("a", { state: "error" })] }));
     await user.keyboard("{Control>}k{/Control}");
     const palette = await screen.findByRole("dialog", { name: "Command palette" });

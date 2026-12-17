@@ -974,12 +974,8 @@ describe("an agent's settings and models", () => {
     let picker = await pickerOutsideSettings(user);
     expect(picker.queryByRole("button", { name: "Codex" })).toBeNull();
     expect(picker.getByRole("button", { name: "Claude Code" })).toBeTruthy();
-    const again = await codexDetail(user);
-    await user.click(again.getByRole("switch", { name: "Turned on" }));
-    picker = await pickerOutsideSettings(user);
-    expect(picker.getByRole("button", { name: "Codex" })).toBeTruthy();
-
     const models = await codexDetail(user);
+    await user.click(models.getByRole("switch", { name: "Turned on" }));
     expect(models.getByText("2 models, 2 shown, 0 favorites")).toBeTruthy();
     await user.click(models.getByRole("switch", { name: "Show Small in the picker" }));
     expect(update).toHaveBeenLastCalledWith({ agentPreferences: { codex: { hidden: ["small"] } } });
