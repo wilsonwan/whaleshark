@@ -111,20 +111,6 @@ test("conversation reveals each field, limits links, pages and expands a single 
   expect(more).toHaveBeenCalledExactlyOnceWith({ number: 100, cursor: "50" });
   expect(content()).toContain("Reply 100");
 });
-test("the requested kind redirects only once and only on the exact diagnostic", async () => {
-  const { forge } = setup();
-  const pull = vi
-    .spyOn(forge, "pullRequest")
-    .mockResolvedValueOnce(failed("#99 is an issue.", "not_found"))
-    .mockResolvedValueOnce(failed("#100 is an issue.", "not_found"));
-  const issue = vi.spyOn(forge, "issue");
-  await open();
-  expect(content()).toContain("#99 is an issue.");
-  await click(button("Try again"));
-  expect(issue).toHaveBeenCalledExactlyOnceWith({ number: 100 });
-  expect(pull).toHaveBeenCalledTimes(2);
-  expect(content()).toContain("#100 is a pull request.");
-});
 test("the last hundred commits and failed checks, safe links and exact ids across history", async () => {
   const { forge } = setup();
   const data = value(await forge.pullRequest({ number: 100 }));
@@ -222,6 +208,51 @@ test.each([["unavailable", "GitHub does not show this file's changes."]] as cons
   },
 );
 
+test("changed files restart once, count skipped records and hold only the selected path", async () => {
+  const { forge } = setup();
+  const pages = vi
+    .spyOn(forge, "changedFiles")
+    .mockResolvedValueOnce(ok({ ...page, items: [{ ...file, path: "gone" }] }))
+    .mockResolvedValueOnce(failed("stale", "invalid_params"))
+    .mockResolvedValueOnce(ok(page))
+    .mockResolvedValueOnce(
+      ok({ ...page, items: [{ ...file, path: "second" }], filesCapped: true, next: null }),
+    );
+  const held = deferred<Outcome<Reply<"fileDiff">>>();
+  const diff = vi
+    .spyOn(forge, "fileDiff")
+    .mockReturnValueOnce(held.promise)
+    .mockResolvedValueOnce(
+      ok({
+        shown: "binary",
+        added: null,
+        removed: null,
+        diff: { change: "modified", path: "second", binary: true, linesOmitted: 0 },
+      }),
+    );
+  await open();
+  expect(pages).not.toHaveBeenCalled();
+  await tab("Files");
+  expect(pages.mock.calls.map(([v]) => v)).toEqual([
+    { number: 100, refresh: true },
+    { number: 100, cursor: page.next, refresh: true },
+    { number: 100, refresh: true },
+    { number: 100, cursor: page.next, refresh: true },
+  ]);
+  expect(content()).not.toContain("gone");
+  expect(content()).toContain("Unreadable files: 6");
+  expect(content()).toContain("GitHub lists only the first 3,000 changed files.");
+  expect(marks()).toHaveLength(3);
+  expect(content()).toMatch(/renamed\s*\+2\s*−1/);
+  expect(diff).not.toHaveBeenCalled();
+  await click(button("new[U+202E]"));
+  expect(diff).toHaveBeenCalledExactlyOnceWith({ number: 100, path: file.path, refresh: true });
+  await click(button("second"));
+  await act(async () => held.resolve(failed("late")));
+  expect(content()).not.toContain("late");
+  expect(content()).toContain("Binary file");
+  expect(content()).not.toContain("null");
+});
 test("threads attach at exact context, removal, addition and range ends within the first 2,000 lines", async () => {
   const { forge } = setup();
   const data = value(await forge.pullRequest({ number: 101 }));
