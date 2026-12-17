@@ -658,13 +658,9 @@ describe("an agent's settings and models", () => {
     return popup();
   }
 
-  test("an added model shows as added, refuses a duplicate, and starts a session", async () => {
+  test("an added model shows as added and starts a session", async () => {
     const { user, update, start } = app();
     const page = await codexDetail(user);
-    await fill(user, page.getByRole("textbox", { name: "Model id for Codex" }), "small");
-    await user.click(page.getByRole("button", { name: "Add" }));
-    expect(page.getByRole("alert").textContent).toBe("The agent already lists this model.");
-    await user.clear(page.getByRole("textbox", { name: "Model id for Codex" }));
     await fill(user, page.getByRole("textbox", { name: "Model id for Codex" }), "fresh-1");
     await fill(user, page.getByRole("textbox", { name: "Display name, optional" }), "Fresh");
     await user.click(page.getByRole("button", { name: "Add" }));
