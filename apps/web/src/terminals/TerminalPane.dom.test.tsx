@@ -524,4 +524,3 @@ test("live output can request device status, cursor position and attributes with
   await act(async () => f.replyTo("terminals.input", result({})));
   expect(f.params("terminals.input")).toEqual([]);
 });
-
