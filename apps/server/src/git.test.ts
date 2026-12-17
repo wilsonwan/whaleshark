@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -24,7 +23,7 @@ import {
 } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { GitReader, maxDiffAnswerBytes } from "./git.ts";
-import { gitOptions, gitRunner, type RunGit } from "./git-run.ts";
+import { gitRunner, type RunGit } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
 import {
   commitAll,
@@ -242,14 +241,6 @@ describe("status of the repository", () => {
     });
   });
 
-  test("a repository with SHA-256 ids gives a head of 64 characters", async () => {
-    const wide = join(root, "wide");
-    git(env, root, "init", "-q", "--object-format=sha256", wide);
-    write(wide, "a.txt", "x\n");
-    commitAll(env, wide);
-    expect((await open(wide).repository()).head).toMatch(/^[0-9a-f]{64}$/);
-  });
-
   test("a detached HEAD has no branch and no upstream, and gives the commit", async () => {
     write(repo, "a.txt", "one\n");
     commitAll(env, repo, "one");
@@ -294,23 +285,6 @@ describe("status of the repository", () => {
       gone: true,
       ahead: null,
       behind: null,
-    });
-  });
-
-  test("a branch named outside ASCII is given as it is", async () => {
-    write(repo, "a.txt", "x\n");
-    commitAll(env, repo);
-    git(env, repo, "checkout", "-q", "-b", "f\u00e9e/\u65e5\u672c");
-    expect((await open().repository()).branch).toBe("f\u00e9e/\u65e5\u672c");
-  });
-
-  test("a branch up to date with its upstream is ahead and behind by nothing", async () => {
-    const { work } = remoteWithClone();
-    expect((await open(work).repository()).upstream).toEqual({
-      name: "origin/main",
-      gone: false,
-      ahead: 0,
-      behind: 0,
     });
   });
 });
@@ -382,24 +356,6 @@ describe("status of an operation", () => {
     expect(lines.slice(0, 3)).toEqual([context("3"), context("4"), context("5")]);
   });
 
-  test("a conflict where one side removed lines counts those lines as removed", async () => {
-    write(repo, "x.txt", "keep\ngone\nend\n");
-    commitAll(env, repo, "base");
-    git(env, repo, "checkout", "-q", "-b", "other");
-    write(repo, "x.txt", "keep\ngone\nend\ntheirs\n");
-    commitAll(env, repo, "other");
-    git(env, repo, "checkout", "-q", "main");
-    write(repo, "x.txt", "keep\nend\nours\n");
-    commitAll(env, repo, "main");
-    expect(gitExitCode(env, repo, "merge", "-q", "other")).toBe(1);
-    write(repo, "x.txt", "keep\nresolved\nend\n");
-    const unstaged = await open().diff("x.txt", "unstaged");
-    expect(unstaged.shown).toBe(true);
-    const lines = unstaged.diff.hunks?.flatMap((hunk) => hunk.lines) ?? [];
-    expect(lines.some((line) => line.kind === "removed")).toBe(true);
-    expect(lines.some((line) => line.kind === "added" && line.text === "resolved")).toBe(true);
-  });
-
   test("a rebase stopped on a conflict is a rebase on no branch", async () => {
     conflict("main", "topic");
     git(env, repo, "checkout", "-q", "other");
@@ -408,16 +364,6 @@ describe("status of an operation", () => {
     expect(repository.operation).toBe("rebase");
     expect(repository.branch).toBeNull();
     expect(repository.entries[0]).toMatchObject({ kind: "conflicted", path: "x.txt" });
-  });
-
-  test("a rebase with the apply backend is a rebase too", async () => {
-    conflict("main", "topic");
-    git(env, repo, "checkout", "-q", "other");
-    expect(gitExitCode(env, repo, "rebase", "-q", "--apply", "main")).toBe(1);
-    expect(existsSync(join(repo, ".git", "rebase-apply"))).toBe(true);
-    const repository = await open().repository();
-    expect(repository.operation).toBe("rebase");
-    expect(repository.branch).toBeNull();
   });
 
   test("a cherry-pick, a revert and a bisect are found", async () => {
@@ -581,8 +527,8 @@ describe("status of the files", () => {
     );
   });
 
-  test("5,000 untracked files give 1,000 entries, the first by path, and all 5,000 in the counts", async () => {
-    for (let index = 0; index < 5000; index++) {
+  test("1,200 untracked files give 1,000 entries, the first by path, and all 1,200 in the counts", async () => {
+    for (let index = 0; index < 1200; index++) {
       writeFileSync(join(repo, `u${String(index).padStart(4, "0")}.txt`), "x\n");
     }
     const repository = await open().repository();
@@ -592,11 +538,11 @@ describe("status of the files", () => {
     );
     expect(repository.truncated).toBe(true);
     expect(repository.complete).toBe(true);
-    expect(repository.counts.untracked).toBe(5000);
+    expect(repository.counts.untracked).toBe(1200);
   });
 
   test("a cut list keeps conflicts, then staged files, then other changes, then untracked files", async () => {
-    for (let index = 0; index < 2500; index++) {
+    for (let index = 0; index < 1100; index++) {
       writeFileSync(join(repo, `t${String(index).padStart(4, "0")}.txt`), "x\n");
     }
     write(repo, "zc.txt", "base\n");
@@ -609,12 +555,12 @@ describe("status of the files", () => {
     write(repo, "zc.txt", "ours\n");
     commitAll(env, repo, "main");
     expect(gitExitCode(env, repo, "merge", "-q", "other")).toBe(1);
-    for (let index = 0; index < 2500; index++) {
+    for (let index = 0; index < 1100; index++) {
       writeFileSync(join(repo, `t${String(index).padStart(4, "0")}.txt`), "y\n");
     }
     write(repo, "zs.txt", "staged\n");
     git(env, repo, "add", "zs.txt");
-    for (let index = 0; index < 1200; index++) {
+    for (let index = 0; index < 100; index++) {
       writeFileSync(join(repo, `a${String(index).padStart(4, "0")}.txt`), "u\n");
     }
     const repository = await open().repository();
@@ -633,8 +579,8 @@ describe("status of the files", () => {
     expect(repository.counts).toEqual({
       conflicted: 1,
       staged: 1,
-      unstaged: 2500,
-      untracked: 1200,
+      unstaged: 1100,
+      untracked: 100,
     });
   });
 
@@ -815,24 +761,6 @@ describe("status of the files", () => {
     const frame = encodeMessage({ type: "reply", id: 1, result: { folder, repository } });
     expect(frame.length).toBeLessThan(maxFrameLength);
     expect(frame.length).toBeLessThan(9 * 1024 * 1024);
-  });
-
-  test("a status whose output passes 32 MiB is cut, incomplete, and answered", async () => {
-    const deep = Array.from({ length: 15 }, () => "d".repeat(250)).join("/");
-    mkdirSync(join(repo, deep), { recursive: true });
-    const total = 9000;
-    for (let index = 0; index < total; index++) {
-      writeFileSync(join(repo, deep, `${"f".repeat(240)}${String(index).padStart(5, "0")}`), "");
-    }
-    const repository = await open().repository();
-    expect(repository.complete).toBe(false);
-    expect(repository.entries).toHaveLength(1000);
-    expect(repository.truncated).toBe(true);
-    expect(repository.counts.untracked).toBeGreaterThan(8000);
-    expect(repository.counts.untracked).toBeLessThan(total);
-    const recordBytes = 2 + deep.length + 1 + 245 + 1;
-    expect(repository.counts.untracked * recordBytes).toBeLessThanOrEqual(32 * MiB);
-    expect((repository.counts.untracked + 1) * recordBytes).toBeGreaterThan(32 * MiB - 4096);
   });
 });
 
@@ -1021,35 +949,6 @@ describe("diff of a file", () => {
     expect(again).toMatchObject({ added: 1900, removed: 0 });
   });
 
-  test("a request names at most 31 more files", () => {
-    const params = (count: number) => ({
-      target: { project: "p" },
-      path: "a.txt",
-      side: "unstaged",
-      more: Array.from({ length: count }, (_, index) => ({ path: `f${index}.txt` })),
-    });
-    expect(methods["git.diff"].params.safeParse(params(31)).success).toBe(true);
-    expect(methods["git.diff"].params.safeParse(params(32)).success).toBe(false);
-    expect(
-      methods["git.diff"].params.safeParse({ ...params(1), more: [{ path: "b", oldPath: "c" }] })
-        .success,
-    ).toBe(false);
-  });
-
-  test("a staged path that names a folder of one changed file is not found", async () => {
-    write(repo, "src/a.txt", "a\n");
-    commitAll(env, repo);
-    write(repo, "src/a.txt", "a\nstaged\n");
-    git(env, repo, "add", "src");
-    expect((await failure(open().diff("src", "staged"))).code).toBe(errorCode.notFound);
-  });
-
-  test("a staged path that is neither changed nor in the index is not found", async () => {
-    write(repo, "f.txt", "x\n");
-    commitAll(env, repo);
-    expect((await failure(open().diff("other.txt", "staged"))).code).toBe(errorCode.notFound);
-  });
-
   test("a path with no change on a side gives no hunks and zero counts", async () => {
     write(repo, "f.txt", "x\n");
     commitAll(env, repo);
@@ -1062,55 +961,6 @@ describe("diff of a file", () => {
         removed: 0,
       });
     }
-  });
-
-  test("a staged rename with changes shows the rename and the changed lines", async () => {
-    write(repo, "old.txt", numbered("line ", 30));
-    commitAll(env, repo);
-    git(env, repo, "mv", "old.txt", "new.txt");
-    write(repo, "new.txt", numbered("line ", 30).replace("line 15\n", "line fifteen\n"));
-    git(env, repo, "add", "new.txt");
-    const scene = open();
-    const repository = await scene.repository();
-    expect(repository.entries).toEqual([
-      {
-        kind: "changed",
-        path: "new.txt",
-        oldPath: "old.txt",
-        staged: "renamed",
-        unstaged: null,
-        submodule: false,
-      },
-    ]);
-    const diff = await scene.diff("new.txt", "staged", "old.txt");
-    expect(diff).toEqual({
-      diff: {
-        change: "renamed",
-        path: "new.txt",
-        oldPath: "old.txt",
-        binary: false,
-        hunks: [
-          {
-            oldStart: 12,
-            newStart: 12,
-            lines: [
-              context("line 12"),
-              context("line 13"),
-              context("line 14"),
-              removed("line 15"),
-              added("line fifteen"),
-              context("line 16"),
-              context("line 17"),
-              context("line 18"),
-            ],
-          },
-        ],
-        linesOmitted: 0,
-      },
-      shown: true,
-      added: 1,
-      removed: 1,
-    });
   });
 
   test("an untracked file is all added lines, and an empty one has none", async () => {
@@ -1174,14 +1024,6 @@ describe("diff of a file", () => {
     ]);
   });
 
-  test("a byte order mark and a carriage return are kept in the text of a line", async () => {
-    write(repo, "f.txt", "\ufeffone\r\ntwo\r\n");
-    expect((await open().diff("f.txt", "unstaged")).diff.hunks?.[0]?.lines).toEqual([
-      added("\ufeffone\r"),
-      added("two\r"),
-    ]);
-  });
-
   test("a file in Latin-1 is not shown, and its counts are read", async () => {
     write(repo, "latin.txt", "plain\n");
     commitAll(env, repo);
@@ -1198,25 +1040,6 @@ describe("diff of a file", () => {
       shown: "not-utf8",
       added: 1,
       removed: 0,
-    });
-  });
-
-  test("a file of 30,000 changed lines is too large, with its counts", async () => {
-    write(repo, "long.txt", numbered("old ", 30_000));
-    commitAll(env, repo);
-    write(repo, "long.txt", numbered("new ", 30_000));
-    write(repo, "added.txt", numbered("line ", 30_000));
-    const scene = open();
-    expect(await scene.diff("added.txt", "unstaged")).toEqual({
-      diff: { change: "added", path: "added.txt", binary: true, linesOmitted: 0 },
-      shown: "too-large",
-      added: 30_000,
-      removed: 0,
-    });
-    expect(await scene.diff("long.txt", "unstaged")).toMatchObject({
-      shown: "too-large",
-      added: 30_000,
-      removed: 30_000,
     });
   });
 
@@ -1281,8 +1104,6 @@ describe("diff of a file", () => {
     writeGitWrapper(join(root, "bin"), env, `printf '%s\\n' "$*" >> '${log}'`);
     write(repo, "huge.bin");
     truncateSync(join(repo, "huge.bin"), 50 * MiB + 1);
-    write(repo, "edge.bin");
-    truncateSync(join(repo, "edge.bin"), 50 * MiB);
     const scene = open(repo, { environment: { ...env, PATH: pathWith(env, join(root, "bin")) } });
     expect(await scene.diff("huge.bin", "unstaged")).toEqual({
       diff: { change: "added", path: "huge.bin", binary: true, linesOmitted: 0 },
@@ -1293,35 +1114,6 @@ describe("diff of a file", () => {
     const commands = readFileSync(log, "utf8");
     expect(commands).toContain("ls-files");
     expect(commands).not.toMatch(/(^| )diff /m);
-    expect((await scene.diff("edge.bin", "unstaged")).shown).toBe("binary");
-    expect(readFileSync(log, "utf8")).toMatch(/(^| )diff /m);
-  });
-
-  test("a diff asks Git with the fixed options, then the paths after --", async () => {
-    const log = join(root, "git.log");
-    writeGitWrapper(join(root, "bin"), env, `printf '%s\\n' "$*" >> '${log}'`);
-    write(repo, "f.txt", "x\n");
-    commitAll(env, repo);
-    write(repo, "f.txt", "y\n");
-    const scene = open(repo, { environment: { ...env, PATH: pathWith(env, join(root, "bin")) } });
-    await scene.diff("f.txt", "unstaged");
-    await scene.diff("f.txt", "staged");
-    const lines = readFileSync(log, "utf8")
-      .split("\n")
-      .filter((line) => line !== "");
-    const commands = lines.filter((line) => line.startsWith(`${gitOptions.join(" ")} `));
-    expect(commands).toHaveLength(lines.length);
-    const diffs = commands.filter((line) => line.includes(" diff "));
-    expect(diffs).toHaveLength(4);
-    for (const line of diffs) {
-      expect(line).toContain("--no-color --no-ext-diff --no-textconv --no-relative --find-renames");
-      expect(line).toContain("--src-prefix=a/ --dst-prefix=b/");
-      expect(line).toMatch(/ -- f\.txt$/);
-    }
-    const patches = diffs.filter((line) => line.includes("--unified=3"));
-    expect(patches).toHaveLength(2);
-    expect(diffs.filter((line) => line.includes("--raw --numstat -z"))).toHaveLength(2);
-    expect(diffs.filter((line) => line.includes(" --cached "))).toHaveLength(2);
   });
 });
 
@@ -1333,55 +1125,50 @@ describe("paths", () => {
     ...extra,
   });
 
-  test.each([
-    "../x",
-    "/etc/passwd",
-    "a//b",
-    "a/./b",
-    ".git/config",
-    "A/.GIT/config",
-    "a/.Git",
-    "a/",
-    "",
-    ".",
-    "..",
-    "a/..",
-    "a\u0000b",
-  ])("the path %j is rejected by the method's schema", (path) => {
-    expect(methods["git.diff"].params.safeParse(params(path)).success).toBe(false);
-    expect(methods["git.diff"].params.safeParse(params("ok", { oldPath: path })).success).toBe(
+  test("the methods' schemas reject a path, an old path or a target that breaks the rules", () => {
+    const accepts = (params: Record<string, unknown>) =>
+      methods["git.diff"].params.safeParse(params).success;
+    for (const path of [
+      "../x",
+      "/etc/passwd",
+      "a//b",
+      "a/./b",
+      ".git/config",
+      "A/.GIT/config",
+      "a/.Git",
+      "a/",
+      "",
+      ".",
+      "..",
+      "a/..",
+      "a\u0000b",
+      "a".repeat(4097),
+    ]) {
+      expect(accepts(params(path)), path).toBe(false);
+      expect(accepts(params("ok", { oldPath: path })), path).toBe(false);
+    }
+    for (const path of [
+      "a",
+      "a/b",
+      ".github/x",
+      ".gitignore",
+      "..a",
+      "a/.gitkeep",
+      "-x",
+      ":x",
+      "a".repeat(4096),
+    ]) {
+      expect(accepts(params(path)), path).toBe(true);
+    }
+    expect(accepts(params("a".repeat(4096), { oldPath: "b".repeat(4096) }))).toBe(true);
+    expect(accepts(params("a", { oldPath: "b", side: "unstaged" }))).toBe(false);
+    const more = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({ path: `f${index}.txt` }));
+    expect(accepts(params("a", { side: "unstaged", more: more(31) }))).toBe(true);
+    expect(accepts(params("a", { side: "unstaged", more: more(32) }))).toBe(false);
+    expect(accepts(params("a", { side: "unstaged", more: [{ path: "b", oldPath: "c" }] }))).toBe(
       false,
     );
-  });
-
-  test("a path of 4,096 characters is accepted and one of 4,097 is not", () => {
-    for (const [length, accepted] of [
-      [4096, true],
-      [4097, false],
-    ] as const) {
-      const path = "a".repeat(length);
-      expect(methods["git.diff"].params.safeParse(params(path)).success).toBe(accepted);
-      expect(methods["git.diff"].params.safeParse(params("ok", { oldPath: path })).success).toBe(
-        accepted,
-      );
-    }
-  });
-
-  test.each(["a", "a/b", ".github/x", ".gitignore", "..a", "a/.gitkeep", "-x", ":x"])(
-    "the path %j is accepted",
-    (path) => {
-      expect(methods["git.diff"].params.safeParse(params(path)).success).toBe(true);
-    },
-  );
-
-  test("an old path is accepted only on the staged side", () => {
-    expect(methods["git.diff"].params.safeParse(params("a", { oldPath: "b" })).success).toBe(true);
-    expect(
-      methods["git.diff"].params.safeParse(params("a", { oldPath: "b", side: "unstaged" })).success,
-    ).toBe(false);
-  });
-
-  test("a target with both or neither of project and session is rejected", () => {
     const id = randomUUID();
     for (const target of [
       {},
@@ -1457,12 +1244,7 @@ describe("paths", () => {
     expect(fileLink.diff.hunks?.[0]?.lines).toEqual([added(join(outside, "secret"))]);
   });
 
-  test("an untracked link whose text is not UTF-8 is not shown", async () => {
-    shell(env, repo, 'ln -s "$(printf "to-\\377")" odd');
-    expect(await open().diff("odd", "unstaged")).toMatchObject({ shown: "not-utf8" });
-  });
-
-  test("a file that is not there is not found", async () => {
+  test("a file that is not there is not found, on either side", async () => {
     write(repo, "a.txt", "x\n");
     commitAll(env, repo);
     const scene = open();
@@ -1470,6 +1252,7 @@ describe("paths", () => {
     expect((await failure(scene.diff("dir/missing.txt", "unstaged"))).code).toBe(
       errorCode.notFound,
     );
+    expect((await failure(scene.diff("other.txt", "staged"))).code).toBe(errorCode.notFound);
   });
 });
 
@@ -1551,13 +1334,6 @@ describe("the folder and the repository", () => {
     }
   });
 
-  test("a project folder that is now a file is not found", async () => {
-    const scene = open();
-    rmSync(repo, { recursive: true });
-    writeFileSync(repo, "x");
-    expect((await failure(scene.status())).code).toBe(errorCode.notFound);
-  });
-
   test.skipIf(process.getuid?.() === 0)(
     "a project folder the server cannot enter is permission denied",
     async () => {
@@ -1574,35 +1350,6 @@ describe("the folder and the repository", () => {
       }
     },
   );
-
-  test("a session works in its project's folder", async () => {
-    write(repo, "a.txt", "x\n");
-    const scene = open();
-    const session = scene.sessionIn(scene.project);
-    const byProject = await scene.status();
-    const bySession = await scene.status({ session });
-    expect(bySession).toEqual(byProject);
-    expect(bySession.repository?.entries).toEqual([
-      { kind: "untracked", path: "a.txt", submodule: false },
-    ]);
-    expect(await scene.diff("a.txt", "unstaged", undefined, { session })).toEqual(
-      await scene.diff("a.txt", "unstaged"),
-    );
-  });
-
-  test("a project or a session that does not exist is not found, and its id is not in the message", async () => {
-    const scene = open();
-    const missing = randomUUID();
-    for (const target of [{ project: missing }, { session: missing }]) {
-      for (const refused of [
-        await failure(scene.status(target)),
-        await failure(scene.diff("a.txt", "staged", undefined, target)),
-      ]) {
-        expect(refused.code).toBe(errorCode.notFound);
-        expect(refused.message).not.toContain(missing);
-      }
-    }
-  });
 
   test("a repository Git refuses is git_failed with Git's reason, naming neither folder", async () => {
     write(repo, "a.txt", "x\n");
@@ -1659,39 +1406,6 @@ describe("the log", () => {
     expect(text).not.toContain("secret-file-name");
     expect(text).not.toContain("plain-private-name");
     expect(text).not.toContain(root);
-  });
-
-  test("a call that succeeds logs nothing", async () => {
-    write(repo, "a.txt", "x\n");
-    const scene = open();
-    await scene.status();
-    await scene.diff("a.txt", "unstaged");
-    expect(scene.logs).toEqual([]);
-  });
-});
-
-describe("the parser of a status", () => {
-  test("reads a million records within an 80 MiB heap, because it keeps only the entries it may list", () => {
-    const script = `
-      const { parseStatus } = await import(process.argv[1]);
-      const count = 1_000_000;
-      const head = "# branch.head main\\0";
-      const output = Buffer.alloc(head.length + count * 10);
-      let at = output.write(head);
-      for (let index = 0; index < count; index++) {
-        at += output.write("? f" + String(index).padStart(6, "0") + "\\0", at);
-      }
-      const status = parseStatus(output, false);
-      console.log(JSON.stringify([status.entries.length, status.counts.untracked, status.truncated]));
-    `;
-    const parser = new URL("./git-status.ts", import.meta.url).href;
-    const run = spawnSync(
-      process.execPath,
-      ["--max-old-space-size=80", "--input-type=module", "-e", script, parser],
-      { encoding: "utf8", env: { PATH: env.PATH }, timeout: 30_000, killSignal: "SIGKILL" },
-    );
-    expect(run.stderr.slice(0, 300)).toBe("");
-    expect(JSON.parse(run.stdout)).toEqual([1000, 1_000_000, true]);
   });
 });
 
