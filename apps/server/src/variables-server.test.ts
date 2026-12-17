@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { encodeMessage, settingsEntityId } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import {
+  addProject,
   connect,
   dataDir,
   entityData,
@@ -37,7 +38,7 @@ function storedFilesWith(value: string) {
   });
 }
 
-test("a secret value goes only to its private file, and the app gets back its name alone", async () => {
+test("a secret value goes only to its private file, and the app gets back its name alone; removing or unticking it deletes its file, and a plain value then lives in the settings", async () => {
   const running = await start();
   const client = await connect();
   const value = "token-" + randomUUID();
@@ -75,13 +76,7 @@ test("a secret value goes only to its private file, and the app gets back its na
   expect(readFileSync(secretFile(), "utf8")).toBe(replaced);
   expect(readdirSync(agentFolder())).toEqual(["env-SERVICE_TOKEN"]);
   raw.destroy();
-  await stop(running);
-  expect((running.stdout() + running.stderr()).includes(value)).toBe(false);
-});
 
-test("removing or unticking a secret deletes its file, and a plain value then lives in the settings", async () => {
-  const running = await start();
-  const client = await connect();
   const secret = { agent: "fake", name: "SERVICE_TOKEN" };
   await client.client.call("agents.setSecret", { ...secret, value: "first-value" });
   await client.client.call("agents.setSecret", { ...secret, value: null });
@@ -107,31 +102,34 @@ test("removing or unticking a secret deletes its file, and a plain value then li
     message: "A secret value needs at least four characters.",
   });
   await stop(running);
+  expect((running.stdout() + running.stderr()).includes(value)).toBe(false);
 });
 
-test.each(["missing", "unreadable"])(
-  "a %s secret file fails the turn with an error that names the variable and holds no value",
-  async (kind) => {
-    const running = await start();
-    const client = await connect();
+test("a missing or unreadable secret file fails the turn with an error that names the variable and holds no value", async () => {
+  const running = await start();
+  const client = await connect();
+  const project = await addProject(client);
+  const values: string[] = [];
+  for (const spoil of [() => rmSync(secretFile()), () => chmodSync(secretFile(), 0o644)]) {
     const value = "token-" + randomUUID();
+    values.push(value);
     await client.client.call("agents.setSecret", { agent: "fake", name: "SERVICE_TOKEN", value });
-    const session = await startSession(client);
-    if (kind === "missing") rmSync(secretFile());
-    else chmodSync(secretFile(), 0o644);
+    const session = await startSession(client, "fake", project);
+    spoil();
     expect(await turn(client, session, "hello")).toBe("error");
-    const end = known(await timeline(client, session)).at(-1);
-    expect(end).toMatchObject({
+    expect(known(await timeline(client, session)).at(-1)).toMatchObject({
       kind: "turn-end",
       outcome: "failed",
       error:
         "The secret environment variable SERVICE_TOKEN of this agent is missing or cannot be read. Save its value again in Settings.",
     });
+  }
+  await stop(running);
+  for (const value of values) {
     expect(JSON.stringify(client.events).includes(value)).toBe(false);
-    await stop(running);
     expect((running.stdout() + running.stderr()).includes(value)).toBe(false);
-  },
-);
+  }
+});
 
 test("an agent signed in only through its variables is checked and lists its models with them, and is checked again when they change", async () => {
   const running = await start("keyed");
