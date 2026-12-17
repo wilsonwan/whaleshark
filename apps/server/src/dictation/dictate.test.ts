@@ -1,5 +1,5 @@
 import { dictationStateSchema } from "@whaleshark/protocol";
-import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import {
   begin,
   closeDictations,
@@ -14,23 +14,27 @@ import { StepServer } from "./engine-test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 
-afterEach(closeDictations);
-
 function start(scripts: FakeScript[] = [{ name: "echo" }], model?: string) {
   const world = setup({ scripts, device: "cpu", ...(model === undefined ? {} : { model }) });
   const client = world.connect();
-  return { ...world, client, dictation: begin(client), begin: () => begin(client) };
+  return { ...world, client, dictation: begin(client) };
 }
 
-async function dictate(audio: Int16Array, scripts?: FakeScript[]) {
-  const { dictation } = start(scripts);
-  dictation.send(audio);
-  dictation.finish();
-  const ended = await dictation.untilEnded();
-  return { dictation, ended, pieces: dictation.pieces() };
-}
+describe("on one loaded engine", () => {
+  let world: ReturnType<typeof setup>;
+  beforeAll(() => {
+    world = setup({ device: "cpu" });
+  });
+  afterAll(closeDictations);
 
-describe("text at each pause", () => {
+  async function dictate(audio: Int16Array) {
+    const dictation = begin(world.connect());
+    dictation.send(audio);
+    dictation.finish();
+    const ended = await dictation.untilEnded();
+    return { dictation, ended };
+  }
+
   test("two pieces, each with its margins, come in order, then the dictation finishes", async () => {
     const { dictation, ended } = await dictate(join16(speech(4000), silence(700), speech(4000)));
     expect(dictation.texts()).toEqual([
@@ -45,6 +49,44 @@ describe("text at each pause", () => {
     });
   });
 
+  test("only silence gives no text, and the dictation finishes", async () => {
+    const { dictation, ended } = await dictate(silence(5000));
+    expect(dictation.texts()).toEqual([]);
+    expect(ended.reason).toBe("finished");
+  });
+
+  test("the dictating field turns true for every subscriber while a dictation runs, and false when it ends", async () => {
+    const watcher = world.connect();
+    const speaker = world.connect();
+    watcher.call("dictation.subscribe");
+    const states = () =>
+      watcher
+        .events("dictation.changed")
+        .map((state) => dictationStateSchema.parse(state).dictating);
+    expect(states()).toEqual([]);
+    const dictation = begin(speaker);
+    expect(states().at(-1)).toBe(true);
+    dictation.send(speech(1000));
+    dictation.finish();
+    await dictation.untilEnded();
+    await until(() => expect(states().at(-1)).toBe(false));
+    expect(states().filter((value, index, all) => value !== all[index - 1])).toEqual([true, false]);
+    expect(watcher.events("dictation.ended")).toEqual([]);
+  });
+
+  test("a client of another connection gets no event of a dictation it did not begin", async () => {
+    const other = world.connect();
+    await dictate(speech(1000));
+    for (const name of ["dictation.text", "dictation.preview", "dictation.ended"] as const) {
+      expect(other.events(name)).toEqual([]);
+    }
+    expect(world.recording()).toBeUndefined();
+  });
+});
+
+describe("text at each pause", () => {
+  afterEach(closeDictations);
+
   test("the first text arrives while the user keeps speaking", async () => {
     const { dictation } = start();
     dictation.send(join16(speech(4000), silence(700), speech(500)));
@@ -55,12 +97,6 @@ describe("text at each pause", () => {
     dictation.finish();
     await dictation.untilEnded();
     expect(dictation.texts().map((text) => text.piece)).toEqual([0, 1]);
-  });
-
-  test("only silence gives no text, and the dictation finishes", async () => {
-    const { dictation, ended } = await dictate(silence(5000));
-    expect(dictation.texts()).toEqual([]);
-    expect(ended.reason).toBe("finished");
   });
 
   test("a finish with no audio at all finishes at once, before the engine is loaded", async () => {
@@ -78,6 +114,8 @@ describe("text at each pause", () => {
 });
 
 describe("live text", () => {
+  afterEach(closeDictations);
+
   const live = [{ name: "stream" }] satisfies FakeScript[];
 
   test("a model that streams sends a preview after each chunk, and the piece's text after them", async () => {
@@ -141,43 +179,5 @@ describe("live text", () => {
     expect((await dictation.untilEnded()).reason).toBe("finished");
     expect(dictation.texts()).toEqual([]);
     expect(dictation.previews().at(-1)).toMatchObject({ piece: 0, committed: "", tentative: "" });
-  });
-});
-
-describe("the dictating field", () => {
-  test("turns true for every subscriber while a dictation runs, and false when it ends", async () => {
-    const world = setup({ device: "cpu" });
-    const watcher = world.connect();
-    const speaker = world.connect();
-    watcher.call("dictation.subscribe");
-    const states = () =>
-      watcher
-        .events("dictation.changed")
-        .map((state) => dictationStateSchema.parse(state).dictating);
-    expect(states()).toEqual([]);
-    const dictation = begin(speaker);
-    expect(states().at(-1)).toBe(true);
-    dictation.send(speech(1000));
-    dictation.finish();
-    await dictation.untilEnded();
-    await until(() => expect(states().at(-1)).toBe(false));
-    expect(states().filter((value, index, all) => value !== all[index - 1])).toEqual([true, false]);
-    expect(watcher.events("dictation.ended")).toEqual([]);
-  });
-});
-
-describe("a client of another connection", () => {
-  test("gets no event of a dictation it did not begin", async () => {
-    const world = setup({ device: "cpu" });
-    const owner = world.connect();
-    const other = world.connect();
-    const dictation = begin(owner);
-    dictation.send(speech(1000));
-    dictation.finish();
-    await dictation.untilEnded();
-    for (const name of ["dictation.text", "dictation.preview", "dictation.ended"] as const) {
-      expect(other.events(name)).toEqual([]);
-    }
-    expect(world.recording()).toBeUndefined();
   });
 });
