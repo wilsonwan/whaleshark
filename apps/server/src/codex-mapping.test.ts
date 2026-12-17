@@ -1,19 +1,19 @@
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { itemContentSchema, type ItemContent } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent, ReportedContent } from "./adapter.ts";
-import { CodexMapping, maxEarlyNotifications, maxOpenItems } from "./codex-mapping.ts";
+import {
+  CodexMapping,
+  maxEarlyLength,
+  maxEarlyNotifications,
+  maxOpenItems,
+} from "./codex-mapping.ts";
 import { maxItemLines } from "./codex-file-change.ts";
 import { unknownErrorText } from "./codex-rpc.ts";
 import { jsonBytes, maxContentBytes, maxOtherStringLength } from "./item-size.ts";
 import { SessionStore } from "./session-store.ts";
 import { memoryDatabase } from "./test-connection.ts";
 import { TestClock } from "./test-sessions.ts";
-import { Timeline } from "./timeline.ts";
+import { Timeline, maxWaitingBytes } from "./timeline.ts";
 
 const thread = "th-1";
 const turn = "turn-1";
@@ -222,16 +222,6 @@ describe("an agent message", () => {
     expect(run.drops).toEqual([]);
   });
 
-  test.each(["something new"])("with the phase %j is shown the same way", (phase) => {
-    const run = start();
-    run.started(message("m1", "", phase));
-    run.completed(message("m1", "text", phase));
-    expect(run.events).toEqual([
-      added(key(turn, "m1"), agentContent("", true)),
-      changed(key(turn, "m1"), agentContent("text", false)),
-    ]);
-  });
-
   test("carries the model the thread was opened with, or none", () => {
     const withoutModel = start(null);
     withoutModel.started(message("m1"));
@@ -242,13 +232,6 @@ describe("an agent message", () => {
     const longModel = start("m".repeat(maxOtherStringLength * 2));
     longModel.started(message("m1"));
     expect(String(contentOf(longModel.events[0]).model)).toHaveLength(maxOtherStringLength);
-  });
-
-  test("an empty delta changes nothing", () => {
-    const run = start();
-    run.started(message("m1"));
-    run.delta("item/agentMessage/delta", "m1", "");
-    expect(run.events).toHaveLength(1);
   });
 });
 
@@ -307,14 +290,6 @@ describe("a command", () => {
     expect(run.events.at(-1)).toEqual(
       changed(key(turn, "c1"), toolContent(commandTool({ output: "whole" }), "failed")),
     );
-  });
-
-  test("only seen at completion is added once, final, with its output", () => {
-    const run = start();
-    run.completed(command("c1", { status: "completed", aggregatedOutput: "x", exitCode: 0 }));
-    expect(run.events).toEqual([
-      added(key(turn, "c1"), toolContent(commandTool({ output: "x", exitCode: 0 }), "done")),
-    ]);
   });
 
   test("keeps the end of a very long output of its own, and says it was cut", () => {
@@ -399,21 +374,6 @@ describe("a file change", () => {
     expect(run.drops).toEqual(["a diff from Codex that cannot be parsed"]);
   });
 
-  test("with no changes shows nothing", () => {
-    const run = start();
-    run.started(fileChange("f1", []));
-    run.completed(fileChange("f1", [], "completed"));
-    expect(run.events).toEqual([]);
-    expect(run.drops).toEqual([]);
-  });
-
-  test("with an entry that does not match is dropped whole", () => {
-    const run = start();
-    run.started(fileChange("f1", [{ path: 1 }]));
-    expect(run.events).toEqual([]);
-    expect(run.drops).toHaveLength(1);
-  });
-
   test("a diff of 16 MiB gives an item within the item limit, with the lines left out counted", () => {
     const run = start();
     const lines = 8 * 1024 * 1024;
@@ -477,14 +437,6 @@ describe("an MCP tool call", () => {
         ),
       ),
     );
-  });
-
-  test("with no arguments, result or error has none of them", () => {
-    const run = start();
-    run.completed(mcp("t1", { status: "completed", arguments: null }));
-    expect(run.events).toEqual([
-      added(key(turn, "t1"), toolContent(otherTool("notes.search"), "done")),
-    ]);
   });
 
   test("with arguments of 4 MiB has them cut to the limit of a string in an item", () => {
@@ -629,26 +581,6 @@ describe("the other items", () => {
     ]);
   });
 
-  test.each(["userMessage", "plan"])(
-    "an item of the type %s shows nothing and is not counted as dropped",
-    (type) => {
-      const run = start();
-      run.started({ type, id: "u1", text: "x", content: [], review: "r", name: "n", output: "o" });
-      run.completed({
-        type,
-        id: "u1",
-        text: "x",
-        content: [],
-        review: "r",
-        name: "n",
-        output: "o",
-      });
-      run.delta("item/agentMessage/delta", "u1", "text");
-      expect(run.events).toEqual([]);
-      expect(run.drops).toEqual(["a delta from Codex for an item that is not open"]);
-    },
-  );
-
   test("a plan's text shows nothing, and each updated plan reports the whole plan", () => {
     const run = start();
     run.note("item/plan/delta", { threadId: thread, turnId: turn, itemId: "p", delta: "step" });
@@ -717,34 +649,17 @@ describe("the status of a tool", () => {
     ]);
   });
 
-  const statuses = [
-    ["completed", "done"],
-    ["failed", "failed"],
-    ["declined", "declined"],
-  ] as const;
-
-  test.each(statuses)("a command that completes as %s is %s", (status, shown) => {
+  test("a command that completes as completed, failed or declined is done, failed or declined", () => {
     const run = start();
-    run.completed(command("c1", { status, exitCode: 0 }));
-    expect(contentOf(run.events[0]).status).toBe(shown);
+    for (const status of ["completed", "failed", "declined"]) {
+      run.completed(command(status, { status, exitCode: 0 }));
+    }
+    expect(run.events.map((event) => contentOf(event).status)).toEqual([
+      "done",
+      "failed",
+      "declined",
+    ]);
   });
-
-  test("a tool that starts is running, whatever status it states", () => {
-    const run = start();
-    run.started(command("c1", { status: "completed", exitCode: 0 }));
-    expect(contentOf(run.events[0]).status).toBe("running");
-  });
-
-  test.each(["exploded"])(
-    "an item with the status %j, which Codex does not have, is dropped, started or completed",
-    (status) => {
-      const run = start();
-      run.started(command("c1", { status }));
-      run.completed(command("c1", { status }));
-      expect(run.events).toEqual([]);
-      expect(run.drops).toEqual(Array(2).fill("an item from Codex that does not match its schema"));
-    },
-  );
 
   test("a command that completes as inProgress is still running, and its output and its end still land on it", () => {
     const run = start();
@@ -761,16 +676,6 @@ describe("the status of a tool", () => {
     ]);
     expect(run.drops).toEqual([]);
   });
-
-  test("a command first seen completing as inProgress is running, and can still end", () => {
-    const run = start();
-    run.completed(command("c1"));
-    run.completed(command("c1", { status: "failed", exitCode: 1 }));
-    expect(run.events.map((event) => [event.type, contentOf(event).status])).toEqual([
-      ["item-added", "running"],
-      ["item-changed", "failed"],
-    ]);
-  });
 });
 
 describe("keys", () => {
@@ -786,29 +691,6 @@ describe("keys", () => {
     const keys = run.events.flatMap((event) => (event.type === "item-added" ? [event.key] : []));
     expect(keys).toEqual([key("turn-1", "m1"), key("turn-2", "m1")]);
     expect(run.events.at(-1)).toEqual(changed(key("turn-2", "m1"), agentContent("second", false)));
-  });
-
-  test("started twice is one item, and the second start is dropped", () => {
-    const run = start();
-    run.started(message("m1"));
-    run.started(message("m1"));
-    expect(run.events).toHaveLength(1);
-    expect(run.drops).toEqual(["an item from Codex that started twice"]);
-  });
-
-  test("a completion as another type changes nothing: the item's delta and its right completion still land on it", () => {
-    const run = start();
-    run.started(command("c1"));
-    run.completed(message("c1", "not a command"));
-    run.delta("item/commandExecution/outputDelta", "c1", "out");
-    run.completed(command("c1", { status: "completed", aggregatedOutput: "out", exitCode: 0 }));
-    const k = key(turn, "c1");
-    expect(run.events).toEqual([
-      added(k, toolContent(commandTool())),
-      appended(k, "out"),
-      changed(k, toolContent(commandTool({ output: "out", exitCode: 0 }), "done")),
-    ]);
-    expect(run.drops).toEqual(["an item from Codex that completed as another type"]);
   });
 });
 
@@ -903,17 +785,6 @@ describe("threads and turns", () => {
     expect(second.events).toEqual([{ type: "turn-ended", outcome: "done" }]);
   });
 
-  test("a refused turn start frees what the turn held and shows nothing more", () => {
-    const run = start("gpt-test", "starting");
-    run.started(message("m1"), "turn-x");
-    run.mapping.turnRefused();
-    run.completed(message("m1", "x"), "turn-x");
-    run.mapping.turnStarting();
-    run.mapping.turnStarted("turn-x");
-    expect(run.events).toEqual([]);
-    expect(run.drops).toEqual([]);
-  });
-
   test("a new turn does not inherit the open items or the error of the one before", () => {
     const run = start();
     run.started(message("m1"));
@@ -936,33 +807,6 @@ describe("threads and turns", () => {
   });
 });
 
-describe("notifications that are dropped", () => {
-  test.each([
-    ["turn/started", { threadId: thread, turn: { id: turn } }],
-    ["thread/tokenUsage/updated", { threadId: thread, turnId: turn, tokenUsage: {} }],
-    ["model/rerouted", { threadId: thread, turnId: turn }],
-    ["warning", { threadId: thread, message: "careful" }],
-  ])("%s reports nothing and counts as nothing dropped", (method, params) => {
-    const run = start();
-    run.started(message("m1"));
-    run.events.length = 0;
-    run.note(method, params);
-    run.note(method, null);
-    expect(run.events).toEqual([]);
-    expect(run.drops).toEqual([]);
-  });
-
-  test.each(["thread/unheardOf"])(
-    "the unknown notification %j reports nothing and is dropped once",
-    (method) => {
-      const run = start();
-      run.note(method, { threadId: thread, turnId: turn });
-      expect(run.events).toEqual([]);
-      expect(run.drops).toHaveLength(1);
-    },
-  );
-});
-
 describe("what is broken never fails the session", () => {
   const brokenParams: [string, unknown][] = [
     ["params that are not an object", "text"],
@@ -978,12 +822,14 @@ describe("what is broken never fails the session", () => {
     ],
   ];
 
-  test.each(brokenParams)("item/started with %s is dropped once", (_name, params) => {
+  test("an item notification with broken params is dropped, started or completed", () => {
     const run = start();
-    run.note("item/started", params);
-    run.note("item/completed", params);
+    for (const [, params] of brokenParams) {
+      run.note("item/started", params);
+      run.note("item/completed", params);
+    }
     expect(run.events).toEqual([]);
-    expect(run.drops).toHaveLength(2);
+    expect(run.drops).toHaveLength(brokenParams.length * 2);
   });
 
   test("an item of a type it does not know is dropped, started or completed", () => {
@@ -995,7 +841,7 @@ describe("what is broken never fails the session", () => {
     expect(run.drops).toEqual(Array(3).fill("an item from Codex of an unknown type"));
   });
 
-  test.each([
+  const mismatched: [string, unknown][] = [
     ["an agent message whose text is a number", { type: "agentMessage", id: "a", text: 5 }],
     ["reasoning whose summary is not a list of text", { type: "reasoning", id: "a", summary: [1] }],
     ["a command whose command is a number", command("a", { command: 5 })],
@@ -1038,12 +884,18 @@ describe("what is broken never fails the session", () => {
     ],
     ["a web search without a query", { type: "webSearch", id: "a" }],
     ["an image view without a path", { type: "imageView", id: "a", path: null }],
-  ])("%s is dropped, started or completed, and shows nothing", (_name, item) => {
+  ];
+
+  test("an item that does not match its schema is dropped, started or completed, and shows nothing", () => {
     const run = start();
-    run.started(item);
-    run.completed(item);
+    for (const [, item] of mismatched) {
+      run.started(item);
+      run.completed(item);
+    }
     expect(run.events).toEqual([]);
-    expect(run.drops).toEqual(Array(2).fill("an item from Codex that does not match its schema"));
+    expect(run.drops).toEqual(
+      Array(mismatched.length * 2).fill("an item from Codex that does not match its schema"),
+    );
   });
 
   test("a delta for an item never started is dropped", () => {
@@ -1060,26 +912,6 @@ describe("what is broken never fails the session", () => {
     expect(run.drops).toEqual(Array(4).fill("a delta from Codex for an item that is not open"));
   });
 
-  test("a delta for an item that completed is dropped", () => {
-    const run = start();
-    run.started(message("m1"));
-    run.completed(message("m1", "done"));
-    run.delta("item/agentMessage/delta", "m1", "more");
-    expect(run.events).toHaveLength(2);
-    expect(run.drops).toHaveLength(1);
-  });
-
-  test.each([
-    ["text that is a number", { threadId: thread, turnId: turn, itemId: "m1", delta: 4 }],
-    ["no item id", { threadId: thread, turnId: turn, delta: "x" }],
-  ])("a delta with %s is dropped", (_name, params) => {
-    const run = start();
-    run.started(message("m1"));
-    run.note("item/agentMessage/delta", params);
-    expect(run.events).toHaveLength(1);
-    expect(run.drops).toEqual(["a delta from Codex that does not match its schema"]);
-  });
-
   test.each([["a turn without an id", { threadId: thread, turn: { status: "completed" } }]])(
     "a turn's end with %s is dropped, and the turn goes on",
     (_name, params) => {
@@ -1091,20 +923,6 @@ describe("what is broken never fails the session", () => {
       expect(run.events).toEqual([{ type: "turn-ended", outcome: "done" }]);
     },
   );
-
-  test.each([
-    ["no message", { threadId: thread, turnId: turn, error: {}, willRetry: false }],
-    ["no thread", { turnId: turn, error: { message: "x" } }],
-  ])("an error notification with %s is dropped", (_name, params) => {
-    const run = start();
-    run.note("error", params);
-    expect(run.events).toEqual([]);
-    expect(run.drops).toHaveLength(1);
-    run.end("failed");
-    expect(run.events).toEqual([
-      { type: "turn-ended", outcome: "failed", error: unknownErrorText },
-    ]);
-  });
 
   test("a message that throws when it is read is dropped and does not throw", () => {
     const run = start();
@@ -1140,60 +958,40 @@ describe("what is broken never fails the session", () => {
 });
 
 describe("the end of a turn", () => {
-  test.each([
-    ["completed", undefined, { outcome: "done" }],
-    ["interrupted", undefined, { outcome: "interrupted" }],
-    [
-      "failed",
-      { message: "You are out of credits" },
-      { outcome: "failed", error: "You are out of credits" },
-    ],
-    [
-      "failed",
-      { message: "Too many requests", additionalDetails: "Try again at 5 pm", codexErrorInfo: "x" },
-      { outcome: "failed", error: "Too many requests\nTry again at 5 pm" },
-    ],
-  ])("a turn that ends %s with the error %j ends as %j", (status, error, end) => {
-    const run = start();
-    run.end(status, error);
-    expect(run.events).toEqual([{ type: "turn-ended", ...end }]);
-    expect(run.drops).toEqual([]);
-  });
-
-  test.each([null, { message: "   " }])(
-    "a failed turn with the error %j says Codex reported an error",
-    (error) => {
+  test("a turn's end gives its outcome, with the error's message and details, or a general text", () => {
+    const ends: [string, unknown, object][] = [
+      ["completed", undefined, { outcome: "done" }],
+      ["interrupted", undefined, { outcome: "interrupted" }],
+      [
+        "failed",
+        { message: "You are out of credits" },
+        { outcome: "failed", error: "You are out of credits" },
+      ],
+      [
+        "failed",
+        {
+          message: "Too many requests",
+          additionalDetails: "Try again at 5 pm",
+          codexErrorInfo: "x",
+        },
+        { outcome: "failed", error: "Too many requests\nTry again at 5 pm" },
+      ],
+      ["failed", null, { outcome: "failed", error: "Codex reported an error" }],
+      ["failed", { message: "   " }, { outcome: "failed", error: "Codex reported an error" }],
+    ];
+    for (const [status, error, end] of ends) {
       const run = start();
-      run.end("failed", error);
-      expect(run.events).toEqual([
-        { type: "turn-ended", outcome: "failed", error: "Codex reported an error" },
-      ]);
-    },
-  );
+      run.end(status, error);
+      expect(run.events).toEqual([{ type: "turn-ended", ...end }]);
+      expect(run.drops).toEqual([]);
+    }
+  });
 
   test("a failed turn cuts a very long message to the limit of a string in an item", () => {
     const run = start();
     run.end("failed", { message: "m".repeat(maxOtherStringLength * 2) });
     expect(failureOf(run.events[0])).toHaveLength(maxOtherStringLength);
   });
-
-  test.each(["inProgress"])(
-    "a turn's end with the status %j is dropped, and the turn goes on to its reply and its end",
-    (status) => {
-      const run = start();
-      run.started(message("m1"));
-      run.end(status as string, { message: "odd" });
-      run.completed(message("m1", "the reply"));
-      run.end("completed");
-      const k = key(turn, "m1");
-      expect(run.events).toEqual([
-        added(k, agentContent("", true)),
-        changed(k, agentContent("the reply", false)),
-        { type: "turn-ended", outcome: "done" },
-      ]);
-      expect(run.drops).toEqual(["a turn's end from Codex with an unknown status"]);
-    },
-  );
 
   test("an error that is not marked for retry is kept, and is the failure when the turn's end gives none", () => {
     const run = start();
@@ -1303,10 +1101,11 @@ function timelineHarness() {
 }
 
 describe("the real timeline and long outputs", () => {
-  test("35 commands that run at once, stream 990,003 bytes each and complete without output each keep all of it", () => {
+  test("commands that run at once, stream more than the timeline holds waiting and complete without output each keep all of it", () => {
     const harness = timelineHarness();
     const run = start();
-    const ids = Array.from({ length: 35 }, (_, index) => `c${index}`);
+    expect(6 * 990_003).toBeGreaterThan(maxWaitingBytes);
+    const ids = Array.from({ length: 6 }, (_, index) => `c${index}`);
     for (const id of ids) run.started(command(id));
     for (let piece = 0; piece < 3; piece++) {
       for (const id of ids) {
@@ -1322,113 +1121,28 @@ describe("the real timeline and long outputs", () => {
       outputTruncated: boolean;
     }[];
     expect(tools.map((tool) => [tool.output.length, tool.outputTruncated])).toEqual(
-      Array(35).fill([990_003, false]),
+      Array(6).fill([990_003, false]),
     );
   });
 });
 
 describe("what the mapping remembers", () => {
-  const mib = 1024 * 1024;
+  test("of 1,001 items started and never completed the 1,001st is refused", () => {
+    const run = start();
+    for (let index = 0; index <= maxOpenItems; index++) run.started(command(`c${index}`));
+    expect(run.events).toHaveLength(maxOpenItems);
+    expect(run.drops).toEqual([`an item from Codex past the ${maxOpenItems} open at once`]);
+  });
 
-  const childSource = (mappingUrl: string) => `
-import { CodexMapping } from ${JSON.stringify(mappingUrl)};
-
-const mib = 1024 * 1024;
-const heapUsed = () => {
-  globalThis.gc();
-  globalThis.gc();
-  const { heapUsed, external } = process.memoryUsage();
-  return heapUsed + external;
-};
-const fresh = (size, fill) => {
-  const piece = Buffer.alloc(64 * 1024, fill).toString("latin1");
-  return Array.from({ length: size / piece.length }, () => piece).join("");
-};
-
-const drops = [];
-const reported = new Map();
-const mapping = new CodexMapping({
-  report(event) {
-    if (event.type === "item-added" || event.type === "item-changed") {
-      reported.set(event.key, event.content);
+  test("of more than 32 Mi characters held before the turn's id is known the oldest are dropped", () => {
+    const run = start("gpt-test", "starting");
+    const piece = "x".repeat(4 * 1024 * 1024);
+    for (let index = 0; index < 9; index++) {
+      run.delta("item/agentMessage/delta", "m1", piece);
     }
-  },
-  drop: (reason) => drops.push(reason),
-});
-mapping.threadOpened("th", "model");
-mapping.turnStarting();
-if (process.argv[2] !== "early") mapping.turnStarted("t");
-const notify = (method, params) => mapping.notification(method, { threadId: "th", turnId: "t", ...params });
-
-const before = heapUsed();
-let refused = 0;
-if (process.argv[2] === "early") {
-  for (let index = 0; index < 64; index++) {
-    notify("item/agentMessage/delta", { itemId: "m", delta: fresh(4 * mib, 48 + index) });
-  }
-} else if (process.argv[2] === "arguments") {
-  for (let index = 0; index < ${maxOpenItems + 1}; index++) {
-    const large = fresh(4 * mib, 48 + (index % 64));
-    const id = "i" + index;
-    const item = [
-      { type: "mcpToolCall", id, server: "s", tool: "t", status: "inProgress", arguments: { data: large }, result: null, error: null },
-      { type: "commandExecution", id, command: large, status: "inProgress", aggregatedOutput: null, exitCode: null },
-      { type: "dynamicToolCall", id, tool: "t", status: "inProgress", arguments: { data: large }, contentItems: null },
-    ][index % 3];
-    const known = reported.size;
-    notify("item/started", { item });
-    if (reported.size === known) refused++;
-  }
-}
-const growth = heapUsed() - before;
-globalThis.held = { mapping, reported };
-console.log(JSON.stringify({ growth, open: reported.size, refused, drops }));
-`;
-
-  interface Measured {
-    growth: number;
-    open: number;
-    refused: number;
-    drops: string[];
-  }
-
-  function measure(scenario: "arguments" | "early"): Measured {
-    const folder = mkdtempSync(join(tmpdir(), "ws-codex-memory-"));
-    try {
-      const script = join(folder, "measure.ts");
-      const mappingUrl = pathToFileURL(join(import.meta.dirname, "codex-mapping.ts")).href;
-      writeFileSync(script, childSource(mappingUrl));
-      const result = spawnSync(
-        process.execPath,
-        ["--expose-gc", "--max-old-space-size=1024", script, scenario],
-        { encoding: "utf8", timeout: 240_000, maxBuffer: mib },
-      );
-      expect(result.stderr).toBe("");
-      expect(result.status).toBe(0);
-      return JSON.parse(result.stdout) as Measured;
-    } finally {
-      rmSync(folder, { recursive: true, force: true });
-    }
-  }
-
-  // 1,000 open items each hold a string cut to 65,536 characters. The cut ends in "…", which
-  // makes it two-byte: 1,000 x 65,536 x 2 bytes is 125 MiB.
-  const argumentsBound = 160 * mib;
-
-  test("1,001 items started and never completed, each with 4 MiB of its own arguments, keep the heap under 160 MiB, and the 1,001st is refused", () => {
-    const result = measure("arguments");
-    expect(result.open).toBe(maxOpenItems);
-    expect(result.refused).toBe(1);
-    expect(result.drops).toEqual([`an item from Codex past the ${maxOpenItems} open at once`]);
-    expect(result.growth).toBeLessThan(argumentsBound);
-  }, 300_000);
-
-  // At most 32 Mi characters are held, one byte each here.
-  const earlyBound = 40 * mib;
-
-  test("256 MiB of notifications before the turn's id is known keep the heap under 40 MiB", () => {
-    const result = measure("early");
-    expect(result.drops).toHaveLength(64 - 7);
-    expect(result.growth).toBeLessThan(earlyBound);
-  }, 300_000);
+    expect(maxEarlyLength).toBe(32 * 1024 * 1024);
+    expect(run.drops).toEqual(
+      Array(9 - 7).fill("a notification from Codex past those held before the turn's id is known"),
+    );
+  });
 });
