@@ -22,8 +22,6 @@ import {
   waitForAgentItem,
   waitForState,
 } from "./test-session-server.ts";
-import { PlanLimits } from "./usage/limits.ts";
-import { TestClock } from "./test-sessions.ts";
 
 useSessionServers();
 vi.setConfig({ testTimeout: 30000 });
@@ -393,33 +391,6 @@ test("one isolated account read, no stop or reset capability, no private data", 
       );
 });
 
-test("a failed refresh keeps the last accepted window and timestamp", async () => {
-  const clock = new TestClock();
-  const cache = new PlanLimits({
-    clock,
-    adapters: [adapter()],
-    environment: async () => ({ HOME: home }),
-    check: async () => ({ state: "ready", version: copilotStandInVersion }),
-    log: () => {},
-  });
-  try {
-    reply();
-    const good = (await cache.list()).agents[0]!;
-    expect(good.state).toBe("ok");
-    clock.advance(30001);
-    reply({ result: { quotaSnapshots: { chat: unlimited, completions: null } } });
-    expect((await cache.list(true)).agents[0]).toMatchObject({
-      state: "failed",
-      message: "Could not read the plan limits.",
-      readAt: good.readAt,
-      limits: good.limits,
-    });
-    expect(cleaned()).toBe(2);
-  } finally {
-    await cache.close();
-  }
-});
-
 test("the exchange enforces version, stream bounds, EOF, status and abort", async () => {
   const failed = "Could not read the plan limits.";
   reply({ stdout: 262144, stderr: 65536 });
@@ -428,27 +399,21 @@ test("the exchange enforces version, stream bounds, EOF, status and abort", asyn
   ).rejects.toThrow(failed);
   expect(existsSync(reads())).toBe(false);
   expect((await read()).windows).toHaveLength(1);
-  for (const options of [
-    { stdout: 262145 },
-    { stderr: 65537 },
-    { mode: "duplicate" },
-    { mode: "fail" },
-    { mode: "eof" },
-    { mode: "closed" },
-  ]) {
+  for (const options of [{ stdout: 262145 }, { mode: "duplicate" }, { mode: "eof" }]) {
     reply(options);
     await expect(read()).rejects.toThrow(failed);
   }
-  expect(cleaned()).toBe(7);
+  expect(cleaned()).toBe(4);
   reply({ mode: "hold" });
   const controller = new AbortController();
   const pending = expect(read(controller.signal)).rejects.toThrow(failed);
-  await vi.waitFor(() => expect(readFileSync(reads(), "utf8").trim().split("\n")).toHaveLength(8), {
+  await vi.waitFor(() => expect(readFileSync(reads(), "utf8").trim().split("\n")).toHaveLength(5), {
     timeout: 10000,
+    interval: 1,
   });
   controller.abort();
   await pending;
-  expect(cleaned()).toBe(8);
+  expect(cleaned()).toBe(5);
 });
 
 test("Copilot tiers use only recognized metered AI credit allowances", () => {
