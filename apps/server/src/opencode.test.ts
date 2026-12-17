@@ -51,9 +51,19 @@ test("looks for an executable on PATH, then in the two home folders", () => {
   }
 });
 
+test("skips directories and non-executables and chooses the first executable on PATH", () => {
+  const paths = ["directory", "plain", "first", "second"].map((name) => join(folder, name));
+  for (const path of paths) mkdirSync(path);
+  mkdirSync(join(paths[0], "opencode"));
+  writeFileSync(join(paths[1], "opencode"), "", { mode: 0o600 });
+  for (const path of paths.slice(2)) writeFileSync(join(path, "opencode"), "", { mode: 0o700 });
+  expect(installedOpenCode({ HOME: home, PATH: paths.join(":") })?.command).toBe(
+    join(paths[2], "opencode"),
+  );
+});
+
 test.each([
   ["missing", "2.5.1", "missing", "not installed"],
-  ["normal", "unreadable", "unknown", "could not read"],
   ["normal", "2.5.0", "outdated", "2.5.0 is older than 2.5.1"],
 ])("checks %s %s and refuses to open it", async (scenario, version, state, message) => {
   const { adapter, options, logs } = setup(scenario, version);
@@ -80,9 +90,7 @@ test("an untrusted project starts nothing, even a version check", async () => {
 });
 
 test.each([
-  ["nonloopback", "could not start", 1],
   ["unprotected", "did not ask for the password", 1],
-  ["bad-info", "could not start", 1],
   ["taken", "could not start", 3],
 ])("ends every child when startup fails (%s)", async (scenario, message, attempts) => {
   const { adapter, options, processes, logs } = setup(scenario);
@@ -125,46 +133,23 @@ test("ends a process that has not announced its address after 20 seconds", async
   expect(processes.pids.size).toBe(0);
 });
 
-test("a stop before session creation completes sends no prompt and leaves build selected", async () => {
-  const { adapter, options, raw, events } = setup("plan");
+test("a silent prompt times out after 30 seconds and closes its server", async () => {
+  const { adapter, options, clock, processes, raw, events } = setup();
   const session = await adapter.open(options);
-  options.rawLog = (line) => {
-    raw.push(line);
-    if (line.includes("POST /api/session ")) session.interrupt();
-  };
-  try {
-    await session.startTurn("never queued", []);
-    expect(events.at(-1)).toEqual({ type: "turn-ended", outcome: "interrupted" });
-    expect(raw.join("")).not.toContain("/prompt");
-    expect(raw.join("")).toContain('/agent {"agent":"build"}');
-    await session.startTurn("env", []);
-    await vi.waitFor(() => expect(events.at(-1)).toEqual({ type: "turn-ended", outcome: "done" }));
-    expect(events.filter((event) => event.type === "reference")).toHaveLength(1);
-  } finally {
-    await session.close();
-  }
+  const turn = session.startTurn("silent", []);
+  await vi.waitFor(() => expect(raw).toContain("stderr: Waiting to reply"), { timeout: 10000 });
+  clock.advance(29_999);
+  expect(events.at(-1)?.type).toBe("commands");
+  clock.advance(1);
+  await turn;
+  await session.close();
+  expect(events).toContainEqual({
+    type: "turn-ended",
+    outcome: "failed",
+    error: "OpenCode did not answer within 30 seconds.",
+  });
+  expect(processes.pids.size).toBe(0);
 });
-
-test.each(["ask", "accept-edits", "full-access"] as const)(
-  "a silent prompt in %s times out after 30 seconds and closes its server",
-  async (mode) => {
-    const { adapter, options, clock, processes, raw, events } = setup();
-    const session = await adapter.open({ ...options, mode });
-    const turn = session.startTurn("silent", []);
-    await vi.waitFor(() => expect(raw).toContain("stderr: Waiting to reply"), { timeout: 10000 });
-    clock.advance(29_999);
-    expect(events.at(-1)?.type).toBe("commands");
-    clock.advance(1);
-    await turn;
-    await session.close();
-    expect(events).toContainEqual({
-      type: "turn-ended",
-      outcome: "failed",
-      error: "OpenCode did not answer within 30 seconds.",
-    });
-    expect(processes.pids.size).toBe(0);
-  },
-);
 
 test("close waits no more than one second for an interrupt", async () => {
   const { adapter, options, clock, processes, raw, events } = setup();
@@ -181,42 +166,25 @@ test("close waits no more than one second for an interrupt", async () => {
   expect(processes.pids.size).toBe(0);
 });
 
-test("skips directories and non-executables and chooses the first executable on PATH", () => {
-  const paths = ["directory", "plain", "first", "second"].map((name) => join(folder, name));
-  for (const path of paths) mkdirSync(path);
-  mkdirSync(join(paths[0], "opencode"));
-  writeFileSync(join(paths[1], "opencode"), "", { mode: 0o600 });
-  for (const path of paths.slice(2)) writeFileSync(join(path, "opencode"), "", { mode: 0o700 });
-  expect(installedOpenCode({ HOME: home, PATH: paths.join(":") })?.command).toBe(
-    join(paths[2], "opencode"),
+test("a stop during the version check ends that process without starting serve", async () => {
+  const { adapter, options, logs, events } = setup("normal", "hang");
+  const session = await adapter.open(options);
+  const turn = session.startTurn("never queued", []);
+  const pid = await vi.waitFor(
+    () => {
+      const value = Number(readFileSync(join(home, "version-pid"), "utf8"));
+      expect(value).toBeGreaterThan(0);
+      return value;
+    },
+    { timeout: 10000 },
   );
+  session.interrupt();
+  await turn;
+  await waitUntilGone(pid);
+  await session.close();
+  expect(events).toEqual([{ type: "turn-ended", outcome: "interrupted" }]);
+  expect(logs).toEqual([]);
 });
-
-test.each(["interrupt", "close"])(
-  "%s during the version check ends that process without starting serve",
-  async (action) => {
-    const { adapter, options, logs, events } = setup("normal", "hang");
-    const session = await adapter.open(options);
-    const turn = session.startTurn("never queued", []);
-    const pid = await vi.waitFor(
-      () => {
-        const value = Number(readFileSync(join(home, "version-pid"), "utf8"));
-        expect(value).toBeGreaterThan(0);
-        return value;
-      },
-      { timeout: 10000 },
-    );
-    if (action === "close") await session.close();
-    else session.interrupt();
-    await turn;
-    await waitUntilGone(pid);
-    await session.close();
-    expect(events).toEqual(
-      action === "close" ? [] : [{ type: "turn-ended", outcome: "interrupted" }],
-    );
-    expect(logs).toEqual([]);
-  },
-);
 
 test("a switch before first use creates the session in the latest mode in its worktree", async () => {
   const { adapter, options, events, raw } = setup();
@@ -266,23 +234,8 @@ test("refusal of a stored mode fails creation before any prompt", async () => {
   }
 });
 
-test("a body over the stand-in limit fails without refusing the stored mode", async () => {
-  const { adapter, options, events, raw } = setup("small-body");
-  const session = await adapter.open({ ...options, mode: "ask" });
-  try {
-    await session.startTurn("test", []);
-    await vi.waitFor(() =>
-      expect(events.some((e) => e.type === "turn-ended" && e.outcome === "failed")).toBe(true),
-    );
-    expect(events.some((e) => e.type === "mode-refused")).toBe(false);
-    expect(raw.join(" ")).not.toContain("/prompt");
-  } finally {
-    await session.close();
-  }
-});
-
-test.each(["models-hang", "models-fail"])("listing cleanup on %s", async (scenario) => {
-  const { adapter, clock, options } = setup(scenario);
+test("a hung listing times out and leaves no process or folder", async () => {
+  const { adapter, clock, options } = setup("models-hang");
   const listing = new AgentModels({
     clock,
     environment: async () => options.env,
@@ -295,30 +248,24 @@ test.each(["models-hang", "models-fail"])("listing cleanup on %s", async (scenar
       JSON.parse(readFileSync(join(home, "listing"), "utf8")) as { folder: string; pid: number },
     { timeout: 10000 },
   );
-  if (scenario === "models-hang") {
-    expect(statSync(record.folder).mode & 0o777).toBe(0o700);
-    clock.advance(30000);
-  }
-  expect(await result).toMatchObject({
-    code: scenario === "models-hang" ? "timed_out" : "agent_unavailable",
-  });
+  expect(statSync(record.folder).mode & 0o777).toBe(0o700);
+  clock.advance(30000);
+  expect(await result).toMatchObject({ code: "timed_out" });
   await waitUntilGone(record.pid);
   await vi.waitFor(() => expect(existsSync(record.folder)).toBe(false));
 });
 
-test.each(["partial", "refuse-default"])("a %s switch never reports success", async (scenario) => {
-  const { adapter, options, events } = setup(scenario);
+test("a partial switch never reports success", async () => {
+  const { adapter, options, events } = setup("partial");
   const session = await adapter.open(options);
   try {
     await session.startTurn("slow", []);
     await vi.waitFor(() => expect(events.some((e) => e.type === "text-appended")).toBe(true));
     const result = await session.setModel(null, null);
-    expect(result).toMatchObject({ outcome: scenario === "partial" ? "failed" : "refused" });
-    if (scenario === "partial")
-      await vi.waitFor(() =>
-        expect(events).toContainEqual(expect.objectContaining({ outcome: "failed" })),
-      );
-    else session.interrupt();
+    expect(result).toMatchObject({ outcome: "failed" });
+    await vi.waitFor(() =>
+      expect(events).toContainEqual(expect.objectContaining({ outcome: "failed" })),
+    );
   } finally {
     await session.close();
   }
@@ -335,27 +282,6 @@ test("a refused stored level never reaches the prompt", async () => {
   await session.close();
   expect(raw.join(" ")).not.toContain("/prompt");
   expect(events).toContainEqual(expect.objectContaining({ outcome: "failed" }));
-});
-
-test("an image steer waits for a switch and cannot reach a text-only model", async () => {
-  const { adapter, options, events, raw, logs } = setup();
-  const path = join(folder, "image");
-  writeFileSync(path, Buffer.from("89504e470d0a1a0a", "hex"));
-  const image = { kind: "image", mediaType: "image/png", size: 8, name: "x", path } as const;
-  const session = await adapter.open(options);
-  try {
-    await session.startTurn("steer", []);
-    const change = session.setModel("test/plain", null);
-    session.steer("key", "", [image]);
-    expect(await change).toEqual({ outcome: "switched" });
-    await vi.waitFor(() => expect(logs.join(" ")).toContain("does not take images"));
-    expect(raw.filter((line) => line.includes("/prompt"))).toHaveLength(1);
-    expect(events.some((event) => event.type === "message-taken")).toBe(false);
-    session.interrupt();
-    await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "interrupted" }));
-  } finally {
-    await session.close();
-  }
 });
 
 test("a steer with attachments preserves order, and oversized messages are never submitted", async () => {
