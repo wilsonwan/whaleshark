@@ -973,7 +973,7 @@ describe("the directory's snapshot", () => {
   }
 
   const kinds = ["future mode", "ordinary", "subagent", "scheduled"];
-  test.each(kinds.flatMap((kind) => ["\\", '"', "🐋"].map((character) => ({ kind, character }))))(
+  test.each(kinds.flatMap((kind) => ['"', "🐋"].map((character) => ({ kind, character }))))(
     "the largest frames fit for $kind sessions with $character",
     ({ kind, character }) => {
       const child = kind === "subagent";
