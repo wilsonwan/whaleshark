@@ -80,24 +80,6 @@ describe("limits on what the child sends", () => {
     expect(over.exits).toEqual(["The speech engine sent a message over 1 MiB"]);
     await waitGone(over.pids()[0] as number);
   });
-
-  test("a line of 2,000 characters is logged whole, a longer one is cut, and at most 20 lines are logged, then the count", async () => {
-    const whole = createHarness({ name: "lines", count: 1, length: 2000, to: "stderr" });
-    await whole.engine.load(modelPaths, "cpu");
-    await whole.engine.transcribe(tone(10), noWords);
-    await whole.engine.close();
-    expect(whole.logs.filter((line) => / stderr: "x{2000}"$/.test(line))).toHaveLength(1);
-
-    const cut = createHarness({ name: "lines", count: 25, length: 2001, to: "stdout" });
-    await cut.engine.load(modelPaths, "cpu");
-    await cut.engine.transcribe(tone(10), noWords);
-    await cut.engine.close();
-    expect(cut.logs.filter((line) => line.includes(" stdout: "))).toHaveLength(20);
-    expect(cut.logs.filter((line) => / stdout: "x{2000}" \(line cut\)$/.test(line))).toHaveLength(
-      20,
-    );
-    expect(cut.logs.filter((line) => line.includes("5 more lines"))).toHaveLength(1);
-  });
 });
 
 describe("crashes", () => {

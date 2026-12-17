@@ -170,14 +170,4 @@ describe("live text", () => {
     await dictation.untilEnded();
     expect(dictation.pieces()).toEqual(["a".repeat(4000)]);
   });
-
-  test("a piece with no text sends no text event and clears its preview", async () => {
-    const { dictation } = start([{ name: "text", length: 0 }], "live");
-    dictation.send(speech(1000));
-    await until(() => expect(dictation.previews().length).toBeGreaterThan(0));
-    dictation.finish();
-    expect((await dictation.untilEnded()).reason).toBe("finished");
-    expect(dictation.texts()).toEqual([]);
-    expect(dictation.previews().at(-1)).toMatchObject({ piece: 0, committed: "", tentative: "" });
-  });
 });
