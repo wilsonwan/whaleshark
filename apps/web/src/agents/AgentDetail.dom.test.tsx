@@ -54,6 +54,11 @@ async function codexDetail(user: ReturnType<typeof app>["user"]) {
   return page;
 }
 
+async function fill(user: ReturnType<typeof app>["user"], field: HTMLElement, text: string) {
+  await user.click(field);
+  await user.paste(text);
+}
+
 const popup = () => within(screen.getByRole("dialog", { name: "Agent and model" }));
 
 async function openPicker(user: ReturnType<typeof app>["user"]) {
@@ -93,12 +98,12 @@ test("a hidden model leaves the picker and comes back in its saved place", async
 test("an added model shows as added, refuses a duplicate, and starts a session", async () => {
   const { user, update, start } = app();
   const page = await codexDetail(user);
-  await user.type(page.getByRole("textbox", { name: "Model id for Codex" }), "small");
+  await fill(user, page.getByRole("textbox", { name: "Model id for Codex" }), "small");
   await user.click(page.getByRole("button", { name: "Add" }));
   expect(page.getByRole("alert").textContent).toBe("The agent already lists this model.");
   await user.clear(page.getByRole("textbox", { name: "Model id for Codex" }));
-  await user.type(page.getByRole("textbox", { name: "Model id for Codex" }), "fresh-1");
-  await user.type(page.getByRole("textbox", { name: "Display name, optional" }), "Fresh");
+  await fill(user, page.getByRole("textbox", { name: "Model id for Codex" }), "fresh-1");
+  await fill(user, page.getByRole("textbox", { name: "Display name, optional" }), "Fresh");
   await user.click(page.getByRole("button", { name: "Add" }));
   expect(update).toHaveBeenLastCalledWith({
     agentPreferences: { codex: { added: [{ id: "fresh-1", name: "Fresh" }] } },
@@ -108,16 +113,19 @@ test("an added model shows as added, refuses a duplicate, and starts a session",
   const picker = await openPicker(user);
   await user.click(picker.getByRole("button", { name: "Codex" }));
   await user.click(picker.getByRole("button", { name: /^Fresh/ }));
-  await user.type(screen.getByRole("textbox", { name: "Message" }), "hello");
+  await fill(user, screen.getByRole("textbox", { name: "Message" }), "hello");
   await user.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(start).toHaveBeenCalled());
   expect(start.mock.calls[0]![0]).toMatchObject({ agent: "codex", model: "fresh-1" });
   expect(await start.mock.results[0]!.value).toMatchObject({ outcome: "started" });
 });
 
-test("a turned-off agent leaves the picker until turned on, and the default cannot be turned off", async () => {
-  const { user } = app({ agent: "claudecode", model: null, thinkingLevel: null, fast: false });
+test("a turned-off agent leaves the picker until turned on, and the default agent cannot be turned off", async () => {
+  const { user } = app({ agent: "claudecode", model: "sonnet", thinkingLevel: null, fast: false });
   const page = await codexDetail(user);
+  const large = page.getByText("Large").closest("li")!;
+  expect(within(large as HTMLElement).getByText("Agent's default")).toBeTruthy();
+  expect(page.queryByText("Default", { exact: true })).toBeNull();
   await user.click(page.getByRole("switch", { name: "Turned on" }));
   await page.findByText("Turned off");
   let picker = await openPicker(user);
@@ -137,16 +145,9 @@ test("a turned-off agent leaves the picker until turned on, and the default cann
   expect(claude.getByText(/is the default for new sessions/)).toBeTruthy();
 });
 
-test("the agent's own default model is marked as the agent's, apart from the default for new sessions", async () => {
-  const { user } = app({ agent: "claudecode", model: "sonnet", thinkingLevel: null, fast: false });
-  const page = await codexDetail(user);
-  const row = page.getByText("Large").closest("li")!;
-  expect(within(row as HTMLElement).getByText("Agent's default")).toBeTruthy();
-  expect(page.queryByText("Default", { exact: true })).toBeNull();
-});
-
-test("Advanced is closed at first and keeps plain variables in full and secret ones by name only", async () => {
+test("Advanced is closed at first, keeps a refused variable in its form with the reason, and keeps plain variables in full and secret ones by name only", async () => {
   const { user, update, source } = app();
+  update.mockResolvedValueOnce(failed("The server refused the variable."));
   const setSecret = vi.spyOn(source, "setAgentSecret");
   const page = await codexDetail(user);
   const advanced = page.getByText("Advanced").closest("details")!;
@@ -156,8 +157,13 @@ test("Advanced is closed at first and keeps plain variables in full and secret o
 
   await user.click(variables.getByRole("button", { name: "Add variable" }));
   let form = within(variables.getByRole("form", { name: "New variable" }));
-  await user.type(form.getByRole("textbox", { name: "Name" }), "REGION");
-  await user.type(form.getByRole("textbox", { name: "Value" }), "eu west");
+  await fill(user, form.getByRole("textbox", { name: "Name" }), "REGION");
+  await fill(user, form.getByRole("textbox", { name: "Value" }), "eu west");
+  await user.click(form.getByRole("button", { name: "Save" }));
+  expect((await variables.findByRole("alert")).textContent).toBe(
+    "The server refused the variable.",
+  );
+  expect(variables.getByRole("form", { name: "New variable" })).toBeTruthy();
   await user.click(form.getByRole("button", { name: "Save" }));
   expect(update).toHaveBeenLastCalledWith({
     agentPreferences: { codex: { env: [{ name: "REGION", value: "eu west" }] } },
@@ -166,15 +172,15 @@ test("Advanced is closed at first and keeps plain variables in full and secret o
 
   await user.click(variables.getByRole("button", { name: "Add variable" }));
   form = within(variables.getByRole("form", { name: "New variable" }));
-  await user.type(form.getByRole("textbox", { name: "Name" }), "SERVICE_TOKEN");
+  await fill(user, form.getByRole("textbox", { name: "Name" }), "SERVICE_TOKEN");
   await user.click(form.getByRole("switch", { name: "Secret" }));
-  await user.type(form.getByLabelText("Secret value"), "abc");
+  await fill(user, form.getByLabelText("Secret value"), "abc");
   await user.click(form.getByRole("button", { name: "Save" }));
   expect(form.getByRole("alert").textContent).toBe(
     "A secret value needs at least four characters.",
   );
   expect(setSecret).not.toHaveBeenCalled();
-  await user.type(form.getByLabelText("Secret value"), "-token");
+  await fill(user, form.getByLabelText("Secret value"), "-token");
   await user.click(form.getByRole("button", { name: "Save" }));
   expect(setSecret).toHaveBeenLastCalledWith("codex", "SERVICE_TOKEN", "abc-token");
   await variables.findByText("Saved");
@@ -195,23 +201,6 @@ test("Advanced is closed at first and keeps plain variables in full and secret o
   );
 });
 
-test("a variable the server refuses keeps the form and says why beside it", async () => {
-  const { user, update } = app();
-  update.mockResolvedValue(failed("The server refused the variable."));
-  const page = await codexDetail(user);
-  await user.click(page.getByText("Advanced"));
-  const variables = within(page.getByRole("region", { name: "Environment variables" }));
-  await user.click(variables.getByRole("button", { name: "Add variable" }));
-  const form = within(variables.getByRole("form", { name: "New variable" }));
-  await user.type(form.getByRole("textbox", { name: "Name" }), "REGION");
-  await user.type(form.getByRole("textbox", { name: "Value" }), "eu");
-  await user.click(form.getByRole("button", { name: "Save" }));
-  expect((await variables.findByRole("alert")).textContent).toBe(
-    "The server refused the variable.",
-  );
-  expect(variables.getByRole("form", { name: "New variable" })).toBeTruthy();
-});
-
 test("saving a variable checks the agent again, so the picker shows it ready with its models", async () => {
   const { user, source } = app();
   const claude = agent("claudecode", "Claude Code");
@@ -229,8 +218,8 @@ test("saving a variable checks the agent again, so the picker shows it ready wit
   const variables = within(page.getByRole("region", { name: "Environment variables" }));
   await user.click(variables.getByRole("button", { name: "Add variable" }));
   const form = within(variables.getByRole("form", { name: "New variable" }));
-  await user.type(form.getByRole("textbox", { name: "Name" }), "CODEX_TOKEN");
-  await user.type(form.getByRole("textbox", { name: "Value" }), "good");
+  await fill(user, form.getByRole("textbox", { name: "Name" }), "CODEX_TOKEN");
+  await fill(user, form.getByRole("textbox", { name: "Value" }), "good");
   list.mockClear();
   list.mockResolvedValue(ok([claude, agent("codex", "Codex")]));
   await user.click(form.getByRole("button", { name: "Save" }));
