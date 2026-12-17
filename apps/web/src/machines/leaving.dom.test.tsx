@@ -112,21 +112,15 @@ async function leaveAndReturn(
 }
 
 describe("the source moving to another machine", () => {
-  test("the source starts over on the machine's state", async () => {
+  test("starts over on the machine's state, closes the open conversation, and opens it again only once when the machine is chosen again", async () => {
     const { fake, machines, source } = await renderDesktop({ sessions: ["s1", "s2"] });
     expect(rows()).toEqual(["s1", "s2"]);
+    act(() => showView({ kind: "session", id: "s2" }));
+    expect(currentView(getHistory())).toEqual({ kind: "session", id: "s2" });
     act(() => fake.setState(hostKeyChanged));
     expect(rows()).toEqual([]);
     expect(source.getState()).toBeUndefined();
     expect(screen.getByRole("button", { name: /^Connections: Host key changed$/ })).toBeTruthy();
-    act(() => machines.set([localSummary(), sshSummary(forgeId, "Forge", hostKeyChanged)]));
-  });
-
-  test("closes the open conversation, and opens it again when the machine is chosen again", async () => {
-    const { fake, machines } = await renderDesktop({ sessions: ["s1", "s2"] });
-    act(() => showView({ kind: "session", id: "s2" }));
-    expect(currentView(getHistory())).toEqual({ kind: "session", id: "s2" });
-    act(() => fake.setState(hostKeyChanged));
     expect(currentView(getHistory())).toEqual({ kind: "new" });
 
     act(() => machines.set([localSummary(), sshSummary(forgeId, "Forge", hostKeyChanged)]));
@@ -142,6 +136,13 @@ describe("the source moving to another machine", () => {
     });
     await flush();
     expect(currentView(getHistory())).toEqual({ kind: "session", id: "s2" });
+    act(() => showView({ kind: "new" }));
+    act(() => fake.setState(connectedState(3)));
+    await act(async () => {
+      fake.subscribed(3, { epoch: "e2", seq: 2, reset: false, entities: [] });
+    });
+    await flush();
+    expect(currentView(getHistory())).toEqual({ kind: "new" });
   });
 
   test("opens the conversation again when the app itself goes back to the machine", async () => {
@@ -253,25 +254,6 @@ describe("the source moving to another machine", () => {
       meanwhile: () => showView({ kind: "session", id: "s1" }),
     });
     expect(currentView(getHistory())).toEqual({ kind: "session", id: "s1" });
-  });
-
-  test("opens a remembered conversation only once", async () => {
-    const harness = await renderDesktop({ sessions: ["s1", "s2"] });
-    act(() => showView({ kind: "session", id: "s2" }));
-    await leaveAndReturn(harness, { connection: 2, sessions: ["s1", "s2"] });
-    expect(currentView(getHistory())).toEqual({ kind: "session", id: "s2" });
-    act(() => showView({ kind: "new" }));
-    act(() => harness.fake.setState(connectedState(3)));
-    await act(async () => {
-      harness.fake.subscribed(3, {
-        epoch: "e2",
-        seq: 2,
-        reset: false,
-        entities: [],
-      });
-    });
-    await flush();
-    expect(currentView(getHistory())).toEqual({ kind: "new" });
   });
 
   test("opens nothing on a machine other than the one whose conversation it remembered", async () => {
