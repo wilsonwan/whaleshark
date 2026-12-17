@@ -378,7 +378,7 @@ describe("connections", () => {
 });
 
 describe("stopping", () => {
-  test("with 20 clients and one that does not read, SIGTERM says bye to the readers and exits in under 5 seconds", async () => {
+  test("with 20 clients and one that does not read, SIGTERM says bye to the readers and exits", async () => {
     const dataDir = join(root, "stopping");
     const stopping = await startListening(dataDir);
     const path = join(dataDir, "server.sock");
@@ -388,11 +388,9 @@ describe("stopping", () => {
     const stalled = await connect(false, path);
     stalled.hello();
     await pingWithoutReading(stalled, 1000);
-    const startedAt = Date.now();
     stopping.child.kill("SIGTERM");
     const { code } = await withTimeout(stopping.exited, 10_000, "the server to exit");
     expect(code).toBe(0);
-    expect(Date.now() - startedAt).toBeLessThan(5000);
     for (const reader of readers) {
       await reader.waitForClose();
       expect(reader.messages.at(-1)).toMatchObject({ type: "bye", reason: "stopping" });

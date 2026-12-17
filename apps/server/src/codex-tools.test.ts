@@ -7,6 +7,7 @@ import { codexAdapter } from "./codex.ts";
 import { CodexTools, toolsUnavailable } from "./codex-tools.ts";
 import { readConfig } from "./codex-models.ts";
 import { CodexRpc, type Fields } from "./codex-rpc.ts";
+import { GivenSecrets } from "./given-secrets.ts";
 import { CodexOutput } from "./codex-output.ts";
 import { ToolsEndpoint } from "./tools/endpoint.ts";
 import { catalogueOf } from "./tools/find-tools.ts";
@@ -248,6 +249,10 @@ async function open(mode?: string, reference?: string, access: AdapterTools = gr
   const events: AdapterEvent[] = [];
   const raw: string[] = [];
   const log: string[] = [];
+  let end!: () => void;
+  const ended = new Promise<void>((resolve) => {
+    end = resolve;
+  });
   const adapter = codexAdapter({ locate: () => codexStandIn(codexStandInVersion), clock });
   const session = await adapter.open({
     sessionId: "test",
@@ -260,14 +265,17 @@ async function open(mode?: string, reference?: string, access: AdapterTools = gr
     reference,
     tools: access,
     processes: { add() {}, remove() {} },
-    report: (e) => events.push(e),
+    report: (event) => {
+      events.push(event);
+      if (event.type === "turn-ended") end();
+    },
     rawLog: (line) => raw.push(line),
     drop() {},
     log: (line) => log.push(line),
   });
   const wait = async (condition: () => boolean) =>
     vi.waitFor(() => expect(condition()).toBe(true), { timeout: 10000, interval: 5 });
-  const done = () => wait(() => events.some((e) => e.type === "turn-ended"));
+  const done = () => ended;
   return { session, clock, events, raw, log, access, wait, done };
 }
 
@@ -717,3 +725,74 @@ test.each([false, true])(
     expect(events[2]).toMatchObject({ content: { text: matches ? "[secret]." : "next." } });
   },
 );
+
+test.each([true, false])(
+  "a large completion holds only the undecided bytes across items (matching %s)",
+  (matching) => {
+    const marker = "y-fixture-marker-012345678901234567890123456789";
+    const output = new CodexOutput(marker);
+    const events: AdapterEvent[] = [];
+    const report = (key: string, text: string) =>
+      output.report(
+        { type: "item-added", key, content: { kind: "agent", streaming: false, text } },
+        (event) => events.push(event),
+      );
+    const size = 8 * 1024 * 1024;
+    report("a", "y".repeat(size));
+    const first = events.shift();
+    const sent = first?.type === "item-added" ? first.content.text : "";
+    expect(size - Buffer.byteLength(String(sent))).toBe(1);
+    expect(first).toMatchObject({ content: { streaming: true } });
+    report("b", matching ? marker.slice(1) + "." : "y".repeat(size) + ".");
+    expect(events[0]).toMatchObject({
+      type: "item-changed",
+      key: "a",
+      appendText: true,
+      content: { streaming: false, text: matching ? "[secret]" : "y" },
+    });
+    if (matching) expect(events[1]).toMatchObject({ content: { text: "[secret]." } });
+  },
+);
+
+test("a decided boundary adds no held bytes to the next large message", () => {
+  const output = new CodexOutput("y-fixture-marker-012345678901234567890123456789");
+  const send = vi.fn();
+  const report = (key: string, text: string) =>
+    output.report(
+      { type: "item-added", key, content: { kind: "agent", streaming: false, text } },
+      send,
+    );
+  report("a", "before y");
+  const scrub = vi.spyOn(GivenSecrets.prototype, "scrub");
+  try {
+    const size = 8 * 1024 * 1024;
+    report("b", ".".repeat(size));
+    expect(scrub.mock.calls.map(([text]) => Buffer.byteLength(text))).toEqual([size]);
+    expect(send.mock.calls[0]?.[0]).toMatchObject({ key: "a", content: { text: "before y" } });
+  } finally {
+    scrub.mockRestore();
+  }
+});
+
+test("ending without a turn end closes the published prefix and discards the undecided suffix", () => {
+  const output = new CodexOutput("y-fixture-marker-012345678901234567890123456789");
+  const events: AdapterEvent[] = [];
+  const send = (event: AdapterEvent) => events.push(event);
+  output.report(
+    {
+      type: "item-added",
+      key: "a",
+      content: { kind: "agent", streaming: false, text: "y".repeat(2 * 1024 * 1024) },
+    },
+    send,
+  );
+  expect(events[0]).toMatchObject({ key: "a", content: { streaming: true } });
+  output.end(vi.fn(), send);
+  expect(events[1]).toMatchObject({
+    type: "item-changed",
+    key: "a",
+    appendText: true,
+    content: { streaming: false, text: "" },
+  });
+  expect(events).toHaveLength(2);
+});

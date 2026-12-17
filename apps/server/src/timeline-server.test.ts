@@ -16,6 +16,7 @@ import {
   withoutTitleOrSuggestionChanges,
   waitForTimeline,
   waitForUpdate,
+  pingDuringLoad,
 } from "./test-session-server.ts";
 import { largeMessageText } from "./fake-scripts.ts";
 import { smallOutputLimits } from "./test-setups.ts";
@@ -33,8 +34,6 @@ import {
 vi.setConfig({ testTimeout: 120_000 });
 
 afterAll(removeIsolatedEnvironment);
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let removeRoot: () => Promise<void>;
 let home: string;
@@ -487,12 +486,10 @@ async function floodUntil(
   reader: ProtocolClient,
   sessions: readonly string[],
   done: () => boolean,
-): Promise<number> {
-  let slowestPing = 0;
+): Promise<void> {
+  const ping = await pingDuringLoad(await connect(), home, 128 * 1024 * 1024);
   const turns = new Map<string, number>();
-  const started = Date.now();
   while (!done()) {
-    if (Date.now() - started > 60_000) throw new Error("The flood did not reach its end in time");
     for (const session of sessions) {
       const from = turns.get(session);
       if (from !== undefined) {
@@ -501,15 +498,11 @@ async function floodUntil(
       }
       turns.set(session, reader.events.length);
       await reader.client.call("sessions.send", { session, text: "flood" });
+      await ping();
     }
-    const sent = Date.now();
-    expect(await withTimeout(reader.client.call("ping"), 5000, "a ping during the flood")).toEqual(
-      {},
-    );
-    slowestPing = Math.max(slowestPing, Date.now() - sent);
-    await sleep(25);
+    await ping();
   }
-  return slowestPing;
+  expect(await ping()).toBeGreaterThan(0);
 }
 
 function closedLines(server: ServerProcess): string[] {
@@ -523,11 +516,11 @@ const largestEvent = maxItemBytes + 64 * 1024;
 
 describe("a client that does not read", () => {
   test("during flood it is closed once its unsent output passes its limit, with one log line, while a reading client is served and the turn ends done", async () => {
-    const server = await start("small-output");
+    const server = await start("flood-small-output");
     const reader = await connect();
     const [session = ""] = await startSessions(reader);
     const stalled = await stalledClient([session]);
-    const slowestPing = await floodUntil(reader, [session], () => closedLines(server).length > 0);
+    await floodUntil(reader, [session], () => closedLines(server).length > 0);
     const lines = closedLines(server);
     expect(lines).toEqual([
       expect.stringMatching(
@@ -537,7 +530,6 @@ describe("a client that does not read", () => {
     const unsent = Number(/output of (\d+) bytes/.exec(lines[0] ?? "")?.[1]);
     expect(unsent).toBeGreaterThan(smallOutputLimits.connection);
     expect(unsent).toBeLessThanOrEqual(smallOutputLimits.connection + largestEvent);
-    expect(slowestPing).toBeLessThan(2000);
     stalled.socket.resume();
     await withTimeout(stalled.client.ended, 10_000, "the stalled connection to end");
     await settled(reader, session, 0);
@@ -547,16 +539,12 @@ describe("a client that does not read", () => {
   });
 
   test("three stalled clients, each on its own session during flood: the one holding the most is cut each time the total passes its limit, and a reading client is served", async () => {
-    const server = await start("small-total-output");
+    const server = await start("flood-small-total-output");
     const reader = await connect();
     const sessions = await startSessions(reader, 3);
     const stalled: ProtocolClient[] = [];
     for (const session of sessions) stalled.push(await stalledClient([session]));
-    const slowestPing = await floodUntil(
-      reader,
-      sessions,
-      () => closedLines(server).length >= stalled.length,
-    );
+    await floodUntil(reader, sessions, () => closedLines(server).length >= stalled.length);
     const lines = closedLines(server);
     expect(lines).toHaveLength(3);
     for (const line of lines) {
@@ -570,7 +558,6 @@ describe("a client that does not read", () => {
       expect(total).toBeLessThanOrEqual(smallOutputLimits.total + largestEvent);
       expect(held).toBeGreaterThanOrEqual(next);
     }
-    expect(slowestPing).toBeLessThan(2000);
     for (const client of stalled) {
       client.socket.resume();
       await withTimeout(client.client.ended, 10_000, "a stalled connection to end");

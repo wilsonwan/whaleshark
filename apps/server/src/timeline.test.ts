@@ -185,3 +185,31 @@ test("the user message retains the model and effort at the start of a turn", () 
   a.commit(() => a.addUser("hello", clock.now(), [], turn));
   expect(JSON.parse(published[0]!.batch.versions[0]!.body)).toMatchObject({ kind: "user", turn });
 });
+
+test("a final suffix follows only the last page of a streamed message", () => {
+  const { timeline, published, clock } = setup();
+  const history = timeline("a");
+  const text = "a".repeat(2 * 1024 * 1024);
+  const content = { kind: "agent", author: "Test", model: null, text, streaming: true } as const;
+  expect(history.add("message", content, clock.now())).toBeUndefined();
+  history.flushAll();
+  const pages = published.flatMap(({ batch }) => batch.versions);
+  expect(pages.length).toBeGreaterThan(1);
+  expect(
+    history.change(
+      "message",
+      { ...content, text: "!", streaming: false },
+      clock.now(),
+      false,
+      false,
+      true,
+    ),
+  ).toBeUndefined();
+  history.flushAll();
+  const last = published.at(-1)!.batch.versions.at(-1)!;
+  expect(last.id).toBe(pages.at(-1)!.id);
+  expect(JSON.parse(last.body)).toMatchObject({
+    streaming: false,
+    text: JSON.parse(pages.at(-1)!.body).text + "!",
+  });
+});

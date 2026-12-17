@@ -2,6 +2,7 @@ import type { ItemContent } from "@whaleshark/protocol";
 import type { AdapterEvent, AdapterOpenOptions } from "./adapter.ts";
 import { maxOpenMessages } from "./claude-code-mapping.ts";
 import { GivenSecrets, secretMark } from "./given-secrets.ts";
+import { copyText } from "./item-size.ts";
 import { maxUncutEntryBytes } from "./raw-log.ts";
 import { StreamBatch } from "./stream-batch.ts";
 
@@ -58,7 +59,7 @@ export class ClaudeCodeOutput {
     const text = safe.slice(0, -held);
     if (!tails.has(key) && tails.size >= maxOpenMessages)
       return { text: text + secretMark, matched: true };
-    tails.set(key, safe.slice(-held));
+    tails.set(key, copyText(safe.slice(-held)));
     return { text, matched: safe !== combined };
   }
 

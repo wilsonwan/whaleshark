@@ -172,21 +172,18 @@ test("AgentProcess close yields to timers when the child closed before its proce
     child.emit("exit", 0, null);
     child.emit("close", 0, null);
 
-    const start = performance.now();
-    let timerDelay = Number.POSITIVE_INFINITY;
-    const probe = setTimeout(() => {
-      timerDelay = performance.now() - start;
-    }, 25);
-    const release = setTimeout(() => {
-      alive = false;
-    }, 150);
+    vi.useFakeTimers();
     try {
-      await agent.close();
+      const closing = agent.close();
+      await vi.advanceTimersByTimeAsync(150);
+      expect(groupChecks).toBeGreaterThan(0);
+      expect(signals).toEqual(["SIGTERM"]);
+      alive = false;
+      await vi.runAllTimersAsync();
+      await closing;
     } finally {
-      clearTimeout(probe);
-      clearTimeout(release);
+      vi.useRealTimers();
     }
-    expect(timerDelay).toBeLessThan(1000);
     expect(groupChecks).toBeLessThan(100);
     expect(signals).toEqual(["SIGTERM"]);
   } finally {

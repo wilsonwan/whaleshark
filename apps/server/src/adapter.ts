@@ -344,6 +344,8 @@ export type AdapterEvent =
       key: string;
       content: ReportedContent;
       keepOutput?: boolean;
+      /** The message or thinking text continues the streamed text instead of replacing it. */
+      appendText?: boolean;
       outputPending?: boolean;
     }
   /** Text added to the end of an item's growing text: a message's, thinking's or a tool's output. */

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect, test } from "vite-plus/test";
+import { beforeEach, describe, expect, test } from "vite-plus/test";
 import { startFoldersFile } from "../claude-code-stand-in-scripts.ts";
 import { openStorage } from "../storage.ts";
 import { latestVersion, migrations } from "../migrations.ts";
@@ -138,65 +138,70 @@ test("the previous database is backed up with usage intact and no continues sche
   }
 });
 
-test("limits follow the agent list, the fake can spend once per request, and a spend leaves the waiting session alone", async () => {
-  await start();
-  const client = await connect();
-  const { client: peer } = client;
-  const reading = await peer.call("usage.limits", {});
-  const agents = await peer.call("agents.list", {});
-  expect(reading.agents.map((entry) => entry.agent)).toEqual(
-    agents.agents.map((entry) => entry.id),
-  );
-  expect(reading.agents[0]).toMatchObject({
-    agent: "fake",
-    state: "ok",
-    limits: { banked: 2, windows: [{ id: "five-hour" }, { id: "weekly" }] },
+describe("usage limits on a running server", () => {
+  beforeEach(async () => {
+    await start();
   });
-  expect(reading.agents[1]).toMatchObject({
-    agent: "claudecode",
-    state: "ok",
-    limits: { plan: "pro" },
-    spendReset: false,
-  });
-  expect(reading.agents[2]).toMatchObject({
-    state: "missing",
-    limits: null,
-    message: null,
-    readAt: null,
-  });
-  const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
-  try {
-    expect(db.prepare("SELECT * FROM usage").all()).toEqual([]);
-    const session = await startSession(client);
-    const data = async () =>
-      (await peer.call("sessions.get", { sessions: [session] })).sessions[0]?.data;
-    await peer.call("settings.update", { continueAfterLimit: true, snoozeUntilLimit: true });
-    expect(await turn(client, session, "limit-stop-wrong")).toBe("error");
-    expect((await data())?.limitWait).toEqual({ resetsAt: null, action: "none" });
-    expect(await turn(client, session, "limit-event")).toBe("done");
-    const current = await peer.call("usage.limits", {});
-    const resetsAt = current.agents[0]?.limits?.windows[0]?.resetsAt;
-    expect(current.agents[0]?.limits?.windows[0]?.percentUsed).toBe(100);
-    expect(await turn(client, session, "limit-stop-unknown")).toBe("error");
-    expect((await timeline(client, session)).at(-1)).toMatchObject({
-      kind: "turn-end",
-      limit: { resetsAt },
+
+  test("limits follow the agent list, the fake can spend once per request, and a spend leaves the waiting session alone", async () => {
+    const client = await connect();
+    const { client: peer } = client;
+    const reading = await peer.call("usage.limits", {});
+    const agents = await peer.call("agents.list", {});
+    expect(reading.agents.map((entry) => entry.agent)).toEqual(
+      agents.agents.map((entry) => entry.id),
+    );
+    expect(reading.agents[0]).toMatchObject({
+      agent: "fake",
+      state: "ok",
+      limits: { banked: 2, windows: [{ id: "five-hour" }, { id: "weekly" }] },
     });
-    expect(await data()).toMatchObject({
-      snoozedUntil: resetsAt,
-      limitWait: { resetsAt, action: "continue" },
+    expect(reading.agents[1]).toMatchObject({
+      agent: "claudecode",
+      state: "ok",
+      limits: { plan: "pro" },
+      spendReset: false,
     });
-    const spend = () => peer.call("usage.spendReset", { agent: "fake" });
-    expect(await spend()).toMatchObject({ state: "ok", limits: { banked: 1 } });
-    expect((await data())?.limitWait).toEqual({ resetsAt, action: "continue" });
-    await peer.call("settings.update", { continueAfterLimit: false });
-    expect((await data())?.limitWait).toEqual({ resetsAt, action: "snooze" });
-    expect(db.prepare("SELECT continue_at FROM sessions").get()?.continue_at).toBeNull();
-    expect(await spend()).toMatchObject({ limits: { banked: 0 } });
-    expect(await refusal(spend())).toMatchObject({ code: "failed" });
-    expect(await turn(client, session, "limit-stop")).toBe("error");
-    expect((await data())?.limitWait?.resetsAt).toBeGreaterThan(Date.now());
-  } finally {
-    db.close();
-  }
+    expect(reading.agents[2]).toMatchObject({
+      state: "missing",
+      limits: null,
+      message: null,
+      readAt: null,
+    });
+    const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
+    try {
+      expect(db.prepare("SELECT * FROM usage").all()).toEqual([]);
+      const session = await startSession(client);
+      const data = async () =>
+        (await peer.call("sessions.get", { sessions: [session] })).sessions[0]?.data;
+      await peer.call("settings.update", { continueAfterLimit: true, snoozeUntilLimit: true });
+      expect(await turn(client, session, "limit-stop-wrong")).toBe("error");
+      expect((await data())?.limitWait).toEqual({ resetsAt: null, action: "none" });
+      expect(await turn(client, session, "limit-event")).toBe("done");
+      const current = await peer.call("usage.limits", {});
+      const resetsAt = current.agents[0]?.limits?.windows[0]?.resetsAt;
+      expect(current.agents[0]?.limits?.windows[0]?.percentUsed).toBe(100);
+      expect(await turn(client, session, "limit-stop-unknown")).toBe("error");
+      expect((await timeline(client, session)).at(-1)).toMatchObject({
+        kind: "turn-end",
+        limit: { resetsAt },
+      });
+      expect(await data()).toMatchObject({
+        snoozedUntil: resetsAt,
+        limitWait: { resetsAt, action: "continue" },
+      });
+      const spend = () => peer.call("usage.spendReset", { agent: "fake" });
+      expect(await spend()).toMatchObject({ state: "ok", limits: { banked: 1 } });
+      expect((await data())?.limitWait).toEqual({ resetsAt, action: "continue" });
+      await peer.call("settings.update", { continueAfterLimit: false });
+      expect((await data())?.limitWait).toEqual({ resetsAt, action: "snooze" });
+      expect(db.prepare("SELECT continue_at FROM sessions").get()?.continue_at).toBeNull();
+      expect(await spend()).toMatchObject({ limits: { banked: 0 } });
+      expect(await refusal(spend())).toMatchObject({ code: "failed" });
+      expect(await turn(client, session, "limit-stop")).toBe("error");
+      expect((await data())?.limitWait?.resetsAt).toBeGreaterThan(Date.now());
+    } finally {
+      db.close();
+    }
+  });
 });

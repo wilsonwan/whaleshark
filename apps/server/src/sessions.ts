@@ -3154,6 +3154,7 @@ export class Sessions implements ToolSessions {
             now,
             event.keepOutput,
             event.outputPending,
+            event.appendText,
           );
         else if (typeof event.text !== "string") reason = "appended text that is not a string";
         else reason = timeline.append(event.key, event.text, now);

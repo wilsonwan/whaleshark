@@ -50,8 +50,8 @@ import {
   kinds,
   known,
   refusal,
+  pingDuringLoad,
   root,
-  sleep,
   start,
   startSession,
   states,
@@ -65,7 +65,6 @@ import {
 } from "./test-session-server.ts";
 import { codexStandInVersion } from "./test-setups.ts";
 import type { ProtocolClient, ServerProcess } from "./test-support.ts";
-import { withTimeout } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -434,48 +433,14 @@ describe("a turn", () => {
     expect((await shared.connected()).server.stderr()).not.toContain("canary-value-4711");
   });
 
-  test("flood: another connection is served, the text goes on in new items and the output ends truncated", async () => {
-    const { client, session } = await shared.open();
-    const other = await connect();
-    let slowestPing = 0;
-    const from = client.events.length;
-    await client.client.call("sessions.send", { session, text: "flood" });
-    while (states(client, session, from).at(-1) !== "done") {
-      const sent = Date.now();
-      await withTimeout(other.client.call("ping", {}), 5000, "a ping during the flood");
-      slowestPing = Math.max(slowestPing, Date.now() - sent);
-      await sleep(50);
-    }
-    expect(slowestPing).toBeLessThan(2000);
-    const items = known(await timeline(client, session));
-    checkOrder(items);
-    const texts = items.filter((item) => item.kind === "agent");
-    expect(texts.length).toBeGreaterThan(1);
-    let length = 0;
-    for (const item of texts) {
-      if (item.kind === "agent") {
-        expect(item.streaming).toBe(false);
-        length += item.text.length;
-      }
-    }
-    expect(length).toBe(floodBytes);
-    const command = commandOf(items.at(-1));
-    expect(command.status).toBe("done");
-    expect(command.tool.outputTruncated).toBe(true);
-    expect(floodOutput().endsWith(command.tool.output ?? "")).toBe(true);
-    expect(Buffer.byteLength(JSON.stringify(command))).toBeLessThanOrEqual(maxItemBytes);
-  });
-
-  test("stop: slow, stopped, ends as stopped within 6 seconds, sends one interrupt with the turn's id, and the same process serves the next turn", async () => {
+  test("stop: slow, stopped, ends as stopped, sends one interrupt with the turn's id, and the same process serves the next turn", async () => {
     const { server, client, session } = await shared.open();
     await slow(client, session);
     const switchMode = () =>
       client.client.call("sessions.setMode", { session, mode: "accept-edits" });
     expect(await refusal(switchMode())).toMatchObject({ code: errorCode.agentUnavailable });
     const from = client.events.length;
-    const asked = Date.now();
     expect(await client.client.call("sessions.stop", { session })).toEqual({});
-    expect(Date.now() - asked).toBeLessThan(6000);
     expect(states(client, session, from)).toEqual(["stopped"]);
     const items = known(await timeline(client, session));
     expect(kinds(items)).toEqual(["user", "agent", "turn-end"]);
@@ -552,6 +517,40 @@ describe("a turn", () => {
       expect(reply).not.toContain(secret);
       for (const text of logged) expect(text).not.toContain(secret);
     }
+  });
+});
+
+describe("a flood", () => {
+  useSessionServers();
+
+  test("another connection is served, the text goes on in new items and the output ends truncated", async () => {
+    await start("flood-codex");
+    const client = await connect();
+    const other = await connect();
+    const session = await codex(client);
+    const ping = await pingDuringLoad(other);
+    const from = client.events.length;
+    await client.client.call("sessions.send", { session, text: "flood" });
+    do await ping();
+    while (states(client, session, from).at(-1) !== "done");
+    expect(await ping()).toBe(floodBytes);
+    const items = known(await timeline(client, session));
+    checkOrder(items);
+    const texts = items.filter((item) => item.kind === "agent");
+    expect(texts.length).toBeGreaterThan(1);
+    let length = 0;
+    for (const item of texts) {
+      if (item.kind === "agent") {
+        expect(item.streaming).toBe(false);
+        length += item.text.length;
+      }
+    }
+    expect(length).toBe(floodBytes);
+    const command = commandOf(items.at(-1));
+    expect(command.status).toBe("done");
+    expect(command.tool.outputTruncated).toBe(true);
+    expect(floodOutput().endsWith(command.tool.output ?? "")).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(command))).toBeLessThanOrEqual(maxItemBytes);
   });
 });
 

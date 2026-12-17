@@ -1,3 +1,5 @@
+import { TerminalClient } from "../apps/server/src/terminals/test-terminal-client.ts";
+import { attach } from "../apps/server/src/terminals/test-terminal-server.ts";
 import { terminalProcesses } from "./smoke-terminals.ts";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -5,7 +7,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, test, type TestContext } from "vite-plus/test";
 import {
-  connectProtocolClient,
   isolatedEnvironment,
   removeIsolatedEnvironment,
   withTimeout,
@@ -32,15 +33,24 @@ function smokeRun({ onTestFinished }: TestContext) {
   };
 }
 
-type Client = Awaited<ReturnType<typeof connectProtocolClient>>["client"];
-
-async function startTerminal(client: Client, dataDir: string, userData: string, root: string) {
+async function startTerminal(
+  connection: TerminalClient,
+  dataDir: string,
+  userData: string,
+  root: string,
+) {
+  const { client } = connection;
   const { entities } = await client.call("directory.subscribe", {});
   const project = entities.find((e) => e.kind === "project")!.id;
   const { session } = await client.call("sessions.start", { project, agent: "fake" });
-  await client.call("terminals.create", { target: { session: session.id }, cols: 80, rows: 24 });
+  const { terminal } = await client.call("terminals.create", {
+    target: { session: session.id },
+    cols: 80,
+    rows: 24,
+  });
   const shell = join(userData, "bin", "test-shell");
   const { running } = terminalProcesses(dataDir, shell);
+  await attach(connection, terminal.id, 1);
   expect(running()).toHaveLength(2);
   expect(terminalProcesses(root, shell + "-other").running()).toEqual([]);
   return running;
@@ -62,7 +72,7 @@ describe.concurrent("a smoke run", () => {
       expect(statSync(project).isDirectory()).toBe(true);
       expect(readdirSync(project)).toEqual([]);
       expect(project.startsWith(`${dataDir}/`)).toBe(false);
-      const connection = await connectProtocolClient(join(dataDir, "server.sock"));
+      const connection = await TerminalClient.connect(join(dataDir, "server.sock"));
       const { client } = connection;
       try {
         const listed = await client.call("folders.list", {});
@@ -83,7 +93,7 @@ describe.concurrent("a smoke run", () => {
         expect(bases.default).toEqual({ kind: "current" });
         expect(projects[0]).toMatchObject({ data: { name: smokeSessionName, trust: "ask" } });
         expect(entities.filter((entity) => entity.kind === "session")).toEqual([]);
-        running = await startTerminal(client, dataDir, userData, root);
+        running = await startTerminal(connection, dataDir, userData, root);
       } finally {
         connection.close();
       }
@@ -107,10 +117,9 @@ describe.concurrent("a smoke run", () => {
     const { root, options } = smokeRun(context);
     let running: (() => number[]) | undefined;
     const run = runSmoke(async ({ dataDir, userData }) => {
-      const connection = await connectProtocolClient(join(dataDir, "server.sock"));
-      const { client } = connection;
+      const connection = await TerminalClient.connect(join(dataDir, "server.sock"));
       try {
-        running = await startTerminal(client, dataDir, userData, root);
+        running = await startTerminal(connection, dataDir, userData, root);
         throw Error("Stopped by the check");
       } finally {
         connection.close();
@@ -152,10 +161,10 @@ describe.concurrent("a smoke run", () => {
     const { root, signals, options } = smokeRun(context);
     let running: (() => number[]) | undefined;
     const code = await runSmoke(async ({ dataDir, userData }) => {
-      const connection = await connectProtocolClient(join(dataDir, "server.sock"));
+      const connection = await TerminalClient.connect(join(dataDir, "server.sock"));
       const { client } = connection;
       try {
-        running = await startTerminal(client, dataDir, userData, root);
+        running = await startTerminal(connection, dataDir, userData, root);
         signals.emit("SIGTERM", "SIGTERM");
         const end = await withTimeout(client.ended, 10_000, "the server to stop");
         expect(end).toMatchObject({ kind: "bye", bye: { reason: "stopping" } });

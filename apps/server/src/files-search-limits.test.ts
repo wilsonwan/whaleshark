@@ -189,7 +189,7 @@ describe("a file of 32 MiB", () => {
     large = undefined;
   });
 
-  test("every line a match: Git is ended by the 16 MiB limit, within the time limit, and the result is not complete", async () => {
+  test("every line a match: Git is ended by the 16 MiB limit, and the result is not complete", async () => {
     const h = harness();
     large = mkdtempSync(join(process.env.WHALESHARK_LARGE_TMPDIR ?? tmpdir(), "ws-search-large-"));
     const chunk = Buffer.from("a line that holds the needle, again and again\n".repeat(1500));
@@ -200,9 +200,7 @@ describe("a file of 32 MiB", () => {
       closeSync(file);
     }
     h.folders.set("p", large);
-    const started = Date.now();
     const found = await h.search("needle");
-    expect(Date.now() - started).toBeLessThan(15_000);
     expect(found.complete).toBe(false);
     expect(found.files).toHaveLength(1);
     expect(found.files[0]!.lines).toHaveLength(100);

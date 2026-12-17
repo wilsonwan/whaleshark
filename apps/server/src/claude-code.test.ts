@@ -25,6 +25,7 @@ import {
   unreadableAttachmentText,
 } from "./claude-code.ts";
 import { maxOpenMessages } from "./claude-code-mapping.ts";
+import * as itemSize from "./item-size.ts";
 import { ClaudeCodeOutput } from "./claude-code-output.ts";
 import { ClaudeResets } from "./claude-code-resets.ts";
 import { StreamBatch } from "./stream-batch.ts";
@@ -1252,6 +1253,23 @@ describe("Claude Code output", () => {
     );
     return { output, token, events, raw };
   }
+
+  test("a large delta copies only the undecided tail", () => {
+    const { output, token, events } = capture();
+    const copy = vi.spyOn(itemSize, "copyText");
+    try {
+      const prefix = token.slice(0, 24);
+      const size = 2 * 1024 * 1024;
+      output.report({ type: "text-appended", key: "a", text: ".".repeat(size) + prefix });
+      expect(copy.mock.calls.map(([text]) => Buffer.byteLength(text))).toEqual([24]);
+      const first = events[0];
+      expect(first?.type === "text-appended" && first.text.length).toBe(size);
+      output.report({ type: "text-appended", key: "a", text: token.slice(24) });
+      expect(events[1]).toMatchObject({ text: "[secret]" });
+    } finally {
+      copy.mockRestore();
+    }
+  });
 
   test("keeps independent tails, releases ordinary text at the end and forgets the value on exit", () => {
     const { output, token, events } = capture();

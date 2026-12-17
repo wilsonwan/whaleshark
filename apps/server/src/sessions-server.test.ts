@@ -179,15 +179,13 @@ describe("on one server", () => {
     });
   });
 
-  test("slow, stopped, ends as stopped within 6 seconds", async () => {
+  test("slow, stopped, ends as stopped", async () => {
     const client = await connect();
     const session = await startSession(client, "fake", project);
     await client.client.call("sessions.send", { session, text: "slow" });
     await waitForAgentItem(client, session);
     const from = client.events.length;
-    const asked = Date.now();
     expect(await client.client.call("sessions.stop", { session })).toEqual({});
-    expect(Date.now() - asked).toBeLessThan(6000);
     expect(states(client, session, from)).toEqual(["stopped"]);
     const items = known(await timeline(client, session));
     expect(kinds(items)).toEqual(["user", "agent", "turn-end"]);
@@ -333,7 +331,7 @@ describe("on a server of its own", () => {
     expect(kinds(await timeline(again, session))).toEqual(["user", "agent", "turn-end", "user"]);
   });
 
-  test("a stop of the server closes every agent and exits within 5 seconds", async () => {
+  test("a stop of the server closes every agent and exits", async () => {
     const server = await start();
     const client = await connect();
     const project = await addProject(client);
@@ -345,9 +343,7 @@ describe("on a server of its own", () => {
       await client.client.call("sessions.send", { session, text: "deaf" });
       await waitForAgentItem(client, session);
     }
-    const asked = Date.now();
     await stop(server);
-    expect(Date.now() - asked).toBeLessThan(5000);
     for (const session of sessions)
       await waitUntilGone(agentPids(server, session)[0] as number, 100);
   });

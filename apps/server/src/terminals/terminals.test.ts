@@ -15,6 +15,8 @@ import { errorCode, type EventData, type EventName } from "@whaleshark/protocol"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { Transfers } from "../connection.ts";
 import { systemSessionClock } from "../timeline.ts";
+import { TestClock } from "../test-sessions.ts";
+import { HostConnection } from "./host-connection.ts";
 import { hostLaunch } from "./launch.ts";
 import { changeIntervalMs, Terminals } from "./terminals.ts";
 import { writeTestShell } from "./test-shell.ts";
@@ -505,13 +507,27 @@ describe("what a starting server finds on the host's socket", () => {
 });
 
 describe("the limits of the terminal host", () => {
-  test("a host that does not answer within its start limit is ended", async () => {
+  test("a host that does not answer on startup is ended", async ({ onTestFinished }) => {
+    const clock = new TestClock();
+    const probe = vi.spyOn(HostConnection, "probe");
+    onTestFinished(() => {
+      probe.mockRestore();
+    });
+    probe
+      .mockResolvedValueOnce({ kind: "absent" })
+      .mockResolvedValueOnce({ kind: "absent" })
+      .mockImplementation(
+        async (_path, _events, timer, _log, ms) =>
+          new Promise((resolve) => {
+            timer.setTimeout(() => resolve({ kind: "silent" }), ms!);
+          }),
+      );
     const shell = writeTestShell(join(root, "bin"));
     const dataDir = join(root, "data");
     terminals = new Terminals({
       dataDir,
       log: (line) => log.push(line),
-      clock: systemSessionClock,
+      clock,
       folder: async () => root,
       environment: async () => ({ HOME: join(root, "home") }),
       shell: () => shell,
@@ -522,16 +538,17 @@ describe("the limits of the terminal host", () => {
         args: ["-e", "setInterval(() => {}, 60_000)", root],
       }),
     });
-    const started = Date.now();
-    await expect(
-      terminals.create({ project: "p1" }, { cols: 80, rows: 24 }, "user"),
-    ).rejects.toMatchObject({
+    const creation = terminals.create({ project: "p1" }, { cols: 80, rows: 24 }, "user");
+    const result = creation.catch((error: unknown) => error);
+    await until(() => clock.pending === 1, "the startup probe");
+    clock.advance(499);
+    expect(clock.pending).toBe(1);
+    clock.advance(1);
+    expect(clock.pending).toBe(0);
+    expect(await result).toMatchObject({
       code: errorCode.terminalsUnavailable,
       message: "The terminal host did not start within 0.5 seconds.",
     });
-    const elapsed = Date.now() - started;
-    expect(elapsed).toBeGreaterThanOrEqual(500);
-    expect(elapsed).toBeLessThan(5_000);
     await until(() => processesWith(root).length === 0, "the host to be ended");
     expect(log).toContain(
       "The terminal host did not answer within 0.5 seconds of its start, so it was ended",

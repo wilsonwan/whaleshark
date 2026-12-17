@@ -2,7 +2,14 @@ import { maxSubagents, omissionNotice } from "./subagent-progress.ts";
 import { randomUUID } from "node:crypto";
 import { itemContentSchema, type Attachment, type ItemContent } from "@whaleshark/protocol";
 import type { ReportedContent } from "./adapter.ts";
-import { fitContent, jsonBytes, jsonTextBytes, keepEnd, maxContentBytes } from "./item-size.ts";
+import {
+  copyText,
+  fitContent,
+  jsonBytes,
+  jsonTextBytes,
+  keepEnd,
+  maxContentBytes,
+} from "./item-size.ts";
 import { inTransaction, type SessionStore, type StoredItem } from "./session-store.ts";
 
 export interface SessionClock {
@@ -262,6 +269,7 @@ export class Timeline {
     now: number,
     keepOutput = false,
     outputPending = false,
+    appendText = false,
   ): string | undefined {
     const tracked = this.#subagents.get(key);
     const entry = tracked ?? this.#keys.get(key);
@@ -292,9 +300,18 @@ export class Timeline {
       const { output, outputTruncated } = current.tool;
       content = this.#scrubbed({ ...content, tool: { ...content.tool, output, outputTruncated } });
     }
-    if ((content.kind === "agent" || content.kind === "thinking") && entry.textBefore > 0) {
+    if (
+      appendText &&
+      (content.kind === "agent" || content.kind === "thinking") &&
+      (current.kind === "agent" || current.kind === "thinking")
+    ) {
+      content = this.#scrubbed({ ...content, text: current.text + content.text });
+    } else if ((content.kind === "agent" || content.kind === "thinking") && entry.textBefore > 0) {
       if (content.text.length < entry.textBefore) return "a change that takes back finished text";
-      content = { ...content, text: content.text.slice(entry.textBefore) };
+      content = {
+        ...content,
+        text: copyText(content.text.slice(entry.textBefore)),
+      };
     }
     if (entry.outputPending) {
       if (!isCompletedCommand(current) || !isCompletedCommand(content))
@@ -585,6 +602,8 @@ export class Timeline {
           streaming: part.rest === undefined && streaming,
         };
         next.open = isOpen(next.content);
+        if (next.open && (next.content.kind === "agent" || next.content.kind === "thinking"))
+          next.content.text = copyText(next.content.text);
         next.size = jsonBytes(next.content);
         versions.push(this.#version(next, now));
         last = next;

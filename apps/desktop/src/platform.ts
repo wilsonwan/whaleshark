@@ -61,13 +61,15 @@ export function platformFor(os: NodeJS.Platform, operations: Partial<Operations>
       quit: AbortSignal | undefined,
       probe: (path: string, signal: AbortSignal) => Promise<T | undefined>,
       spawn?: Spawn,
-    ): Promise<T | undefined> {
+    ): Promise<T | { kind: "timeout" } | undefined> {
       const controller = new AbortController();
       const signal = quit ? AbortSignal.any([controller.signal, quit]) : controller.signal;
       if (signal.aborted) return;
       const timeout = new Promise<void>((resolve) =>
         signal.addEventListener("abort", () => resolve(), { once: true }),
       );
+      const interrupted = () =>
+        controller.signal.aborted ? { kind: "timeout" as const } : undefined;
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
         const drives = await Promise.race([
@@ -76,13 +78,14 @@ export function platformFor(os: NodeJS.Platform, operations: Partial<Operations>
             : localDriveLetters(this, env, signal, timeoutMs, spawn),
           timeout,
         ]);
-        if (!drives || signal.aborted) return;
+        if (!drives || signal.aborted) return interrupted();
         for (const path of windowsCandidates(env, name, operations.cwd ?? process.cwd(), drives)) {
           const found = await Promise.race([file(path), timeout]);
-          if (signal.aborted) return;
+          if (signal.aborted) return interrupted();
           if (!found) continue;
           const result = await probe(path, signal);
-          if (signal.aborted || result !== undefined) return result;
+          if (signal.aborted) return interrupted();
+          if (result !== undefined) return result;
         }
       } finally {
         clearTimeout(timer);

@@ -36,13 +36,9 @@ import {
   waitForOpenRequests,
   waitForState,
   waitUntilGone,
+  pingDuringLoad,
 } from "./test-session-server.ts";
-import {
-  residentBytes,
-  withTimeout,
-  type ProtocolClient,
-  type ServerProcess,
-} from "./test-support.ts";
+import { residentBytes, type ProtocolClient, type ServerProcess } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -443,32 +439,6 @@ describe("on one server", () => {
     expect(agentPids(server, session)).toEqual([firstPid]);
   });
 
-  test("a flood keeps all text and the end of command output while another client gets a reply", async () => {
-    const { server, client, session } = await conversation();
-    const other = await connect();
-    const pid = server.child.pid as number;
-    const before = residentBytes(pid);
-    await client.client.call("sessions.send", { session, text: "flood" });
-    await waitForAgentItem(client, session);
-    let peak = before;
-    do {
-      await withTimeout(other.client.call("ping", {}), 5000, "ping during flood");
-      peak = Math.max(peak, residentBytes(pid));
-    } while (states(client, session).at(-1) === "working");
-    expect(peak - before).toBeLessThan(512 * 1024 * 1024);
-    await waitForState(client, session, "done");
-    const items = known(await timeline(client, session));
-    checkOrder(items);
-    const replies = items.filter((item) => item.kind === "agent");
-    expect(replies.length).toBeGreaterThan(1);
-    expect(replies.every((reply) => !reply.streaming && /^x+$/.test(reply.text))).toBe(true);
-    expect(replies.reduce((sum, reply) => sum + reply.text.length, 0)).toBe(9 * 1024 * 1024);
-    const last = items.at(-1);
-    if (last?.kind !== "tool" || last.tool.kind !== "command") throw new Error("No command");
-    expect(last.tool.outputTruncated).toBe(true);
-    expect(last.tool.output?.endsWith("yyyend")).toBe(true);
-  });
-
   test("a session from a different folder is treated as a missing conversation", async () => {
     const { server, client: again, session } = await conversation();
     expect(await turn(again, session, "exit")).toBe("done");
@@ -853,12 +823,40 @@ describe("usage and limits on one server", () => {
 describe("on its own server", () => {
   useSessionServers();
 
-  async function conversation() {
-    const server = await launch();
+  async function conversation(setup = "opencode") {
+    const server = await launch(setup);
     const client = await connect();
     const session = await startSession(client, "opencode", undefined, "full-access");
     return { server, client, session };
   }
+
+  test("a flood keeps all text and the end of command output while another client gets a reply", async () => {
+    const { server, client, session } = await conversation("flood-opencode");
+    const other = await connect();
+    const pid = server.child.pid as number;
+    const before = residentBytes(pid);
+    const from = client.events.length;
+    const bytes = 27 * 1024 * 1024;
+    const ping = await pingDuringLoad(other, home, bytes / 2);
+    await client.client.call("sessions.send", { session, text: "flood" });
+    let peak = before;
+    do {
+      await ping();
+      peak = Math.max(peak, residentBytes(pid));
+    } while (!states(client, session, from).includes("done"));
+    expect(await ping()).toBe(bytes);
+    expect(peak - before).toBeLessThan(512 * 1024 * 1024);
+    const items = known(await timeline(client, session));
+    checkOrder(items);
+    const replies = items.filter((item) => item.kind === "agent");
+    expect(replies.length).toBeGreaterThan(1);
+    expect(replies.every((reply) => !reply.streaming && /^x+$/.test(reply.text))).toBe(true);
+    expect(replies.reduce((sum, reply) => sum + reply.text.length, 0)).toBe(bytes);
+    const last = items.at(-1);
+    if (last?.kind !== "tool" || last.tool.kind !== "command") throw new Error("No command");
+    expect(last.tool.outputTruncated).toBe(true);
+    expect(last.tool.output?.endsWith("yyyend")).toBe(true);
+  });
 
   test("production lists OpenCode and starts an idle session with only the version available", async () => {
     const shell = join(root, "login-shell");

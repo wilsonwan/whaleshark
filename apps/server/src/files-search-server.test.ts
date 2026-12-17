@@ -230,6 +230,9 @@ describe("files.search on a server without Git", () => {
     });
     rmSync(join(folder, ".git"), { recursive: true });
     expect((await refusal(search(client, { project }))).code).toBe(errorCode.gitUnavailable);
+    await server.waitForLog(
+      /^files\.search .*git_unavailable.*$[\s\S]*^files\.search .*git_unavailable.*$/m,
+    );
     const lines = server
       .stderr()
       .split("\n")

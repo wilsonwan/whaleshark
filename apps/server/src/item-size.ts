@@ -28,6 +28,11 @@ export const envelopeReserveBytes = 512;
 /** The most bytes an item's content takes, encoded as JSON, so that the whole item fits 1 MiB. */
 export const maxContentBytes = maxItemBytes - envelopeReserveBytes;
 
+/** Copies a string slice so it cannot retain the full backing string, including for lone surrogates. */
+export function copyText(text: string): string {
+  return Buffer.from(text, "utf16le").toString("utf16le");
+}
+
 /** The longest string an item keeps, other than a message's text and a tool's output. */
 export const maxOtherStringLength = 65_536;
 

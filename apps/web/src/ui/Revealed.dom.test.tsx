@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { beforeAll, describe, expect, test } from "vite-plus/test";
+import { highlight } from "../markdown/highlight";
 import { hunk } from "../sessions/sample-tools";
 import { T0 } from "../test/sessions";
 import { agentItem, toolItem, userItem } from "../test/timeline";
@@ -8,6 +9,10 @@ import { EditCards, type EditCall } from "../timeline/EditCards";
 import { TimelineEntry } from "../timeline/Items";
 import type { TimelineItem, Tool } from "../timeline/model";
 import { codePointName, hiddenRanges } from "./Revealed";
+
+beforeAll(async () => {
+  await highlight("ts", "const ready = true;");
+});
 
 const characters = hiddenRanges.flatMap(([low, high]) =>
   Array.from({ length: high - low + 1 }, (_, index) => String.fromCharCode(low + index)),
@@ -141,12 +146,10 @@ describe("hidden characters", () => {
   test("a diff line keeps its highlighting around the mark", async () => {
     const text = `const a${String.fromCharCode(0x200b)} = "b";`;
     await openEdit(added("a.ts", text));
-    await vi.waitFor(
-      () => {
-        if (!document.querySelector("[data-highlighted]")) throw new Error("Not highlighted yet");
-      },
-      { timeout: 10_000 },
-    );
+    await act(async () => {
+      await highlight("ts", text);
+    });
+    expect(document.querySelector("[data-highlighted]")).toBeTruthy();
     const code = document.querySelector('[data-line="added"]')!.lastElementChild!;
     expect(code.textContent).toBe(text);
     expect(code.querySelector(".text-syn-str")?.textContent).toBe('"b"');

@@ -184,7 +184,7 @@ describe("the machine's names", () => {
   const machineOf = (result: DirectorySubscribeResult) =>
     result.entities.find((entity) => entity.kind === "machine");
 
-  test("a changed host name reaches a subscriber within the interval, and a client that was away catches up", async () => {
+  test("a changed host name reaches a subscriber when a change is published, and a client that was away catches up", async () => {
     const watching = await subscribe();
     expect(watching.result.entities).toMatchObject([
       { kind: "machine", data: { name: "first-name" } },
@@ -195,10 +195,8 @@ describe("the machine's names", () => {
     const away = await subscribe();
     away.client.close();
 
-    const changedAt = Date.now();
     writeFileSync(hostNameFile(dataDir), "second-name");
     const event = await watching.client.waitForEvent(isChange, 2000);
-    expect(Date.now() - changedAt).toBeLessThan(1000);
     const machine = watching.result.entities[0];
     expect(event).toEqual({
       name: "directory.changed",

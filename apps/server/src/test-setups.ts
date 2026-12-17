@@ -1,7 +1,9 @@
+import { systemFiles } from "./files-system.ts";
+import { payloadBytes, recordReply } from "./test-load.ts";
 import { setupAdapter } from "./agent-setup/test-adapter.ts";
 import { scaledClock, TestClock } from "./test-sessions.ts";
 import type { SessionClock } from "./timeline.ts";
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -29,7 +31,13 @@ import { fakeAdapter, fakeAdapterWith } from "./fake-agent.ts";
 import { fakeModels, refusedModelPrefix } from "./fake-scripts.ts";
 import { firstTools } from "./tools/first-tools.ts";
 import { badTools, testTools } from "./tools/test-catalogue.ts";
-import { createHandlers, directoryHandlers, type Handlers, type ServerParts } from "./methods.ts";
+import {
+  createHandlers,
+  directoryHandlers,
+  type Call,
+  type Handlers,
+  type ServerParts,
+} from "./methods.ts";
 import { migrations, type Migration } from "./migrations.ts";
 import { maxProjects } from "./projects.ts";
 import type { OfferedMode } from "@whaleshark/protocol";
@@ -880,6 +888,46 @@ const agentsByCheckState: Record<string, readonly AgentAdapter[]> = {
 };
 
 export const testSetups: Record<string, ServerSetup> = {
+  "count-reads": {
+    migrations,
+    hostName: systemHostName,
+    handlers: (parts) => {
+      const handlers = realHandlers(parts);
+      const open = systemFiles.open.bind(systemFiles);
+      systemFiles.open = async (path) => {
+        let yielded = false;
+        setImmediate(() => {
+          yielded = true;
+        });
+        const file = await open(path);
+        const read = file.read.bind(file);
+        file.read = async (...args) => {
+          const result = await read(...args);
+          if (yielded) appendFileSync(join(parts.home, "yielded"), ".");
+          file.read = read;
+          return result;
+        };
+        return file;
+      };
+      let count = 0;
+      const finished = <T>(value: T) => {
+        appendFileSync(join(parts.home, "finished"), ".");
+        count++;
+        return value;
+      };
+      return {
+        ...handlers,
+        "folders.list": async (params, call) =>
+          finished(await handlers["folders.list"](params, call)),
+        ping: async (params, call) => {
+          const reply = await handlers.ping(params, call);
+          recordReply(parts.home, count);
+          return reply;
+        },
+        "files.read": async (params, call) => finished(await handlers["files.read"](params, call)),
+      };
+    },
+  },
   "worktree-cleanup": {
     migrations,
     hostName: systemHostName,
@@ -1236,3 +1284,31 @@ export const testSetups: Record<string, ServerSetup> = {
     ]),
   ),
 };
+
+for (const name of [
+  "sessions",
+  "acp",
+  "codex",
+  "opencode",
+  "pi",
+  "small-output",
+  "small-total-output",
+]) {
+  const setup = testSetups[name]!;
+  testSetups["flood-" + name] = {
+    ...setup,
+    handlers(parts) {
+      const handlers = setup.handlers(parts);
+      let observer: Call["transfers"] | undefined;
+      return {
+        ...handlers,
+        ping: async (params, call) => {
+          const result = await handlers.ping(params, call);
+          observer ??= call.transfers;
+          if (observer === call.transfers) recordReply(parts.home, payloadBytes(parts.home));
+          return result;
+        },
+      };
+    },
+  };
+}

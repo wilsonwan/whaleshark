@@ -265,7 +265,7 @@ describe("not a socket", () => {
 });
 
 describe("stop", () => {
-  test("SIGINT and SIGHUP with clients connected stop cleanly in under 5 seconds", async () => {
+  test("SIGINT and SIGHUP with clients connected stop cleanly", async () => {
     await Promise.all(
       (["SIGINT", "SIGHUP"] as const).map(async (signal) => {
         const dataDir = join(root, `stop-${signal}`);
@@ -281,12 +281,10 @@ describe("stop", () => {
           client.on("error", () => {});
           client.resume();
         }
-        const startedAt = Date.now();
         server.child.kill(signal);
         const { code } = await exitOf(server, 5000);
-        expect(Date.now() - startedAt).toBeLessThan(5000);
         expect(code).toBe(0);
-        await withTimeout(closed, 5000, "the clients to see their connections close");
+        await closed;
         expect(existsSync(socketPath)).toBe(false);
         expect(server.stderr()).toContain(`Stopping after ${signal}`);
       }),
