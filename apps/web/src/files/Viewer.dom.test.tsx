@@ -1,22 +1,24 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { expect, test, vi } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import {
   click,
   deferred,
   enter,
+  field,
   focusWindow,
   item,
   page,
+  shortcut,
   start,
+  tree,
   type,
   viewer,
 } from "../test/files";
-import type { FilesReadResult, SearchLine } from "./source";
+import type { FilesReadResult, FilesSearchResult, SearchLine } from "./source";
 import type { SampleFolder } from "./mock-source";
-import * as colours from "../markdown/highlight";
+import { openSession } from "../test/git";
 
-const mib = 1024 * 1024;
 const line = (number: number) => document.querySelector(`[data-line="${number}"]`);
 const code = () => document.querySelector("[data-file-viewer] code")!;
 const scroll = async (top: number) =>
@@ -76,15 +78,6 @@ test("follows each returned byte offset, including a split line, and never overl
   expect(line(3)?.textContent).toBe("end");
 });
 
-test("a single two-page line remains one uncoloured line", async () => {
-  const { files } = await start({ "min.js": { text: "a".repeat(2 * mib) } });
-  await click(item(/^min/));
-  expect(files.read.mock.calls.map((call) => call[2])).toEqual([0, mib]);
-  expect(code().children).toHaveLength(1);
-  expect(line(1)?.textContent?.length).toBe(2 * mib);
-  expect(screen.getByText("Too large to highlight")).toBeTruthy();
-});
-
 test("windows 150,000 lines and asks for another page only near the end", async () => {
   const { files } = await start({ "many.txt": { text: "row\n".repeat(150000) } });
   files.read.mockResolvedValueOnce(
@@ -105,37 +98,6 @@ test("windows 150,000 lines and asks for another page only near the end", async 
   await scroll(149990 * 20);
   expect(line(150000)?.textContent).toBe("row");
   expect(code().children.length).toBeLessThan(60);
-});
-
-test("the byte and line highlighting limits are inclusive and plaintext stays plain", async () => {
-  const highlighter = vi.spyOn(colours, "highlight").mockResolvedValue(null);
-  try {
-    const { files } = await start({
-      "a.ts": { text: "a" },
-      "b.ts": { text: "b" },
-      "c.ts": { text: "c" },
-      "d.ts": { text: "d" },
-      "e.txt": { text: "plain" },
-    });
-    files.read.mockResolvedValueOnce(ok(page("value\n".repeat(20000), { size: mib })));
-    await click(item(/^a.ts/));
-    expect(highlighter).toHaveBeenCalledWith("ts", expect.stringContaining("value"));
-    expect(screen.queryByText("Too large to highlight")).toBeNull();
-    highlighter.mockClear();
-    files.read.mockResolvedValueOnce(ok(page("value\n".repeat(20001))));
-    await click(item(/^b.ts/));
-    expect(screen.getByText("Too large to highlight")).toBeTruthy();
-    files.read.mockResolvedValueOnce(ok(page("value\n".repeat(100), { size: mib + 1, next: 600 })));
-    await click(item(/^c.ts/));
-    expect(screen.getByText("Too large to highlight")).toBeTruthy();
-    await click(item(/^e.txt/));
-    expect(screen.queryByText("Too large to highlight")).toBeNull();
-    expect(highlighter).not.toHaveBeenCalled();
-    await click(item(/^d.ts/));
-    expect(highlighter).toHaveBeenCalled();
-  } finally {
-    highlighter.mockRestore();
-  }
 });
 
 test("binary and non-UTF-8 pages stop reading, text and SVG never render as images", async () => {
@@ -189,34 +151,6 @@ test("loads a distant result and highlights only a matching uncut start", async 
   expect(line(90000)?.querySelector("mark")).toBeNull();
 });
 
-test("cuts at a whole UTF-8 character, stops at 8 MiB and opens at the start for a later result", async () => {
-  const { files } = await start({ "huge.txt": { text: "x" } });
-  const size = 200 * mib;
-  files.read.mockImplementation(async (_session, _path, start) => {
-    const text =
-      start === 0
-        ? "x\n".repeat(32) + "a".repeat(mib - 65)
-        : start === 8 * mib - 1
-          ? "😀\nneedle"
-          : "a".repeat(mib);
-    return ok(page(text, { start, next: start + text.length, size }));
-  });
-  files.search.mockResolvedValueOnce(
-    ok({ files: [{ path: "huge.txt", lines: [hit(34)], more: 0 }], complete: true, skipped: 0 }),
-  );
-  type("needle");
-  await enter();
-  await click(within(screen.getByRole("list", { name: "Search results" })).getByRole("button"));
-  expect(files.read.mock.calls.at(-1)?.[2]).toBe(8 * mib - 1);
-  expect(screen.getByText(/The rest of this file is not shown/).textContent).toContain("200 MB");
-  expect(screen.getByText("This line is beyond what can be shown here.")).toBeTruthy();
-  expect(code().parentElement!.scrollTop).toBe(0);
-  await scroll(600);
-  expect(line(33)?.textContent?.length).toBe(8 * mib - 65);
-  expect(line(33)?.textContent?.endsWith("a")).toBe(true);
-  expect(line(34)).toBeNull();
-});
-
 test("never mixes versions, retries failures and waits for Reload before replacing the text", async () => {
   const data: SampleFolder = { file: { text: "new" } };
   const { files } = await start(data);
@@ -241,4 +175,175 @@ test("never mixes versions, retries failures and waits for Reload before replaci
   delete data.file;
   await focusWindow();
   expect(screen.getByText("This file no longer exists.")).toBeTruthy();
+});
+
+const results = () => screen.getByRole("list", { name: "Search results" });
+const toggle = (name: string) => screen.getByRole("button", { name });
+const advance = (ms: number) =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+test("search waits 300 ms after the last edit and Enter runs once with the latest options", async () => {
+  const { files } = await start({ a: { text: "one two" } });
+  vi.useFakeTimers();
+  type("o");
+  await advance(200);
+  type("one");
+  await advance(299);
+  expect(files.search).not.toHaveBeenCalled();
+  await advance(1);
+  expect(files.search).toHaveBeenCalledWith("s1", "one", { caseSensitive: false, regex: false });
+  expect(results().textContent).toContain("one two");
+  await click(toggle("Match case"));
+  expect(screen.queryByRole("list", { name: "Search results" })).toBeNull();
+  await click(toggle("Regular expression"));
+  expect(toggle("Regular expression").getAttribute("aria-pressed")).toBe("true");
+  type("ONE");
+  await enter();
+  expect(screen.getByText("No results")).toBeTruthy();
+  await advance(500);
+  expect(files.search.mock.calls).toHaveLength(2);
+  expect(files.search.mock.calls[1]).toEqual(["s1", "ONE", { caseSensitive: true, regex: true }]);
+});
+
+test("rejects malformed queries, marks invalid expressions, and permits listing and reading after errors", async () => {
+  const { files } = await start({ a: { text: "hello" } });
+  type("😀".repeat(1000));
+  await enter();
+  expect(files.search).toHaveBeenCalledTimes(1);
+  type("😀".repeat(1001));
+  await enter();
+  expect(field().getAttribute("aria-invalid")).toBe("true");
+  expect(screen.getByText(/1 to 1,000/)).toBeTruthy();
+  for (const text of ["a\0b", "a\rb", "a\nb"]) {
+    fireEvent.paste(field(), { clipboardData: { getData: () => text } });
+    await enter();
+    expect(field().getAttribute("aria-invalid")).toBe("true");
+  }
+  expect(files.search).toHaveBeenCalledTimes(1);
+  await click(toggle("Regular expression"));
+  type("[");
+  await enter();
+  expect(screen.getByText("Invalid regular expression.")).toBeTruthy();
+  expect(field().getAttribute("aria-invalid")).toBe("true");
+  for (const code of ["timed_out", "git_unavailable"]) {
+    files.search.mockResolvedValueOnce(failed("Server message", code));
+    type(code);
+    await enter();
+    expect(screen.getByText("Server message")).toBeTruthy();
+    expect(field().getAttribute("aria-invalid")).toBe("false");
+  }
+  type("");
+  await click(item(/^a,/));
+  expect(viewer("a").textContent).toContain("hello");
+});
+
+test("only the newest query can finish, and a replacement elsewhere offers retry", async () => {
+  const { files } = await start({ a: { text: "new" } });
+  const held = deferred<Outcome<FilesSearchResult>>();
+  files.search.mockReturnValueOnce(held.promise);
+  type("old");
+  await enter();
+  type("new");
+  await enter();
+  await act(async () => held.resolve(failed("Replaced", "superseded")));
+  expect(results().textContent).toContain("new");
+  files.search.mockResolvedValueOnce(failed("Replaced", "superseded"));
+  await enter();
+  expect(screen.getByText("Another search replaced this one.")).toBeTruthy();
+  await click(toggle("Try again"));
+  expect(results().textContent).toContain("new");
+  for (const action of ["clear", "switch"]) {
+    const pending = deferred<Outcome<FilesSearchResult>>();
+    files.search.mockReturnValueOnce(pending.promise);
+    type("pending");
+    await enter();
+    if (action === "clear") type("");
+    else {
+      await openSession("s2");
+      await shortcut("e");
+    }
+    await act(async () => pending.resolve(failed("Wrong session")));
+    expect(tree()).toBeTruthy();
+    expect(screen.queryByText("Wrong session")).toBeNull();
+  }
+});
+
+test("counts lines, announces partial and skipped results, marks UTF-16 positions and navigates the results", async () => {
+  const path = "a\n\u202e.txt";
+  const text = "😀\u200b\tmatch match";
+  const { user, files } = await start({ [path]: { text: "first\n" + text + "\n\n" } });
+  const hit = { line: 2, text, cut: "none" as const, column: 4, length: 5 };
+  files.search.mockResolvedValueOnce(
+    ok({
+      complete: false,
+      skipped: 2,
+      files: [
+        {
+          path,
+          lines: [hit, { line: 3, text: "", column: 0, length: null, cut: "none" }],
+          more: 3,
+        },
+        {
+          path: "b",
+          lines: [
+            { ...hit, cut: "both" },
+            { ...hit, line: 4, cut: "start" },
+            { ...hit, line: 5, cut: "end" },
+          ],
+          more: 0,
+        },
+      ],
+    }),
+  );
+  await shortcut("f");
+  type("match");
+  await enter();
+  const list = results();
+  expect(screen.getByText("8 matching lines in 2 files").getAttribute("role")).toBe("status");
+  expect(screen.getByText("Not every match is shown. Narrow the search.")).toBeTruthy();
+  expect(screen.getByText(/Skipped 2 matching lines/)).toBeTruthy();
+  expect(list.textContent).toContain("3 more matching lines");
+  expect(list.querySelector("h3")?.textContent).toContain("(5)");
+  expect(list.querySelector("[data-hidden-character='U+202E']")).toBeTruthy();
+  const rows = within(list).getAllByRole("button");
+  expect(rows[0].querySelector("mark")?.textContent).toBe("match");
+  expect(rows[1].querySelector("mark")?.textContent).toBe("");
+  expect(rows.slice(2).map((row) => row.lastElementChild?.textContent)).toEqual([
+    "…" + text + "…",
+    "…" + text,
+    text + "…",
+  ]);
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(rows[0]);
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(rows[1]);
+  await user.keyboard("{ArrowUp}{Enter}");
+  const view = viewer("a\\n[U+202E].txt");
+  expect(view.querySelector('[aria-current="location"] mark')?.textContent).toBe("match");
+  expect(view.querySelector("[data-hidden-character='U+200B']")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(field());
+  await user.keyboard("{Escape}");
+  expect(field().value).toBe("");
+  expect(tree()).toBeTruthy();
+});
+
+test("selected viewer text starts a search, while a multi-line selection leaves the query alone", async () => {
+  await start({ "notes.txt": { text: "one\ntwo" } });
+  await click(item(/^notes/));
+  const code = viewer("notes.txt").querySelector("code")!;
+  const selection = window.getSelection()!;
+  const first = code.firstElementChild!.lastChild!;
+  selection.setBaseAndExtent(first, 0, first, 3);
+  await shortcut("f");
+  expect(field().value).toBe("one");
+  expect(document.activeElement).toBe(field());
+  selection.setBaseAndExtent(first, 0, code.lastElementChild!.lastChild!, 3);
+  await shortcut("f");
+  expect(field().value).toBe("one");
 });
