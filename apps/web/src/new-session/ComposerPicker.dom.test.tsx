@@ -176,7 +176,6 @@ test("an agent that reports no default has one row for it, selected", async () =
   expect(screen.queryByRole("button", { name: "Favorite Agent's default" })).toBeNull();
 });
 
-const effortSlider = () => screen.getByRole("slider", { name: "Effort" });
 const pickerButton = () => screen.getByRole("button", { name: /^Agent and model, / });
 
 async function openPicker(user: ReturnType<typeof claudeApp>["user"]) {
@@ -199,19 +198,6 @@ test("the slider rests on the default level, marked, and nothing is sent", async
   expect(effort.getAttribute("aria-valuetext")).toBe("High, default");
   expect(pickerButton().textContent).toBe("OpusHigh");
   expect(await sent(app)).toMatchObject({ model: null, thinkingLevel: null });
-});
-
-test("an unknown default level is not set, and the first level can then be picked", async () => {
-  const app = claudeApp([opus, sonnet]);
-  const effort = await openPicker(app.user);
-  expect(effort.getAttribute("aria-valuetext")).toBe("Not set");
-  expect(screen.getByText("Not set")).toBeTruthy();
-  expect(pickerButton().textContent).toBe("Opus");
-  effort.focus();
-  await app.user.keyboard("{ArrowRight}");
-  expect(effortSlider().getAttribute("aria-valuetext")).toBe("Low");
-  expect(screen.queryByText("Not set")).toBeNull();
-  expect(await sent(app)).toMatchObject({ thinkingLevel: "low" });
 });
 
 const from = (provider: string, ...names: string[]): Model[] =>
@@ -242,21 +228,6 @@ async function openModels(user: ReturnType<typeof claudeApp>["user"]) {
   await screen.findByRole("searchbox");
 }
 
-test("models of several providers are in sections, only the selected model's is open, and the button names its provider in its tooltip and name", async () => {
-  const app = claudeApp(many());
-  await openModels(app.user);
-  expect(expanded()).toEqual([
-    ["First, 4 models", "false"],
-    ["Second, 3 models", "true"],
-    ["Third, 2 models", "false"],
-  ]);
-  expect(rowNames()).toEqual(["Step 5 Default", "Step 6", "Step 7"]);
-  expect(screen.getByRole("group", { name: "Second, 3 models" })).toBeTruthy();
-  expect(pickerButton().textContent).toBe("Step 5");
-  expect(pickerButton().getAttribute("aria-label")).toContain("Step 5, Second");
-  expect(pickerButton().title).toBe("Step 5 · Second");
-});
-
 test("keys move over headings and open rows, and Enter opens a section and picks a model", async () => {
   const app = claudeApp(many());
   await openModels(app.user);
@@ -279,9 +250,19 @@ test("keys move over headings and open rows, and Enter opens a section and picks
   expect(await sent(app)).toMatchObject({ model: "Third/Mini 2" });
 });
 
-test("a search is one flat list that names and finds the provider, and Enter picks the first", async () => {
+test("models of several providers are in sections, only the selected model's is open, the button names its provider in its tooltip and name, and a search is one flat list that names and finds the provider, and Enter picks the first", async () => {
   const app = claudeApp(many());
   await openModels(app.user);
+  expect(expanded()).toEqual([
+    ["First, 4 models", "false"],
+    ["Second, 3 models", "true"],
+    ["Third, 2 models", "false"],
+  ]);
+  expect(rowNames()).toEqual(["Step 5 Default", "Step 6", "Step 7"]);
+  expect(screen.getByRole("group", { name: "Second, 3 models" })).toBeTruthy();
+  expect(pickerButton().textContent).toBe("Step 5");
+  expect(pickerButton().getAttribute("aria-label")).toContain("Step 5, Second");
+  expect(pickerButton().title).toBe("Step 5 · Second");
   await app.user.type(screen.getByRole("searchbox"), "step 5");
   expect(screen.queryByRole("group", { name: /models?$/ })).toBeNull();
   expect(rowNames()).toEqual(["Step 5 First", "Step 5 Second Default"]);

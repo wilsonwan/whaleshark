@@ -136,17 +136,14 @@ describe("opening the New session view", () => {
 });
 
 describe("the project picker", () => {
-  test("is labelled Project, starts on the first project and lists every project by name", async () => {
-    const { user } = start();
+  test("is labelled Project, starts on the first project, lists every project by name, and then starts on the project of the last session opened", async () => {
+    const { user } = start({ sessions: [session("s1", { project: "p2" })] });
     await listed();
     expect(projectPicker().textContent).toContain("alpha");
     await user.click(projectPicker());
     const options = await screen.findAllByRole("option");
     expect(options.map((option) => option.textContent)).toEqual(["alpha", "beta"]);
-  });
-
-  test("starts on the project of the last session opened", async () => {
-    start({ sessions: [session("s1", { project: "p2" })] });
+    await user.keyboard("{Escape}");
     await show({ kind: "session", id: "s1" });
     await show({ kind: "new" });
     await listed();

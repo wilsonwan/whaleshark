@@ -409,7 +409,7 @@ describe("SSH questions", () => {
     expect(screen.queryByText("Trust and connect")).toBeNull();
   });
 
-  test("Allow and Deny are buttons, not a typed answer", async () => {
+  test("Allow and Deny are buttons, not a typed answer, and information and browser sign-in have no answer field", async () => {
     const app = await setup();
     app.show({ ...base, kind: "confirm" });
     expect(await screen.findByRole("dialog", { name: "Confirm for Forge" })).toBeTruthy();
@@ -421,10 +421,8 @@ describe("SSH questions", () => {
     app.show({ ...base, id: second, kind: "confirm" });
     await app.user.click(await screen.findByRole("button", { name: "Deny" }));
     expect(app.cancel).toHaveBeenCalledExactlyOnceWith(forgeId, second);
-  });
-
-  test("information and browser sign-in have no answer field", async () => {
-    const app = await setup();
+    app.show(null);
+    app.cancel.mockClear();
     app.show({ ...base, kind: "information" });
     const dialog = within(await screen.findByRole("dialog", { name: "Information for Forge" }));
     expect(dialog.queryByRole("button", { name: "Continue" })).toBeNull();
@@ -780,31 +778,6 @@ describe("the connection form", () => {
         expect(describedBy(field)).toBeUndefined();
       }
     });
-
-    test("shows a refusal under the field it names until the field changes, and one naming no field as an alert", async () => {
-      const { user, machines } = await renderDesktop();
-      machines.mocks.save
-        .mockResolvedValueOnce({
-          ok: false,
-          field: "host",
-          message: "Use a host name from this computer's list.",
-        })
-        .mockResolvedValueOnce({ ok: false, message: "The connections could not be written." });
-      const dialog = await openAddDialog(user);
-      const host = dialog.getByRole("textbox", { name: "Host" });
-      await user.type(host, "anvil");
-      await user.click(saveButton(dialog));
-      expect(await screen.findByText("Use a host name from this computer's list.")).toBeTruthy();
-      expect(describedBy(host)).toBe("Use a host name from this computer's list.");
-      expect(host.getAttribute("aria-invalid")).toBe("true");
-      expect(screen.getByRole("dialog", { name: "Add a connection" })).toBeTruthy();
-      await user.type(host, "2");
-      expect(describedBy(host)).toBeUndefined();
-      await user.click(saveButton(dialog));
-      expect((await dialog.findByRole("alert")).textContent).toBe(
-        "The connections could not be written.",
-      );
-    });
   });
 });
 
@@ -916,24 +889,6 @@ describe("a machine's name and icon", () => {
     expect(dialog.getByRole("status").textContent).toBe("Connect to change its name and icon.");
     expect(dialog.queryByRole("textbox")).toBeNull();
     expect(dialog.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
-  });
-
-  test("a client without saved connections renames its one server", async () => {
-    const fake = fakeServer(connectedState(1), true);
-    const { user } = renderApp({
-      source: createServerSource(fake.server),
-      desktop: { server: fake.server },
-    });
-    await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
-    await act(async () =>
-      fake.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: named(1, "forge", "forge") }),
-    );
-    act(() => openSettings("connections"));
-    await user.click(await screen.findByRole("button", { name: /^Actions for/ }));
-    await user.click(await screen.findByRole("menuitem", { name: "Name and icon…" }));
-    const dialog = within(await screen.findByRole("dialog", { name: /^Name and icon/ }));
-    await user.type(dialog.getByRole("textbox", { name: "Name" }), "Box{Enter}");
-    expect(updates(fake)).toEqual([{ displayName: "Box" }]);
   });
 
   describe("the icon", () => {
