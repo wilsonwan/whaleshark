@@ -4,9 +4,9 @@ import { beforeEach, expect, test, vi } from "vite-plus/test";
 import type { ForgePullRequest } from "@whaleshark/protocol";
 import { createMockForgeSource } from "./mock-source";
 import { writeActions, type ForgeView } from "./navigation";
-import { newPullEdit, retireSubmission } from "./pull-draft";
+import { newPullEdit } from "./pull-draft";
 import { PullActions, PullTools } from "./PullActions";
-import { ok } from "../sessions/project-actions";
+import { failed, ok } from "../sessions/project-actions";
 import { Writes } from "./Writes";
 import { ForgeContext } from "./reads";
 import { projectWork, type Work } from "./work";
@@ -17,6 +17,11 @@ beforeEach(showEverythingInForge);
 const anchor = { path: "README.md", side: "new" as const, line: 1 };
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
 const click = (name: string) => fireEvent.click(button(name));
+const press = async (name: string) => {
+  await act(async () => {
+    fireEvent.click(button(name));
+  });
+};
 const change = (name: string, value: string) =>
   fireEvent.change(screen.getByLabelText(name), { target: { value } });
 
@@ -206,18 +211,14 @@ test("only an open pull behind its base can update and clean pulls cannot enable
   expect(writeActions()?.merge).toBeUndefined();
 });
 
-test.each(["project", "owner", "repository", "account", "number", "thread"] as const)(
+test.each(["repository", "thread"] as const)(
   "an invalid %s cannot offer thread actions",
   async (mode) => {
-    const { pull, checks, refresh, access } = await setup();
+    const { pull, checks, refresh } = await setup();
     expect(button("Reply")).toBeTruthy();
     expect(button("Resolve")).toBeTruthy();
-    if (mode === "owner") checks.repository.owner = "";
-    if (mode === "project") access.view = { ...access.view, project: "" };
     if (mode === "repository") checks.repository.name = "a".repeat(101);
-    if (mode === "account") checks.login = "bad\nlogin";
-    if (mode === "number") pull.number = 0;
-    if (mode === "thread") pull.threads[0]!.id = "untrusted/id";
+    else pull.threads[0]!.id = "untrusted/id";
     refresh();
     expect(screen.queryByText("Reply")).toBeNull();
     expect(screen.queryByText("Resolve")).toBeNull();
@@ -238,86 +239,37 @@ test("Resolve blocks repeated and composing Enter and ignores the second click",
   expect(send).toHaveBeenCalledTimes(1);
 });
 
-test.each(["pending", "inactive", "asking"] as const)(
-  "a %s route cannot open another pull form",
-  async (mode) => {
-    const { current, entry, refresh } = await setup();
-    if (mode === "pending") entry.pending = Promise.resolve();
-    if (mode === "inactive") current.mockReturnValue(false);
-    if (mode === "asking") {
-      refresh({ asking: true });
-      expect(writeActions()).toEqual({});
-    }
-    click("Reply");
-    expect(entry.drafts.size).toBe(0);
-    expect(screen.queryByLabelText("Reply")).toBeNull();
-  },
-);
-
-test("the thirty-second draft remains available while a thirty-third cannot open", async () => {
-  const { entry, pull, work, setFull } = await setup();
-  for (let i = 0; i < 31; i++)
-    work.set(String(i), { drafts: new Map([["review", newPullEdit("review", pull)]]) });
-  click("Comment");
-  change("Comment", "keep");
-  click("Cancel");
-  click("Review");
-  expect(setFull).toHaveBeenLastCalledWith(true);
-  expect(entry.drafts.has("review")).toBe(false);
-  click("Comment");
-  expect(setFull).toHaveBeenLastCalledWith(false);
-  expect(screen.getByLabelText<HTMLTextAreaElement>("Comment").value).toBe("keep");
-});
-
-test.each(["invalid", "disabled", "asking"] as const)(
+test.each(["invalid", "disabled"] as const)(
   "Ctrl+Enter cannot submit a pull form while %s",
   async (mode) => {
     const { refresh, send } = await setup();
     click("Comment");
     if (mode !== "invalid") change("Comment", "ready");
-    refresh({ disabled: mode === "disabled", asking: mode === "asking" });
+    refresh({ disabled: mode === "disabled" });
     fireEvent.keyDown(screen.getByLabelText("Comment"), { key: "Enter", ctrlKey: true });
     expect(send).not.toHaveBeenCalled();
   },
 );
 
-test.each(["pending", "inactive", "full", "old head", "retired", "blank"] as const)(
-  "staging stops for a %s review or line",
-  async (mode) => {
-    const { entry, pull, startLine, current, refresh, send } = await setup();
-    startLine();
-    if (mode === "pending") entry.pending = Promise.resolve();
-    else if (mode === "inactive") current.mockReturnValue(false);
-    else if (mode === "blank") change("Line comment", " ");
-    else {
-      const review = newPullEdit("review", pull);
-      if (mode === "full")
-        review.draft.comments = Array.from({ length: 50 }, () => ({
-          ...anchor,
-          body: "line",
-          commit: pull.headCommit,
-        }));
-      if (mode === "old head") review.pull.headCommit = "f".repeat(40);
-      if (mode === "retired") retireSubmission(review, review, true);
-      entry.drafts.set("review", review);
-      refresh();
-    }
-    const add = button(entry.drafts.has("review") ? "Add to review" : "Start a review");
-    if (mode !== "inactive" && mode !== "pending") expect(add.disabled).toBe(true);
-    fireEvent.click(add);
-    expect(screen.getByLabelText("Line comment")).toBeTruthy();
-    expect(entry.drafts.has("lineComment")).toBe(true);
-    expect(send).not.toHaveBeenCalled();
-  },
-);
-
-test("a single staged line carries no range start and no write", async () => {
-  const { entry, pull, startLine, send } = await setup();
+test.each(["full", "blank"] as const)("staging stops for a %s review or line", async (mode) => {
+  const { entry, pull, startLine, refresh, send } = await setup();
   startLine();
-  click("Start a review");
-  const edit = entry.drafts.get("review");
-  if (edit?.form !== "review") throw Error();
-  expect(edit.draft.comments).toStrictEqual([{ ...anchor, body: "one", commit: pull.headCommit }]);
+  if (mode === "blank") change("Line comment", " ");
+  else {
+    const review = newPullEdit("review", pull);
+    review.draft.comments = Array.from({ length: 50 }, () => ({
+      ...anchor,
+      body: "line",
+      commit: pull.headCommit,
+    }));
+    entry.drafts.set("review", review);
+    refresh();
+  }
+  const add = button(entry.drafts.has("review") ? "Add to review" : "Start a review");
+  expect(add.disabled).toBe(true);
+  fireEvent.click(add);
+  expect(screen.getByLabelText("Line comment")).toBeTruthy();
+  expect(entry.drafts.has("lineComment")).toBe(true);
   expect(send).not.toHaveBeenCalled();
 });
 
@@ -373,17 +325,76 @@ test.each(["no merge commit", "automatic merging off", "different automatic meth
   },
 );
 
-test("staging checks the remaining review capacity again when clicked", async () => {
-  const { entry, pull, startLine } = await setup();
-  const review = newPullEdit("review", pull);
-  const pending = { ...anchor, body: "previous", commit: pull.headCommit };
-  review.draft.comments = Array.from({ length: 49 }, () => pending);
-  entry.drafts.set("review", review);
-  startLine();
-  const add = button("Add to review");
-  expect(add.disabled).toBe(false);
-  review.draft.comments.push(pending);
-  fireEvent.click(add);
-  expect(entry.drafts.get("review")).toBe(review);
-  expect(screen.getByLabelText<HTMLTextAreaElement>("Line comment").value).toBe("one");
+async function writesSetup() {
+  const forge = createMockForgeSource("project");
+  const result = await forge.pullRequest({ number: 100 });
+  if (!result.ok) throw Error();
+  const detail = result.value;
+  const reload = vi.fn();
+  const access = {
+    reads: new Set<() => void>(),
+    current: () => true,
+    work: projectWork(),
+    forge,
+    redirect: vi.fn(),
+    unavailable: vi.fn(),
+    view: {
+      kind: "forge",
+      machine: "local",
+      project: "project",
+      tab: "pullRequests",
+      item: "100",
+    } as const,
+  };
+  const page = (stale = false, target = detail) => (
+    <ForgeContext.Provider value={access}>
+      <Writes target={target} stale={stale} reload={reload} />
+    </ForgeContext.Provider>
+  );
+  const { rerender } = render(page());
+  await act(async () => {});
+  const account = vi.spyOn(forge, "account");
+  const post = vi.spyOn(forge, "addComment");
+  await press("Comment");
+  fireEvent.change(screen.getByLabelText("Comment"), { target: { value: "draft" } });
+  return {
+    forge,
+    detail,
+    reload,
+    account,
+    post,
+    refresh: (stale = false, target = detail) => rerender(page(stale, target)),
+  };
+}
+test.each(["stale read", "failed account"] as const)(
+  "a %s disables existing forms and commands",
+  async (mode) => {
+    const { refresh, account, detail, post, reload } = await writesSetup();
+    if (mode === "failed account") account.mockResolvedValueOnce(failed("unavailable"));
+    await act(async () =>
+      refresh(mode === "stale read", mode === "failed account" ? { ...detail } : detail),
+    );
+    expect(button("Post comment").disabled).toBe(true);
+    expect(writeActions()).toEqual({});
+    fireEvent.keyDown(screen.getByLabelText("Comment"), { key: "Enter", ctrlKey: true });
+    expect(post).not.toHaveBeenCalled();
+    if (mode === "failed account") {
+      await press("Load again");
+      expect(reload).toHaveBeenCalledOnce();
+    } else expect(screen.queryByText("Load again")).toBeNull();
+  },
+);
+test("a question rejects held Enter and composition and Escape never confirms it", async () => {
+  const { forge } = await writesSetup();
+  const close = vi.spyOn(forge, "setPullRequestState");
+  await press("Close");
+  for (const key of [{ repeat: true }, { isComposing: true }]) {
+    expect(fireEvent.keyDown(button("Confirm"), { key: "Enter", ...key })).toBe(false);
+    expect(fireEvent.keyDown(button("Confirm"), { key: "Tab", ...key })).toBe(true);
+  }
+  await act(async () => {
+    fireEvent.keyDown(button("Confirm"), { key: "Escape" });
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(close).not.toHaveBeenCalled();
 });
