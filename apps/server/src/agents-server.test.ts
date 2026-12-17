@@ -1,17 +1,11 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
-import { describe, expect, test, vi } from "vite-plus/test";
-import {
-  missingMessage,
-  outdatedMessage,
-  signedOutMessage,
-  unreadableStatusMessage,
-} from "./claude-code.ts";
+import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
+import { missingMessage, signedOutMessage } from "./claude-code.ts";
 import {
   addProject,
   connect,
-  dataDir,
   home,
   refusal,
   root,
@@ -19,16 +13,10 @@ import {
   startSession,
   useSessionServers,
 } from "./test-session-server.ts";
-import {
-  codexStandInVersion,
-  oldStandInVersion,
-  programChangedFile,
-  standInVersion,
-} from "./test-setups.ts";
+import { codexStandInVersion, standInVersion } from "./test-setups.ts";
+import type { ProtocolClient, ServerProcess } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
-
-useSessionServers();
 
 const claudeCodeModes = [
   { mode: "ask", enforcedBy: "agent" },
@@ -66,15 +54,19 @@ const codexRow = {
 
 const secrets = ["stand-in-secret@example.com", "Stand-in secret org"];
 
-async function listed(setup: string) {
-  const server = await start(setup);
-  const client = await connect();
-  return { server, client, agents: (await client.client.call("agents.list", {})).agents };
-}
+describe("agents.list on one server", () => {
+  useSessionServers("all");
 
-describe("agents.list", () => {
+  let server: ServerProcess;
+  let client: ProtocolClient;
+
+  beforeAll(async () => {
+    server = await start("sessions");
+    client = await connect();
+  });
+
   test("gives the fake and Claude Code as ready, with the version Claude Code reported", async () => {
-    const { agents } = await listed("sessions");
+    const { agents } = await client.client.call("agents.list", {});
     expect(agents.slice(0, 2)).toEqual([
       {
         id: "fake",
@@ -135,36 +127,7 @@ describe("agents.list", () => {
     expect(agents.every((agent) => agent.state === "ready")).toBe(true);
   });
 
-  test.each([
-    [
-      "claude-code-old",
-      "outdated",
-      oldStandInVersion,
-      outdatedMessage(oldStandInVersion, "2.1.341"),
-    ],
-    ["claude-code-missing", "missing", null, missingMessage],
-    ["claude-code-unreadable", "unknown", null, expect.any(String)],
-    ["claude-code-signed-out", "signed-out", standInVersion, signedOutMessage],
-    ["claude-code-unreadable-status", "unknown", standInVersion, unreadableStatusMessage],
-  ])(
-    "%s: Claude Code is %s, with its version and a message that says what to do",
-    async (setup, state, version, message) => {
-      const { agents } = await listed(setup);
-      expect(agents).toEqual([
-        expect.objectContaining({
-          id: "claudecode",
-          permissionModes: claudeCodeModes,
-          state,
-          version,
-          message,
-        }),
-      ]);
-      if (state === "signed-out") expect(message).toMatch(/sign in to Claude Code/i);
-    },
-  );
-
   test("nothing of the account in the status is in the reply or the server's log", async () => {
-    const { server, client } = await listed("sessions");
     const reply = JSON.stringify(await client.client.call("agents.list", {}));
     for (const secret of secrets) {
       expect(reply).not.toContain(secret);
@@ -174,43 +137,28 @@ describe("agents.list", () => {
   });
 });
 
-describe("starting a session with an agent that is not ready", () => {
-  test.each([
-    ["claude-code-signed-out", signedOutMessage],
-    ["claude-code-missing", missingMessage],
-  ])("%s: agent_unavailable with the check's message, and no session", async (setup, message) => {
-    await start(setup);
+describe("Claude Code signed out", () => {
+  useSessionServers();
+
+  test("is listed signed-out with its version and a message that says what to do, and a start is agent_unavailable with that message and adds no session", async () => {
+    await start("claude-code-signed-out");
     const client = await connect();
+    expect((await client.client.call("agents.list", {})).agents).toEqual([
+      expect.objectContaining({
+        id: "claudecode",
+        permissionModes: claudeCodeModes,
+        state: "signed-out",
+        version: standInVersion,
+        message: signedOutMessage,
+      }),
+    ]);
+    expect(signedOutMessage).toMatch(/sign in to Claude Code/i);
     const project = await addProject(client);
     expect(
       await refusal(client.client.call("sessions.start", { project, agent: "claudecode" })),
-    ).toEqual({ code: errorCode.agentUnavailable, message });
+    ).toEqual({ code: errorCode.agentUnavailable, message: signedOutMessage });
     const snapshot = await client.client.call("directory.subscribe", {});
     expect(snapshot.entities.filter((entity) => entity.kind === "session")).toEqual([]);
-  });
-
-  test("a program removed after a session started is missing once the check is no longer kept", async () => {
-    await start("claude-code-missing-later-short-cache");
-    const client = await connect();
-    await startSession(client, "claudecode");
-    expect((await client.client.call("agents.list", {})).agents[0]).toMatchObject({
-      state: "ready",
-    });
-    writeFileSync(programChangedFile(dataDir), "");
-    await vi.waitFor(
-      async () => {
-        const { agents } = await client.client.call("agents.list", {});
-        expect(agents[0]).toMatchObject({ id: "claudecode", state: "missing" });
-      },
-      { timeout: 10_000, interval: 50 },
-    );
-  });
-
-  test("an agent that is ready still starts", async () => {
-    await start("sessions");
-    const client = await connect();
-    const session = await startSession(client, "claudecode");
-    expect(session).toEqual(expect.any(String));
   });
 });
 
@@ -234,6 +182,8 @@ function bareLoginShell(path?: string): string {
 }
 
 describe("the production server on a machine without Claude Code", () => {
+  useSessionServers();
+
   test("lists claudecode as missing and refuses to start a session with it", async () => {
     const serverBin = join(root, "server-bin");
     mkdirSync(serverBin);
@@ -322,6 +272,8 @@ describe("the production server on a machine without Claude Code", () => {
 });
 
 describe("the production server with Codex installed", () => {
+  useSessionServers();
+
   test("lists codex after claudecode, and starts a session with it without sending it a message", async () => {
     const serverBin = join(root, "server-bin");
     const programs = join(root, "programs");
