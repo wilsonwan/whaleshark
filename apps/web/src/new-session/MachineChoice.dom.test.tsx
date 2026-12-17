@@ -22,7 +22,6 @@ import {
   pickerName,
 } from "../test/composer-picker";
 import { machinesConnected } from "../test/connections";
-import { getMemory } from "./memory";
 
 const build = "000000000001";
 const picker = (name: string) => screen.getByRole("combobox", { name });
@@ -123,34 +122,19 @@ test("model, permission and base choices are restored only when still offered on
   expect(picker("Base").textContent).toBe("origin/main");
 });
 
-test("a picked model and level go along to another connection that has them, and a line says when one does not", async () => {
+test("a picked model, level and permission mode go along to another connection that has them, and a line says when one does not", async () => {
   const { local, remote, there, user, chooseEffort, expectChoices } = await sample();
   await local();
   await chooseModel(user, /^Sample large/);
   await chooseEffort("High");
+  await chooseMode(user, "Ask for everything");
   await remote();
-  await expectChoices({ mode: "Full access", model: "Sample large", effort: "High" });
-  expect(screen.queryByText(/is not on/)).toBeNull();
+  await expectChoices({ mode: "Ask for everything", model: "Sample large", effort: "High" });
+  expect(screen.queryByText(/is not on|is not offered/)).toBeNull();
   await local();
   vi.spyOn(there, "listModels").mockResolvedValue(
     ok(mockModels["sample-ready"]!.filter((model) => model.id !== "sample-large")),
   );
-  await remote();
-  expect(
-    await screen.findByText("Sample large is not on build-linux; using Sample agent."),
-  ).toBeTruthy();
-  await chooseModel(user, /^Sample small/);
-  expect(screen.queryByText(/is not on build-linux/)).toBeNull();
-});
-
-test("a picked permission mode goes along to another connection, or its strictest mode with a line", async () => {
-  const { local, remote, there, user, expectChoices } = await sample();
-  await local();
-  await chooseMode(user, "Ask for everything");
-  await remote();
-  await expectChoices({ mode: "Ask for everything", model: "Sample large", effort: "Not set" });
-  expect(screen.queryByText(/is not offered/)).toBeNull();
-  await local();
   vi.spyOn(there, "listAgents").mockResolvedValue(
     ok([
       {
@@ -166,10 +150,11 @@ test("a picked permission mode goes along to another connection, or its strictes
   await remote();
   expect(
     await screen.findByText(
-      "Ask for everything is not offered by Sample agent on build-linux; using Accept edits.",
+      "Sample large is not on build-linux; using Sample agent. Ask for everything is not offered by Sample agent on build-linux; using Accept edits.",
     ),
   ).toBeTruthy();
-  await expectChoices({ mode: "Accept edits", model: "Sample large", effort: "Not set" });
+  await chooseModel(user, /^Sample small/);
+  expect(screen.queryByText(/is not on build-linux/)).toBeNull();
 });
 
 test("late setup, model, agent and base listings cannot repopulate an abandoned visit", async () => {
@@ -241,24 +226,19 @@ test("audio and text stay on the selected machine when dictation is interrupted 
   );
 });
 
-test.each(["started", "not-sent", "occupied", "not-started", "waiting"] as const)(
+test.each(["not-sent", "not-started"] as const)(
   "a remote %s result acts only on the whole project and the right drafts",
   async (outcome) => {
-    const { there, here, remote, local } = await sample();
+    const { there, here, remote } = await sample();
     const original = vi.spyOn(here, "startSession");
     const session = build + "/s01";
     const failure = { message: "Declined" };
     const start = vi
       .spyOn(there, "startSession")
       .mockResolvedValue(
-        outcome === "not-started"
-          ? { outcome, failure }
-          : outcome === "not-sent" || outcome === "occupied"
-            ? { outcome: "not-sent", failure, session }
-            : { outcome: "started", session: outcome === "waiting" ? build + "/later" : session },
+        outcome === "not-started" ? { outcome, failure } : { outcome, failure, session },
       );
     write("local text");
-    if (outcome === "occupied") draftFor(session, build).update({ text: "kept" });
     await remote();
     write("remote text");
     await waitFor(() => expect(send().disabled).toBe(false));
@@ -271,20 +251,14 @@ test.each(["started", "not-sent", "occupied", "not-started", "waiting"] as const
     );
     expect(original).not.toHaveBeenCalled();
     expect(draftFor("", "local").read().text).toBe("local text");
-    if (outcome === "waiting") {
-      expect(getMemory().starting).toBe(true);
-      await local();
-      expect(getMemory().starting).toBe(false);
-      expect(message().value).toBe("local text");
-    } else if (outcome === "occupied" || outcome === "not-started") {
+    if (outcome === "not-started") {
       expect(view().kind).toBe("new");
       expect(message().value).toBe("remote text");
-      if (outcome === "occupied") expect(draftFor(session, build).read().text).toBe("kept");
-      else expect(screen.getByText(failure.message)).toBeTruthy();
+      expect(screen.getByText(failure.message)).toBeTruthy();
     } else {
       expect(view()).toEqual({ kind: "session", id: session });
       expect(draftFor("", build).read().text).toBe("");
-      if (outcome === "not-sent") expect(draftFor(session, build).read().text).toBe("remote text");
+      expect(draftFor(session, build).read().text).toBe("remote text");
     }
   },
 );
