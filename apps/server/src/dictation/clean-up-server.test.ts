@@ -69,7 +69,7 @@ test("a clean-up interrupted by SIGKILL leaves no child, folder or replay, and a
   server.child.kill("SIGKILL");
   await server.exited;
 
-  const restarted = await start("titles-failure");
+  const restarted = await start("titles-failure-quick-leftovers");
   await waitUntilGone(call.pid);
   expect(existsSync(call.folder)).toBe(false);
   const next = await connect();

@@ -934,6 +934,13 @@ export const testSetups: Record<string, ServerSetup> = {
       ];
     }),
   ),
+  "titles-failure-quick-leftovers": {
+    ...withAdapters(
+      [fakeAdapterWith({ titleAnswer: "failure" })],
+      testDictation({ name: "dictated" }),
+    ),
+    clock: scaledClock(10),
+  },
   pi: withAdapters([piAdapter(() => piStandIn())]),
   "titles-dialog": withAdapters([piAdapter(() => piStandIn(undefined, 0, "dialog"))]),
   "titles-unpriced": withAdapters([piAdapter(() => piStandIn(undefined, 0, "unpriced"))]),
