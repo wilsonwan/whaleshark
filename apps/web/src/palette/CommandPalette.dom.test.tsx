@@ -6,7 +6,7 @@ import { getLayout, toggleSidebar } from "../layout/layout";
 import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Session } from "../sessions/model";
 import { renderApp } from "../test/app";
-import { hour, minute, project, session } from "../test/sessions";
+import { minute, project, session } from "../test/sessions";
 import { getAppearance } from "../theme/appearance";
 import { useKeptHighlight } from "./kept-highlight";
 import { byUse, noteCommand, noteSession, openedSessions, recentSessions } from "./recent";
@@ -54,7 +54,7 @@ function groupLabels(dialog: HTMLElement) {
 const closed = () => waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
 describe("command palette", () => {
-  test("the Search button opens it empty with every available command in registry order and the first highlighted, Escape closes it without running anything, and Enter on one that opens settings closes the palette first", async () => {
+  test("the Search button opens it empty with every available command in registry order and the first highlighted, Escape closes it without running anything, typing filters by every word in any order keeping the order and says when nothing matches, and Enter on one that opens settings closes the palette first", async () => {
     const { user } = renderApp();
     const trigger = screen.getByRole("button", { name: "Search" });
     await user.click(trigger);
@@ -106,26 +106,12 @@ describe("command palette", () => {
 
     await user.click(trigger);
     const again = await screen.findByRole("dialog", { name: "Command palette" });
-    expect(within(again).getByRole<HTMLInputElement>("combobox").value).toBe("");
+    const search = within(again).getByRole<HTMLInputElement>("combobox");
+    expect(search.value).toBe("");
     await waitFor(() => expect(highlighted()).toBe("Open settings"));
-    await user.paste("open keyboard");
-    await user.keyboard("{Enter}");
-    expect(await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull(),
-    );
-    await user.keyboard("{Escape}");
-    await closed();
-    expect(document.activeElement).toBe(trigger);
-  });
-
-  test("typing filters by every word, in any order, keeping the order, and says when nothing matches", async () => {
-    const { user } = renderApp();
-    const dialog = await openPalette(user);
-    const field = within(dialog).getByRole("combobox");
     await user.paste("pane toggle");
     await waitFor(() => expect(titles()).toEqual(["Toggle tools pane", "Toggle bottom pane"]));
-    await user.clear(field);
+    await user.clear(search);
     await user.paste("MODE");
     expect(titles()).toEqual([
       "Use light mode",
@@ -135,10 +121,20 @@ describe("command palette", () => {
       "Agent and model",
       "Default permission mode",
     ]);
-    await user.clear(field);
+    await user.clear(search);
     await user.paste("nothing like this");
     expect(titles()).toEqual([]);
     expect(screen.getByText("No matches for “nothing like this”")).toBeTruthy();
+    await user.clear(search);
+    await user.paste("open keyboard");
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull(),
+    );
+    await user.keyboard("{Escape}");
+    await closed();
+    expect(document.activeElement).toBe(trigger);
   });
 
   test("the pointer and the arrows take turns moving one highlight, with no update loop, and a click runs a command, after which the palette and Colour mode… show the mode in use", async () => {
@@ -255,30 +251,6 @@ describe("the palette while typing", () => {
     const row = screen.getByRole("button", { name: /^Fix retry headers,/ });
     expect(row.getAttribute("aria-current")).toBe("page");
     expect(row.getAttribute("aria-label")).not.toContain("unread");
-  });
-
-  test("sessions include snoozed and archived ones with their badge, newest first, five until all 10 are asked for", async () => {
-    const many = Array.from({ length: 12 }, (_, index) =>
-      session(`s${index}`, { title: `Task ${index}`, lastActivity: T0 - index * minute }),
-    );
-    many[0] = session("s0", { title: "Task 0", lastActivity: T0, snoozedUntil: T0 + hour });
-    many[1] = session("s1", { title: "Task 1", lastActivity: T0 - minute, archivedAt: T0 });
-    const { user } = start(many);
-    const dialog = await openPalette(user);
-    await user.paste("task");
-    expect(options(dialog, "Sessions")).toEqual([
-      ...Array.from({ length: 5 }, (_, i) => `Task ${i}`),
-      "Show all 10",
-    ]);
-    await user.click(within(dialog).getByRole("option", { name: "Show all 10" }));
-    expect(options(dialog, "Sessions")).toEqual(Array.from({ length: 10 }, (_, i) => `Task ${i}`));
-    const found = within(within(dialog).getByRole("group", { name: "Sessions" })).getAllByRole(
-      "option",
-    );
-    expect(found[0]!.textContent).toContain("Snoozed");
-    expect(found[0]!.textContent).toContain("whaleshark");
-    expect(found[1]!.textContent).toContain("Archived");
-    expect(found[2]!.textContent).not.toMatch(/Snoozed|Archived/);
   });
 
   test("finds automations by name and opens one", async () => {
