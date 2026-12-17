@@ -9,6 +9,7 @@ import { modeButton, openModes, openPicker } from "../test/composer-picker";
 import { approvalRequest, questionRequest, secretRequest, trustRequest } from "../test/requests";
 import { needing, openItem, project, session, T0, minute, useFakeClock } from "../test/sessions";
 import { failed } from "./project-actions";
+import { setAsksFirst } from "../settings/confirmations";
 import { placeNative } from "../shell/place-native";
 import { commandById } from "../commands/registry";
 
@@ -219,6 +220,16 @@ test("archive confirms known descendants and leaves a busy tree intact", async (
   await waitFor(() => expect(archive).toHaveBeenCalledExactlyOnceWith("a"));
   expect(await screen.findAllByText(/working on a turn/)).toBeTruthy();
   expect(source.getState()!.sessions.every((s) => s.archivedAt === null)).toBe(true);
+});
+
+test("archive takes subagents along without asking when asking first is turned off", async () => {
+  setAsksFirst("archive", false);
+  const { source, user } = startApp({ sessions: [session("a"), child] });
+  const archive = vi.spyOn(source, "archive");
+  fireEvent.contextMenu(row("a"));
+  await user.click(await screen.findByRole("menuitem", { name: "Archive" }));
+  await waitFor(() => expect(archive).toHaveBeenCalledExactlyOnceWith("a"));
+  expect(screen.queryByRole("dialog", { name: /Archive this session/ })).toBeNull();
 });
 
 describe("stopping background work", () => {
