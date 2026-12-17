@@ -288,19 +288,14 @@ describe("on one server", () => {
     await answer(client, session, request.request, { kind: "approval", choice: "yes" });
     expect(await waitForEnd(client, session, from)).toBe("done");
   });
-});
 
-describe("a server killed while a request waits", () => {
-  useSessionServers();
-
-  test("at the next start the request is cancelled, the turn interrupted, and the next send resumes", async () => {
-    const server = await start();
+  test("a server killed while a request waits: at the next start the request is cancelled, the turn interrupted, and the next send resumes", async () => {
     const client = await connect();
-    const session = await startSession(client, "fake", undefined, "ask");
+    const session = await askingSession(client);
     const [request] = await asked(client, session, "approval");
     server.child.kill("SIGKILL");
     await withTimeout(server.exited, 10_000, "the server to exit");
-    const next = await start();
+    server = await start();
     const later = await connect();
     const items = known(await timeline(later, session));
     expect(requestItems(items)[0]).toMatchObject({
@@ -309,7 +304,7 @@ describe("a server killed while a request waits", () => {
     });
     expect(items.at(-1)).toMatchObject({ kind: "turn-end", outcome: "interrupted" });
     expect(await snapshotOf(later, session)).toMatchObject({ state: "stopped", request: null });
-    expect(next.stderr()).toContain(
+    expect(server.stderr()).toContain(
       `Closed the approval ${request?.request} in session ${session} as cancelled`,
     );
     expect(

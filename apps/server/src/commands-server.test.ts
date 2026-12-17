@@ -13,16 +13,18 @@ import {
   turn,
   useSessionServers,
 } from "./test-session-server.ts";
+import type { ServerProcess } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 90_000 });
 
 describe("sessions.commands on the fake agent", () => {
   useSessionServers("all");
 
+  let server: ServerProcess;
   let project: string;
 
   beforeAll(async () => {
-    await start();
+    server = await start();
     project = await addProject(await connect());
   });
 
@@ -68,18 +70,13 @@ describe("sessions.commands on the fake agent", () => {
       ),
     ).toMatchObject({ code: errorCode.notFound });
   });
-});
-
-describe("sessions.commands across a restart", () => {
-  useSessionServers();
 
   test("after a server restart on the same data folder the session is not known until its next turn", async () => {
-    const first = await start();
     let client = await connect();
-    const session = await startSession(client);
+    const session = await startSession(client, "fake", project);
     expect(await turn(client, session, "silent")).toBe("done");
-    await stop(first);
-    await start();
+    await stop(server);
+    server = await start();
     client = await connect();
     expect(await client.client.call("sessions.commands", { session })).toEqual({
       commands: [],
