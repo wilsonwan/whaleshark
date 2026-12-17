@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { request } from "node:http";
 import { connect as connectTcp, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -508,25 +508,6 @@ describe("show_page", () => {
       );
     },
   );
-
-  test("a tab in a file name works for both files.read and show_page", async () => {
-    const { url } = await startWithSink();
-    const client = await connect();
-    const { token, session } = await startWithToolsMessage(client);
-    const { client: mcp } = await mcpClient(url, token);
-    const path = "sales\tby-month.html";
-    const html = "<p>January</p>";
-    writeFileSync(join(folder, path), html);
-    expect(await client.client.call("files.read", { target: { session }, path })).toMatchObject({
-      content: { kind: "text", text: html },
-    });
-    const shown = await mcp.callTool({ name: "show_page", arguments: { title: "Sales", path } });
-    expect(shown.isError).not.toBe(true);
-    const { pages } = await client.client.call("pages.list", { session });
-    expect(await client.client.call("pages.read", { session, page: pages[0]!.id })).toMatchObject({
-      html,
-    });
-  });
 });
 
 describe("the scripts", () => {

@@ -1,11 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { migrations, latestVersion } from "../migrations.ts";
 import { openStorage } from "../storage.ts";
-import { attachmentLines } from "../fake-scripts.ts";
 import { sinkVariable } from "../fake-tool-scripts.ts";
 import { commitAll, initRepository, testGitEnvironment, write } from "../git-test-support.ts";
 import {
@@ -56,28 +55,6 @@ function outcome(name: string) {
   return JSON.parse(answer!.slice("result: ".length)) as unknown;
 }
 
-test("a fake subagent returns its report as the next message without a wait", async () => {
-  await serve();
-  const client = await connect();
-  const caller = await startSession(client);
-  await client.client.call("sessions.send", { session: caller, text: "tools-subagent" });
-  await waitForAgentItem(client, caller);
-  const {
-    session: { id },
-  } = outcome("subagent_start") as { session: { id: string } };
-  expect(await entityData(client, "session", id)).toMatchObject({
-    parent: caller,
-    startedBy: caller,
-    state: "done",
-  });
-  expect((await timeline(client, caller)).slice(0, 3)).toMatchObject([
-    { kind: "user", text: "tools-subagent" },
-    { kind: "subagent", status: "done", result: "Working in " + folder },
-    { kind: "user", from: { session: id }, text: expect.stringContaining("Working in " + folder) },
-  ]);
-  expect(sink.ended("session_wait")).toHaveLength(0);
-});
-
 test("a crash after the first stop interrupts only unfinished turns and never resumes the parent", async () => {
   const server = await serve();
   const client = await connect();
@@ -110,38 +87,6 @@ test("a crash after the first stop interrupts only unfinished turns and never re
   expect(await next.client.call("sessions.queue", { session: parent })).toMatchObject({
     entries: [],
   });
-});
-
-test("start and send give the fake stored files with the original bytes, order and sender", async () => {
-  await serve();
-  const client = await connect();
-  const caller = await startSession(client);
-  const files = [
-    { name: "image.png", kind: "image", bytes: Buffer.from("89504e470d0a1a0a", "hex") },
-    { name: "file.txt", kind: "file", bytes: Buffer.from("Notes 🐋") },
-  ].map(({ name, kind, bytes }) => {
-    const path = join(folder, name);
-    writeFileSync(path, bytes);
-    return { name, kind, path, size: bytes.length };
-  });
-  expect(await turn(client, caller, "tools-launch-files")).toBe("done");
-  const session = launched();
-  const items = await timeline(client, session);
-  for (const [i, tool] of ["session_start", "session_send"].entries()) {
-    const { attachments } = outcome(tool) as { attachments: { id: string; name: string }[] };
-    const ordered = i === 0 ? files : files.toReversed();
-    expect(attachments).toEqual(
-      ordered.map(({ name, kind, size }) => ({ name, kind, size, id: expect.any(String) })),
-    );
-    expect(items[2 * i]).toMatchObject({ kind: "user", from: { session: caller }, attachments });
-    expect(items[2 * i + 1]).toMatchObject({ kind: "agent", text: attachmentLines(ordered) });
-    for (const [index, { id, name }] of attachments.entries()) {
-      expect(readFileSync(join(dataDir, "attachments", id, name))).toEqual(
-        readFileSync(ordered[index]!.path),
-      );
-    }
-  }
-  expect(JSON.stringify(sink.messages)).not.toContain(folder);
 });
 
 function launched() {

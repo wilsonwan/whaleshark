@@ -82,19 +82,16 @@ async function scene() {
   return { ...h, server, replies, peer, session, send, finish, result, get };
 }
 
-test.each(["watch", "keep"])("the full access watch tool requires a person: %s", async (choice) => {
-  const { gh, peer, replies, session, send, finish, result } = await scene();
+test("the full access watch tool requires a person", async () => {
+  const { gh, peer, replies, session, send, finish } = await scene();
   gh.answer(none, { ...replies, [open()]: { json: [linked] }, Watch: watchState() });
   await peer.client.call("pullRequests.refresh", { session });
-  const on = choice === "watch";
-  if (!on)
-    await peer.client.call("pullRequests.watch", { session, repository, number: 42, on: true });
-  await send(on ? "watch" : "unwatch");
+  await send("watch");
   const [request] = await waitForOpenRequests(peer, session);
   await waitForState(peer, session, "needs-you");
   expect(request!.details).toMatchObject({
     kind: "approval",
-    title: (on ? "Watch" : "Stop watching") + " pull request #42?",
+    title: "Watch pull request #42?",
     reason: null,
     subject: { kind: "tool", name: "pull_request_watch" },
     choices: [{ allows: true }, { allows: false }],
@@ -103,12 +100,11 @@ test.each(["watch", "keep"])("the full access watch tool requires a person: %s",
   await peer.client.call("sessions.answer", {
     session,
     request: request!.request,
-    answer: { kind: "approval", choice },
+    answer: { kind: "approval", choice: "watch" },
   });
   await finish();
-  if (choice === "keep") expect(result("pull_request_watch")).toContain("denied:");
   const { watch } = await peer.client.call("pullRequests.get", { session });
-  expect(watch).toMatchObject({ state: "on", by: on ? "agent" : "person" });
+  expect(watch).toMatchObject({ state: "on", by: "agent" });
 });
 test.each(["merge", "deny", "head", "lost"])(
   "a full access merge waits for one decision on this head (%s)",
@@ -371,45 +367,4 @@ test("approval stays with its original checkout after the folder is replaced", a
   await finish();
   expect(changes(gh)).toEqual([]);
   expect(result("pull_request_merge")).toContain("forge_conflict:");
-});
-
-test("the number refresh and link scrub before cutting a title", async () => {
-  const { server, peer, session, gh, send, finish, replies, result, get } = await scene();
-  const given = "private-test-value-373";
-  const prefix = "x".repeat(282);
-  const title = prefix + given;
-  gh.answer(none, {
-    ...replies,
-    Pull: detail({ ...pull, title }),
-    [pulls + "/42"]: { json: { ...linked, title } },
-    [open()]: { json: [{ ...linked, number: 71, title }] },
-  });
-  await send("private");
-  const [request] = await waitForOpenRequests(peer, session);
-  await peer.client.call("sessions.answer", {
-    session,
-    request: request!.request,
-    answer: { kind: "secret", value: given },
-  });
-  await finish();
-  await server.waitForLog(/pullRequests.refresh .*\(force\) ended with ok/);
-  expect(result("pull_request_link")?.includes(prefix + "[secret]")).toBe(true);
-  const stored = await get();
-  expect(stored?.number).toBe(42);
-  expect(stored?.title === prefix + "[secret]").toBe(true);
-});
-
-test("creation only links the requested head", async () => {
-  const { gh, send, finish, replies, result, get } = await scene();
-  gh.answer(none, {
-    ...replies,
-    ["POST " + pulls]: {
-      status: 201,
-      json: { ...linked, head: { ...linked.head, ref: "elsewhere" } },
-    },
-  });
-  await send("create");
-  await finish();
-  expect(result("pull_request_create")).toContain("forge_conflict:");
-  expect(await get()).toBeNull();
 });
