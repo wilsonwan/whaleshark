@@ -338,24 +338,6 @@ test("a failed command shows its exit code and the check that follows, without o
   expect(screen.queryByRole("button", { name: /^Sign in / })).toBeNull();
 });
 
-test("sign-in output is plain text whose link never opens itself", async () => {
-  const open = vi.spyOn(window, "open").mockReturnValue(null);
-  const activate = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-  const { fake, run, output } = await begin(target);
-  await act(async () => fake.replyTo("agents.setupStart", result({ run })));
-  const markup = "<strong>plain</strong><a href='https://example.org'>text</a>";
-  output(markup);
-  const area = screen.getByRole("region", { name: "Setup output" });
-  expect(area.textContent).toBe(markup);
-  expect(area.querySelector("a,strong")).toBeNull();
-  output("private", "https://example.org/private");
-  expect(screen.getByRole("link", { name: "Open the sign-in page" })).toBeTruthy();
-  expect(open).not.toHaveBeenCalled();
-  expect(activate).not.toHaveBeenCalled();
-  open.mockRestore();
-  activate.mockRestore();
-});
-
 test("another connection can watch an install and sees only status for a sign-in", async () => {
   const { user, fake, run, output } = await pageWith(missing);
   await act(async () =>
@@ -433,9 +415,23 @@ test("commands and output mark hidden characters without changing the copied tex
   expect(marks()).toEqual(["U+202E", "U+200B", "U+001B", "U+0009", "U+0085"]);
 });
 
-test("closing during Stop keeps control and shows the server's refusal", async () => {
-  const { user, run, fake } = await begin(target);
+test("sign-in output is plain text whose link never opens itself, and closing during Stop keeps control and shows the server's refusal", async () => {
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  const activate = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const { user, run, fake, output } = await begin(target);
   await act(async () => fake.replyTo("agents.setupStart", result({ run })));
+  const markup = "<strong>plain</strong><a href='https://example.org'>text</a>";
+  output(markup);
+  const area = screen.getByRole("region", { name: "Setup output" });
+  expect(area.textContent).toBe(markup);
+  expect(area.querySelector("a,strong")).toBeNull();
+  output("private", "https://example.org/private");
+  expect(screen.getByRole("link", { name: "Open the sign-in page" })).toBeTruthy();
+  expect(open).not.toHaveBeenCalled();
+  expect(activate).not.toHaveBeenCalled();
+  open.mockRestore();
+  activate.mockRestore();
+
   await user.click(button("Stop"));
   await user.keyboard("{Escape}");
   await act(async () =>
@@ -632,29 +628,8 @@ describe("an agent's settings and models", () => {
     return popup();
   }
 
-  test("an added model shows as added and starts a session", async () => {
-    const { user, update, start } = app();
-    const page = await codexDetail(user);
-    await fill(user, page.getByRole("textbox", { name: "Model id for Codex" }), "fresh-1");
-    await fill(user, page.getByRole("textbox", { name: "Display name, optional" }), "Fresh");
-    await user.click(page.getByRole("button", { name: "Add" }));
-    expect(update).toHaveBeenLastCalledWith({
-      agentPreferences: { codex: { added: [{ id: "fresh-1", name: "Fresh" }] } },
-    });
-    await page.findByRole("switch", { name: "Show Fresh in the picker" });
-    expect(page.getByText("Added")).toBeTruthy();
-    const picker = await pickerOutsideSettings(user);
-    await user.click(picker.getByRole("button", { name: "Codex" }));
-    await user.click(picker.getByRole("button", { name: /^Fresh/ }));
-    await fill(user, screen.getByRole("textbox", { name: "Message" }), "hello");
-    await user.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(start).toHaveBeenCalled());
-    expect(start.mock.calls[0]![0]).toMatchObject({ agent: "codex", model: "fresh-1" });
-    expect(await start.mock.results[0]!.value).toMatchObject({ outcome: "started" });
-  });
-
-  test("a turned-off agent leaves the picker until turned on, a hidden model leaves it and comes back in its saved place, and the default agent cannot be turned off", async () => {
-    const { user, update, source } = app({
+  test("a turned-off agent leaves the picker until turned on, a hidden model leaves it and comes back in its saved place, the default agent cannot be turned off, and an added model shows as added and starts a session", async () => {
+    const { user, update, source, start } = app({
       agent: "claudecode",
       model: "sonnet",
       thinkingLevel: null,
@@ -698,6 +673,26 @@ describe("an agent's settings and models", () => {
       true,
     );
     expect(claude.getByText(/is the default for new sessions/)).toBeTruthy();
+
+    const detail = await codexDetail(user);
+    await fill(user, detail.getByRole("textbox", { name: "Model id for Codex" }), "fresh-1");
+    await fill(user, detail.getByRole("textbox", { name: "Display name, optional" }), "Fresh");
+    await user.click(detail.getByRole("button", { name: "Add" }));
+    await waitFor(() =>
+      expect(source.getState()?.settings?.agentPreferences?.codex?.added).toEqual([
+        { id: "fresh-1", name: "Fresh" },
+      ]),
+    );
+    await detail.findByRole("switch", { name: "Show Fresh in the picker" });
+    expect(detail.getByText("Added")).toBeTruthy();
+    picker = await pickerOutsideSettings(user);
+    await user.click(picker.getByRole("button", { name: "Codex" }));
+    await user.click(picker.getByRole("button", { name: /^Fresh/ }));
+    await fill(user, screen.getByRole("textbox", { name: "Message" }), "hello");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(start).toHaveBeenCalled());
+    expect(start.mock.calls[0]![0]).toMatchObject({ agent: "codex", model: "fresh-1" });
+    expect(await start.mock.results[0]!.value).toMatchObject({ outcome: "started" });
   });
 
   test("Advanced is closed at first, keeps a refused variable in its form with the reason, checks the agent again after a save, and keeps plain variables in full and secret ones by name only", async () => {
