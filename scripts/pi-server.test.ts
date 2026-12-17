@@ -8,7 +8,6 @@ import {
   dataDir,
   entityData,
   refusal,
-  folder,
   home,
   known,
   socketPath,
@@ -31,6 +30,15 @@ vi.setConfig({ testTimeout: 60_000 });
 const steers = () => {
   const path = join(home, "steers");
   return existsSync(path) ? readFileSync(path, "utf8") : "";
+};
+const storedSessions = () => {
+  const path = join(home, "pi-sessions");
+  return existsSync(path) ? readdirSync(path) : [];
+};
+const newSessions = (earlier: string[]) => {
+  const added = storedSessions().filter((name) => !earlier.includes(name));
+  expect(added).toHaveLength(1);
+  return added;
 };
 const waitForSteers = (expected: string) =>
   vi.waitFor(() => expect(steers()).toBe(expected), { timeout: 10000 });
@@ -108,50 +116,6 @@ describe("on a fresh Pi server each", () => {
     ]);
   });
 
-  test("trust changes restart Pi with its own store and the same session", async () => {
-    const { client, session, server, project } = await open();
-    async function environment() {
-      expect(await turn(client, session, "env")).toBe("done");
-      const item = known(await timeline(client, session)).at(-1);
-      if (item?.kind !== "agent") throw Error("Missing environment");
-      return JSON.parse(item.text) as { args: string[]; folder: string; names: string[] };
-    }
-    expect(await environment()).toMatchObject({
-      folder,
-      args: ["--mode", "rpc", "--approve", "--extension", piExtension],
-      names: expect.arrayContaining(["HOME"]),
-    });
-    const [reference] = readdirSync(join(home, "pi-sessions"));
-    mkdirSync(join(folder, ".pi"));
-    writeFileSync(join(folder, ".pi/settings.json"), '{"sessionDir":"here"}');
-    await client.client.call("projects.setTrust", { project, trust: "untrusted" });
-    expect((await environment()).args).toEqual([
-      "--mode",
-      "rpc",
-      "--no-approve",
-      "--no-context-files",
-      "--session-dir",
-      join(home, ".pi/agent/sessions"),
-      "--session",
-      reference,
-      "--extension",
-      piExtension,
-    ]);
-    expect(agentPids(server, session)).toHaveLength(2);
-  });
-
-  test("a missing Pi session is forgotten and the next turn starts a new conversation", async () => {
-    const { client, server, session } = await open();
-    expect(await turn(client, session, "exit")).toBe("done");
-    const pid = agentPids(server, session).at(-1)!;
-    await server.waitForLog(new RegExp(`process ${pid} .* ended with exit code 0`));
-    rmSync(join(home, "pi-sessions"), { recursive: true });
-    expect(await turn(client, session, "history")).toBe("error");
-    expect(server.stderr()).toContain("Cleared the agent's reference");
-    expect(await turn(client, session, "history")).toBe("done");
-    expect(known(await timeline(client, session)).at(-1)).toMatchObject({ text: "0" });
-  });
-
   test("listing leaves no session, shares a cache, and restores the chosen model and its defaults", async () => {
     const { client, project } = await open();
     const list = () => client.client.call("agents.models", { agent: "pi" });
@@ -219,8 +183,56 @@ describe("on one Pi server", () => {
     mkdirSync(path);
     const { id } = (await client.client.call("projects.add", { path })).project;
     await client.client.call("projects.setTrust", { project: id, trust: "trusted" });
-    return { client, project: id, session: await startSession(client, "pi", id) };
+    return { client, project: id, path, session: await startSession(client, "pi", id) };
   }
+
+  test("trust changes restart Pi with its own store and the same session", async () => {
+    const earlier = storedSessions();
+    const { client, session, project, path } = await openShared();
+    async function environment() {
+      expect(await turn(client, session, "env")).toBe("done");
+      const item = known(await timeline(client, session)).at(-1);
+      if (item?.kind !== "agent") throw Error("Missing environment");
+      return JSON.parse(item.text) as { args: string[]; folder: string; names: string[] };
+    }
+    expect(await environment()).toMatchObject({
+      folder: path,
+      args: ["--mode", "rpc", "--approve", "--extension", piExtension],
+      names: expect.arrayContaining(["HOME"]),
+    });
+    const [reference] = newSessions(earlier);
+    mkdirSync(join(path, ".pi"));
+    writeFileSync(join(path, ".pi/settings.json"), '{"sessionDir":"here"}');
+    await client.client.call("projects.setTrust", { project, trust: "untrusted" });
+    expect((await environment()).args).toEqual([
+      "--mode",
+      "rpc",
+      "--no-approve",
+      "--no-context-files",
+      "--session-dir",
+      join(home, ".pi/agent/sessions"),
+      "--session",
+      reference,
+      "--extension",
+      piExtension,
+    ]);
+    expect(agentPids(server, session)).toHaveLength(2);
+  });
+
+  test("a missing Pi session is forgotten and the next turn starts a new conversation", async () => {
+    const earlier = storedSessions();
+    const { client, session } = await openShared();
+    const logged = server.stderr().length;
+    expect(await turn(client, session, "exit")).toBe("done");
+    const pid = agentPids(server, session).at(-1)!;
+    await server.waitForLog(new RegExp(`process ${pid} .* ended with exit code 0`));
+    const [stored] = newSessions(earlier);
+    rmSync(join(home, "pi-sessions", stored!));
+    expect(await turn(client, session, "history")).toBe("error");
+    expect(server.stderr().slice(logged)).toContain("Cleared the agent's reference");
+    expect(await turn(client, session, "history")).toBe("done");
+    expect(known(await timeline(client, session)).at(-1)).toMatchObject({ text: "0" });
+  });
 
   test("a reconnected client can answer all four Pi questions", async () => {
     const { client, session } = await openShared();
