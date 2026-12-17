@@ -186,34 +186,6 @@ test("the server build refuses an invalid shipped price table", async () => {
   );
 });
 
-describe("the built server", () => {
-  let lib: string;
-  beforeEach(async () => {
-    lib = join(root, "lib");
-    await buildLib(checkoutRoot, lib, "x64");
-  });
-
-  test("holds its programs beside each other, and the stand-in for the fake backend", async () => {
-    const names = readdirSync(lib);
-    expect(names).toContain("main.js");
-    expect(names).toContain("engine-program.js");
-    expect(names).toContain("host-main.js");
-    await checkPiExtension(join(lib, "pi-extension.js"), root);
-    expect(names.every((name) => name.endsWith(".js"))).toBe(true);
-    const code = names.map((name) => readFileSync(join(lib, name), "utf8")).join("\n");
-    expect(code).toContain("The fake speech backend is not part of the server bundle");
-    expect(names).toContain("voice-program.js");
-    expect(code).toContain("The fake voice is not part of the server bundle");
-    expect(code).not.toContain("fake-1.0.0");
-    expect(code).not.toContain("scripted stand-in");
-  });
-
-  test("leaves the kept packages as imports", () => {
-    const name = readdirSync(lib).find((entry) => entry.startsWith("real-backend-")) ?? "";
-    expect(readFileSync(join(lib, name), "utf8")).toContain('from "transcribe-cpp"');
-  });
-});
-
 test("the files the server never loads are documentation, native sources, types and maps", () => {
   for (const path of [
     "README.md",
@@ -494,7 +466,7 @@ describe("building the whole bundle", () => {
     };
   }
 
-  test("holds exactly Node, the licences, lib, the kept packages, package.json and the manifest", async () => {
+  test("holds exactly Node, the licences, lib with its programs beside each other, the kept packages, package.json and the manifest", async () => {
     const cacheDir = join(root, "cache");
     const outDir = join(root, "dist", "bundle", "linux-x64");
     const node = runtimeIn(cacheDir);
@@ -566,6 +538,22 @@ describe("building the whole bundle", () => {
     expect(
       readdirSync(join(outDir, "node_modules", "onnxruntime-node", "bin", "napi-v6", "linux")),
     ).toEqual(["x64"]);
+
+    const lib = join(outDir, "lib");
+    const names = readdirSync(lib);
+    expect(names).toContain("main.js");
+    expect(names).toContain("engine-program.js");
+    expect(names).toContain("host-main.js");
+    expect(names).toContain("voice-program.js");
+    await checkPiExtension(join(lib, "pi-extension.js"), root);
+    expect(names.every((name) => name.endsWith(".js"))).toBe(true);
+    const code = names.map((name) => readFileSync(join(lib, name), "utf8")).join("\n");
+    expect(code).toContain("The fake speech backend is not part of the server bundle");
+    expect(code).toContain("The fake voice is not part of the server bundle");
+    expect(code).not.toContain("fake-1.0.0");
+    expect(code).not.toContain("scripted stand-in");
+    const backend = names.find((entry) => entry.startsWith("real-backend-")) ?? "";
+    expect(readFileSync(join(lib, backend), "utf8")).toContain('from "transcribe-cpp"');
   }, 60_000);
 
   test("a bundle over the size limit fails and leaves the old output and no temporary folder", async () => {
