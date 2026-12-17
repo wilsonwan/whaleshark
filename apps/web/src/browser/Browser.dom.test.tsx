@@ -443,14 +443,14 @@ test("a pending share can always be turned off and the renderer cannot choose a 
   expect(screen.getByText(/Could not start sharing/)).toBeTruthy();
 });
 
-test("changing mode ends sample control, changing back does not restore it, and changing the agent withdraws it", async () => {
-  const { user, workspace } = await start(undefined, "s06");
+test("changing mode ends sample control and changing back does not restore it", async () => {
+  const { user, workspace } = await start();
   const toggle = () => screen.getByRole("switch", { name: "Share with agent" });
   await user.type(screen.getByRole("textbox", { name: "Browser address" }), "5173{Enter}");
   await waitFor(() => expect(toggle().hasAttribute("data-disabled")).toBe(false));
   await user.click(toggle());
   expect(toggle().getAttribute("aria-checked")).toBe("true");
-  const id = target.machine + "/s06";
+  const id = target.machine + "/" + target.session;
   const original = workspace.source.getState()!.sessions.find((s) => s.id === id)!.mode;
   for (const mode of original === "ask"
     ? (["full-access", "ask"] as const)
@@ -460,10 +460,19 @@ test("changing mode ends sample control, changing back does not restore it, and 
     });
     await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("false"));
   }
+});
+
+test("changing the sample session agent withdraws browser sharing", async () => {
+  const { user, workspace } = await start(undefined, "s06");
+  const toggle = () => screen.getByRole("switch", { name: "Share with agent" });
+  await user.type(screen.getByRole("textbox", { name: "Browser address" }), "5173{Enter}");
+  await waitFor(() => expect(toggle().hasAttribute("data-disabled")).toBe(false));
   await user.click(toggle());
   expect(toggle().getAttribute("aria-checked")).toBe("true");
   await act(async () => {
-    expect(await workspace.source.switchAgent(id, "sample-careful")).toMatchObject({ ok: true });
+    expect(
+      await workspace.source.switchAgent(target.machine + "/s06", "sample-careful"),
+    ).toMatchObject({ ok: true });
   });
   await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("false"));
   expect(toggle().hasAttribute("data-disabled")).toBe(true);
