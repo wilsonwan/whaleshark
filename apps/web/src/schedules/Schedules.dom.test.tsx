@@ -427,6 +427,25 @@ test("creating a new session uses the offered agent, remote fetch default, hint 
     },
   });
 });
+test("a failed detail or run read waits for retry and a missing schedule is not polled", async () => {
+  const { source, fake, requests } = await setup();
+  const { user } = renderApp({ source });
+  open();
+  await act(async () =>
+    fake.replyTo("schedules.get", { outcome: "error", code: "not_found", message: "Gone" }),
+  );
+  expect(screen.getByText("Gone")).toBeTruthy();
+  expect(requests()).toHaveLength(0);
+  await user.click(button("Retry"));
+  await act(async () => fake.replyTo("schedules.get", result({ schedule: sample })));
+  await user.click(button(sample.name));
+  await act(async () => fake.replyTo("schedules.runs", { outcome: "failure", reason: "timeout" }));
+  await user.click(button("Retry"));
+  await act(async () => fake.replyTo("schedules.runs", result({ runs: [], more: false })));
+  const history = screen.getByRole("region", { name: "Run history" });
+  expect(within(history).getByRole("heading").textContent).toBe(`Runs · ${sample.name}`);
+  expect(history.querySelector("p")!.textContent).toBe("No runs yet");
+});
 test("the plain browser workspace preserves the new session draft and offers no actions while offline", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
