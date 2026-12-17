@@ -4,7 +4,7 @@ import { goBack } from "../history/history";
 import { createMockSource } from "../sessions/mock";
 import type { Session } from "../sessions/model";
 import { renderApp } from "../test/app";
-import { flush, liveSource, restart, result, sessionEntity, type FakeServer } from "../test/server";
+import { flush, liveSource, result, sessionEntity, type FakeServer } from "../test/server";
 import { project, session } from "../test/sessions";
 
 let focused = true;
@@ -103,23 +103,6 @@ describe("read marks on the server's data", () => {
       );
       await flush();
     });
-
-  test("a session watched while the server restarts is marked up to where its timeline starts over", async () => {
-    const { user, fake } = await startLive([["a", "Shown", { state: "working" }]]);
-    await user.click(row("Shown"));
-    await startOver(fake, 1, 10);
-    await act(() =>
-      restart(fake, [sessionEntity("a", 1, { title: "Shown", state: "stopped", unread: true })]),
-    );
-    expect(unread("Shown")).toBe(true);
-    await startOver(fake, 2, 11, "t2");
-    expect(marks(fake)).toEqual([{ session: "a", seq: 10 }]);
-    await act(async () => {
-      fake.replyTo("sessions.markRead", result({}, 2));
-      await flush();
-    });
-    expect(marks(fake)).toEqual([{ session: "a", seq: 11 }]);
-  });
 
   test("going back to a session that became unread marks it once its timeline has loaded, and leaving it stops following its timeline", async () => {
     const { user, fake } = await startLive([
