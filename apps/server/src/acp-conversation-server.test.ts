@@ -1,6 +1,6 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test, vi } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
   begin,
   lastAgentText,
@@ -23,10 +23,10 @@ import {
   waitForAgentItem,
   waitForState,
 } from "./test-session-server.ts";
-import type { ProtocolClient } from "./test-support.ts";
+import type { ProtocolClient, ServerProcess } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
-useSessionServers();
+useSessionServers("all");
 const agent = "acptest";
 const setup = "acp-conversation";
 const wait = { timeout: 10000, interval: 1 };
@@ -37,8 +37,37 @@ function finish() {
   for (const step of [1, 2, 3, 4]) signal("step-" + step);
 }
 
+afterEach(() => {
+  for (const name of readdirSync(folder))
+    if (/^(?:(?:step|answer|take)-\d+|stand-in-script|release)$/u.test(name))
+      rmSync(join(folder, name), { force: true });
+});
+
+let running: { readonly name: string; readonly server: ServerProcess } | undefined;
+
+async function serve(name: string): Promise<ServerProcess> {
+  if (running?.name !== name) {
+    if (running) await stop(running.server);
+    running = { name, server: await begin(name) };
+  }
+  return running.server;
+}
+
+let sharedProject: string | undefined;
+
+async function projectFor(client: ProtocolClient): Promise<string> {
+  sharedProject ??= await addProject(client);
+  return sharedProject;
+}
+
+async function restart(name: string): Promise<ServerProcess> {
+  if (running) await stop(running.server);
+  running = undefined;
+  return serve(name);
+}
+
 test("Copilot reports live commands, context and corrected model names and lists models without a session", async () => {
-  await begin("copilot-conversation");
+  await serve("copilot-conversation");
   const client = await connect();
   const agent = "copilot";
   const declaration = async () =>
@@ -60,8 +89,8 @@ test("Copilot reports live commands, context and corrected model names and lists
   const listed = await client.client.call("agents.models", { agent });
   expect(listed.models.map((row) => row.id)).toEqual(["one", "two", "three", "four", "auto"]);
   expect(await client.client.call("agents.models", { agent })).toEqual(listed);
-  expect(standInSessions()).toEqual([]);
-  const session = await startSession(client, agent, undefined, "ask");
+  const sessions = standInSessions();
+  const session = await startSession(client, agent, await projectFor(client), "ask");
   expect(await turn(client, session, "copilot-model-fix")).toBe("done");
   expect((await items(client, session)).filter((row) => row.kind === "agent")).toMatchObject([
     { text: "before", model: "Model one" },
@@ -87,13 +116,14 @@ test("Copilot reports live commands, context and corrected model names and lists
   expect(await turn(client, session, "/allow-all text")).toBe("error");
   expect(sentMethods(session).filter((method) => method === "session/prompt")).toHaveLength(4);
   expect(sentMethods(session)).not.toContain("session/set_config_option");
-  expect(standInSessions()).toHaveLength(1);
+  expect(standInSessions()).toHaveLength(sessions.length + 1);
   expect(await declaration()).toEqual(before);
 });
 
 test("listing, switching and resuming a choice", async () => {
-  const server = await begin(setup);
+  await serve(setup);
   let client = await connect();
+  const sessions = standInSessions();
   const listed = await client.client.call("agents.list", {});
   expect(listed.agents[0]?.capabilities).toMatchObject({
     models: true,
@@ -105,7 +135,7 @@ test("listing, switching and resuming a choice", async () => {
     compact: true,
     relayedServers: false,
   });
-  expect(standInSessions()).toEqual([]);
+  expect(standInSessions()).toEqual(sessions);
   const { models } = await client.client.call("agents.models", { agent });
   expect(models.map((model) => [model.id, model.default, model.thinkingLevels.length])).toEqual([
     ["one", true, 3],
@@ -113,12 +143,11 @@ test("listing, switching and resuming a choice", async () => {
     ["three", false, 3],
     ["four", false, 0],
   ]);
-  expect(standInSessions()).toEqual([]);
-  const project = await addProject(client);
+  expect(standInSessions()).toEqual(sessions);
   const session = (
     await client.client.call("sessions.start", {
       agent,
-      project,
+      project: await projectFor(client),
       model: "two",
       thinkingLevel: "medium",
     })
@@ -140,8 +169,7 @@ test("listing, switching and resuming a choice", async () => {
     model: "one",
     thinkingLevel: "high",
   });
-  await stop(server);
-  await begin(setup);
+  await restart(setup);
   client = await connect();
   expect(await turn(client, session, "models")).toBe("done");
   expect(lastAgentText(await items(client, session))).toBe("one high");
@@ -158,10 +186,68 @@ test("listing, switching and resuming a choice", async () => {
   expect(lastAgentText(await items(client, session))).toBe("one low");
 });
 
-test("only live commands authorise compaction, and context settles at the last count", async () => {
-  await begin(setup);
+async function steering() {
+  await serve(setup);
   const client = await connect();
-  const session = await startSession(client, agent);
+  const session = await startSession(client, agent, await projectFor(client));
+  await client.client.call("sessions.send", { session, text: "steer" });
+  await waitForAgentItem(client, session);
+  const send = (text: string) =>
+    client.client.call("sessions.send", { session, text, delivery: "steer" });
+  const users = async () =>
+    (await items(client, session)).filter((i) => i.kind === "user").map((i) => i.text);
+  return { client, session, send, users };
+}
+
+test("identical steers need separate receipts, both answers and the original stop reason", async () => {
+  const { client, session, send, users } = await steering();
+  await send("same");
+  await send("same");
+  await vi.waitFor(
+    () => expect(sentMethods(session).filter((name) => name === "session/prompt")).toHaveLength(3),
+    wait,
+  );
+  signal("answer-1");
+  signal("take-2");
+  await vi.waitFor(async () => expect(await users()).toEqual(["steer", "same"]), wait);
+  finish();
+  await vi.waitFor(
+    () =>
+      expect(
+        rawEntries(session).filter((entry) => entry.includes('"stopReason"')).length,
+      ).toBeGreaterThanOrEqual(2),
+    wait,
+  );
+  expect((await entityData(client, "session", session)).state).toBe("working");
+  signal("take-1");
+  await vi.waitFor(async () => expect(await users()).toEqual(["steer", "same", "same"]), wait);
+  expect((await entityData(client, "session", session)).state).toBe("working");
+  signal("answer-2");
+  await waitForState(client, session, "done");
+  expect((await client.client.call("sessions.queue", { session })).entries).toEqual([]);
+  expect((await items(client, session)).filter((i) => i.kind === "tool")).toHaveLength(4);
+});
+
+test("a restart holds a steer with only an echo and an answer", async () => {
+  const { session, send } = await steering();
+  await send("uncertain");
+  signal("answer-1");
+  await vi.waitFor(() => expect(rawEntries(session).join(" ")).toContain("stopReason"), wait);
+  await restart(setup);
+  const client = await connect();
+  expect((await client.client.call("sessions.queue", { session })).entries).toMatchObject([
+    { kind: "follow-up", text: "uncertain" },
+  ]);
+  expect(await turn(client, session, "models")).toBe("done");
+  expect(
+    (await items(client, session)).filter((i) => i.kind === "user").map((i) => i.text),
+  ).toEqual(["steer", "models"]);
+});
+
+test("only live commands authorise compaction, and context settles at the last count", async () => {
+  await serve(setup);
+  const client = await connect();
+  const session = await startSession(client, agent, await projectFor(client));
   expect(await turn(client, session, "models")).toBe("done");
   const from = client.events.length;
   await client.client.call("sessions.compact", { session });
@@ -195,70 +281,13 @@ test("only live commands authorise compaction, and context settles at the last c
   expect((await client.client.call("sessions.commands", { session })).known).toBe(false);
 });
 
-async function steering(safe = true) {
-  const server = await begin(safe ? setup : "acp-steer-keep");
-  const client = await connect();
-  const session = await startSession(client, agent);
-  await client.client.call("sessions.send", { session, text: safe ? "steer" : "steer-keep" });
-  await waitForAgentItem(client, session);
-  const send = (text: string) =>
-    client.client.call("sessions.send", { session, text, delivery: "steer" });
-  const users = async () =>
-    (await items(client, session)).filter((i) => i.kind === "user").map((i) => i.text);
-  return { server, client, session, send, users };
-}
-
-test("identical steers need separate receipts, both answers and the original stop reason", async () => {
-  const { client, session, send, users } = await steering();
-  await send("same");
-  await send("same");
-  await vi.waitFor(
-    () => expect(sentMethods(session).filter((name) => name === "session/prompt")).toHaveLength(3),
-    wait,
-  );
-  signal("answer-1");
-  signal("take-2");
-  await vi.waitFor(async () => expect(await users()).toEqual(["steer", "same"]), wait);
-  finish();
-  await vi.waitFor(
-    () =>
-      expect(
-        rawEntries(session).filter((entry) => entry.includes('"stopReason"')).length,
-      ).toBeGreaterThanOrEqual(2),
-    wait,
-  );
-  expect((await entityData(client, "session", session)).state).toBe("working");
-  signal("take-1");
-  await vi.waitFor(async () => expect(await users()).toEqual(["steer", "same", "same"]), wait);
-  expect((await entityData(client, "session", session)).state).toBe("working");
-  signal("answer-2");
-  await waitForState(client, session, "done");
-  expect((await client.client.call("sessions.queue", { session })).entries).toEqual([]);
-  expect((await items(client, session)).filter((i) => i.kind === "tool")).toHaveLength(4);
-});
-
-test("a restart holds a steer with only an echo and an answer", async () => {
-  const { server, session, send } = await steering();
-  await send("uncertain");
-  signal("answer-1");
-  await vi.waitFor(() => expect(rawEntries(session).join(" ")).toContain("stopReason"), wait);
-  await stop(server);
-  await begin(setup);
-  const client = await connect();
-  expect((await client.client.call("sessions.queue", { session })).entries).toMatchObject([
-    { kind: "follow-up", text: "uncertain" },
-  ]);
-  expect(await turn(client, session, "models")).toBe("done");
-  expect(
-    (await items(client, session)).filter((i) => i.kind === "user").map((i) => i.text),
-  ).toEqual(["steer", "models"]);
-});
-
 test.each(["grok", "copilot"])(
   "%s caches a bounded list without opening a session",
   async (agent) => {
     const grok = agent === "grok";
-    await begin(grok ? "grok" : "copilot-conversation");
+    await restart(grok ? "grok" : "copilot-conversation");
+    const sessions = standInSessions();
+    rmSync(join(home, "model-reads"), { force: true });
     const client = await connect();
     const levels = [
       "x".repeat(33),
@@ -342,7 +371,7 @@ test.each(["grok", "copilot"])(
     });
     writeFileSync(path, "{}");
     expect(await list()).toEqual({ models });
-    expect(standInSessions()).toEqual([]);
+    expect(standInSessions()).toEqual(sessions);
     const reads = readFileSync(join(home, "model-reads"), "utf8");
     expect(JSON.parse(reads)).toMatchObject({ method: grok ? "initialize" : "models.list" });
   },
