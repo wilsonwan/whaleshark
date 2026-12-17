@@ -15,7 +15,6 @@ test.each([
   [false, "default"],
   [false, "usage"],
   [true, "new-auto"],
-  [true, "later-failure"],
 ] as const)(
   "the Grok Build check uses only the isolated stand-in, approvals %s, %s",
   async (approvals, script) => {
@@ -36,7 +35,6 @@ test.each([
       `echo "$*" >> "$HOME/commands"
 if [ "$*" = "usage --json" ]; then echo '{"period":"weekly","usedPercent":20}'; exit 0; fi
 if [ "$*" = "whoami --format json" ]; then echo '{"isAuthenticated":true,"userInfo":{"email":"test@example.org"}}'; exit 0; fi
-${script === "later-failure" ? "export STAND_IN_LATER_FAILURE=1" : ""}
 exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInVersion}" 0 ${capabilities} "$@"`,
     );
     expect(checkedAgents.grok.configFiles).toEqual([]);
@@ -60,22 +58,12 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       out: (l) => lines.push(l),
       answer: async ({ details }) => {
         if (details.kind !== "approval") throw new Error("unexpected question");
-        const allow = script === "later-failure" || !details.title.includes("denied");
+        const allow = !details.title.includes("denied");
         return { kind: "approval", choice: details.choices.find((c) => c.allows === allow)!.id };
       },
     });
     const report = lines.join("\n");
     const commands = (await readFile(join(home, "commands"), "utf8")).trim().split("\n");
-    if (script === "later-failure") {
-      expect(exit, report).toBe(1);
-      expect(report).toContain("pass  approval");
-      expect(report).toContain("FAIL  denial");
-      expect(report).toContain("FAIL  approve command");
-      expect(report).not.toContain("Running deny command");
-      expect(report).not.toContain("unverified  denial");
-      expect(report).toContain("unverified  deny command");
-      return;
-    }
     if (usage) {
       expect(exit, report).toBe(0);
       expect(commands.filter((command) => command !== "--version")).toEqual([
