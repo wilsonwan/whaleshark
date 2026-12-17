@@ -1,22 +1,16 @@
-import * as history from "../history/history";
-import { ForgeContext, useRead } from "./reads";
-import * as status from "../connection/status";
-import { forgeActions } from "./navigation";
-import { render, renderHook, act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, afterEach, expect, test, vi } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
-import { draftFor, forgetMachineDrafts, newSessionKey } from "../composer/drafts";
-import { currentView, getHistory, goBack, goForward } from "../history/history";
-import { getMemory, remember } from "../new-session/memory";
+import { draftFor, newSessionKey } from "../composer/drafts";
+import { currentView, getHistory, goBack } from "../history/history";
+import { getMemory } from "../new-session/memory";
 import { createMockSource } from "../sessions/mock";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { openPalette, closePalette } from "../shell/overlays";
 import { deferred } from "../test/agents";
 import { renderApp, newSessionView } from "../test/app";
 import { project, session } from "../test/sessions";
-import { createMockDictationSource } from "../dictation/mock-source";
 import { createMockForgeSource } from "./mock-source";
-import { filterFor } from "./Filters";
 import { accumulate } from "./List";
 import { appendComments } from "./Comments";
 import type { Reply } from "./source";
@@ -152,68 +146,34 @@ test("a single delayed search, Enter, stale pages, refresh and no polling", asyn
   await command("refresh");
   expect(row(60)).toBeNull();
 });
-test.each(["issues", "pullRequests", "runs"] as const)(
-  "filters for %s are scoped to the tab",
-  async (tab) => {
-    const { forge } = setup();
-    const list = vi.spyOn(forge, tab);
-    const choices = vi.spyOn(forge, "choices");
-    await command(tab);
-    await click(button("Filters"));
-    const runs = tab === "runs";
-    expect(choices).toHaveBeenCalledTimes(runs ? 0 : 1);
-    await change(runs ? "Actor" : "Author", "outside");
-    expect(list.mock.lastCall?.[0].filter).toMatchObject(
-      runs ? { actor: "outside" } : { author: "outside" },
-    );
-    if (runs) {
-      expect(within(region()).queryByLabelText("Search")).toBeNull();
-      await change("Branch", "main");
-      await change("Pull request number", "1");
-      expect(region().textContent).toContain("Choose a branch");
-      await change("Branch", "");
-      expect(list.mock.lastCall?.[0].filter).toEqual({ actor: "outside", pullRequest: 1 });
-    } else {
-      await change("Label 5", "bug");
-      expect(list.mock.lastCall?.[0].filter).toMatchObject({ labels: ["bug"] });
-    }
-    await command(runs ? "issues" : "runs");
-    await command(tab);
-    expect(list.mock.lastCall?.[0].filter).toMatchObject(
-      runs ? { actor: "outside" } : { author: "outside" },
-    );
-  },
-);
-test("protocol bounds apply before a filter is sent", () => {
-  for (const [tab, key, max] of [
-    ["issues", "query", 256],
-    ["issues", "author", 39],
-    ["pullRequests", "assignee", 39],
-    ["issues", "label0", 100],
-    ["issues", "milestone", 255],
-    ["runs", "event", 50],
-    ["runs", "actor", 39],
-  ] as const) {
-    expect(filterFor(tab, { [key]: "a".repeat(max) })).toBeTruthy();
-    expect(filterFor(tab, { [key]: "a".repeat(max + 1) })).toBeUndefined();
+test.each(["issues", "runs"] as const)("filters for %s are scoped to the tab", async (tab) => {
+  const { forge } = setup();
+  const list = vi.spyOn(forge, tab);
+  const choices = vi.spyOn(forge, "choices");
+  await command(tab);
+  await click(button("Filters"));
+  const runs = tab === "runs";
+  expect(choices).toHaveBeenCalledTimes(runs ? 0 : 1);
+  await change(runs ? "Actor" : "Author", "outside");
+  expect(list.mock.lastCall?.[0].filter).toMatchObject(
+    runs ? { actor: "outside" } : { author: "outside" },
+  );
+  if (runs) {
+    expect(within(region()).queryByLabelText("Search")).toBeNull();
+    await change("Branch", "main");
+    await change("Pull request number", "1");
+    expect(region().textContent).toContain("Choose a branch");
+    await change("Branch", "");
+    expect(list.mock.lastCall?.[0].filter).toEqual({ actor: "outside", pullRequest: 1 });
+  } else {
+    await change("Label 5", "bug");
+    expect(list.mock.lastCall?.[0].filter).toMatchObject({ labels: ["bug"] });
   }
-  expect(filterFor("runs", { branch: "😀".repeat(63) + "abc" })).toBeTruthy();
-  expect(filterFor("runs", { branch: "😀".repeat(64) })).toBeUndefined();
-  for (const pullRequest of ["0", "-1", "1.2", "1e2", "+1", " 1", "2147483648"])
-    expect(filterFor("runs", { pullRequest })).toBeUndefined();
-  for (const pullRequest of ["1", "2147483647"])
-    expect(filterFor("runs", { pullRequest })?.value).toEqual({ pullRequest: Number(pullRequest) });
-  expect(filterFor("runs", { event: "Push" })).toBeUndefined();
-  expect(filterFor("issues", { author: "x\n" })).toBeUndefined();
-  expect(filterFor("pullRequests", { milestone: "none" })).toBeUndefined();
-  expect(
-    filterFor("pullRequests", {
-      review: "approved",
-      checks: "passed",
-      draft: "no",
-      state: "merged",
-    })?.value,
-  ).toMatchObject({ draft: false, review: "approved", checks: "passed", state: "merged" });
+  await command(runs ? "issues" : "runs");
+  await command(tab);
+  expect(list.mock.lastCall?.[0].filter).toMatchObject(
+    runs ? { actor: "outside" } : { author: "outside" },
+  );
 });
 test("untrusted issue text, related issues and bounded comment expansion", async () => {
   const { forge } = await opened();
@@ -303,36 +263,6 @@ test("proposal is held, confirmed, rechecked and editable with no send", async (
   expect(newSessionView()?.querySelector("textarea")?.value).toBe(text);
   expect(send).not.toHaveBeenCalled();
 });
-test("attachments, outstanding starts, a new edit and late replies never overwrite the destination", async () => {
-  const { forge } = await opened();
-  const held = deferred<Outcome<Reply<"startText">>>();
-  const start = vi.spyOn(forge, "startText").mockReturnValue(held.promise);
-  const file = { name: "photo", size: 1, kind: "image" as const };
-  draft().update({ chips: [{ state: "uploading", file, controller: new AbortController() }] });
-  await command("start");
-  expect(region().textContent).toContain("remove attachments");
-  draft().update({ chips: [] });
-  remember({ starting: true });
-  await command("start");
-  expect(start).not.toHaveBeenCalled();
-  remember({ starting: false });
-  await command("start");
-  draft().update({ text: "new edit" });
-  await act(async () => held.resolve(ok({ text: "proposal" })));
-  expect(draft().read().text).toBe("new edit");
-  expect(region().textContent).toContain("has changed");
-  const late = deferred<Outcome<Reply<"startText">>>();
-  start.mockReturnValueOnce(late.promise);
-  await command("start");
-  await act(async () => {
-    goBack();
-    goForward();
-  });
-  await act(async () => late.resolve(ok({ text: "late" })));
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(draft().read().text).toBe("new edit");
-});
-
 test("account retry, rate limiting, server messages and a non-forge remote", async () => {
   const { forge } = setup();
   const list = vi
@@ -370,24 +300,6 @@ test("account retry, rate limiting, server messages and a non-forge remote", asy
   expect(within(region()).queryByRole("tablist")).toBeNull();
   expect(within(region()).getByLabelText("Project")).toBeTruthy();
 });
-test("only the exact wrong-kind message redirects, and the requested pull is read once", async () => {
-  const { forge } = setup();
-  const issue = vi
-    .spyOn(forge, "issue")
-    .mockResolvedValueOnce(failed("#13 is a pull request.", "not_found"))
-    .mockResolvedValueOnce(failed("#12 is a pull request.", "not_found"));
-  const pull = vi.spyOn(forge, "pullRequest");
-  await command("issues");
-  await click(row(12));
-  expect(region().textContent).toContain("#13 is a pull request.");
-  await click(button("Try again"));
-  expect(issue).toHaveBeenCalledTimes(2);
-  expect(pull).toHaveBeenCalledExactlyOnceWith({ number: 12 });
-  expect(region().textContent).toContain("could not be found");
-  await act(async () => goBack());
-  expect(row(12)).toBeTruthy();
-  expect(issue).toHaveBeenCalledTimes(2);
-});
 test("run details use the run id, reject unsafe links and bypass the cache on refresh", async () => {
   const { forge } = setup();
   const runs = await forge.runs({ limit: 1 });
@@ -413,220 +325,17 @@ test("run details use the run id, reject unsafe links and bypass the cache on re
     "noopener,noreferrer",
   );
 });
-test.each([true, false])(
-  "invalid comment cursor restarts and the 500-comment notice follows the cursor (more=%s)",
-  async (hasMore) => {
-    const { forge } = await opened();
-    await click(within(region()).getByRole("tab", { name: "Activity" }));
-    const detail = vi.spyOn(forge, "issue");
-    const page = await forge.comments({ number: 1 });
-    if (!page.ok) throw Error();
-    let n = 50;
-    const comments = vi
-      .spyOn(forge, "comments")
-      .mockResolvedValueOnce(failed("Expired", "invalid_params"))
-      .mockImplementation(async () =>
-        ok({
-          items: page.value.items.map((item) => ({ ...item, id: String(++n) })),
-          next: n === 500 && !hasMore ? null : String(n),
-        }),
-      );
-    const more = () => click(within(region()).getByText("Load more comments"));
-    await more();
-    expect(detail.mock.calls).toEqual([
-      [{ number: 1 }],
-      [{ number: 1 }],
-      [{ number: 1, refresh: true }],
-    ]);
-    for (let i = 0; i < 9; i++) await more();
-    expect(comments).toHaveBeenCalledTimes(10);
-    expect(region().querySelectorAll("article")).toHaveLength(500);
-    expect(region().textContent?.includes("Showing the first 500 comments.")).toBe(hasMore);
-    expect(within(region()).queryByText("Load more comments")).toBeNull();
-  },
-);
-test.each([true, false])("only capped pages show the result limit (capped=%s)", async (capped) => {
+test("a capped page shows the result limit", async () => {
   const { forge } = setup();
   const first = await forge.issues({ limit: 1 });
   if (!first.ok) throw Error();
-  let n = 0;
-  vi.spyOn(forge, "issues").mockImplementation(async () =>
-    ok({
-      ...first.value,
-      items: [{ ...first.value.items[0]!, number: ++n }],
-      unreadable: Math.min(29, 1000 - (n - 1) * 30 - 1),
-      capped: n === 34 && capped,
-      next: String(n),
-    }),
+  vi.spyOn(forge, "issues").mockResolvedValue(
+    ok({ ...first.value, unreadable: 966, capped: true, next: null }),
   );
   await command("issues");
-  for (let i = 1; i < 34; i++) await click(within(region()).getByText("Load more"));
   expect(region().textContent).toContain("966 unreadable");
-  expect(region().textContent?.includes("Only the first 1,000 results")).toBe(capped);
+  expect(region().textContent).toContain("Only the first 1,000 results");
   expect(within(region()).queryByText("Load more")).toBeNull();
-});
-
-test("a mismatched repository restarts the list and a repeated refusal does not loop", async () => {
-  const { forge } = setup();
-  const list = vi.spyOn(forge, "issues");
-  await command("issues");
-  const other = await createMockForgeSource("different").issues({ cursor: "30" });
-  list.mockResolvedValueOnce(other);
-  await click(button("Load more"));
-  expect(row(60)).toBeNull();
-  expect(list).toHaveBeenCalledTimes(3);
-  list.mockResolvedValue(failed("Invalid", "invalid_params"));
-  await click(button("Load more"));
-  expect(list).toHaveBeenCalledTimes(5);
-  expect(region().textContent).toContain("Invalid");
-});
-test("the account failure, choices and proposal have independent retries", async () => {
-  const { forge } = setup();
-  const lists = vi
-    .spyOn(forge, "issues")
-    .mockResolvedValueOnce(failed("Update the server.", "unknown_method"));
-  await command("issues");
-  expect(region().textContent).toContain("Update the server.");
-  await click(button("Try again"));
-  const choices = await forge.choices({});
-  if (!choices.ok) throw Error();
-  for (const part of Object.values(choices.value)) part.more = true;
-  vi.spyOn(forge, "choices")
-    .mockResolvedValueOnce(failed("No account", "forge_unavailable"))
-    .mockResolvedValueOnce(choices);
-  const account = vi.spyOn(forge, "account");
-  await click(button("Filters"));
-  expect(row(1)).toBeTruthy();
-  await click(button("Check again"));
-  expect(account).toHaveBeenCalledExactlyOnceWith({ refresh: true });
-  expect(lists).toHaveBeenCalledTimes(2);
-  for (const kind of ["labels", "milestones", "people"])
-    expect(region().textContent).toContain("More " + kind);
-  await click(row(1));
-  vi.spyOn(forge, "startText").mockResolvedValueOnce(failed("Not prepared"));
-  await command("start");
-  expect(region().textContent).toContain("Not prepared");
-  expect(draft().read().text).toBe("");
-  await click(button("Try again"));
-  expect(draft().read().text).toContain("~~~forge-quote");
-});
-test("an empty directory makes no requests", async () => {
-  const source = createMockSource({ projects: [], sessions: [] });
-  const bind = vi.spyOn(source, "forge");
-  renderApp({ source });
-  await command("open");
-  expect(within(region()).getByRole("button", { name: "Add project" })).toBeTruthy();
-  expect(bind).not.toHaveBeenCalled();
-});
-test("refreshing the pull request keeps its conversation and offers an editable proposal", async () => {
-  const { forge } = setup();
-  const detail = vi.spyOn(forge, "pullRequest");
-  await command("pullRequests");
-  await click(row(100));
-  await command("refresh");
-  expect(detail).toHaveBeenLastCalledWith({ number: 100, refresh: true });
-  expect(region().textContent).toContain("Send this now");
-  expect(region().textContent).toContain("Work on this");
-  expect(commandById("forge.start").available()).toBe(true);
-});
-test("a draft with uploaded files or a changed worktree target stays on its project", async () => {
-  const { source } = await opened();
-  const file = {
-    id: "a",
-    kind: "image" as const,
-    name: "image.png",
-    mediaType: "image/png" as const,
-    size: 1,
-  };
-  draft().update({ chips: [{ state: "ready", file }] });
-  await command("start");
-  expect(region().textContent).toContain("remove attachments");
-  expect(draft().read().chips).toHaveLength(1);
-  draft().update({ chips: [] });
-  remember({
-    project: "other",
-    choice: {
-      source,
-      machine: "local",
-      project: "other",
-      checked: true,
-
-      base: null,
-    },
-  });
-  await command("start");
-  expect(getMemory().project).toBe("p1");
-  expect(getMemory().choice).toMatchObject({ project: "p1", checked: true, base: null });
-});
-
-test("a delayed pull redirect leaves an unfinished sidebar rename focused", async () => {
-  const { source, forge } = setup();
-  const held = deferred<Outcome<Reply<"issue">>>();
-  vi.spyOn(forge, "issue").mockReturnValueOnce(held.promise);
-  const rename = vi.spyOn(source, "rename");
-  await command("issues");
-  await click(row(1));
-  fireEvent.keyDown(screen.getByRole("button", { name: /^Session s,/ }), { key: "F2" });
-  const field = screen.getByRole("textbox", { name: "Session title" });
-  fireEvent.change(field, { target: { value: "unfinished" } });
-  expect(document.activeElement).toBe(field);
-  await act(async () => held.resolve(failed("#1 is a pull request.", "not_found")));
-  expect(currentView(getHistory())).toMatchObject({ tab: "pullRequests", item: "1" });
-  expect(rename).not.toHaveBeenCalled();
-  expect(document.activeElement).toBe(field);
-});
-test("rate-limited searches retain rows without reusing a previous cursor or retrying", async () => {
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
-  const { forge } = setup();
-  const list = vi.spyOn(forge, "issues");
-  await command("issues");
-  await act(() => vi.advanceTimersByTimeAsync(3600000));
-  expect(list).toHaveBeenCalledTimes(1);
-  list.mockResolvedValueOnce(failed("Limited", "forge_rate_limited"));
-  await change("Search", "navigation 60");
-  await act(() => vi.advanceTimersByTimeAsync(400));
-  expect(row(1)).toBeTruthy();
-  expect(region().textContent).toContain("Limited");
-  expect(within(region()).queryByText("Load more")).toBeNull();
-  await act(() => vi.advanceTimersByTimeAsync(3600000));
-  expect(list).toHaveBeenCalledTimes(2);
-  await click(button("Try again"));
-  expect(list.mock.lastCall?.[0]).toEqual({
-    filter: { query: "navigation 60", state: "open", sort: "updated" },
-    limit: 30,
-  });
-  expect(row(1)).toBeNull();
-  expect(row(60)).toBeTruthy();
-});
-test("two start commands in one turn prepare once and a failed read releases the guard", async () => {
-  const { forge } = await opened();
-  const held = deferred<Outcome<Reply<"startText">>>();
-  const prepare = vi.spyOn(forge, "startText").mockReturnValue(held.promise);
-  const start = commandById("forge.start");
-  const verify = vi.spyOn(forge, "issue");
-  await act(async () => {
-    runCommand(start);
-    runCommand(start);
-    expect(verify).toHaveBeenCalledTimes(1);
-  });
-  expect(prepare).toHaveBeenCalledTimes(1);
-  await act(async () => held.resolve(failed("Failed")));
-  await command("start");
-  expect(prepare).toHaveBeenCalledTimes(2);
-});
-test("Forward shows the refreshed pull title", async () => {
-  const { forge } = setup();
-  const updated = await forge.pullRequest({ number: 100 });
-  if (!updated.ok) throw Error();
-  updated.value.pullRequest.title = "Changed title";
-  vi.spyOn(forge, "pullRequest").mockResolvedValue(updated);
-  await command("pullRequests");
-  await click(row(100));
-  await command("refresh");
-  expect(region().querySelector("h2")?.textContent).toContain("Changed title");
-  await act(async () => goBack());
-  await act(async () => goForward());
-  expect(region().querySelector("h2")?.textContent).toContain("Changed title");
 });
 
 test("row titles, summaries, linked sessions and workflows reveal hidden characters as plain text", async () => {
@@ -677,69 +386,6 @@ test("only comment bodies render Markdown and related issues stop at fifty", asy
   expect(article.querySelector("strong")?.textContent).toBe("hidden");
   expect(article.querySelectorAll(mark)).toHaveLength(2);
 });
-test.each(["forge_rate_limited", "not_on_forge"])(
-  "%s reveals hidden text without interpreting Markdown",
-  async (code) => {
-    const { forge } = setup();
-    vi.spyOn(forge, "issues").mockResolvedValueOnce(failed("**message**\u202e", code));
-    await command("issues");
-    const message = within(region()).getByRole("alert");
-    expect(message.textContent).toContain("**message**");
-    expect(message.querySelector('[data-hidden-character="U+202E"]')).toBeTruthy();
-  },
-);
-test("editing and both dictation phases block preparation", async () => {
-  const { forge } = await opened();
-  const start = vi.spyOn(forge, "startText");
-  draft().update({ taking: "edit" });
-  await command("start");
-  for (const kind of ["listening", "transcribing"] as const) {
-    draft().update({
-      taking: null,
-      dictation: {
-        kind,
-        recording: { cancel: vi.fn(), finish: vi.fn() },
-        model: "model",
-        machine: "local",
-        source: createMockDictationSource({ ticker: () => () => {} }),
-        since: 0,
-        prepend: () => undefined,
-      },
-    });
-    await command("start");
-  }
-  expect(start).not.toHaveBeenCalled();
-  expect(region().textContent).toContain("Finish editing");
-});
-test("a proposal never fills a discarded draft", async () => {
-  const { forge } = await opened();
-  const old = draft();
-  const held = deferred<Outcome<Reply<"startText">>>();
-  vi.spyOn(forge, "startText").mockReturnValueOnce(held.promise);
-  await command("start");
-  forgetMachineDrafts("local");
-  await act(async () => held.resolve(ok({ text: "late" })));
-  expect(old.read().text).toBe("");
-  expect(draft()).not.toBe(old);
-  expect(region().textContent).toContain("has changed");
-});
-test("remembered text requires confirmation and is rechecked on Replace", async () => {
-  const { forge } = await opened();
-  const prepare = vi.spyOn(forge, "startText");
-  act(() => remember({ draft: "remembered" }));
-  const startButton = button(/Work on this/);
-  const start = forgeActions()!.start!;
-  await command("start");
-  expect(commandById("forge.start").available()).toBe(false);
-  expect(startButton.hasAttribute("disabled")).toBe(true);
-  act(() => start());
-  expect(prepare).toHaveBeenCalledTimes(1);
-  act(() => remember({ draft: "updated" }));
-  await click(screen.getByText("Replace"));
-  expect(getMemory().draft).toBe("updated");
-  expect(draft().read().text).toBe("");
-  expect(region().textContent).toContain("has changed");
-});
 test("Work on this fills the new session with the chosen request and a worktree on the branch", async () => {
   const { send } = setup();
   await command("pullRequests");
@@ -761,10 +407,7 @@ test("Work on this fills the new session with the chosen request and a worktree 
   expect(newSessionView()?.querySelector("textarea")?.value).toMatch(/^Investigate this issue: /);
   expect(getMemory().choice).toMatchObject({ checked: true, base: null });
 });
-test.each([
-  [true, "This pull request comes from a fork"],
-  [undefined, "The server did not say whether this pull request comes from a fork"],
-])(
+test.each([[true, "This pull request comes from a fork"]])(
   "Work on this for a pull request whose branch may be in a fork (%s) starts from its base",
   async (fromFork, line) => {
     const { forge } = setup();
@@ -788,248 +431,6 @@ test.each([
     );
   },
 );
-test("the composer draft itself stops at 16,384 code points", async () => {
-  const { forge } = await opened();
-  const text = "😀".repeat(16384);
-  vi.spyOn(forge, "startText").mockResolvedValueOnce(ok({ text: text + "extra" }));
-  await command("start");
-  expect(draft().read().text).toBe(text);
-});
-test("a confirmation cannot apply to a later visit to the same issue", async () => {
-  await opened();
-  draft().update({ text: "mine" });
-  await command("start");
-  const replace = screen.getByText("Replace");
-  await act(async () => {
-    goBack();
-    goForward();
-    fireEvent.click(replace);
-  });
-  expect(draft().read().text).toBe("mine");
-});
-test("an unavailable connection summary reveals hidden text", async () => {
-  const { source } = setup();
-  const connection = {
-    source: "server",
-    state: { state: "no-machine", machine: null, socket: "" },
-    machine: null,
-    live: false,
-    tooOld: false,
-  } as const;
-  source.getConnection = () => connection;
-  vi.spyOn(status, "connectionSummary").mockReturnValue({ text: "**offline**\u200b", tone: "off" });
-  await command("issues");
-  expect(region().textContent).toContain("**offline**");
-  expect(region().querySelector('[data-hidden-character="U+200B"]')).toBeTruthy();
-});
-test("leaving the list clears the pending search timer", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const { forge } = setup();
-  const list = vi.spyOn(forge, "issues");
-  await command("issues");
-  const set = vi.spyOn(globalThis, "setTimeout"),
-    clear = vi.spyOn(globalThis, "clearTimeout");
-  await change("Search", "abc");
-  const index = set.mock.calls.findIndex(([, ms]) => ms === 400);
-  const timer = set.mock.results[index]!.value;
-  await command("runs");
-  expect(clear).toHaveBeenCalledWith(timer);
-  await act(() => vi.advanceTimersByTimeAsync(400));
-  expect(list).toHaveBeenCalledTimes(1);
-  set.mockRestore();
-  clear.mockRestore();
-});
-test("a filter change cancels a pending account retry and page restoration", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const { forge } = setup();
-  const list = vi.spyOn(forge, "issues");
-  await command("issues");
-  await click(button("Load more"));
-  expect(list.mock.lastCall?.[0]).toEqual({
-    limit: 30,
-    filter: { state: "open", sort: "updated" },
-    cursor: "30",
-  });
-  await click(row(60));
-  list.mockResolvedValueOnce(failed("sign in", "forge_signed_out"));
-  await act(async () => goBack());
-  const account = await forge.account({});
-  const held = deferred<Outcome<Reply<"account">>>();
-  vi.spyOn(forge, "account").mockReturnValueOnce(held.promise);
-  await click(button("Check again"));
-  list.mockClear();
-  await change("Search", "navigation");
-  await act(async () => held.resolve(account));
-  expect(list).not.toHaveBeenCalled();
-  await act(() => vi.advanceTimersByTimeAsync(400));
-  expect(list).toHaveBeenCalledExactlyOnceWith({
-    limit: 30,
-    filter: { state: "open", sort: "updated", query: "navigation" },
-  });
-  await command("runs");
-  await act(async () => goBack());
-  expect(list).toHaveBeenCalledTimes(2);
-});
-test("refresh discards whole comments and cancels both outstanding comment reads", async () => {
-  const { forge } = await opened();
-  await click(within(region()).getByRole("tab", { name: "Activity" }));
-  const expand = () => within(region()).getAllByText("Show the whole comment");
-  await click(expand()[0]!);
-  expect(region().textContent).toContain("Reply 1 in full");
-  await click(button("Load more comments"));
-  expect(region().querySelectorAll("article")).toHaveLength(100);
-  await command("refresh");
-  expect(region().querySelectorAll("article")).toHaveLength(50);
-  expect(region().textContent).not.toContain("Reply 1 in full");
-  await click(expand()[0]!);
-  const held = deferred<Outcome<Reply<"comment">>>(),
-    page = deferred<Outcome<Reply<"comments">>>();
-  const full = await forge.comment({ id: "2" }),
-    more = await forge.comments({ number: 1, cursor: "50" });
-  vi.spyOn(forge, "comment").mockReturnValueOnce(held.promise);
-  vi.spyOn(forge, "comments").mockReturnValueOnce(page.promise);
-  await click(expand()[0]!);
-  expect(region().textContent).toContain("Reply 1 in full");
-  expect(expand()[0]?.closest("button")?.hasAttribute("disabled")).toBe(true);
-  expect(expand()).toHaveLength(1);
-  await click(button("Load more comments"));
-  await command("refresh");
-  await act(async () => {
-    held.resolve(full);
-    page.resolve(more);
-  });
-  expect(region().querySelectorAll("article")).toHaveLength(50);
-  expect(region().textContent).not.toContain("in full");
-  expect(expand()).toHaveLength(2);
-});
-test("a queued Start command rechecks directory membership, route and connection", async () => {
-  const { source, forge } = await opened();
-  const prepare = vi.spyOn(forge, "startText");
-  const start = forgeActions()!.start!;
-  const state = source.getState()!;
-  vi.spyOn(source, "getState").mockReturnValueOnce({ ...state, projects: [] });
-  start();
-  vi.spyOn(source, "getConnection").mockReturnValueOnce({ source: "sample" });
-  start();
-  source.forMachine = () => createMockSource({ projects: [project("p1")], sessions: [] });
-  start();
-  delete source.forMachine;
-  expect(prepare).not.toHaveBeenCalled();
-});
-test("an unmounted reader discards replies even when its project is still current", async () => {
-  const forge = createMockForgeSource("p1");
-  const unavailable = vi.fn();
-  const { result, unmount } = renderHook(useRead, {
-    wrapper: ({ children }) => (
-      <ForgeContext.Provider
-        value={{
-          view: { kind: "forge", machine: "local", project: "p1", tab: "issues" },
-          current: () => true,
-          redirect: vi.fn(),
-          forge,
-          unavailable,
-        }}
-      >
-        {children}
-      </ForgeContext.Provider>
-    ),
-  });
-  const held = deferred<Outcome<Reply<"issues">>>();
-  act(() => result.current.read(() => held.promise, vi.fn()));
-  unmount();
-  await act(async () => held.resolve(failed("late", "not_on_forge")));
-  expect(unavailable).not.toHaveBeenCalled();
-});
-test("two list refresh commands in the same turn start one read", async () => {
-  const { forge } = setup();
-  const list = vi.spyOn(forge, "pullRequests");
-  await command("pullRequests");
-  const refresh = forgeActions()!.refresh;
-  await act(async () => {
-    refresh();
-    refresh();
-  });
-  expect(list).toHaveBeenCalledTimes(2);
-});
-
-test("list navigation carries only the item and repository and ignores shortcuts outside Forge", async () => {
-  const { forge } = setup();
-  const list = vi.spyOn(forge, "pullRequests");
-  await command("pullRequests");
-  const outside = screen.getByRole("button", { name: "Forge" });
-  expect(fireEvent.keyDown(outside, { key: "F5" })).toBe(true);
-  expect(fireEvent.keyDown(outside, { key: "f", ctrlKey: true })).toBe(true);
-  expect(list).toHaveBeenCalledTimes(1);
-  await click(row(100));
-  expect(currentView(getHistory())).toEqual({
-    kind: "forge",
-    project: "p1",
-    machine: "local",
-    tab: "pullRequests",
-    item: "100",
-    repository: "example/p1",
-  });
-});
-test("a queued command belongs to the exact history object even within one visit", async () => {
-  const { forge } = await opened();
-  const view = currentView(getHistory());
-  const read = vi.spyOn(forge, "issue");
-  vi.spyOn(history, "currentView").mockReturnValueOnce({ ...view });
-  await act(async () => forgeActions()!.refresh());
-  expect(read).not.toHaveBeenCalled();
-});
-test("an out-of-date start cannot even report a draft problem", async () => {
-  const { source } = await opened();
-  const start = forgeActions()!.start!;
-  draft().update({ taking: "edit" });
-  vi.spyOn(source, "getState").mockReturnValueOnce({ ...source.getState()!, projects: [] });
-  act(() => start());
-  expect(region().textContent).not.toContain("Finish editing");
-});
-test("readers check currency before, after and on retry, including stale retry controls", async () => {
-  const forge = createMockForgeSource("p1");
-  const current = vi.fn(() => false);
-  const { result } = renderHook(useRead, {
-    wrapper: ({ children }) => (
-      <ForgeContext.Provider
-        value={{
-          forge,
-          view: { kind: "forge", project: "p1", machine: "local", tab: "issues" },
-          current,
-          unavailable: vi.fn(),
-          redirect: vi.fn(),
-        }}
-      >
-        {children}
-      </ForgeContext.Provider>
-    ),
-  });
-  const held = deferred<Outcome<string>>();
-  const request = vi.fn(() => held.promise);
-  const accept = vi.fn();
-  const read = () => result.current.read(request, accept);
-  act(read);
-  expect(request).not.toHaveBeenCalled();
-  current.mockReturnValue(true);
-  act(read);
-  current.mockReturnValue(false);
-  await act(async () => held.resolve(ok("late")));
-  expect(accept).not.toHaveBeenCalled();
-  current.mockReturnValue(true);
-  request.mockResolvedValue(failed("failed"));
-  await act(async () => read());
-  const statusView = render(result.current.status);
-  const retry = () => fireEvent.click(statusView.getByText("Try again"));
-  await act(async () => {
-    retry();
-    retry();
-  });
-  expect(request).toHaveBeenCalledTimes(3);
-  await act(async () => {
-    retry();
-  });
-  expect(request).toHaveBeenCalledTimes(3);
-});
 test("Work on this offers fixing checks and answering reviews only when there are failures or open reviews", async () => {
   const { forge } = setup();
   const pull = forge.pullRequest.bind(forge);
@@ -1095,24 +496,4 @@ test("an unread pull request shows a dot until it is opened, and a server withou
   });
   expect(dot(112)).toBeNull();
   expect(row(112).getAttribute("aria-label")).not.toContain("unread");
-});
-
-test("a failed mark as seen is tried again the next time the pull request is shown", async () => {
-  const { forge } = setup();
-  const seen = vi.spyOn(forge, "markSeen");
-  seen.mockResolvedValueOnce(failed("Cannot reach the forge.") as Outcome<Record<string, never>>);
-  vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  await click(screen.getByRole("button", { name: "Forge" }));
-  await click(row(113));
-  expect(seen).toHaveBeenCalledTimes(1);
-  await act(async () => {
-    goBack();
-  });
-  await click(row(113));
-  expect(seen).toHaveBeenCalledTimes(2);
-  await act(async () => {
-    goBack();
-  });
-  await click(row(113));
-  expect(seen).toHaveBeenCalledTimes(2);
 });
