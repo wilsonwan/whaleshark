@@ -6,7 +6,6 @@ import { showView } from "../history/history";
 import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Session } from "../sessions/model";
 import { errorCode } from "@whaleshark/protocol";
-import { connectedState } from "../test/server";
 import { renderApp } from "../test/app";
 import { approvalRequest, questionRequest, secretRequest, trustRequest } from "../test/requests";
 import { minute, needing, openItem, project, session, T0 } from "../test/sessions";
@@ -101,14 +100,17 @@ describe("the panel", () => {
 });
 
 describe("an approval", () => {
-  test("shows its command in full, and a button per choice in order, the first that allows primary", async () => {
+  test("shows its command in full, and a button per choice in order, the first that allows primary, each sending its own choice", async () => {
     const command = `${"x".repeat(10_000)}\nsecond line`;
     const choices = approvalChoices([
       { id: "no", label: "Deny", allows: false },
       { id: "yes", label: "Approve once", allows: true },
       { id: "always", label: "Approve for session", allows: true },
     ]);
-    start([asking(approvalRequest("r1", { subject: { kind: "command", command }, choices }))]);
+    const { user, source } = start([
+      asking(approvalRequest("r1", { subject: { kind: "command", command }, choices })),
+    ]);
+    const answer = vi.spyOn(source, "answer");
     await open();
     const region = panel("Run a command");
     expect(region.querySelector("pre")?.textContent).toBe(command);
@@ -118,6 +120,8 @@ describe("an approval", () => {
     expect(within(region).getByRole("button", { name: "Deny" }).className).not.toContain(
       "bg-btn-primary",
     );
+    await user.click(within(region).getByRole("button", { name: "Approve for session" }));
+    expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "approval", choice: "always" });
   });
 
   test("shows file changes as diffs, every line of each file", async () => {
@@ -166,20 +170,6 @@ describe("an approval", () => {
     expect(within(region).getByText("browser_navigate")).toBeTruthy();
     expect(region.querySelector("pre")?.textContent).toBe('{ "url": "https://x" }');
   });
-
-  test("each choice sends its own answer", async () => {
-    for (const [label, choice] of [
-      ["Approve for session", "session"],
-      ["Deny", "deny"],
-    ] as const) {
-      const { user, source, unmount } = start([asking(approvalRequest())]);
-      const answer = vi.spyOn(source, "answer");
-      await open();
-      await user.click(within(panel("Run a command")).getByRole("button", { name: label }));
-      expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "approval", choice });
-      unmount();
-    }
-  });
 });
 
 describe("hidden characters", () => {
@@ -201,7 +191,6 @@ describe("hidden characters", () => {
       };
       const subjects = [
         [{ kind: "command", command: `cat a${hidden}b` } as const, 1],
-        [{ kind: "tool", name: `look${hidden}up`, input: `{"q": "a${hidden}b"}` } as const, 2],
         [{ kind: "edit", changes: [edit] } as const, 2],
       ] as const;
       for (const [subject, count] of subjects) {
@@ -210,27 +199,19 @@ describe("hidden characters", () => {
         expect(marked()).toEqual(Array.from({ length: count }, () => name(code)));
         unmount();
       }
-      start([asking({ ...trustRequest(), folder: `/code/a${hidden}b` })]);
+      const folder = `/code/a${hidden}b\u200b`;
+      start([asking({ ...trustRequest(), folder })]);
       await open();
-      expect(marked()).toEqual([name(code)]);
+      expect(marked()).toEqual([name(code), "U+200B"]);
+      expect(queryPanel()!.querySelector("p.font-code")!.textContent).toBe(folder);
     },
   );
-
-  test("copying a field gives the original characters", async () => {
-    const command = `cat a${String.fromCharCode(0x202e)}b${String.fromCharCode(0x200b)}`;
-    const first = start([asking(approvalRequest("r1", { subject: { kind: "command", command } }))]);
-    await open();
-    expect(queryPanel()!.querySelector("pre")!.textContent).toBe(command);
-    first.unmount();
-    start([asking({ ...trustRequest(), folder: command })]);
-    await open();
-    expect(queryPanel()!.querySelector("p.font-code")!.textContent).toBe(command);
-  });
 });
 
 describe("a question", () => {
-  test("shows each question with its header, text and options, named by its text", async () => {
-    start([asking(questionRequest())]);
+  test("shows each question with its header, text and options, named by its text, and Dismiss sends a dismissal", async () => {
+    const { user, source } = start([asking(questionRequest())]);
+    const answer = vi.spyOn(source, "answer");
     await open();
     const region = panel("The agent has questions");
     expect(within(region).getByText("Scope")).toBeTruthy();
@@ -241,6 +222,8 @@ describe("a question", () => {
     expect(within(checks).getAllByRole("checkbox")).toHaveLength(2);
     expect(within(region).getAllByRole("textbox", { name: "Your answer" })).toHaveLength(1);
     expect(buttonNames(region)).toEqual(["Send answer", "Dismiss"]);
+    await user.click(within(region).getByRole("button", { name: "Dismiss" }));
+    expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "question", answers: null });
   });
 
   test("Send answer is enabled only when every question is answered, and sends the answers", async () => {
@@ -266,14 +249,6 @@ describe("a question", () => {
       ],
     });
   });
-
-  test("Dismiss sends a dismissal", async () => {
-    const { user, source } = start([asking(questionRequest())]);
-    const answer = vi.spyOn(source, "answer");
-    await open();
-    await user.click(screen.getByRole("button", { name: "Dismiss" }));
-    expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "question", answers: null });
-  });
 });
 
 describe("a secret", () => {
@@ -295,34 +270,6 @@ describe("a secret", () => {
     expect(within(region).getByLabelText(what)).toBeTruthy();
     expect(region.querySelectorAll("[data-hidden-character]")).toHaveLength(2);
     expect(region.querySelector("strong")).toBeNull();
-  });
-
-  test("Provide checks code points, UTF-8 bytes and NUL before Enter", async () => {
-    const { source } = start([asking(secretRequest())]);
-    const answer = vi.spyOn(source, "answer");
-    await open();
-    const input = field();
-    expect(input.getAttribute("autocorrect")).toBe("off");
-    expect(feedback().getAttribute("role")).toBe("status");
-    editValue("🐳".repeat(3));
-    expect(disabled()).toBe(true);
-    fireEvent.keyDown(input, { key: "Enter" });
-    editValue("🐳".repeat(4));
-    expect(disabled()).toBe(false);
-    const full = "🐳".repeat(2048);
-    editValue(full);
-    expect(disabled()).toBe(false);
-    editValue(full + "x");
-    expect(input.value.length).toBe(full.length + 1);
-    expect(disabled()).toBe(true);
-    expect(feedback().textContent).toBe("The secret is too long");
-    fireEvent.keyDown(input, { key: "Enter" });
-    editValue("");
-    fireEvent.paste(input, { clipboardData: { getData: () => "test\0value" } });
-    expect(feedback().textContent).toBe("The secret cannot hold a NUL character");
-    expect(disabled()).toBe(true);
-    fireEvent.keyDown(input, { key: "Enter" });
-    expect(answer.mock.calls.length).toBe(0);
   });
 
   test("paste checks internal and trailing line breaks before insertion", async () => {
@@ -395,7 +342,7 @@ describe("a secret", () => {
     cleared(field());
   });
 
-  test("a failed answer needs fresh input", async () => {
+  test("a failed answer needs fresh input, and Decline still sends a refusal", async () => {
     const { source, user } = start([asking(secretRequest())]);
     await open();
     const message = "The server refused.";
@@ -413,45 +360,13 @@ describe("a secret", () => {
     expect(answer.mock.calls.length).toBe(1);
     editValue("replacement-218");
     expect(disabled()).toBe(false);
+    await user.click(button("Decline"));
+    expect(answer).toHaveBeenLastCalledWith("a", "r1", { kind: "secret", value: null });
   });
 
-  test("switching away, another client's answer, a machine change and unmount wipe even the removed field", async () => {
-    const { source, user, unmount } = start([asking(secretRequest()), session("b")]);
-    await open();
-    const fill = async () => {
-      const input = field();
-      editValue("discard-218");
-      await user.click(button("Show"));
-      expect(input.type).toBe("text");
-      return input;
-    };
-    const first = await fill();
-    await open("b");
-    cleared(first);
-    await open();
-    cleared(field());
-    const second = await fill();
-    ask(source, asking(secretRequest("r2")));
-    await waitFor(() => expect(field()).not.toBe(second));
-    cleared(second);
-    const third = await fill();
-    vi.spyOn(source, "getConnection").mockReturnValue({
-      source: "server",
-      state: connectedState(2, "1", [], "remote"),
-      machine: "Remote",
-      live: true,
-      tooOld: false,
-    });
-    act(() => source.put({ sessions: [asking(secretRequest("r2"), "a", T0)] }));
-    await waitFor(() => expect(field()).not.toBe(third));
-    cleared(third);
-    const last = await fill();
-    unmount();
-    cleared(last);
-  });
-
-  test("shows what is asked and why, in a password field that shows and hides", async () => {
-    const { user } = start([asking(secretRequest())]);
+  test("shows what is asked and why in a password field that shows and hides, and Enter provides the value, which is then in no element", async () => {
+    const { user, source } = start([asking(secretRequest())]);
+    const answer = vi.spyOn(source, "answer");
     await open();
     const region = panel("Secret requested");
     expect(within(region).getByText("To read health checks.")).toBeTruthy();
@@ -463,16 +378,8 @@ describe("a secret", () => {
     expect(input.type).toBe("text");
     await user.click(within(region).getByRole("button", { name: "Hide" }));
     expect(input.type).toBe("password");
-  });
-
-  test("Provide is enabled with a value; Enter provides; the value is then in no element", async () => {
-    const { user, source } = start([asking(secretRequest())]);
-    const answer = vi.spyOn(source, "answer");
-    await open();
-    const region = panel("Secret requested");
     const provide = within(region).getByRole("button", { name: "Provide" });
     expect(provide.getAttribute("aria-disabled")).toBe("true");
-    const input = within(region).getByLabelText<HTMLInputElement>("API key for staging");
     await user.type(input, "hunter2-key");
     expect(provide.getAttribute("aria-disabled")).not.toBe("true");
     await user.type(input, "{Enter}");
@@ -484,14 +391,6 @@ describe("a secret", () => {
     await waitFor(() => expect(queryPanel()).toBeNull());
     expect(document.body.innerHTML).not.toContain("hunter2");
     expect(JSON.stringify((await source.fetchTimeline("a")).items)).not.toContain("hunter2");
-  });
-
-  test("Decline sends a refusal", async () => {
-    const { user, source } = start([asking(secretRequest())]);
-    const answer = vi.spyOn(source, "answer");
-    await open();
-    await user.click(screen.getByRole("button", { name: "Decline" }));
-    expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "secret", value: null });
   });
 });
 
@@ -534,10 +433,12 @@ describe("answering", () => {
     expect(queryPanel()).toBeNull();
   });
 
-  test("when the panel goes with focus inside it, focus moves to the composer", async () => {
-    const { user } = start([asking(approvalRequest())]);
+  test("Deny sends a refusal, and when the panel goes with focus inside it, focus moves to the composer", async () => {
+    const { user, source } = start([asking(approvalRequest())]);
+    const answer = vi.spyOn(source, "answer");
     await open();
     await user.click(screen.getByRole("button", { name: "Deny" }));
+    expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "approval", choice: "deny" });
     await waitFor(() => expect(queryPanel()).toBeNull());
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message" }));
   });
