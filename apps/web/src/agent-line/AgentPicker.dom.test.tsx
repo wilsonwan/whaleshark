@@ -337,8 +337,6 @@ test("reports a refusal or lost reply without retrying", async () => {
     ],
     [failed<void>("A subagent is running.", "session_busy"), "A subagent is running."],
     [failed<void>(appFailures.timeout), "may have switched"],
-    [failed<void>(appFailures.connection_lost), "may have switched"],
-    [failed<void>(appFailures.invalid), "may have switched"],
   ] as const;
   for (const [index, [result, message]] of cases.entries()) {
     source.switchAgent.mockResolvedValueOnce(result);

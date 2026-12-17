@@ -29,7 +29,7 @@ const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>("b
 const sample = (agents: readonly Agent[]) =>
   createMockSource({ projects: [project("p1")], sessions: [] }, { agents });
 
-test("Settings shows the machine’s agents in order, messages, versions and only offered actions, and New session offers none", async () => {
+test("Settings and the palette show the machine’s agents in order, messages, versions and only offered actions, whose Cancel and Escape start nothing, and New session offers none", async () => {
   const source = sample([
     ...sampleAgents,
     { ...target, name: "Claude Code", id: "claudecode", setup: undefined },
@@ -41,9 +41,42 @@ test("Settings shows the machine’s agents in order, messages, versions and onl
       setup: { install: { command: null, docs: "https://example.org/how" }, signIn: null },
     },
   ]);
+  const start = vi.spyOn(source, "setupStart");
   const { user } = renderApp({ source });
   await waitFor(() => expect(pickerName()).toContain("Sample agent"));
   expect(screen.queryByRole("button", { name: /^(Sign in|Install|Update)/ })).toBeNull();
+
+  await user.keyboard("{Control>}k{/Control}");
+  const palette = await screen.findByRole("dialog", { name: "Command palette" });
+  await user.click(within(palette).getByRole("combobox"));
+  await user.paste("agent settings");
+  await user.keyboard("{Enter}");
+  const opened = within(await screen.findByRole("dialog", { name: "Agents" }));
+  const outdated = "Sample agent, out of date";
+  for (const cancel of [true, false]) {
+    await user.click(await opened.findByRole("button", { name: `Update ${outdated}` }));
+    const dialog = await screen.findByRole("dialog", { name: `Update ${outdated}` });
+    await waitFor(() => expect(document.activeElement).toBe(button("Cancel")));
+    expect(dialog.querySelector("pre")?.textContent).toBe("sample install");
+    const docs = within(dialog).getByRole("link", { name: "From https://example.org/install" });
+    expect(docs.getAttribute("target")).toBe("_blank");
+    const followed = vi.fn();
+    docs.addEventListener("click", (event) => {
+      event.preventDefault();
+      followed(docs.getAttribute("href"));
+    });
+    await user.click(docs);
+    expect(followed).toHaveBeenCalledWith("https://example.org/install");
+    if (cancel) await user.click(button("Cancel"));
+    else await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: `Update ${outdated}` })).toBeNull(),
+    );
+  }
+  expect(start).not.toHaveBeenCalled();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Agents" })).toBeNull());
+
   await user.click(button("Settings"));
   await user.click(await screen.findByRole("button", { name: "Agents" }));
   const page = within(await screen.findByRole("dialog", { name: "Agents" }));
@@ -81,38 +114,6 @@ test("Settings shows the machine’s agents in order, messages, versions and onl
   await user.click(await page.findByRole("button", { name: "Actions for Sample agent" }));
   await user.click(await screen.findByRole("menuitem", { name: "Sign in again" }));
   expect(await screen.findByRole("dialog", { name: "Sign in to Sample agent" })).toBeTruthy();
-});
-
-test("the palette opens Agents and Cancel and Escape never start a command", async () => {
-  const source = sample([{ ...target, state: "outdated" }]);
-  const start = vi.spyOn(source, "setupStart");
-  const { user } = renderApp({ source });
-  await user.keyboard("{Control>}k{/Control}");
-  const palette = await screen.findByRole("dialog", { name: "Command palette" });
-  await user.click(within(palette).getByRole("combobox"));
-  await user.paste("agent settings");
-  await user.keyboard("{Enter}");
-  const page = within(await screen.findByRole("dialog", { name: "Agents" }));
-  for (const cancel of [true, false]) {
-    await user.click(await page.findByRole("button", { name: "Update Future" }));
-    const dialog = await screen.findByRole("dialog", { name: "Update Future" });
-    await waitFor(() => expect(document.activeElement).toBe(button("Cancel")));
-    expect(dialog.querySelector("pre")?.textContent).toBe("sample install");
-    const docs = within(dialog).getByRole("link", { name: "From https://example.org/install" });
-    expect(docs.getAttribute("target")).toBe("_blank");
-    const opened = vi.fn();
-    docs.addEventListener("click", (event) => {
-      event.preventDefault();
-      opened(docs.getAttribute("href"));
-    });
-    expect(opened).not.toHaveBeenCalled();
-    await user.click(docs);
-    expect(opened).toHaveBeenCalledWith("https://example.org/install");
-    if (cancel) await user.click(button("Cancel"));
-    else await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Update Future" })).toBeNull());
-  }
-  expect(start).not.toHaveBeenCalled();
 });
 
 test("New session keeps the draft while a signed-out agent is picked and signed in from Settings", async () => {

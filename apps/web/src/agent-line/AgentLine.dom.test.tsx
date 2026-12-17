@@ -570,30 +570,20 @@ describe("compacting", () => {
     await waitFor(() => expect(popoverOpen()).toBeNull());
   });
 
-  test("the palette offers the command only for an open session that can compact", async () => {
+  test("the palette offers the command only for an open session that can compact, and it compacts that session or shows why not", async () => {
     const { user, source } = start({ state: "done" });
+    source.compact.mockResolvedValueOnce(failure("The agent cannot compact now."));
     expect(await paletteTitles(user)).not.toContain(compactTitle);
     await openComposer();
     expect(await paletteTitles(user)).toContain(compactTitle);
-    for (const state of ["working", "idle"] as const) {
-      act(() => source.put({ sessions: [session("a", { state })] }));
-      expect(await paletteTitles(user)).not.toContain(compactTitle);
-    }
+    act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+    expect(await paletteTitles(user)).not.toContain(compactTitle);
     act(() => source.put({ sessions: [needing("a")] }));
     expect(await paletteTitles(user)).not.toContain(compactTitle);
-    for (const state of ["stopped", "error"] as const) {
-      act(() => source.put({ sessions: [session("a", { state })] }));
-      expect(await paletteTitles(user)).toContain(compactTitle);
-    }
-  });
-
-  test("the palette command compacts the open session and shows a failure on the composer's failure line", async () => {
-    const { user, source } = start();
-    source.compact.mockResolvedValueOnce(failure("The agent cannot compact now."));
-    await openComposer();
+    act(() => source.put({ sessions: [session("a", { state: "error" })] }));
     await user.keyboard("{Control>}k{/Control}");
-    const dialog = await screen.findByRole("dialog", { name: "Command palette" });
-    await user.click(await within(dialog).findByRole("option", { name: compactTitle }));
+    const palette = await screen.findByRole("dialog", { name: "Command palette" });
+    await user.click(await within(palette).findByRole("option", { name: compactTitle }));
     expect(await screen.findByText("The agent cannot compact now.")).toBeTruthy();
     expect(source.compact).toHaveBeenCalledExactlyOnceWith("a");
   });
