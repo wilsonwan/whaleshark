@@ -83,35 +83,22 @@ test("Pi reports several steps as one turn, then a switch, compaction and quota 
   });
 });
 
-test.each([false, true])(
-  "a cut turn counts once after restart with figures saved = %s",
-  async (saved) => {
-    const server = await start("pi");
-    const client = await connect();
-    const session = await startSession(client, "pi");
-    if (saved) expect(await turn(client, session, "usage-resume")).toBe("done");
-    else {
-      await client.client.call("sessions.send", { session, text: "usage hold" });
-      await waitForAgentItem(client, session);
-    }
-    await stop(server);
-    if (saved) {
-      const db = new DatabaseSync(join(dataDir, "server.db"));
-      db.exec("UPDATE sessions SET state = 'working'; UPDATE usage SET at = NULL");
-      db.close();
-    }
-    await start("pi");
-    const next = await connect();
-    expect(known(await timeline(next, session)).at(-1)).toMatchObject({ outcome: "interrupted" });
-    expect((await report(next)).totals.turns).toBe(saved ? 1 : 0);
-    expect(await turn(next, session, "usage-resume")).toBe("done");
-    expect((await report(next)).totals).toMatchObject({
-      ...twice,
-      turns: saved ? 2 : 1,
-      reportedCostMicros: 6,
-    });
-  },
-);
+test("a cut turn whose figures were saved counts once after restart", async () => {
+  const server = await start("pi");
+  const client = await connect();
+  const session = await startSession(client, "pi");
+  expect(await turn(client, session, "usage-resume")).toBe("done");
+  await stop(server);
+  const db = new DatabaseSync(join(dataDir, "server.db"));
+  db.exec("UPDATE sessions SET state = 'working'; UPDATE usage SET at = NULL");
+  db.close();
+  await start("pi");
+  const next = await connect();
+  expect(known(await timeline(next, session)).at(-1)).toMatchObject({ outcome: "interrupted" });
+  expect((await report(next)).totals.turns).toBe(1);
+  expect(await turn(next, session, "usage-resume")).toBe("done");
+  expect((await report(next)).totals).toMatchObject({ ...twice, turns: 2, reportedCostMicros: 6 });
+});
 
 test("a replacement keeps its own baseline even when its first reading fails before restart", async () => {
   const first = await start("pi");
@@ -135,7 +122,7 @@ test("a replacement keeps its own baseline even when its first reading fails bef
   });
 });
 
-test("a model switch after restarting a cut turn attributes only separable work", async () => {
+test("an unsaved cut turn counts once after restart, and a model switch attributes only separable work", async () => {
   const server = await start("pi");
   const client = await connect();
   const session = await startSession(client, "pi");
@@ -144,6 +131,8 @@ test("a model switch after restarting a cut turn attributes only separable work"
   await stop(server);
   await start("pi");
   const next = await connect();
+  expect(known(await timeline(next, session)).at(-1)).toMatchObject({ outcome: "interrupted" });
+  expect((await report(next)).totals.turns).toBe(0);
   await next.client.call("sessions.setModel", {
     session,
     model: "other/reason/v2",
