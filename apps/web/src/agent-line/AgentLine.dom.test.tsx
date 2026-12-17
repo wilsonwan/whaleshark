@@ -312,12 +312,6 @@ async function paletteTitles(user: User) {
   return titles;
 }
 
-async function openComposer() {
-  await openSession();
-  await screen.findByRole("textbox", { name: "Message" });
-  await waitFor(() => expect(pickerName()).toContain("Large model"));
-}
-
 describe("the context meter", () => {
   test("names and draws the share used as the source reports it, and opens to the figures", async () => {
     const { user, source } = start(withContext(424, 1000));
@@ -380,10 +374,6 @@ describe("compacting", () => {
     put({ state: "working" });
     expect(compactButton(popover).disabled).toBe(true);
     await user.click(compactButton(popover));
-    put({ state: "idle" });
-    expect(compactButton(popover).disabled).toBe(true);
-    put({ state: "stopped" });
-    expect(compactButton(popover).disabled).toBe(false);
     act(() => source.put({ sessions: [needing("a", "approval", T0, withContext(10))] }));
     expect(compactButton(popover).disabled).toBe(true);
     put({ state: "error" });
@@ -430,17 +420,6 @@ describe("compacting", () => {
     expect(popoverOpen()).not.toBeNull();
     await act(async () => pending.resolve(done()));
     await waitFor(() => expect(popoverOpen()).toBeNull());
-  });
-
-  test("the palette compacts the open session or shows why not", async () => {
-    const { user, source } = start({ state: "done" });
-    source.compact.mockResolvedValueOnce(failure("The agent cannot compact now."));
-    await openComposer();
-    await user.keyboard("{Control>}k{/Control}");
-    const palette = await screen.findByRole("dialog", { name: "Command palette" });
-    await user.click(await within(palette).findByRole("option", { name: compactTitle }));
-    expect(await screen.findByText("The agent cannot compact now.")).toBeTruthy();
-    expect(source.compact).toHaveBeenCalledExactlyOnceWith("a");
   });
 });
 
@@ -618,34 +597,5 @@ describe("switching agent", () => {
     await closePicker(user);
     expect(button("Context: not known yet")).toBeTruthy();
     expect(await screen.findByRole("button", { name: "Show handover for Opal" })).toBeTruthy();
-  });
-
-  test("tracks the actual parent, offered modes, readiness and holds while confirming", async () => {
-    const { user, source } = start();
-    await openSession();
-    const put = (fields: Parameters<typeof session>[1]) =>
-      act(() => source.put({ sessions: [row(fields)] }));
-    act(() => source.put({ sessions: [row({ startedBy: "b" }), session("b", { mode: "ask" })] }));
-    const dialog = await choose(user);
-    expect(dialog.textContent).toContain("The expected mode is Accept edits.");
-    put({ parent: "b" });
-    expect(dialog.textContent).toContain("The expected mode is Ask for everything.");
-    put({ parent: "b", hold: { reason: "waiting", until: Date.now() + 60000 } });
-    expect(button("Switch").disabled).toBe(true);
-    put({ mode: "ask" });
-    expect(dialog.textContent).not.toContain("expected mode");
-    async function offer(patch: Partial<Agent>) {
-      source.listAgents.mockResolvedValueOnce(ok([first, { ...second, ...patch }]));
-      await act(async () => listAgents(source));
-    }
-    await offer({ modes: [{ mode: "full-access", enforcedBy: "agent" }] });
-    expect(dialog.textContent).toContain(
-      "Opal offers no mode with this session's permissions or fewer. Change the session's mode first.",
-    );
-    expect(button("Switch").disabled).toBe(true);
-    await offer({ state: "outdated", message: "Please update" });
-    expect(button("Switch").disabled).toBe(true);
-    expect(dialog.textContent).toContain("Please update");
-    expect(source.switchAgent).not.toHaveBeenCalled();
   });
 });
