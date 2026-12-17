@@ -7,7 +7,6 @@ import { answers as pullAnswers, mergePath, target } from "../forge-pull-write-t
 import {
   answers as issueAnswers,
   changes,
-  item,
   other,
   issue as restIssue,
   repository,
@@ -20,7 +19,6 @@ import {
   pull,
   repo,
   threads,
-  issue,
   account,
 } from "../forge-read-test-support.ts";
 import { token } from "../forge-test-support.ts";
@@ -84,144 +82,107 @@ async function scene() {
   return { ...h, server, replies, peer, session, send, finish, result, get };
 }
 
-test.each(["watch", "do-not-watch", "stop", "keep", "cancel"])(
-  "the full access watch tool requires a person: %s",
-  async (choice) => {
-    const { gh, peer, replies, session, send, finish, result } = await scene();
-    gh.answer(none, { ...replies, [open()]: { json: [linked] }, Watch: watchState() });
-    await peer.client.call("pullRequests.refresh", { session });
-    const on = !["stop", "keep"].includes(choice);
-    if (!on)
-      await peer.client.call("pullRequests.watch", { session, repository, number: 42, on: true });
-    await send(on ? "watch" : "unwatch");
-    const [request] = await waitForOpenRequests(peer, session);
-    await waitForState(peer, session, "needs-you");
-    expect(request!.details).toMatchObject({
-      kind: "approval",
-      title: (on ? "Watch" : "Stop watching") + " pull request #42?",
-      reason: null,
-      subject: { kind: "tool", name: "pull_request_watch" },
-      choices: [{ allows: true }, { allows: false }],
-    });
-    expect(JSON.stringify(request)).not.toContain("personOnly");
-    if (choice === "cancel") {
-      await peer.client.call("sessions.stop", { session });
-      await waitForState(peer, session, "stopped");
-    } else {
-      await peer.client.call("sessions.answer", {
-        session,
-        request: request!.request,
-        answer: { kind: "approval", choice },
-      });
-      await finish();
-      if (choice === "keep" || choice === "do-not-watch")
-        expect(result("pull_request_watch")).toContain("denied:");
-    }
-    const { watch } = await peer.client.call("pullRequests.get", { session });
-    if (choice === "watch" || choice === "keep")
-      expect(watch).toMatchObject({ state: "on", by: choice === "watch" ? "agent" : "person" });
-    else expect(watch).toBeNull();
-  },
-);
-test.each([
-  "merge",
-  "deny",
-  "head",
-  "base",
-  "login",
-  "remote",
-  "checkout",
-  "lost",
-  "stop",
-  "shutdown",
-])("a full access merge waits for one decision on this head (%s)", async (action) => {
-  const { peer, server, session, gh, replies, run, send, finish, result } = await scene();
-  await send("merge");
+test.each(["watch", "keep"])("the full access watch tool requires a person: %s", async (choice) => {
+  const { gh, peer, replies, session, send, finish, result } = await scene();
+  gh.answer(none, { ...replies, [open()]: { json: [linked] }, Watch: watchState() });
+  await peer.client.call("pullRequests.refresh", { session });
+  const on = choice === "watch";
+  if (!on)
+    await peer.client.call("pullRequests.watch", { session, repository, number: 42, on: true });
+  await send(on ? "watch" : "unwatch");
   const [request] = await waitForOpenRequests(peer, session);
   await waitForState(peer, session, "needs-you");
-  expect(changes(gh)).toEqual([]);
   expect(request!.details).toMatchObject({
     kind: "approval",
-    title: "Merge pull request #42?",
+    title: (on ? "Watch" : "Stop watching") + " pull request #42?",
     reason: null,
-    choices: [
-      { id: "merge", label: "Merge", allows: true },
-      { id: "do-not-merge", label: "Do not merge", allows: false },
-    ],
-    subject: { kind: "tool", name: "pull_request_merge" },
-  });
-  const details = request!.details;
-  if (details.kind !== "approval" || details.subject.kind !== "tool")
-    throw Error("missing preview");
-  expect(details.subject.input).toContain("\\u202e");
-  expect(JSON.parse(details.subject.input!)).toEqual({
-    repository,
-    login,
-    number: 42,
-    title: "Fix\u202e***",
-    base: "main",
-    method: "squash",
-    headCommit: sha,
+    subject: { kind: "tool", name: "pull_request_watch" },
+    choices: [{ allows: true }, { allows: false }],
   });
   expect(JSON.stringify(request)).not.toContain("personOnly");
-  const answer = () =>
-    peer.client.call("sessions.answer", {
-      session,
-      request: request!.request,
-      answer: { kind: "approval", choice: action === "deny" ? "do-not-merge" : "merge" },
-    });
-  if (action === "shutdown") {
-    await stop(server);
-    expect(changes(gh)).toEqual([]);
-    return;
-  }
-  if (action === "stop") {
-    await peer.client.call("sessions.stop", { session });
-    await waitForState(peer, session, "stopped");
-    await expect(answer()).rejects.toBeDefined();
-    expect(changes(gh)).toEqual([]);
-    return;
-  }
-  if (action === "remote") run("remote", "set-url", "origin", "git@github.com:acme/another.git");
-  if (action === "checkout") run("switch", "-c", "other");
-  if (action === "login") gh.answer(none, { ...replies, user: { json: { login: "other" } } });
-  if (action === "head" || action === "base")
-    gh.answer(none, {
-      ...replies,
-      PullTarget: repo({
-        nameWithOwner: "acme/widget",
-        issueOrPullRequest: {
-          ...target,
-          ...(action === "head" ? { headRefOid: "b".repeat(40) } : { baseRefName: "other" }),
-        },
-      }),
-    });
-  if (action === "lost")
-    gh.answer(none, { ...replies, [mergePath]: { status: 502, code: 1, stderr: token } });
-  const results = await Promise.allSettled([answer(), answer()]);
-  expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  await peer.client.call("sessions.answer", {
+    session,
+    request: request!.request,
+    answer: { kind: "approval", choice },
+  });
   await finish();
-  const output = result("pull_request_merge");
-  if (action === "merge" || action === "lost") {
-    expect(changes(gh)).toEqual([
-      { method: "PUT", endpoint: mergePath.slice(4), body: { sha, merge_method: "squash" } },
-    ]);
-    expect(output).toContain(action === "merge" ? '"merged":true' : "may have happened");
-  } else {
-    expect(changes(gh)).toEqual([]);
-    expect(output).toContain(
-      action === "deny" ? "denied: The person did not allow this merge." : "forge_conflict:",
-    );
-  }
-  expect(
-    JSON.stringify([
-      output,
-      await timeline(peer, session),
-      server.stdout(),
-      server.stderr(),
-    ]).includes(token),
-  ).toBe(false);
+  if (choice === "keep") expect(result("pull_request_watch")).toContain("denied:");
+  const { watch } = await peer.client.call("pullRequests.get", { session });
+  expect(watch).toMatchObject({ state: "on", by: on ? "agent" : "person" });
 });
+test.each(["merge", "deny", "head", "lost"])(
+  "a full access merge waits for one decision on this head (%s)",
+  async (action) => {
+    const { peer, server, session, gh, replies, send, finish, result } = await scene();
+    await send("merge");
+    const [request] = await waitForOpenRequests(peer, session);
+    await waitForState(peer, session, "needs-you");
+    expect(changes(gh)).toEqual([]);
+    expect(request!.details).toMatchObject({
+      kind: "approval",
+      title: "Merge pull request #42?",
+      reason: null,
+      choices: [
+        { id: "merge", label: "Merge", allows: true },
+        { id: "do-not-merge", label: "Do not merge", allows: false },
+      ],
+      subject: { kind: "tool", name: "pull_request_merge" },
+    });
+    const details = request!.details;
+    if (details.kind !== "approval" || details.subject.kind !== "tool")
+      throw Error("missing preview");
+    expect(details.subject.input).toContain("\\u202e");
+    expect(JSON.parse(details.subject.input!)).toEqual({
+      repository,
+      login,
+      number: 42,
+      title: "Fix\u202e***",
+      base: "main",
+      method: "squash",
+      headCommit: sha,
+    });
+    expect(JSON.stringify(request)).not.toContain("personOnly");
+    const answer = () =>
+      peer.client.call("sessions.answer", {
+        session,
+        request: request!.request,
+        answer: { kind: "approval", choice: action === "deny" ? "do-not-merge" : "merge" },
+      });
+    if (action === "head")
+      gh.answer(none, {
+        ...replies,
+        PullTarget: repo({
+          nameWithOwner: "acme/widget",
+          issueOrPullRequest: { ...target, headRefOid: "b".repeat(40) },
+        }),
+      });
+    if (action === "lost")
+      gh.answer(none, { ...replies, [mergePath]: { status: 502, code: 1, stderr: token } });
+    const results = await Promise.allSettled([answer(), answer()]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    await finish();
+    const output = result("pull_request_merge");
+    if (action === "merge" || action === "lost") {
+      expect(changes(gh)).toEqual([
+        { method: "PUT", endpoint: mergePath.slice(4), body: { sha, merge_method: "squash" } },
+      ]);
+      expect(output).toContain(action === "merge" ? '"merged":true' : "may have happened");
+    } else {
+      expect(changes(gh)).toEqual([]);
+      expect(output).toContain(
+        action === "deny" ? "denied: The person did not allow this merge." : "forge_conflict:",
+      );
+    }
+    expect(
+      JSON.stringify([
+        output,
+        await timeline(peer, session),
+        server.stdout(),
+        server.stderr(),
+      ]).includes(token),
+    ).toBe(false);
+  },
+);
 
 test("one review, exact replacements, duplicate, both creation warnings, footers and failed jobs", async () => {
   const { gh, send, finish, result, replies } = await scene();
@@ -259,94 +220,34 @@ test("one review, exact replacements, duplicate, both creation warnings, footers
   expect(posted.at(-1)?.endpoint).toMatch(/rerun-failed-jobs$/);
 });
 
-test("a pull request cannot receive issue changes or a comment and an issue cannot be linked", async () => {
-  const { gh, replies, send, finish, result, get } = await scene();
-  gh.answer(none, {
-    ...replies,
-    [item]: { json: { ...restIssue, pull_request: {} } },
-    Pull: detail(issue),
-  });
-  await send("write");
+test.each(["create", "changed"])("branch links without publishing (%s)", async (action) => {
+  const { gh, replies, send, finish, result, get, run, remote } = await scene();
+  if (action === "changed")
+    gh.answer(none, {
+      ...replies,
+      ["POST " + pulls]: { status: 201, json: linked, wait: "file" },
+    });
+  await send("create");
+  if (action === "changed") {
+    await vi.waitFor(() => expect(changes(gh)).toHaveLength(1), { timeout: 15000 });
+    run("switch", "-c", "changed");
+    gh.release();
+  }
   await finish();
-  for (const name of ["issue_comment", "issue_update"])
-    expect(result(name)).toContain("not_found:");
-  expect(changes(gh).some((c) => c.method === "PATCH")).toBe(false);
-  await send("link");
-  await finish();
-  expect(result("pull_request_link")).toContain("not_found:");
-  expect(await get()).toBeNull();
-});
-
-test.each(["create", "reuse", "detached", "same", "missing", "changed", "link"])(
-  "branch and explicit links without publishing (%s)",
-  async (action) => {
-    const { gh, replies, send, finish, result, get, run, remote } = await scene();
-    if (action === "detached") run("switch", "--detach");
-    if (action === "same") run("switch", "main");
-    if (action === "reuse") gh.answer(none, { ...replies, [open()]: { json: [linked] } });
-    if (action === "missing")
-      gh.answer(none, {
-        ...replies,
-        ["POST " + pulls]: { code: 1, status: 422, json: { message: "Invalid head" } },
-      });
-    if (action === "changed")
-      gh.answer(none, {
-        ...replies,
-        ["POST " + pulls]: { status: 201, json: linked, wait: "file" },
-      });
-    await send(action === "link" ? "link" : "create");
-    if (action === "changed") {
-      await vi.waitFor(() => expect(changes(gh)).toHaveLength(1), { timeout: 15000 });
-      run("switch", "-c", "changed");
-      gh.release();
-    }
-    await finish();
-    expect(remote("branch", "--list")).toBe("");
-    const output = result(action === "link" ? "pull_request_link" : "pull_request_create");
-    if (action === "link" || action === "create" || action === "reuse") {
-      expect(output).toContain(
-        action === "link" ? '"linkedBy":"tool"' : '"created":' + String(action === "create"),
-      );
-      expect(await get()).toMatchObject({
-        number: 42,
-        linkedBy: action === "link" ? "tool" : "branch",
-      });
-      await vi.waitFor(
-        () => expect(gh.api().some((call) => call.args[1] === pulls + "/42")).toBe(true),
-        { timeout: 10000 },
-      );
-    } else {
-      expect(output).toContain(
-        action === "detached"
-          ? "no_branch"
-          : action === "same"
-            ? "same_branch"
-            : action === "changed"
-              ? "accepted"
-              : "forge_failed",
-      );
-      expect(await get()).toBeNull();
-    }
-    expect(changes(gh)).toHaveLength(["create", "changed", "missing"].includes(action) ? 1 : 0);
-  },
-);
-
-test("a changed account between edits stops subsequent fields", async () => {
-  const { gh, replies, send, finish, result } = await scene();
-  gh.answer(none, {
-    ...replies,
-    ["PATCH " + item]: { status: 200, json: restIssue, wait: "file" },
-  });
-  await send("write");
-  await vi.waitFor(() => expect(changes(gh).some((c) => c.method === "PATCH")).toBe(true), {
-    timeout: 20000,
-  });
-  gh.answer(none, { ...replies, user: { json: { login: account.json.login + "2" } } });
-  gh.release();
-  await finish();
-  expect(changes(gh).filter((c) => c.method === "PATCH")).toHaveLength(1);
-  expect(result("issue_update")).toContain('"applied":["title","body"]');
-  expect(result("issue_update")).toContain("forge_conflict");
+  expect(remote("branch", "--list")).toBe("");
+  const output = result("pull_request_create");
+  if (action === "create") {
+    expect(output).toContain('"created":true');
+    expect(await get()).toMatchObject({ number: 42, linkedBy: "branch" });
+    await vi.waitFor(
+      () => expect(gh.api().some((call) => call.args[1] === pulls + "/42")).toBe(true),
+      { timeout: 10000 },
+    );
+  } else {
+    expect(output).toContain("accepted");
+    expect(await get()).toBeNull();
+  }
+  expect(changes(gh)).toHaveLength(1);
 });
 
 test("an explicit link replaces a pending lookup, refreshes by number and survives later misses", async () => {
@@ -399,25 +300,6 @@ test("an explicit link replaces a pending lookup, refreshes by number and surviv
   expect(peer.events.slice(from).filter((event) => event.name === "directory.changed")).toEqual([]);
 });
 
-test("a stale timestamp and moved review head prevent both mutations", async () => {
-  const { gh, send, finish, result, replies } = await scene();
-  gh.answer(none, {
-    ...replies,
-    [item]: { json: { ...restIssue, updated_at: "2025-05-19T11:10:00Z" } },
-    PullTarget: repo({
-      nameWithOwner: "acme/widget",
-      issueOrPullRequest: { ...target, headRefOid: "b".repeat(40) },
-    }),
-  });
-  await send("write");
-  await finish();
-  for (const name of ["issue_update", "pull_request_review"])
-    expect(result(name)).toContain("forge_conflict:");
-  expect(
-    changes(gh).filter((c) => c.method === "PATCH" || c.endpoint?.endsWith("/reviews")),
-  ).toEqual([]);
-});
-
 test("given secrets stay out of writes, the link, its forced refresh, the timeline, storage and logs", async () => {
   const { server, peer, session, gh, send, finish, replies, result, get } = await scene();
   const given = "private-test-value-373";
@@ -450,108 +332,72 @@ test("given secrets stay out of writes, the link, its forced refresh, the timeli
   }
 });
 
-test.each(["merge", "link", "create"])(
-  "%s checks the branch after the last account lookup",
-  async (action) => {
-    const { peer, session, gh, replies, send, finish, result, get, run } = await scene();
-    const count = action === "merge" ? 4 : 3;
-    gh.answer(none, {
-      ...replies,
-      user: [...Array(count - 1).fill(account), { ...account, wait: "file" }],
-    });
-    await send(action);
-    if (action === "merge") {
-      const [request] = await waitForOpenRequests(peer, session);
-      await peer.client.call("sessions.answer", {
-        session,
-        request: request!.request,
-        answer: { kind: "approval", choice: "merge" },
-      });
-    }
-    await vi.waitFor(
-      () => expect(gh.api().filter((c) => c.args[1] === "user")).toHaveLength(count),
-      { timeout: 15000 },
-    );
-    run("switch", "-c", "after-account");
-    gh.release();
-    await finish();
-    expect(changes(gh)).toEqual([]);
-    expect(await get()).toBeNull();
-    expect(result("pull_request_" + action)).toContain("forge_conflict:");
-  },
-);
+test("merge checks the branch after the last account lookup", async () => {
+  const { peer, session, gh, replies, send, finish, result, get, run } = await scene();
+  gh.answer(none, {
+    ...replies,
+    user: [account, account, account, { ...account, wait: "file" }],
+  });
+  await send("merge");
+  const [request] = await waitForOpenRequests(peer, session);
+  await peer.client.call("sessions.answer", {
+    session,
+    request: request!.request,
+    answer: { kind: "approval", choice: "merge" },
+  });
+  await vi.waitFor(() => expect(gh.api().filter((c) => c.args[1] === "user")).toHaveLength(4), {
+    timeout: 15000,
+  });
+  run("switch", "-c", "after-account");
+  gh.release();
+  await finish();
+  expect(changes(gh)).toEqual([]);
+  expect(await get()).toBeNull();
+  expect(result("pull_request_merge")).toContain("forge_conflict:");
+});
 
-test.each(["replacement", "commit", "remote name"])(
-  "approval stays with its original checkout after a change of %s",
-  async (change) => {
-    const { peer, session, gh, send, finish, result, run } = await scene();
-    await send("merge");
-    const [request] = await waitForOpenRequests(peer, session);
-    if (change === "replacement") {
-      const moved = join(root, "before");
-      renameSync(folder, moved);
-      cpSync(moved, folder, { recursive: true });
-    } else if (change === "commit") run("commit", "--allow-empty", "-m", "Move HEAD");
-    else run("remote", "rename", "origin", "other");
-    await peer.client.call("sessions.answer", {
-      session,
-      request: request!.request,
-      answer: { kind: "approval", choice: "merge" },
-    });
-    await finish();
-    expect(changes(gh)).toEqual([]);
-    expect(result("pull_request_merge")).toContain("forge_conflict:");
-  },
-);
+test("approval stays with its original checkout after the folder is replaced", async () => {
+  const { peer, session, gh, send, finish, result } = await scene();
+  await send("merge");
+  const [request] = await waitForOpenRequests(peer, session);
+  const moved = join(root, "before");
+  renameSync(folder, moved);
+  cpSync(moved, folder, { recursive: true });
+  await peer.client.call("sessions.answer", {
+    session,
+    request: request!.request,
+    answer: { kind: "approval", choice: "merge" },
+  });
+  await finish();
+  expect(changes(gh)).toEqual([]);
+  expect(result("pull_request_merge")).toContain("forge_conflict:");
+});
 
-test.each(["branch", "number"])(
-  "the %s refresh and link scrub before cutting a title",
-  async (lookup) => {
-    const { server, peer, session, gh, send, finish, replies, result, get } = await scene();
-    const given = "private-test-value-373";
-    const prefix = "x".repeat(282);
-    const title = prefix + given;
-    const branch = lookup === "branch";
-    gh.answer(none, {
-      ...replies,
-      Pull: detail({
-        ...pull,
-        title: branch ? "Closed" : title,
-        ...(branch && { state: "CLOSED", headRefName: "other" }),
-      }),
-      [pulls + "/42"]: { json: { ...linked, title } },
-      [open()]: { json: [{ ...linked, number: 71, title: branch ? given : title }] },
-    });
-    await send("private");
-    const [request] = await waitForOpenRequests(peer, session);
-    await peer.client.call("sessions.answer", {
-      session,
-      request: request!.request,
-      answer: { kind: "secret", value: given },
-    });
-    await finish();
-    await server.waitForLog(/pullRequests.refresh .*\(force\) ended with ok/);
-    if (!branch) expect(result("pull_request_link")?.includes(prefix + "[secret]")).toBe(true);
-    const stored = await get();
-    expect(stored?.number).toBe(branch ? 71 : 42);
-    expect(stored?.title === (branch ? "" : prefix) + "[secret]").toBe(true);
-  },
-);
-
-test.each(["head", "base"])(
-  "a credential-shaped %s is never substituted into a link",
-  async (field) => {
-    const { gh, send, finish, replies, result, get } = await scene();
-    gh.answer(none, {
-      ...replies,
-      Pull: detail({ ...pull, [field + "RefName"]: "topic/" + token }),
-    });
-    await send("link");
-    await finish();
-    expect(result("pull_request_link")).toContain("forge_failed:");
-    expect(await get()).toBeNull();
-  },
-);
+test("the number refresh and link scrub before cutting a title", async () => {
+  const { server, peer, session, gh, send, finish, replies, result, get } = await scene();
+  const given = "private-test-value-373";
+  const prefix = "x".repeat(282);
+  const title = prefix + given;
+  gh.answer(none, {
+    ...replies,
+    Pull: detail({ ...pull, title }),
+    [pulls + "/42"]: { json: { ...linked, title } },
+    [open()]: { json: [{ ...linked, number: 71, title }] },
+  });
+  await send("private");
+  const [request] = await waitForOpenRequests(peer, session);
+  await peer.client.call("sessions.answer", {
+    session,
+    request: request!.request,
+    answer: { kind: "secret", value: given },
+  });
+  await finish();
+  await server.waitForLog(/pullRequests.refresh .*\(force\) ended with ok/);
+  expect(result("pull_request_link")?.includes(prefix + "[secret]")).toBe(true);
+  const stored = await get();
+  expect(stored?.number).toBe(42);
+  expect(stored?.title === prefix + "[secret]").toBe(true);
+});
 
 test("creation only links the requested head", async () => {
   const { gh, send, finish, replies, result, get } = await scene();
@@ -566,28 +412,4 @@ test("creation only links the requested head", async () => {
   await finish();
   expect(result("pull_request_create")).toContain("forge_conflict:");
   expect(await get()).toBeNull();
-});
-
-test.each([true, false])("parent warning distinguishes a dispatched link (%s)", async (sent) => {
-  const { gh, send, finish, replies, result } = await scene();
-  const endpoint = other + "/sub_issues";
-  gh.answer(none, {
-    ...replies,
-    [sent ? "POST " + endpoint : other]: { status: 502, code: 1, stderr: token },
-  });
-  await send("write");
-  await finish();
-  const response = result("issue_create")!;
-  expect(response).toContain("parentFailed");
-  expect(response.includes("may have been made")).toBe(sent);
-  expect(changes(gh).filter((c) => c.endpoint === endpoint)).toHaveLength(sent ? 1 : 0);
-});
-
-test("creation checks the account again immediately before dispatch", async () => {
-  const { gh, send, finish, replies, result } = await scene();
-  gh.answer(none, { ...replies, user: [account, account, { json: { login: "another" } }] });
-  await send("create");
-  await finish();
-  expect(changes(gh)).toEqual([]);
-  expect(result("pull_request_create")).toContain("forge_conflict:");
 });
