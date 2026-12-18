@@ -229,6 +229,8 @@ export class OpenCodeSession {
   #failure?: string;
   #closing: Promise<void> | undefined;
   #settled: (() => void) | undefined;
+  #exited = false;
+  #processClosing = false;
 
   #capabilities: AgentCapabilities;
   #models: OpenCodeModels;
@@ -1051,6 +1053,8 @@ export class OpenCodeSession {
   exited(exit: ProcessExit): void {
     this.#models.updated();
     this.#closed = true;
+    this.#exited = true;
+    if (this.#failure === lostTouch && !this.#processClosing) this.#failure = undefined;
     if (this.#turn?.manual && !this.#failure) this.#failure = lostTouch;
     this.#settled?.();
     this.#finishFailure();
@@ -1064,20 +1068,27 @@ export class OpenCodeSession {
     return this.#closing;
   }
 
+  #waitSettled(): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const timer = this.#clock.setTimeout(resolve, 1000);
+      this.#settled = () => {
+        this.#clock.clearTimeout(timer);
+        resolve();
+      };
+    });
+  }
+
   async #close(): Promise<void> {
     if (this.#turn && !this.#closed && !this.#turn.stopping) {
-      await new Promise<void>((resolve) => {
-        const timer = this.#clock.setTimeout(resolve, 1000);
-        this.#settled = () => {
-          this.#clock.clearTimeout(timer);
-          resolve();
-        };
-        this.interrupt();
-      });
+      const waiting = this.#waitSettled();
+      this.interrupt();
+      await waiting;
     }
+    if (this.#failure === lostTouch && !this.#exited) await this.#waitSettled();
     this.#models.updated();
     this.#closed = true;
     this.#server.http.close();
+    this.#processClosing = true;
     await this.#server.process.close();
     this.#finishFailure();
   }
