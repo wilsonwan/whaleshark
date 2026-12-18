@@ -208,7 +208,10 @@ test("abort waits for the quota child and private folder", async () => {
   expect(existsSync(reads())).toBe(false);
   const active = new AbortController();
   const pending = expect(read(active.signal)).rejects.toThrow("Could not read the plan limits.");
-  await vi.waitFor(() => expect(existsSync(reads())).toBe(true), { timeout: 10000, interval: 1 });
+  await vi.waitFor(
+    () => expect(existsSync(reads()) && readFileSync(reads(), "utf8").endsWith("\n")).toBe(true),
+    { timeout: 10000, interval: 1 },
+  );
   active.abort();
   await pending;
   cleaned();
