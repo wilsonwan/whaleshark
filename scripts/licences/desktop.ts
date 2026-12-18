@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { Licence, LicenceList } from "../../apps/web/src/licences/list.ts";
-import { finishEntries, tidy } from "./entries.ts";
+import { finishEntries } from "./entries.ts";
+import { grammarNotices } from "./grammars.ts";
 import { checkNoticesUsed, packageEntry, packageFolders } from "./npm.ts";
 import { nodeEntry, ownLicence, serverEntries } from "./server.ts";
 import { desktopShipped, serverFiles, type Shipped } from "./shipped.ts";
@@ -50,17 +51,11 @@ function grammarsEntry(checkout: string, files: readonly string[]): Licence {
     throw new Error(
       `Shiki's grammars come from tm-grammars ${devDependencies["tm-grammars"]}, and the notices are of ${version}`,
     );
-  const text = tidy(readFileSync(join(dirname(manifest), "NOTICE"), "utf8"));
-  const licensed = new Set(
-    [...text.matchAll(/^Files?:\s+(.+)$/gm)].flatMap(([, names = ""]) =>
-      names.split(",").map((name) => name.trim().replace(/\.json$/, "")),
-    ),
-  );
-  const missing = modules
+  const names = modules
     .filter((file) => !isAlias(file))
-    .map((file) => file.replace(/^.*\/|\.mjs$/g, ""))
-    .filter((name) => !licensed.has(name))
-    .sort();
+    .map((file) => file.replace(/^.*\/|\.mjs$/g, ""));
+  const notice = readFileSync(join(dirname(manifest), "NOTICE"), "utf8");
+  const { text, missing } = grammarNotices(notice, names);
   if (missing.join() !== unlicensedGrammars.join())
     throw new Error(`tm-grammars names no licence for these grammars: ${missing.join(", ")}`);
   return {
@@ -69,7 +64,7 @@ function grammarsEntry(checkout: string, files: readonly string[]): Licence {
     licence: "Various",
     places,
     source: "https://github.com/shikijs/textmate-grammars-themes",
-    covers: ["The grammars in @shikijs/langs"],
+    covers: ["The grammars from @shikijs/langs that Whaleshark uses"],
     note: `Each grammar has the licence of its own project. tm-grammars names none for ${missing.join(", ")}.`,
     text,
   };

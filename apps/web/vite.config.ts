@@ -2,6 +2,7 @@ import react from "@vitejs/plugin-react";
 import tailwind from "@tailwindcss/vite";
 import { defineConfig } from "vite-plus";
 import { licenceList } from "../../scripts/licences/vite-plugin.ts";
+import { withheldGrammars } from "../../scripts/licences/withheld-grammars.ts";
 
 const productionPolicy =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'";
@@ -15,6 +16,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwind(),
+    withheldGrammars(),
     licenceList(),
     {
       name: "production-csp",
