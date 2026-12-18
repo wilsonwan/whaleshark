@@ -4,6 +4,16 @@ packages:
 minimumReleaseAge: 4320
 overrides:
   vite: npm:@voidzero-dev/vite-plus-core@8.4.0
+  "@electron/asar@3.4.1": "4.3.4"
+  "@electron/asar>glob": "14.0.6"
+  "@electron/asar>minimatch": "11.0.10"
+  "glob@14>minimatch": "11.0.10"
+  "@electron/rebuild>node-gyp": "13.2.0"
+  "app-builder-lib>minimatch": "11.0.10"
+  "app-builder-lib>tar": "8.0.2"
+  "node-gyp>tar": "8.0.2"
+  "@electron/universal>minimatch": "11.0.10"
+  "semver@>=7.0.0 <7.8.6": "7.8.6"
 allowBuilds:
   cpu-features: false
   electron: true
