@@ -17,7 +17,7 @@ import {
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { verifyInventory } from "../apps/desktop/src/update/inventory.ts";
+import { verifyPackage } from "../apps/desktop/src/update/inventory.ts";
 import { bundleDir } from "./server-bundle.ts";
 import { describeFile } from "./server-release.ts";
 import { parseServerRelease, releaseListFileName } from "../apps/server/src/bundle/release.ts";
@@ -358,7 +358,7 @@ async function checkWindowsPackage(file?: string) {
       version,
       process.env.WHALESHARK_RELEASE_LIST,
     );
-    await verifyInventory(app, version);
+    await verifyPackage(app, version);
     windowsSmoke(root, process.env.SystemRoot ?? "");
     console.log(`${installer.path} (${installer.size} bytes)`);
   } finally {

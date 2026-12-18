@@ -119,6 +119,7 @@ test.each([
   "scripts/release-key.ts",
   "apps/desktop/release-key.pub",
   "apps/desktop/src/update/signature.ts",
+  "apps/desktop/src/update/signed-list.ts",
   ".node-version",
   ".github/actions/install/action.yml",
 ])("%s sets android", (path) => {

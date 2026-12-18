@@ -1,12 +1,7 @@
 import { compareVersions, parseVersion } from "@whaleshark/protocol";
-import {
-  limits,
-  payload,
-  readSums,
-  signatureName,
-  sumsName,
-} from "../../../../scripts/release-manifest";
+import { limits, payload, signatureName, sumsName } from "../../../../scripts/release-manifest";
 import { signatureLimit, verify } from "./signature";
+import { readSignedList } from "./signed-list";
 import { Missing, releases, Requests, timed, Unreadable, type Receive } from "./requests";
 
 export function release(value: unknown): value is string {
@@ -35,6 +30,10 @@ export interface Offer {
 }
 
 export class Unsigned extends Error {}
+
+function asset(version: string, group: string) {
+  return payload(version).find((file) => file.group === group)!;
+}
 
 function download(version: string, name: string) {
   return releases + "/download/v" + version + "/" + name;
@@ -66,15 +65,13 @@ export function releaseFeed(
         });
         if (!verify(sums, signature.toString(), key).ok) throw new Unsigned();
         try {
-          const manifest = readSums(sums);
-          if (manifest.version !== version) throw new Unreadable();
-          const { digest } = manifest.entries.find((file) => file.group === platform)!;
+          const digests = readSignedList(sums);
+          const digest = digests.get(asset(version, platform).name);
+          if (!digest) throw new Unreadable();
           if (platform === "linux") return { version, digest };
-          return {
-            version,
-            digest,
-            serverDigest: manifest.entries.find((file) => file.group === "list")!.digest,
-          };
+          const serverDigest = digests.get(asset(version, "list").name);
+          if (!serverDigest) throw new Unreadable();
+          return { version, digest, serverDigest };
         } catch {
           throw new Unreadable();
         }
@@ -82,7 +79,7 @@ export function releaseFeed(
     },
     image(offer: Offer, signal: AbortSignal, receive: Receive) {
       if (!newer(offer.version, running)) throw new Unreadable();
-      const { name, limit } = payload(offer.version).find((file) => file.group === platform)!;
+      const { name, limit } = asset(offer.version, platform);
       return timed(signal, 1800000, (stop) =>
         requests.file(download(offer.version, name), stop, limit, receive),
       );

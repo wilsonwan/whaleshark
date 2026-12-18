@@ -2,7 +2,7 @@ import { isRecord } from "../record.ts";
 import {
   checkBundleVersion,
   maxReleaseListBytes,
-  parseServerRelease,
+  parseLaterServerRelease,
   releaseListFileName,
 } from "@whaleshark/server-release";
 import { createHash } from "node:crypto";
@@ -64,7 +64,7 @@ function validPart(part: string) {
   );
 }
 
-function allowedFile(name: string) {
+function packagedFile(name: string) {
   const lower = name.toLowerCase();
   return (
     lower !== "server" &&
@@ -160,7 +160,7 @@ function scan(
             throw new InventoryError("Invalid payload file type, link count or size");
           }
           bytes += Number(file.size);
-          if (bytes > limit || !file.size || !allowedFile(name))
+          if (bytes > limit || !file.size || (!expected && !packagedFile(name)))
             throw new InventoryError("Invalid payload file or total size");
           files.set(name, file);
         }
@@ -215,6 +215,10 @@ function digest(bytes: Buffer) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+function encode(version: string, files: Entry[]) {
+  return Buffer.from(JSON.stringify({ version, files }));
+}
+
 export async function writeInventory(folder: string, version: string, limit = payloadLimit) {
   checkBundleVersion(version, "App version");
   const tree = scan(folder, limit);
@@ -223,7 +227,7 @@ export async function writeInventory(folder: string, version: string, limit = pa
     if (entry) files.push(entry);
     else await setImmediate();
   }
-  const bytes = Buffer.from(JSON.stringify({ version, files }));
+  const bytes = encode(version, files);
   if (bytes.length > inventoryLimit || tree.bytes + bytes.length > limit)
     throw new InventoryError("Inventory or payload too large");
   fs.writeFileSync(inventoryPath(folder, inventoryName), bytes, { flag: "wx", mode: 0o600 });
@@ -271,7 +275,6 @@ function inspect(
       name <= previous ||
       Buffer.byteLength(name) > 512 ||
       !name.split("/").every(validPart) ||
-      !allowedFile(name) ||
       seen.has(name.toLowerCase()) ||
       typeof size !== "number" ||
       !Number.isSafeInteger(size) ||
@@ -287,11 +290,7 @@ function inspect(
     files.set(name, { name, size, sha256 });
   }
   requireLayout(files);
-  if (
-    !bytes.equals(
-      Buffer.from(JSON.stringify({ version: inventory.version, files: [...files.values()] })),
-    )
-  )
+  if (!bytes.equals(Buffer.from(JSON.stringify(inventory))))
     throw new InventoryError("Noncanonical inventory");
   const tree = scan(folder, payloadLimit - bytes.length, mode, files);
   if (key !== undefined) {
@@ -301,7 +300,7 @@ function inspect(
     const list = readBoundedBytes(inventoryPath(folder, listName), maxReleaseListBytes);
     if (
       !parseReleaseKey(carried.toString()).blob.equals(parseReleaseKey(key).blob) ||
-      parseServerRelease(new TextDecoder("utf8", { fatal: true }).decode(list)).version !==
+      parseLaterServerRelease(new TextDecoder("utf8", { fatal: true }).decode(list)).version !==
         version ||
       (serverDigest !== undefined && digest(list) !== serverDigest)
     )
@@ -344,6 +343,17 @@ export async function verifyInventory(
     if (error instanceof InventoryError) throw error;
     throw new InventoryError("Could not read the payload inventory");
   }
+}
+
+/** As `verifyInventory`, and refuses any file or field that this version does not package. */
+export async function verifyPackage(folder: string, version: string) {
+  const verified = await verifyInventory(folder, version);
+  const { files } = inspect(folder, version);
+  if (
+    digest(encode(version, [...files.values()])) !== verified ||
+    ![...files.keys()].every(packagedFile)
+  )
+    throw new InventoryError("Unexpected packaged file or inventory field");
 }
 
 export function verifyInventorySync(folder: string, version: string, key: string, initial = false) {

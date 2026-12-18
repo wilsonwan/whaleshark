@@ -27,38 +27,24 @@ private const val CHUNK = 64 * 1024
 
 private val redirects = setOf(301, 302, 303, 307, 308)
 private val storage = Regex("""https://release-assets\.githubusercontent\.com(?::443)?/[!-~]*""")
-private val digest = Regex("[a-f0-9]{64}")
-private val firstLine = Regex("[a-f0-9]{64}  Whaleshark-([0-9.]{5,11})-x86_64\\.AppImage")
+private val listed = Regex("([a-f0-9]{64}) {2}([a-zA-Z0-9_][a-zA-Z0-9._-]{0,127})")
 
 internal fun apkName(version: String) = "whaleshark-android-$version.apk"
 
-private fun payload(version: String) =
-    listOf(
-        "Whaleshark-$version-x86_64.AppImage",
-        "Whaleshark-Setup-$version-x64.exe",
-        "server-release.json",
-        apkName(version),
-        apkName(version) + ".sha256",
-        "whaleshark-server-$version-linux-arm64.tar.gz",
-        "whaleshark-server-$version-linux-x64.tar.gz",
-    )
-
-/** What `SHA256SUMS` says: the release's version and the lowercase SHA-256 of its APK. */
-internal data class SignedList(val version: String, val apk: String)
-
-/** Reads the exact file that the release workflow writes, or gives null for any other. */
-internal fun readSums(bytes: ByteArray): SignedList? {
+/**
+ * The digests in a release's `SHA256SUMS`, by file name, whatever files the release holds. Gives
+ * null when any line is malformed or names a file twice. Check the signature over [bytes] first.
+ */
+internal fun readSignedList(bytes: ByteArray): Map<String, String>? {
     if (bytes.size > SUMS_LIMIT) return null
     val lines = String(bytes, Charsets.ISO_8859_1).split('\n')
-    val version = firstLine.matchEntire(lines.first())?.groupValues?.get(1)
-    if (version == null || !release(version)) return null
-    val names = payload(version)
-    if (lines.last().isNotEmpty() || lines.size != names.size + 1) return null
-    val digests =
-        names.zip(lines) { name, line ->
-            line.take(64).takeIf { digest.matches(it) && line == "$it  $name" } ?: return null
-        }
-    return SignedList(version, digests[names.indexOf(apkName(version))])
+    if (lines.last().isNotEmpty()) return null
+    val digests = mutableMapOf<String, String>()
+    for (line in lines.dropLast(1)) {
+        val (digest, name) = listed.matchEntire(line)?.destructured ?: return null
+        if (digests.put(name, digest) != null) return null
+    }
+    return digests
 }
 
 private class Missing : Unreadable()
@@ -90,7 +76,7 @@ internal class ReleaseFiles(
                     throw Unsigned()
                 }
             if (!key.signs(sums, signature.decodeToString())) throw Unsigned()
-            readSums(sums)?.takeIf { it.version == version }?.apk ?: throw Unreadable()
+            readSignedList(sums)?.get(apkName(version)) ?: throw Unreadable()
         }
 
     /** Reads the APK of [version]. Throws when it is cut off or over the limit. */

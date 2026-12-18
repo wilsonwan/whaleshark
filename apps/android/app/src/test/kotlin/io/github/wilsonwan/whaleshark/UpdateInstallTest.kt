@@ -170,7 +170,7 @@ class UpdateInstallTest : ShellFixture() {
         assertEquals(emptyList<String>(), updating.web.asked)
         tap("update-download")
         committed()
-        assertEquals(readSums(UpdateExamples.sums)?.apk, phone.digest)
+        assertEquals(UpdateExamples.digest, phone.digest)
         assertEquals(emptyList<File>(), phone.files)
         compose.waitForIdle()
         tag("update-line")
