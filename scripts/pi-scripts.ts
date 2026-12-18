@@ -195,14 +195,23 @@ async function play(script: string, args: string[], history: number) {
   settle();
 }
 
-const models = [
+type StandInModel = {
+  provider: string;
+  id: string;
+  name: string;
+  reasoning: boolean;
+  input: string[];
+  thinkingLevelMap?: Record<string, string | null>;
+};
+
+const models: StandInModel[] = [
   { provider: "example", id: "vision", name: "Vision", reasoning: true, input: ["text", "image"] },
   { provider: "other", id: "reason/v2", name: "Reason", reasoning: true, input: ["text"] },
   { provider: "example", id: "plain", name: "", reasoning: false, input: ["text"] },
   { provider: "bad provider", id: "invalid", name: "Invalid", reasoning: false, input: ["text"] },
 ];
-const levels = ["off", "minimal", "low", "medium", "high"];
-const leveledModels = [
+const allLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const leveledModels: StandInModel[] = [
   ...models,
   {
     provider: "other",
@@ -213,7 +222,36 @@ const leveledModels = [
     thinkingLevelMap: { off: null, minimal: null, low: null, medium: null, max: "max" },
   },
 ];
+const withoutOffModels: StandInModel[] = models.map((model) =>
+  model.id === "vision"
+    ? {
+        ...model,
+        thinkingLevelMap: { off: null, minimal: null, medium: null, max: "max" },
+      }
+    : model,
+);
 const savedLevels: Readonly<Record<string, string>> = { vision: "high", "reason/v2": "low" };
+
+function supportedLevels(model: StandInModel) {
+  if (!model.reasoning) return ["off"];
+  return allLevels.filter((level) => {
+    const mapped = model.thinkingLevelMap?.[level];
+    if (mapped === null) return false;
+    return level === "xhigh" || level === "max" ? mapped !== undefined : true;
+  });
+}
+
+function clampLevel(model: StandInModel, level: string) {
+  const available = supportedLevels(model);
+  if (available.includes(level)) return level;
+  const requested = allLevels.indexOf(level);
+  if (requested === -1) return available[0] ?? "off";
+  for (let i = requested; i < allLevels.length; i++)
+    if (available.includes(allLevels[i]!)) return allLevels[i]!;
+  for (let i = requested - 1; i >= 0; i--)
+    if (available.includes(allLevels[i]!)) return allLevels[i]!;
+  return available[0] ?? "off";
+}
 
 function levelAfterSwitch(id: string, current: string) {
   return savedLevels[id] ?? (id === "lofty" && current !== "max" ? "high" : current);
@@ -311,9 +349,17 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
   }
   const argument = (name: string) =>
     args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
-  let model = models.find((m) => m.provider + "/" + m.id === argument("--model")) ?? models[0]!;
-  let thinkingLevel = argument("--thinking") ?? (model.reasoning ? "medium" : "off");
-  const offered = scenario === "levels" ? leveledModels : models;
+  const offered =
+    scenario === "levels"
+      ? leveledModels
+      : scenario.startsWith("no-off")
+        ? withoutOffModels
+        : models;
+  let model = offered.find((m) => m.provider + "/" + m.id === argument("--model")) ?? offered[0]!;
+  let thinkingLevel = clampLevel(
+    model,
+    argument("--thinking") ?? (model.reasoning ? "medium" : "off"),
+  );
   if (scenario === "levels") thinkingLevel = levelAfterSwitch(model.id, thinkingLevel);
   let stats = 0;
   let prompt: RecordData = {};
@@ -512,7 +558,10 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
             id: scenario === "late-dialog" ? "q" : null,
           };
         if (scenario === "late-retry") event = { type: "auto_retry_start" };
-        if (scenario === "late-level") event = { type: "thinking_level_changed", level: "high" };
+        if (scenario === "late-level" || scenario === "no-off-level-change")
+          event = { type: "thinking_level_changed", level: "high" };
+        if (scenario === "late-same-level" || scenario === "no-off-same-level")
+          event = { type: "thinking_level_changed", level: thinkingLevel };
       }
       process.stdout.write(
         JSON.stringify(response) + "\n" + (event ? JSON.stringify(event) + "\n" : ""),
@@ -555,15 +604,15 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
         respond({
           models:
             title && scenario !== "unpriced"
-              ? models.map((model, index) => ({
+              ? offered.map((model, index) => ({
                   ...model,
-                  cost: { input: 1, output: [5, 0, 2, 0][index] },
+                  cost: { input: 1, output: [5, 0, 2, 0][index] ?? 1 },
                 }))
               : offered,
         });
         break;
       case "get_available_thinking_levels":
-        respond({ levels });
+        respond({ levels: supportedLevels(model) });
         break;
       case "get_commands":
         respond({ commands: args.includes("--approve") ? commands : commands.slice(1) });
@@ -577,15 +626,18 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
         else {
           model = target;
           if (scenario === "levels") thinkingLevel = levelAfterSwitch(model.id, thinkingLevel);
+          thinkingLevel = clampLevel(model, thinkingLevel);
           respond(model);
         }
         break;
       }
-      case "set_thinking_level":
-        thinkingLevel = String(record.level);
-        send("thinking_level_changed", { level: thinkingLevel });
+      case "set_thinking_level": {
+        const previous = thinkingLevel;
+        thinkingLevel = clampLevel(model, String(record.level));
+        if (thinkingLevel !== previous) send("thinking_level_changed", { level: thinkingLevel });
         respond();
         break;
+      }
       case "steer":
         if (prompt.message === "ask-timeout hold" && record.message === "finish") {
           respond({ disposition: "handled" });

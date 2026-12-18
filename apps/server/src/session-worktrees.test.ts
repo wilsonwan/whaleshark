@@ -27,9 +27,11 @@ import {
   uncheckedRemovalMessage,
   worktreeStartsBusyMessage,
 } from "./session-worktrees.ts";
+import { piAdapter } from "./pi.ts";
 import { defaultSettings } from "./settings.ts";
 import { memoryDatabase } from "./test-connection.ts";
 import { TestClock } from "./test-sessions.ts";
+import { piStandIn } from "./test-setups.ts";
 import { sessionTools } from "./tools/session-tools.ts";
 import { presenceLimitMs, systemPresenceFiles, type PresenceFiles } from "./worktree-presence.ts";
 import { waitForStep, watchedClock } from "./worktree-test-support.ts";
@@ -1124,6 +1126,19 @@ describe("the name of an automatic branch", () => {
       expect([...scene.failed, ...restarted.failed]).toEqual([]);
     },
   );
+
+  test("a semantic name from Pi replaces the fallback branch when it answers in time", async () => {
+    const pi = piAdapter(() => piStandIn(undefined, 0, "semantic"));
+    const scene = await open({ branchName: pi.branchName!.bind(pi) });
+    await scene.call("settings.update", { branchNaming: "semantic" });
+    const id = await scene.start({ hint: "修复登录" });
+    expect((await scene.data(id)).worktree).toEqual({ branch: "feat/add-search", state: "ready" });
+    expect((await scene.details(id)).branch).toBe("feat/add-search");
+    expect(branches()).toEqual(["feat/add-search", "main"]);
+    expect(scene.logs).toContain(
+      `Started session ${id} in a new worktree on the branch "feat/add-search"`,
+    );
+  });
 
   test("gets a suffix when it is taken, and keeps its own name when the model gives the same", async () => {
     let answer = "add-search";

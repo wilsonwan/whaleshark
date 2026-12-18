@@ -1,8 +1,7 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, vi } from "vite-plus/test";
 import { piAdapter } from "./pi.ts";
-import { titleModel } from "./pi-models.ts";
 import { piStandIn } from "./test-setups.ts";
 import { TitleQueue } from "./title-queue.ts";
 import { TestClock } from "./test-sessions.ts";
@@ -10,38 +9,15 @@ import { useSessionServers, home, dataDir, root, isRunning } from "./test-sessio
 
 useSessionServers();
 
-test("prices use output, input, then Pi order on the initial provider", () => {
-  const model = { provider: "p", id: "default" };
-  const row = (id: string, output: unknown, input: unknown) => ({
-    provider: "p",
-    id,
-    cost: { output, input },
-  });
-  const rows = [row("high", 2, 0), row("cheaper", 1, 8), row("first", 1, 2), row("tie", 1, 2)];
-  expect(titleModel({ model }, rows)).toBe("p/first");
-  const image = { ...row("picture", 0, 0), input: ["image"] };
-  expect(titleModel({ model }, [image, { ...rows[0], input: ["image", "text"] }])).toBe("p/high");
-  const invalid: unknown[] = [
-    image,
-    { ...image, input: [] },
-    { ...image, input: "text" },
-    null,
-    model,
-    { ...row("free", 0, 0), provider: "other" },
-    row("x".repeat(99), 0, 0),
-    row("", 0, 0),
-    row("bad name", 0, 0),
-  ];
-  for (const price of [-1, NaN, Infinity, "0", null, undefined])
-    invalid.push(row("bad", price, 0), row("bad", 0, price));
-  expect(titleModel({ model }, invalid)).toBeUndefined();
-  const id = "x".repeat(98);
-  expect(titleModel({ model }, [...invalid, row(id, 0, 0)])).toBe("p/" + id);
-  expect(titleModel({}, rows)).toBeUndefined();
-});
-
 const adapter = (scenario: string) => piAdapter(() => piStandIn(undefined, 0, scenario));
-function calls(): { pid: number; folder: string }[] {
+function calls(): {
+  pid: number;
+  folder: string;
+  model?: string;
+  thinkingLevel?: string;
+  points?: number;
+  args?: string[];
+}[] {
   const path = join(home, "title-calls");
   return existsSync(path)
     ? readFileSync(path, "utf8")
@@ -71,7 +47,7 @@ test("a title runs Pi isolated, accepts unicode output and counts code points", 
   expect(calls()).toHaveLength(1);
   expect(call).toMatchObject({
     points: 2000,
-    model: "example/plain",
+    model: "example/vision",
     thinkingLevel: "off",
     args: [
       "--mode",
@@ -89,6 +65,20 @@ test("a title runs Pi isolated, accepts unicode output and counts code points", 
   expect(isRunning(call!.pid)).toBe(false);
 });
 
+test("a title uses the default model and its lowest offered level when it has no off", async () => {
+  expect(await write("no-off")).toContain("Task ");
+  const [call] = calls();
+  expect(calls()).toHaveLength(1);
+  expect(call).toMatchObject({ model: "example/vision", thinkingLevel: "low" });
+  expect(call.model).not.toBe("other/reason/v2");
+});
+
+test("a level event at the asked level is allowed, and another level fails the title", async () => {
+  expect(await write("no-off-same-level")).toContain("Task ");
+  expect(calls().at(-1)).toMatchObject({ model: "example/vision", thinkingLevel: "low" });
+  await expect(write("no-off-level-change")).rejects.toThrow("Pi could not write a title.");
+});
+
 test("a branch name is asked for like a title", async () => {
   const name = await adapter("early").branchName!({
     text: "Add search",
@@ -102,14 +92,37 @@ test("a branch name is asked for like a title", async () => {
   expect(calls()).toHaveLength(1);
 });
 
-test.each(["unpriced", "late-dialog", "bad-text", "aborted", "error"])(
+test.each(["no-default", "late-dialog", "bad-text", "aborted", "error", "late-level"])(
   "title fails on %s",
   async (scenario) => {
     await expect(write(scenario)).rejects.toThrow();
     if (scenario === "late-dialog") expect(existsSync(join(home, "title-cancelled"))).toBe(true);
-    expect(calls()).toHaveLength(scenario === "unpriced" ? 0 : 1);
+    expect(calls()).toHaveLength(scenario === "no-default" ? 0 : 1);
   },
 );
+
+test("a title and a branch name leave Pi's saved defaults alone", async () => {
+  const settings = join(home, ".pi/agent/settings.json");
+  mkdirSync(join(home, ".pi/agent"), { recursive: true });
+  writeFileSync(settings, '{"defaultProvider":"example","defaultModel":"vision"}');
+  expect(await write("normal")).toContain("Task ");
+  const name = await adapter("semantic").branchName!({
+    text: "Add search",
+    instructions: "Name a branch for the message.",
+    env: { HOME: home },
+    folder: root,
+    signal: AbortSignal.timeout(5000),
+    processes: { add() {}, remove() {} },
+  });
+  expect(name).toBe("feat/add-search");
+  expect(readFileSync(settings, "utf8")).toBe(
+    '{"defaultProvider":"example","defaultModel":"vision"}',
+  );
+  expect(calls()).toMatchObject([
+    { model: "example/vision", thinkingLevel: "off" },
+    { model: "example/vision", thinkingLevel: "off" },
+  ]);
+});
 
 test("the queue ends a hung title at the deadline from send", async () => {
   mkdirSync(dataDir);

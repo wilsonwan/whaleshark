@@ -85,6 +85,8 @@ export async function testTitle(
     case "hang":
       setInterval(() => {}, 60_000);
       return new Promise<never>(() => {});
+    case "semantic":
+      return "feat/add-search";
     default:
       return "Task " + text.trim().split(/\s+/u).slice(0, 7).join(" ");
   }
