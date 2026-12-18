@@ -199,31 +199,8 @@ async function probe<T>(
   }
 }
 
-export function titleModel(state: Fields, rows: unknown[]) {
-  const start = identity(state.model);
-  if (!start) return;
-  const { provider } = modelParts(start.id);
-  let best: { id: string; output: number; input: number } | undefined;
-  for (const row of rows) {
-    if (!fields(row) || row.provider !== provider || !fields(row.cost)) continue;
-    if (row.input !== undefined && (!Array.isArray(row.input) || !row.input.includes("text")))
-      continue;
-    const model = identity(row);
-    if (!model) continue;
-    const { output, input } = row.cost;
-    if (
-      typeof output !== "number" ||
-      typeof input !== "number" ||
-      !Number.isFinite(output) ||
-      !Number.isFinite(input) ||
-      output < 0 ||
-      input < 0
-    )
-      continue;
-    if (!best || output < best.output || (output === best.output && input < best.input))
-      best = { id: model.id, output, input };
-  }
-  return best?.id;
+export function lowestThinkingLevel(values: unknown[]) {
+  return thinkingLevels(values)[0]?.id;
 }
 
 export async function available(rpc: PiRpc) {

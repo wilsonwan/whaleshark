@@ -569,6 +569,14 @@ export class PiConversation {
         active?.turn.notice("Whaleshark could not show a Pi extension question and cancelled it.");
       return true;
     }
+    if (record.type === "agent_start" || record.type === "turn_start") {
+      if (active && !active.ending && active.phase !== "starting") {
+        this.#workStarted(active);
+        this.#observe(active);
+      }
+      return true;
+    }
+    if (record.type === "agent_end") return true;
     if (!active || active.ending) {
       if (!this.#number) return false;
       this.#late++;
@@ -579,11 +587,6 @@ export class PiConversation {
       return typeof record.message === "string" && active.turn.notice(record.message);
     }
     if (active.phase === "starting") return false;
-    if (record.type === "agent_start" || record.type === "turn_start") {
-      this.#workStarted(active);
-      this.#observe(active);
-      return false;
-    }
     if (record.type === "agent_settled") {
       if (active.manual || typeof record.aborted !== "boolean") return false;
       if (active.phase === "prompt") {

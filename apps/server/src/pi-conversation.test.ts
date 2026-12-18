@@ -94,9 +94,20 @@ test("a malformed response or event never consumes a valid reply or the next tur
     "turn-ended",
   ]);
   expect(events[1]).not.toEqual(events[3]);
-  expect(drops).toHaveLength(11);
+  expect(drops).toHaveLength(10);
   expect(raw).toContain("{");
   expect(logs).toEqual(["Dropped 2 Pi records after turn 1 ended"]);
+});
+
+test("normal Pi agent records stay out of drops and logs, while unknown records are still logged", () => {
+  const { running, send, drops, raw } = fixture();
+  running();
+  for (const type of ["agent_start", "turn_start", "agent_end"]) send({ type });
+  expect(drops).toEqual([]);
+  expect(raw.some((line) => "piDropped" in (JSON.parse(line) as object))).toBe(false);
+  send({ type: "unknown" });
+  expect(drops).toEqual(['a Pi record "unknown"']);
+  expect(raw.map((line) => JSON.parse(line))).toContainEqual({ piDropped: "unknown" });
 });
 
 test("stop before the prompt, during acceptance and during settlement ends only once", () => {

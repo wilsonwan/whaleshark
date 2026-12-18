@@ -54,7 +54,7 @@ export interface AgentAdapter {
    * takes a message with a recording, and the adapter refuses it for a model that does not.
    */
   readonly modelAudio?: boolean;
-  /** One call to the cheapest model, without tools. Rejects with a message for people and ends its process on abort. */
+  /** One call to the agent's title model, without tools. Rejects with a message for people and ends its process on abort. */
   title?(options: TitleOptions): Promise<string>;
   /** The same for a branch's name. `instructions` say what to write about the text. */
   branchName?(options: TitleOptions & { instructions: string }): Promise<string>;

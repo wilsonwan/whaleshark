@@ -1,6 +1,6 @@
 import type { TitleOptions } from "./adapter.ts";
 import { startAgentProcess, killGraceMs } from "./agent-process.ts";
-import { available, PiSelection, titleModel } from "./pi-models.ts";
+import { lowestThinkingLevel, PiSelection, selection } from "./pi-models.ts";
 import type { PiProgram } from "./pi-program.ts";
 import { dialog, fields, PiLines, PiRpc } from "./pi-rpc.ts";
 import { prefix } from "./session-title.ts";
@@ -50,6 +50,7 @@ export async function piTitle(
   let invalid = false;
   let selecting = false;
   let confirmed = false;
+  let askedLevel: string | undefined;
   let prompted = false;
   let cancelled = false;
   let ended!: () => void;
@@ -83,7 +84,10 @@ export async function piTitle(
         if (!prompted || record.aborted !== false) fail();
         else settle(true);
       } else if (
-        (confirmed && record.type === "thinking_level_changed" && record.level !== "off") ||
+        (confirmed &&
+          askedLevel !== undefined &&
+          record.type === "thinking_level_changed" &&
+          record.level !== askedLevel) ||
         record.type === "auto_retry_start" ||
         record.type === "auto_retry_end" ||
         record.type === "compaction_start" ||
@@ -126,11 +130,22 @@ export async function piTitle(
     signal.throwIfAborted();
     const state = await rpc.request("get_state");
     if (!state.success || !fields(state.data)) throw new Error(failed);
-    const id = titleModel(state.data, await available(rpc));
-    if (!id) throw new Error(failed);
+    const defaults = selection(state.data);
+    if (!defaults) throw new Error(failed);
+    const offered = await rpc.request("get_available_thinking_levels");
+    if (
+      !offered.success ||
+      !fields(offered.data) ||
+      !Array.isArray(offered.data.levels) ||
+      (askedLevel = lowestThinkingLevel(offered.data.levels)) === undefined
+    )
+      throw new Error(failed);
     const choice = new PiSelection(rpc, fail);
     selecting = true;
-    if ((await choice.switch({ id, level: "off" })).outcome !== "switched" || invalid)
+    if (
+      (await choice.switch({ id: defaults.id, level: askedLevel })).outcome !== "switched" ||
+      invalid
+    )
       throw new Error(failed);
     const message = [instructions, JSON.stringify(prefix(text, 2000))].join("\n");
     prompted = true;
