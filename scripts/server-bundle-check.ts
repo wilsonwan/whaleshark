@@ -23,9 +23,9 @@ import { ClientConnection, type Hello } from "../packages/protocol/src/index.ts"
 import { serverApp } from "../apps/server/src/app.ts";
 import { checkServer } from "../apps/server/src/check.ts";
 import {
-  hashFile,
   readManifest,
   verifyBundle,
+  type BundleArch,
   type BundleManifest,
 } from "../apps/server/src/bundle/manifest.ts";
 import {
@@ -39,15 +39,12 @@ import { terminalsSocketName } from "../apps/server/src/terminals/host-protocol.
 import { systemSessionClock } from "../apps/server/src/timeline.ts";
 import { quote } from "../apps/server/src/log.ts";
 import { programBeside, socketFileName } from "../apps/server/src/paths.ts";
-import { bundleProblem, maxBundleBytes } from "./bundle-problems.ts";
+import { keptPackages } from "../apps/server/src/bundle/native.ts";
+import { bundleProblem, maxBundleBytes, noticesFileName } from "./bundle-problems.ts";
+import { licenceText, tidy } from "./licences/entries.ts";
+import { ownLicence } from "./licences/server.ts";
 import { readNodeRuntime } from "./node-runtime.ts";
-import {
-  bundleDir,
-  bundlePlatforms,
-  checkoutRoot,
-  machinePlatform,
-  metaphoneLicense,
-} from "./server-bundle.ts";
+import { bundleDir, bundlePlatforms, checkoutRoot, machinePlatform } from "./server-bundle.ts";
 import { processEnded } from "./server-tarball.ts";
 
 const maxCaptured = 64 * 1024;
@@ -94,6 +91,22 @@ export function builtEngineProgram(bundle: string): string {
     );
   }
   return located;
+}
+
+/** The first reason the licences in the bundle's top folder do not cover what the bundle holds. */
+function noticesProblem(bundle: string, arch: BundleArch): string | undefined {
+  const read = (name: string) => {
+    const path = join(bundle, name);
+    return existsSync(path) ? tidy(readFileSync(path, "utf8")) : "";
+  };
+  if (read("NODE-LICENSE") !== licenceText("node.txt"))
+    return "The licence of Node in scripts/licences/texts/node.txt is not the one in the bundle";
+  const notices = read(noticesFileName);
+  if (!notices.includes(ownLicence(checkoutRoot)))
+    return `${noticesFileName} does not hold Whaleshark's licence`;
+  const named = new Set(notices.split(/[\s,]+/));
+  const missing = keptPackages(arch).find(({ name }) => !named.has(name));
+  return missing && `${noticesFileName} does not name ${missing.name}`;
 }
 
 /**
@@ -405,10 +418,9 @@ export async function checkServerBundle(options: {
       `ok: the bundle is for ${platform.arch}, holds no file for another platform, and is under the size limit`,
     );
 
-    const notice = manifest.files.find((file) => file.path === "DOUBLE-METAPHONE-LICENSE");
-    if (!notice || hashFile(metaphoneLicense(checkoutRoot), notice.size) !== notice.sha256) {
-      throw new Error("The bundle must include the full Double Metaphone licence");
-    }
+    const unnoticed = noticesProblem(copy, manifest.arch);
+    if (unnoticed !== undefined) throw new Error(unnoticed);
+    log("ok: the bundle carries the licences of Node and of every package in it");
 
     const releaseFile = await checkReleaseFile(options.bundle, manifest, join(root, "release"));
     log(`ok: ${releaseFile} unpacks to one folder that matches the bundle's manifest`);

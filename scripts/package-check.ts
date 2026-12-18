@@ -84,6 +84,12 @@ function archiveReader() {
   };
 }
 
+function checkElectronLicences(app: string) {
+  for (const name of ["LICENSE.electron.txt", "LICENSES.chromium.html"])
+    if (!statSync(join(app, name), { throwIfNoEntry: false })?.size)
+      throw new Error(`The package holds no ${name}`);
+}
+
 function checkLayout(app: string, windows = false) {
   const resources = join(app, "resources");
   const archive = join(resources, "app.asar");
@@ -91,6 +97,7 @@ function checkLayout(app: string, windows = false) {
   checkArchive(asar.listPackage(archive), windows);
   if (readdirSync(join(app, "locales")).join() !== "en-US.pak")
     throw new Error("Expected only en-US");
+  checkElectronLicences(app);
   return { resources, archive, asar };
 }
 

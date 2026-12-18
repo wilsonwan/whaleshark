@@ -3,7 +3,7 @@ import { useDesktop } from "../connection/ServerSetup";
 import { useFacts } from "../help/facts";
 import { openLogs, useLogsFailure } from "../help/logs";
 import { detailsText } from "../help/report";
-import { closeSettings } from "../shell/overlays";
+import { closeSettings, showSettingsPage } from "../shell/overlays";
 import { openGettingStarted } from "../start/progress";
 import { Button } from "../ui/Button";
 import { UpdateSettings } from "../update/Updates";
@@ -29,6 +29,13 @@ export function AboutPage() {
       )}
       <UpdateSettings />
       <HelpGroup />
+      <SettingsGroup title="Legal">
+        <SettingsRow
+          name="Open source licences"
+          description="The software and other work in Whaleshark, with the licence of each."
+          control={() => <Button onClick={() => showSettingsPage("licences")}>Open</Button>}
+        />
+      </SettingsGroup>
     </SettingsPageBody>
   );
 }

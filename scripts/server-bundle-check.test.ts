@@ -3,7 +3,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
-  readFileSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -14,7 +13,16 @@ import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import type { BundleManifest } from "../apps/server/src/bundle/manifest.ts";
 import { encodeMessage, preamble, protocolMajor } from "../packages/protocol/src/index.ts";
-import { bundleDir, bundlePlatforms, machinePlatform, writeManifest } from "./server-bundle.ts";
+import { keptPackages } from "../apps/server/src/bundle/native.ts";
+import { licenceText } from "./licences/entries.ts";
+import { ownLicence } from "./licences/server.ts";
+import {
+  bundleDir,
+  bundlePlatforms,
+  checkoutRoot,
+  machinePlatform,
+  writeManifest,
+} from "./server-bundle.ts";
 import {
   attachOkLine,
   builtEngineProgram,
@@ -52,19 +60,19 @@ function put(base: string, files: Record<string, string | Buffer>): void {
   }
 }
 
+const notices = [
+  ownLicence(checkoutRoot),
+  ...keptPackages(machineArch).map(({ name }) => name),
+].join("\n");
+
 async function standInBundle(
   printed: string,
   extra: Record<string, string | Buffer> = {},
-  includeLicence = true,
 ): Promise<BundleManifest> {
   put(bundle, {
     node: `#!/bin/sh\necho "$@" >> '${mark}'\nif [ "$1" = --version ]; then echo ${printed}; exit 0; fi\necho "stand-in failure" >&2\nexit 3\n`,
-    "NODE-LICENSE": "licence",
-    ...(includeLicence && {
-      "DOUBLE-METAPHONE-LICENSE": readFileSync(
-        new URL("../apps/server/node_modules/double-metaphone/license", import.meta.url),
-      ),
-    }),
+    "NODE-LICENSE": licenceText("node.txt"),
+    "NOTICES.txt": notices,
     "package.json": "{}",
     "lib/main.js": "export {};",
     "lib/engine-program.js": "export {};",
@@ -95,15 +103,12 @@ const check = (maxBytes?: number) => {
 
 const leftovers = () => readdirSync(root).filter((name) => name.startsWith("wsb-"));
 
-test("a missing Double Metaphone licence fails before any bundle program runs", async () => {
-  await standInBundle("v26.15.0", {}, false);
-  await expect(check().done).rejects.toThrow("Double Metaphone licence");
-  expect(readdirSync(root)).not.toContain("mark");
-});
-
-test("a partial Double Metaphone licence fails before any bundle program runs", async () => {
-  await standInBundle("v26.15.0", { "DOUBLE-METAPHONE-LICENSE": "MIT" });
-  await expect(check().done).rejects.toThrow("Double Metaphone licence");
+test.each([
+  ["a package without a notice", { "NOTICES.txt": notices.replace("koffi\n", "\n") }, "koffi"],
+  ["another licence of Node", { "NODE-LICENSE": "MIT" }, "node.txt"],
+])("%s fails before any bundle program runs", async (_name, files, named) => {
+  await standInBundle("v26.15.0", files);
+  await expect(check().done).rejects.toThrow(named);
   expect(readdirSync(root)).not.toContain("mark");
 });
 
@@ -213,7 +218,7 @@ test("a node that prints another version fails, with both versions", async () =>
   await standInBundle("v1.0.0");
   const { done, lines } = check();
   await expect(done).rejects.toThrow(/"v1\.0\.0".*v26\.15\.0/);
-  expect(lines.filter((line) => line.startsWith("ok:"))).toHaveLength(3);
+  expect(lines.filter((line) => line.startsWith("ok:"))).toHaveLength(4);
   expect(leftovers()).toEqual([]);
 });
 

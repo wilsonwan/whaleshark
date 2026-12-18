@@ -12,8 +12,8 @@ import type { SourceState } from "../sessions/data";
 import type { Project } from "../sessions/model";
 import { actOnOpenSession } from "../sessions/open-actions";
 import { snoozeChoices } from "../sessions/RowMenu";
-import { closePalette, openSettings } from "../shell/overlays";
-import type { SettingsItem } from "../settings/search";
+import { closePalette } from "../shell/overlays";
+import { openSetting, type SettingsItem } from "../settings/search";
 import { getAppearance, setAppearance, type Appearance } from "../theme/appearance";
 import type { AutomationName } from "./automations";
 
@@ -102,14 +102,15 @@ export function projectGroups(state: SourceState | undefined): ChoiceGroup[] {
   }));
 }
 
-export function settingChoice({ page, name }: SettingsItem): Choice {
+export function settingChoice(item: SettingsItem): Choice {
+  const { page, name } = item;
   return {
     key: `setting:${page}:${name}`,
     title: name,
     detail: "Setting",
     icon: <Settings aria-hidden className={iconClass} strokeWidth={1.75} />,
     run: () => {
-      openSettings(page, name);
+      openSetting(item);
       closePalette();
     },
   };

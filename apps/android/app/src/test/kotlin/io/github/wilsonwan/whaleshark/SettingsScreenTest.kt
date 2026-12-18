@@ -55,6 +55,54 @@ class SettingsScreenTest : ShellFixture() {
     }
 
     @Test
+    fun theLicencesCanBeSearchedAndReadInFull() = runTest {
+        connected()
+        tap("side-sheet-open")
+        tap("settings-open")
+        tag("settings-search").performTextInput("licences")
+        tap("settings-about")
+        tag("about-licences").performScrollTo().performClick()
+        awaitTag("licence-AndroidX")
+        tag("licences-search").performTextInput("ktor-io bsl")
+        text("No matching licences").assertExists()
+        tag("licences-search").performTextReplacement("ktor-io")
+        tag("licence-AndroidX").assertDoesNotExist()
+        tag("licence-Whaleshark").assertExists()
+        tap("licence-Ktor")
+        awaitTag("licence-text")
+        tag("licence-text").assertTextContains("Apache License", substring = true)
+        text("io.ktor:ktor-io-jvm").assertExists()
+    }
+
+    @Test
+    fun aLicenceLosesItsLineWrapsButKeepsItsParagraphsItemsAndCopyrightLines() {
+        val text =
+            """
+            Copyright 2024 The First Authors of This Example
+            Copyright 2025 The Second Authors of This Example
+
+                Use it under these two conditions, which hold for
+                every copy:
+                1. Keep this notice in each of the copies you make,
+                   and in their documentation.
+                2. Ask nobody.
+            """
+                .trimIndent()
+        assertEquals(
+            """
+            Copyright 2024 The First Authors of This Example
+            Copyright 2025 The Second Authors of This Example
+
+            Use it under these two conditions, which hold for every copy:
+            1. Keep this notice in each of the copies you make, and in their documentation.
+            2. Ask nobody.
+            """
+                .trimIndent(),
+            text.withoutLineWraps(),
+        )
+    }
+
+    @Test
     fun aServerSettingIsSavedAndShownWithoutAnAppliesToChoice() = runTest {
         val fake = connected(FakeMachine.settings())
         openSettings("new-sessions")

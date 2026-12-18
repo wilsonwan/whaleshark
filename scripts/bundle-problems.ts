@@ -6,10 +6,12 @@ import type { BundlePlatform } from "./server-bundle.ts";
 
 export const maxBundleBytes = 256 * 1024 * 1024;
 
+export const noticesFileName = "NOTICES.txt";
+
 const topLevelFiles: ReadonlySet<string> = new Set([
   "node",
   "NODE-LICENSE",
-  "DOUBLE-METAPHONE-LICENSE",
+  noticesFileName,
   "package.json",
   "bundle.json",
 ]);
