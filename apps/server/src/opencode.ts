@@ -229,6 +229,7 @@ export class OpenCodeSession {
   #failure?: string;
   #closing: Promise<void> | undefined;
   #settled: (() => void) | undefined;
+  #invokingClose = false;
 
   #capabilities: AgentCapabilities;
   #models: OpenCodeModels;
@@ -1048,10 +1049,21 @@ export class OpenCodeSession {
     );
   }
 
+  #exitFromOurClose(exit: ProcessExit): boolean {
+    const closed = this.#server.process.closedProcess?.(exit);
+    if (closed !== undefined) return closed;
+    if (this.#invokingClose) return true;
+    return this.#closing !== undefined && (exit.signal === "SIGTERM" || exit.signal === "SIGKILL");
+  }
+
   exited(exit: ProcessExit): void {
     this.#models.updated();
     this.#closed = true;
-    if (this.#turn?.manual && !this.#failure) this.#failure = lostTouch;
+    const stop = this.#turn?.stopping ?? false;
+    const crash = this.#failure === lostTouch && !stop && !this.#exitFromOurClose(exit);
+    if (crash) this.#failure = undefined;
+    if (stop && !this.#failure) this.#failure = lostTouch;
+    if (this.#turn?.manual && !this.#failure && !crash) this.#failure = lostTouch;
     this.#settled?.();
     this.#finishFailure();
     this.#turn?.mapping.usage.report();
@@ -1078,7 +1090,14 @@ export class OpenCodeSession {
     this.#models.updated();
     this.#closed = true;
     this.#server.http.close();
-    await this.#server.process.close();
+    let closing: Promise<void>;
+    this.#invokingClose = true;
+    try {
+      closing = this.#server.process.close();
+    } finally {
+      this.#invokingClose = false;
+    }
+    await closing;
     this.#finishFailure();
   }
 

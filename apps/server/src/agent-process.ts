@@ -111,6 +111,9 @@ export class AgentProcess {
   #ended: Promise<void>;
   #hasEnded = false;
   #closing: Promise<void> | undefined;
+  #exitObserved = false;
+  #closeBeforeExit = false;
+  #sentSignals = new Set<string>();
 
   constructor(child: ChildProcess, options: AgentProcessOptions) {
     this.#child = child;
@@ -171,6 +174,7 @@ export class AgentProcess {
     child.stderr?.setEncoding("utf8").on("data", (text: string) => stderr.push(text));
     let destroyTimer: unknown;
     child.once("exit", () => {
+      this.#exitObserved = true;
       void this.close();
       destroyTimer = this.#clock.setTimeout(() => {
         child.stdout?.destroy();
@@ -228,8 +232,14 @@ export class AgentProcess {
    * left. It can be called any number of times, never fails, and resolves once the process ended.
    */
   close(): Promise<void> {
+    if (!this.#exitObserved) this.#closeBeforeExit = true;
     this.#closing ??= this.#close();
     return this.#closing;
+  }
+
+  /** Whether `close()` was called while the process ran and its exit matches a signal sent then. */
+  closedProcess(exit: ProcessExit): boolean {
+    return this.#closeBeforeExit && exit.signal !== null && this.#sentSignals.has(exit.signal);
   }
 
   async #close(): Promise<void> {
@@ -275,6 +285,7 @@ export class AgentProcess {
     if (this.pid === undefined) return;
     try {
       process.kill(-this.pid, signal);
+      this.#sentSignals.add(signal);
     } catch (error) {
       if (isSystemError(error) && error.code === "ESRCH") return;
       this.#options.log(

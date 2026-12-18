@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, AdapterOpenOptions } from "./adapter.ts";
-import { maxEventBytes, OpenCodeHttp, readEvents } from "./opencode-http.ts";
+import { lostTouch, maxEventBytes, OpenCodeHttp, readEvents } from "./opencode-http.ts";
 import { OpenCodeSession } from "./opencode.ts";
 import { MemoryProcesses, TestClock } from "./test-sessions.ts";
 
@@ -281,6 +281,7 @@ function transport(
     request?: () => Response | Promise<Response>;
     pending?: (path: string) => unknown[];
     page?: (id: string, page: number) => Response | Promise<Response>;
+    close?: (session: OpenCodeSession) => void | Promise<void>;
   } = {},
 ) {
   const state = setup();
@@ -289,8 +290,12 @@ function transport(
   let id = "";
   const paths: string[] = [];
   let pages = 0;
-  const close = vi.fn(async () => active.disconnect());
-  const session = new OpenCodeSession(
+  let session!: OpenCodeSession;
+  const close = vi.fn(async () => {
+    if (options.close) await options.close(session);
+    else active.disconnect();
+  });
+  session = new OpenCodeSession(
     { ...open, reference: options.reference },
     { http, events: active.input, process: { close } },
     clock,
@@ -342,6 +347,7 @@ function transport(
     enqueue,
     begin,
     reconnect,
+    disconnect: () => active.disconnect(),
     id: () => id,
     pages: () => pages,
   };
@@ -403,6 +409,56 @@ test.each(["delivered", "interrupted"])(
     );
   },
 );
+
+test("an exit after failed reconnects fails the turn with the exit instead of lost touch", async () => {
+  let finishClose = () => {};
+  const f = transport({
+    route: (path) =>
+      path === "/event" ? Promise.reject(new TypeError("fetch failed")) : undefined,
+    close: () => new Promise<void>((resolve) => (finishClose = resolve)),
+  });
+  await f.session.startTurn("test");
+  f.begin();
+  f.disconnect();
+  await waitFor(() => expect(f.close).toHaveBeenCalledOnce());
+  f.session.exited({ code: 1, signal: null });
+  finishClose();
+  await waitFor(() =>
+    expect(f.events.at(-1)).toMatchObject({ type: "exited", code: 1, signal: null }),
+  );
+  expect(f.events.filter((event) => event.type === "turn-ended")).toEqual([]);
+});
+
+test("the exit after Whaleshark closes a lost server keeps the lost-touch failure", async () => {
+  const f = transport({
+    route: (path) =>
+      path === "/event" ? Promise.reject(new TypeError("fetch failed")) : undefined,
+    close: async (session) => {
+      session.exited({ code: 0, signal: null });
+    },
+  });
+  await f.session.startTurn("test");
+  f.begin();
+  f.disconnect();
+  await waitFor(() =>
+    expect(f.events.at(-1)).toMatchObject({ type: "exited", code: 0, signal: null }),
+  );
+  expect(f.events.filter((event) => event.type === "turn-ended")).toEqual([
+    { type: "turn-ended", outcome: "failed", error: lostTouch },
+  ]);
+});
+
+test("an exit during a stopped turn still ends it as interrupted", async () => {
+  const f = transport();
+  await f.session.startTurn("test");
+  f.begin();
+  f.session.interrupt();
+  f.session.exited({ code: 1, signal: null });
+  expect(f.events.filter((event) => event.type === "turn-ended")).toEqual([
+    { type: "turn-ended", outcome: "interrupted" },
+  ]);
+  await f.session.close();
+});
 
 const permission = { id: "per_1", action: "shell", resources: ["cat notes.txt"] };
 const form = { sessionID: "ses_a", id: "frm_1", fields: [{ key: "name", type: "string" }] };
