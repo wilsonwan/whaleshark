@@ -1,5 +1,7 @@
+import groovy.json.JsonOutput
 import java.security.KeyStore
 import java.security.PrivateKey
+import java.util.zip.ZipFile
 import javax.inject.Inject
 
 plugins {
@@ -270,7 +272,78 @@ abstract class GenerateThemeSource : DefaultTask() {
 
 val repository = rootProject.layout.projectDirectory.dir("../..")
 
+abstract class GenerateLicences : DefaultTask() {
+    /** A JSON object for each library: its id and the notices in it. */
+    @get:Input abstract val libraries: ListProperty<String>
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sources: ConfigurableFileCollection
+    @get:Internal abstract val script: RegularFileProperty
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+    @get:Inject abstract val exec: ExecOperations
+
+    @TaskAction
+    fun generate() {
+        val found = temporaryDir.resolve("libraries.json")
+        found.writeText(libraries.get().joinToString(",\n", "[", "]"))
+        val output = outputDirectory.file("licences.json").get().asFile
+        exec.exec { commandLine("node", script.get().asFile.path, found.path, output.path) }
+    }
+}
+
+fun noticesIn(library: File): List<String> =
+    ZipFile(library).use { zip ->
+        zip.entries()
+            .asSequence()
+            .filter {
+                Regex("""META-INF/(.*/)?(LICENSE|NOTICE)[^/]*""", RegexOption.IGNORE_CASE)
+                    .matches(it.name) && !it.isDirectory
+            }
+            .sortedBy { it.name }
+            .map { zip.getInputStream(it).reader().readText() }
+            .toList()
+    }
+
+val releaseLibraries = provider {
+    configurations["releaseRuntimeClasspath"]
+        .incoming
+        .artifactView { componentFilter { it is ModuleComponentIdentifier } }
+        .artifacts
+        .artifacts
+        .map { artifact ->
+            val id = artifact.id.componentIdentifier as ModuleComponentIdentifier
+            JsonOutput.toJson(
+                mapOf(
+                    "id" to "${id.group}:${id.module}:${id.version}",
+                    "notices" to noticesIn(artifact.file),
+                )
+            )
+        }
+        .sorted()
+}
+
 androidComponents.onVariants { variant ->
+    val licences =
+        tasks.register<GenerateLicences>(
+            "generate${variant.name.replaceFirstChar(Char::uppercase)}Licences"
+        ) {
+            libraries = releaseLibraries
+            script = repository.file("scripts/android-licences.ts")
+            sources.from(
+                repository.files(
+                    "LICENSE",
+                    "apps/web/package.json",
+                    "apps/web/src/licences/list.ts",
+                ),
+                repository.dir("scripts/licences"),
+                repository.file("scripts/android-licences-list.ts"),
+            )
+            dependsOn(":checkNodeVersion")
+        }
+    variant.sources.assets?.addGeneratedSourceDirectory(
+        licences,
+        GenerateLicences::outputDirectory,
+    )
     variant.hostTests.values.forEach { test ->
         test.lifecycleTasks.registerPreBuild(":protocol:exportProtocolExamples")
         test.sources.resources?.addStaticSourceDirectory(examples.get().asFile.path)

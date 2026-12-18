@@ -6,7 +6,7 @@ import {
   type ThemeRegistrationRaw,
 } from "shiki/core";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
-import { bundledLanguages, bundledLanguagesInfo } from "shiki/langs";
+import { bundledLanguagesInfo } from "shiki/langs";
 import css from "shiki/langs/css.mjs";
 import diff from "shiki/langs/diff.mjs";
 import go from "shiki/langs/go.mjs";
@@ -26,6 +26,7 @@ import typescript from "shiki/langs/typescript.mjs";
 import yaml from "shiki/langs/yaml.mjs";
 
 import type { HighlightedCode } from "./highlight";
+import { withheldLanguages } from "./withheld";
 
 const kinds = {
   "var(--text-primary)": "",
@@ -159,13 +160,19 @@ function getHighlighter() {
   return highlighter;
 }
 
+const withheld: ReadonlySet<string> = new Set(withheldLanguages);
+
+const languages = new Map(
+  bundledLanguagesInfo
+    .filter(({ id }) => !withheld.has(id))
+    .flatMap((info) => [info.id, ...(info.aliases ?? [])].map((name) => [name, info] as const)),
+);
+
 async function loadLanguage(core: HighlighterCore, lang: string): Promise<boolean> {
   if (core.getLoadedLanguages().includes(lang)) return true;
-  const load = (
-    bundledLanguages as Record<string, () => Promise<{ default: LanguageRegistration[] }>>
-  )[lang];
-  if (!Object.hasOwn(bundledLanguages, lang) || !load) return false;
-  await core.loadLanguage((await load()).default);
+  const language = languages.get(lang);
+  if (!language) return false;
+  await core.loadLanguage((await language.import()).default);
   return true;
 }
 
@@ -175,9 +182,7 @@ const yieldToWindow = () => new Promise<void>((resolve) => setTimeout(resolve, 0
 
 /** The display name of every language the highlighter knows, by its id and its aliases. */
 export const languageNames: ReadonlyMap<string, string> = new Map(
-  bundledLanguagesInfo.flatMap((info) =>
-    [info.id, ...(info.aliases ?? [])].map((name) => [name, info.name] as const),
-  ),
+  [...languages].map(([name, info]) => [name, info.name] as const),
 );
 
 /** Resolves null for a language the highlighter does not know. */

@@ -2,7 +2,6 @@ import { execFile } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -12,12 +11,11 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
-import { build, type Plugin } from "vite-plus";
+import { build, normalizePath, type Plugin } from "vite-plus";
 import {
   hashFile,
   listTree,
@@ -33,15 +31,13 @@ import { buildIdPattern, parseVersion } from "../apps/server/src/bundle/version.
 import { latestVersion, migrations } from "../apps/server/src/migrations.ts";
 import { readPrices } from "../apps/server/src/usage/prices.ts";
 import { protocolMajor } from "../packages/protocol/src/index.ts";
-import { bundleProblem, maxBundleBytes } from "./bundle-problems.ts";
+import { bundleProblem, maxBundleBytes, noticesFileName } from "./bundle-problems.ts";
+import { findPackage } from "./installed-package.ts";
+import { noticesText, ownLicence, serverEntries } from "./licences/server.ts";
 import { ensureArchive, extractNode, type NodeDownload } from "./node-runtime.ts";
 import { commitTime, packRelease } from "./server-tarball.ts";
 
 export const checkoutRoot = fileURLToPath(new URL("..", import.meta.url));
-
-export function metaphoneLicense(checkout: string): string {
-  return join(checkout, "apps/server/node_modules/double-metaphone/license");
-}
 
 export interface BundlePlatform {
   arch: BundleArch;
@@ -186,7 +182,9 @@ export function bundleVersion(packageVersion: string, buildId: string | undefine
 /** Replaces the fake speech backend and the fake voice, which only tests use, with modules that throw. */
 export function withoutFakeBackend(serverSrc: string): Plugin {
   const stubs = new Map(
-    Object.entries(fakeStubs).map(([path, code]) => [join(serverSrc, path), code] as const),
+    Object.entries(fakeStubs).map(
+      ([path, code]) => [normalizePath(join(serverSrc, path)), code] as const,
+    ),
   );
   return {
     name: "without-fake-backend",
@@ -257,9 +255,14 @@ export function libProblem(
 
 /**
  * Builds the server's programs and the code they share into `outDir` itself, with no subfolders,
- * which `programBeside` relies on.
+ * which `programBeside` relies on. Without `outDir` it writes nothing. Returns the ids of the
+ * modules in the programs.
  */
-export async function buildLib(checkout: string, outDir: string, arch: BundleArch): Promise<void> {
+export async function buildLib(
+  checkout: string,
+  outDir: string | undefined,
+  arch: BundleArch,
+): Promise<string[]> {
   const root = realpathSync(checkout);
   const serverDir = join(root, "apps", "server");
   const serverSrc = join(serverDir, "src");
@@ -275,8 +278,7 @@ export async function buildLib(checkout: string, outDir: string, arch: BundleArc
     ssr: { noExternal: true, external: keptPackages(arch).map((entry) => entry.name) },
     build: {
       ssr: true,
-      outDir,
-      emptyOutDir: true,
+      ...(outDir === undefined ? { write: false } : { outDir, emptyOutDir: true }),
       minify: false,
       rolldownOptions: {
         input: builtPrograms,
@@ -290,15 +292,7 @@ export async function buildLib(checkout: string, outDir: string, arch: BundleArc
   ) as readonly BuiltFile[];
   const problem = libProblem(files, [serverSrc, join(root, "packages")]);
   if (problem !== undefined) throw new Error(problem);
-}
-
-function findPackage(from: string, name: string): string {
-  const paths = createRequire(join(from, "package.json")).resolve.paths(name) ?? [];
-  for (const folder of paths) {
-    const candidate = join(folder, name);
-    if (existsSync(join(candidate, "package.json"))) return realpathSync(candidate);
-  }
-  throw new Error(`Cannot find the package ${name} from ${from}`);
+  return files.flatMap((file) => file.moduleIds ?? []);
 }
 
 function copyPackage(source: string, destination: string, skip: readonly string[]): void {
@@ -430,11 +424,14 @@ export async function buildServerBundle(options: BuildOptions): Promise<BuildRes
     } finally {
       rmSync(extracted, { recursive: true, force: true });
     }
-    const notice = join(partial, "DOUBLE-METAPHONE-LICENSE");
-    copyFileSync(metaphoneLicense(options.checkout), notice);
-    chmodSync(notice, fileMode);
     log("Building the server");
-    await buildLib(options.checkout, join(partial, "lib"), platform.arch);
+    const modules = await buildLib(options.checkout, join(partial, "lib"), platform.arch);
+    const entries = serverEntries(options.checkout, modules, [platform.arch]);
+    writeFileSync(
+      join(partial, noticesFileName),
+      noticesText(ownLicence(options.checkout), entries),
+      { mode: fileMode },
+    );
     log("Copying the native packages");
     copyKeptPackages(
       keptPackages(platform.arch),

@@ -1,4 +1,5 @@
 import {
+  ArrowLeft,
   AudioWaveform,
   Bell,
   BookA,
@@ -21,7 +22,7 @@ import { McpPage } from "../mcp/McpPage";
 import { useSource } from "../sessions/data";
 import { Button } from "@base-ui/react/button";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { findSettings, type SettingsItem } from "./search";
+import { findSettings, openSetting } from "./search";
 import { revealSetting, settingControl } from "./reveal";
 import {
   closeSettings,
@@ -36,12 +37,14 @@ import { AgentTools } from "./AgentTools";
 import { AgentsPage } from "../agents/Agents";
 import { cx } from "../ui/classes";
 import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
+import { IconButton } from "../ui/IconButton";
 import { ConnectionsPage } from "./ConnectionsPage";
 import { DictationPage } from "./DictationPage";
 import { WordListPage } from "./WordListPage";
 import { ReadAloudPage } from "./ReadAloudPage";
 import { ConversationPage } from "./ConversationPage";
 import { AboutPage } from "./AboutPage";
+import { LicencesPage } from "../licences/LicencesPage";
 import { GeneralPage } from "./GeneralPage";
 import { WorktreesPage } from "./MachineWorktrees";
 import { NotificationsPage } from "./NotificationsPage";
@@ -125,12 +128,24 @@ export const settingsCategories: readonly Category[] = [
 const pageColumn = "mx-auto w-full max-w-[920px]";
 const pages = settingsCategories.flatMap((category) => category.pages);
 
+/** A page that a row of another page opens. It is not in the side list. */
+const innerPages = [
+  {
+    id: "licences",
+    title: "Open source licences",
+    render: () => <LicencesPage />,
+    parent: { id: "about", title: "About" },
+  },
+] as const;
+
 export function SettingsWindow() {
   const { settings, setting } = useOverlays();
   const source = useSource();
   const [lastPage, setLastPage] = useState<SettingsPage>(settings ?? "general");
   if (settings !== null && settings !== lastPage) setLastPage(settings);
-  const page = pages.find((entry) => entry.id === (settings ?? lastPage)) ?? pages[0]!;
+  const shown = settings ?? lastPage;
+  const inner = innerPages.find((entry) => entry.id === shown);
+  const page = inner ?? pages.find((entry) => entry.id === shown) ?? pages[0]!;
   const popup = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -159,11 +174,19 @@ export function SettingsWindow() {
       finalFocus={focusAfterClose}
       className="settings-layer flex-row overflow-hidden"
     >
-      <SettingsSidebar page={page.id} find={(item) => openSettings(item.page, item.name)} />
+      <SettingsSidebar page={inner?.parent.id ?? page.id} />
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="relative flex h-11 shrink-0 items-center px-5.5">
-          <div className={pageColumn}>
-            <DialogTitle className="truncate pr-8 text-title">{page.title}</DialogTitle>
+          <div className={cx(pageColumn, "flex items-center gap-1.5 pr-8")}>
+            {inner && (
+              <IconButton
+                autoFocus
+                label={`Back to ${inner.parent.title}`}
+                icon={<ArrowLeft aria-hidden />}
+                onClick={() => openSettings(inner.parent.id, inner.title)}
+              />
+            )}
+            <DialogTitle className="truncate text-title">{page.title}</DialogTitle>
           </div>
           <div className="absolute right-2.5">
             <DialogCloseButton />
@@ -189,13 +212,7 @@ export function SettingsWindow() {
   );
 }
 
-function SettingsSidebar({
-  page,
-  find,
-}: {
-  page: SettingsPage;
-  find: (item: SettingsItem) => void;
-}) {
+function SettingsSidebar({ page }: { page: SettingsPage }) {
   const [query, setQuery] = useState("");
   const terms = query.trim().toLowerCase().split(/\s+/);
   const items = findSettings(query);
@@ -234,7 +251,7 @@ function SettingsSidebar({
             if (event.key !== "Enter") return;
             const page = categories[0]?.pages[0];
             const item = items.find((entry) => entry.page === page?.id);
-            if (item) find(item);
+            if (item) openSetting(item);
             else if (page) showSettingsPage(page.id);
           }}
         />
@@ -275,7 +292,7 @@ function SettingsSidebar({
                         .map((item) => (
                           <li key={item.name}>
                             <Button
-                              onClick={() => find(item)}
+                              onClick={() => openSetting(item)}
                               className="flex min-h-7 w-full items-center rounded-md py-1 pr-2.5 pl-5 text-left text-small text-muted hover:bg-hover hover:text-primary"
                             >
                               {item.name}

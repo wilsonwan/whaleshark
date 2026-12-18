@@ -668,7 +668,7 @@ internal fun McpPage(
 }
 
 @Composable
-internal fun AboutPage(machines: List<Machine>, back: (() -> Unit)?) {
+internal fun AboutPage(machines: List<Machine>, back: (() -> Unit)?, licences: () -> Unit) {
     Page("About", back, Modifier.testTag("about")) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             Group("This phone")
@@ -686,6 +686,8 @@ internal fun AboutPage(machines: List<Machine>, back: (() -> Unit)?) {
                     "about-${machine.entry.id}",
                 )
             }
+            Group("Legal")
+            NavRow("Open source licences", "about-licences", onClick = licences)
         }
     }
 }

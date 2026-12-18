@@ -107,6 +107,8 @@ function affectsAndroid(path: string) {
     releaseInput(path) ||
     path === "apps/web/src/theme/tokens.css" ||
     path.startsWith("scripts/android-") ||
+    path.startsWith("scripts/licences/") ||
+    path === "apps/web/src/licences/list.ts" ||
     androidScripts.has(path)
   );
 }

@@ -79,7 +79,13 @@ internal val settingsEntries =
             LineIcons.lockKeyhole,
             "lock unlock fingerprint screen lock hide titles privacy",
         ),
-        SettingsEntry("about", "About", "This phone", LineIcons.info, "version server protocol"),
+        SettingsEntry(
+            "about",
+            "About",
+            "This phone",
+            LineIcons.info,
+            "version server protocol open source licences licenses legal notices",
+        ),
         SettingsEntry(
             "connections",
             "Connections",

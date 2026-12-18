@@ -340,6 +340,9 @@ importers:
       tailwindcss:
         specifier: 4.3.5
         version: 4.3.5
+      tm-grammars:
+        specifier: 1.32.22
+        version: 1.32.22
 
   packages/protocol:
     dependencies:
@@ -3150,6 +3153,9 @@ packages:
   tldts@7.6.6:
     resolution: {integrity: sha512-adv1gIMp9hXM1LDU2qSVPNvU40sORbc3GFqxN8cyc/dIqEIyOyCrdUu/rTRtnajqbIJtOHcq7To5roZvMymKxw==}
     hasBin: true
+
+  tm-grammars@1.32.22:
+    resolution: {integrity: sha512-VKWL+UiqlGqbGHonRbrBc0kkqDIHUUiVO/A2rBTBz5LBXKA8Fe2f34O1YiBI7ED37tTUlT3MGmLf9+0F/H4/Ww==}
 
   tmp-promise@3.0.3:
     resolution: {integrity: sha512-RwM7MoPojPxsOBYnyd2hy0bxtIlVrihNs9pj5SUvY8Zz1sQcQG2tG1hSr8PDxfgEB8RNKDhqbIlroIarSNDNsQ==}
@@ -6093,6 +6099,8 @@ snapshots:
   tldts@7.6.6:
     dependencies:
       tldts-core: 7.6.6
+
+  tm-grammars@1.32.22: {}
 
   tmp-promise@3.0.3:
     dependencies:

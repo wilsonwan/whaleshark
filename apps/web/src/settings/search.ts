@@ -1,4 +1,4 @@
-import type { SettingsPage } from "../shell/overlays";
+import { openSettings, type SettingsPage } from "../shell/overlays";
 import { confirmations } from "./confirmations";
 
 /** A single setting that Settings search finds, by the name its row shows. */
@@ -7,6 +7,8 @@ export interface SettingsItem {
   name: string;
   /** Other words people may search it by. */
   terms?: string;
+  /** The page it leads to, when that is not its row on `page`. */
+  opens?: SettingsPage;
 }
 
 export const settingsItems: readonly SettingsItem[] = [
@@ -53,7 +55,18 @@ export const settingsItems: readonly SettingsItem[] = [
   { page: "about", name: "App version", terms: "version update" },
   { page: "about", name: "Open logs folder", terms: "log" },
   { page: "about", name: "Copy details for a bug report", terms: "report issue system" },
+  {
+    page: "about",
+    name: "Open source licences",
+    terms: "legal licenses third party notices copyright credits",
+    opens: "licences",
+  },
 ];
+
+export function openSetting({ page, name, opens }: SettingsItem) {
+  if (opens) openSettings(opens);
+  else openSettings(page, name);
+}
 
 /** The items whose name or other words hold every word of the query, in their listed order. */
 export function findSettings(query: string): SettingsItem[] {

@@ -249,7 +249,7 @@ describe("About page", () => {
     const dialog = within(about);
     expect(
       dialog.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent),
-    ).toEqual(["Whaleshark", "Updates", "Help"]);
+    ).toEqual(["Whaleshark", "Updates", "Help", "Legal"]);
     expect(dialog.getByText("App version")).toBeTruthy();
     expect(dialog.getByText(/sandbox/i).textContent).toBe(
       "Chromium’s sandbox is off because this system blocks user namespaces.",
@@ -276,7 +276,7 @@ describe("About page", () => {
       within(dialog)
         .getAllByRole("heading", { level: 3 })
         .map((heading) => heading.textContent),
-    ).toEqual(["Updates", "Help"]);
+    ).toEqual(["Updates", "Help", "Legal"]);
     expect(within(dialog).queryByText("Open logs folder")).toBeNull();
     expect(within(dialog).queryByText(/sandbox/i)).toBeNull();
     expect(within(dialog).getByText("Copy details for a bug report")).toBeTruthy();

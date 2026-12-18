@@ -493,8 +493,8 @@ describe("building the whole bundle", () => {
     expect(stripped).toEqual(["#!/bin/sh\necho v1.2.3\n"]);
     expect(result.version).toMatch(/^\d+\.\d+\.\d+\+abc123$/);
     expect(readdirSync(outDir).sort()).toEqual([
-      "DOUBLE-METAPHONE-LICENSE",
       "NODE-LICENSE",
+      "NOTICES.txt",
       "bundle.json",
       "lib",
       "node",
@@ -506,9 +506,15 @@ describe("building the whole bundle", () => {
     ]);
     expect(result.tarball).toBe(packedPath);
     expect(readdirSync(join(root, "dist", "bundle"))).toEqual(["linux-x64"]);
-    expect(readFileSync(join(outDir, "DOUBLE-METAPHONE-LICENSE"))).toEqual(
-      readFileSync(join(checkoutRoot, "apps/server/node_modules/double-metaphone/license")),
-    );
+    const notices = readFileSync(join(outDir, "NOTICES.txt"), "utf8");
+    const { version: metaphone } = JSON.parse(
+      readFileSync(
+        join(checkoutRoot, "apps/server/node_modules/double-metaphone/package.json"),
+        "utf8",
+      ),
+    ) as { version: string };
+    expect(notices).toContain(`double-metaphone ${metaphone}\nLicence: MIT`);
+    expect(notices).not.toContain("linux-arm64");
     expect(statSync(join(outDir, "node")).mode & 0o777).toBe(0o755);
     expect(statSync(join(outDir, "NODE-LICENSE")).mode & 0o777).toBe(0o644);
     expect(readFileSync(join(outDir, "NODE-LICENSE"), "utf8")).toBe("The licence");

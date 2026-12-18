@@ -1107,7 +1107,8 @@ private fun SettingsPage(
         "new-sessions" -> NewSessionsPage(machine, machines, pick, back)
         "worktrees" -> WorktreesPage(machine, machines, pick, back)
         "mcp" -> McpPage(machine, machines, pick, back)
-        "about" -> AboutPage(machines, back)
+        "about" -> AboutPage(machines, back) { open(LICENCES) }
+        LICENCES -> LicencesPage(leave, open)
         "lock" -> AppLockScreen(back)
         "dictation" -> DictationPage(machines, back)
         "add",
@@ -1122,7 +1123,8 @@ private fun SettingsPage(
                 onEdited = edited,
             )
         else ->
-            if (machine != null)
+            if (page.startsWith(LICENCE)) LicencePage(page.removePrefix(LICENCE), leave)
+            else if (machine != null)
                 key(machine.entry.id) {
                     when (page) {
                         "connection" ->
