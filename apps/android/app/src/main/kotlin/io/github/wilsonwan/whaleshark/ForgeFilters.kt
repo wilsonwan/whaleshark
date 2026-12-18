@@ -7,7 +7,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.input.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -88,9 +87,10 @@ internal fun ForgeFilters(
     tab: ForgeTab,
     initial: ForgeFilter,
     choices: ForgeChoices?,
-    enabled: Boolean,
+    projectChanged: Boolean,
+    clearProject: () -> Unit,
     close: () -> Unit,
-    status: @Composable () -> Unit = {},
+    project: @Composable () -> Unit,
     apply: (ForgeFilter) -> Unit,
 ) {
     var filter by remember { mutableStateOf(initial) }
@@ -103,7 +103,7 @@ internal fun ForgeFilters(
     val more = choices?.assignable?.more == true
     val pulls = tab == ForgeTab.PULLS
     val dismiss = {
-        if (filter == initial || !enabled) close()
+        if (filter == initial && !projectChanged) close()
         else if (valid) {
             apply(filter)
             close()
@@ -117,13 +117,14 @@ internal fun ForgeFilters(
                 .testTag("filter-fields"),
             Arrangement.spacedBy(8.dp),
         ) {
+            project()
             if (tab == ForgeTab.RUNS) {
                 FilterField("Branch", filter.branch) { filter = filter.copy(branch = it) }
-                FilterField("Pull request number", number) {
+                FilterField("PR number", number) {
                     number = it.orEmpty()
                     filter = filter.copy(pullRequest = it?.toIntOrNull())
                 }
-                ForgeQuiet("Choose either a branch or a pull request.")
+                ForgeQuiet("Choose either a branch or a PR.")
                 FilterField("Event", filter.event) { filter = filter.copy(event = it) }
                 Options(
                     "Status",
@@ -134,7 +135,6 @@ internal fun ForgeFilters(
                 }
                 FilterField("Actor", filter.actor) { filter = filter.copy(actor = it) }
             } else {
-                status()
                 Options(
                     "State",
                     listOf("open", "closed", "all") + if (pulls) listOf("merged") else emptyList(),
@@ -225,21 +225,22 @@ internal fun ForgeFilters(
                 Modifier.padding(horizontal = 20.dp),
                 color = MaterialTheme.colorScheme.error,
             )
-        Row(
+        FlowRow(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            Arrangement.spacedBy(8.dp),
-            Alignment.CenterVertically,
+            Arrangement.SpaceBetween,
         ) {
             Action("Clear filters", "clear-filters") {
                 filter = ForgeFilter(query = filter.query)
                 number = ""
                 labelSlots = emptyList()
+                clearProject()
             }
-            Spacer(Modifier.weight(1f))
-            Action("Cancel", "cancel-filters", onClick = close)
-            Action("Apply", "apply-filters", enabled = valid && enabled, look = Look.FILLED) {
-                apply(filter)
-                close()
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Action("Cancel", "cancel-filters", onClick = close)
+                Action("Apply", "apply-filters", enabled = valid, look = Look.FILLED) {
+                    apply(filter)
+                    close()
+                }
             }
         }
     }

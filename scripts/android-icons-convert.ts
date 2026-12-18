@@ -44,6 +44,7 @@ export const lucideIcons = {
   file: "file",
   folder: "folder",
   funnel: "funnel",
+  gauge: "gauge",
   gitBranch: "git-branch",
   gitMerge: "git-merge",
   gitPullRequest: "git-pull-request",

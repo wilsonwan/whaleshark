@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -23,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -48,6 +50,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -144,9 +147,7 @@ internal fun ForgeHome(
         delay(400)
         overview.setFilter(overview.filter().copy(query = query))
     }
-    val chosenName = chosen?.let { (machine, project) ->
-        shown.find { it.machine == machine && it.project == project }?.projectName
-    }
+    val only = machines.source(chosen)
     TabPage(
         frame,
         listOfNotNull(
@@ -165,7 +166,6 @@ internal fun ForgeHome(
                     "forge-new",
                     enabled = reachable.isNotEmpty(),
                 ) {
-                    val only = reachable.singleOrNull().takeIf { chosen != null }
                     val machine = machines.find { it.machine.entry.id == only?.machine }
                     if (only != null && machine != null) create(machine.machine, only)
                     else overview.sheet = ForgeSheet.CREATE
@@ -175,7 +175,7 @@ internal fun ForgeHome(
                 LineIcons.funnel,
                 "Filters",
                 "forge-filters",
-                active = filter.copy(query = null) != ForgeFilter(),
+                active = chosen != null || filter.copy(query = null) != ForgeFilter(),
             ) {
                 overview.sheet = ForgeSheet.FILTER
             },
@@ -183,7 +183,7 @@ internal fun ForgeHome(
         search =
             HeaderSearch(
                     typed,
-                    "Search ${tab.label.lowercase()}",
+                    "Search ${tab.items}",
                     "forge-search",
                     { typed = it },
                     {
@@ -203,34 +203,18 @@ internal fun ForgeHome(
         ) {
             overview.select(ForgeTab.entries[it])
         }
-        Row(Modifier.padding(start = 20.dp, top = 10.dp, end = 20.dp, bottom = 2.dp)) {
-            Chip(
-                (chosenName ?: "All projects").forgePlain().oneLine(),
-                "forge-choose",
-                icon = {
-                    if (chosen == null)
-                        Icon(LineIcons.folder, contentDescription = null, Modifier.size(18.dp))
-                    else {
-                        val source = shown.firstOrNull()
-                        ProjectMark(
-                            source?.sessions,
-                            source?.project,
-                            chosenName.orEmpty(),
-                            size = 18.dp,
-                        )
-                    }
-                },
-                opens = true,
-            ) {
-                overview.sheet = ForgeSheet.CHOOSE
-            }
-        }
+        if (only != null)
+            Text(
+                forgeLine(only.place(machines)),
+                Modifier.padding(start = 20.dp, top = 10.dp, end = 20.dp).testTag("forge-chosen"),
+                inlineContent = marks,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium,
+            )
         ForgeRows(machines, shown, chosen != null, overview, opened, open)
     }
-    if (sheet == ForgeSheet.CHOOSE)
-        ForgeProjects("Projects", machines, chosen, true, { overview.sheet = null }) { source ->
-            overview.choose(source?.let { it.machine to it.project })
-        }
     if (sheet == ForgeSheet.CREATE)
         ForgeProjects("New issue in", machines, chosen, false, { overview.sheet = null }) { source
             ->
@@ -241,18 +225,83 @@ internal fun ForgeHome(
         }
     if (sheet == ForgeSheet.FILTER)
         key(tab) {
-            val only = shown.singleOrNull().takeIf { chosen != null }
-            LaunchedEffect(only) { if (only != null) overview.loadChoices(only) }
+            var project by remember { mutableStateOf(chosen) }
+            var choosing by remember { mutableStateOf(false) }
+            val source = machines.source(project)
+            LaunchedEffect(source) { if (source != null) overview.loadChoices(source) }
             ForgeFilters(
                 tab,
                 filter,
-                only?.let { overview.choices(it) },
-                true,
+                source?.let { overview.choices(it) },
+                project != chosen,
+                { project = null },
                 { overview.sheet = null },
+                { ProjectField(project != null, source, machines) { choosing = true } },
             ) {
+                overview.choose(project)
                 overview.setFilter(it)
             }
+            if (choosing)
+                ForgeProjects("Project", machines, project, true, { choosing = false }) {
+                    project = it?.let { it.machine to it.project }
+                }
         }
+}
+
+private fun List<ForgeMachine>.source(project: Pair<String, String>?) =
+    project?.let { (machine, id) ->
+        firstNotNullOfOrNull { m ->
+            m.sources.find { it.machine == machine && it.project == id }
+        }
+    }
+
+private fun ForgeSource.place(machines: List<ForgeMachine>) =
+    listOfNotNull(machineName.takeIf { machines.size > 1 }, projectName).joinToString(" · ")
+
+@Composable
+private fun ProjectField(
+    chosen: Boolean,
+    source: ForgeSource?,
+    machines: List<ForgeMachine>,
+    open: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        open,
+        Modifier.fillMaxWidth().testTag("filter-project"),
+        shape = MaterialTheme.shapes.extraSmall,
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, colors.outline),
+    ) {
+        Row(
+            Modifier.heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+            Arrangement.spacedBy(12.dp),
+            Alignment.CenterVertically,
+        ) {
+            if (source != null)
+                ProjectMark(source.sessions, source.project, source.projectName, size = 24.dp)
+            else Icon(LineIcons.folder, contentDescription = null, Modifier.size(24.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Project",
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    when {
+                        source != null -> forgeLine(source.place(machines))
+                        chosen -> AnnotatedString("Not available now")
+                        else -> AnnotatedString("All projects")
+                    },
+                    inlineContent = marks,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
+            RowEnd(LineIcons.chevronDown)
+        }
+    }
 }
 
 @Composable
@@ -367,13 +416,14 @@ private fun ForgeRows(
                     shown.none { overview.read(it)?.next != null }
             )
                 item(key = "empty", contentType = "empty") {
-                    Quiet(LineIcons.anvil, "No ${tab.label.lowercase()} here.")
+                    Quiet(LineIcons.anvil, "No ${tab.items} here.")
                 }
             if (shown.isEmpty() && offline.isEmpty())
                 item(key = "none", contentType = "empty") {
                     Quiet(
                         LineIcons.anvil,
-                        "Add a project to see its pull requests, issues and runs.",
+                        if (single) "The chosen project is not available now."
+                        else "Add a project to see its PRs, issues and runs.",
                     )
                 }
             items(
@@ -398,8 +448,9 @@ private fun ForgeRows(
             ) { (s, failure) ->
                 val update = if (failure.code == "unknown_method") " Update the server." else ""
                 GreyLine(
-                    if (single) failure.message + update
-                    else "Could not read ${s.projectName}. ${failure.message}$update",
+                    if (single) failure.message.shortenPulls() + update
+                    else
+                        "Could not read ${s.projectName}. ${failure.message.shortenPulls()}$update",
                     "retry-${s.project}",
                 ) {
                     overview.load(listOf(s), fresh = true)

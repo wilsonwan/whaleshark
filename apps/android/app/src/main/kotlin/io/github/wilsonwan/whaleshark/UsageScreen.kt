@@ -33,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import io.github.wilsonwan.whaleshark.protocol.LimitState
 import io.github.wilsonwan.whaleshark.protocol.UsageFigures
 import io.github.wilsonwan.whaleshark.protocol.UsageGroup
 import io.github.wilsonwan.whaleshark.protocol.UsagePriced
@@ -81,9 +83,20 @@ private val mix =
 @Composable
 internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSource>) {
     val links = sources.map { key(it.id) { it.sessions.link.state.collectAsState().value } }
-    LaunchedEffect(sources, links, state.metric, state.days, state.agent, state.by, state.machine) {
+    LifecycleResumeEffect(state) { onPauseOrDispose { state.leave() } }
+    LifecycleResumeEffect(
+        sources,
+        links,
+        state.metric,
+        state.days,
+        state.agent,
+        state.by,
+        state.machine,
+    ) {
         state.observe(sources)
+        onPauseOrDispose {}
     }
+    val shown = state.shown(sources)
     TabPage(
         frame,
         actions =
@@ -110,17 +123,25 @@ internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSou
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val split = maxWidth >= 640.dp
-            if (state.metric == UsageMetric.LIMITS) Limits(state, split)
+            if (state.metric == UsageMetric.LIMITS) Limits(state, shown, split)
             else if (split)
                 Row(Modifier.fillMaxSize()) {
-                    UsageList(Modifier.weight(1f), "usage-main") { overview(state) }
-                    UsageList(Modifier.weight(1f), "usage-details") { details(state) }
+                    UsageList(Modifier.weight(1f), "usage-main") { overview(state, shown) }
+                    UsageList(Modifier.weight(1f), "usage-details") { details(state, shown) }
                 }
             else
                 UsageList(Modifier.fillMaxSize(), "usage-main") {
-                    overview(state)
-                    details(state)
+                    overview(state, shown)
+                    details(state, shown)
                 }
+            if (state.loading)
+                LinearProgressIndicator(
+                    Modifier.align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .testTag("usage-reading")
+                        .semantics { contentDescription = "Reading usage" }
+                )
         }
     }
     if (state.filtering) UsageFilter(state, sources)
@@ -158,25 +179,58 @@ private fun Small(text: String, modifier: Modifier = Modifier, color: Color? = n
 private fun CardTitle(text: String) =
     Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
 
-private fun LazyListScope.status(state: UsageState, empty: Boolean) {
-    items(state.errors.values.toList()) { MessageLine(it) }
-    if (empty)
-        item {
-            Small(
-                when {
-                    state.scanning -> "Reading history…"
-                    state.loading -> "Reading usage…"
-                    else -> "No usage in this period"
-                },
-                Modifier.testTag("usage-status"),
-            )
-        }
+private fun numbersFrom(at: Long, now: Long): String {
+    val zone = ZoneId.systemDefault()
+    val time = Instant.ofEpochMilli(at).atZone(zone)
+    val words = time.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
+    val today = time.toLocalDate() == Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    return "Numbers from " +
+        if (today) words else time.format(DateTimeFormatter.ofPattern("d MMM")) + ", $words"
 }
 
-private val UsageState.populated: List<UsageReport>
-    get() = reports.values.filter { !it.scanning }
+/** What to know about this connection's numbers, or null when they are complete and current. */
+private fun UsageShown.trouble(now: Long): String? {
+    val words =
+        listOfNotNull(
+            failure,
+            "Not up to date".takeIf { failure == null && answer != null && !current },
+            answer?.let { numbersFrom(it.at, now) }.takeIf { failure != null || !current },
+        )
+    return if (words.isEmpty()) null else (listOf(source.name) + words).joinToString(" · ")
+}
 
-private fun LazyListScope.overview(state: UsageState) {
+private fun LazyListScope.status(
+    state: UsageState,
+    shown: List<UsageShown>,
+    empty: Boolean,
+    reading: String,
+    none: String,
+) {
+    for (one in shown) {
+        one.trouble(state.now())?.let { item { MessageLine(it) } }
+        if ((one.answer as? UsageAnswer.Report)?.cut == true)
+            item { MessageLine("${one.source.name} · Breakdown truncated") }
+        if (!empty && one.connection == null && one.answer == null)
+            item { Small("${one.source.name} · Not connected") }
+        if (!empty && one.waiting && one.scanning)
+            item { Small("${one.source.name} · Reading history…") }
+    }
+    val words =
+        when {
+            !empty -> null
+            shown.any { it.waiting && it.scanning } -> "Reading history…"
+            shown.any { it.waiting } -> reading
+            shown.any { it.answer != null } -> none
+            shown.none { it.connection != null } -> "Not connected"
+            else -> null
+        }
+    if (words != null) item { Small(words, Modifier.testTag("usage-status")) }
+}
+
+private val List<UsageShown>.reports
+    get() = mapNotNull { it.answer as? UsageAnswer.Report }
+
+private fun LazyListScope.overview(state: UsageState, shown: List<UsageShown>) {
     item {
         Segments(
             usageRanges.map { Segment(rangeLabel(it), "usage-range-$it") },
@@ -186,15 +240,15 @@ private fun LazyListScope.overview(state: UsageState) {
             state.chooseDays(usageRanges[it])
         }
     }
-    val reports = state.populated
-    val shown = !state.scanning && reports.any { it.totals.turns > 0 }
-    status(state, !shown)
-    if (shown) item { Headline(state, reports) }
+    val reports = shown.reports
+    val used = reports.any { it.report.totals.turns > 0 }
+    status(state, shown, !used, "Reading usage…", "No usage in this period")
+    if (used) item { Headline(state, reports) }
 }
 
-private fun LazyListScope.details(state: UsageState) {
-    val reports = state.populated
-    if (state.scanning || reports.none { it.totals.turns > 0 }) return
+private fun LazyListScope.details(state: UsageState, shown: List<UsageShown>) {
+    val reports = shown.reports.map { it.report }
+    if (reports.none { it.totals.turns > 0 }) return
     val total = combine(reports.map { it.totals }) ?: return
     item { Totals(total) }
     item { TokenMix(total) }
@@ -214,15 +268,16 @@ private fun dayLabel(at: Long, hourly: Boolean): String =
         )
 
 @Composable
-private fun Headline(state: UsageState, reports: List<UsageReport>) {
+private fun Headline(state: UsageState, answers: List<UsageAnswer.Report>) {
+    val reports = answers.map { it.report }
     val tokens = state.metric == UsageMetric.TOKENS
     val total = combine(reports.map { it.totals }) ?: return
-    val buckets = state.buckets
+    val buckets = answers.maxBy { it.at }.buckets
     val lines =
-        trends(reports, buckets.size, tokens).filter { (_, values) ->
+        trends(answers, buckets, tokens).filter { (_, values) ->
             tokens || values.any { it > 0 } || total.priced == UsagePriced.REPORTED
         }
-    val day = state.day?.takeIf { it in buckets.indices && lines.isNotEmpty() }
+    val day = state.day?.takeIf { lines.isNotEmpty() }?.let(buckets::nearest)
     val hourly = state.days == 1
     val sessions =
         reports.takeIf { all -> all.all { it.sessions != null } }?.sumOf { it.sessions!! }
@@ -240,7 +295,9 @@ private fun Headline(state: UsageState, reports: List<UsageReport>) {
         if (day == null && sessions != null)
             Small("%,d".format(sessions) + if (sessions == 1L) " session" else " sessions")
         if (lines.isNotEmpty()) {
-            Chart(lines, buckets, tokens, day, hourly, state::toggle)
+            Chart(lines, buckets, tokens, day, hourly) {
+                state.day = if (it == day) null else buckets[it]
+            }
             for ((agent, values) in lines) AgentAmount(
                 agent,
                 format(if (day == null) values.sum() else values[day], tokens),
@@ -564,28 +621,24 @@ private fun Track(share: Float, color: Color) {
 }
 
 @Composable
-private fun Limits(state: UsageState, split: Boolean) {
+private fun Limits(state: UsageState, shown: List<UsageShown>, split: Boolean) {
     val now = state.now()
-    val plans =
-        accounts(
-            state.readings.values.flatten().filter {
-                state.agent == null || it.entry.agent == state.agent
-            }
-        )
-    val waiting =
-        state.loading ||
-            state.readings.values.flatten().any {
-                it.entry.state == io.github.wilsonwan.whaleshark.protocol.LimitState.WAITING
-            }
+    val readings = shown.flatMap { one ->
+        (one.answer as? UsageAnswer.Limits)?.entries.orEmpty().map {
+            Reading(one.source.id, one.source.name, it, one.current)
+        }
+    }
+    val plans = accounts(readings.filter { state.agent == null || it.entry.agent == state.agent })
+    val reading = "Reading plan limits…"
+    val unread = readings.any { it.entry.state == LimitState.WAITING }
     UsageList(Modifier.fillMaxSize(), "usage-plans") {
-        items(state.errors.values.toList()) { MessageLine(it) }
-        if (plans.isEmpty())
-            item {
-                Small(
-                    if (waiting) "Reading plan limits…" else "No plan limits reported",
-                    Modifier.testTag("usage-status"),
-                )
-            }
+        status(
+            state,
+            shown,
+            plans.isEmpty(),
+            reading,
+            if (unread) reading else "No plan limits reported",
+        )
         val rows = if (split) plans.chunked(2) else plans.map { listOf(it) }
         items(rows, key = { row -> row.joinToString { it.key } }) { row ->
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), Arrangement.spacedBy(12.dp)) {

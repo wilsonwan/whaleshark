@@ -46,15 +46,14 @@ fun ForgeForm.problem(view: Browser): String? {
     val problem = validate(view)
     if (problem != null) return problem
     if (protectedWrites.isNotEmpty() && fingerprint() in protectedWrites)
-        return "This change was already sent. Check the pull request before making another change."
+        return "This change was already sent. Check the PR before making another change."
     return null
 }
 
 private fun ForgeForm.validate(view: Browser): String? {
     if (place.tab != ForgeTab.PULLS) return problem(view.detail)
-    if (sent)
-        return "This change may have happened. Check the pull request before starting a new draft."
-    val pull = view.selection.pull ?: return "Load the pull request again."
+    if (sent) return "This change may have happened. Check the PR before starting a new draft."
+    val pull = view.selection.pull ?: return "Load the PR again."
     if (!pull.offers(action, key.thread)) return "This action is no longer available."
     if (action in setOf(REVIEW, LINE, MERGE, UPDATE, ENABLE) && commit != pull.summary.headCommit)
         return "The head changed. Compare your work with the new head."
@@ -85,8 +84,7 @@ private fun ForgeForm.validate(view: Browser): String? {
         return it
     }
     if (action == EDIT) {
-        if (conflict || original != Original(pull))
-            return "Compare your edit with the latest pull request."
+        if (conflict || original != Original(pull)) return "Compare your edit with the latest PR."
         if (changedTitle == null && changedBody == null) return "Change the title or body."
         if (changedTitle != null && !forgeTitle(title))
             return "Enter a non-blank title on one line, up to 256 characters."

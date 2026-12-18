@@ -18,9 +18,11 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import java.math.BigInteger
 import java.time.Instant
 import java.time.ZoneId
+import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.pow
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -41,7 +43,13 @@ internal class UsageSource(val id: String, val name: String, val sessions: Machi
         get() = sessions.connection
 }
 
-internal class Reading(val machine: String, val name: String, val entry: AgentLimits)
+/** Limits read on a connection; [current] is false once that connection dropped. */
+internal class Reading(
+    val machine: String,
+    val name: String,
+    val entry: AgentLimits,
+    val current: Boolean = true,
+)
 
 /** One account's limits, read on the connections named in [names]. */
 internal class Plan(
@@ -57,6 +65,9 @@ private const val DAY = 86_400_000L
 private const val SCAN_PAUSE_MS = 1500L
 private const val MOST_ROWS = 2000
 
+/** Rows and chart points kept in all answers together, a few megabytes. */
+internal const val MOST_KEPT = 10_000
+
 /** The range of the last [days] days up to [now], in the phone's time zone, and its buckets. */
 internal fun usageRange(days: Int, now: Long, zone: ZoneId = ZoneId.systemDefault()): List<Long> {
     val until = now + 1
@@ -67,6 +78,59 @@ internal fun usageRange(days: Int, now: Long, zone: ZoneId = ZoneId.systemDefaul
     }
 }
 
+/** What one connection is asked. A question for plan limits has no [range]. */
+internal data class UsageQuestion(
+    val sessions: MachineSessions,
+    val range: UsageRange?,
+)
+
+internal data class UsageRange(val days: Int, val agent: String?, val by: UsageGroup)
+
+/** What [connection] answered about the time up to [at]. */
+internal sealed interface UsageAnswer {
+    val connection: Connected
+    val at: Long
+    val size: Int
+
+    /** A [cut] report has only the first rows of its breakdown. */
+    class Report(
+        override val connection: Connected,
+        override val at: Long,
+        val buckets: List<Long>,
+        val report: UsageReport,
+        val cut: Boolean,
+    ) : UsageAnswer {
+        override val size = report.rows.size + report.trend.orEmpty().sumOf { it.tokens.size } + 1
+    }
+
+    class Limits(
+        override val connection: Connected,
+        override val at: Long,
+        val entries: List<AgentLimits>,
+    ) : UsageAnswer {
+        override val size = entries.size + 1
+    }
+}
+
+private class UsageFailure(val connection: Connected, val message: String)
+
+/** The last answer of one connection to the question on the page, and how it stands. */
+internal class UsageShown(
+    val source: UsageSource,
+    val connection: Connected?,
+    val answer: UsageAnswer?,
+    val failure: String?,
+    val scanning: Boolean,
+) {
+    /** Whether the answer came over the connection there is now. */
+    val current
+        get() = connection != null && answer?.connection === connection
+
+    /** Whether a first answer is still to come. */
+    val waiting
+        get() = connection != null && answer == null && failure == null
+}
+
 internal class UsageState(private val clock: () -> Long = System::currentTimeMillis) {
     var metric by mutableStateOf(UsageMetric.COST)
     var days by mutableIntStateOf(7)
@@ -74,26 +138,33 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
     var agent by mutableStateOf<String?>(null)
     var by by mutableStateOf(UsageGroup.MODEL)
 
-    /** The bucket whose amounts the card shows instead of the whole range. */
-    var day by mutableStateOf<Int?>(null)
+    /** The start of the bucket whose amounts the card shows instead of the whole range. */
+    var day by mutableStateOf<Long?>(null)
     var filtering by mutableStateOf(false)
 
-    var buckets by mutableStateOf(emptyList<Long>())
-        private set
+    private class Read(val question: UsageQuestion, val connection: Connected) {
+        var scanning by mutableStateOf(false)
+        var job: Job? = null
+    }
 
-    val reports = mutableStateMapOf<String, UsageReport>()
-    val readings = mutableStateMapOf<String, List<Reading>>()
-    val errors = mutableStateMapOf<String, String>()
-    private val pending = mutableStateMapOf<String, Boolean>()
+    private data class View(val range: UsageRange?, val machine: String?)
+
+    private val answers = mutableStateMapOf<UsageQuestion, UsageAnswer>()
+    private val failures = mutableStateMapOf<UsageQuestion, UsageFailure>()
+    private val reads = mutableStateMapOf<MachineSessions, Read>()
+    private val recent = LinkedHashSet<UsageQuestion>()
+    private var view: View? = null
+    private val asked = mutableMapOf<MachineSessions, Connected>()
 
     val loading: Boolean
-        get() = pending.isNotEmpty()
+        get() = reads.isNotEmpty()
 
-    val scanning: Boolean
-        get() = reports.values.any { it.scanning }
+    /** How many rows and chart points are kept. */
+    val kept
+        get() = answers.values.sumOf { it.size }
 
-    private var asked: List<Any?>? = null
-    private val jobs = mutableListOf<Job>()
+    private val range
+        get() = if (metric == UsageMetric.LIMITS) null else UsageRange(days, agent, by)
 
     fun now() = clock()
 
@@ -107,83 +178,144 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
         day = null
     }
 
-    fun toggle(day: Int) {
-        this.day = if (this.day == day) null else day
-    }
+    private fun List<UsageSource>.chosen() = filter { machine == null || it.id == machine }
 
-    /** Reads again when what is asked changed, or always with [refresh]. */
-    fun observe(sources: List<UsageSource>, refresh: Boolean = false) {
-        val chosen = sources.filter { machine == null || it.id == machine }
-        val key =
-            listOf(
-                metric == UsageMetric.LIMITS,
-                days,
-                agent,
-                by,
-                chosen.map { it.id to it.connection },
+    /** The last answers to the question on the page, one for each chosen connection. */
+    fun shown(sources: List<UsageSource>): List<UsageShown> =
+        sources.chosen().map { source ->
+            val question = UsageQuestion(source.sessions, range)
+            val connection = source.connection
+            UsageShown(
+                source,
+                connection,
+                answers[question],
+                failures[question]?.takeIf { it.connection === connection }?.message,
+                reads[source.sessions]?.takeIf { it.question == question }?.scanning == true,
             )
-        if (!refresh && key == asked) return
-        asked = key
-        jobs.forEach { it.cancel() }
-        jobs.clear()
-        reports.clear()
-        readings.clear()
-        errors.clear()
-        pending.clear()
-        day = null
-        val limits = metric == UsageMetric.LIMITS
-        val range = usageRange(days, clock())
-        buckets = range
+        }
+
+    /**
+     * Asks each chosen connection again when what is asked changed, when that connection is new, or
+     * always with [refresh]. The last answers stay until new ones arrive.
+     */
+    fun observe(sources: List<UsageSource>, refresh: Boolean = false) {
+        val chosen = sources.chosen()
+        val next = View(range, machine)
+        if (next != view) asked.clear()
+        view = next
+        for (sessions in reads.keys - chosen.map { it.sessions }.toSet()) stop(sessions)
         for (source in chosen) {
-            val connection = source.connection ?: continue
-            pending[source.id] = true
-            jobs +=
-                source.sessions.scope.launch {
-                    try {
-                        if (limits) readLimits(source, connection, refresh)
-                        else readReport(source, connection, range)
-                    } finally {
-                        pending.remove(source.id)
-                    }
+            val sessions = source.sessions
+            val question = UsageQuestion(sessions, next.range)
+            recent.remove(question)
+            recent.add(question)
+            val connection = source.connection
+            val running = reads[sessions]
+            val reading = running?.question == question && running.connection === connection
+            if (!reading) stop(sessions)
+            if (connection == null) {
+                asked.remove(sessions)
+                continue
+            }
+            val before = asked.put(sessions, connection)
+            if (!refresh && (reading || before === connection)) continue
+            stop(sessions)
+            start(question, connection, refresh)
+        }
+    }
+
+    /** Makes the next [observe] ask again, as when the person comes back to the page. */
+    fun leave() {
+        asked.clear()
+    }
+
+    /** Drops what is kept of every connection but [machines], by the connection's id. */
+    fun keepOnly(machines: Map<String, MachineSessions>) {
+        val live = machines.values.toSet()
+        for (sessions in reads.keys - live) stop(sessions)
+        recent.filter { it.sessions !in live }.forEach(::forget)
+        asked.keys.retainAll(live)
+        if (machine !in machines) machine = null
+    }
+
+    private fun stop(sessions: MachineSessions) {
+        reads.remove(sessions)?.job?.cancel()
+    }
+
+    private fun forget(question: UsageQuestion) {
+        recent.remove(question)
+        answers.remove(question)
+        failures.remove(question)
+    }
+
+    private fun start(question: UsageQuestion, connection: Connected, refresh: Boolean) {
+        val read = Read(question, connection)
+        reads[question.sessions] = read
+        read.job =
+            question.sessions.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    val range = question.range
+                    val result =
+                        if (range == null) readLimits(question.sessions, connection, refresh)
+                        else readReport(read, range)
+                    if (reads[question.sessions] === read) finish(read, result)
+                } finally {
+                    if (reads[question.sessions] === read) reads.remove(question.sessions)
                 }
-        }
+            }
     }
 
-    private suspend fun readLimits(source: UsageSource, connection: Connected, refresh: Boolean) {
-        when (val result = source.sessions.actions.usageLimits(connection, refresh)) {
+    private fun finish(read: Read, result: SessionResult<UsageAnswer>) {
+        val question = read.question
+        when (result) {
             is SessionResult.Failure ->
-                errors[source.id] = "${source.name} · ${result.reportMessage()}"
-            is SessionResult.Success ->
-                readings[source.id] = result.value.map { Reading(source.id, source.name, it) }
+                failures[question] = UsageFailure(read.connection, result.reportMessage())
+            is SessionResult.Success -> {
+                failures.remove(question)
+                answers[question] = result.value
+                val onPage = view?.range
+                for (old in recent.filter { it.range != onPage }) {
+                    if (kept <= MOST_KEPT) break
+                    forget(old)
+                }
+            }
         }
     }
 
-    private suspend fun readReport(source: UsageSource, connection: Connected, range: List<Long>) {
-        val since = range.first()
-        val until = clock() + 1
+    private suspend fun readLimits(
+        sessions: MachineSessions,
+        connection: Connected,
+        refresh: Boolean,
+    ): SessionResult<UsageAnswer> =
+        when (val result = sessions.actions.usageLimits(connection, refresh)) {
+            is SessionResult.Failure -> result
+            is SessionResult.Success ->
+                SessionResult.Success(UsageAnswer.Limits(connection, clock(), result.value))
+        }
+
+    private suspend fun readReport(read: Read, range: UsageRange): SessionResult<UsageAnswer> {
+        val at = clock()
+        val buckets = usageRange(range.days, at)
         var offset = 0L
         var gathered: UsageReport? = null
         while (true) {
             val result =
-                source.sessions.actions.usageReport(
-                    connection,
-                    since,
-                    until,
-                    range,
-                    by,
-                    agent,
+                read.question.sessions.actions.usageReport(
+                    read.connection,
+                    buckets.first(),
+                    at + 1,
+                    buckets,
+                    range.by,
+                    range.agent,
                     offset,
                 )
             val report =
                 when (result) {
-                    is SessionResult.Failure -> {
-                        errors[source.id] = "${source.name} · ${result.reportMessage()}"
-                        return
-                    }
+                    is SessionResult.Failure -> return result
                     is SessionResult.Success -> result.value
                 }
+            read.scanning = report.scanning
             if (report.scanning) {
-                reports[source.id] = report
                 delay(SCAN_PAUSE_MS)
                 continue
             }
@@ -194,9 +326,9 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
                 offset = next
                 continue
             }
-            if (next != null) errors[source.id] = "${source.name} · Breakdown truncated"
-            reports[source.id] = joined
-            return
+            return SessionResult.Success(
+                UsageAnswer.Report(read.connection, at, buckets, joined, cut = next != null)
+            )
         }
     }
 }
@@ -295,18 +427,36 @@ internal fun headline(total: UsageFigures, tokens: Boolean) =
         else -> "Estimated API cost"
     }
 
-/** Each agent's amount per bucket: tokens, or cost in dollars. Agents sorted by id. */
+/** The bucket of these that starts nearest to [at], or null when none is within half a bucket. */
+internal fun List<Long>.nearest(at: Long): Int? {
+    val index = indices.minByOrNull { abs(this[it] - at) } ?: return null
+    val length = if (size > 1) this[1] - this[0] else DAY
+    return index.takeIf { abs(this[index] - at) * 2 <= length }
+}
+
+/**
+ * Each agent's amount per bucket of [buckets]: tokens, or cost in dollars. Agents sorted by id. A
+ * report read earlier has other buckets, so its amounts go to the nearest ones, and those before
+ * the first are left out.
+ */
 internal fun trends(
-    reports: Collection<UsageReport>,
-    size: Int,
+    reports: Collection<UsageAnswer.Report>,
+    buckets: List<Long>,
     tokens: Boolean,
 ): List<Pair<String, List<Double>>> {
     val values = sortedMapOf<String, DoubleArray>()
-    for (report in reports) for (trend in report.trend.orEmpty()) {
-        if (trend.tokens.size != size) continue
-        val row = values.getOrPut(trend.agent) { DoubleArray(size) }
-        for (i in 0 until size) row[i] +=
-            if (tokens) trend.tokens[i].toDouble() else trend.costMicros[i].toDouble() / 1e6
+    for (answer in reports) {
+        val places = answer.buckets.map(buckets::nearest)
+        for (trend in answer.report.trend.orEmpty()) {
+            if (trend.tokens.size != places.size) continue
+            val row = values.getOrPut(trend.agent) { DoubleArray(buckets.size) }
+            places.forEachIndexed { i, place ->
+                if (place != null)
+                    row[place] +=
+                        if (tokens) trend.tokens[i].toDouble()
+                        else trend.costMicros[i].toDouble() / 1e6
+            }
+        }
     }
     return values.map { (agent, row) -> agent to row.toList() }
 }
@@ -365,6 +515,8 @@ private fun ordered(windows: List<LimitWindow>) =
 private fun AccountLimits.reported() =
     windows.isNotEmpty() || (banked ?: 0) > 0 || !credits.isNullOrEmpty()
 
+private fun Reading.holds() = current && entry.state == LimitState.OK
+
 /** The accounts the readings cover, one plan each, sorted by agent name. */
 internal fun accounts(readings: List<Reading>): List<Plan> {
     class Best(val reading: Reading, val names: MutableList<String>)
@@ -383,10 +535,10 @@ internal fun accounts(readings: List<Reading>): List<Plan> {
         val prior = plans[key]
         val names = prior?.names ?: mutableListOf()
         if (reading.name !in names) names += reading.name
-        val current = entry.state == LimitState.OK
+        val current = reading.holds()
         val better =
             prior == null ||
-                if (current != (prior.reading.entry.state == LimitState.OK)) current
+                if (current != prior.reading.holds()) current
                 else (entry.readAt ?: 0) > (prior.reading.entry.readAt ?: 0)
         plans[key] = if (better) Best(reading, names) else prior
     }
@@ -399,7 +551,7 @@ internal fun accounts(readings: List<Reading>): List<Plan> {
                 entry.agent,
                 best.names,
                 limits.copy(windows = ordered(limits.windows)),
-                entry.state == LimitState.OK,
+                best.reading.holds(),
             )
         }
         .sortedBy { usageAgentName(it.agent) }

@@ -259,7 +259,7 @@ internal fun ForgeDetailPane(
                 ForgeStatus(store, view, Part.RUN, enabled)
                 view.wrongKind?.let {
                     Action(
-                        if (it == ForgeTab.PULLS) "Open pull request" else "Open issue",
+                        if (it == ForgeTab.PULLS) "Open PR" else "Open issue",
                         "forge-kind",
                         enabled = enabled,
                         onClick = store::switchKind,

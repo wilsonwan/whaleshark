@@ -1,11 +1,14 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
+import io.github.wilsonwan.whaleshark.theme.tokenColorScheme
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -21,6 +24,21 @@ class AgentPickerTest : ConversationFixture() {
 
     private val polite =
         SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+
+    private fun menu() = compose.onNodeWithContentDescription("Menu").performClick()
+
+    private fun entry(label: String) {
+        menu()
+        tag("context").assertTextEquals(label)
+    }
+
+    private fun noEntry() {
+        menu()
+        tag("menu-Details").assertExists()
+        tag("context").assertDoesNotExist()
+        tap("menu-Details")
+        dismiss("Details")
+    }
 
     private fun level(index: Int) =
         tag("thinking").performSemanticsAction(SemanticsActions.SetProgress) {
@@ -57,7 +75,7 @@ class AgentPickerTest : ConversationFixture() {
         text("Loading models…").assertExists()
         tag("thinking").assertDoesNotExist()
         dismiss()
-        tag("context").assertDoesNotExist()
+        noEntry()
         held.complete(Unit)
         settle()
         text("The agent does not offer this.").assert(polite)
@@ -163,10 +181,11 @@ class AgentPickerTest : ConversationFixture() {
             }
         tap("message")
         tag("model").assert(state("Agent fake")).assertIsNotEnabled()
-        tag("context").assertDoesNotExist()
+        noEntry()
         fake.change(conversation("meter"))
         settle()
-        tag("context").assertContentDescriptionEquals("Context: not known yet").performClick()
+        entry("Context")
+        tap("context")
         text("Shown after the agent's first reply").assertExists()
         tag("compact").assertDoesNotExist()
         fun usage(used: Long, limit: Long) =
@@ -181,25 +200,25 @@ class AgentPickerTest : ConversationFixture() {
         text("42% of the context used").assertExists()
         text("84,000 of 200,000 tokens").assertExists()
         dismiss("Context")
-        tag("context").assertContentDescriptionEquals("Context: 42% used")
+        entry("Context · 42%")
         fake.change(usage(207, 200))
         settle()
-        tag("context").assertContentDescriptionEquals("Context: 104% used")
+        tag("context").assertTextEquals("Context · 104%")
         fake.change(usage(MAX_SAFE_INTEGER, 1))
         settle()
-        tag("context")
-            .assertContentDescriptionEquals("Context: 900719925474099100% used")
-            .performClick()
+        tag("context").assertTextEquals("Context · 900719925474099100%").performClick()
         text("9,007,199,254,740,991 of 1 tokens").assertExists()
         dismiss("Context")
         fake.change(conversation("only"))
         settle()
-        tag("context").assertContentDescriptionEquals("Compact").performClick()
+        entry("Compact")
+        tap("context")
         text("Shown after the agent's first reply").assertDoesNotExist()
         tag("compact").assertIsEnabled()
         dismiss("Compact")
         fake.change(conversation("both", "idle"))
         settle()
+        menu()
         tap("context")
         text("Compacting summarises the conversation to free context.").assertExists()
         tag("compact").assertIsNotEnabled()
@@ -237,6 +256,57 @@ class AgentPickerTest : ConversationFixture() {
             fake.params("sessions.compact"),
         )
         assertTrue(sessions.timeline.value!!.snapshot.value.items.isEmpty())
+    }
+
+    @Test
+    fun theContextEntryTurnsToTheErrorColourWhenNearlyFull() = runTest {
+        val fake = open(0) { agents = catalogue(capable("meter", "contextUsage")) }
+        fun colour(): Color {
+            val results = mutableListOf<TextLayoutResult>()
+            compose
+                .onNode(hasText("Context", substring = true), useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { check(it(results)) }
+            return results.single().layoutInput.style.color
+        }
+        suspend fun use(percent: Long) {
+            fake.change(
+                conversation("meter").sessionData {
+                    putJsonObject("context") {
+                        put("used", percent)
+                        put("limit", 100)
+                    }
+                }
+            )
+            settle()
+        }
+        use(89)
+        menu()
+        val error = tokenColorScheme(false).error
+        assertNotEquals(error, colour())
+        use(90)
+        assertEquals(error, colour())
+    }
+
+    @Test
+    fun theContextSheetClosesWithItsAgentAndItsConnection() = runTest {
+        val fake =
+            open(0) {
+                agents =
+                    catalogue(
+                        capable("both", "compact", "contextUsage"),
+                        capable("next", "compact"),
+                    )
+                change(conversation("both"))
+            }
+        menu()
+        tap("context")
+        tag("compact").assertExists()
+        fake.change(conversation("next"))
+        settle()
+        tag("compact").assertDoesNotExist()
+        fake.drop()
+        settle()
+        noEntry()
     }
 
     @Test
@@ -402,6 +472,7 @@ class AgentPickerTest : ConversationFixture() {
         tap("stop")
         settle()
         val compacting = fake.hold("sessions.compact")
+        menu()
         tap("context")
         tap("compact")
         settle()

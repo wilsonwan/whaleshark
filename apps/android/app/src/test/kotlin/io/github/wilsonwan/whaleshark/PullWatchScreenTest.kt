@@ -108,9 +108,7 @@ class PullWatchScreenTest : ShellFixture() {
         settle()
         held.complete(Unit)
         settle()
-        tag("menu-watch")
-            .assertContentDescriptionEquals("Watch pull request #43")
-            .assertIsNotEnabled()
+        tag("menu-watch").assertContentDescriptionEquals("Watch PR #43").assertIsNotEnabled()
         tap("cancel-row")
         fake.drop()
         settle()
@@ -175,7 +173,7 @@ class PullWatchScreenTest : ShellFixture() {
         settle()
         tag("watch-s")
             .assertContentDescriptionEquals(
-                "Watch pull request #42 for hidden character U+202E" + "🐋".repeat(199)
+                "Watch PR #42 for hidden character U+202E" + "🐋".repeat(199)
             )
         for (id in listOf("same-number", "gone", "archived", "wrong", "old")) tag("watch-$id")
             .assertDoesNotExist()
@@ -184,7 +182,7 @@ class PullWatchScreenTest : ShellFixture() {
         keyboard()
         val control = tag("watch-b")
         control
-            .assertContentDescriptionEquals("Watch pull request #42 for New session")
+            .assertContentDescriptionEquals("Watch PR #42 for New session")
             .performScrollTo()
             .performSemanticsAction(SemanticsActions.RequestFocus)
         control.assertIsFocused().performKeyInput {

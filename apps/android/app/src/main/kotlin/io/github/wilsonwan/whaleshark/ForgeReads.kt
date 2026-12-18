@@ -338,7 +338,7 @@ internal fun LazyListScope.runItems(
                     "Commit" to headCommit.take(12),
                     "Created" to forgeDate(createdAt),
                     startedAt?.let { "Started" to forgeDate(it) },
-                    "Pull requests" to
+                    "PRs" to
                         (pullRequests.joinToString { "#$it" }.ifEmpty { "None" } +
                             if (pullRequestsMore) ", more on GitHub" else ""),
                 )
