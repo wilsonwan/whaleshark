@@ -81,7 +81,7 @@ class LiveNoticeTest {
 
     private fun build(promoted: Boolean) =
         NotificationCompat.Builder(app, "background")
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_whale_shark)
             .live(info, promoted)
             .build()
 
@@ -124,5 +124,9 @@ class LiveNoticeTest {
         val public = checkNotNull(notice.publicVersion)
         assertFalse(public.extras.toString().contains("First"))
         assertEquals("Stop watching", notice.actions.single().title)
+        assertEquals(
+            listOf(R.drawable.ic_whale_shark, R.drawable.ic_whale_shark),
+            listOf(notice, public).map { it.smallIcon.resId },
+        )
     }
 }

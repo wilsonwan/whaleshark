@@ -109,6 +109,8 @@ in the folder given by `--data-dir=<path>`. To work on the desktop app, run `pnp
 first, and then `pnpm dev:desktop` in another terminal. In a plain browser, `pnpm dev` shows
 sample data and is not connected to a server.
 
+To replace the app icon, see [assets/README.md](assets/README.md).
+
 Repository scripts run directly on the pinned Node version. CI runs
 `node scripts/changes.ts` before installing dependencies. The desktop commands
 run `node scripts/dev-desktop.ts` and `node apps/desktop/smoke.ts`. The server runs from

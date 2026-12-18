@@ -1,5 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { copyFileSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { readBounded } from "./bounded-file";
 
@@ -17,6 +26,10 @@ function replace(path: string, write: (temporary: string) => void) {
   }
 }
 
+function sameFile(a: string, b: string) {
+  return existsSync(b) && readFileSync(a).equals(readFileSync(b));
+}
+
 export function desktopEntry(
   action: "install" | "refresh",
   home: string,
@@ -26,6 +39,7 @@ export function desktopEntry(
   const { APPIMAGE: image, XDG_DATA_HOME: data } = env;
   const root = data && isAbsolute(data) ? data : join(home, ".local/share");
   const path = join(root, "applications/whaleshark.desktop");
+  const menuIcon = join(root, "icons/hicolor/512x512/apps/whaleshark.png");
   try {
     if (
       !image ||
@@ -48,7 +62,7 @@ export function desktopEntry(
       const end = group.findIndex((line) => line.startsWith("["));
       const keys = group.slice(0, end === -1 ? undefined : end);
       if (start === -1 || !keys.includes(marker)) return unchanged;
-      if (action === "refresh" && keys.includes(exec)) return;
+      if (action === "refresh" && keys.includes(exec) && sameFile(icon, menuIcon)) return;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") return unchanged;
       if (action === "refresh") return;
@@ -65,9 +79,7 @@ export function desktopEntry(
       marker,
       "",
     ].join("\n");
-    replace(join(root, "icons/hicolor/512x512/apps/whaleshark.png"), (temp) =>
-      copyFileSync(icon, temp),
-    );
+    replace(menuIcon, (temp) => copyFileSync(icon, temp));
     replace(path, (temp) => writeFileSync(temp, contents));
   } catch {
     return "Could not write the applications menu entry or icon.";
