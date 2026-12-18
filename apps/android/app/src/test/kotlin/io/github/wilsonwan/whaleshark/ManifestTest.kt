@@ -50,6 +50,8 @@ class ManifestTest {
                 "android.permission.CAMERA",
                 "android.permission.RECORD_AUDIO",
                 "android.permission.ACCESS_LOCAL_NETWORK",
+                "android.permission.REQUEST_INSTALL_PACKAGES",
+                "android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION",
             ),
             asked.map { it.getAttributeNS(ANDROID, "name") }.toSet() -
                 addedByAndroidxCore -
@@ -71,6 +73,7 @@ class ManifestTest {
         assertTrue(tap.getAttributeNS(ANDROID, "targetActivity").endsWith(".TapActivity"))
         assertEquals("activity", component("TapActivity").tagName)
         assertEquals("receiver", component("NoticeDismissed").tagName)
+        assertEquals("receiver", component("InstallResult").tagName)
         val service = component("WatchService")
         assertEquals("service", service.tagName)
         assertEquals("specialUse", service.getAttributeNS(ANDROID, "foregroundServiceType"))

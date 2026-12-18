@@ -55,8 +55,19 @@ open class WhalesharkApp : Application() {
     internal val lock by lazy { AppLock(this, scope, changed = ::lockChanged) }
     internal val updates by lazy { createUpdates(scope) }
 
-    internal open fun createUpdates(scope: CoroutineScope) =
-        Updates(this, scope, BuildConfig.VERSION_NAME.removeSuffix("-debug"))
+    internal open fun createUpdates(scope: CoroutineScope): Updates {
+        val running = BuildConfig.VERSION_NAME.removeSuffix("-debug")
+        return Updates(this, scope, running, installer = { createInstall(scope, running) })
+    }
+
+    private fun createInstall(scope: CoroutineScope, running: String): UpdateInstall? {
+        val key = releaseKey(assets) ?: return null
+        val files = ReleaseFiles(running, key)
+        val store = { getSharedPreferences("updates", MODE_PRIVATE) }
+        return UpdateInstall(scope, files, PhoneInstaller(this), store, ::occupied)
+    }
+
+    private fun occupied() = shell.machines.value.orEmpty().any { it.sessions?.occupied == true }
 
     internal fun lookForUpdates() {
         scope.launch { updates.start() }
@@ -102,6 +113,7 @@ open class WhalesharkApp : Application() {
                 drafts = drafts,
             )
             .also { sessions ->
+                sessions.closing = { updates.install?.closing == true }
                 sessions.fetchFirst = { phone.fetchBeforeWorktree }
                 sessions.dictationEngine = { voice.engine(connection.entry.id) }
             }

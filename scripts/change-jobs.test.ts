@@ -115,6 +115,10 @@ test.each([
   "scripts/check-gradle-wrapper.ts",
   "scripts/gradle-wrapper-check.ts",
   "scripts/gradle-wrapper-check.test.ts",
+  "scripts/android-update-export.ts",
+  "scripts/release-key.ts",
+  "apps/desktop/release-key.pub",
+  "apps/desktop/src/update/signature.ts",
   ".node-version",
   ".github/actions/install/action.yml",
 ])("%s sets android", (path) => {

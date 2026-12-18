@@ -70,6 +70,7 @@ internal class UploadChip private constructor(private var source: PickedFile?, i
         state = ChipState.Waiting
         job =
             machine.scope.launch {
+                machine.uploads++
                 try {
                     val result =
                         machine.actions.upload(
@@ -97,6 +98,7 @@ internal class UploadChip private constructor(private var source: PickedFile?, i
                     state = ChipState.Failed("The upload was interrupted. Try again.")
                     throw cancelled
                 } finally {
+                    machine.uploads--
                     job = null
                 }
             }

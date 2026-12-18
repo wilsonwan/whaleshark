@@ -213,6 +213,7 @@ dependencies {
     implementation(libs.camera.camera2)
     implementation(libs.zxing.core)
     implementation(libs.markdown)
+    implementation(libs.tink)
 
     testImplementation(platform(libs.compose.bom))
     testImplementation(testFixtures(project(":sessions")))
@@ -291,6 +292,44 @@ abstract class GenerateLicences : DefaultTask() {
     }
 }
 
+abstract class ExportFromRepository : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sources: ConfigurableFileCollection
+    @get:Internal abstract val script: RegularFileProperty
+    /** The file in the output folder that the script writes, or empty to give it the folder. */
+    @get:Input abstract val fileName: Property<String>
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+    @get:Inject abstract val exec: ExecOperations
+
+    @TaskAction
+    fun export() {
+        val output = outputDirectory.get().asFile.resolve(fileName.get())
+        exec.exec { commandLine("node", script.get().asFile.path, output.path) }
+    }
+}
+
+val releaseFileScripts =
+    repository.files(
+        "apps/desktop/release-key.pub",
+        "apps/desktop/src/update/signature.ts",
+        "scripts/android-release-key-export.ts",
+        "scripts/android-update-export.ts",
+        "scripts/release-files.ts",
+        "scripts/release-key.ts",
+        "scripts/release-manifest.ts",
+        "scripts/test-release-signature.ts",
+    )
+
+val exportUpdateExamples =
+    tasks.register<ExportFromRepository>("exportUpdateExamples") {
+        script = repository.file("scripts/android-update-examples.ts")
+        sources.from(releaseFileScripts, script)
+        fileName = "update-examples.json"
+        outputDirectory = layout.buildDirectory.dir("generated/testResources/updateExamples")
+        dependsOn(":checkNodeVersion")
+    }
+
 fun noticesIn(library: File): List<String> =
     ZipFile(library).use { zip ->
         zip.entries()
@@ -344,9 +383,26 @@ androidComponents.onVariants { variant ->
         licences,
         GenerateLicences::outputDirectory,
     )
+    if (variant.buildType == "release") {
+        val releaseKey =
+            tasks.register<ExportFromRepository>("exportReleaseKey") {
+                script = repository.file("scripts/android-release-key.ts")
+                sources.from(releaseFileScripts, script)
+                fileName = ""
+                dependsOn(":checkNodeVersion")
+            }
+        variant.sources.assets?.addGeneratedSourceDirectory(
+            releaseKey,
+            ExportFromRepository::outputDirectory,
+        )
+    }
     variant.hostTests.values.forEach { test ->
         test.lifecycleTasks.registerPreBuild(":protocol:exportProtocolExamples")
         test.sources.resources?.addStaticSourceDirectory(examples.get().asFile.path)
+        test.sources.resources?.addGeneratedSourceDirectory(
+            exportUpdateExamples,
+            ExportFromRepository::outputDirectory,
+        )
     }
     for ((name, script, read) in
         listOf(

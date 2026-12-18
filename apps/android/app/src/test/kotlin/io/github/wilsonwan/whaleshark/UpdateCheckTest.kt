@@ -258,12 +258,13 @@ class UpdateShellTest : ShellFixture() {
         tap("update-check")
         compose.waitUntil(5000) { updates.state.result == UpdateResult.CURRENT }
         tag("update-status").assertTextContains("This is the newest version.", substring = true)
-        tag("update-release").assertDoesNotExist()
+        tag("about-update-open").assertDoesNotExist()
         app.latestRelease = { "1.0.1" }
         tap("update-check")
         compose.waitUntil(5000) { updates.state.result == UpdateResult.AVAILABLE }
-        tag("update-status").assertTextEquals("Version 1.0.1 is available.")
-        tap("update-release")
+        tag("update-offer").assertTextEquals("Version 1.0.1 is available.")
+        tag("about-update-download").assertDoesNotExist()
+        tap("about-update-open")
         assertEquals(RELEASE_TAGS + "1.0.1", shadowOf(app).nextStartedActivity.dataString)
         tap("update-automatic")
         tag("update-automatic").assertIsOff()

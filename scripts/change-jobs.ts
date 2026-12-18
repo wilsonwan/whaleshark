@@ -95,10 +95,12 @@ function affectsRelease(path: string) {
   );
 }
 
-const androidScripts = new Set([
+const androidInputs = new Set([
   "scripts/check-gradle-wrapper.ts",
   "scripts/gradle-wrapper-check.ts",
   "scripts/gradle-wrapper-check.test.ts",
+  "apps/desktop/release-key.pub",
+  "apps/desktop/src/update/signature.ts",
 ]);
 
 function affectsAndroid(path: string) {
@@ -109,7 +111,7 @@ function affectsAndroid(path: string) {
     path.startsWith("scripts/android-") ||
     path.startsWith("scripts/licences/") ||
     path === "apps/web/src/licences/list.ts" ||
-    androidScripts.has(path)
+    androidInputs.has(path)
   );
 }
 

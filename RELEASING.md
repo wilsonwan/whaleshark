@@ -55,8 +55,13 @@ ssh-keygen -t ed25519 -C whaleshark-release -f ~/.ssh/whaleshark_release
 
 Choose a passphrase. Keep two offline backups. The private key never goes to
 GitHub or a session. Provide only the public line from `whaleshark_release.pub`
-for a reviewed change to `apps/desktop/release-key.pub`. Losing this key requires
-a manual desktop update to trust a replacement.
+for a reviewed change to `apps/desktop/release-key.pub`. The desktop and Android
+apps both carry this key and update themselves only to releases it signed. Losing
+it requires a manual update of both to trust a replacement.
+
+While the file does not exist, the Android app offers only the release page. Once
+it exists, a malformed key stops the Android build, and the release check refuses an
+APK that does not carry exactly this key.
 
 Create an active tag ruleset for `v*`. Restrict creation, updates and deletion,
 and give bypass permission only to the repository administrator. Confirm both
@@ -128,8 +133,8 @@ mapping lasts 90 days and stays out of the release.
 4. From the checkout run `pnpm release:check <folder>`. It authenticates the
    checksums with the checkout's key before checking all seven payloads.
 5. Upload only `SHA256SUMS.sig` to the draft. Verify the nine assets and publish
-   on the GitHub website. Without a valid signature the release cannot be used
-   for a desktop update.
+   on the GitHub website. Without a valid signature neither the desktop app nor
+   the Android app updates to the release.
 
 ## Verify a published release
 
@@ -157,4 +162,6 @@ sha256sum --check SHA256SUMS
 
 Finally, try remote installation from the released app on a test machine.
 Confirm that the downloaded server archive matches the release version, CPU,
-size and SHA-256 in the verified `server-release.json`.
+size and SHA-256 in the verified `server-release.json`. From the second release
+that carries the release key, also update an Android phone from the version before
+it with **Download and install**.

@@ -6,8 +6,7 @@ import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { writeInventory } from "../apps/desktop/src/update/inventory.ts";
 import { stageInclude } from "./windows-package-stage.ts";
-import { keyLimit, parseReleaseKey } from "../apps/desktop/src/update/signature.ts";
-import { smallFile } from "./release-files.ts";
+import { keyName, trustedKey } from "./release-key.ts";
 import { readBoundedBytes } from "../apps/desktop/src/bounded-file.ts";
 import {
   checkBundleVersion,
@@ -70,16 +69,6 @@ export function windowsBuild(
     program: windowsPath(pnpm),
     args: ["--filter", "@whaleshark/web", "--filter", "@whaleshark/desktop", "build"],
   };
-}
-
-export const keyName = "release-key.pub";
-
-export function trustedKey(folder = appDir) {
-  const path = join(folder, keyName);
-  if (!lstatSync(path, { throwIfNoEntry: false })) return;
-  const bytes = smallFile(path, keyLimit);
-  parseReleaseKey(bytes.toString());
-  return bytes;
 }
 
 export function writeDesktopRelease(resources: string, release?: Buffer, source = appDir) {

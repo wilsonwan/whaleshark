@@ -49,7 +49,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-class ScriptedApp : WhalesharkApp() {
+open class ScriptedApp : WhalesharkApp() {
     override fun onCreate() {
         super.onCreate()
         runBlocking { lock.load() }
@@ -65,7 +65,9 @@ class ScriptedApp : WhalesharkApp() {
     var latestRelease: () -> String = { throw java.io.IOException("offline") }
 
     override fun createUpdates(scope: kotlinx.coroutines.CoroutineScope) =
-        Updates(this, scope, "1.0.0", { latestRelease() })
+        Updates(this, scope, "1.0.0", { latestRelease() }, { createInstall(scope) })
+
+    internal open fun createInstall(scope: kotlinx.coroutines.CoroutineScope): UpdateInstall? = null
 
     var watchWall: Long? = null
     var watchStarts = 0

@@ -87,6 +87,26 @@ class UploadDraftTest {
     }
 
     @Test
+    fun anUploadKeepsTheAppOpenAndNoneStartsWhileItCloses() = runTest {
+        open()
+        val gate = fake.hold("attachments.upload")
+        assertFalse(machine.occupied)
+        input.add(picked("one"))
+        testScheduler.runCurrent()
+        assertTrue(machine.occupied)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertFalse(machine.occupied)
+        machine.closing = { true }
+        var released = 0
+        input.add(picked("two") { released++ })
+        testScheduler.runCurrent()
+        assertEquals(1, released)
+        assertEquals(1, uploads.size)
+        assertEquals(listOf(CLOSING), input.attachmentErrors)
+    }
+
+    @Test
     fun reversedRepliesAndEditsKeepOrderAndAnAttachmentAloneCanSend() = runTest {
         open()
         val gate = fake.hold("attachments.upload")
