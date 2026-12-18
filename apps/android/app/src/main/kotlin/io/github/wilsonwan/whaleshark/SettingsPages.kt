@@ -96,7 +96,7 @@ internal fun SwitchRow(
 }
 
 @Composable
-private fun InfoRow(title: String, value: String, tag: String) {
+internal fun InfoRow(title: String, value: String, tag: String) {
     Column(Modifier.fillMaxWidth().testTag(tag).padding(horizontal = 20.dp, vertical = 12.dp)) {
         Text(title, style = MaterialTheme.typography.bodyLarge)
         Text(
@@ -663,31 +663,6 @@ internal fun McpPage(
                     writer.enable(server.id, it)
                 }
             }
-        }
-    }
-}
-
-@Composable
-internal fun AboutPage(machines: List<Machine>, back: (() -> Unit)?, licences: () -> Unit) {
-    Page("About", back, Modifier.testTag("about")) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            Group("This phone")
-            InfoRow("Whaleshark for Android", "Version ${BuildConfig.VERSION_NAME}", "about-app")
-            InfoRow("Protocol", "1", "about-protocol")
-            UpdateSection()
-            StartAgainRow()
-            if (machines.isNotEmpty()) Group("Connections")
-            for (machine in machines) {
-                val state = machine.state()
-                InfoRow(
-                    machine.name,
-                    if (state is MachineState.Connected) "Server ${state.app.version.oneLine()}"
-                    else "Not connected",
-                    "about-${machine.entry.id}",
-                )
-            }
-            Group("Legal")
-            NavRow("Open source licences", "about-licences", onClick = licences)
         }
     }
 }

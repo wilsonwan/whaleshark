@@ -21,12 +21,22 @@ export function versionLine(desktop: Desktop) {
   return "Whaleshark " + (desktop.app?.version ?? "browser build");
 }
 
+export function versionText(desktop: Desktop) {
+  return `${versionLine(desktop)} · ${systemName(desktop)}`;
+}
+
+/** The version of the connection's server, or null while it is not connected. */
+export function serverVersion(status: ConnectionStatus) {
+  return status.source === "server" && status.live && status.state.state === "connected"
+    ? status.state.server.version || "version unknown"
+    : null;
+}
+
 function serverLine(status: ConnectionStatus, place: number) {
   const name = `connection ${place}`;
   if (status.source === "sample") return `${name}: sample data`;
-  return status.live && status.state.state === "connected"
-    ? `${name}: server ${status.state.server.version || "version unknown"}`
-    : `${name}: Not connected`;
+  const version = serverVersion(status);
+  return version === null ? `${name}: Not connected` : `${name}: server ${version}`;
 }
 
 function AgentFacts({

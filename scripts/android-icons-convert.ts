@@ -22,6 +22,7 @@ export const lucideIcons = {
   arrowDown: "arrow-down",
   arrowLeft: "arrow-left",
   arrowUp: "arrow-up",
+  arrowUpRight: "arrow-up-right",
   audioLines: "audio-lines",
   bell: "bell",
   bot: "bot",

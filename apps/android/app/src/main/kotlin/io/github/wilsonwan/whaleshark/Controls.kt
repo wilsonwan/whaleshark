@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -52,7 +53,7 @@ internal fun Action(
             Icon(icon, contentDescription = null, Modifier.size(buttonIconSize))
             Spacer(Modifier.width(8.dp))
         }
-        Text(text)
+        Text(text, textAlign = TextAlign.Center)
     }
 
 @Composable
@@ -234,10 +235,10 @@ internal fun NavRow(
     )
 
 @Composable
-private fun RowEnd() {
+internal fun RowEnd(icon: ImageVector = LineIcons.chevronRight, description: String? = null) {
     Icon(
-        LineIcons.chevronRight,
-        contentDescription = null,
+        icon,
+        contentDescription = description,
         Modifier.size(20.dp),
         tint = MaterialTheme.colorScheme.onSurfaceVariant,
     )

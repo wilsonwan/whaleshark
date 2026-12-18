@@ -4,6 +4,7 @@ import { AskpassServer } from "./ssh/askpass-server";
 import { entry, helper, temporaryFolder } from "./ssh/test-support";
 import {
   installLogsBridge,
+  installReleaseNotesBridge,
   installMicrophoneBridge,
   installSetupBridge,
   installPairingBridge,
@@ -16,6 +17,7 @@ import {
   pairingChannels,
   microphoneDeniedChannel,
   openLogsChannel,
+  releaseNotesChannel,
   setupChannels,
   promptChannels,
   machinesChannels,
@@ -529,6 +531,19 @@ test("only the main frame can open the logs folder, without arguments", async ()
   expect(open).not.toHaveBeenCalled();
   expect(await send(openLogsChannel, own)).toBe("");
   expect(open).toHaveBeenCalledOnce();
+});
+
+test("only the main frame can read the release notes, and it cannot name a version", async () => {
+  const { ipc, window, send, own } = setup();
+  const read = vi.fn(async () => ({ notes: "" }));
+  installReleaseNotesBridge(ipc, window, read);
+  expect(send(releaseNotesChannel, { ...own, senderFrame: {} })).toBeUndefined();
+  expect(send(releaseNotesChannel, own, "9.9.9")).toBeUndefined();
+  expect(read).not.toHaveBeenCalled();
+  expect(await send(releaseNotesChannel, own)).toEqual({ notes: "" });
+  window.isDestroyed = () => true;
+  expect(send(releaseNotesChannel, own)).toBeUndefined();
+  expect(read).toHaveBeenCalledOnce();
 });
 
 test("browser commands and changes stay on the live main frame", async () => {

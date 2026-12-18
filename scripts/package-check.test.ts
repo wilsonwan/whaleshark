@@ -63,6 +63,7 @@ test("only the built desktop and web app belong in the archive", () => {
     "/web/assets/inter.woff2",
     "/web/assets/antigravity-color-DgAQAdn3.svg",
     "/web/assets/favicon-DgAQAdn3.png",
+    "/web/assets/icon-DgAQAdn3.png",
   ]);
   for (const asset of [
     "/web/assets/photo.png",

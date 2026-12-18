@@ -1,3 +1,4 @@
+import type { ReleaseNotes } from "./update/notes";
 import { signIns, type Browser } from "./mcp/sign-in";
 import { methods } from "@whaleshark/protocol";
 import { validPort } from "./pairing/format";
@@ -10,6 +11,7 @@ import {
   pairingChannels,
   microphoneDeniedChannel,
   openLogsChannel,
+  releaseNotesChannel,
   mcpSignInChannels,
   setupChannels,
   machinesChannels,
@@ -104,6 +106,17 @@ export function installLogsBridge(
 ) {
   ipc.handle(openLogsChannel, (event, ...args) =>
     !window.isDestroyed() && fromOwnPage(window, event) && !args.length ? open() : undefined,
+  );
+}
+
+/** Answers the page's request for the running version's notes. The page cannot name a version or an address. */
+export function installReleaseNotesBridge(
+  ipc: ServerIpc,
+  window: BridgedWindow,
+  read: () => Promise<ReleaseNotes>,
+) {
+  ipc.handle(releaseNotesChannel, (event, ...args) =>
+    !window.isDestroyed() && fromOwnPage(window, event) && !args.length ? read() : undefined,
   );
 }
 

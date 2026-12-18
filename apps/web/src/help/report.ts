@@ -1,4 +1,4 @@
-export const repository = "https://github.com/wilsonwan/whaleshark";
+import { repository } from "./links";
 
 export interface ReportFacts {
   app: string;

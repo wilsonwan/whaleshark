@@ -55,6 +55,26 @@ class SettingsScreenTest : ShellFixture() {
     }
 
     @Test
+    fun searchFindsAboutByTheNameOfEachOfItsRows() {
+        val rows =
+            listOf(
+                "Version",
+                "Check for updates",
+                "Check now",
+                "What's new",
+                "Connections",
+                "Getting started",
+                "Report a problem",
+                "Copy details for a bug report",
+                "Source code",
+                "Licence",
+                "Open source licences",
+            )
+        for (row in rows) assertTrue(row, settingsMatches(row).any { it.id == "about" })
+        assertTrue(settingsMatches("protocol").isEmpty())
+    }
+
+    @Test
     fun theLicencesCanBeSearchedAndReadInFull() = runTest {
         connected()
         tap("side-sheet-open")

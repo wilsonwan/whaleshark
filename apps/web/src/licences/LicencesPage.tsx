@@ -1,6 +1,6 @@
 import { Button as BaseButton } from "@base-ui/react/button";
 import { ChevronRight } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { SettingsGroup, SettingsPageBody } from "../settings/SettingsGroup";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -8,6 +8,17 @@ import { Input } from "../ui/Input";
 import { findLicences, licenceKey, licenceLabels, type Licence, type LicenceList } from "./list";
 
 export function LicencesPage() {
+  return <LoadedLicences>{(list) => <Licences list={list} />}</LoadedLicences>;
+}
+
+/** The text of Whaleshark's own licence. */
+export function OwnLicencePage() {
+  return (
+    <LoadedLicences>{({ own }) => <LicenceText name="Whaleshark" text={own} />}</LoadedLicences>
+  );
+}
+
+function LoadedLicences({ children }: { children: (list: LicenceList) => ReactNode }) {
   const [list, setList] = useState<LicenceList | "loading" | "failed">("loading");
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -46,7 +57,7 @@ export function LicencesPage() {
         </Button>
       </div>
     );
-  return <Licences list={list} />;
+  return children(list);
 }
 
 function Licences({ list: { own, entries } }: { list: LicenceList }) {
@@ -136,15 +147,21 @@ function Details({ id, entry }: { id: string; entry: Licence }) {
           {terms && <Link href={terms}>Licence terms</Link>}
         </p>
       )}
-      <pre
-        role="region"
-        aria-label={`Licence of ${name}`}
-        tabIndex={0}
-        className="max-h-96 overflow-y-auto rounded-md bg-surface p-3 font-code text-small whitespace-pre-wrap text-muted wrap-anywhere"
-      >
-        {text}
-      </pre>
+      <LicenceText name={name} text={text} />
     </div>
+  );
+}
+
+function LicenceText({ name, text }: { name: string; text: string }) {
+  return (
+    <pre
+      role="region"
+      aria-label={`Licence of ${name}`}
+      tabIndex={0}
+      className="max-h-96 overflow-y-auto rounded-md bg-surface p-3 font-code text-small whitespace-pre-wrap text-muted wrap-anywhere"
+    >
+      {text}
+    </pre>
   );
 }
 

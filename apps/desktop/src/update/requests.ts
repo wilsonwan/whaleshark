@@ -133,6 +133,11 @@ export class Requests {
     return target.slice(tags.length);
   }
 
+  /** Reads `url` itself: any redirect fails. */
+  async page(url: string, signal: AbortSignal, limit: number, receive: Receive) {
+    if (await this.hop(url, signal, limit, receive)) throw new Unreadable();
+  }
+
   async file(url: string, signal: AbortSignal, limit: number, receive: Receive) {
     const visited = new Set<string>();
     for (;;) {
