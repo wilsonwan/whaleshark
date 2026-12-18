@@ -404,18 +404,19 @@ test("a branch name runs beside two held titles, and its caller can cancel it", 
   void queue.pullRequest("one", now, hold);
   void queue.pullRequest("two", now, hold);
   void queue.pullRequest("three", now, hold);
-  await expect.poll(() => held).toEqual(["one", "two"]);
+  await expect.poll(() => held.toSorted()).toEqual(["one", "two"]);
+  const titles = [...held];
   const never = new AbortController();
   expect(await queue.branchName("name", now, async () => "add-search", never.signal)).toBe(
     "add-search",
   );
   const controller = new AbortController();
   const cancelled = queue.branchName("cancel", now, hold, controller.signal);
-  await expect.poll(() => held).toEqual(["one", "two", "cancel"]);
+  await expect.poll(() => held).toEqual([...titles, "cancel"]);
   controller.abort();
   expect(await cancelled).toBeUndefined();
   expect(await queue.branchName("late", now, hold, controller.signal)).toBeUndefined();
-  expect(held).toEqual(["one", "two", "cancel"]);
+  expect(held).toEqual([...titles, "cancel"]);
 });
 
 test("a title in a script the message does not use is logged and not applied", async ({

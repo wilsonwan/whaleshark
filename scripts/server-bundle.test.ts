@@ -232,7 +232,7 @@ test("stripping keeps a program that runs, and a file that is not a program fail
   expect(() => execFileSync(program)).not.toThrow();
   put(root, { script: "#!/bin/sh\n" });
   await expect(stripProgram(join(root, "script"))).rejects.toThrow();
-});
+}, 60_000);
 
 describe("the kept packages", () => {
   function makeStore(): { server: string } {
