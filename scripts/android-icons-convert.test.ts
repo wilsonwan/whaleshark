@@ -71,10 +71,58 @@ test("a mark keeps its colours, and takes the text's colour where it has none", 
   );
 });
 
-test("a masked mark is the mask's outline", () => {
-  const svg =
-    '<svg viewBox="0 0 24 24"><mask id="m"><path d="M1 1z" fill="#fff"></path></mask><g mask="url(#m)"><path d="M9 9z" fill="#FFE432"></path></g></svg>';
-  expect(readMark(svg).paths).toEqual([{ data: "M1 1z", fill: null }]);
+const blurredSvg =
+  '<svg viewBox="0 0 24 24">' +
+  '<mask id="m"><path d="M1 1h22v22H1z" fill="#fff"></path></mask>' +
+  '<g mask="url(#m)"><g filter="url(#f)"><path d="M5 3C6.1 3 7 3.9 7 5C7 6.1 6.1 7 5 7C3.9 7 3 6.1 3 5C3 3.9 3.9 3 5 3Z" fill="#D97757"></path></g></g>' +
+  '<defs><filter id="f"><feGaussianBlur stdDeviation="1"></feGaussianBlur></filter></defs>' +
+  "</svg>";
+
+test("a masked mark becomes gradients inside its outline", () => {
+  const mark = readMark(blurredSvg);
+  if (!("outline" in mark)) throw new Error("expected a blurred mark");
+  expect(mark.size).toBe(24);
+  expect(mark.outline).toBe("M1 1h22v22H1z");
+  expect(mark.layers).toHaveLength(1);
+  const [layer] = mark.layers;
+  expect(layer!.color).toBe("D97757");
+  expect(layer!.x).toBeCloseTo(5, 2);
+  expect(layer!.y).toBeCloseTo(5, 2);
+  expect(layer!.radiusX).toBeCloseTo(2, 2);
+  expect(layer!.radiusY).toBeCloseTo(2, 2);
+  expect(layer!.radius).toBeGreaterThan(1);
+  expect(layer!.alphas).toHaveLength(25);
+  expect(layer!.alphas[0]).toBeGreaterThan(0);
+  expect(layer!.alphas.at(-1)).toBe(0);
+  const kotlin = marksKotlin({ one: mark });
+  expect(kotlin).toContain('"one" to gradientMark(');
+  expect(kotlin).toContain("color = Color(0xFFD97757)");
+  expect(kotlin).toContain("alphas = floatArrayOf(");
+  expect(kotlin).not.toContain('agentMark("one"');
+});
+
+test.each<[string, string]>([
+  [
+    "a group with no filter",
+    '<svg viewBox="0 0 24 24"><mask id="m"><path d="M1 1h22v22H1z"></path></mask><g mask="url(#m)"><path d="M5 3C6.1 3 7 3.9 7 5C7 6.1 6.1 7 5 7C3.9 7 3 6.1 3 5C3 3.9 3.9 3 5 3Z" fill="#FFE432"></path></g></svg>',
+  ],
+  [
+    "a filter with another drawing",
+    blurredSvg.replace(
+      '<feGaussianBlur stdDeviation="1"></feGaussianBlur>',
+      '<feColorMatrix type="saturate" values="0"></feColorMatrix>',
+    ),
+  ],
+  ["a blur with two deviations", blurredSvg.replace('stdDeviation="1"', 'stdDeviation="1 2"')],
+  [
+    "a path with an arc",
+    blurredSvg.replace(
+      "M5 3C6.1 3 7 3.9 7 5C7 6.1 6.1 7 5 7C3.9 7 3 6.1 3 5C3 3.9 3.9 3 5 3Z",
+      "M3 5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0Z",
+    ),
+  ],
+])("a masked mark with %s fails", (_name, svg) => {
+  expect(() => readMark(svg)).toThrow(/filter|group|shape|command|deviation/);
 });
 
 test.each([
@@ -100,7 +148,11 @@ test("the installed marks cover every agent the web app has a mark for", () => {
     const out = join(folder, "deep", "AgentMarks.kt");
     writeMarks(out);
     const kotlin = readFileSync(out, "utf8");
-    for (const id of named.filter(Boolean))
+    expect(kotlin).toContain('"antigravity" to gradientMark(\n    "antigravity", 24f, "M21.751');
+    expect(kotlin.match(/RadialLayer\(/g)).toHaveLength(11);
+    for (const color of ["FFE432", "FC413D", "00B95C", "3186FF", "FBBC04", "749BFF", "FFEE48"])
+      expect(kotlin).toContain(`Color(0xFF${color})`);
+    for (const id of named.filter(Boolean).filter((id) => id !== "antigravity"))
       expect(kotlin).toContain(`"${id}" to agentMark("${id}"`);
   } finally {
     rmSync(folder, { recursive: true, force: true });
