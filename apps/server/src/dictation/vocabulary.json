@@ -1,0 +1,578 @@
+{
+  "entries": [
+    {
+      "term": "Whaleshark",
+      "heardAs": ["well sharp"]
+    },
+    {
+      "term": "GitHub",
+      "heardAs": ["get hub"]
+    },
+    {
+      "term": "GitLab",
+      "heardAs": ["kit lab"]
+    },
+    {
+      "term": "TypeScript",
+      "heardAs": ["type skipped"]
+    },
+    {
+      "term": "Postgres",
+      "heardAs": ["post grass"]
+    },
+    {
+      "term": "Docker",
+      "heardAs": ["dock her"]
+    },
+    {
+      "term": "Redis",
+      "heardAs": ["red is"]
+    },
+    {
+      "term": "Python",
+      "heardAs": ["pie thin"]
+    },
+    {
+      "term": "Kotlin",
+      "heardAs": ["cotton Lynn"]
+    },
+    {
+      "term": "Rust",
+      "heardAs": ["rust lang"]
+    },
+    {
+      "term": "Go",
+      "heardAs": ["go lang"]
+    },
+    {
+      "term": "SQL",
+      "heardAs": ["sequel"]
+    },
+    {
+      "term": "SSH",
+      "heardAs": ["ess ess age"]
+    },
+    {
+      "term": "VS Code",
+      "heardAs": ["vee ess code"]
+    },
+    {
+      "term": "Base UI",
+      "heardAs": ["base you eye"]
+    },
+    {
+      "term": "React Native",
+      "heardAs": ["react nay tive"]
+    },
+    {
+      "term": "Visual Studio Code",
+      "heardAs": ["visual studio coat"]
+    },
+    {
+      "term": "Google Cloud Run",
+      "heardAs": ["google cloud ran"]
+    },
+    {
+      "term": "Makefile",
+      "heardAs": ["make foil"]
+    },
+    {
+      "term": "main.rs",
+      "heardAs": ["main dot are ess"]
+    },
+    {
+      "term": "index.ts",
+      "heardAs": ["index dot tee ess"]
+    },
+    {
+      "term": "package.json",
+      "heardAs": ["package dot jason"]
+    },
+    {
+      "term": "packages/protocol",
+      "heardAs": ["packages slash protocol"]
+    },
+    {
+      "term": "src/server",
+      "heardAs": ["source slash server"]
+    },
+    {
+      "term": "transcribe-cpp",
+      "heardAs": ["transcribe see plus plus"]
+    },
+    {
+      "term": "OpenAI",
+      "heardAs": ["open eye"]
+    },
+    {
+      "term": "CodeMirror",
+      "heardAs": ["code mere"]
+    },
+    {
+      "term": "Node.js",
+      "heardAs": ["node jay ess"]
+    },
+    {
+      "term": "WebSocket",
+      "heardAs": ["web sock it"]
+    },
+    {
+      "term": "PowerShell",
+      "heardAs": ["power shall"]
+    },
+    {
+      "term": "JavaScript",
+      "heardAs": ["java skipped"]
+    },
+    {
+      "term": "TinyCache",
+      "heardAs": ["tiny cash"]
+    }
+  ],
+  "near": [
+    "whale",
+    "shark",
+    "git",
+    "hub",
+    "lab",
+    "type",
+    "script",
+    "post",
+    "docker",
+    "red",
+    "python",
+    "rust",
+    "go",
+    "sequel",
+    "code",
+    "base",
+    "react",
+    "native",
+    "visual",
+    "studio",
+    "cloud",
+    "run",
+    "make",
+    "file",
+    "main",
+    "index",
+    "package",
+    "packages",
+    "protocol",
+    "source",
+    "server",
+    "transcribe",
+    "open",
+    "mirror",
+    "node",
+    "web",
+    "socket",
+    "power",
+    "shell",
+    "java",
+    "tiny",
+    "cache"
+  ],
+  "sentences": [
+    {
+      "heard": "After the whale passed our boat near the shark enclosure, I opened whale shark to make a quick note and sent it through git hub before the signal faded.",
+      "expected": "After the whale passed our boat near the shark enclosure, I opened Whaleshark to make a quick note and sent it through GitHub before the signal faded."
+    },
+    {
+      "heard": "Please make file changes in vee ess code and post a short summary on git lab so the next person can react before the afternoon meeting starts.",
+      "expected": "Please make file changes in VS Code and post a short summary on GitLab so the next person can react before the afternoon meeting starts."
+    },
+    {
+      "heard": "When the post arrives, leave the package on the server shelf and check whether post grass can still connect to reddis through the new network rule we wrote yesterday.",
+      "expected": "When the post arrives, leave the package on the server shelf and check whether Postgres can still connect to Redis through the new network rule we wrote yesterday."
+    },
+    {
+      "heard": "I used type script to write a small script for sorting the type samples by weight, then ran it under node js while everyone else went out for lunch.",
+      "expected": "I used TypeScript to write a small script for sorting the type samples by weight, then ran it under Node.js while everyone else went out for lunch."
+    },
+    {
+      "heard": "Please go back to the main screen and open the index of books that mention rust lang or pie thin before you start reading the chapter on writing your first program.",
+      "expected": "Please go back to the main screen and open the index of books that mention Rust or Python before you start reading the chapter on writing your first program."
+    },
+    {
+      "heard": "The docker at the harbour lifted a heavy crate with a hook while we tried dockar and google cloud run over the slow connection from our hotel room.",
+      "expected": "The docker at the harbour lifted a heavy crate with a hook while we tried Docker and Google Cloud Run over the slow connection from our hotel room."
+    },
+    {
+      "heard": "At the base of the mirror there is a tiny label with the version of code mirror used by the old editor and the date we switched to base you eye.",
+      "expected": "At the base of the mirror there is a tiny label with the version of CodeMirror used by the old editor and the date we switched to Base UI."
+    },
+    {
+      "heard": "The studio will open early for the code review, so please bring the laptop with visual studio coat and show us how power shell handles paths with spaces.",
+      "expected": "The studio will open early for the code review, so please bring the laptop with Visual Studio Code and show us how PowerShell handles paths with spaces."
+    },
+    {
+      "heard": "I watched the team react to a native speaker reading the protocol aloud before we tried the same paragraph in react nay tive and captured the result in packages slash protocol.",
+      "expected": "I watched the team react to a native speaker reading the protocol aloud before we tried the same paragraph in React Native and captured the result in packages/protocol."
+    },
+    {
+      "heard": "The main thing about this package is that its index still points at index dot tee ess even after we moved all the examples into source slash server last winter.",
+      "expected": "The main thing about this package is that its index still points at index.ts even after we moved all the examples into src/server last winter."
+    },
+    {
+      "heard": "The lab needed a central hub to store the results of each run, so we put kit lab on the spare machine and kept get hub for the public samples.",
+      "expected": "The lab needed a central hub to store the results of each run, so we put GitLab on the spare machine and kept GitHub for the public samples."
+    },
+    {
+      "heard": "If the socket on the wall has no power, try the one beside the server before assuming the connection from web socket to node jay ess has failed again.",
+      "expected": "If the socket on the wall has no power, try the one beside the server before assuming the connection from WebSocket to Node.js has failed again."
+    },
+    {
+      "heard": "Please type the title of the sequel into the search box and make sure sequel returns the same row as the query we tested against postgress last Tuesday.",
+      "expected": "Please type the title of the sequel into the search box and make sure SQL returns the same row as the query we tested against Postgres last Tuesday."
+    },
+    {
+      "heard": "While the ship was in port we had time to transcribe the last recording and run transcribe see plus plus beside waleshark to compare their handling of background noise.",
+      "expected": "While the ship was in port we had time to transcribe the last recording and run transcribe-cpp beside Whaleshark to compare their handling of background noise."
+    },
+    {
+      "heard": "We found rust on the base of the old metal file cabinet after moving it away from the wall to reach the machine running rust lang and go lang.",
+      "expected": "We found rust on the base of the old metal file cabinet after moving it away from the wall to reach the machine running Rust and Go."
+    },
+    {
+      "heard": "The red light on the main switch stayed on long after the cache had emptied, so I restarted tiny cash and checked redis for any keys that survived overnight.",
+      "expected": "The red light on the main switch stayed on long after the cache had emptied, so I restarted TinyCache and checked Redis for any keys that survived overnight."
+    },
+    {
+      "heard": "A cloud passed over the studio as we prepared to run the last example from google cloud ran with the new client library we had generated for open ai.",
+      "expected": "A cloud passed over the studio as we prepared to run the last example from Google Cloud Run with the new client library we had generated for OpenAI."
+    },
+    {
+      "heard": "Before I go home tonight I need to post the final schedule in the lab and show the evening staff how to reach gitlab over ess ess age.",
+      "expected": "Before I go home tonight I need to post the final schedule in the lab and show the evening staff how to reach GitLab over SSH."
+    },
+    {
+      "heard": "The main entrance to the building has a glass panel with the code for the side door and a link to the guide for main dot are ess and make foil.",
+      "expected": "The main entrance to the building has a glass panel with the code for the side door and a link to the guide for main.rs and Makefile."
+    },
+    {
+      "heard": "We wrote a script to open the package without installing anything so that we could inspect package dot jason and read the list of libraries used by java script on the client.",
+      "expected": "We wrote a script to open the package without installing anything so that we could inspect package.json and read the list of libraries used by JavaScript on the client."
+    },
+    {
+      "heard": "After the power went out in our lab the server recovered on its own, but power shall could no longer start the small program that monitors docker for us.",
+      "expected": "After the power went out in our lab the server recovered on its own, but PowerShell could no longer start the small program that monitors Docker for us."
+    },
+    {
+      "heard": "Can you put the mirror back in its case and make a note of the tiny scratch along its edge before you try code mere inside vs code again?",
+      "expected": "Can you put the mirror back in its case and make a note of the tiny scratch along its edge before you try CodeMirror inside VS Code again?"
+    },
+    {
+      "heard": "I filled the index with fake book names and asked a friend to react as soon as cotton Lynn displayed an error while reading the rows from sequel on the phone.",
+      "expected": "I filled the index with fake book names and asked a friend to react as soon as Kotlin displayed an error while reading the rows from SQL on the phone."
+    },
+    {
+      "heard": "The base class should expose a method to open a socket when the window becomes visible, just as base ui did in the small demo we made with web sock it.",
+      "expected": "The base class should expose a method to open a socket when the window becomes visible, just as Base UI did in the small demo we made with WebSocket."
+    },
+    {
+      "heard": "We tried to make the file readable on paper by moving the long comment from makefile into index ts and wrapping each line at the edge of the page.",
+      "expected": "We tried to make the file readable on paper by moving the long comment from Makefile into index.ts and wrapping each line at the edge of the page."
+    },
+    {
+      "heard": "I can see a whale from the studio window when the sea is calm, which reminds me to test the spoken commands in well sharp with the updated open eye client.",
+      "expected": "I can see a whale from the studio window when the sea is calm, which reminds me to test the spoken commands in Whaleshark with the updated OpenAI client."
+    },
+    {
+      "heard": "The server should close the connection after a minute and post a note to the console when src server finishes sending all the messages defined in packages protocol to each connected client.",
+      "expected": "The server should close the connection after a minute and post a note to the console when src/server finishes sending all the messages defined in packages/protocol to each connected client."
+    },
+    {
+      "heard": "The lab ordered a box of red cable ties and a spare power lead for the machine we plan to use for go lang builds and python lessons this week.",
+      "expected": "The lab ordered a box of red cable ties and a spare power lead for the machine we plan to use for Go builds and Python lessons this week."
+    },
+    {
+      "heard": "That tiny cloud on the right of the chart shows the time spent in the cache since the switch from red is to tiny cache at the beginning of the month.",
+      "expected": "That tiny cloud on the right of the chart shows the time spent in the cache since the switch from Redis to TinyCache at the beginning of the month."
+    },
+    {
+      "heard": "She asked us to type the name of the script into the main field and then use java skipped to check the result against what type skipped had reported in the editor.",
+      "expected": "She asked us to type the name of the script into the main field and then use JavaScript to check the result against what TypeScript had reported in the editor."
+    },
+    {
+      "heard": "I expect the older phones to react slowly when we first load the visual preview of the native menu that react native draws using the colours specified in kotlin for Android.",
+      "expected": "I expect the older phones to react slowly when we first load the visual preview of the native menu that React Native draws using the colours specified in Kotlin for Android."
+    },
+    {
+      "heard": "Our protocol says to transcribe each call before we open the next ticket so I added a command to vee ess code that sends the selected clip to transcribe cpp for processing.",
+      "expected": "Our protocol says to transcribe each call before we open the next ticket so I added a command to VS Code that sends the selected clip to transcribe-cpp for processing."
+    },
+    {
+      "heard": "Please leave the package by the door and run the tests from the main directory after changing package json to point at the copy of node.js installed in our shared folder.",
+      "expected": "Please leave the package by the door and run the tests from the main directory after changing package.json to point at the copy of Node.js installed in our shared folder."
+    },
+    {
+      "heard": "We can make a second copy of the index on the server so that queries against postgres keep working while we import the new data from sequel in batches of fifty.",
+      "expected": "We can make a second copy of the index on the server so that queries against Postgres keep working while we import the new data from SQL in batches of fifty."
+    },
+    {
+      "heard": "The hub at the centre of the wheel has a little rust around the base, and I put two pictures of it on github with a link to git lab for tracking repairs.",
+      "expected": "The hub at the centre of the wheel has a little rust around the base, and I put two pictures of it on GitHub with a link to GitLab for tracking repairs."
+    },
+    {
+      "heard": "If the studio wants a new logo for the show, ask the visual team to open visual studio code and adjust the colour of the text in base ui before Friday.",
+      "expected": "If the studio wants a new logo for the show, ask the visual team to open Visual Studio Code and adjust the colour of the text in Base UI before Friday."
+    },
+    {
+      "heard": "Please go through the list of known errors on the web page before you post another question about ess ess age and the authentication prompt that appears twice in powershell after an update.",
+      "expected": "Please go through the list of known errors on the web page before you post another question about SSH and the authentication prompt that appears twice in PowerShell after an update."
+    },
+    {
+      "heard": "I took a shell from the beach near the shark museum and put it in the box beside the studio laptop where I test well shark with dock her every morning before breakfast.",
+      "expected": "I took a shell from the beach near the shark museum and put it in the box beside the studio laptop where I test Whaleshark with Docker every morning before breakfast."
+    },
+    {
+      "heard": "We should cache the last reply in memory and make it available to the next client as soon as tiny cash reports that the connection to websocket has closed for the night.",
+      "expected": "We should cache the last reply in memory and make it available to the next client as soon as TinyCache reports that the connection to WebSocket has closed for the night."
+    },
+    {
+      "heard": "The new script can read a file from any folder on the server and print the first few lines of main dot are ess so we can discuss how rust lang treats the incoming request.",
+      "expected": "The new script can read a file from any folder on the server and print the first few lines of main.rs so we can discuss how Rust treats the incoming request."
+    },
+    {
+      "heard": "A red light will appear beside the power button when the hub is busy processing the messages that source slash server received from packages slash protocol over the course of an hour.",
+      "expected": "A red light will appear beside the power button when the hub is busy processing the messages that src/server received from packages/protocol over the course of an hour."
+    },
+    {
+      "heard": "I would like a native app that lets me type in a short phrase and see how people react when react nay tive reads the translation that openai suggested for the next release.",
+      "expected": "I would like a native app that lets me type in a short phrase and see how people react when React Native reads the translation that OpenAI suggested for the next release."
+    },
+    {
+      "heard": "To make sense of the code in this file you have to know which version of go lang generated the list of options passed down from make foil during the build on Monday.",
+      "expected": "To make sense of the code in this file you have to know which version of Go generated the list of options passed down from Makefile during the build on Monday."
+    },
+    {
+      "heard": "The students in the lab will use a mirror to look at the base of a small robot before programming its wheels in python and its display in cotton Lynn during the second lesson.",
+      "expected": "The students in the lab will use a mirror to look at the base of a small robot before programming its wheels in Python and its display in Kotlin during the second lesson."
+    },
+    {
+      "heard": "When we run the service on a larger server we need to check whether the cloud account has enough room for google cloud run to start a second copy of post grass before noon.",
+      "expected": "When we run the service on a larger server we need to check whether the cloud account has enough room for Google Cloud Run to start a second copy of Postgres before noon."
+    },
+    {
+      "heard": "The main reason for keeping the old package is that its visual editor can still read documents saved by codemirror in a format that visual studio coat no longer supports by default.",
+      "expected": "The main reason for keeping the old package is that its visual editor can still read documents saved by CodeMirror in a format that Visual Studio Code no longer supports by default."
+    },
+    {
+      "heard": "I left a post on the internal web page explaining how to open a secure channel with ess ess age before asking get hub for the latest changes to our private repository at work.",
+      "expected": "I left a post on the internal web page explaining how to open a secure channel with SSH before asking GitHub for the latest changes to our private repository at work."
+    },
+    {
+      "heard": "Please move the socket away from the water and put a label on the power supply so the next person can start node jay ess and reddis on the correct machine without asking for help.",
+      "expected": "Please move the socket away from the water and put a label on the power supply so the next person can start Node.js and Redis on the correct machine without asking for help."
+    },
+    {
+      "heard": "The new protocol lets a caller send a whole file in one request and checks its type using the definitions from typscript that we exported through index dot tee ess in the previous release.",
+      "expected": "The new protocol lets a caller send a whole file in one request and checks its type using the definitions from TypeScript that we exported through index.ts in the previous release."
+    },
+    {
+      "heard": "We heard a whale singing as we crossed the bay and tried to transcribe the sound with transcribe cpp before sharing the short clip with the team working on whaleshark for the desktop.",
+      "expected": "We heard a whale singing as we crossed the bay and tried to transcribe the sound with transcribe-cpp before sharing the short clip with the team working on Whaleshark for the desktop."
+    },
+    {
+      "heard": "Let the boys go outside after they finish the exercise on how to make a web form with javascript and connect it to the example service in src server that we hosted yesterday.",
+      "expected": "Let the boys go outside after they finish the exercise on how to make a web form with JavaScript and connect it to the example service in src/server that we hosted yesterday."
+    },
+    {
+      "heard": "The studio plans to run a workshop on code completion next weekend for teachers who have never used vs code or tried the keyboard shortcuts available in visual studio code when editing text.",
+      "expected": "The studio plans to run a workshop on code completion next weekend for teachers who have never used VS Code or tried the keyboard shortcuts available in Visual Studio Code when editing text."
+    },
+    {
+      "heard": "I saw some rust along the bottom of the server rack while checking the network hub and sent a picture to the group maintaining gitlab and dockar in our building for the new course.",
+      "expected": "I saw some rust along the bottom of the server rack while checking the network hub and sent a picture to the group maintaining GitLab and Docker in our building for the new course."
+    },
+    {
+      "heard": "After the team had time to react we decided to keep the native switch and change the base colour to match the examples from base you eye that we saw in react native earlier today.",
+      "expected": "After the team had time to react we decided to keep the native switch and change the base colour to match the examples from Base UI that we saw in React Native earlier today."
+    },
+    {
+      "heard": "The red marks in the index show where a package has changed its name since the last time we copied package dot jason into the directory that holds the examples for java script on the website.",
+      "expected": "The red marks in the index show where a package has changed its name since the last time we copied package.json into the directory that holds the examples for JavaScript on the website."
+    },
+    {
+      "heard": "Read the main page of the protocol guide and make a short list of the messages that packages protocol should accept when web sock it reconnects to a machine after a long delay.",
+      "expected": "Read the main page of the protocol guide and make a short list of the messages that packages/protocol should accept when WebSocket reconnects to a machine after a long delay."
+    },
+    {
+      "heard": "I saved the tiny script on a drive beside the mirror so that I could try the new syntax for power shell and pie thin at the office without connecting to the internet during my commute.",
+      "expected": "I saved the tiny script on a drive beside the mirror so that I could try the new syntax for PowerShell and Python at the office without connecting to the internet during my commute."
+    },
+    {
+      "heard": "The team chose a different type of cache for the cloud service after seeing how much memory tiny cache used while it waited for google cloud ran to return a response from another region.",
+      "expected": "The team chose a different type of cache for the cloud service after seeing how much memory TinyCache used while it waited for Google Cloud Run to return a response from another region."
+    },
+    {
+      "heard": "We can open the log and search for the first post that mentions a new file under git hub to find out exactly when we started compiling rust lang for the second platform during the summer.",
+      "expected": "We can open the log and search for the first post that mentions a new file under GitHub to find out exactly when we started compiling Rust for the second platform during the summer."
+    },
+    {
+      "heard": "Please check the lab schedule and go to the main desk before class to collect the examples for sequel and the printed instructions for starting postgress on the small computer under each table.",
+      "expected": "Please check the lab schedule and go to the main desk before class to collect the examples for SQL and the printed instructions for starting Postgres on the small computer under each table."
+    },
+    {
+      "heard": "I left the code for the visual test on the server with a note about the colour that code mirror uses to display a warning when typescript rejects a declaration near the end of a document.",
+      "expected": "I left the code for the visual test on the server with a note about the colour that CodeMirror uses to display a warning when TypeScript rejects a declaration near the end of a document."
+    },
+    {
+      "heard": "We should make a fresh copy of the file and run both tools on it to check whether main dot are ess and makefile still agree on the name of the folder used for temporary output.",
+      "expected": "We should make a fresh copy of the file and run both tools on it to check whether main.rs and Makefile still agree on the name of the folder used for temporary output."
+    },
+    {
+      "heard": "Please compare the cost of running post greys on the smaller machine with the price we paid last month for hosting red ease in the same region as our primary database.",
+      "expected": "Please compare the cost of running Postgres on the smaller machine with the price we paid last month for hosting Redis in the same region as our primary database."
+    },
+    {
+      "heard": "The screen reader says that the ship will dock at noon and the boarding gate will close ten minutes earlier, but doker missed the message that kotlyn sent while restarting.",
+      "expected": "The screen reader says that the ship will dock at noon and the boarding gate will close ten minutes earlier, but Docker missed the message that Kotlin sent while restarting."
+    },
+    {
+      "heard": "On my way to the lab I stopped at the post office to collect the replacement keyboard that I ordered after testing power shel on a machine with vs coat installed.",
+      "expected": "On my way to the lab I stopped at the post office to collect the replacement keyboard that I ordered after testing PowerShell on a machine with VS Code installed."
+    },
+    {
+      "heard": "I asked the designer to show me the basis for the new colour choices and explain how bass ui handles a missing label on a button drawn with react nativ.",
+      "expected": "I asked the designer to show me the basis for the new colour choices and explain how Base UI handles a missing label on a button drawn with React Native."
+    },
+    {
+      "heard": "We need to catch the case where two requests for the same key enter tiny cach before the first reply arrives from redis and decide which value the later reader should receive.",
+      "expected": "We need to catch the case where two requests for the same key enter TinyCache before the first reply arrives from Redis and decide which value the later reader should receive."
+    },
+    {
+      "heard": "The packet crosses the network twice before the client stores it, so print the address at each hop in src server and include the trace with the report on git hab.",
+      "expected": "The packet crosses the network twice before the client stores it, so print the address at each hop in src/server and include the trace with the report on GitHub."
+    },
+    {
+      "heard": "An intern at the help desk told me that several people had trouble finding the settings for open ay after the latest change to the command palette in whale-shark last week.",
+      "expected": "An intern at the help desk told me that several people had trouble finding the settings for OpenAI after the latest change to the command palette in Whaleshark last week."
+    },
+    {
+      "heard": "You can leave the old keys in place until we switch over to the new host and verify that everyone can pull a fresh copy from git lap using ess ess age.",
+      "expected": "You can leave the old keys in place until we switch over to the new host and verify that everyone can pull a fresh copy from GitLab using SSH."
+    },
+    {
+      "heard": "The editor should highlight the first line of the example even when the first character is a space and the rest of the file contains a mixture of type script and javascript.",
+      "expected": "The editor should highlight the first line of the example even when the first character is a space and the rest of the file contains a mixture of TypeScript and JavaScript."
+    },
+    {
+      "heard": "Our school keeps a small garden with a shed full of tools, and this term we used pith on to record the temperature of the soil and store the readings in post grass.",
+      "expected": "Our school keeps a small garden with a shed full of tools, and this term we used Python to record the temperature of the soil and store the readings in Postgres."
+    },
+    {
+      "heard": "The protocol for lending a book to a visitor asks us to take a name and an address before saving a new record with sequel through the desktop application written in go lang.",
+      "expected": "The protocol for lending a book to a visitor asks us to take a name and an address before saving a new record with SQL through the desktop application written in Go."
+    },
+    {
+      "heard": "We made a list of all the ports in use on the server and compared it with what docker showed in the panel next to the output of powershell on the second display.",
+      "expected": "We made a list of all the ports in use on the server and compared it with what Docker showed in the panel next to the output of PowerShell on the second display."
+    },
+    {
+      "heard": "There is a cluster of stars just above the horizon that you can see from the northern end of the island, where the field team uses google cloud run to process photos with pythun.",
+      "expected": "There is a cluster of stars just above the horizon that you can see from the northern end of the island, where the field team uses Google Cloud Run to process photos with Python."
+    },
+    {
+      "heard": "I would like the preview to stay visible when a message arrives from web sock it while the user is still typing a long command in the terminal at the bottom of vee ess code.",
+      "expected": "I would like the preview to stay visible when a message arrives from WebSocket while the user is still typing a long command in the terminal at the bottom of VS Code."
+    },
+    {
+      "heard": "Look at the second chart in the report and mark the point where we started serving requests from tiny cash instead of calling source slash server each time a person selected a different tab.",
+      "expected": "Look at the second chart in the report and mark the point where we started serving requests from TinyCache instead of calling src/server each time a person selected a different tab."
+    },
+    {
+      "heard": "The front door has a new lock with a numeric code that expires at midnight so we should finish installing node jay ess and leave the instructions for github on the reception desk.",
+      "expected": "The front door has a new lock with a numeric code that expires at midnight so we should finish installing Node.js and leave the instructions for GitHub on the reception desk."
+    },
+    {
+      "heard": "I cannot tell whether this is a problem with the sound card or the cable until we record the same line with transcribe cpp and play it back through the speakers at the studio.",
+      "expected": "I cannot tell whether this is a problem with the sound card or the cable until we record the same line with transcribe-cpp and play it back through the speakers at the studio."
+    },
+    {
+      "heard": "When I tried to write the first draft of the manual in code mere the cursor moved to the next line every time I pressed the key for a full stop or a comma.",
+      "expected": "When I tried to write the first draft of the manual in CodeMirror the cursor moved to the next line every time I pressed the key for a full stop or a comma."
+    },
+    {
+      "heard": "Please ask the reviewer to take a look at the change in packages slash protocol and check that the message still includes the name of the model when the speaker pauses for a moment.",
+      "expected": "Please ask the reviewer to take a look at the change in packages/protocol and check that the message still includes the name of the model when the speaker pauses for a moment."
+    },
+    {
+      "heard": "There are at least three ways to start the same job in visual studio code and I keep forgetting which one opens the panel that shows the last twenty lines of output.",
+      "expected": "There are at least three ways to start the same job in Visual Studio Code and I keep forgetting which one opens the panel that shows the last twenty lines of output."
+    },
+    {
+      "heard": "I took the train into town to meet a group of people who teach children how to build games in kotlin and draw a simple map of the area around their school.",
+      "expected": "I took the train into town to meet a group of people who teach children how to build games in Kotlin and draw a simple map of the area around their school."
+    },
+    {
+      "heard": "The small boat turned away from the shore as soon as the crew spotted a dark shape in the water that looked like the fin of a shark or the tail of a whale.",
+      "expected": "The small boat turned away from the shore as soon as the crew spotted a dark shape in the water that looked like the fin of a shark or the tail of a whale."
+    },
+    {
+      "heard": "We decided to give the server another hour to catch up with the queue before sending a second request for the same report to the office on the other side of the city.",
+      "expected": "We decided to give the server another hour to catch up with the queue before sending a second request for the same report to the office on the other side of the city."
+    },
+    {
+      "heard": "If the new lamp still makes a noise when you turn the power down, try moving it to a different socket and see whether the problem follows it across the room.",
+      "expected": "If the new lamp still makes a noise when you turn the power down, try moving it to a different socket and see whether the problem follows it across the room."
+    },
+    {
+      "heard": "The people at the front of the line could hear the band quite well but those standing at the back near the gate had to wait for the wind to die down.",
+      "expected": "The people at the front of the line could hear the band quite well but those standing at the back near the gate had to wait for the wind to die down."
+    },
+    {
+      "heard": "I tried to print the document on both sides of the paper and found that every second page came out upside down with the date at the bottom instead of the top.",
+      "expected": "I tried to print the document on both sides of the paper and found that every second page came out upside down with the date at the bottom instead of the top."
+    },
+    {
+      "heard": "On the way back from the lake we had to stop for fuel and buy a map because the phone had lost its signal near the bridge over the railway tracks.",
+      "expected": "On the way back from the lake we had to stop for fuel and buy a map because the phone had lost its signal near the bridge over the railway tracks."
+    },
+    {
+      "heard": "The team will meet at the same time next week to look over the results and choose two more volunteers to help us set up the tables before the first visitors arrive.",
+      "expected": "The team will meet at the same time next week to look over the results and choose two more volunteers to help us set up the tables before the first visitors arrive."
+    },
+    {
+      "heard": "This is the third time that the printer has stopped in the middle of a job since we moved it from the ground floor to the room beside the main staircase.",
+      "expected": "This is the third time that the printer has stopped in the middle of a job since we moved it from the ground floor to the room beside the main staircase."
+    },
+    {
+      "heard": "Try to keep the tone of the letter friendly while making it clear that the last day for receiving applications is the first Friday of the month after the summer break.",
+      "expected": "Try to keep the tone of the letter friendly while making it clear that the last day for receiving applications is the first Friday of the month after the summer break."
+    },
+    {
+      "heard": "I found an envelope with three old photographs of the house in winter and a short note from the builder about the work he planned to finish before the snow came.",
+      "expected": "I found an envelope with three old photographs of the house in winter and a short note from the builder about the work he planned to finish before the snow came."
+    },
+    {
+      "heard": "Could you put the spare batteries in the drawer next to the kitchen sink when you have finished changing the ones in the little clock above the living room door?",
+      "expected": "Could you put the spare batteries in the drawer next to the kitchen sink when you have finished changing the ones in the little clock above the living room door?"
+    },
+    {
+      "heard": "We spent the morning looking for a quiet place to make a phone call and eventually found a bench under a large tree on the far side of the playing field.",
+      "expected": "We spent the morning looking for a quiet place to make a phone call and eventually found a bench under a large tree on the far side of the playing field."
+    },
+    {
+      "heard": "Every time the wind changes direction the smoke from the fire blows across the road and drivers have to slow down until they reach the lights at the bottom of the hill.",
+      "expected": "Every time the wind changes direction the smoke from the fire blows across the road and drivers have to slow down until they reach the lights at the bottom of the hill."
+    },
+    {
+      "heard": "The train was late again this evening so I had time to read the last chapter of my book and buy something hot to eat before the next service left the station.",
+      "expected": "The train was late again this evening so I had time to read the last chapter of my book and buy something hot to eat before the next service left the station."
+    },
+    {
+      "heard": "When you get to the end of the path take the left fork and follow the signs for the old mill until you see a wooden gate with a red mark on it.",
+      "expected": "When you get to the end of the path take the left fork and follow the signs for the old mill until you see a wooden gate with a red mark on it."
+    },
+    {
+      "heard": "I think the best way to explain the problem is to draw a picture of the two rooms and show where the wires go through the wall behind the shelves in the hall.",
+      "expected": "I think the best way to explain the problem is to draw a picture of the two rooms and show where the wires go through the wall behind the shelves in the hall."
+    },
+    {
+      "heard": "By the time our guests arrived we had already cleared the table and put the dishes away, so we made a pot of tea and took it outside to the garden instead.",
+      "expected": "By the time our guests arrived we had already cleared the table and put the dishes away, so we made a pot of tea and took it outside to the garden instead."
+    }
+  ]
+}

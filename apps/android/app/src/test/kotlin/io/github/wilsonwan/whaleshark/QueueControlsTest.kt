@@ -1,0 +1,267 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.connection.*
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.*
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class QueueControlsTest : ConversationFixture() {
+    private fun tag(id: String) = compose.onNodeWithTag(id)
+
+    private val send
+        get() = tag("send")
+
+    private val message
+        get() = tag("message")
+
+    private val polite =
+        SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+
+    @Test
+    fun steerLongPressAndAccessibleAlternativeStayIndependentOfStopAndTheRequest() = runTest {
+        val fake =
+            open(0) {
+                capabilities("steer")
+                setQueue("s", emptyList())
+                play("s", Turn.APPROVAL)
+            }
+        tag("request").assertExists()
+        tag("stop").assertIsEnabled()
+        send.assertDoesNotExist()
+        message.performTextReplacement("first")
+        send.assertContentDescriptionEquals("Send now").assertIsEnabled()
+        tag("stop").assertIsEnabled()
+        send.performTouchInput { longClick() }
+        text("The agent reads it while it works").assertExists()
+        text("Send when done").performClick()
+        settle()
+        await(hasContentDescription("Follow-up: first"))
+        message.performTextReplacement("second")
+        val alternatives = send.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        assertEquals(listOf("Send now", "Send when done"), alternatives.map { it.label })
+        val alternative = alternatives.last()
+        compose.runOnIdle { assertTrue(alternative.action()) }
+        settle()
+        message.performTextReplacement("third")
+        val held = fake.hold("sessions.send")
+        send.performClick()
+        settle()
+        tag("choice-0").assertIsEnabled()
+        send.assertIsNotEnabled()
+        message.assertTextContains("third").performTextReplacement("newer")
+        held.complete(Unit)
+        settle()
+        message.assertTextContains("newer")
+        assertEquals(
+            listOf("queue", "queue", "steer"),
+            fake.params("sessions.send").map { it["delivery"]!!.jsonPrimitive.content },
+        )
+        await(hasContentDescription("Steering: third"))
+        text("Waiting for the agent").assertExists()
+        val entries =
+            (sessions.queue.current(sessions.composer!!, sessions.connection!!)
+                    as SessionResult.Success)
+                .value
+        tag("now-${entries.first().id}").assertDoesNotExist()
+        fake.takeSteer("s", entries.last().id)
+        settle()
+        await(hasContentDescription("You: third"))
+        text("Waiting for the agent").assertDoesNotExist()
+        val reads = fake.params("agents.list").size
+        fake.capabilities()
+        send.assertContentDescriptionEquals("Send now").performClick()
+        settle()
+        message.assertTextContains("newer")
+        assertEquals(4, fake.params("sessions.send").size)
+        assertEquals(JsonPrimitive("steer"), fake.params("sessions.send").last()["delivery"])
+        send.assertContentDescriptionEquals("Send when done")
+        assertEquals(reads + 1, fake.params("agents.list").size)
+        send.performClick()
+        settle()
+        assertEquals(JsonPrimitive("queue"), fake.params("sessions.send").last()["delivery"])
+        tag("stop").performClick()
+        settle()
+        await(hasText("Queued messages are waiting."))
+        send.assertContentDescriptionEquals("Send")
+    }
+
+    @Test
+    fun oldServerHasNoQueueAndAHoldWithoutATurnLeavesDeliveryToTheServer() = runTest {
+        val fake =
+            open(0) {
+                change(
+                    conversation(state = "working").sessionData {
+                        putJsonObject("hold") {
+                            put("until", 123)
+                            put("reason", "waiting")
+                        }
+                    }
+                )
+            }
+        send.assertDoesNotExist()
+        assertTrue(fake.params("sessions.queue").isEmpty())
+        message.performTextReplacement("start")
+        fake.setQueue("s", emptyList())
+        settle()
+        send.assertContentDescriptionEquals("Send when done")
+        send.assert(SemanticsMatcher.keyNotDefined(SemanticsActions.CustomActions))
+        tag("stop").performClick()
+        tag("cancel").performClick()
+        send.performClick()
+        settle()
+        await(hasContentDescription("You: start"))
+        assertEquals(
+            listOf(sendMessage("s", "start", Delivery.QUEUE).params),
+            fake.params("sessions.send"),
+        )
+        assertTrue(fake.params("sessions.stop").isEmpty())
+    }
+
+    @Test
+    fun retryShowsThreeRowsThenTheWholeQueueAndFollowsServerChanges() = runTest {
+        val first = queued(text = "check\u202e", files = true)
+        val next = queued("two", "abc", "later")
+        val last = queued("last", "now", "steer")
+        val more = queued("extra", "later")
+        val fake =
+            open(0) {
+                failNext("sessions.queue", "internal", "unavailable")
+                setQueue("s", listOf(first, next, last, more))
+                play("s", Turn.FAILURE)
+            }
+        text("unavailable").assert(polite)
+        await(hasTestTag("timeline"))
+        settle()
+        assertEquals(listOf(markRead("s", 1).params), fake.params("sessions.markRead"))
+        val calls = fake.calls.size
+        tag("retry-queue").performClick()
+        settle()
+        assertEquals(listOf("sessions.queue"), fake.calls.drop(calls).map { it.method })
+        text("Queued messages").assertExists()
+        text("Queued messages are waiting.").assertExists()
+        await(hasContentDescription("Follow-up: checkhidden character U+202E +2 attachments"))
+        await(hasContentDescription("Queued: later abc"))
+        await(hasContentDescription("Steering: now"))
+        tag("edit-two").assertDoesNotExist()
+        tag("remove-last").assertDoesNotExist()
+        tag("now-last").assertDoesNotExist()
+        tag("edit-extra").assertDoesNotExist()
+        text("1 more").performScrollTo().performClick()
+        tag("edit-extra").assertExists()
+        fake.setQueue("s", listOf(last.changed { put("kind", "follow-up") }, first))
+        settle()
+        await(hasContentDescription("Follow-up: now"))
+        assertTrue(
+            tag("edit-last").getUnclippedBoundsInRoot().top <
+                tag("edit-one").getUnclippedBoundsInRoot().top
+        )
+        fake.setQueue("s", emptyList())
+        settle()
+        text("Queued messages").assertDoesNotExist()
+        assertTrue(fake.params("sessions.unqueue").isEmpty())
+    }
+
+    @Test
+    fun attachmentOnlyEditExposesNamesSizesAndRemovalAndAnAccessibleRevision() = runTest {
+        val entry = queued(text = "", files = true)
+        val fake =
+            open(1) {
+                capabilities("files")
+                setQueue("s", listOf(entry))
+            }
+        tag("now-one").assertIsNotEnabled()
+        tag("edit-one").performClick()
+        settle()
+        send.assertIsNotEnabled()
+        text("Choose an agent that takes these attachments or remove them.").assert(polite)
+        text("ahidden character U+202E.png").assertExists()
+        compose.onNodeWithContentDescription("Remove ahidden character U+202E.png").performClick()
+        val held = fake.hold("sessions.send")
+        send.assertIsEnabled().performClick()
+        settle()
+        compose.onNodeWithContentDescription("Remove log").assertIsNotEnabled()
+        held.complete(Unit)
+        settle()
+        await(hasContentDescription("You: File · log · 12 bytes"))
+        assertEquals(
+            listOf(sendMessage("s", "", attachments = listOf("A")).params),
+            fake.params("sessions.send"),
+        )
+        fake.publish("s", row(1, 3).changed { put("attachments", entry.getValue("attachments")) })
+        settle()
+        await(
+            hasContentDescription(
+                "You: message 3\nImage · ahidden character U+202E.png · 1234 bytes\nFile · log · 12 bytes"
+            )
+        )
+        text("message 1").assertDoesNotExist()
+    }
+
+    @Test
+    fun longMessagesExpandAndTheRefreshedRowCanStillBeRemoved() = runTest {
+        val attached = queued(files = true).getValue("attachments").jsonArray.first()
+        val entry =
+            queued(text = "1\n2\n3\n4").changed {
+                put("attachments", JsonArray(listOf(attached)))
+            }
+        val fake = open(0) { setQueue("s", listOf(entry)) }
+        await(hasContentDescription("Follow-up: 1\n2\n3\n4 +1 attachment"))
+        tag("show-queued-one").performClick()
+        tag("show-queued-one").assertDoesNotExist()
+        fake.setQueue("s", listOf(entry))
+        settle()
+        fake.failNext("sessions.unqueue", "already_sent", "refused")
+        tag("remove-one").performClick()
+        settle()
+        text("That message was already sent to the agent.").assert(polite)
+        tag("remove-one").performClick()
+        settle()
+        assertEquals(2, fake.params("sessions.unqueue").size)
+        text("Queued messages").assertDoesNotExist()
+    }
+
+    @Test
+    fun rotationWhileRemovingAndSendingKeepsOneReservedDraft() = runTest {
+        val app = compose.activity.application as ScriptedApp
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        fake.setQueue("s", listOf(queued()))
+        val scope = backgroundScope
+        val worker = StandardTestDispatcher(testScheduler)
+        app.sessions = { _, project -> MachineSessions(fake, "office", scope, project, worker) }
+        val entry = MachineEntry("m", "office", "sam", listOf(Address("work.example", 22)))
+        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(listOf(entry))
+        app.shell.load()
+        await(hasTestTag("filter"))
+        await(hasTestTag("session-s"))
+        tag("session-s").performClick()
+        settle()
+        await(hasTestTag("now-one"))
+        val removing = fake.hold("sessions.unqueue")
+        val sending = fake.hold("sessions.send")
+        tag("now-one").performClick()
+        settle()
+        compose.activityRule.scenario.recreate()
+        await(hasTestTag("message"))
+        message.assertIsNotEnabled()
+        removing.complete(Unit)
+        settle()
+        compose.activityRule.scenario.recreate()
+        await(hasTestTag("message"))
+        message.assertIsNotEnabled()
+        tag("stop").assertIsEnabled()
+        sending.complete(Unit)
+        settle()
+        message.assertIsEnabled().assertTextContains("")
+        assertEquals(listOf(unqueueMessage("s", "one").params), fake.params("sessions.unqueue"))
+        assertEquals(
+            listOf(sendMessage("s", "next", Delivery.START).params),
+            fake.params("sessions.send"),
+        )
+    }
+}

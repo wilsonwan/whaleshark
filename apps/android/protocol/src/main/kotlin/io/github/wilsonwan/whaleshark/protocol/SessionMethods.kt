@@ -1,0 +1,573 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+
+enum class PermissionMode(val wire: String) {
+    ASK("ask"),
+    ACCEPT_EDITS("accept-edits"),
+    AUTO("auto"),
+    FULL_ACCESS("full-access"),
+}
+
+enum class ModeEnforcer(val wire: String) {
+    AGENT("agent"),
+    APP("app"),
+}
+
+enum class AgentState(val wire: String) {
+    READY("ready"),
+    MISSING("missing"),
+    OUTDATED("outdated"),
+    SIGNED_OUT("signed-out"),
+    UNKNOWN("unknown"),
+}
+
+data class OfferedMode(val mode: PermissionMode, val enforcedBy: ModeEnforcer)
+
+data class Agent(
+    val id: String,
+    val name: String,
+    val state: AgentState,
+    val version: String?,
+    val message: String?,
+    val permissionModes: List<OfferedMode>,
+    val steer: Boolean,
+    val models: Boolean = false,
+    val contextUsage: Boolean = false,
+    val compact: Boolean = false,
+    val images: Boolean = false,
+    val files: Boolean = false,
+    val commands: Boolean = false,
+    val setup: AgentSetup? = null,
+)
+
+data class StartedSession(val id: String, val data: EntityData.Session)
+
+private fun readMode(f: Fields): OfferedMode? {
+    val id = f.text("mode", Limits.MAX_MODE_ID_LENGTH)
+    val by = f.text("enforcedBy", Limits.MAX_MODE_ID_LENGTH)
+    return OfferedMode(
+        PermissionMode.entries.find { it.wire == id } ?: return null,
+        ModeEnforcer.entries.find { it.wire == by } ?: return null,
+    )
+}
+
+private fun readAgent(f: Fields): Agent {
+    fun text(key: String): String {
+        val value = f.string(key)
+        if (value.codePointCount(0, value.length) > Limits.MAX_AGENT_TEXT_LENGTH)
+            invalid(f.at(key), "agent text too long")
+        return value
+    }
+    val id = f.text("id", Limits.MAX_AGENT_ID_LENGTH)
+    if (!agentId.matches(id)) invalid(f.at("id"), "invalid agent id")
+    val state = f.string("state")
+    val modes =
+        if ("permissionModes" in f.json)
+            f.list("permissionModes", max = Limits.MAX_OFFERED_MODES, read = ::readMode)
+                .filterNotNull()
+        else emptyList()
+    val caps = if ("capabilities" in f.json) f.fields("capabilities") else null
+    fun offers(key: String) = caps != null && key in caps.json && caps.boolean(key)
+    return Agent(
+        id,
+        text("name"),
+        AgentState.entries.find { it.wire == state } ?: AgentState.UNKNOWN,
+        f.orNull("version") { _, _ -> text("version") },
+        f.orNull("message") { _, _ -> text("message") },
+        modes,
+        offers("steer"),
+        offers("models"),
+        offers("contextUsage"),
+        offers("compact"),
+        offers("images"),
+        offers("files"),
+        offers("commands"),
+        f.optional("setup", ::readAgentSetup),
+    )
+}
+
+class SessionMethod<T> internal constructor(val name: String, private val read: (Fields) -> T) {
+    fun result(json: JsonObject): T = read(Fields(json, "result"))
+}
+
+object SessionMethods {
+    val dictationSubscribe = SessionMethod("dictation.subscribe", ::readDictationState)
+    val dictationBegin = SessionMethod("dictation.begin", ::readDictationBegin)
+    val dictationAudio = SessionMethod("dictation.audio") { Unit }
+    val dictationFinish = SessionMethod("dictation.finish") { Unit }
+    val dictationCancel = SessionMethod("dictation.cancel") { Unit }
+    val dictationDownload = SessionMethod("dictation.download") { Unit }
+    val dictationCancelDownload = SessionMethod("dictation.cancelDownload") { Unit }
+    val dictationConfigure = SessionMethod("dictation.configure") { Unit }
+    val dictationSetKey = SessionMethod("dictation.setKey") { Unit }
+    val dictationConsent = SessionMethod("dictation.consent") { Unit }
+    val notifications = SessionMethod("notifications.subscribe", ::readStanding)
+    val setupStart = SessionMethod("agents.setupStart") { readSetupRun(it.fields("run")) }
+    val setupInput = SessionMethod("agents.setupInput") { Unit }
+    val setupStop = SessionMethod("agents.setupStop") { Unit }
+    val setupRuns = SessionMethod("agents.setupRuns", ::readSetupRuns)
+    val folders = SessionMethod("folders.list", ::readFolders)
+    val addProject = SessionMethod("projects.add", ::readProjectResult)
+    val renameProject = SessionMethod("projects.rename", ::readProjectResult)
+    val updateSettings = SessionMethod("settings.update") { Unit }
+    val updateMcpServer = SessionMethod("mcp.update") { Unit }
+    val setTrust = SessionMethod("projects.setTrust") { Unit }
+    val setProjectSecret = SessionMethod("projects.setSecret") { Unit }
+    val projectIcon = SessionMethod("projects.icon", ::readProjectIcon)
+    val projectRemoval = SessionMethod("projects.removal", ::readProjectRemoval)
+    val removeProject = SessionMethod("projects.remove", ::readKeptWorktrees)
+    val pages =
+        SessionMethod("pages.list") {
+            it.list("pages", max = Limits.MAX_PAGES_PER_SESSION, read = ::readPageRecord)
+        }
+    val page = SessionMethod("pages.read", ::readPageResult)
+    val agents =
+        SessionMethod("agents.list") {
+            it.list("agents", max = Limits.MAX_AGENTS, read = ::readAgent)
+        }
+    val commands = SessionMethod("sessions.commands", ::readCommands)
+    val listFiles = SessionMethod("files.list", ::readFileListing)
+    val readFile = SessionMethod("files.read", ::readFilePage)
+    val searchFiles = SessionMethod("files.search", ::readFileSearch)
+    val findFiles = SessionMethod("files.find", ::readFoundFiles)
+    val models = SessionMethod("agents.models", ::readModels)
+    val setModel = SessionMethod("sessions.setModel") { Unit }
+    val compact = SessionMethod("sessions.compact") { Unit }
+    val switchAgent = SessionMethod("sessions.switchAgent") { Unit }
+    val gitStatus = SessionMethod("git.status", ::readGitStatus)
+    val gitDiff = SessionMethod("git.diff", ::readGitDiff)
+    val usageReport = SessionMethod("usage.report", ::readUsageReport)
+    val usageLimits = SessionMethod("usage.limits", ::readUsageLimits)
+    val addFavorite = SessionMethod("favorites.add") { Unit }
+    val removeFavorite = SessionMethod("favorites.remove") { Unit }
+    val start =
+        SessionMethod("sessions.start") {
+            val session = it.fields("session")
+            StartedSession(
+                session.text("id", Limits.MAX_ENTITY_ID_LENGTH),
+                readSession(session.fields("data")),
+            )
+        }
+    val bases = SessionMethod("worktrees.bases", ::readBases)
+    val upload = SessionMethod("attachments.upload") { readAttachment(it.fields("attachment")) }
+    val send = SessionMethod("sessions.send") { Unit }
+    val queue = SessionMethod("sessions.queue") { it.list("entries", read = ::readQueueEntry) }
+    val unqueue = SessionMethod("sessions.unqueue") { Unit }
+    val rename = SessionMethod("sessions.rename") { Unit }
+    val pin = SessionMethod("sessions.pin") { Unit }
+    val archive = SessionMethod("sessions.archive") { Unit }
+    val archived = SessionMethod("sessions.archived", ::readArchived)
+    val get = SessionMethod("sessions.get", ::readSessions)
+    val snooze = SessionMethod("sessions.snooze") { Unit }
+    val markRead = SessionMethod("sessions.markRead") { Unit }
+    val markUnread = SessionMethod("sessions.markUnread") { Unit }
+    val stop = SessionMethod("sessions.stop") { Unit }
+    val setMode = SessionMethod("sessions.setMode") { Unit }
+    val answer = SessionMethod("sessions.answer") { Unit }
+    val fetch =
+        SessionMethod("timeline.fetch") {
+            TimelinePage(it.list("items", read = ::readItem), it.boolean("older"))
+        }
+    val subscribe =
+        SessionMethod("timeline.subscribe") {
+            TimelineSubscription(
+                it.text("epoch", Limits.MAX_EPOCH_LENGTH),
+                it.count("seq"),
+                it.boolean("reset"),
+                it.list("items", read = ::readItem),
+                it.boolean("older"),
+            )
+        }
+    val unsubscribe = SessionMethod("timeline.unsubscribe") { Unit }
+
+    internal val readers =
+        listOf(
+                PullWatching.get,
+                PullWatching.watch,
+                PullWrites.lineComment,
+                PullWrites.reply,
+                PullWrites.review,
+                PullWrites.resolveThread,
+                PullWrites.editPullRequest,
+                PullWrites.setDraft,
+                PullWrites.updateBranch,
+                PullWrites.merge,
+                PullWrites.setAutoMerge,
+                PullWrites.setPullRequestState,
+                ForgeWrites.createIssue,
+                ForgeWrites.editIssue,
+                ForgeWrites.setIssueState,
+                ForgeWrites.addComment,
+                ForgeWrites.setLabels,
+                ForgeWrites.setAssignees,
+                ForgeWrites.setMilestone,
+                ForgeWrites.addSubIssue,
+                ForgeWrites.removeSubIssue,
+                ForgeWrites.rerunRun,
+                ForgeWrites.cancelRun,
+                Forge.account,
+                Forge.issues,
+                Forge.pullRequests,
+                Forge.runs,
+                Forge.issue,
+                Forge.comments,
+                Forge.comment,
+                Forge.choices,
+                Forge.pullRequest,
+                Forge.changedFiles,
+                Forge.fileDiff,
+                Forge.run,
+                Forge.log,
+                Forge.logSearch,
+                Forge.startText,
+                dictationSubscribe,
+                dictationBegin,
+                dictationAudio,
+                dictationFinish,
+                dictationCancel,
+                dictationDownload,
+                dictationCancelDownload,
+                dictationConfigure,
+                dictationSetKey,
+                dictationConsent,
+                notifications,
+                folders,
+                addProject,
+                renameProject,
+                setTrust,
+                setProjectSecret,
+                updateSettings,
+                updateMcpServer,
+                projectIcon,
+                projectRemoval,
+                removeProject,
+                pages,
+                page,
+                agents,
+                setupStart,
+                setupInput,
+                setupStop,
+                setupRuns,
+                models,
+                commands,
+                listFiles,
+                readFile,
+                searchFiles,
+                findFiles,
+                setModel,
+                compact,
+                start,
+                upload,
+                send,
+                queue,
+                unqueue,
+                rename,
+                pin,
+                archive,
+                archived,
+                get,
+                snooze,
+                markRead,
+                markUnread,
+                stop,
+                setMode,
+                switchAgent,
+                gitStatus,
+                gitDiff,
+                usageReport,
+                usageLimits,
+                addFavorite,
+                removeFavorite,
+                answer,
+                fetch,
+                subscribe,
+                unsubscribe,
+            )
+            .associateBy { it.name }
+}
+
+class SessionCall<T> internal constructor(val method: SessionMethod<T>, val params: JsonObject)
+
+internal fun entityId(id: String): String {
+    require(id.codePointCount(0, id.length) in 1..Limits.MAX_ENTITY_ID_LENGTH)
+    return id
+}
+
+/** With [audio] the bytes are a WAV recording of at most 5 MiB, sent as it is. */
+fun uploadAttachment(name: String, size: Long, transfer: Int, audio: Boolean = false) =
+    SessionCall(
+        SessionMethods.upload,
+        buildJsonObject {
+            require(name.codePointCount(0, name.length) in 1..Limits.MAX_ATTACHMENT_NAME_LENGTH)
+            require(
+                size in 0L..(if (audio) MAX_RECORDING_BYTES else Limits.MAX_FILE_BYTES.toLong())
+            )
+            require(transfer in 1..Limits.MAX_UPLOAD_TRANSFER)
+            put("name", name)
+            put("size", size)
+            put("transfer", transfer)
+            if (audio) put("audio", true)
+        },
+    )
+
+/** The protocol's limit for a recording sent as it is. */
+const val MAX_RECORDING_BYTES = 5L * 1024 * 1024
+
+fun listAgents() = SessionCall(SessionMethods.agents, JsonObject(emptyMap()))
+
+fun listModels(agent: String) =
+    SessionCall(
+        SessionMethods.models,
+        buildJsonObject {
+            require(agent.length <= Limits.MAX_AGENT_ID_LENGTH && agentId.matches(agent))
+            put("agent", agent)
+        },
+    )
+
+/**
+ * Without [fast], the session keeps its speed for the model it has and goes back to normal for
+ * another. Only Claude Code changes the speed of a running session.
+ */
+fun setModel(
+    session: String,
+    model: String?,
+    thinkingLevel: String?,
+    fast: Boolean? = null,
+    ultracode: Boolean? = null,
+) =
+    SessionCall(
+        SessionMethods.setModel,
+        buildJsonObject {
+            require(validChoice(model, thinkingLevel))
+            put("session", entityId(session))
+            put("model", model)
+            put("thinkingLevel", thinkingLevel)
+            if (fast != null) {
+                require(!fast || model != null)
+                put("fast", fast)
+            }
+            if (ultracode != null) put("ultracode", ultracode)
+        },
+    )
+
+fun compactSession(session: String) =
+    SessionCall(SessionMethods.compact, buildJsonObject { put("session", entityId(session)) })
+
+fun startSession(
+    project: String,
+    agent: String,
+    mode: PermissionMode? = null,
+    model: String? = null,
+    thinkingLevel: String? = null,
+    fast: Boolean = false,
+    worktree: Base? = null,
+    ultracode: Boolean = false,
+    from: StartedFrom? = null,
+) =
+    SessionCall(
+        SessionMethods.start,
+        buildJsonObject {
+            require(agent.length <= Limits.MAX_AGENT_ID_LENGTH && agentId.matches(agent))
+            require(validChoice(model, thinkingLevel))
+            if (model != null) put("model", model)
+            if (thinkingLevel != null) put("thinkingLevel", thinkingLevel)
+            if (fast) {
+                require(model != null)
+                put("fast", true)
+            }
+            put("project", entityId(project))
+            put("agent", agent)
+            if (mode != null) put("mode", mode.wire)
+            if (ultracode) put("ultracode", true)
+            if (worktree != null) putJsonObject("worktree") { put("base", worktree.json()) }
+            if (from != null) {
+                require(from.number > 0)
+                putJsonObject("from") {
+                    put("kind", if (from.pull) "pullRequest" else "issue")
+                    put("number", from.number)
+                }
+            }
+        },
+    )
+
+/** The forge item a session is started from, in the push repository of its project. */
+data class StartedFrom(val pull: Boolean, val number: Int)
+
+internal val nonWhitespace = Regex("""[^\t-\r\p{Z}\uFEFF]""")
+
+fun validMessage(text: String, hasAttachments: Boolean = false) =
+    text.codePointCount(0, text.length) <= Limits.MAX_MESSAGE_LENGTH &&
+        (hasAttachments || nonWhitespace.containsMatchIn(text))
+
+fun readQueue(session: String) =
+    SessionCall(SessionMethods.queue, buildJsonObject { put("session", entityId(session)) })
+
+fun unqueueMessage(session: String, entry: String) =
+    SessionCall(
+        SessionMethods.unqueue,
+        buildJsonObject {
+            require(queueId.matches(entry))
+            put("session", entityId(session))
+            put("entry", entry)
+        },
+    )
+
+fun sendMessage(
+    session: String,
+    text: String,
+    delivery: Delivery? = null,
+    attachments: List<String>? = null,
+) =
+    SessionCall(
+        SessionMethods.send,
+        buildJsonObject {
+            require(validMessage(text, !attachments.isNullOrEmpty()))
+            if (delivery != null) put("delivery", delivery.wire)
+            if (attachments != null) {
+                require(validAttachmentIds(attachments))
+                put("attachments", JsonArray(attachments.map(::JsonPrimitive)))
+            }
+            put("session", entityId(session))
+            put("text", text)
+        },
+    )
+
+fun stopSession(session: String) =
+    SessionCall(SessionMethods.stop, buildJsonObject { put("session", entityId(session)) })
+
+fun setMode(session: String, mode: PermissionMode) =
+    SessionCall(
+        SessionMethods.setMode,
+        buildJsonObject {
+            put("session", entityId(session))
+            put("mode", mode.wire)
+        },
+    )
+
+fun validSecret(value: String) =
+    value.length <= Limits.MAX_SECRET_BYTES &&
+        '\u0000' !in value &&
+        value.codePointCount(0, value.length) >= Limits.MIN_SECRET_LENGTH &&
+        value.setupBytes() <= Limits.MAX_SECRET_BYTES
+
+fun answerSecret(session: String, request: String, details: RequestDetails, value: String?) =
+    SessionCall(
+        SessionMethods.answer,
+        buildJsonObject {
+            require(details is RequestDetails.Secret && requestId.matches(request))
+            require(value == null || validSecret(value))
+            put("session", entityId(session))
+            put("request", request)
+            put(
+                "answer",
+                buildJsonObject {
+                    put("kind", "secret")
+                    put("value", value)
+                },
+            )
+        },
+    )
+
+fun answerRequest(session: String, request: String, details: RequestDetails, answer: Answer) =
+    SessionCall(
+        SessionMethods.answer,
+        buildJsonObject {
+            require(requestId.matches(request) && answer.matches(details))
+            put("session", entityId(session))
+            put("request", request)
+            put("answer", answer.json())
+        },
+    )
+
+fun fetchTimeline(session: String, before: Long? = null) =
+    SessionCall(
+        SessionMethods.fetch,
+        buildJsonObject {
+            put("session", entityId(session))
+            if (before != null) {
+                require(before in 1..MAX_SAFE_INTEGER)
+                put("before", before)
+            }
+        },
+    )
+
+fun subscribeTimeline(session: String, cursor: Cursor? = null) =
+    SessionCall(
+        SessionMethods.subscribe,
+        buildJsonObject {
+            put("session", entityId(session))
+            if (cursor != null) {
+                require(
+                    cursor.seq in 0..MAX_SAFE_INTEGER &&
+                        cursor.epoch.codePointCount(0, cursor.epoch.length) in
+                            1..Limits.MAX_EPOCH_LENGTH
+                )
+                put("cursor", directorySubscribeParams(cursor).getValue("cursor"))
+            }
+        },
+    )
+
+fun unsubscribeTimeline(session: String) =
+    SessionCall(SessionMethods.unsubscribe, buildJsonObject { put("session", entityId(session)) })
+
+fun listPages(session: String) =
+    SessionCall(SessionMethods.pages, buildJsonObject { put("session", entityId(session)) })
+
+fun readPage(session: String, page: String) =
+    SessionCall(
+        SessionMethods.page,
+        buildJsonObject {
+            require(pageId.matches(page))
+            put("session", entityId(session))
+            put("page", page)
+        },
+    )
+
+fun switchAgent(session: String, agent: String) =
+    SessionCall(
+        SessionMethods.switchAgent,
+        buildJsonObject {
+            require(agent.length <= Limits.MAX_AGENT_ID_LENGTH && agentId.matches(agent))
+            put("session", entityId(session))
+            put("agent", agent)
+        },
+    )
+
+fun addFavorite(favorite: FavoriteModel) =
+    SessionCall(
+        SessionMethods.addFavorite,
+        buildJsonObject {
+            require(validFavorite(favorite))
+            put("agent", favorite.agent)
+            put("model", favorite.model)
+            put("name", favorite.name)
+            favorite.provider?.let { put("provider", it) }
+        },
+    )
+
+fun removeFavorite(agent: String, model: String) =
+    SessionCall(
+        SessionMethods.removeFavorite,
+        buildJsonObject {
+            require(agentId.matches(agent) && validChoice(model, null))
+            put("agent", agent)
+            put("model", model)
+        },
+    )
+
+/** Whether the server takes the entry, apart from the size of its whole list. */
+fun validFavorite(favorite: FavoriteModel) =
+    favorite.agent.length <= Limits.MAX_AGENT_ID_LENGTH &&
+        agentId.matches(favorite.agent) &&
+        validChoice(favorite.model, null) &&
+        favorite.name.codePointCount(0, favorite.name.length) in 1..Limits.MAX_MODEL_NAME_LENGTH &&
+        favorite.provider.let {
+            it == null || it.codePointCount(0, it.length) in 1..Limits.MAX_MODEL_NAME_LENGTH
+        }

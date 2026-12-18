@@ -1,0 +1,172 @@
+import { useState, type ReactNode } from "react";
+import { ConnectionHelp } from "./ConnectionHelp";
+import { localMachine, type ServerState } from "../desktop/server";
+import { useMachines, useMachinesStore } from "../machines/context";
+import { inSentence, useMachineName, useNoticeMachine } from "../machines/name";
+import { useConnection, useSource } from "../sessions/data";
+import { Button } from "../ui/Button";
+import { offer, ServerSetup, SetupMessage, useSetupResult, useSetupRows } from "./ServerSetup";
+import { noticeText, sideToUpdate, type NoticeText } from "./status";
+
+function Retry({
+  id,
+  needsPerson = false,
+  label = "Try again",
+}: {
+  id: string;
+  needsPerson?: boolean;
+  label?: string;
+}) {
+  const source = useSource();
+  const store = useMachinesStore();
+  const { machines } = useMachines();
+  const inactive = machines.find((machine) => machine.id === id)?.active === false;
+  const connect = needsPerson || inactive;
+  const retry = () => {
+    if (!store) return source.retryConnection();
+    if (inactive) store.desktop.connect(id);
+    else store.desktop.retry(id);
+  };
+  const [checking, setChecking] = useState(false);
+  const canCheck = !!store && !store.sample && machines.some((machine) => machine.id === id);
+  return (
+    <div className="flex flex-wrap gap-2">
+      <Button variant={connect ? "primary" : "default"} onClick={retry}>
+        {connect ? "Connect" : label}
+      </Button>
+      {canCheck && <Button onClick={() => setChecking(true)}>Check the connection</Button>}
+      {checking && <ConnectionHelp machine={id} open onOpenChange={setChecking} />}
+    </div>
+  );
+}
+
+function Notice({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <section
+      aria-label="Connection"
+      className="mx-2 flex flex-col gap-2 rounded-lg border border-line bg-surface-2 p-3 text-small"
+    >
+      <p className="font-medium text-primary">{title}</p>
+      {children}
+    </section>
+  );
+}
+
+export function ConnectionNotice({ hasData }: { hasData: boolean }) {
+  const status = useConnection();
+  const machine = useNoticeMachine(status.source === "server" ? status.state : undefined);
+  const local = inSentence(useMachineName(localMachine));
+  const localResult = useSetupResult();
+  const separate = !!useSource().forMachine && !machine.local;
+  const result = separate ? undefined : localResult;
+  const rows = useSetupRows();
+  const store = useMachinesStore();
+  if (store?.sample || status.source !== "server" || status.state.state === "no-machine")
+    return null;
+  const { state } = status;
+  const text = hasData ? undefined : noticeText(state, machine, status.tooOld);
+  const row = rows[state.machine];
+  const stateMessage = row?.info && offer(row.info, state, inSentence(machine.name)).message;
+  const show = !!(
+    (stateMessage && stateMessage !== "Current") ||
+    row?.progress ||
+    row?.result?.message ||
+    (row?.info?.current && row.info.system && row.info.system.linger !== "yes")
+  );
+  if (!text && !result && !show) return null;
+  const localRetry = text && machine.local && state.state !== "connected";
+  return (
+    <Notice
+      title={text?.title ?? "Server setup on " + (show && !machine.local ? machine.name : local)}
+    >
+      {text ? <ConnectionDetails state={state} text={text} /> : null}
+      {(!text && show) ||
+      (text &&
+        (state.state === "not-installed" ||
+          state.state === "needs-person" ||
+          state.state === "unavailable" ||
+          state.state === "connecting")) ? (
+        <ServerSetup state={state} />
+      ) : null}
+      {!machine.local ? <SetupMessage id={state.machine} /> : null}
+      {(text || show) && !machine.local && result ? <p>Server setup on {local}</p> : null}
+      {!separate && (
+        <SetupMessage>
+          {result && !result.ok && !localRetry ? (
+            <Retry
+              id={localMachine}
+              label={machine.local ? "Try again" : "Try again on " + local}
+            />
+          ) : null}
+        </SetupMessage>
+      )}
+    </Notice>
+  );
+}
+
+function ConnectionDetails({ state, text }: { state: ServerState; text: NoticeText }) {
+  switch (state.state) {
+    case "no-machine":
+      return undefined;
+    case "connecting":
+      return null;
+    case "connected":
+      return (
+        <>
+          <p className="text-muted">Server version {state.server.version}</p>
+          <ServerSetup state={state} />
+        </>
+      );
+    case "not-running":
+      return (
+        <>
+          <p className="text-muted">
+            The app connects when the server starts. A server that is updating its database also
+            refuses connections until it finishes.
+          </p>
+          <ServerSetup state={state}>
+            <Retry id={state.machine} />
+          </ServerSetup>
+        </>
+      );
+    case "unavailable":
+      return (
+        <>
+          <p className="text-muted [overflow-wrap:anywhere] whitespace-pre-line">{state.message}</p>
+          <Retry id={state.machine} />
+        </>
+      );
+    case "incompatible":
+      return (
+        <>
+          <p className="text-primary">
+            {sideToUpdate(state.serverProtocol, state.appProtocol) === "server"
+              ? "Update the server"
+              : "Update this app"}
+          </p>
+          <p className="text-muted">
+            The server speaks protocol {state.serverProtocol}, and this app speaks protocol{" "}
+            {state.appProtocol}. Server version {state.server.version}.
+          </p>
+          <ServerSetup state={state}>
+            <Retry id={state.machine} />
+          </ServerSetup>
+        </>
+      );
+    case "needs-person":
+      return (
+        <>
+          <p className="text-muted [overflow-wrap:anywhere] whitespace-pre-line">{state.message}</p>
+          {text.advice ? <p className="text-muted">{text.advice}</p> : null}
+          <Retry id={state.machine} needsPerson />
+        </>
+      );
+    case "not-installed":
+      return (
+        <>
+          <p className="text-muted">{text.advice}</p>
+          <Retry id={state.machine} />
+        </>
+      );
+  }
+}

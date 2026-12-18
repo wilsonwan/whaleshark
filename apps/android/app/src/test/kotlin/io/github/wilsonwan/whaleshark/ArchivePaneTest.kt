@@ -1,0 +1,141 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class ArchivePaneTest : ConversationFixture() {
+    private fun tag(value: String) = compose.onNodeWithTag(value)
+
+    private fun TestScope.tap(value: String) {
+        await(hasTestTag(value))
+        tag(value).performClick()
+        settle()
+    }
+
+    private suspend fun TestScope.browse(fake: FakeMachine) {
+        val app = compose.activity.application as ScriptedApp
+        await(hasTestTag("add"))
+        fake.connect()
+        app.sessions = { _, project ->
+            MachineSessions(
+                    fake,
+                    "office",
+                    backgroundScope,
+                    project,
+                    StandardTestDispatcher(testScheduler),
+                )
+                .also { sessions = it }
+        }
+        val entry = MachineEntry("m", "office", "sam", listOf(Address("work.example", 22)))
+        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(listOf(entry))
+        app.shell.load()
+        tap("filter")
+        tap("project-p")
+        tap("filter")
+        tag("archives").assertTextEquals("Archived sessions")
+        tap("archives")
+    }
+
+    @Test
+    fun scrollThroughReleasedRowsAndBack() = runTest {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project()) +
+                    (1..501).map { index ->
+                        FakeMachine.session("s$index").sessionData { put("archivedAt", index) }
+                    },
+            )
+        browse(fake)
+        val list = tag("archived-list")
+        repeat(10) { page ->
+            list.performScrollToKey("s${452 - page * 50}")
+            settle()
+        }
+        list.performScrollToKey("s1")
+        await(hasTestTag("session-s1"))
+        assertEquals(11, fake.params("sessions.archived").size)
+        list.performScrollToIndex(0)
+        tap("newer")
+        list.performScrollToIndex(0)
+        await(hasTestTag("session-s501"))
+        assertEquals(12, fake.params("sessions.archived").size)
+    }
+
+    @Test
+    fun openFromSearchMarkReadKeepDraftAndSend() = runTest {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    FakeMachine.project(),
+                    FakeMachine.session("s").sessionData {
+                        put("title", "Needle")
+                        put("archivedAt", 1)
+                        put("unread", true)
+                    },
+                ),
+            )
+        browse(fake)
+        tag("archive-query").performTextReplacement("absent")
+        settle()
+        await(hasText("No matches."))
+        tag("archive-query").performTextReplacement("Demo needle")
+        settle()
+        tap("session-s")
+        await(hasText("This session is archived."))
+        await(hasText("No messages yet."))
+        tag("unarchive").assertIsEnabled()
+        assertEquals(1, fake.params("sessions.markRead").size)
+        assertEquals(1, fake.params("timeline.subscribe").size)
+        tag("message").performTextReplacement("hello")
+        fake.directory.subscribe(null)
+        settle()
+        await(hasTestTag("message"))
+        tag("message").assertTextContains("hello")
+        assertEquals(1, fake.params("timeline.subscribe").size)
+        tap("back")
+        tag("archive-query").assertTextContains("Demo needle")
+        compose.more("s")
+        tap("row-RENAME")
+        tag("session-title").performTextReplacement("Needle again")
+        tap("save-title")
+        tap("session-s")
+        await(hasText("Needle again"))
+        tag("message").assertTextContains("hello")
+        tap("send")
+        compose.awaitNodes(hasText("This session is archived."), 0)
+        assertEquals(1, fake.params("sessions.send").size)
+        assertTrue(fake.params("sessions.archive").isEmpty())
+        tap("back")
+        await(hasText("No matches."))
+        tap("back")
+        tag("chip-project").assertContentDescriptionEquals("Remove filter: Demo")
+        await(hasTestTag("session-s"))
+    }
+
+    @Test
+    fun archiveElsewhereAndUnarchiveInConversation() = runTest {
+        val fake = open(1)
+        await(hasText("message 1"))
+        tag("message").performTextReplacement("draft")
+        fake.archive("s")
+        settle()
+        await(hasText("This session is archived."))
+        fake.drop()
+        settle()
+        tag("unarchive").assertIsNotEnabled()
+        fake.connect()
+        settle()
+        tap("unarchive")
+        compose.awaitNodes(hasText("This session is archived."), 0)
+        tag("message").assertTextContains("draft")
+        assertEquals(JsonPrimitive(false), fake.params("sessions.archive").single()["archived"])
+    }
+}

@@ -1,0 +1,39 @@
+import { z } from "zod";
+import { entityIdSchema } from "./directory.ts";
+import { boundedText } from "./messages.ts";
+
+export const maxCommands = 500;
+/** In characters, counted as code points. */
+export const maxCommandNameLength = 100;
+/** In characters, counted as code points. */
+export const maxCommandDescriptionLength = 1000;
+/** In characters, counted as code points. */
+export const maxCommandHintLength = 200;
+
+/** What the user types after `/`. */
+export const commandNameSchema = boundedText(maxCommandNameLength).refine(
+  (name) => !/[\s\p{Cc}]/u.test(name) && !name.startsWith("/"),
+  "expected a name with no white space, no control character and no leading /",
+);
+
+export const agentCommandSchema = z.object({
+  name: commandNameSchema,
+  description: boundedText(maxCommandDescriptionLength).nullable(),
+  /** What the command's arguments look like, such as `<file>`. */
+  hint: boundedText(maxCommandHintLength).nullable(),
+});
+
+export type AgentCommand = z.output<typeof agentCommandSchema>;
+
+export const sessionsCommandsParamsSchema = z.object({
+  session: entityIdSchema,
+});
+
+export const sessionsCommandsResultSchema = z.object({
+  /** The list the agent reported last, in its order. */
+  commands: z.array(agentCommandSchema).max(maxCommands),
+  /** Whether the agent has reported a list since the server started. */
+  known: z.boolean(),
+});
+
+export type SessionsCommandsResult = z.output<typeof sessionsCommandsResultSchema>;

@@ -1,0 +1,411 @@
+import { Button as BaseButton } from "@base-ui/react/button";
+import { matchKey, maxMessageLength, type GitTarget } from "@whaleshark/protocol";
+import { ArrowUp, BookMarked, Clock, Paperclip, Plus, Quote, X } from "lucide-react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { useSource, useSourceState, type AgentCapabilities } from "../sessions/data";
+import { IconButton } from "../ui/IconButton";
+import { KeyHint } from "../ui/KeyHint";
+import { Tooltip } from "../ui/Tooltip";
+import { Revealed } from "../ui/Revealed";
+import { AttachmentChips } from "./AttachmentChips";
+import { KeyDialog, type PastedKey } from "./KeyDialog";
+import { addFiles } from "./attachments";
+import type { Draft } from "./drafts";
+import { useSuggestions } from "./Suggestions";
+import { registerComposer } from "./focus";
+import { SavedPrompts } from "./SavedPrompts";
+import { Menu, MenuItem } from "../ui/Menu";
+import { useAppearance } from "../theme/appearance";
+
+export const composerColumn = "mx-auto w-full max-w-[calc(780px+32px)] shrink-0 px-[16px]";
+
+export type SendLabel = "Send" | "Steer" | "Queue";
+
+export function SendButton({
+  onClick,
+  disabled,
+  finishing,
+  reason,
+  label = "Send",
+}: {
+  onClick: () => void;
+  disabled?: boolean;
+  finishing?: boolean;
+  reason?: string;
+  label?: SendLabel;
+}) {
+  return (
+    <Tooltip
+      content={
+        reason ?? (
+          <span className="flex items-center gap-2">
+            {label}
+            <KeyHint>Enter</KeyHint>
+          </span>
+        )
+      }
+    >
+      <BaseButton
+        aria-label={finishing ? "Finishing dictation…" : label}
+        aria-busy={finishing}
+        onClick={onClick}
+        disabled={disabled || !!reason || finishing}
+        aria-description={reason}
+        focusableWhenDisabled={!!reason}
+        className="flex size-7 shrink-0 items-center justify-center rounded-full bg-btn-primary text-btn-primary-fg transition-colors not-data-disabled:hover:bg-btn-primary-hover disabled:cursor-default disabled:opacity-45 data-disabled:cursor-default data-disabled:opacity-45 [&_svg]:size-4 [&_svg]:stroke-[2]"
+      >
+        {finishing ? <Clock aria-hidden /> : <ArrowUp aria-hidden />}
+      </BaseButton>
+    </Tooltip>
+  );
+}
+
+export function MessageField({
+  compact = false,
+  agent,
+  focusKey,
+  draft,
+  capabilities,
+  target,
+  value,
+  onChange,
+  onSend,
+  onAltArrowUp,
+  placeholder,
+  prediction,
+  action,
+  readOnly,
+  fieldRef,
+}: {
+  compact?: boolean;
+  agent?: string;
+  focusKey: string;
+  draft: Draft;
+  capabilities: AgentCapabilities;
+  target: GitTarget | null;
+  value: string;
+  onChange: (next: string) => void;
+  /** Called for Enter, or for Alt+Enter with `queue`. Not called for a key held down. */
+  onSend: (queue: boolean) => void;
+  /** Called for Alt+Up. Returns whether it used the key. */
+  onAltArrowUp?: () => boolean;
+  placeholder: string;
+  /** A suggested message, shown while the field is empty, that Tab or Right arrow puts in it. */
+  prediction?: { text: string; accept: () => void; dismiss: () => void };
+  action: ReactNode;
+  readOnly?: boolean;
+  fieldRef?: RefObject<HTMLTextAreaElement | null>;
+}) {
+  const own = useRef<HTMLTextAreaElement | null>(null);
+  const field = fieldRef ?? own;
+  const source = useSource();
+  const { chips, taking, failure, insertion, quote } = draft.read();
+  const restore = useRef<typeof insertion>(undefined);
+  const chooser = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const suggestions = useSuggestions(
+    field,
+    value,
+    onChange,
+    readOnly ? null : target,
+    target?.session && capabilities.commands ? agent : undefined,
+  );
+  const predicted = prediction && value === "" && !readOnly ? prediction : undefined;
+  const canAttach = capabilities.images || capabilities.files;
+  const [prompts, setPrompts] = useState(false);
+  const sessions = useSourceState()?.sessions;
+  const project =
+    target?.project ?? sessions?.find((session) => session.id === target?.session)?.project;
+  const [pastedKey, setPastedKey] = useState<
+    (PastedKey & { text: string; start: number; end: number }) | null
+  >(null);
+  const caret = useRef<number | undefined>(undefined);
+  const insertPasted = (text: string) => {
+    if (!pastedKey) return;
+    const { start, end } = pastedKey;
+    setPastedKey(null);
+    caret.current = start + text.length;
+    onChange(value.slice(0, start) + text + value.slice(end));
+  };
+  const add = (files: FileList | null) => {
+    if (!files?.length || readOnly || taking !== null) return;
+    const error = addFiles(source, draft, files, capabilities);
+    draft.update({ failure: error || null });
+    field.current?.focus();
+  };
+  const ref = useCallback(
+    (element: HTMLTextAreaElement | null) => {
+      field.current = element;
+      registerComposer(focusKey, element);
+    },
+    [field, focusKey],
+  );
+
+  const appearance = useAppearance();
+  useLayoutEffect(() => {
+    const element = field.current;
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${element.scrollHeight}px`;
+  }, [field, appearance]);
+
+  useLayoutEffect(() => {
+    const element = field.current;
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${element.scrollHeight}px`;
+    const undone = restore.current;
+    if (undone) {
+      restore.current = undefined;
+      element.setSelectionRange(undone.start, undone.end);
+      element.scrollTop = undone.scroll;
+    } else if (insertion) {
+      element.setSelectionRange(insertion.caret, insertion.caret);
+      element.scrollTop = insertion.scroll;
+    }
+  }, [field, value, insertion]);
+
+  useLayoutEffect(() => {
+    const at = caret.current;
+    if (at === undefined) return;
+    caret.current = undefined;
+    field.current?.setSelectionRange(at, at);
+  }, [field, value]);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // While an input method composes text, its keys belong to it.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (
+      insertion &&
+      !readOnly &&
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      event.key.toLowerCase() === "z"
+    ) {
+      event.preventDefault();
+      restore.current = insertion;
+      draft.update({ text: insertion.original, spans: insertion.originalSpans, failure: null });
+      return;
+    }
+    if (
+      predicted &&
+      !suggestions.open &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey
+    ) {
+      if (event.key === "Tab" || event.key === "ArrowRight") {
+        event.preventDefault();
+        predicted.accept();
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        predicted.dismiss();
+        return;
+      }
+    }
+    if (suggestions.keyDown(event)) return;
+    if (
+      event.key === "ArrowUp" &&
+      event.altKey &&
+      !event.shiftKey &&
+      !event.ctrlKey &&
+      !event.metaKey
+    ) {
+      if (!event.repeat && onAltArrowUp?.()) event.preventDefault();
+      return;
+    }
+    if (event.key !== "Enter" || event.shiftKey) return;
+    event.preventDefault();
+    if (!event.repeat) onSend(event.altKey);
+  };
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      {suggestions.list}
+      <div
+        className={`flex min-h-10 flex-col gap-1 border bg-elevated py-1.5 pr-1.5 ${compact ? "focus-within:composer-surface rounded-2xl pl-1.5" : "rounded-lg pl-3"} ${dragging ? "border-accent" : "border-line-strong focus-within:border-accent-border"}`}
+        onDragOver={(event) => {
+          if (!event.dataTransfer.types.includes("Files")) return;
+          event.preventDefault();
+          setDragging(canAttach && !readOnly);
+        }}
+        onDragLeave={(event) => {
+          if (!(
+            event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)
+          ))
+            setDragging(false);
+        }}
+        onDrop={(event) => {
+          setDragging(false);
+          if (!event.dataTransfer.files.length) return;
+          event.preventDefault();
+          add(event.dataTransfer.files);
+        }}
+      >
+        {dragging && <span className="text-small text-accent">Drop to attach</span>}
+        {quote && (
+          <div
+            className="flex min-w-0 items-start gap-2 rounded-xl bg-surface px-2 py-1 text-small text-muted"
+            role="group"
+            aria-label="Quoted message"
+          >
+            <Quote aria-hidden className="mt-1.5 size-3.5 shrink-0" />
+            <blockquote className="max-h-24 min-w-0 flex-1 overflow-auto py-1 wrap-anywhere whitespace-pre-wrap select-text">
+              <Revealed text={quote} controls />
+            </blockquote>
+            <IconButton
+              label="Remove quote"
+              icon={<X />}
+              onClick={() => {
+                draft.update({ quote: undefined, failure: null });
+                field.current?.focus();
+              }}
+            />
+          </div>
+        )}
+        <AttachmentChips
+          chips={chips}
+          disabled={readOnly}
+          remove={(chip) => {
+            draft.remove(chip);
+            draft.update({ failure: null });
+            field.current?.focus();
+          }}
+        />
+        <div className="flex items-end gap-2">
+          {canAttach && (
+            <input
+              hidden
+              ref={chooser}
+              aria-label="Choose files or images"
+              type="file"
+              multiple
+              disabled={readOnly}
+              onChange={(event) => {
+                add(event.currentTarget.files);
+                event.currentTarget.value = "";
+              }}
+            />
+          )}
+          <Menu
+            trigger={
+              <IconButton
+                label={canAttach ? "Add files, images or a saved prompt" : "Add a saved prompt"}
+                icon={<Plus />}
+                disabled={readOnly}
+              />
+            }
+          >
+            {canAttach && (
+              <MenuItem
+                icon={<Paperclip />}
+                disabled={taking !== null}
+                onClick={() => chooser.current?.click()}
+              >
+                Attach files or images
+              </MenuItem>
+            )}
+            <MenuItem icon={<BookMarked />} onClick={() => setPrompts(true)}>
+              Saved prompts
+            </MenuItem>
+          </Menu>
+          <SavedPrompts open={prompts} onOpenChange={setPrompts} />
+          <KeyDialog
+            pasted={pastedKey}
+            pasteAsIs={() => insertPasted(pastedKey?.text ?? "")}
+            stored={(name) => insertPasted("$" + name)}
+            cancel={() => setPastedKey(null)}
+          />
+          <div className="relative flex min-w-0 flex-1">
+            <textarea
+              ref={ref}
+              aria-label="Message"
+              placeholder={predicted ? "" : placeholder}
+              aria-description={
+                predicted ? `Suggested: ${predicted.text}. Tab puts it here.` : undefined
+              }
+              rows={1}
+              value={value}
+              readOnly={readOnly}
+              maxLength={maxMessageLength * 2}
+              {...suggestions.props}
+              onPaste={(event) => {
+                if (event.clipboardData.files.length) {
+                  event.preventDefault();
+                  add(event.clipboardData.files);
+                  return;
+                }
+                const text = event.clipboardData.getData("text/plain");
+                const match = matchKey(text);
+                if (!match || project === undefined || readOnly) return;
+                event.preventDefault();
+                const element = event.currentTarget;
+                setPastedKey({
+                  match,
+                  project,
+                  text,
+                  start: element.selectionStart,
+                  end: element.selectionEnd,
+                });
+              }}
+              onKeyDown={onKeyDown}
+              className="max-h-[calc(12*var(--text-prose)*var(--text-prose--line-height)+var(--spacing)*2)] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-1 text-prose text-primary outline-none placeholder:text-subtle"
+            />
+            {predicted && (
+              <div
+                data-testid="prediction"
+                className="pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 py-1 text-prose text-subtle"
+              >
+                <span className="min-w-0 truncate">
+                  <Revealed text={predicted.text} />
+                </span>
+                <BaseButton
+                  aria-label="Use the suggestion"
+                  className="pointer-events-auto flex shrink-0 cursor-pointer items-center"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    predicted.accept();
+                    field.current?.focus();
+                  }}
+                >
+                  <KeyHint>Tab</KeyHint>
+                </BaseButton>
+              </div>
+            )}
+          </div>
+          {action}
+        </div>
+      </div>
+      <div aria-live="polite" aria-relevant="additions" className="sr-only">
+        {chips.map(
+          (chip) =>
+            chip.state !== "uploading" &&
+            chip.announcement !== undefined && (
+              <span key={chip.announcement}>
+                <Revealed text={chip.state === "failed" ? chip.message : "Attachment ready"} />
+              </span>
+            ),
+        )}
+      </div>
+      <div aria-live="polite" className="empty:hidden">
+        {failure ? (
+          <p className="px-3 text-small text-error wrap-anywhere">
+            <Revealed text={failure} />
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}

@@ -1,19 +1,32 @@
 {
   "name": "whaleshark",
+  "version": "0.0.1",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vp run @whaleshark/web#dev",
     "dev:desktop": "node scripts/dev-desktop.ts",
+    "dev:server": "node scripts/dev-server.ts",
     "build": "vp run -r build",
+    "version:set": "node scripts/set-version.ts",
+    "release:check": "node scripts/release-check.ts",
+    "package": "node scripts/package-desktop.ts",
+    "check:package": "node scripts/check-package.ts",
+    "bundle:server": "node scripts/bundle-server.ts",
+    "check:bundle": "node scripts/check-server-bundle.ts",
     "lint": "vp check --deny-warnings",
-    "test": "vp test run",
+    "test": "node scripts/test.ts",
+    "test:windows": "node scripts/test-windows.ts",
+    "test:report": "node scripts/test-report.ts",
     "check": "pnpm lint && pnpm test",
     "smoke": "node apps/desktop/smoke.ts",
+    "server": "node --disable-sigusr1 apps/server/src/main.ts",
     "fmt": "vp fmt"
   },
   "devDependencies": {
     "@types/node": "26.6.11",
+    "@vitest/coverage-v8": "5.1.2",
+    "jsdom": "31.0.1",
     "typescript": "7.0.2",
     "vite-plus": "1.9.0"
   },

@@ -1,0 +1,798 @@
+import { desktopEntry } from "../desktop-entry";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { Updates, type UpdateState } from "./controller";
+import { linuxImage } from "./installation";
+import { recover } from "./images";
+import { UpdateStore } from "./store";
+import { Unsigned, type releaseFeed } from "./feed";
+import { Unreadable } from "./requests";
+
+vi.mock("node:crypto", async (original) => {
+  const crypto = await original<typeof import("node:crypto")>();
+  return { ...crypto, randomUUID: vi.fn(crypto.randomUUID) };
+});
+
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  return {
+    ...fs,
+    linkSync: vi.fn(fs.linkSync),
+    openSync: vi.fn(fs.openSync),
+    unlinkSync: vi.fn(fs.unlinkSync),
+  };
+});
+
+let root: string;
+let store: UpdateStore;
+let old: string;
+let next: string;
+const refresh = vi.fn();
+const restart = vi.fn();
+const eligible = vi.fn(() => true);
+const version = "1.2.3";
+const bytes = Buffer.from("stand-in");
+const offer = { version, digest: createHash("sha256").update(bytes).digest("hex") };
+const feed = {
+  check: vi.fn<ReturnType<typeof releaseFeed>["check"]>(),
+  image: vi.fn<ReturnType<typeof releaseFeed>["image"]>(),
+};
+const running = "1.2.2";
+const instances: Updates[] = [];
+const launch = async (path = old, appVersion = running, ready = true) => {
+  const updates = new Updates({
+    store,
+    version: appVersion,
+    feed,
+    restart,
+    eligible,
+    image: path ? linuxImage(path, process.getuid!()) : undefined,
+  });
+  instances.push(updates);
+  const states: UpdateState[] = [];
+  const page = updates.page(
+    () => ready,
+    (state) => states.push(state),
+  );
+  await updates.loaded(refresh);
+  return { updates, page, states };
+};
+const start = async () => {
+  const app = await launch();
+  await app.updates.check();
+  return app;
+};
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "updates-"));
+  old = join(root, "original");
+  next = join(root, "Whaleshark-1.2.3-x86_64.AppImage");
+  writeFileSync(old, "previous", { mode: 0o700 });
+  store = new UpdateStore(join(root, "profile"));
+  mkdirSync(store.folder);
+  vi.resetAllMocks();
+  feed.check.mockResolvedValue(offer);
+  feed.image.mockImplementation(async (_offer, _signal, receive) =>
+    receive(bytes, bytes.length, bytes.length),
+  );
+});
+afterEach(() => {
+  for (const app of instances.splice(0)) app.stop();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  expect(readFileSync(old, "utf8")).toBe("previous");
+  rmSync(root, { recursive: true, force: true });
+});
+
+test.each([true, false])(
+  "a daily start survives restarts even on failure (success %s)",
+  async (success) => {
+    const original = Date.UTC(2025, 0, 1);
+    vi.useFakeTimers({ now: original });
+    const starts: Array<number | undefined> = [];
+    const firstStart = original + 30000;
+    feed.check.mockImplementation(async () => {
+      starts.push(store.read().started);
+      if (!success) throw Error();
+      return offer;
+    });
+    const { updates } = await launch();
+    await vi.advanceTimersByTimeAsync(29999);
+    expect(feed.check).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(starts).toEqual([firstStart]);
+    expect(updates.snapshot().kind).toBe(success ? "available" : "failed");
+    updates.stop();
+    const second = await launch();
+    await vi.advanceTimersByTimeAsync(86400000 - 1);
+    expect(feed.check).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(30001);
+    expect(starts).toEqual([firstStart, firstStart + 86400000 + 30000]);
+    expect(feed.check).toHaveBeenCalledTimes(2);
+    second.updates.stop();
+    vi.setSystemTime(original);
+    const third = await launch();
+    expect(store.read().started).toBe(original);
+    await vi.advanceTimersByTimeAsync(86400000 - 1);
+    expect(feed.check).toHaveBeenCalledTimes(2);
+    third.updates.automatic(false);
+    third.updates.stop();
+    const last = await launch();
+    expect(last.updates.snapshot().automatic).toBe(false);
+    await vi.advanceTimersByTimeAsync(86400000);
+    expect(feed.check).toHaveBeenCalledTimes(2);
+    feed.check.mockResolvedValue(undefined);
+    await last.updates.check();
+    expect(feed.check).toHaveBeenCalledTimes(3);
+    expect(store.read().started).toBe(original);
+    expect(last.updates.snapshot().result).toBe("current");
+  },
+);
+
+test("turning off cancels the coalesced automatic check even if its reply arrives late", async () => {
+  let finish!: () => void;
+  feed.check.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(offer);
+      }),
+  );
+  const { updates } = await launch();
+  const pending = updates.check(true);
+  await updates.check();
+  updates.automatic(false);
+  expect(feed.check.mock.calls[0][0].aborted).toBe(true);
+  finish();
+  await pending;
+  expect(updates.snapshot().version).toBeUndefined();
+  expect(feed.check).toHaveBeenCalledOnce();
+  await updates.check();
+  await updates.download(version, 1);
+  expect(restart).toHaveBeenCalledOnce();
+});
+
+test("broken, excessive, linked or unwritable preferences prevent automatic checks", async () => {
+  const other = join(root, "other");
+  const valid = '{"automatic":true}';
+  writeFileSync(other, valid);
+  for (const bad of [
+    "{",
+    "{}",
+    '{"automatic":"true"}',
+    '{"automatic":true,"started":-1}',
+    '{"automatic":true,"unknown":0}',
+    '{"automatic":true,"started":1.5}',
+    '{"automatic":true,"started":9007199254740992}',
+    '{"automatic":true,"started":"0"}',
+    Buffer.concat([
+      Buffer.from('{"automatic":true,"installed":"1.2.'),
+      Buffer.from([0xff]),
+      Buffer.from('"}'),
+    ]),
+    '{"automatic":true,"attempt":{}}',
+    valid.padEnd(16385),
+    "link",
+    "hard",
+    "readonly",
+  ]) {
+    if (bad === "link") symlinkSync(other, store.path);
+    else if (bad === "hard") linkSync(other, store.path);
+    else if (bad === "readonly") writeFileSync(store.path, valid, { mode: 0o400 });
+    else writeFileSync(store.path, bad);
+    if (Buffer.isBuffer(bad)) expect(() => store.read()).toThrow(TypeError);
+    const { updates } = await launch();
+    await updates.check(true);
+    expect(updates.snapshot().problem).toBe("storage");
+    expect(feed.check).not.toHaveBeenCalled();
+    rmSync(store.path);
+  }
+  writeFileSync(store.path, valid.padEnd(16384));
+  expect(store.read().automatic).toBe(true);
+  expect(readFileSync(other, "utf8")).toBe(valid);
+  const { updates } = await launch();
+  vi.spyOn(store, "save").mockImplementation(() => {
+    throw Error();
+  });
+  await updates.check(true);
+  expect(updates.snapshot().problem).toBe("storage");
+  expect(feed.check).not.toHaveBeenCalled();
+});
+
+test("failed checks withdraw the old offer and expose only the fixed failure", async () => {
+  const { updates } = await launch();
+  for (const [error, reason] of [
+    [Error("private"), "offline"],
+    [new Unreadable(), "unreadable"],
+    [new Unsigned(), "unsigned"],
+  ] as const) {
+    await updates.check();
+    const id = updates.snapshot().offerId;
+    feed.check.mockRejectedValueOnce(error);
+    const checking = updates.check();
+    expect(updates.snapshot()).toMatchObject({
+      kind: "checking",
+      version: undefined,
+      offerId: undefined,
+      result: undefined,
+    });
+    await Promise.all([checking, updates.download(version, id)]);
+    expect(updates.snapshot()).toMatchObject({
+      kind: "failed",
+      result: "failed",
+      reason,
+      version: undefined,
+      offerId: undefined,
+    });
+    await updates.download(version, id);
+  }
+  expect(feed.image).not.toHaveBeenCalled();
+});
+
+test("A copy without an install target refuses the download; repeated Linux checks invalidate stale actions", async () => {
+  const windows = await launch("");
+  await windows.updates.check();
+  expect(windows.updates.snapshot().canDownload).toBe(false);
+  await windows.updates.download(version, 1);
+  const { updates } = await start();
+  await updates.check();
+  for (const args of [
+    [version, 1],
+    [version, "2"],
+    ["1.2.4", 2],
+    [{}, 2],
+    [version, 2.1],
+    [version, Infinity],
+  ])
+    await updates.download(...(args as [unknown, unknown]));
+  expect(feed.image).not.toHaveBeenCalled();
+  await Promise.all([updates.download(version, 2), updates.download(version, 2), updates.check()]);
+  expect(feed.image).toHaveBeenCalledOnce();
+  expect(feed.check).toHaveBeenCalledTimes(3);
+  expect(restart).toHaveBeenCalledExactlyOnceWith(next);
+  expect(readFileSync(next)).toEqual(bytes);
+  expect(lstatSync(next).mode & 0o777).toBe(0o700);
+  expect(store.read().attempt?.pending).toBe(true);
+  expect(refresh).not.toHaveBeenCalled();
+  await launch(next, version);
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(store.read()).toEqual({ automatic: true, installed: version });
+});
+
+test("waits for every page both before staging and at handoff, then denies new activity", async () => {
+  const { updates, page, states } = await start();
+  const other = updates.page(
+    () => true,
+    () => {},
+  );
+  page.busy("upload", true);
+  other.busy("dictation", true);
+  const pending = updates.download(version, 1);
+  expect(updates.snapshot().kind).toBe("waiting");
+  other.busy("dictation", false);
+  await Promise.resolve();
+  expect(feed.image).not.toHaveBeenCalled();
+  let resume!: () => void;
+  const waiting = new Promise<void>((done) => {
+    resume = done;
+  });
+  updates.page(
+    () => true,
+    (state) => {
+      if (state.kind === "waiting") resume();
+    },
+  );
+  feed.image.mockImplementationOnce(async (_offer, _signal, receive) => {
+    const attempt = store.read().attempt!;
+    expect(attempt.pending).toBe(false);
+    expect(lstatSync(join(root, attempt.name)).mode & 0o777).toBe(0o600);
+    other.busy("dictation", true);
+    await receive(bytes, bytes.length);
+  });
+  page.busy("upload", false);
+  await waiting;
+  expect(states.some((state) => state.received === bytes.length && state.total === undefined)).toBe(
+    true,
+  );
+  expect(restart).not.toHaveBeenCalled();
+  other.busy("dictation", false);
+  await pending;
+  expect(updates.snapshot().kind).toBe("ready");
+  expect(page.busy("upload", true)).toBe(false);
+  expect(restart).toHaveBeenCalledOnce();
+});
+
+test.each([
+  "cancel",
+  "late",
+  "lost",
+  "changed",
+  "checksum",
+  "disk",
+  "collision",
+  "race",
+  "restart",
+  "record",
+  "unknown",
+  "readonly",
+  "eligibility",
+])("leaves the running app usable after %s", async (failure) => {
+  const { updates, page } = await start();
+  let live = failure !== "unknown";
+  const other = updates.page(
+    () => live,
+    (state) => {
+      if (failure === "cancel" && state.kind === "verifying") updates.cancel();
+    },
+  );
+  if (failure === "eligibility") eligible.mockReturnValueOnce(false);
+  if (failure === "collision") writeFileSync(next, "other");
+  if (failure === "restart")
+    restart.mockImplementationOnce(() => {
+      throw Error();
+    });
+  feed.image.mockImplementationOnce(async (_offer, _signal, receive) => {
+    if (failure === "late") updates.cancel();
+    if (failure === "lost") other.detach();
+    if (failure === "disk") throw Error("disk");
+    if (failure === "readonly") chmodSync(root, 0o500);
+    if (failure === "race") writeFileSync(next, "other");
+    const data = failure === "checksum" ? Buffer.from("substituted") : bytes;
+    await receive(data, data.length);
+    if (failure === "changed") writeFileSync(join(root, store.read().attempt!.name), "changed");
+    if (failure === "record") rmSync(store.path);
+  });
+  await updates.download(version, 1);
+  chmodSync(root, 0o700);
+  live = true;
+  if (failure === "restart") expect(restart).toHaveBeenCalledOnce();
+  else expect(restart).not.toHaveBeenCalled();
+  if (failure === "collision" || failure === "race") {
+    expect(readFileSync(next, "utf8")).toBe("other");
+    expect(updates.snapshot().reason).toBe("exists");
+  } else expect(existsSync(next)).toBe(false);
+  if (failure === "checksum" || failure === "changed")
+    expect(updates.snapshot().reason).toBe("checksum");
+  expect(page.busy("dictation", true)).toBe(true);
+  if (failure === "readonly") {
+    expect(store.read().attempt).toBeDefined();
+    expect((await launch()).updates.snapshot().problem).toBe("interrupted");
+  }
+  expect(readdirSync(root).filter((name) => name.endsWith(".part"))).toEqual([]);
+  expect(store.read().attempt).toBeUndefined();
+});
+
+test.each([
+  "wrong",
+  "failed",
+  "corrupt",
+  "replaced",
+  "link",
+  "partial",
+  "before",
+  "both",
+  "placed",
+])("recovers safely from interruption at %s", async (stage) => {
+  const { updates } = await start();
+  await updates.download(version, 1);
+  const attempt = store.read().attempt!;
+  const temp = join(root, attempt.name);
+  writeFileSync(join(root, "unrelated"), "keep");
+  if (stage === "wrong" || stage === "failed") {
+    const retry = await launch(next, stage === "wrong" ? "1.2.4" : version, stage !== "failed");
+    expect(retry.updates.snapshot().problem).toBe("interrupted");
+    expect(refresh).not.toHaveBeenCalled();
+    expect(existsSync(next)).toBe(true);
+  }
+  if (stage === "corrupt") writeFileSync(next, "damaged");
+  if (stage === "replaced" || stage === "link") {
+    rmSync(next);
+    if (stage === "link") symlinkSync(old, next);
+    else writeFileSync(next, bytes);
+  }
+  if (stage === "before" || stage === "partial") renameSync(next, temp);
+  if (stage === "both") linkSync(next, temp);
+  if (stage === "partial") {
+    store.save({ attempt: { ...attempt, pending: false } });
+    writeFileSync(temp, "unfinished");
+  }
+  const recovery = await launch();
+  expect(recovery.updates.snapshot().problem).toBe("interrupted");
+  expect(refresh).not.toHaveBeenCalled();
+  expect(existsSync(temp)).toBe(false);
+  expect(existsSync(next)).toBe(["replaced", "link", "corrupt"].includes(stage));
+  expect(readFileSync(join(root, "unrelated"), "utf8")).toBe("keep");
+  expect(store.read().attempt).toBeUndefined();
+  expect(await recover(linuxImage(old, process.getuid!()), store, running, () => true)).toBe(
+    "normal",
+  );
+  expect(restart).toHaveBeenCalledOnce();
+});
+
+test("only the two activity kinds and boolean transitions are accepted, including cancellation while waiting", async () => {
+  const { updates, page } = await start();
+  for (const args of [[], ["upload"], ["dictation", 1], ["upload", true, false], ["unknown", true]])
+    expect(page.busy(...args)).toBe(false);
+  expect(page.busy("dictation", true)).toBe(true);
+  const pending = updates.download(version, 1);
+  updates.cancel();
+  await pending;
+  expect(feed.image).not.toHaveBeenCalled();
+  expect(updates.snapshot().kind).toBe("available");
+  page.detach();
+  expect(page.busy("dictation", false)).toBe(false);
+});
+
+test("only the verified image with a loaded page refreshes the managed launcher in a temporary home", async () => {
+  const share = join(root, "share");
+  const entry = join(share, "applications/whaleshark.desktop");
+  const icon = join(root, "icon");
+  mkdirSync(join(share, "applications"), { recursive: true });
+  writeFileSync(icon, "stand-in icon");
+  const previous = "[Desktop Entry]\nExec=" + old + "\nX-Whaleshark-Entry=1\n";
+  writeFileSync(entry, previous);
+  refresh.mockImplementation(() =>
+    desktopEntry("refresh", root, { APPIMAGE: next, XDG_DATA_HOME: share }, icon),
+  );
+  const { updates } = await start();
+  await updates.download(version, 1);
+  expect(readFileSync(entry, "utf8")).toBe(previous);
+  await launch(next, version, false);
+  expect(readFileSync(entry, "utf8")).toBe(previous);
+  await launch(next, "1.2.5");
+  expect(readFileSync(entry, "utf8")).toBe(previous);
+  await launch(next, version);
+  expect(readFileSync(entry, "utf8")).toContain('Exec="' + next + '" %U');
+  expect(readFileSync(old, "utf8")).toBe("previous");
+});
+
+test("busy activity starting during the final read requires a fresh digest after it ends", async () => {
+  const { updates, page } = await start();
+  let resume!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  eligible.mockImplementationOnce(() => page.busy("upload", true));
+  updates.page(
+    () => true,
+    (state) => {
+      if (state.kind === "waiting") resume();
+    },
+  );
+  const pending = updates.download(version, 1);
+  await waiting;
+  writeFileSync(join(root, store.read().attempt!.name), "substituted");
+  page.busy("upload", false);
+  await pending;
+  expect(updates.snapshot().reason).toBe("checksum");
+  expect(restart).not.toHaveBeenCalled();
+  expect(existsSync(next)).toBe(false);
+});
+
+test("a slow window gets the first automatic check as soon as it loads", async () => {
+  vi.useFakeTimers();
+  const updates = new Updates({ store, version: running, feed, restart, eligible });
+  instances.push(updates);
+  await vi.advanceTimersByTimeAsync(31000);
+  expect(feed.check).not.toHaveBeenCalled();
+  await updates.loaded(refresh);
+  expect(feed.check).toHaveBeenCalledOnce();
+  store.save({ started: undefined });
+  await vi.advanceTimersByTimeAsync(3599999);
+  expect(feed.check).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(feed.check).toHaveBeenCalledTimes(2);
+});
+
+test.each(["another copy", "a replacement", "a wrong-version start"])(
+  "%s can retry without deleting the interrupted image",
+  async (scenario) => {
+    const { updates } = await start();
+    await updates.download(version, 1);
+    updates.stop();
+    const attempt = store.read().attempt!;
+    let path = old;
+    let current = running;
+    let preserved = next;
+    let retry = version;
+    if (scenario === "a wrong-version start") {
+      path = next;
+      current = "1.2.4";
+      retry = "1.2.5";
+    } else {
+      preserved = join(root, attempt.name);
+      renameSync(next, preserved);
+      if (scenario === "another copy") path = join(root, "another");
+      else renameSync(old, join(root, "backup"));
+      writeFileSync(path, "previous", { mode: 0o700 });
+    }
+    const app = await launch(path, current);
+    expect(app.updates.snapshot().problem).toBe("interrupted");
+    expect(refresh).not.toHaveBeenCalled();
+    feed.check.mockResolvedValue({ ...offer, version: retry });
+    await app.updates.check();
+    await app.updates.download(retry, 1);
+    expect(feed.image).toHaveBeenCalledTimes(2);
+    expect(restart).toHaveBeenCalledTimes(2);
+    expect(restart).toHaveBeenLastCalledWith(next.replace(version, retry));
+    expect(store.read().attempt).toMatchObject({
+      version: retry,
+      pending: true,
+      original: linuxImage(path, process.getuid!()).original,
+    });
+    expect(readFileSync(preserved)).toEqual(bytes);
+  },
+);
+
+test("an upload starting during staging delays the request and download progress", async () => {
+  const { updates, page, states } = await start();
+  const save = store.save.bind(store);
+  vi.spyOn(store, "save").mockImplementation((change) => {
+    save(change);
+    if (change.attempt && !change.attempt.pending) page.busy("upload", true);
+  });
+  const waiting = new Promise<void>((resolve) => {
+    updates.page(
+      () => true,
+      (state) => {
+        if (state.kind === "waiting") resolve();
+      },
+    );
+  });
+  const pending = updates.download(version, 1);
+  await waiting;
+  expect(feed.image).not.toHaveBeenCalled();
+  expect(states.some((state) => state.kind === "downloading")).toBe(false);
+  page.busy("upload", false);
+  await pending;
+  expect(feed.image).toHaveBeenCalledOnce();
+  expect(restart).toHaveBeenCalledOnce();
+});
+
+test("the daily gate reopens exactly 24 hours after a clock correction", async () => {
+  const original = Date.UTC(2025, 0, 1);
+  vi.useFakeTimers({ now: original });
+  const { updates } = await launch();
+  await updates.check(true);
+  const corrected = original - 3600000;
+  vi.setSystemTime(corrected);
+  await updates.check(true);
+  expect(store.read().started).toBe(corrected);
+  vi.setSystemTime(corrected + 86400000 - 1);
+  await updates.check(true);
+  expect(feed.check).toHaveBeenCalledOnce();
+  vi.setSystemTime(corrected + 86400000);
+  await updates.check(true);
+  expect(feed.check).toHaveBeenCalledTimes(2);
+});
+
+test("only one action can wait and a retry requires its new offer id", async () => {
+  const { updates, page, states } = await start();
+  page.busy("upload", true);
+  const first = updates.download(version, 1);
+  const duplicate = updates.download(version, 1);
+  expect(states.filter((state) => state.kind === "waiting")).toHaveLength(1);
+  page.busy("upload", false);
+  feed.image.mockRejectedValueOnce(Error());
+  await Promise.all([first, duplicate]);
+  expect(updates.snapshot()).toMatchObject({ kind: "failed", offerId: 2 });
+  await updates.download(version, 1);
+  expect(feed.image).toHaveBeenCalledOnce();
+  await updates.download(version, 2);
+  expect(feed.image).toHaveBeenCalledTimes(2);
+  expect(restart).toHaveBeenCalledExactlyOnceWith(next);
+});
+
+test("Later follows the verified version across pages until a newer offer or a new start", async () => {
+  const { updates, page } = await start();
+  updates.later(version, "1");
+  updates.later("1.2.4", 1);
+  expect(updates.snapshot().dismissed).toBeUndefined();
+  updates.later(version, 1);
+  page.detach();
+  updates.page(
+    () => true,
+    () => {},
+  );
+  expect(updates.snapshot().dismissed).toBe(true);
+  await updates.check();
+  expect(updates.snapshot()).toMatchObject({ version, offerId: 2, dismissed: true });
+  feed.check.mockResolvedValueOnce({ ...offer, version: "1.2.4" });
+  await updates.check();
+  updates.later(version, 1);
+  expect(updates.snapshot().dismissed).toBeUndefined();
+  updates.later("1.2.4", 3);
+  updates.stop();
+  expect((await start()).updates.snapshot().dismissed).toBeUndefined();
+});
+
+test.each(["readiness", "eligibility", "original"])(
+  "handoff rechecks %s after streaming",
+  async (guard) => {
+    const { updates } = await start();
+    let verifying = 0;
+    let ready = true;
+    updates.page(
+      () => ready,
+      (state) => {
+        if (state.kind !== "verifying" || ++verifying !== 2) return;
+        if (guard === "readiness") ready = false;
+        if (guard === "eligibility") eligible.mockReturnValue(false);
+        if (guard === "original") {
+          renameSync(old, join(root, "backup"));
+          writeFileSync(old, "previous", { mode: 0o700 });
+        }
+      },
+    );
+    await updates.download(version, 1);
+    expect(feed.image).toHaveBeenCalledOnce();
+    expect(updates.snapshot().kind).toBe("failed");
+    expect(restart).not.toHaveBeenCalled();
+    expect(existsSync(next)).toBe(false);
+    expect(store.read().attempt).toBeUndefined();
+  },
+);
+
+test("staging refuses an existing temporary name without opening the payload", async () => {
+  const { updates } = await start();
+  const uuid = randomUUID();
+  vi.mocked(randomUUID).mockReturnValue(uuid);
+  const temp = join(root, ".whaleshark-" + uuid + ".part");
+  writeFileSync(temp, "unrelated");
+  await updates.download(version, 1);
+  expect(updates.snapshot().kind).toBe("failed");
+  expect(feed.image).not.toHaveBeenCalled();
+  expect(readFileSync(temp, "utf8")).toBe("unrelated");
+  expect(store.read().attempt).toBeUndefined();
+});
+
+test.each(["changed bytes", "a replacement", "an extra link", "a changed record"])(
+  "placement refuses %s after the last digest",
+  async (change) => {
+    const { updates } = await start();
+    const save = store.save.bind(store);
+    let temp!: string;
+    const other = join(root, "other");
+    vi.spyOn(store, "save").mockImplementation((value) => {
+      save(value);
+      if (!value.attempt?.pending) return;
+      temp = join(root, value.attempt.name);
+      if (change === "changed bytes") writeFileSync(temp, "changed");
+      if (change === "a replacement") {
+        renameSync(temp, other);
+        writeFileSync(temp, bytes, { mode: 0o600 });
+      }
+      if (change === "an extra link") linkSync(temp, other);
+      if (change === "a changed record") save({ attempt: undefined });
+    });
+    await updates.download(version, 1);
+    expect(temp).toBeDefined();
+    expect(linkSync).not.toHaveBeenCalledWith(temp, next);
+    expect(restart).not.toHaveBeenCalled();
+    expect(existsSync(next)).toBe(false);
+    expect(updates.snapshot().kind).toBe("failed");
+    if (change === "a replacement") expect(readFileSync(temp)).toEqual(bytes);
+    else expect(existsSync(temp)).toBe(false);
+    if (existsSync(other)) expect(lstatSync(other).mode & 0o777).toBe(0o600);
+  },
+);
+
+test.each(["file", "directory"])(
+  "a different %s identity cannot confirm the pending release",
+  async (changed) => {
+    const { updates } = await start();
+    await updates.download(version, 1);
+    updates.stop();
+    const attempt = store.read().attempt!;
+    const folder = join(root, "moved");
+    mkdirSync(folder);
+    if (changed === "file") {
+      renameSync(next, join(folder, "original"));
+      writeFileSync(next, bytes, { mode: 0o700 });
+    } else {
+      const moved = join(folder, "Whaleshark-1.2.3-x86_64.AppImage");
+      renameSync(next, moved);
+      next = moved;
+    }
+    const retry = await launch(next, version);
+    expect(retry.updates.snapshot().problem).toBe("interrupted");
+    expect(store.read().attempt).toEqual(attempt);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(readFileSync(next)).toEqual(bytes);
+  },
+);
+
+test("recovery preserves renamed, replaced and unrelated files beside a partial download", async () => {
+  const { updates } = await start();
+  await updates.download(version, 1);
+  updates.stop();
+  const attempt = store.read().attempt!;
+  const temp = join(root, attempt.name);
+  const other = join(root, ".whaleshark-" + randomUUID() + ".part");
+  renameSync(next, other);
+  writeFileSync(temp, bytes);
+  writeFileSync(next, bytes);
+  store.save({ attempt: { ...attempt, pending: false } });
+  await launch();
+  expect(store.read().attempt).toBeUndefined();
+  for (const name of [other, temp, next]) expect(readFileSync(name)).toEqual(bytes);
+});
+
+test("moving the original and its partial to a different folder gives no cleanup rights", async () => {
+  const { updates } = await start();
+  await updates.download(version, 1);
+  updates.stop();
+  const attempt = store.read().attempt!;
+  const folder = join(root, "other");
+  mkdirSync(folder);
+  const moved = join(folder, "original");
+  const temp = join(folder, attempt.name);
+  renameSync(old, moved);
+  renameSync(next, temp);
+  try {
+    await launch(moved);
+    expect(store.read().attempt).toEqual(attempt);
+    expect(readFileSync(temp)).toEqual(bytes);
+  } finally {
+    renameSync(moved, old);
+  }
+});
+
+test("a failed cleanup leaves the partial alone and still allows a fresh download", async () => {
+  const { updates } = await start();
+  await updates.download(version, 1);
+  updates.stop();
+  const attempt = store.read().attempt!;
+  const temp = join(root, attempt.name);
+  renameSync(next, temp);
+  store.save({ attempt: { ...attempt, pending: false } });
+  const unlink = vi.mocked(unlinkSync).getMockImplementation()!;
+  vi.mocked(unlinkSync).mockImplementation((path) => {
+    if (path === temp) throw Object.assign(Error(), { code: "EACCES" });
+    unlink(path);
+  });
+  const retry = await start();
+  expect(retry.updates.snapshot().problem).toBe("interrupted");
+  expect(store.read().attempt?.file).toBe(attempt.file);
+  await retry.updates.download(version, 1);
+  expect(restart).toHaveBeenCalledTimes(2);
+  expect(readFileSync(temp)).toEqual(bytes);
+  expect(readFileSync(next)).toEqual(bytes);
+  expect(store.read().attempt?.pending).toBe(true);
+  expect(store.read().attempt?.file).not.toBe(attempt.file);
+});
+
+test("a file swapped as it opens for execution permission stays non-executable", async () => {
+  const { updates } = await start();
+  const open = vi.mocked(openSync).getMockImplementation()!;
+  let swapped: string | undefined;
+  vi.mocked(openSync).mockImplementation((path, flags, mode) => {
+    if (typeof path === "string" && path.endsWith(".part")) {
+      swapped = path;
+      renameSync(path, join(root, "verified"));
+      writeFileSync(path, bytes, { mode: 0o600 });
+    }
+    return open(path, flags, mode);
+  });
+  await updates.download(version, 1);
+  expect(swapped).toBeDefined();
+  expect(lstatSync(swapped!).mode & 0o777).toBe(0o600);
+  expect(restart).not.toHaveBeenCalled();
+  expect(existsSync(next)).toBe(false);
+});

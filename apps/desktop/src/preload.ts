@@ -1,17 +1,284 @@
-import { ipcRenderer } from "electron";
+import { updates } from "./update/channels";
+import { notificationChannels } from "./notification-channels";
+import { pageChannels } from "./page-channels";
+import { maxFileBytes } from "@whaleshark/protocol/attachment-limits";
+import { contextBridge, ipcRenderer } from "electron";
+import {
+  browserChannels,
+  mcpSignInChannels,
+  setupChannels,
+  pairingChannels,
+  machinesChannels,
+  microphoneDeniedChannel,
+  openLogsChannel,
+  releaseNotesChannel,
+  promptChannels,
+  serverChannels,
+  startupSwitch,
+  type Startup,
+} from "./server-channels";
+import { checkShell } from "./smoke-page";
+import { windowChannels } from "./window-channels";
+
+function isListener(value: unknown): value is (event: unknown) => void {
+  return typeof value === "function";
+}
+
+function listen(channel: string, listener: unknown): () => void {
+  if (!isListener(listener)) return () => {};
+  const forward = (_event: unknown, value: unknown) => listener(value);
+  ipcRenderer.on(channel, forward);
+  return () => {
+    ipcRenderer.off(channel, forward);
+  };
+}
+
+let currentPrompt: unknown = null;
+ipcRenderer.on(promptChannels.changed, (_event, prompt: unknown) => {
+  currentPrompt = prompt;
+});
+
+const eventListeners = new Set<(event: unknown) => void>();
+ipcRenderer.on(serverChannels.event, (_event, value: unknown) => {
+  const { machine, connection } = value as { machine: string; connection: number };
+  for (const listener of eventListeners) {
+    try {
+      listener(value);
+    } catch (error) {
+      queueMicrotask(() => {
+        throw error;
+      });
+    }
+  }
+  ipcRenderer.send(serverChannels.acknowledge, 1, machine, connection);
+});
+
+const argument = process.argv.findLast((arg) => arg.startsWith(startupSwitch));
+const startup = argument
+  ? (JSON.parse(argument.slice(startupSwitch.length)) as Startup)
+  : undefined;
+
+let updatePage: unknown;
+function updateAction(action: string) {
+  return (...args: unknown[]) => ipcRenderer.invoke(updates.action, updatePage, action, ...args);
+}
+
+contextBridge.exposeInMainWorld("whaleshark", {
+  ...(startup?.update && {
+    update: {
+      state: updateAction("state"),
+      check: updateAction("check"),
+      setAutomatic: updateAction("setAutomatic"),
+      later: updateAction("later"),
+      download: updateAction("download"),
+      cancel: updateAction("cancel"),
+      busy: (...args: unknown[]) =>
+        ipcRenderer.sendSync(updates.busy, updatePage, ...args) === true,
+      onChange: (listener: unknown) => {
+        if (!isListener(listener)) return () => {};
+        const forward = (_event: unknown, page: unknown, value: unknown) => {
+          if (page === updatePage) listener(value);
+        };
+        ipcRenderer.on(updates.changed, forward);
+        return () => {
+          ipcRenderer.off(updates.changed, forward);
+        };
+      },
+    },
+  }),
+  browser: {
+    request: (input: unknown) => ipcRenderer.invoke(browserChannels.request, input),
+    onView: (listener: unknown) => listen(browserChannels.view, listener),
+    onChange: (listener: unknown) => listen(browserChannels.changed, listener),
+  },
+  app: startup?.app,
+  platform: startup?.platform,
+  localServer: startup?.localServer,
+  ...(startup?.sandboxOff && { sandboxOff: true }),
+  ...(startup?.platform === "windows" && {
+    microphoneDenied: async () => (await ipcRenderer.invoke(microphoneDeniedChannel)) === true,
+  }),
+  ...(startup?.localServer !== false && {
+    logs: {
+      open: async () => {
+        const failure: unknown = await ipcRenderer.invoke(openLogsChannel);
+        return typeof failure === "string" ? failure : "The logs folder could not be opened.";
+      },
+    },
+  }),
+  releaseNotes: { read: () => ipcRenderer.invoke(releaseNotesChannel) },
+  sshMultiplexing: startup?.sshMultiplexing,
+  instance: startup?.instance,
+  ...(startup?.localServer !== false &&
+    startup?.carriedServer && { carriedServer: startup.carriedServer }),
+  window: {
+    restart: () => ipcRenderer.send(windowChannels.restart),
+    minimise: () => ipcRenderer.send(windowChannels.minimise),
+    toggleMaximise: () => ipcRenderer.send(windowChannels.toggleMaximise),
+    close: () => ipcRenderer.send(windowChannels.close),
+    isMaximised: async () => (await ipcRenderer.invoke(windowChannels.isMaximised)) === true,
+    onMaximisedChange: (listener: (maximised: boolean) => void) => {
+      if (!isListener(listener)) return () => {};
+      const forward = (_event: unknown, maximised: unknown) => listener(maximised === true);
+      ipcRenderer.on(windowChannels.maximisedChanged, forward);
+      return () => {
+        ipcRenderer.off(windowChannels.maximisedChanged, forward);
+      };
+    },
+    onScreenLock: (listener: unknown) => listen(windowChannels.screenLocked, listener),
+  },
+  ...(startup?.localServer !== false && startup?.pairing
+    ? {
+        pairing: {
+          read: (port: unknown) => ipcRenderer.invoke(pairingChannels.read, port),
+          cancel: () => ipcRenderer.send(pairingChannels.cancel),
+        },
+      }
+    : {}),
+  notifications: {
+    supported: () => ipcRenderer.invoke(notificationChannels.supported),
+    focused: () => ipcRenderer.invoke(notificationChannels.focused),
+    onFocusChange: (listener: unknown) => listen(notificationChannels.focusChange, listener),
+    show: (item: unknown) => ipcRenderer.invoke(notificationChannels.show, item),
+    close: (key: unknown) => ipcRenderer.send(notificationChannels.close, key),
+    setBadge: (count: unknown) => ipcRenderer.invoke(notificationChannels.setBadge, count),
+    onClick: (listener: unknown) => listen(notificationChannels.click, listener),
+  },
+  pages: {
+    open: (key: unknown) => ipcRenderer.send(pageChannels.open, key),
+    place: (key: unknown, rect: unknown) => ipcRenderer.send(pageChannels.place, key, rect),
+    close: (key: unknown) => ipcRenderer.send(pageChannels.close, key),
+    focus: (key: unknown) => ipcRenderer.send(pageChannels.focus, key),
+    shortcuts: (list: unknown) => ipcRenderer.send(pageChannels.shortcuts, list),
+    onChange: (listener: unknown) => listen(pageChannels.changed, listener),
+  },
+  mcpSignIn: {
+    start: (...args: unknown[]) => ipcRenderer.invoke(mcpSignInChannels.start, ...args),
+    cancel: (...args: unknown[]) => ipcRenderer.send(mcpSignInChannels.cancel, ...args),
+    onProgress: (listener: unknown) => listen(mcpSignInChannels.progress, listener),
+  },
+  setup: {
+    jobs: () => ipcRenderer.invoke(setupChannels.jobs),
+    ...Object.fromEntries(
+      [
+        "resume",
+        "probe",
+        "install",
+        "update",
+        "cancelUpdate",
+        "rollbackPreview",
+        "rollback",
+        "enableLinger",
+      ].map((action) => [
+        action,
+        (...args: unknown[]) => ipcRenderer.invoke(setupChannels.action, action, ...args),
+      ]),
+    ),
+    onProgress: (listener: unknown) => listen(setupChannels.progress, listener),
+  },
+  prompts: {
+    onPrompt: (listener: unknown) => {
+      if (isListener(listener)) listener(currentPrompt);
+      return listen(promptChannels.changed, listener);
+    },
+    answer: (machine: unknown, id: unknown, value: unknown) =>
+      ipcRenderer.send(promptChannels.answer, machine, id, value),
+    cancel: (machine: unknown, id: unknown) => ipcRenderer.send(promptChannels.cancel, machine, id),
+    openInBrowser: (machine: unknown, id: unknown) =>
+      ipcRenderer.send(promptChannels.open, machine, id),
+  },
+  machines: {
+    list: () => ipcRenderer.invoke(machinesChannels.list),
+    onChange: (listener: unknown) => listen(machinesChannels.changed, listener),
+    save: (entry: unknown) => ipcRenderer.invoke(machinesChannels.save, entry),
+    remove: (id: unknown) => ipcRenderer.invoke(machinesChannels.remove, id),
+    connect: (id: unknown) => ipcRenderer.send(machinesChannels.connect, id),
+    disconnect: (id: unknown) => ipcRenderer.send(machinesChannels.disconnect, id),
+    retry: (id: unknown) => ipcRenderer.send(machinesChannels.retry, id),
+    choose: (id: unknown) => ipcRenderer.send(machinesChannels.choose, id),
+    chosen: () => ipcRenderer.invoke(machinesChannels.chosen),
+    describe: (id: unknown) => ipcRenderer.invoke(machinesChannels.describe, id),
+    check: (id: unknown, step: unknown) => ipcRenderer.invoke(machinesChannels.check, id, step),
+    storeProblem: () => ipcRenderer.invoke(machinesChannels.storeProblem),
+  },
+  server: {
+    ...(startup?.localServer !== false && startup?.carriedServer
+      ? { install: () => ipcRenderer.invoke(serverChannels.install) }
+      : {}),
+    getState: (machine: unknown) => ipcRenderer.invoke(serverChannels.getState, machine),
+    request: (
+      method: unknown,
+      params: unknown,
+      options: unknown,
+      machine: unknown,
+      connection: unknown,
+      selection: unknown,
+    ) =>
+      ipcRenderer.invoke(
+        serverChannels.request,
+        method,
+        params,
+        options,
+        machine,
+        connection,
+        selection,
+      ),
+    upload: (
+      params: unknown,
+      bytes: unknown,
+      id: unknown,
+      machine: unknown,
+      connection: unknown,
+      selection: unknown,
+    ) =>
+      bytes instanceof ArrayBuffer && bytes.byteLength <= maxFileBytes
+        ? ipcRenderer.invoke(
+            serverChannels.upload,
+            params,
+            bytes,
+            id,
+            machine,
+            connection,
+            selection,
+          )
+        : undefined,
+    dropUpload: (id: unknown, machine: unknown, connection: unknown) =>
+      ipcRenderer.send(serverChannels.dropUpload, id, machine, connection),
+    retry: (machine: unknown, route: unknown, selection: unknown) =>
+      ipcRenderer.send(serverChannels.retry, machine, route, selection),
+    onStateChange: (listener: unknown) => listen(serverChannels.stateChanged, listener),
+    onEvent: (listener: unknown) => {
+      if (!isListener(listener)) return () => {};
+      const added = (event: unknown) => listener(event);
+      eventListeners.add(added);
+      return () => {
+        eventListeners.delete(added);
+      };
+    },
+  },
+});
+
+if (startup?.update) updatePage = ipcRenderer.sendSync(updates.attach);
 
 if (process.argv.includes("--smoke")) {
-  // Install the listener before the parser reaches the document's scripts.
+  if (startup?.localServer !== false) contextBridge.exposeInMainWorld("smokeMicrophone", true);
   document.addEventListener("securitypolicyviolation", (event) => {
     ipcRenderer.send("csp-violation", event.effectiveDirective, event.blockedURI);
   });
   window.addEventListener("load", () => {
-    function checkPlaceholder() {
-      const heading = document.querySelector("h1");
-      const toggle = document.querySelector("button[aria-pressed]");
-      if (heading?.textContent === "Whaleshark" && toggle) ipcRenderer.send("placeholder-loaded");
-      else requestAnimationFrame(checkPlaceholder);
-    }
-    requestAnimationFrame(checkPlaceholder);
+    checkShell(
+      {
+        step: (name) => ipcRenderer.send("smoke-step", name),
+        setColorScheme: (scheme) => ipcRenderer.invoke("smoke-color-scheme", scheme),
+        projectFolder: async () => String(await ipcRenderer.invoke("smoke-project")),
+        machineName: async () => String(await ipcRenderer.invoke("smoke-machine-name")),
+      },
+      startup?.packaged,
+      startup?.localServer === false ? startup.app.version : undefined,
+    ).then(
+      (badge) => ipcRenderer.send("smoke-passed", badge),
+      (error: unknown) =>
+        ipcRenderer.send("smoke-failed", error instanceof Error ? error.message : String(error)),
+    );
   });
 }

@@ -1,0 +1,216 @@
+import type { ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough, Writable } from "node:stream";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import {
+  checkFolder,
+  AgentProcess,
+  spawnAgentProcess,
+  startAgentProcess,
+  type AgentProcessOptions,
+  type ProcessExit,
+} from "./agent-process.ts";
+import type { AgentProcessRecorder } from "./agent-records.ts";
+import { handoverOpening } from "./handover.ts";
+import { MemoryProcesses } from "./test-sessions.ts";
+
+let folder: string;
+
+beforeEach(() => {
+  folder = mkdtempSync(join(tmpdir(), "ws-process-"));
+});
+
+afterEach(() => {
+  rmSync(folder, { recursive: true, force: true });
+});
+
+test("the process starts with the environment it is given, and nothing of the server's", async () => {
+  let output = "";
+  let ended = () => {};
+  const done = new Promise<void>((resolve) => (ended = resolve));
+  await startAgentProcess({
+    command: process.execPath,
+    args: ["-e", "process.stdout.write(JSON.stringify(process.env))"],
+    env: { ONLY_THIS: "yes" },
+    folder,
+    sessionId: "s",
+    log: () => {},
+    rawLog: () => {},
+    processes: new MemoryProcesses(),
+    onOutput: (text) => (output += text),
+    onExit: () => ended(),
+  });
+  await done;
+  expect(JSON.parse(output)).toEqual({ ONLY_THIS: "yes" });
+});
+
+function recording(args: string[], processes: AgentProcessRecorder = new MemoryProcesses()) {
+  const record = { output: "", exits: [] as ProcessExit[], raw: [] as string[] };
+  let ended = () => {};
+  const done = new Promise<void>((resolve) => (ended = resolve));
+  const options: AgentProcessOptions = {
+    command: process.execPath,
+    args,
+    env: {},
+    folder,
+    sessionId: "s",
+    log: () => {},
+    rawLog: (text) => record.raw.push(text),
+    processes,
+    onOutput: (text) => (record.output += text),
+    onExit: (exit) => {
+      record.exits.push(exit);
+      ended();
+    },
+  };
+  return { options, record, done };
+}
+
+test("a failed process echoing a multiline prompt leaves no record in stderr logs or diagnostics", async () => {
+  const { options, record, done } = recording([
+    "-e",
+    "process.exitCode = 1; process.stdin.pipe(process.stderr)",
+  ]);
+  const diagnostics: string[] = [];
+  const agent = await startAgentProcess({ ...options, onStderr: (line) => diagnostics.push(line) });
+  agent.stdin.end(
+    "starting\nerror: " +
+      handoverOpening +
+      ' Quoted data.\n\n<record>\n["Message","user","history marker",""]\n["Agent","name","reply marker"]\n</record>\n\nprompt marker\n',
+  );
+  await done;
+  expect(record.exits).toEqual([{ code: 1, signal: null }]);
+  expect(record.raw).toEqual(["stderr: starting"]);
+  expect(diagnostics).toEqual(["starting"]);
+});
+
+test("spawnAgentProcess gives the process at once, and its input reaches it", async () => {
+  const { options, record, done } = recording([
+    "-e",
+    "process.stdin.on('data', (text) => process.stdout.write(String(text).toUpperCase()))",
+  ]);
+  const agent = spawnAgentProcess(options);
+  expect(agent.pid).toEqual(expect.any(Number));
+  await agent.started;
+  agent.stdin.write("hello");
+  agent.stdin.end();
+  await done;
+  expect(record.output).toBe("HELLO");
+  expect(record.exits).toEqual([{ code: 0, signal: null }]);
+});
+
+test("a process that cannot be started rejects `started`, reports no exit, and closes at once", async () => {
+  const { options, record } = recording([]);
+  const agent = spawnAgentProcess({ ...options, command: join(folder, "does-not-exist") });
+  await expect(agent.started).rejects.toThrow(/^Cannot start the agent does-not-exist: /);
+  expect(agent.pid).toBeUndefined();
+  await agent.close();
+  expect(record.exits).toEqual([]);
+});
+
+test("a started process has a record while it runs, and none once its exit is reported", async () => {
+  const processes = new MemoryProcesses();
+  const seen: boolean[] = [];
+  const { options, done } = recording(
+    ["-e", "process.stdin.on('end', () => {}); process.stdin.resume()"],
+    processes,
+  );
+  const agent = spawnAgentProcess({
+    ...options,
+    onExit: (exit) => {
+      seen.push(processes.pids.has(agent.pid as number));
+      options.onExit(exit);
+    },
+  });
+  await agent.started;
+  expect(processes.pids).toEqual(new Set([agent.pid]));
+  agent.stdin.end();
+  await done;
+  expect(seen).toEqual([false]);
+  expect(processes.pids.size).toBe(0);
+});
+
+test("a recorder that throws makes `started` reject, ends the process and reports no exit", async () => {
+  const added: number[] = [];
+  const processes: AgentProcessRecorder = {
+    add: (pid) => {
+      added.push(pid);
+      throw new Error("no space left");
+    },
+    remove: () => {
+      throw new Error("must not be called");
+    },
+  };
+  const { options, record } = recording(["-e", "setTimeout(() => {}, 60000)"], processes);
+  const agent = spawnAgentProcess(options);
+  await expect(agent.started).rejects.toThrow(
+    /^Cannot start the agent node: its process cannot be recorded: no space left$/,
+  );
+  try {
+    await vi.waitFor(() => expect(() => process.kill(agent.pid as number, 0)).toThrow(/ESRCH/));
+  } finally {
+    await agent.close();
+  }
+  expect(added).toEqual([agent.pid]);
+  expect(record.exits).toEqual([]);
+});
+
+test("agent input distinguishes written, skipped and failed writes", async () => {
+  const { options } = recording([]);
+  const make = (stdin: Writable) =>
+    new AgentProcess(
+      Object.assign(new EventEmitter(), { stdin }) as unknown as ChildProcess,
+      options,
+    );
+  const input = new PassThrough();
+  const agent = make(input);
+  const write = (target: AgentProcess) => new Promise((resolve) => target.write("prompt", resolve));
+  const written = await write(agent);
+  input.end();
+  const skipped = await write(agent);
+  const failed = await write(
+    make(
+      new Writable({
+        write(_chunk, _encoding, done) {
+          done(new Error("write failed"));
+        },
+      }),
+    ),
+  );
+  expect([written, skipped, failed]).toEqual(["written", "skipped", "failed"]);
+  expect(input.read().toString()).toBe("prompt");
+});
+
+test("output held back is not read until it is let go", async () => {
+  const stdout = new PassThrough();
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout,
+    stderr: new PassThrough(),
+    pid: undefined,
+  });
+  const { options, record } = recording([]);
+  const agent = new AgentProcess(child as unknown as ChildProcess, options);
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
+  agent.pauseOutput();
+  stdout.write("held back");
+  await turn();
+  expect(record.output).toBe("");
+  agent.resumeOutput();
+  await turn();
+  expect(record.output).toBe("held back");
+});
+
+test("checkFolder accepts a folder, and refuses a missing path and a file with a reason", () => {
+  expect(() => checkFolder(folder)).not.toThrow();
+  expect(() => checkFolder(join(folder, "missing"))).toThrow(
+    /^Cannot start the agent in .*missing: /,
+  );
+  writeFileSync(join(folder, "file"), "");
+  expect(() => checkFolder(join(folder, "file"))).toThrow(
+    /^Cannot start the agent in .*file: it is not a folder$/,
+  );
+});

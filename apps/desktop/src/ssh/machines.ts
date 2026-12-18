@@ -1,0 +1,512 @@
+import type { MachineIcon } from "@whaleshark/protocol";
+import type { AttemptKind, PageSink, RequestOutcome, ServerConnection } from "../server-connection";
+import type { ConnectionState } from "../server-state";
+import { localMachine } from "../server-state";
+import { checkSteps, type CheckStep, type StepResult } from "./check";
+import type { MachineView } from "./describe";
+import {
+  checkEntry,
+  endpointOf,
+  connectionName,
+  sameRoute,
+  type EntryField,
+  type MachineEntry,
+} from "./entry";
+import type { OpenSshGate } from "./openssh";
+import { storeProblemMessage, type MachineStore } from "./store";
+
+export interface MachineSummary {
+  id: string;
+  name: string;
+  /** The last icon the server gave. */
+  icon?: MachineIcon;
+  kind: "local" | "ssh";
+  /** False after Disconnect, when the app keeps no link. */
+  active: boolean;
+  route: number;
+  selection?: number;
+  state: ConnectionState;
+  activity?: "idle" | "busy" | "unknown";
+  host?: string;
+  user?: string;
+  port?: number;
+  identityFile?: string;
+  connectAtStart?: boolean;
+}
+
+export type MachineResult =
+  | { ok: true; id: string }
+  | { ok: false; field?: EntryField; message: string };
+
+const unnamed = "This computer";
+const saveFailedMessage = "The connection could not be saved.";
+export const gone = "This connection no longer exists.";
+const onlinePollMs = 2_000;
+
+export interface Machines {
+  list(): MachineSummary[];
+  onChange(listener: (machines: MachineSummary[]) => void): () => void;
+  save(input: unknown): MachineResult;
+  remove(id: unknown): MachineResult;
+  connect(id: unknown): void;
+  disconnect(id: unknown): void;
+  retry(id: unknown): Promise<void>;
+  choose(id: unknown): void;
+  chosen(): string | null;
+  describe(id: unknown): Promise<MachineView>;
+  /** One step of the check of an SSH connection. The local server has none to check. */
+  check(id: unknown, step: unknown): Promise<StepResult>;
+  storeProblem(): string | null;
+}
+
+export type MachineServers = MachineRegistry["server"];
+
+export interface RegistryOptions {
+  local?: ServerConnection;
+  store: MachineStore;
+  gate: Pick<OpenSshGate, "refresh">;
+  /** Returns a connection that is not started. */
+  connect(machine: { id: string; socket: string; entry: () => MachineEntry }): ServerConnection;
+  describe(entry: MachineEntry): Promise<MachineView>;
+  check?(entry: MachineEntry, step: CheckStep): Promise<StepResult>;
+  online?: () => boolean;
+  pollMs?: number;
+  log?: (line: string) => void;
+}
+
+interface Link {
+  routeNumber: number;
+  route: AbortController;
+  signIn: AbortController;
+  id: string;
+  entry?: MachineEntry;
+  connection: ServerConnection;
+  active: boolean;
+  off: () => void;
+}
+
+/** What the server gave stays through an edit. A name taken from the host follows the host. */
+function identified(input: unknown, saved: MachineEntry | undefined): unknown {
+  if (typeof input !== "object" || input === null) return input;
+  const { host } = input as { host?: unknown };
+  const fromHost = typeof host === "string" ? connectionName(host) : "";
+  const keeps = saved && saved.name !== connectionName(saved.host);
+  return { ...input, name: keeps ? saved.name : fromHost, icon: saved?.icon };
+}
+
+export class MachineRegistry {
+  #options: RegistryOptions;
+  #links = new Map<string, Link>();
+  #current: Link | undefined;
+  #page: PageSink | undefined;
+  #listeners = new Set<(machines: MachineSummary[]) => void>();
+  #problem: boolean;
+  #poll: ReturnType<typeof setInterval> | undefined;
+  #wasOnline = true;
+  #closed = false;
+  #pageNumber = 0;
+  #selection = 1;
+  #nextRoute = 1;
+
+  constructor(options: RegistryOptions) {
+    this.#options = options;
+    const read = options.store.read();
+    this.#problem = read.problem;
+    if (options.local) this.#addLink({ id: localMachine, connection: options.local, active: true });
+    for (const entry of read.data.machines) this.#addEntry(entry, entry.connectAtStart);
+    this.#current = this.#links.get(read.data.chosen ?? "");
+    if (!this.#current && read.data.chosen !== undefined) this.#persist(this.#entries(), undefined);
+  }
+
+  #addLink(link: Omit<Link, "off" | "route" | "routeNumber" | "signIn">): Link {
+    const offState = link.connection.onStateChange(() => this.#changed());
+    const offActivity = link.connection.directory.onChange(() => {
+      this.#keepIdentity(full);
+      this.#changed();
+    });
+    const full: Link = {
+      ...link,
+      routeNumber: this.#nextRoute++,
+      route: new AbortController(),
+      signIn: new AbortController(),
+      off: () => {
+        offState();
+        offActivity();
+      },
+    };
+    this.#links.set(link.id, full);
+    if (this.#page) link.connection.attachPage(this.#page);
+    return full;
+  }
+
+  #addEntry(entry: MachineEntry, active: boolean): Link {
+    const holder: { link?: Link } = {};
+    const connection = this.#options.connect({
+      id: entry.id,
+      socket: endpointOf(entry),
+      entry: () => holder.link?.entry ?? entry,
+    });
+    const link = this.#addLink({ id: entry.id, entry, connection, active });
+    holder.link = link;
+    if (!active) connection.stop();
+    return link;
+  }
+
+  start(): void {
+    for (const link of this.#links.values()) if (link.active) link.connection.start();
+    const online = this.#options.online;
+    if (online) {
+      this.#wasOnline = online();
+      this.#poll = setInterval(() => {
+        const now = online();
+        if (now && !this.#wasOnline) this.networkBack();
+        this.#wasOnline = now;
+      }, this.#options.pollMs ?? onlinePollMs);
+      this.#poll.unref?.();
+    }
+  }
+
+  networkBack(): void {
+    for (const link of this.#links.values()) {
+      if (link.entry && link.connection.waiting) link.connection.retry();
+    }
+  }
+
+  close(): void {
+    if (this.#closed) return;
+    this.#closed = true;
+    clearInterval(this.#poll);
+    for (const link of this.#links.values()) {
+      link.route.abort();
+      link.off();
+      link.connection.close();
+    }
+    this.#listeners.clear();
+  }
+
+  #link(id: unknown): Link | undefined {
+    return typeof id === "string" ? this.#links.get(id) : undefined;
+  }
+
+  #changed(): void {
+    if (this.#closed || this.#listeners.size === 0) return;
+    const list = this.list();
+    for (const listener of this.#listeners) listener(list);
+  }
+
+  #persist(machines: MachineEntry[], chosen: string | undefined): boolean {
+    try {
+      this.#options.store.write({ machines, chosen });
+      return true;
+    } catch {
+      this.#options.log?.("The saved connections could not be written");
+      return false;
+    }
+  }
+
+  #entries(): MachineEntry[] {
+    return [...this.#links.values()].flatMap((link) => (link.entry ? [link.entry] : []));
+  }
+
+  #activate(link: Link, kind: AttemptKind = "person"): void {
+    if (link.active) return;
+    link.active = true;
+    link.connection.start(kind);
+    this.#changed();
+  }
+
+  #select(next: Link | undefined): void {
+    if (next === this.#current) return;
+    this.#selection++;
+    this.#current = next;
+    this.#changed();
+  }
+
+  #name({ entry, connection }: Link): string {
+    if (entry) return entry.name;
+    const reported = connection.directory.machineName;
+    if (!reported) return unnamed;
+    return connectionName(reported);
+  }
+
+  #keepIdentity(link: Link): void {
+    const { machineName, renamable, machineIcon, hasIcon } = link.connection.directory;
+    if (!link.entry) return;
+    const name = renamable && machineName ? connectionName(machineName) : link.entry.name;
+    const icon = hasIcon ? machineIcon : link.entry.icon;
+    if (name === link.entry.name && icon === link.entry.icon) return;
+    const { icon: _before, ...entry } = link.entry;
+    link.entry = { ...entry, name, ...(icon && { icon }) };
+    this.#persist(this.#entries(), this.#current?.id);
+  }
+
+  list(): MachineSummary[] {
+    return [...this.#links.values()].map((link) => {
+      const { entry } = link;
+      const icon = entry ? entry.icon : link.connection.directory.machineIcon;
+      const summary: MachineSummary = {
+        id: link.id,
+        name: this.#name(link),
+        ...(icon && { icon }),
+        kind: entry ? "ssh" : "local",
+        active: link.active,
+        route: link.routeNumber,
+        state: link.connection.pageState,
+      };
+      if (link === this.#current) summary.selection = this.#selection;
+      if (link.connection.directory.watching) summary.activity = link.connection.directory.activity;
+      if (entry) {
+        summary.host = entry.host;
+        if (entry.user !== undefined) summary.user = entry.user;
+        if (entry.port !== undefined) summary.port = entry.port;
+        if (entry.identityFile !== undefined) summary.identityFile = entry.identityFile;
+        summary.connectAtStart = entry.connectAtStart;
+      }
+      return summary;
+    });
+  }
+
+  save(input: unknown): MachineResult {
+    const given =
+      typeof input === "object" && input !== null ? (input as { id?: unknown }).id : undefined;
+    const editing = given === undefined ? undefined : this.#link(given);
+    if (given !== undefined && !editing?.entry) return { ok: false, message: gone };
+    const others = this.#entries().filter((entry) => entry.id !== editing?.id);
+    const checked = checkEntry(
+      identified(input, editing?.entry),
+      others,
+      undefined,
+      this.#options.store.platform,
+    );
+    if (!checked.ok) return checked;
+    const { entry } = checked;
+    const entries = editing
+      ? this.#entries().map((saved) => (saved.id === entry.id ? entry : saved))
+      : [...this.#entries(), entry];
+    if (!this.#persist(entries, editing ? this.#current?.id : entry.id)) {
+      return { ok: false, message: saveFailedMessage };
+    }
+    if (editing?.entry) {
+      const before = editing.entry;
+      editing.entry = entry;
+      if (!sameRoute(before, entry)) {
+        editing.routeNumber = this.#nextRoute++;
+        editing.route.abort();
+        editing.route = new AbortController();
+        editing.connection.restart(endpointOf(entry), "person");
+      }
+      this.#changed();
+    } else {
+      const link = this.#addEntry(entry, true);
+      link.connection.start("person");
+      this.#select(link);
+      this.#changed();
+    }
+    return { ok: true, id: entry.id };
+  }
+
+  remove(id: unknown): MachineResult {
+    const link = this.#link(id);
+    if (!link?.entry) return { ok: false, message: gone };
+    const entries = this.#entries().filter((entry) => entry.id !== link.id);
+    const next = this.#current === link ? undefined : this.#current;
+    if (!this.#persist(entries, next?.id)) return { ok: false, message: saveFailedMessage };
+    this.#links.delete(link.id);
+    link.off();
+    this.#select(next);
+    link.route.abort();
+    link.connection.close();
+    this.#changed();
+    return { ok: true, id: link.id };
+  }
+
+  connect(id: unknown): void {
+    const link = this.#link(id);
+    if (link) this.#activate(link);
+  }
+
+  disconnect(id: unknown): void {
+    const link = this.#link(id);
+    if (!link?.entry || !link.active) return;
+    link.active = false;
+    link.routeNumber = this.#nextRoute++;
+    link.signIn.abort();
+    link.signIn = new AbortController();
+    link.connection.stop();
+    this.#changed();
+  }
+
+  #matchesChoice(link: Link, selection: unknown) {
+    return selection === undefined || (link === this.#current && selection === this.#selection);
+  }
+
+  async retry(
+    id: unknown,
+    kind: AttemptKind = "person",
+    origin?: { route: unknown; selection: unknown },
+  ): Promise<void> {
+    const link = this.#link(id);
+    if (!link) return;
+    const current = () =>
+      !origin ||
+      (link.active &&
+        link.routeNumber === origin.route &&
+        this.#matchesChoice(link, origin.selection));
+    if (!current()) return;
+    if (!link.active) return this.#activate(link, kind);
+    if (link.connection.attempting) return;
+    const page = this.#pageNumber;
+    const state = link.connection.state;
+    if (link.entry) await this.#options.gate.refresh();
+    if (
+      !this.#closed &&
+      this.#link(id) === link &&
+      page === this.#pageNumber &&
+      state === link.connection.state &&
+      current()
+    )
+      link.connection.retry(kind);
+  }
+
+  choose(id: unknown): void {
+    const link = this.#link(id);
+    if ((!link && id !== null) || link === this.#current) return;
+    this.#select(link);
+    this.#persist(this.#entries(), link?.id);
+  }
+
+  async describe(id: unknown): Promise<MachineView> {
+    const entry = this.#link(id)?.entry;
+    if (!entry) return { error: gone };
+    return this.#options.describe(entry);
+  }
+
+  async check(id: unknown, step: unknown): Promise<StepResult> {
+    const entry = this.#link(id)?.entry;
+    if (!entry || !checkSteps.includes(step as CheckStep) || !this.#options.check)
+      return { outcome: "skipped", detail: gone };
+    return this.#options.check(entry, step as CheckStep);
+  }
+
+  target(id: string) {
+    const link = this.#links.get(id);
+    if (!link || this.#closed) return;
+    return {
+      id,
+      name: this.#name(link),
+      connection: link.connection,
+      signal: link.route.signal,
+      route: link.routeNumber,
+      active: link.active,
+      signInSignal: link.signIn.signal,
+    };
+  }
+
+  #connected(machine: unknown, number: unknown, selection?: unknown) {
+    const link = this.#link(machine);
+    if (!link?.active || this.#closed || typeof number !== "number") return;
+    if (!this.#matchesChoice(link, selection)) return;
+    const state = link.connection.pageState;
+    if (state.state === "connected" && state.connection === number) return link.connection;
+  }
+
+  async #dispatch(
+    machine: unknown,
+    number: unknown,
+    selection: unknown,
+    run: (connection: ServerConnection) => Promise<RequestOutcome>,
+  ): Promise<RequestOutcome & { connection?: number }> {
+    if (
+      !this.#links.size ||
+      typeof number !== "number" ||
+      !Number.isSafeInteger(number) ||
+      number < 1
+    )
+      return {
+        outcome: "failure",
+        machine: this.#link(machine)?.id ?? "",
+        reason: "not_connected",
+      };
+    const connection = this.#connected(machine, number, selection);
+    if (!connection)
+      return {
+        outcome: "failure",
+        machine: this.#link(machine)?.id ?? "",
+        connection: number,
+        reason: "connection_lost",
+      };
+    const page = this.#pageNumber;
+    const reply = await run(connection);
+    if (page !== this.#pageNumber || connection !== this.#connected(machine, number, selection))
+      return {
+        outcome: "failure",
+        machine: connection.machine,
+        connection: number,
+        reason: "connection_lost",
+      };
+    return reply.outcome === "result" ? reply : { ...reply, connection: number };
+  }
+
+  get server() {
+    return {
+      getState: (machine: unknown) => this.#link(machine)?.connection.pageState,
+      request: (
+        method: unknown,
+        params: unknown,
+        options: unknown,
+        machine: unknown,
+        number: unknown,
+        selection?: unknown,
+      ) =>
+        this.#dispatch(machine, number, selection, (connection) =>
+          connection.request(method, params, options),
+        ),
+      upload: (
+        params: unknown,
+        bytes: unknown,
+        id: unknown,
+        machine: unknown,
+        number: unknown,
+        selection?: unknown,
+      ) =>
+        this.#dispatch(machine, number, selection, (connection) =>
+          connection.upload(params, bytes, id, machine),
+        ),
+      dropUpload: (id: unknown, machine: unknown, number: unknown) =>
+        this.#connected(machine, number)?.dropUpload(id, machine),
+      retry: (machine: unknown, route: unknown, selection?: unknown) => {
+        void this.retry(machine, "background", { route, selection });
+      },
+      acknowledge: (count: unknown, machine: unknown, number: unknown) =>
+        this.#connected(machine, number)?.acknowledge(count),
+      attachPage: (page: PageSink | undefined) => {
+        this.#page = page;
+        for (const link of this.#links.values()) link.connection.attachPage(page);
+      },
+      pageReset: () => {
+        this.#pageNumber++;
+        for (const link of this.#links.values()) link.connection.pageReset();
+      },
+    };
+  }
+
+  get machines(): Machines {
+    return {
+      list: () => this.list(),
+      onChange: (listener) => {
+        this.#listeners.add(listener);
+        return () => void this.#listeners.delete(listener);
+      },
+      save: (input) => this.save(input),
+      remove: (id) => this.remove(id),
+      connect: (id) => this.connect(id),
+      disconnect: (id) => this.disconnect(id),
+      retry: (id) => this.retry(id),
+      choose: (id) => this.choose(id),
+      chosen: () => this.#current?.id ?? null,
+      describe: (id) => this.describe(id),
+      check: (id, step) => this.check(id, step),
+      storeProblem: () => (this.#problem ? storeProblemMessage : null),
+    };
+  }
+}

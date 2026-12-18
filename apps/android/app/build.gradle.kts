@@ -1,0 +1,438 @@
+import groovy.json.JsonOutput
+import java.security.KeyStore
+import java.security.PrivateKey
+import java.util.zip.ZipFile
+import javax.inject.Inject
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
+
+val appVersion =
+    rootProject.file("version.txt").readText().trim().let { text ->
+        val parts =
+            Regex("""(\d{1,3})\.(\d{1,3})\.(\d{1,3})""").matchEntire(text)?.destructured?.toList()
+                ?: throw GradleException(
+                    "version.txt must hold major.minor.patch, each 0 to 999: $text"
+                )
+        val (major, minor, patch) = parts.map(String::toInt)
+        text to major * 1_000_000 + minor * 1_000 + patch
+    }
+
+class ReleaseSigning(env: Map<String, String>) {
+    val store = env["WHALESHARK_SIGNING_KEYSTORE"]?.let(::File)
+    val storePassword = env["WHALESHARK_SIGNING_STORE_PASSWORD"]
+    val alias = env["WHALESHARK_SIGNING_KEY_ALIAS"]
+    val keyPassword = env["WHALESHARK_SIGNING_KEY_PASSWORD"]
+    private val names =
+        listOf(
+            "WHALESHARK_SIGNING_KEYSTORE",
+            "WHALESHARK_SIGNING_STORE_PASSWORD",
+            "WHALESHARK_SIGNING_KEY_ALIAS",
+            "WHALESHARK_SIGNING_KEY_PASSWORD",
+        )
+    private val missing = names.filter { env[it].isNullOrEmpty() }
+    val complete = missing.isEmpty()
+    val unsigned = missing.size == names.size
+
+    fun validate() {
+        if (unsigned) return
+        if (!complete) {
+            throw GradleException("Release signing needs all of: ${missing.joinToString()}.")
+        }
+        if (store == null || !store.isFile) {
+            throw GradleException("The release keystore file does not exist.")
+        }
+        val unlocked =
+            try {
+                val keys = KeyStore.getInstance(store, storePassword!!.toCharArray())
+                keys.getKey(alias, keyPassword!!.toCharArray()) is PrivateKey &&
+                    keys.getCertificate(alias) != null
+            } catch (_: Exception) {
+                false
+            }
+        if (!unlocked) throw GradleException("Cannot unlock the release signing key.")
+    }
+}
+
+val signing = ReleaseSigning(System.getenv())
+val checkReleaseSigning = tasks.register("checkReleaseSigning") { doLast { signing.validate() } }
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) {
+    it.lifecycleTasks.registerPreBuild(checkReleaseSigning)
+}
+
+tasks
+    .matching { it.name == "validateSigningRelease" }
+    .configureEach {
+        dependsOn(checkReleaseSigning)
+    }
+
+android {
+    namespace = "io.github.wilsonwan.whaleshark"
+    compileSdk {
+        val (major, minor) = libs.versions.android.compileSdk.get().split('.').map(String::toInt)
+        version = release(major) { minorApiLevel = minor }
+    }
+    buildToolsVersion = libs.versions.android.buildTools.get()
+
+    defaultConfig {
+        applicationId = "io.github.wilsonwan.whaleshark"
+        testInstrumentationRunner = "io.github.wilsonwan.whaleshark.PageContainmentTest"
+        minSdk = libs.versions.android.minSdk.get().toInt()
+        targetSdk = libs.versions.android.targetSdk.get().toInt()
+        versionName = appVersion.first
+        versionCode = appVersion.second
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
+        release {
+            if (signing.complete) {
+                signingConfig =
+                    signingConfigs.create("release") {
+                        storeFile = signing.store
+                        storePassword = signing.storePassword
+                        keyAlias = signing.alias
+                        keyPassword = signing.keyPassword
+                        enableV1Signing = false
+                        enableV2Signing = true
+                        enableV3Signing = true
+                    }
+            }
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures { buildConfig = true }
+
+    lint {
+        warningsAsErrors = true
+        abortOnError = true
+    }
+
+    testOptions { unitTests { isIncludeAndroidResources = true } }
+}
+
+val testReleaseSigning =
+    tasks.register("testReleaseSigning") {
+        val existing = rootProject.file("version.txt")
+        val release = android.buildTypes.getByName("release").signingConfig
+        doLast {
+            val env =
+                mapOf(
+                    "WHALESHARK_SIGNING_KEYSTORE" to existing.path,
+                    "WHALESHARK_SIGNING_STORE_PASSWORD" to "test-store",
+                    "WHALESHARK_SIGNING_KEY_ALIAS" to "test-alias",
+                    "WHALESHARK_SIGNING_KEY_PASSWORD" to "test-key",
+                )
+            if (signing.unsigned) check(release == null)
+            if (signing.complete) {
+                checkNotNull(release)
+                check(release.storeFile == signing.store)
+                check(release.storePassword == signing.storePassword)
+                check(release.keyAlias == signing.alias)
+                check(release.keyPassword == signing.keyPassword)
+                check(release.enableV1Signing == false)
+                check(release.enableV2Signing == true)
+                check(release.enableV3Signing == true)
+                val credentials = System.getenv().filterKeys { it in env }
+                for ((name, replacement) in env) {
+                    val invalid =
+                        credentials +
+                            (name to
+                                if (name == "WHALESHARK_SIGNING_KEYSTORE") replacement
+                                else credentials.getValue(name) + "-wrong")
+                    val failure = runCatching {
+                        ReleaseSigning(invalid).validate()
+                    }
+                        .exceptionOrNull()
+                    check(failure?.message == "Cannot unlock the release signing key.")
+                }
+            }
+            check(ReleaseSigning(emptyMap()).unsigned)
+            check(ReleaseSigning(env.mapValues { "" }).unsigned)
+            check(ReleaseSigning(env).complete)
+            for (name in env.keys) {
+                val partial = env - name
+                val error = runCatching { ReleaseSigning(partial).validate() }.exceptionOrNull()
+                check(error?.message == "Release signing needs all of: $name.")
+                check(partial.values.none { error.message!!.contains(it) })
+            }
+            val partial = env - "WHALESHARK_SIGNING_KEY_ALIAS" - "WHALESHARK_SIGNING_KEY_PASSWORD"
+            val message = runCatching {
+                ReleaseSigning(partial).validate()
+            }
+                .exceptionOrNull()
+                ?.message
+            check(
+                message ==
+                    "Release signing needs all of: WHALESHARK_SIGNING_KEY_ALIAS, WHALESHARK_SIGNING_KEY_PASSWORD."
+            )
+            check(partial.values.none { message.contains(it) })
+            val absent = env + ("WHALESHARK_SIGNING_KEYSTORE" to existing.resolve("missing").path)
+            check(
+                runCatching { ReleaseSigning(absent).validate() }.exceptionOrNull()?.message ==
+                    "The release keystore file does not exist."
+            )
+        }
+    }
+
+tasks.named("check") { dependsOn(testReleaseSigning) }
+
+kotlin { compilerOptions { allWarningsAsErrors = true } }
+
+val robolectricAndroidAll = configurations.create("robolectricAndroidAll") { isTransitive = false }
+
+dependencies {
+    implementation(project(":connection"))
+    implementation(project(":sessions"))
+    implementation(project(":forge"))
+    implementation(project(":dictation"))
+    implementation(project(":watch"))
+    implementation(project(":setup"))
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.material3)
+    implementation(libs.activity.compose)
+    implementation(libs.navigation3.ui)
+    implementation(libs.camera.view)
+    implementation(libs.camera.camera2)
+    implementation(libs.zxing.core)
+    implementation(libs.markdown)
+    implementation(libs.tink)
+
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(testFixtures(project(":sessions")))
+    testImplementation(libs.compose.ui.test.junit4)
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric)
+    robolectricAndroidAll(libs.robolectric.androidAll)
+}
+
+val examples =
+    project(":protocol").layout.buildDirectory.dir("generated/testResources/protocolExamples")
+
+tasks.withType<Test>().configureEach {
+    inputs.files(robolectricAndroidAll)
+    inputs
+        .file(rootProject.file("../../packages/protocol/README.md"))
+        .withPathSensitivity(PathSensitivity.NONE)
+    inputs
+        .files(
+            rootProject.fileTree(rootProject.layout.projectDirectory) {
+                include("**/*.kt", "**/*.kts", "**/lint.xml")
+                include(
+                    "gradle/libs.versions.toml",
+                    "gradle/verification-metadata.xml",
+                    "gradle.properties",
+                )
+                exclude("**/build/**", "**/.*/**", "**/.*")
+            }
+        )
+        .withPropertyName("androidRuleInputs")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("robolectric.offline", "true")
+    jvmArgumentProviders.add(
+        CommandLineArgumentProvider {
+            listOf("-Drobolectric.dependency.dir=${robolectricAndroidAll.singleFile.parent}")
+        }
+    )
+}
+
+abstract class GenerateThemeSource : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sources: ConfigurableFileCollection
+    @get:Internal abstract val script: RegularFileProperty
+    @get:Input abstract val fileName: Property<String>
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+    @get:Inject abstract val exec: ExecOperations
+
+    @TaskAction
+    fun generate() {
+        val folder = outputDirectory.get().dir("io/github/wilsonwan/whaleshark/theme")
+        val output = folder.file(fileName.get()).asFile
+        exec.exec { commandLine("node", script.get().asFile.path, output.path) }
+    }
+}
+
+val repository = rootProject.layout.projectDirectory.dir("../..")
+
+abstract class GenerateLicences : DefaultTask() {
+    /** A JSON object for each library: its id and the notices in it. */
+    @get:Input abstract val libraries: ListProperty<String>
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sources: ConfigurableFileCollection
+    @get:Internal abstract val script: RegularFileProperty
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+    @get:Inject abstract val exec: ExecOperations
+
+    @TaskAction
+    fun generate() {
+        val found = temporaryDir.resolve("libraries.json")
+        found.writeText(libraries.get().joinToString(",\n", "[", "]"))
+        val output = outputDirectory.file("licences.json").get().asFile
+        exec.exec { commandLine("node", script.get().asFile.path, found.path, output.path) }
+    }
+}
+
+abstract class ExportFromRepository : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sources: ConfigurableFileCollection
+    @get:Internal abstract val script: RegularFileProperty
+    /** The file in the output folder that the script writes, or empty to give it the folder. */
+    @get:Input abstract val fileName: Property<String>
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+    @get:Inject abstract val exec: ExecOperations
+
+    @TaskAction
+    fun export() {
+        val output = outputDirectory.get().asFile.resolve(fileName.get())
+        exec.exec { commandLine("node", script.get().asFile.path, output.path) }
+    }
+}
+
+val releaseFileScripts =
+    repository.files(
+        "apps/desktop/release-key.pub",
+        "apps/desktop/src/update/signature.ts",
+        "apps/desktop/src/update/signed-list.ts",
+        "scripts/android-release-key-export.ts",
+        "scripts/android-update-export.ts",
+        "scripts/release-files.ts",
+        "scripts/release-key.ts",
+        "scripts/release-manifest.ts",
+        "scripts/test-release-signature.ts",
+    )
+
+val exportUpdateExamples =
+    tasks.register<ExportFromRepository>("exportUpdateExamples") {
+        script = repository.file("scripts/android-update-examples.ts")
+        sources.from(releaseFileScripts, script)
+        fileName = "update-examples.json"
+        outputDirectory = layout.buildDirectory.dir("generated/testResources/updateExamples")
+        dependsOn(":checkNodeVersion")
+    }
+
+fun noticesIn(library: File): List<String> =
+    ZipFile(library).use { zip ->
+        zip.entries()
+            .asSequence()
+            .filter {
+                Regex("""META-INF/(.*/)?(LICENSE|NOTICE)[^/]*""", RegexOption.IGNORE_CASE)
+                    .matches(it.name) && !it.isDirectory
+            }
+            .sortedBy { it.name }
+            .map { zip.getInputStream(it).reader().readText() }
+            .toList()
+    }
+
+val releaseLibraries = provider {
+    configurations["releaseRuntimeClasspath"]
+        .incoming
+        .artifactView { componentFilter { it is ModuleComponentIdentifier } }
+        .artifacts
+        .artifacts
+        .map { artifact ->
+            val id = artifact.id.componentIdentifier as ModuleComponentIdentifier
+            JsonOutput.toJson(
+                mapOf(
+                    "id" to "${id.group}:${id.module}:${id.version}",
+                    "notices" to noticesIn(artifact.file),
+                )
+            )
+        }
+        .sorted()
+}
+
+androidComponents.onVariants { variant ->
+    val licences =
+        tasks.register<GenerateLicences>(
+            "generate${variant.name.replaceFirstChar(Char::uppercase)}Licences"
+        ) {
+            libraries = releaseLibraries
+            script = repository.file("scripts/android-licences.ts")
+            sources.from(
+                repository.files(
+                    "LICENSE",
+                    "apps/web/package.json",
+                    "apps/web/src/licences/list.ts",
+                ),
+                repository.dir("scripts/licences"),
+                repository.file("scripts/android-licences-list.ts"),
+            )
+            dependsOn(":checkNodeVersion")
+        }
+    variant.sources.assets?.addGeneratedSourceDirectory(
+        licences,
+        GenerateLicences::outputDirectory,
+    )
+    if (variant.buildType == "release") {
+        val releaseKey =
+            tasks.register<ExportFromRepository>("exportReleaseKey") {
+                script = repository.file("scripts/android-release-key.ts")
+                sources.from(releaseFileScripts, script)
+                fileName = ""
+                dependsOn(":checkNodeVersion")
+            }
+        variant.sources.assets?.addGeneratedSourceDirectory(
+            releaseKey,
+            ExportFromRepository::outputDirectory,
+        )
+    }
+    variant.hostTests.values.forEach { test ->
+        test.lifecycleTasks.registerPreBuild(":protocol:exportProtocolExamples")
+        test.sources.resources?.addStaticSourceDirectory(examples.get().asFile.path)
+        test.sources.resources?.addGeneratedSourceDirectory(
+            exportUpdateExamples,
+            ExportFromRepository::outputDirectory,
+        )
+    }
+    for ((name, script, read) in
+        listOf(
+            Triple("ColorTokens", "android-tokens.ts", listOf("apps/web/src/theme/tokens.css")),
+            Triple("LineIcons", "android-icons.ts", listOf("apps/web/package.json")),
+            Triple(
+                "AgentMarks",
+                "android-marks.ts",
+                listOf("apps/web/package.json", "apps/web/src/new-session/pi.svg"),
+            ),
+        )) {
+        val generate =
+            tasks.register<GenerateThemeSource>(
+                "generate${variant.name.replaceFirstChar(Char::uppercase)}$name"
+            ) {
+                this.script = repository.file("scripts/$script")
+                fileName = "$name.kt"
+                sources.from(
+                    read.map(repository::file),
+                    repository.dir("scripts").asFileTree.matching {
+                        include("android-*.ts")
+                        exclude("*.test.ts")
+                    },
+                )
+                dependsOn(":checkNodeVersion")
+            }
+        variant.sources.kotlin?.addGeneratedSourceDirectory(
+            generate,
+            GenerateThemeSource::outputDirectory,
+        )
+    }
+}

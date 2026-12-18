@@ -1,0 +1,700 @@
+import { ProjectIcon } from "../projects/ProjectIcon";
+import { ForgePath } from "../forge/ForgePath";
+import { UsageWorkspace } from "../usage/UsageWorkspace";
+import { overlayOpen } from "./overlays";
+import { arrangementFor, setToolsWidthFor } from "./tool-tabs";
+import { setToolsWide, useToolsWide } from "./tools-wide";
+import { Forge } from "../forge/Forge";
+import { PullRequestChip } from "../sessions/PullRequestChip";
+import { SchedulesView } from "../schedules/SchedulesView";
+import { UpdateNotice } from "../update/Updates";
+import { TerminalPane } from "../terminals/TerminalPane";
+import { BranchMenu, WorktreeDialogs } from "../worktrees/SessionWorktree";
+import { PageProvider } from "../pages/PageProvider";
+import type { DesktopPages } from "../pages/desktop";
+import { Button } from "@base-ui/react/button";
+import {
+  ChartColumn,
+  ArrowLeft,
+  ArrowRight,
+  FolderPlus,
+  Menu as MenuIcon,
+  PanelBottom,
+  PanelLeft,
+  PanelRight,
+  Search,
+  Settings,
+  SquarePen,
+} from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { commandById, runCommand } from "../commands/registry";
+import { ConnectionButton } from "../connection/ConnectionButton";
+import { NewerServerNotice } from "../connection/NewerServerNotice";
+import { useDesktop } from "../connection/ServerSetup";
+import { Badge } from "../ui/Badge";
+import type { DesktopWindow } from "../desktop/desktop";
+import { FirstConnection } from "../machines/ConnectionDialog";
+import { useMachines } from "../machines/context";
+import {
+  canGoBack,
+  canGoForward,
+  currentView,
+  useHistory,
+  showView,
+  type View,
+} from "../history/history";
+import {
+  bottomHeights,
+  getLayout,
+  paneSizes,
+  setBottomHeight,
+  setSidebarWidth,
+  setToolsWidth,
+  sidebarWidths,
+  toggleTools,
+  toolsWidths,
+  useLayout,
+} from "../layout/layout";
+import { NewSessionView } from "../new-session/NewSessionView";
+import {
+  projectName,
+  useSource,
+  SourceProvider,
+  type SessionSource,
+  useSourceState,
+} from "../sessions/data";
+import { TitleText } from "../sessions/SessionRow";
+import { SessionLists } from "../sessions/SessionLists";
+import { SessionMenu } from "../sessions/SessionMenu";
+import { cx } from "../ui/classes";
+import { IconButton } from "../ui/IconButton";
+import { Menu, MenuItem } from "../ui/Menu";
+import { KeyHint } from "../ui/KeyHint";
+import { comingSoon } from "./coming-soon";
+import { GettingStarted } from "../start/GettingStarted";
+import { HelpDialogs, HelpMenu } from "../help/HelpMenu";
+import { ComingSoon } from "./ComingSoon";
+import { ResizeHandle } from "./ResizeHandle";
+import { SessionView } from "./SessionView";
+import { SidebarNavigation } from "./SidebarNavigation";
+import { ToolsPane } from "./ToolsPane";
+import { toolsPaneFits } from "./tools-tab";
+import { usePanelTransition } from "./usePanelTransition";
+import { WindowControls } from "./WindowControls";
+
+type Toggle = "sidebar" | "tools" | "bottom";
+
+const toggleCommands: Record<Toggle, string> = {
+  sidebar: "layout.sidebar",
+  tools: "layout.tools",
+  bottom: "layout.bottom",
+};
+
+let pendingFocus: Toggle | null = null;
+
+function closeOverTools() {
+  pendingFocus = "tools";
+  toggleTools();
+}
+
+function RegionToggle({
+  region,
+  label,
+  icon,
+  shown,
+  unavailable,
+}: {
+  region: Toggle;
+  label: string;
+  icon: ReactNode;
+  shown: boolean;
+  unavailable?: string;
+}) {
+  const command = commandById(toggleCommands[region]);
+  if (unavailable)
+    return (
+      <IconButton
+        label={label}
+        icon={icon}
+        tooltip={unavailable}
+        disabled
+        focusableWhenDisabled
+        data-toggle={region}
+      />
+    );
+  function toggle() {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.dataset.toggle === region) {
+      pendingFocus = region;
+    }
+    runCommand(command);
+  }
+  return (
+    <IconButton
+      label={label}
+      icon={icon}
+      shortcut={command.shortcut}
+      {...(region === "sidebar"
+        ? { "aria-pressed": shown, onClick: toggle }
+        : { pressed: shown, onPressedChange: toggle })}
+      data-toggle={region}
+    />
+  );
+}
+
+function TopBar({
+  desktop,
+  className,
+  children,
+}: {
+  desktop: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      data-drag-region={desktop ? "" : undefined}
+      className={cx(
+        "flex h-(--bar-height) shrink-0 items-center gap-1 px-(--bar-inset)",
+        className,
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** Below this window width, in pixels, the tools pane lies over the conversation. */
+const overlayBelowWidth = 1000;
+
+function Region({
+  as: Tag,
+  region,
+  label,
+  shown,
+  axis,
+  size,
+  className,
+  fill = false,
+  children,
+}: {
+  as: "aside" | "section";
+  region: Toggle;
+  label: string;
+  shown: boolean;
+  axis: "width" | "height";
+  size: number;
+  className?: string;
+  /** Takes all the room its row leaves. */
+  fill?: boolean;
+  children: ReactNode;
+}) {
+  const animating = usePanelTransition(shown);
+  const wide = axis === "width";
+  return (
+    <Tag
+      data-region={region}
+      aria-label={label}
+      aria-hidden={shown ? undefined : true}
+      inert={!shown}
+      style={fill ? undefined : wide ? { width: shown ? size : 0 } : { height: shown ? size : 0 }}
+      className={cx(
+        "shrink-0 overflow-hidden",
+        wide ? "h-full" : "w-full",
+        fill && "min-w-0 flex-1",
+        !shown && "invisible",
+        animating && "transition-[width,height,visibility] duration-(--motion-panel) ease-out",
+      )}
+    >
+      <div
+        style={fill ? undefined : wide ? { width: size } : { height: size }}
+        className={cx("flex flex-col", wide ? "h-full" : "w-full", fill && "w-full", className)}
+      >
+        {children}
+      </div>
+    </Tag>
+  );
+}
+
+function ControlCluster({
+  tools,
+  toolsFit,
+  bottom,
+  desktopWindow,
+}: {
+  tools: boolean;
+  toolsFit: boolean;
+  bottom: boolean;
+  desktopWindow?: DesktopWindow;
+}) {
+  return (
+    <div className="flex shrink-0 items-center gap-1">
+      <RegionToggle region="bottom" label="Bottom pane" icon={<PanelBottom />} shown={bottom} />
+      <RegionToggle
+        region="tools"
+        label="Tools pane"
+        icon={<PanelRight />}
+        shown={tools}
+        unavailable={toolsFit ? undefined : "The tools pane is for sessions"}
+      />
+      {desktopWindow ? (
+        <>
+          <div aria-hidden className="mx-1 w-px" />
+          <WindowControls window={desktopWindow} />
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function AppMenu() {
+  return (
+    <Menu trigger={<IconButton label="Main menu" icon={<MenuIcon />} />}>
+      {["File", "Edit", "View", "Help"].map((label) => (
+        <MenuItem key={label} disabled>
+          {label}
+        </MenuItem>
+      ))}
+    </Menu>
+  );
+}
+
+function HistoryButtons() {
+  useHistory();
+  const back = commandById("history.back");
+  const forward = commandById("history.forward");
+  return (
+    <div className="flex shrink-0 items-center gap-1">
+      <IconButton
+        label={back.title}
+        icon={<ArrowLeft />}
+        shortcut={back.shortcut}
+        disabled={!canGoBack()}
+        focusableWhenDisabled
+        onClick={() => runCommand(back)}
+      />
+      <IconButton
+        label={forward.title}
+        icon={<ArrowRight />}
+        shortcut={forward.shortcut}
+        disabled={!canGoForward()}
+        focusableWhenDisabled
+        onClick={() => runCommand(forward)}
+      />
+    </div>
+  );
+}
+
+function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
+  const palette = commandById("palette.open");
+  const settings = commandById("settings.open");
+  const addProject = commandById("project.add");
+  const newSession = commandById("session.new");
+  const search = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <TopBar desktop={desktop}>
+        <AppMenu />
+        <RegionToggle region="sidebar" label="Sidebar" icon={<PanelLeft />} shown={shown} />
+        <Button
+          title="Home"
+          onClick={() => runCommand(newSession)}
+          className="min-w-0 truncate rounded-md px-1 py-1 text-ui font-semibold tracking-[0.04em] uppercase hover:bg-hover"
+        >
+          Whaleshark
+        </Button>
+        <div className="min-w-0 flex-1" />
+        <HistoryButtons />
+      </TopBar>
+      <div className="mx-(--sidebar-inset) mt-2 mb-0.5 flex shrink-0 items-center gap-1">
+        <Button
+          ref={search}
+          aria-label="Search"
+          aria-haspopup="dialog"
+          onClick={() => runCommand(palette)}
+          className={cx(
+            "group flex h-(--sidebar-row) min-w-0 flex-1 items-center gap-(--sidebar-gap) rounded-(--sidebar-radius) px-(--sidebar-pad)",
+            "text-left text-small text-primary transition-colors hover:bg-hover",
+            "[&_svg]:size-(--sidebar-icon) [&_svg]:shrink-0",
+          )}
+        >
+          <Search />
+          <span className="min-w-0 truncate">Search</span>
+          <KeyHint className="ml-auto opacity-0 transition-opacity group-hover:opacity-100">
+            {palette.shortcut}
+          </KeyHint>
+        </Button>
+        <IconButton
+          label="Add project"
+          icon={<FolderPlus />}
+          onClick={() => runCommand(addProject)}
+        />
+        <IconButton
+          label={newSession.title}
+          icon={<SquarePen />}
+          shortcut={newSession.shortcut}
+          onClick={() => runCommand(newSession)}
+        />
+      </div>
+      <SidebarNavigation />
+      <SessionLists fallbackFocus={() => search.current} />
+      <NewerServerNotice />
+      <UpdateNotice />
+      <div className="flex h-(--bar-height) shrink-0 items-center gap-1 px-(--bar-inset)">
+        <IconButton
+          label="Settings"
+          icon={<Settings />}
+          shortcut={settings.shortcut}
+          onClick={() => runCommand(settings)}
+        />
+        <ConnectionButton />
+        <IconButton
+          label="Usage"
+          icon={<ChartColumn />}
+          className="mr-auto"
+          onClick={() => showView({ kind: "usage" })}
+        />
+        <HelpMenu />
+      </div>
+    </>
+  );
+}
+
+function useShownSession() {
+  const history = useHistory();
+  const state = useSourceState();
+  const view = currentView(history);
+  if (view.kind !== "session") return null;
+  const session = state?.sessions.find((candidate) => candidate.id === view.id);
+  return session ? { session, project: projectName(state, session.project) } : null;
+}
+
+function SessionTitle({
+  project,
+  projectId,
+  title,
+}: {
+  project: string;
+  projectId: string;
+  title: string;
+}) {
+  return (
+    <div className="flex min-w-0 items-center gap-1.5 px-1.5">
+      <ProjectIcon project={projectId} name={project} />
+      <span className="max-w-[40%] shrink-0 truncate text-muted">{project}</span>
+      <span aria-hidden className="text-subtle">
+        /
+      </span>
+      <span className="min-w-0 truncate font-semibold">
+        <TitleText title={title} />
+      </span>
+    </div>
+  );
+}
+
+function viewTitle(view: View) {
+  switch (view.kind) {
+    case "forge":
+      return "Forge";
+    case "schedules":
+      return "Automations";
+    case "usage":
+      return "Usage";
+    case "start":
+      return "Getting started";
+    case "coming-soon":
+      return comingSoon[view.feature].name;
+    case "new":
+    case "session":
+      return "New session";
+  }
+}
+
+function useFocusRescue(
+  root: React.RefObject<HTMLDivElement | null>,
+  state: Record<Toggle, boolean>,
+) {
+  const { sidebar, tools, bottom } = state;
+  useLayoutEffect(() => {
+    const pending = pendingFocus;
+    pendingFocus = null;
+    const active = document.activeElement;
+    const hidden = active?.closest("[inert][data-region]");
+    const region = hidden ? (hidden.getAttribute("data-region") as Toggle) : pending;
+    if (!root.current || !region) return;
+    const toggle = [
+      ...root.current.querySelectorAll<HTMLElement>(`[data-toggle="${region}"]`),
+    ].find((element) => !element.closest("[inert]"));
+    if (toggle && toggle !== active) toggle.focus();
+  }, [root, sidebar, tools, bottom]);
+}
+
+export function Shell({
+  forge,
+  gitFor,
+  directory,
+  desktopWindow,
+  pages,
+}: {
+  forge?: import("../forge/navigation").ForgeNavigation;
+  gitFor?: (machine: string) => import("../git/source").GitSource;
+  directory?: SessionSource;
+  desktopWindow?: DesktopWindow;
+  pages?: DesktopPages;
+}) {
+  const { state, window } = useLayout();
+  const sizes = paneSizes(state, window);
+  const desktop = desktopWindow !== undefined;
+  const root = useRef<HTMLDivElement>(null);
+  const shown = useShownSession();
+  const view = currentView(useHistory());
+  const scope = useSource();
+  const { machines, loaded } = useMachines();
+  const { instance, localServer } = useDesktop();
+  const client = localServer === false && machines.length === 0;
+  const toolsFit = toolsPaneFits(view);
+  const tools = state.tools && toolsFit;
+  useFocusRescue(root, { ...state, tools });
+  const toolsWide = useToolsWide() && tools;
+  const toolsOver = tools && !toolsWide && window.width < overlayBelowWidth;
+  const sessionKey = shown ? `${shown.session.machine}:${shown.session.id}` : null;
+  useEffect(() => {
+    if (!state.tools) setToolsWide(false);
+  }, [state.tools]);
+  useEffect(() => {
+    if (!toolsWide) return;
+    const leave = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !overlayOpen()) setToolsWide(false);
+    };
+    document.addEventListener("keydown", leave);
+    return () => document.removeEventListener("keydown", leave);
+  }, [toolsWide]);
+  const toolsOpened = useRef(tools);
+  useLayoutEffect(() => {
+    const opened = tools && !toolsOpened.current;
+    toolsOpened.current = tools;
+    if (!opened || !toolsOver) return;
+    const pane = root.current?.querySelector<HTMLElement>('aside[data-region="tools"]');
+    if (!pane) return;
+    const focusTab = () =>
+      pane.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+    focusTab();
+    if (pane.contains(document.activeElement)) return;
+    pane.addEventListener("transitionend", focusTab, { once: true });
+    return () => pane.removeEventListener("transitionend", focusTab);
+  }, [tools, toolsOver]);
+  useEffect(() => {
+    if (!toolsOver) return;
+    const leave = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !overlayOpen()) closeOverTools();
+    };
+    document.addEventListener("keydown", leave);
+    return () => document.removeEventListener("keydown", leave);
+  }, [toolsOver]);
+  useEffect(() => {
+    const width = sessionKey ? arrangementFor(sessionKey).width : undefined;
+    if (width !== undefined && width !== getLayout().state.toolsWidth)
+      setToolsWidth(width, { persist: false });
+  }, [sessionKey]);
+  const cluster = (
+    <ControlCluster
+      tools={tools}
+      toolsFit={toolsFit}
+      bottom={state.bottom}
+      desktopWindow={desktopWindow}
+    />
+  );
+  const layout = (
+    <div ref={root} className="flex h-dvh w-full overflow-hidden bg-canvas text-ui text-primary">
+      <Region
+        as="aside"
+        region="sidebar"
+        label="Sidebar"
+        shown={state.sidebar}
+        axis="width"
+        size={sizes.sidebarWidth}
+        className="sidebar-metrics border-r border-line bg-surface"
+      >
+        <SourceProvider source={directory ?? scope}>
+          <Sidebar desktop={desktop} shown={state.sidebar} />
+        </SourceProvider>
+      </Region>
+      {state.sidebar ? (
+        <ResizeHandle
+          label="Resize sidebar"
+          orientation="vertical"
+          edge="trailing"
+          value={sizes.sidebarWidth}
+          min={sizes.sidebar.min}
+          max={sizes.sidebar.max}
+          onResize={(width, done) => setSidebarWidth(width, { persist: done })}
+          onReset={() => setSidebarWidth(sidebarWidths.default)}
+        />
+      ) : null}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="relative flex min-h-0 flex-1">
+          <main
+            aria-label="Main"
+            inert={toolsWide}
+            className={cx("flex min-w-0 flex-1 flex-col bg-canvas", toolsWide && "hidden")}
+          >
+            <TopBar desktop={desktop}>
+              <div
+                className={
+                  instance?.kind === "other" ? "flex min-w-0 flex-1 items-center gap-1" : "contents"
+                }
+              >
+                {state.sidebar ? null : (
+                  <>
+                    <AppMenu />
+                    <RegionToggle
+                      region="sidebar"
+                      label="Sidebar"
+                      icon={<PanelLeft />}
+                      shown={false}
+                    />
+                    <HistoryButtons />
+                  </>
+                )}
+                {client ? null : shown ? (
+                  <>
+                    <SessionTitle
+                      project={shown.project}
+                      projectId={shown.session.project}
+                      title={shown.session.title}
+                    />
+                    <BranchMenu session={shown.session} />
+                    <PullRequestChip session={shown.session} />
+                    <SessionMenu />
+                  </>
+                ) : view.kind === "forge" && view.item ? (
+                  <ForgePath view={view} />
+                ) : (
+                  <span className="min-w-0 truncate px-1.5 font-semibold">{viewTitle(view)}</span>
+                )}
+              </div>
+              {instance?.kind === "other" ? (
+                <span className="flex max-w-[30%] min-w-0">
+                  <Badge variant="accent">
+                    <span role="note" aria-label={`Instance ${instance.label}`}>
+                      {instance.label}
+                    </span>
+                  </Badge>
+                </span>
+              ) : null}
+              <div
+                className={cx(
+                  "flex items-center justify-end",
+                  instance?.kind === "other" ? "shrink-0" : "flex-1",
+                )}
+              >
+                {tools ? null : cluster}
+              </div>
+            </TopBar>
+            {client ? (
+              loaded ? (
+                <FirstConnection />
+              ) : null
+            ) : view.kind === "usage" ? (
+              <SourceProvider source={directory ?? scope}>
+                <UsageWorkspace />
+              </SourceProvider>
+            ) : view.kind === "start" ? (
+              <GettingStarted />
+            ) : view.kind === "coming-soon" ? (
+              <ComingSoon feature={view.feature} />
+            ) : view.kind === "forge" && forge ? (
+              <Forge view={view} navigation={forge} />
+            ) : view.kind === "schedules" ? (
+              <SchedulesView
+                key={scope.routeKey ?? view.machine}
+                machine={view.machine}
+                linked={view.id}
+              />
+            ) : shown ? (
+              <SessionView session={shown.session} />
+            ) : (
+              <NewSessionView key={scope.routeKey} />
+            )}
+          </main>
+          {toolsOver ? (
+            <div
+              aria-hidden
+              data-scrim
+              className="absolute inset-0 z-20 bg-backdrop"
+              onClick={closeOverTools}
+            />
+          ) : null}
+          <div
+            className={cx(
+              "flex min-w-0 shrink-0",
+              toolsWide && "flex-1",
+              toolsOver && "absolute inset-y-0 right-0 z-30 shadow-lg",
+            )}
+          >
+            {tools && !toolsWide ? (
+              <ResizeHandle
+                label="Resize tools pane"
+                orientation="vertical"
+                value={sizes.toolsWidth}
+                min={sizes.tools.min}
+                max={sizes.tools.max}
+                onResize={(width, done) => {
+                  setToolsWidth(width, { persist: done });
+                  if (done && sessionKey) setToolsWidthFor(sessionKey, width);
+                }}
+                onReset={() => setToolsWidth(toolsWidths.default)}
+              />
+            ) : null}
+            <Region
+              as="aside"
+              region="tools"
+              label="Tools"
+              shown={tools}
+              axis="width"
+              size={sizes.toolsWidth}
+              fill={toolsWide}
+              className="border-l border-line bg-canvas"
+            >
+              <TopBar desktop={desktop} className="bg-surface">
+                <div className="flex-1" />
+                {tools ? cluster : null}
+              </TopBar>
+              <ToolsPane session={shown?.session ?? null} shown={tools} />
+            </Region>
+          </div>
+        </div>
+        {state.bottom ? (
+          <ResizeHandle
+            label="Resize bottom pane"
+            orientation="horizontal"
+            value={sizes.bottomHeight}
+            min={sizes.bottom.min}
+            max={sizes.bottom.max}
+            onResize={(height, done) => setBottomHeight(height, { persist: done })}
+            onReset={() => setBottomHeight(bottomHeights.default)}
+          />
+        ) : null}
+        <Region
+          as="section"
+          region="bottom"
+          label="Bottom pane"
+          shown={state.bottom}
+          axis="height"
+          size={sizes.bottomHeight}
+          className="border-t border-line"
+        >
+          {state.bottom ? <TerminalPane session={shown?.session ?? null} /> : null}
+        </Region>
+      </div>
+    </div>
+  );
+  return (
+    <PageProvider desktop={pages} session={shown?.session ?? null}>
+      <HelpDialogs />
+      <WorktreeDialogs gitFor={gitFor} view={shown?.session.id}>
+        {layout}
+      </WorktreeDialogs>
+    </PageProvider>
+  );
+}

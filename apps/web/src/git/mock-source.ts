@@ -1,0 +1,342 @@
+import { errorCode, type PullRequestSummary } from "@whaleshark/protocol";
+import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
+import {
+  commit,
+  createRepository,
+  baseFilesOf,
+  diffOf,
+  fetch,
+  pull,
+  push,
+  stage,
+  statusOf,
+  unstage,
+  type MockRepository,
+  type MockRepositoryInit,
+} from "./mock-repository";
+import { publishSample, readingOf, refreshSample, summaryOf } from "./mock-pull-requests";
+import type {
+  Account,
+  Comparison,
+  Suggestion,
+  PublishFields,
+  CommitResult,
+  DiffRequest,
+  BaseFiles,
+  GitDiff,
+  GitSource,
+  GitStatus,
+  PathsChange,
+  PullResult,
+  PushResult,
+  WriteResult,
+} from "./source";
+
+export type { MockRepository, MockRepositoryInit } from "./mock-repository";
+
+export type GitAction =
+  | "account"
+  | "getPullRequest"
+  | "refreshPullRequest"
+  | "generate"
+  | "publish"
+  | "status"
+  | "diff"
+  | "baseFiles"
+  | "stage"
+  | "unstage"
+  | "commit"
+  | "fetch"
+  | "pull"
+  | "push";
+
+export type GitCall =
+  | { action: "account"; session?: never; params: { refresh?: boolean } }
+  | {
+      action: "getPullRequest" | "refreshPullRequest";
+      session: string;
+      params: { force?: boolean };
+    }
+  | { action: "generate"; session: string; params: Comparison }
+  | { action: "publish"; session: string; params: PublishFields }
+  | {
+      action: "status" | "fetch" | "pull" | "push" | "baseFiles";
+      session: string;
+      params: Record<string, never>;
+    }
+  | { action: "diff"; session: string; params: DiffRequest }
+  | { action: "stage" | "unstage"; session: string; params: PathsChange }
+  | { action: "commit"; session: string; params: { message: string } };
+
+export interface MockFailure {
+  action: GitAction;
+  session?: string;
+  code: string;
+  message: string;
+  once?: boolean;
+}
+
+export type HeldCall = GitCall & { release: () => void };
+
+export interface MockGitOptions {
+  /** Null: the folder is not in a repository. No entry: the session is not found. */
+  repositories: Readonly<Record<string, MockRepositoryInit | null>>;
+  failures?: readonly MockFailure[];
+  hold?: boolean | readonly GitAction[];
+  connected?: boolean;
+  account?: Account;
+  suggestion?: Suggestion;
+  onPullRequest?: (
+    session: string,
+    summary: PullRequestSummary | null,
+    repository: MockRepository["linkedRepository"],
+  ) => void;
+}
+
+export interface MockGitSource extends GitSource {
+  /** Oldest first. */
+  readonly calls: readonly GitCall[];
+  /** Oldest first. */
+  pending: () => readonly HeldCall[];
+  setMachine: (machine: string) => void;
+  setAccount: (account: Account) => void;
+  setHold: (hold: boolean | readonly GitAction[]) => void;
+  /** Returns a function that takes the failure away. */
+  fail: (failure: MockFailure) => () => void;
+  /** A dropped connection answers the calls held with `connection_lost`. Connecting again gives a new number. */
+  setConnected: (connected: boolean) => void;
+  /** Throws for a session with no repository. */
+  edit: (session: string, change: (repository: MockRepository) => void) => void;
+  omitStatusAfterWrites: (omit: boolean) => void;
+}
+
+const notFound = () => failed<never>("This session was not found.", errorCode.notFound);
+const notARepository = () =>
+  failed<never>("This folder is not in a Git repository.", errorCode.notARepository);
+const notAFolder = "/home/dev/code/notes";
+
+export function createMockGitSource(options: MockGitOptions): MockGitSource {
+  const initialRepositories = () =>
+    new Map<string, MockRepository | null>(
+      Object.entries(options.repositories).map(([session, init]) => [
+        session,
+        init === null ? null : createRepository(init),
+      ]),
+    );
+  const failures: MockFailure[] = [...(options.failures ?? [])];
+  const calls: GitCall[] = [];
+  const held: { call: HeldCall; settle: (outcome: Outcome<never>) => void }[] = [];
+  const listeners = new Set<() => void>();
+  let hold = options.hold ?? false;
+  let connection: number | null = options.connected === false ? null : 1;
+  let lastConnection = 1;
+  let omitStatus = false;
+  let machine = "sample";
+  let repositories = initialRepositories();
+  const machines = new Map([[machine, repositories]]);
+  let account: Account = options.account ?? { state: "signed-in", login: "sample" };
+  let nextNumber = 100;
+  function report(session: string, repo: MockRepository) {
+    if (repositories.get(session) === repo)
+      options.onPullRequest?.(
+        session,
+        repo.pullRequest ? summaryOf(repo.pullRequest) : null,
+        repo.linkedRepository,
+      );
+  }
+  for (const [session, repo] of repositories) if (repo?.pullRequest) report(session, repo);
+
+  const holds = (action: GitAction) => (typeof hold === "boolean" ? hold : hold.includes(action));
+  const written = (repository: MockRepository): GitStatus | null =>
+    omitStatus ? null : statusOf(repository);
+
+  function failureFor(call: GitCall): Outcome<never> | undefined {
+    const index = failures.findIndex(
+      (failure) =>
+        failure.action === call.action &&
+        (failure.session === undefined || failure.session === call.session),
+    );
+    if (index === -1) return undefined;
+    const failure = failures[index]!;
+    if (failure.once) failures.splice(index, 1);
+    return failed(failure.message, failure.code);
+  }
+
+  function answer<T>(
+    checkout: typeof repositories,
+    call: GitCall,
+    act: (repository: MockRepository) => Outcome<T>,
+    outside?: () => Outcome<T>,
+  ): Outcome<T> {
+    const failure = failureFor(call);
+    if (failure) return failure;
+    if (call.action === "account") return outside ? outside() : notFound();
+    if (!checkout.has(call.session)) return notFound();
+    const repository = checkout.get(call.session);
+    if (!repository) return outside ? outside() : notARepository();
+    return act(repository);
+  }
+
+  function run<T>(
+    call: GitCall,
+    act: (repository: MockRepository) => Outcome<T>,
+    outside?: () => Outcome<T>,
+  ): Promise<Outcome<T>> {
+    const checkout = repositories;
+    calls.push(call);
+    if (connection === null) return Promise.resolve(failed(appFailures.not_connected));
+    if (!holds(call.action)) return Promise.resolve(answer(checkout, call, act, outside));
+    return new Promise((resolve) => {
+      const entry = {
+        call: {
+          ...call,
+          release: () => {
+            const at = held.indexOf(entry);
+            if (at === -1) return;
+            held.splice(at, 1);
+            resolve(answer(checkout, call, act, outside));
+          },
+        } as HeldCall,
+        settle: (outcome: Outcome<never>) => resolve(outcome),
+      };
+      held.push(entry);
+    });
+  }
+
+  const withStatus = (repository: MockRepository): WriteResult => ({
+    status: written(repository),
+  });
+
+  const source: MockGitSource = {
+    sample: true,
+    machine: () => machine,
+    setMachine: (next) => {
+      machine = next;
+      repositories = machines.get(machine) ?? initialRepositories();
+      machines.set(machine, repositories);
+      for (const [session, repo] of repositories) if (repo) report(session, repo);
+      connection = ++lastConnection;
+      for (const listener of listeners) listener();
+    },
+    setAccount: (next) => {
+      account = next;
+    },
+    account: (refresh) => {
+      const read = () => ok(account);
+      return run({ action: "account", params: refresh ? { refresh } : {} }, read, read);
+    },
+    getPullRequest: (session) =>
+      run({ action: "getPullRequest", session, params: {} }, (repo) => ok(readingOf(repo))),
+    refreshPullRequest: (session, force) =>
+      run({ action: "refreshPullRequest", session, params: force ? { force } : {} }, (repo) => {
+        refreshSample(repo, !!force);
+        if (force) report(session, repo);
+        return ok(readingOf(repo));
+      }),
+    generate: (session, params) =>
+      run({ action: "generate", session, params }, (repo) =>
+        ok(
+          options.suggestion ?? {
+            title: "Update the project",
+            body: "Revise the examples and their tests.",
+            base: params.base ?? repo.suggestedBase ?? "develop",
+            generated: true,
+            cut: false,
+          },
+        ),
+      ),
+    publish: (session, fields) =>
+      run({ action: "publish", session, params: fields }, (repo) => {
+        const result = publishSample(repo, fields, nextNumber++);
+        if (result.ok) report(session, repo);
+        return result;
+      }),
+    connection: () => connection,
+    subscribeConnection: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    calls,
+    status: (session) =>
+      run<GitStatus>(
+        { action: "status", session, params: {} },
+        (repository) => ok(statusOf(repository)),
+        () => ok({ folder: notAFolder, repository: null }),
+      ),
+    diff: (session, request) =>
+      run<GitDiff>({ action: "diff", session, params: request }, (repository) => {
+        const { more, ...first } = request;
+        const answer = diffOf(repository, first);
+        return ok(
+          more === undefined
+            ? answer
+            : { ...answer, more: more.map((file) => diffOf(repository, { ...first, ...file })) },
+        );
+      }),
+    baseFiles: (session) =>
+      run<BaseFiles>({ action: "baseFiles", session, params: {} }, (repository) =>
+        ok(baseFilesOf(repository)),
+      ),
+    stage: (session, change) =>
+      run<WriteResult>({ action: "stage", session, params: change }, (repository) => {
+        const outcome = stage(repository, change);
+        return outcome.ok ? ok(withStatus(repository)) : outcome;
+      }),
+    unstage: (session, change) =>
+      run<WriteResult>({ action: "unstage", session, params: change }, (repository) => {
+        const outcome = unstage(repository, change);
+        return outcome.ok ? ok(withStatus(repository)) : outcome;
+      }),
+    commit: (session, message) =>
+      run<CommitResult>({ action: "commit", session, params: { message } }, (repository) => {
+        const outcome = commit(repository, message);
+        return outcome.ok ? ok({ ...withStatus(repository), commit: outcome.value }) : outcome;
+      }),
+    fetch: (session) =>
+      run<WriteResult>({ action: "fetch", session, params: {} }, (repository) => {
+        const outcome = fetch(repository);
+        return outcome.ok ? ok(withStatus(repository)) : outcome;
+      }),
+    pull: (session) =>
+      run<PullResult>({ action: "pull", session, params: {} }, (repository) => {
+        const outcome = pull(repository);
+        return outcome.ok ? ok({ ...withStatus(repository), ...outcome.value }) : outcome;
+      }),
+    push: (session) =>
+      run<PushResult>({ action: "push", session, params: {} }, (repository) => {
+        const outcome = push(repository);
+        return outcome.ok ? ok({ ...withStatus(repository), ...outcome.value }) : outcome;
+      }),
+    pending: () => held.map((entry) => entry.call),
+    setHold: (next) => {
+      hold = next;
+    },
+    fail: (failure) => {
+      failures.push(failure);
+      return () => {
+        const at = failures.indexOf(failure);
+        if (at !== -1) failures.splice(at, 1);
+      };
+    },
+    setConnected: (connected) => {
+      const next = connected ? (connection === null ? ++lastConnection : connection) : null;
+      if (next === connection) return;
+      connection = next;
+      if (next === null) {
+        for (const entry of held.splice(0)) entry.settle(failed(appFailures.connection_lost));
+      }
+      for (const listener of listeners) listener();
+    },
+    edit: (session, change) => {
+      const repository = repositories.get(session);
+      if (!repository) throw new Error(`The session ${session} has no repository`);
+      change(repository);
+    },
+    omitStatusAfterWrites: (omit) => {
+      omitStatus = omit;
+    },
+  };
+  return source;
+}

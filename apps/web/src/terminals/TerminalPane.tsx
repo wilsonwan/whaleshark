@@ -1,0 +1,247 @@
+import { X, Plus, Bot, Keyboard, Clock } from "lucide-react";
+import {
+  lazy,
+  Suspense,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import type { Terminal } from "@whaleshark/protocol";
+import { machineOf } from "../composer/drafts";
+import { connectionSummary } from "../connection/status";
+import { connectionId } from "../files/context";
+import { plainText } from "../git/paths";
+import { splitId } from "../sessions/whole-id";
+import { useSource, useConnection, useSourceState } from "../sessions/data";
+import type { Session } from "../sessions/model";
+
+import { Button } from "../ui/Button";
+import { Dialog } from "../ui/Dialog";
+import { IconButton } from "../ui/IconButton";
+import { Tabs } from "../ui/Tabs";
+import { newTerminal, requestFocus, toggleTerminals, useTerminals, viewKey } from "./context";
+import { goneWorktree, goneWorktreeText } from "../worktrees/gone";
+import { exitText, terminalList } from "./list";
+
+const Screen = lazy(() => import("./Screen"));
+const hide = <IconButton label="Close bottom pane" icon={<X />} onClick={toggleTerminals} />;
+
+function useTyping(records: Terminal[]) {
+  const [, tick] = useState(0);
+  const now = Date.now();
+  const remaining = records
+    .flatMap((t) => (t.agentInputAt === null ? [] : [t.agentInputAt + 5000 - now]))
+    .filter((ms) => ms > 0);
+  const wait = Math.min(...remaining);
+  useLayoutEffect(() => {
+    if (!Number.isFinite(wait)) return;
+    const timer = setTimeout(() => tick((n) => n + 1), Math.min(wait, 2_147_483_647));
+    return () => clearTimeout(timer);
+  }, [wait, now]);
+  return (t: Terminal) => t.agentInputAt !== null && now < t.agentInputAt + 5000;
+}
+
+function SessionTerminals({
+  session,
+  machine,
+  id,
+}: {
+  session: Session;
+  machine: string;
+  id: string;
+}) {
+  const context = useTerminals();
+  const status = useConnection();
+  const connection = connectionId(status);
+  const raw = useSource().forMachine ? splitId(session.id)!.id : session.id;
+  const list = useMemo(() => terminalList(raw, context.selection(id)), [context, id, raw]);
+  useSyncExternalStore(list.subscribe, list.snapshot);
+  const archived = session.archivedAt !== null;
+  useLayoutEffect(() => {
+    context.shown = list;
+    const request = context.request;
+    context.request = undefined;
+    const start =
+      request?.key === id && request.connection === connection && !archived
+        ? request.create
+        : undefined;
+    const stop =
+      connection === null
+        ? undefined
+        : list.connect(context.source(machine, connection, raw), start);
+    return () => {
+      context.shown = undefined;
+      context.focus = undefined;
+      stop?.();
+    };
+  }, [connection, id, list, context, machine, raw, archived]);
+  const {
+    records,
+    selected,
+
+    listing,
+    starting,
+    confirmation,
+    notice,
+    announcement,
+    error,
+    startFailure,
+    port,
+  } = list.state;
+  const typing = useTyping(records);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const [menu, setMenu] = useState<HTMLDivElement | null>(null);
+  const live = connection !== null;
+  const tabs = records.map((t) => {
+    const agent = t.startedBy === "agent";
+    const name = plainText(t.name);
+    const title = t.title ? plainText(t.title) : undefined;
+    const state = t.state === "running" ? "" : ", " + t.state;
+    return {
+      value: t.id,
+      name: name + (agent ? ", agent" : "") + (typing(t) ? ", agent typing" : "") + state,
+      label: (
+        <span className="inline-flex items-center gap-1" title={title}>
+          {name} {agent ? <Bot aria-hidden /> : null} {typing(t) ? <Keyboard aria-hidden /> : null}{" "}
+          {t.state === "exited" ? exitText(t) : t.state === "lost" ? "Lost" : ""}
+        </span>
+      ),
+      after: (
+        <IconButton
+          className="terminal-close"
+          disabled={!live}
+          label={"Close " + name}
+          icon={<X />}
+          onClick={() => void list.close(t)}
+        />
+      ),
+    };
+  });
+  return (
+    <>
+      <div className="flex h-8 shrink-0 items-center gap-0.5 bg-surface px-2">
+        {selected ? (
+          <Tabs
+            aria-label="Terminals"
+            value={selected.id}
+            tabs={tabs}
+            onValueChange={(value) => {
+              requestFocus();
+              list.select(value);
+            }}
+          />
+        ) : null}
+        <div className="flex-1" />
+        <div ref={setMenu} />
+        <IconButton
+          label="New terminal"
+          icon={starting || listing ? <Clock /> : <Plus />}
+          disabled={!live || archived || starting || listing}
+          onClick={newTerminal}
+        />
+        {hide}
+      </div>
+      <div className="sr-only" aria-live="polite">
+        <span key={announcement.id}>{announcement.text}</span>
+      </div>
+      {!live ? (
+        <p className="sr-only" role="status">
+          Not connected · {connectionSummary(status).text}
+        </p>
+      ) : (
+        <>
+          {listing ? (
+            <p className="sr-only" role="status">
+              Listing terminals…
+            </p>
+          ) : null}
+          {starting ? (
+            <p className="sr-only" role="status">
+              Starting terminal…
+            </p>
+          ) : null}
+          {error ? (
+            <p>
+              {plainText(error.message)}{" "}
+              <Button onClick={() => void list.refresh()}>Try again</Button>
+            </p>
+          ) : null}
+          {startFailure ? (
+            <p>
+              {plainText(startFailure.message)}{" "}
+              {!error ? (
+                <Button disabled={listing || archived} onClick={newTerminal}>
+                  Try again
+                </Button>
+              ) : null}
+            </p>
+          ) : null}
+          {notice ? <p role="alert">{plainText(notice.message)}</p> : null}
+        </>
+      )}
+      {selected?.state === "exited" ? <p>Process {exitText(selected)}</p> : null}
+      {selected?.state === "lost" ? (
+        <p>This terminal was lost when the terminal host stopped.</p>
+      ) : selected ? (
+        <Suspense
+          fallback={
+            <p className="sr-only" role="status">
+              Attaching…
+            </p>
+          }
+        >
+          <Screen
+            key={selected.id + ":" + selected.createdAt}
+            list={list}
+            record={selected}
+            port={live ? port : undefined}
+            menu={menu}
+          />
+        </Suspense>
+      ) : null}
+      {confirmation && live ? (
+        <Dialog
+          open
+          title={"Close " + plainText(confirmation.name) + "?"}
+          description="Its shell and anything running in it will be stopped."
+          initialFocus={cancel}
+          onOpenChange={(open) => {
+            if (!open) list.cancel();
+          }}
+          footer={
+            <>
+              <Button ref={cancel} onClick={list.cancel}>
+                Cancel
+              </Button>
+              <Button onClick={() => void list.close(confirmation, true)}>Close</Button>
+            </>
+          }
+        />
+      ) : null}
+    </>
+  );
+}
+
+export function TerminalPane({ session }: { session: Session | null }) {
+  const machine = machineOf(useConnection());
+  const sessions = useSourceState()?.sessions;
+  if (!session)
+    return (
+      <>
+        <div className="flex h-9 shrink-0 justify-end bg-surface px-2">{hide}</div>
+        <p className="sr-only">Open a session to use a terminal</p>
+      </>
+    );
+  const gone = goneWorktree(session, sessions);
+  if (gone)
+    return (
+      <>
+        <div className="flex h-9 shrink-0 justify-end bg-surface px-2">{hide}</div>
+        <p className="m-auto p-4 text-muted">{goneWorktreeText[gone]}</p>
+      </>
+    );
+  const id = viewKey(machine, session.id);
+  return <SessionTerminals key={id} id={id} machine={machine} session={session} />;
+}

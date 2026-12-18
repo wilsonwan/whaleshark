@@ -1,0 +1,579 @@
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { expect, test, vi, beforeEach, describe } from "vite-plus/test";
+import { resetOverlays } from "../shell/overlays";
+import { toggleBottom } from "../layout/layout";
+import { draftFor, getDraft, resetDrafts, setDraft } from "../composer/drafts";
+import { type ServerState } from "../desktop/server";
+import { cleanupTarget } from "../sessions/current";
+import { plan, proposal } from "../test/cleanup";
+import { allSummary, directorySummary } from "../connection/status";
+import { getMemory, remember, resetNewSession } from "../new-session/memory";
+import { startNewSession } from "../new-session/start";
+import { currentView, getHistory, showView } from "../history/history";
+import { ok, failed } from "../sessions/project-actions";
+import { missingMachine } from "../sessions/whole-id";
+import { renderApp } from "../test/app";
+import { machinesConnected } from "../test/connections";
+import {
+  anvilId,
+  fakeMachines,
+  forgeId,
+  localSummary,
+  sshState,
+  sshSummary,
+} from "../test/machines";
+import {
+  agent,
+  connectedState,
+  fakeServer,
+  machine,
+  result,
+  sessionEntity,
+  machine as machineEntity,
+} from "../test/server";
+import { chooseSpeechMachine } from "../dictation/place";
+import { createWorkspace } from "./workspace";
+import { type Entity } from "@whaleshark/protocol";
+import { type Desktop } from "../desktop/desktop";
+import { getCommitDraft, resetCommitDrafts, setCommitDraft } from "../git/drafts";
+import { createServerSource } from "../sessions/server-source";
+import { type MachineSummary } from "./interface";
+
+const row = (key: string) =>
+  document.querySelector<HTMLButtonElement>('button[data-row-id="' + key + '"]');
+const button = (name: string) => screen.getByRole("button", { name });
+const build = "000000000001";
+const view = () => currentView(getHistory());
+
+const notice = () => screen.queryByRole("group", { name: "Sessions shown" });
+
+async function search(user: ReturnType<typeof renderApp>["user"], query: string) {
+  await user.keyboard("{Control>}k{/Control}");
+  const palette = within(await screen.findByRole("dialog", { name: "Command palette" }));
+  await waitFor(() => expect(document.activeElement).toBe(palette.getByRole("combobox")));
+  await user.paste(query);
+  return palette
+    .queryAllByRole("option", { name: /^Show sessions from/ })
+    .map((option) => option.textContent);
+}
+
+test("the palette limits the sidebar to one connection without leaving a conversation or moving its recording, and the sidebar ends it", async () => {
+  chooseSpeechMachine(build);
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace });
+  await machinesConnected(workspace.source, 2);
+  expect(button("Connections: Sample data")).toBeTruthy();
+  expect(document.body.textContent).not.toContain("This computer");
+  const state = workspace.source.getState()!;
+  expect(state.machines.map((m) => m.name)).toEqual(["workstation", "build-linux", "vps-eu"]);
+  expect(state.projects.filter((p) => p.name === "whaleshark").length).toBeGreaterThan(1);
+  const stale = row("000000000002/s03")!;
+  expect(stale.textContent).toContain("On vps-eu, reconnecting (last known state)");
+  expect(stale.className).toContain("text-muted");
+  const id = build + "/s05";
+  const entry = row(id)!;
+  expect(entry.getAttribute("aria-label")).not.toContain("build-linux");
+  expect(document.getElementById(entry.getAttribute("aria-describedby")!)?.textContent).toContain(
+    "On build-linux, connected",
+  );
+  const remote = workspace.tools.get(build)!.dictation;
+  const begin = vi.spyOn(remote, "begin"),
+    cancel = vi.spyOn(remote, "cancel");
+  const here = vi.spyOn(workspace.tools.get("local")!.dictation, "begin");
+  await user.click(entry);
+  expect(view()).toEqual({ kind: "session", id });
+  await user.click(button("Dictate"));
+  await waitFor(() => expect(begin).toHaveBeenCalledTimes(1));
+  expect(here).not.toHaveBeenCalled();
+  const history = getHistory();
+  expect(notice()).toBeNull();
+  expect(await search(user, "show sessions from")).toEqual([
+    "Show sessions from workstation",
+    "Show sessions from build-linux",
+    "Show sessions from vps-eu",
+  ]);
+  await user.click(screen.getByRole("option", { name: "Show sessions from workstation" }));
+  await waitFor(() => expect(notice()?.textContent).toContain("Only workstation"));
+  expect(row(id)).toBeNull();
+  expect(row("000000000002/s03")).toBeTruthy();
+  expect(row(build + "/s02")).toBeTruthy();
+  expect(getHistory()).toBe(history);
+  expect(cancel).not.toHaveBeenCalled();
+  expect(button("Dictate").getAttribute("aria-pressed")).toBe("true");
+  await user.click(button("Dictate"));
+  expect(await search(user, "show sessions from")).toEqual([
+    "Show sessions from all connections",
+    "Show sessions from build-linux",
+    "Show sessions from vps-eu",
+  ]);
+  await user.keyboard("{Escape}");
+  await user.click(button("Settings"));
+  await user.click(button("Projects"));
+  const projects = [...document.querySelectorAll<HTMLElement>("[data-project-id]")];
+  expect(projects.length).toBeGreaterThan(0);
+  expect(new Set(projects.map((p) => p.dataset.projectId!.split("/")[0])).size).toBe(3);
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Connections" }));
+  const connections = within(await screen.findByRole("dialog", { name: "Connections" }));
+  expect(connections.queryByText("Local")).toBeNull();
+  await user.keyboard("{Escape}");
+  await user.click(button("Show sessions from all connections"));
+  await waitFor(() => expect(notice()).toBeNull());
+  expect(row(id)).toBeTruthy();
+  expect(view()).toEqual({ kind: "session", id });
+  expect(document.activeElement).toBe(button("Search"));
+});
+
+test("without several connections there is nothing to choose", async () => {
+  const { user } = renderApp();
+  expect(await search(user, "show sessions from")).toEqual([]);
+  expect(notice()).toBeNull();
+});
+
+const raw = "s/1",
+  key = forgeId + "/" + raw;
+async function desktopApp() {
+  const local = localSummary();
+  const remote = sshSummary(forgeId, "Forge", connectedState(1, "1", [], forgeId));
+  const machines = fakeMachines([local, remote]);
+  const a = fakeServer(local.state),
+    b = fakeServer(remote.state);
+  machines.part.server = (id) => (id === "local" ? a.server : b.server);
+  const pages = {
+    open: vi.fn(),
+    close: vi.fn(),
+    place: vi.fn(),
+    focus: vi.fn(),
+    shortcuts: vi.fn(),
+    onChange: () => () => {},
+  };
+  const desktop = { server: a.server, machines: machines.part, pages };
+  const workspace = createWorkspace(desktop);
+  const { user } = renderApp({ desktop, workspace });
+  await waitFor(() => expect(b.waiting()).toContain("directory.subscribe"));
+  await act(async () => {
+    for (const fake of [b, a]) {
+      fake.replyTo("agents.list", result({ agents: [agent("fake", "Fake")] }));
+      fake.subscribed(1, {
+        epoch: "e",
+        seq: 1,
+        reset: true,
+        entities: [
+          machine("server", 1),
+          { kind: "project", id: "p1", seq: 1, data: { name: "Same", path: "/same" } },
+          sessionEntity(raw, 1),
+        ],
+      });
+    }
+  });
+  await machinesConnected(workspace.source, 2);
+  return { workspace, user, a, b, local, remote, machines, pages };
+}
+
+test("a link loss keeps a read-only conversation that Enter leaves alone, and retirement prunes its history and draft", async () => {
+  const { user, b, local, remote, machines, workspace } = await desktopApp();
+  await user.click(row(key)!);
+  expect(view()).toEqual({ kind: "session", id: key });
+  const send = vi.spyOn(workspace.source.forMachine!(forgeId), "send");
+  act(() => draftFor(key, forgeId).update({ text: "   remote draft   " }));
+  const lost = sshState(forgeId, { state: "unavailable", connectedBefore: true, message: "lost" });
+  act(() => {
+    b.setState(lost);
+    machines.set([local, { ...remote, state: lost }]);
+  });
+  await screen.findByText("Forge is not connected");
+  await waitFor(() => expect(row(key)?.textContent).toContain("reconnecting (last known state)"));
+  expect(screen.getByPlaceholderText("Send a message").hasAttribute("readonly")).toBe(true);
+  fireEvent.keyDown(screen.getByPlaceholderText("Send a message"), { key: "Enter" });
+  expect(send).not.toHaveBeenCalled();
+  expect(draftFor(key, forgeId).read().text).toBe("   remote draft   ");
+  expect(view()).toEqual({ kind: "session", id: key });
+  act(() => machines.set([local, { ...remote, name: "Renamed", state: lost }]));
+  expect(row(key)?.textContent).toContain("On Renamed");
+  act(() => machines.set([local]));
+  expect(screen.getByRole("alert").textContent).toContain("Renamed was disconnected");
+  expect(row(key)).toBeNull();
+  expect(row("local/" + raw)).toBeTruthy();
+  expect(getHistory().views).not.toContainEqual({ kind: "session", id: key });
+  expect(draftFor(key, forgeId).read().text).toBe("");
+});
+
+test("Git, pull requests, Files, folders, uploads, fresh agents and setup use the owner's part", async () => {
+  const { workspace, a, b } = await desktopApp();
+  const { git, files } = workspace.tools.get(forgeId)!;
+  const source = workspace.source.forMachine!(forgeId);
+  const before = a.requests.length;
+  expect(await files.list("local/" + raw)).toEqual(failed(missingMachine));
+  expect(await git.status("local/" + raw)).toEqual(failed(missingMachine));
+  void git.status(key);
+  void git.baseFiles(key);
+  void git.account();
+  void git.getPullRequest(key);
+  void files.list(key);
+  void files.read(key, "path", 0);
+  void files.search(key, "text", { regex: false, caseSensitive: false });
+  const folder = source.listFolder({ hidden: false });
+  void source.listAgents();
+  void source.listAgents(true);
+  void source.setupInput({ run: "same", text: "answer" });
+  void source.setupStop({ run: "same" });
+  const bytes = new Uint8Array([1]);
+  const signal = new AbortController().signal;
+  b.upload.mockResolvedValueOnce({ outcome: "failure", reason: "timeout" });
+  await source.upload("test", bytes, signal);
+  expect(b.upload).toHaveBeenCalledWith({ name: "test", size: 1 }, bytes, signal);
+  expect(a.upload).not.toHaveBeenCalled();
+  expect(a.requests).toHaveLength(before);
+  for (const method of [
+    "files.list",
+    "files.read",
+    "files.search",
+    "git.status",
+    "git.baseFiles",
+  ]) {
+    expect(b.requests.find((r) => r.method === method)?.params).toMatchObject({
+      target: { session: raw },
+    });
+  }
+  expect(b.requests.find((r) => r.method === "pullRequests.get")?.params).toEqual({ session: raw });
+  expect(b.waiting()).toEqual(
+    expect.arrayContaining([
+      "forge.account",
+      "folders.list",
+      "agents.setupInput",
+      "agents.setupStop",
+    ]),
+  );
+  expect(b.waiting().filter((method) => method === "agents.list")).toHaveLength(2);
+  b.replyTo(
+    "folders.list",
+    result({
+      path: "/folder",
+      parent: "/",
+      home: "/folder",
+      project: "p1",
+      truncated: false,
+      entries: [{ name: "child", git: false, link: false, readable: true, project: "p/2" }],
+    }),
+  );
+  expect(await folder).toMatchObject({
+    value: { project: forgeId + "/p1", entries: [{ project: forgeId + "/p/2" }] },
+  });
+  source.retryConnection();
+  expect(b.retry).toHaveBeenCalledTimes(1);
+  expect(a.retry).not.toHaveBeenCalled();
+});
+
+test("the All connections dot follows the worst active state, including a directory that has not caught up", () => {
+  const statuses = [
+    ["needs-person", "Needs you"],
+    ["incompatible", "Server incompatible"],
+    ["unavailable", "Cannot reach the server"],
+    ["not-installed", "Server needs an update"],
+    ["not-running", "Server not running"],
+    ["connecting", "Connecting"],
+    ["connected", "Connected"],
+  ] as const;
+  const summaries = statuses.map(([state]) => ({
+    ...localSummary(),
+    archivedCount: null,
+    settings: null,
+    connection: {
+      source: "server" as const,
+      machine: null,
+      live: true,
+      tooOld: false,
+      state: sshState("local", { state, reason: "old" }),
+    },
+  }));
+  const live = summaries.at(-1)!;
+  const syncing = { ...live, connection: { ...live.connection, live: false } };
+  const old = { ...syncing, connection: { ...syncing.connection, tooOld: true } };
+  expect(allSummary([live, syncing]).text).toBe("Syncing");
+  expect(allSummary([syncing, old]).text).toBe("Server needs an update");
+  for (const [index, [, text]] of statuses.entries()) {
+    expect(allSummary(summaries.slice(index).reverse()).text).toBe(text);
+    expect(allSummary(summaries.slice(index)).text).toBe(text);
+  }
+  expect(allSummary([syncing, summaries[4]!]).text).toBe("Server not running");
+  expect(allSummary([old, summaries[2]!]).text).toBe("Cannot reach the server");
+  expect(allSummary([summaries[4]!, old]).text).toBe("Server needs an update");
+  const off = { ...summaries[0]!, active: false };
+  expect(directorySummary(off).text).toBe("Not connected");
+  expect(allSummary([off, live]).text).toBe("Connected");
+});
+
+test("cleanup follows one explicit machine, qualifying reports and rejecting mixed selections", async () => {
+  const { workspace, machines, a, b, local, remote } = await desktopApp();
+  expect(cleanupTarget()?.source).toBe(workspace.source.forMachine!("local"));
+  act(() => machines.set([local, { ...remote, selection: 1 }]));
+  const target = cleanupTarget()!.source;
+  expect(target).toBe(workspace.source.forMachine!(forgeId));
+  const report = target.cleanupPlan();
+  b.replyTo(
+    "worktrees.cleanupPlan",
+    result({
+      ...plan,
+      proposed: [proposal(raw)],
+      skipped: [{ session: "other", branch: "other", reason: "recent", message: "Recent" }],
+    }),
+  );
+  await waitFor(() => expect(b.waiting()).toContain("sessions.get"));
+  b.replyTo(
+    "sessions.get",
+    result({ epoch: "e", sessions: [sessionEntity("other", 1)], missing: [] }),
+  );
+  const reply = await report;
+  expect(reply).toMatchObject({
+    value: { proposed: [{ session: key }], skipped: [{ session: forgeId + "/other" }] },
+  });
+  expect(reply.ok && reply.value.names?.get(forgeId + "/other")?.project).toBe(forgeId + "/p1");
+  const selection = { plan: plan.plan, remove: [key], deleteBranches: [key] };
+  for (const field of ["remove", "deleteBranches"]) {
+    expect(await target.cleanUp({ ...selection, [field]: ["local/" + raw] })).toEqual(
+      failed(missingMachine),
+    );
+  }
+  expect(b.waiting()).not.toContain("worktrees.cleanUp");
+  act(() => machines.set([local, remote]));
+  const resultOfCleanup = target.cleanUp(selection);
+  expect(b.requests.find((r) => r.method === "worktrees.cleanUp")?.params).toEqual({
+    plan: plan.plan,
+    remove: [raw],
+    deleteBranches: [raw],
+  });
+  b.replyTo("worktrees.cleanUp", result({ results: [{ session: raw, outcome: "changed" }] }));
+  expect(await resultOfCleanup).toEqual(ok({ results: [{ session: key, outcome: "changed" }] }));
+  expect(a.waiting()).not.toContain("worktrees.cleanUp");
+});
+
+test("the page provider and the terminal pane use the raw session suffix on its machine", async () => {
+  const { user, b, a, pages } = await desktopApp();
+  await user.click(row(key)!);
+  act(() => toggleBottom());
+  await waitFor(() =>
+    expect(b.requests.find((r) => r.method === "terminals.list")?.params).toEqual({
+      target: { session: raw },
+      watch: true,
+    }),
+  );
+  expect(a.waiting()).not.toContain("terminals.list");
+  await act(async () =>
+    b.replyTo(
+      "timeline.fetch",
+      result({
+        items: [
+          {
+            kind: "page",
+            id: "item",
+            page: "page",
+            title: "Chart",
+            seq: 1,
+            rev: 1,
+            time: 1,
+            size: 6,
+            removed: false,
+          },
+        ],
+        older: false,
+      }),
+    ),
+  );
+  await user.click(await screen.findByRole("button", { name: "Open page Chart" }));
+  expect(pages.open).toHaveBeenCalledWith(
+    expect.objectContaining({ machine: forgeId, session: raw, page: "page" }),
+  );
+});
+
+describe("leaving a machine", () => {
+  const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+  const project = { kind: "project", id: "p1", seq: 2, data: { name: "One", path: "/code/one" } };
+  const sessionOf = (id: string): Entity =>
+    ({
+      kind: "session",
+      id,
+      seq: 3,
+      data: {
+        project: "p1",
+        agent: "fake",
+        title: `Title of ${id}`,
+        state: "idle",
+        created: 1,
+        lastActivity: 1,
+      },
+    }) as Entity;
+
+  const hostKeyChanged = sshState(forgeId, {
+    state: "needs-person",
+    reason: "host-key-changed",
+    message: "REMOTE HOST IDENTIFICATION HAS CHANGED",
+  });
+
+  beforeEach(() => {
+    resetOverlays();
+    resetDrafts();
+    resetCommitDrafts();
+    resetNewSession();
+  });
+
+  async function renderDesktop(
+    options: {
+      list?: MachineSummary[];
+      sessions?: string[];
+      state?: ServerState;
+    } = {},
+  ) {
+    const { sessions = [], state = connectedState(1) } = options;
+    const list = options.list ?? [
+      localSummary(),
+      sshSummary(forgeId, "Forge", hostKeyChanged),
+      sshSummary(anvilId, "Anvil", undefined, { active: false }),
+    ];
+    const fake = fakeServer(state);
+    const machines = fakeMachines(list);
+    const source = createServerSource(fake.server);
+    const desktop: Desktop = { server: fake.server, machines: machines.part };
+    const rendered = renderApp({ source, desktop });
+    await flush();
+    if (state.state === "connected") {
+      await act(async () => {
+        fake.subscribed(state.connection, {
+          epoch: "e1",
+          seq: 5,
+          reset: true,
+          entities: [machineEntity("this", 1), project, ...sessions.map(sessionOf)] as Entity[],
+        });
+      });
+      await flush();
+    }
+    return { ...rendered, fake, machines, source };
+  }
+
+  const rows = () =>
+    [...document.querySelectorAll("[data-row-id]")].map((row) => row.getAttribute("data-row-id"));
+
+  describe("the source moving to another machine", () => {
+    test("starts over on the machine's state, closes the open conversation, and opens it again only once when the machine is chosen again", async () => {
+      const { fake, machines, source } = await renderDesktop({ sessions: ["s1", "s2"] });
+      expect(rows()).toEqual(["s1", "s2"]);
+      act(() => showView({ kind: "session", id: "s2" }));
+      expect(currentView(getHistory())).toEqual({ kind: "session", id: "s2" });
+      act(() => fake.setState(hostKeyChanged));
+      expect(rows()).toEqual([]);
+      expect(source.getState()).toBeUndefined();
+      expect(screen.getByRole("button", { name: /^Connections: Host key changed$/ })).toBeTruthy();
+      expect(currentView(getHistory())).toEqual({ kind: "new" });
+
+      act(() => machines.set([localSummary(), sshSummary(forgeId, "Forge", hostKeyChanged)]));
+      act(() => fake.setState(connectedState(2)));
+      expect(currentView(getHistory())).toEqual({ kind: "new" });
+      await act(async () => {
+        fake.subscribed(2, {
+          epoch: "e2",
+          seq: 1,
+          reset: true,
+          entities: [
+            machineEntity("this", 1),
+            project,
+            sessionOf("s1"),
+            sessionOf("s2"),
+          ] as Entity[],
+        });
+      });
+      await flush();
+      expect(currentView(getHistory())).toEqual({ kind: "session", id: "s2" });
+      act(() => showView({ kind: "new" }));
+      act(() => fake.setState(connectedState(3)));
+      await act(async () => {
+        fake.subscribed(3, { epoch: "e2", seq: 2, reset: false, entities: [] });
+      });
+      await flush();
+      expect(currentView(getHistory())).toEqual({ kind: "new" });
+    });
+
+    test("keeps what was typed in a machine's sessions, until that machine has the session no more", async () => {
+      const harness = await renderDesktop({ sessions: ["s1", "s2"] });
+      setDraft("s1", "half a message");
+      setCommitDraft("s1", "half a commit");
+      setDraft("s2", "another");
+      setCommitDraft("s2", "another commit");
+      const { fake } = harness;
+      const forgeConnected = sshState(forgeId, {
+        state: "connected",
+        connection: 2,
+        server: { name: "whaleshark-server", version: "0.0.0" },
+        protocol: 1,
+        features: [],
+      });
+      act(() => fake.setState(forgeConnected));
+      await act(async () => {
+        fake.subscribed(2, {
+          epoch: "f1",
+          seq: 1,
+          reset: true,
+          entities: [machineEntity("forge", 1)] as Entity[],
+        });
+      });
+      await flush();
+      expect([getDraft("s1"), getCommitDraft("s1")]).toEqual(["half a message", "half a commit"]);
+      expect([getDraft("s2"), getCommitDraft("s2")]).toEqual(["another", "another commit"]);
+      act(() => fake.setState(connectedState(3)));
+      await act(async () => {
+        fake.subscribed(3, {
+          epoch: "e2",
+          seq: 1,
+          reset: true,
+          entities: [machineEntity("this", 1), project, sessionOf("s1")] as Entity[],
+        });
+      });
+      await flush();
+      expect([getDraft("s1"), getCommitDraft("s1")]).toEqual(["half a message", "half a commit"]);
+      expect([getDraft("s2"), getCommitDraft("s2")]).toEqual(["", ""]);
+    });
+
+    test("gives up a start whose message is sent, and keeps its text", async () => {
+      const { fake, source } = await renderDesktop();
+      remember({ draft: "Hello" });
+      let start!: ReturnType<typeof startNewSession>;
+      act(() => {
+        start = startNewSession(source, {
+          project: "p1",
+          agent: "fake",
+          text: "Hello",
+          mode: null,
+          model: null,
+          thinkingLevel: null,
+        });
+      });
+      await act(async () => fake.replyTo("sessions.start", result({ session: sessionOf("s9") })));
+      await act(async () => fake.replyTo("sessions.send", result({})));
+      expect(getMemory()).toMatchObject({ starting: true });
+      act(() => fake.setState(hostKeyChanged));
+      await act(() => start);
+      expect(getMemory()).toMatchObject({ starting: false, draft: "Hello" });
+    });
+  });
+
+  test("disconnecting or deleting a saved connection drops drafts and cancels uploads", async () => {
+    const { machines } = await renderDesktop();
+    const controller = new AbortController();
+    const draft = draftFor("a", forgeId);
+    draft.update({
+      text: "private",
+      chips: [{ state: "uploading", controller, file: { name: "note", size: 1, kind: "file" } }],
+    });
+    draftFor("", forgeId).update({ text: "other" });
+    setDraft("a", "local");
+    act(() =>
+      machines.set([localSummary(), sshSummary(forgeId, "Forge", undefined, { active: false })]),
+    );
+    expect(draftFor("a", forgeId)).not.toBe(draft);
+    expect(controller.signal.aborted).toBe(true);
+    draftFor("a", forgeId).update({ text: "other" });
+    act(() => machines.set([localSummary()]));
+    expect(controller.signal.aborted).toBe(true);
+    expect(draftFor("a", forgeId).occupied).toBe(false);
+    expect(draftFor("", forgeId).occupied).toBe(false);
+    expect(getDraft("a")).toBe("local");
+  });
+});

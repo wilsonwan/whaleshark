@@ -1,0 +1,342 @@
+import {
+  ArrowLeft,
+  AudioWaveform,
+  Bell,
+  BookA,
+  BotMessageSquare,
+  Folder,
+  GitBranch,
+  Info,
+  Keyboard,
+  MessagesSquare,
+  Mic,
+  Plug,
+  Search,
+  Server,
+  SlidersHorizontal,
+  Volume2,
+  Wrench,
+  type LucideIcon,
+} from "lucide-react";
+import { McpPage } from "../mcp/McpPage";
+import { useSource } from "../sessions/data";
+import { Button } from "@base-ui/react/button";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { findSettings, openSetting } from "./search";
+import { revealSetting, settingControl } from "./reveal";
+import {
+  closeSettings,
+  focusAfterClose,
+  getOverlays,
+  openSettings,
+  showSettingsPage,
+  useOverlays,
+  type SettingsPage,
+} from "../shell/overlays";
+import { AgentTools } from "./AgentTools";
+import { AgentsPage } from "../agents/Agents";
+import { cx } from "../ui/classes";
+import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
+import { IconButton } from "../ui/IconButton";
+import { ConnectionsPage } from "./ConnectionsPage";
+import { DictationPage } from "./DictationPage";
+import { WordListPage } from "./WordListPage";
+import { ReadAloudPage } from "./ReadAloudPage";
+import { ConversationPage } from "./ConversationPage";
+import { AboutPage } from "./AboutPage";
+import { HelpDialogs } from "../help/HelpMenu";
+import { LicencesPage, OwnLicencePage } from "../licences/LicencesPage";
+import { GeneralPage } from "./GeneralPage";
+import { WorktreesPage } from "./MachineWorktrees";
+import { NotificationsPage } from "./NotificationsPage";
+import { addProjectButtonMark, ProjectsPage } from "./ProjectsPage";
+import { scopeMark } from "./MachineCaption";
+import { SessionsPage } from "./SessionsPage";
+import { ShortcutsPage } from "./ShortcutsPage";
+
+interface PageEntry {
+  id: SettingsPage;
+  icon: LucideIcon;
+  title: string;
+  render: () => React.ReactNode;
+}
+
+interface Category {
+  title: string;
+  pages: readonly PageEntry[];
+}
+
+/**
+ * The categories in order. A category with no pages is not shown, and one with no title shows
+ * its pages without a heading, apart from the categories above it.
+ */
+export const settingsCategories: readonly Category[] = [
+  {
+    title: "App",
+    pages: [
+      { id: "general", icon: SlidersHorizontal, title: "General", render: () => <GeneralPage /> },
+      {
+        id: "notifications",
+        icon: Bell,
+        title: "Notifications",
+        render: () => <NotificationsPage />,
+      },
+      {
+        id: "shortcuts",
+        icon: Keyboard,
+        title: "Keyboard shortcuts",
+        render: () => <ShortcutsPage />,
+      },
+    ],
+  },
+  {
+    title: "Voice",
+    pages: [
+      { id: "dictation", icon: Mic, title: "Dictation", render: () => <DictationPage /> },
+      { id: "word-list", icon: BookA, title: "Word list", render: () => <WordListPage /> },
+      { id: "read-aloud", icon: Volume2, title: "Read aloud", render: () => <ReadAloudPage /> },
+      {
+        id: "conversation",
+        icon: AudioWaveform,
+        title: "Voice conversation",
+        render: () => <ConversationPage />,
+      },
+    ],
+  },
+  {
+    title: "Workspace",
+    pages: [
+      { id: "projects", icon: Folder, title: "Projects", render: () => <ProjectsPage /> },
+      { id: "worktrees", icon: GitBranch, title: "Worktrees", render: () => <WorktreesPage /> },
+      { id: "connections", icon: Server, title: "Connections", render: () => <ConnectionsPage /> },
+    ],
+  },
+  {
+    title: "Agents",
+    pages: [
+      { id: "agents", icon: BotMessageSquare, title: "Agents", render: () => <AgentsPage /> },
+      { id: "sessions", icon: MessagesSquare, title: "Sessions", render: () => <SessionsPage /> },
+      { id: "mcp", icon: Plug, title: "MCP servers", render: () => <McpPage /> },
+      { id: "agent-tools", icon: Wrench, title: "Agent tools", render: () => <AgentTools /> },
+    ],
+  },
+  {
+    title: "",
+    pages: [{ id: "about", icon: Info, title: "About", render: () => <AboutPage /> }],
+  },
+];
+
+const pageColumn = "mx-auto w-full max-w-[920px]";
+const pages = settingsCategories.flatMap((category) => category.pages);
+
+/** A page that a row of another page opens. It is not in the side list. */
+const innerPages = [
+  {
+    id: "licence",
+    title: "Licence",
+    render: () => <OwnLicencePage />,
+    parent: { id: "about", title: "About" },
+  },
+  {
+    id: "licences",
+    title: "Open source licences",
+    render: () => <LicencesPage />,
+    parent: { id: "about", title: "About" },
+  },
+] as const;
+
+export function SettingsWindow() {
+  const { settings, setting } = useOverlays();
+  const source = useSource();
+  const [lastPage, setLastPage] = useState<SettingsPage>(settings ?? "general");
+  if (settings !== null && settings !== lastPage) setLastPage(settings);
+  const shown = settings ?? lastPage;
+  const inner = innerPages.find((entry) => entry.id === shown);
+  const page = inner ?? pages.find((entry) => entry.id === shown) ?? pages[0]!;
+  const popup = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!setting) return;
+    return revealSetting(() => content.current, setting.name);
+  }, [setting]);
+  const onScope = useRef(false);
+  useLayoutEffect(() => {
+    if (popup.current?.contains(document.activeElement)) return;
+    if (onScope.current) popup.current?.querySelector<HTMLElement>(`[${scopeMark}]`)?.focus();
+  }, [source]);
+  const initialFocus = () => {
+    const wanted = getOverlays().setting;
+    if (wanted) return settingControl(popup.current, wanted.name) ?? true;
+    if (!getOverlays().focusAddProject) return true;
+    return popup.current?.querySelector<HTMLElement>(`[${addProjectButtonMark}]`) ?? true;
+  };
+  return (
+    <DialogFrame
+      ref={popup}
+      initialFocus={initialFocus}
+      open={settings !== null}
+      onOpenChange={(open) => {
+        if (!open) closeSettings();
+      }}
+      finalFocus={focusAfterClose}
+      className="settings-layer flex-row overflow-hidden"
+    >
+      <SettingsSidebar page={inner?.parent.id ?? page.id} />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="relative flex h-11 shrink-0 items-center px-5.5">
+          <div className={cx(pageColumn, "flex items-center gap-1.5 pr-8")}>
+            {inner && (
+              <IconButton
+                autoFocus
+                label={`Back to ${inner.parent.title}`}
+                icon={<ArrowLeft aria-hidden />}
+                onClick={() => openSettings(inner.parent.id, inner.title)}
+              />
+            )}
+            <DialogTitle className="truncate text-title">{page.title}</DialogTitle>
+          </div>
+          <div className="absolute right-2.5">
+            <DialogCloseButton />
+          </div>
+        </div>
+        <div
+          ref={content}
+          key={page.id === "connections" ? page.id : source.routeKey}
+          className="min-h-0 flex-1 overflow-y-auto px-5.5 py-2"
+          onFocus={({ currentTarget, target }) => {
+            if (currentTarget.contains(target)) onScope.current = target.hasAttribute(scopeMark);
+          }}
+        >
+          <div className={pageColumn}>
+            {setting?.because ? (
+              <p className="py-1.5 text-small text-muted">{setting.because}</p>
+            ) : null}
+            {page.render()}
+          </div>
+        </div>
+      </div>
+      <HelpDialogs inSettings />
+    </DialogFrame>
+  );
+}
+
+function SettingsSidebar({ page }: { page: SettingsPage }) {
+  const [query, setQuery] = useState("");
+  const terms = query.trim().toLowerCase().split(/\s+/);
+  const items = findSettings(query);
+  const categories = settingsCategories
+    .map((category) => ({
+      ...category,
+      pages: category.pages.filter((entry) => {
+        const text = [category.title, entry.title, searchTerms[entry.id]].join(" ").toLowerCase();
+        return (
+          terms.every((term) => text.includes(term)) || items.some((item) => item.page === entry.id)
+        );
+      }),
+    }))
+    .filter((category) => category.pages.length);
+  return (
+    <nav
+      aria-label="Settings pages"
+      className="flex w-[224px] shrink-0 flex-col gap-2 overflow-hidden  bg-surface px-2.5 py-1.5"
+    >
+      <label className="flex h-8 shrink-0 items-center gap-2 rounded-lg border border-line bg-elevated px-2.5 text-small text-muted focus-within:border-accent-border">
+        <Search aria-hidden className="size-3.5 shrink-0" />
+        <input
+          type="search"
+          aria-label="Search settings"
+          placeholder="Search settings…"
+          className="min-w-0 flex-1 bg-transparent text-primary outline-none placeholder:text-muted"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "Escape" && query) {
+              event.preventDefault();
+              event.stopPropagation();
+              setQuery("");
+            }
+            if (event.key !== "Enter") return;
+            const page = categories[0]?.pages[0];
+            const item = items.find((entry) => entry.page === page?.id);
+            if (item) openSetting(item);
+            else if (page) showSettingsPage(page.id);
+          }}
+        />
+      </label>
+      <div className="flex min-h-0 flex-col gap-2 overflow-y-auto">
+        {!categories.length && (
+          <p role="status" className="px-2.5 text-small text-muted">
+            No matching settings
+          </p>
+        )}
+        {categories.map((category) => (
+          <div
+            key={category.title}
+            className={cx("flex flex-col", !category.title && "border-t border-line pt-2")}
+          >
+            {category.title && (
+              <h2 className="px-2.5 pb-1 text-micro text-subtle uppercase">{category.title}</h2>
+            )}
+            <ul className="flex flex-col gap-0.5">
+              {category.pages.map((entry) => (
+                <li key={entry.id}>
+                  <Button
+                    aria-current={entry.id === page ? "page" : undefined}
+                    onClick={() => showSettingsPage(entry.id)}
+                    className={cx(
+                      "flex h-7.5 w-full items-center gap-2 rounded-md border border-transparent px-2.5",
+                      "text-left text-ui text-muted transition-colors select-none hover:text-primary",
+                      "aria-[current=page]:border-line aria-[current=page]:bg-active aria-[current=page]:text-primary",
+                    )}
+                  >
+                    <entry.icon aria-hidden className="size-3.5 shrink-0 stroke-[1.75]" />
+                    <span className="min-w-0 truncate">{entry.title}</span>
+                  </Button>
+                  {items.some((item) => item.page === entry.id) && (
+                    <ul aria-label={`Settings on ${entry.title}`} className="flex flex-col">
+                      {items
+                        .filter((item) => item.page === entry.id)
+                        .map((item) => (
+                          <li key={item.name}>
+                            <Button
+                              onClick={() => openSetting(item)}
+                              className="flex min-h-7 w-full items-center rounded-md py-1 pr-2.5 pl-5 text-left text-small text-muted hover:bg-hover hover:text-primary"
+                            >
+                              {item.name}
+                            </Button>
+                          </li>
+                        ))}
+                    </ul>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </nav>
+  );
+}
+
+const searchTerms: Partial<Record<SettingsPage, string>> = {
+  general:
+    "appearance theme colour color mode light dark font ui scale sidebar group sessions icon lists project agent entries order hide forge bots automations",
+  notifications: "alert sound badge icon approval question finished failed test",
+  shortcuts: "keyboard hotkeys keys",
+  dictation: "microphone speech input shortcut mode engine transcription models",
+  "word-list": "vocabulary terms",
+  "read-aloud": "speech voice speak listen text to speech tts kokoro speed code blocks sample",
+  conversation: "voice conversation talk pause answers read full first part",
+  projects: "trust default project trust new projects folders",
+  worktrees:
+    "worktree fetch folder branch prefix branch name semantic custom instructions cleanup clean up remove merged unused",
+  connections:
+    "machines computers rename name local remote ssh access port forwarding windows android pair",
+  agents: "install sign in",
+  sessions:
+    "agent model thinking level fast automatic permission mode default new sessions usage limit reset continue snooze",
+  mcp: "servers tools",
+  "agent-tools": "subagent limits nesting agent access",
+  about: "version update updates releases check for updates",
+};

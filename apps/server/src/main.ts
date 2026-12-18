@@ -1,0 +1,50 @@
+import { argv } from "node:process";
+
+const [command, ...args] = argv.slice(2);
+
+if (command === "attach") {
+  const { runAttach } = await import("./attach.ts");
+  await runAttach(args);
+} else {
+  const [
+    { checkCacheMs },
+    { loginShellReader },
+    { agents },
+    { runCli },
+    { systemHostName },
+    { modelList },
+    { createHandlers },
+    { migrations },
+    { maxProjects },
+    { idleCloseMs, maxSessions },
+    { firstTools },
+  ] = await Promise.all([
+    import("./agent-checks.ts"),
+    import("./agent-environment.ts"),
+    import("./agents.ts"),
+    import("./cli.ts"),
+    import("./machine.ts"),
+    import("./dictation/models.ts"),
+    import("./methods.ts"),
+    import("./migrations.ts"),
+    import("./projects.ts"),
+    import("./sessions.ts"),
+    import("./tools/first-tools.ts"),
+  ]);
+  await runCli(argv.slice(2), {
+    migrations,
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs,
+        checkCacheMs,
+        adapters: agents,
+        environment: loginShellReader,
+        dictation: { list: modelList, program: () => ({ backend: "real" }) },
+        serviceManager: true,
+        tools: firstTools(),
+      }),
+    hostName: systemHostName,
+  });
+}

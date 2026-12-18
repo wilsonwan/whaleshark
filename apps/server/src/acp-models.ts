@@ -1,0 +1,280 @@
+import { RequestError } from "@agentclientprotocol/sdk";
+import {
+  agentModelSchema,
+  maxModels,
+  maxThinkingLevels,
+  maxModelDescriptionLength,
+  maxModelNameLength,
+  maxThinkingLevelNameLength,
+  modelIdSchema,
+  thinkingLevelIdSchema,
+  type AgentModel,
+  type ThinkingLevel,
+} from "@whaleshark/protocol";
+import type { ModelSwitch } from "./adapter.ts";
+import { readId } from "./acp-answers.ts";
+import type { AcpHooks } from "./acp-hooks.ts";
+import type { AcpLink } from "./acp-stream.ts";
+import { acpTexts } from "./acp-texts.ts";
+import { isObject, type Fields } from "./acp-updates.ts";
+import { cutString } from "./item-size.ts";
+
+function selector(options: unknown[], category: string) {
+  const matches = options.filter(
+    (row): row is Fields => isObject(row) && row.category === category,
+  );
+  if (!matches.length) return;
+  const [row] = matches;
+  const id = readId(row?.id);
+  if (
+    !row ||
+    matches.length !== 1 ||
+    row.type !== "select" ||
+    !Array.isArray(row.options) ||
+    !id ||
+    options.some((other) => other !== row && isObject(other) && other.id === id)
+  )
+    return null;
+  return { id, current: row.currentValue, options: row.options as unknown[] };
+}
+
+function* entries(options: unknown[]) {
+  for (const row of options) {
+    if (!isObject(row)) continue;
+    if (Array.isArray(row.options)) {
+      for (const child of row.options as unknown[]) if (isObject(child)) yield child;
+    } else yield row;
+  }
+}
+
+export function label(value: unknown, limit: number) {
+  return typeof value === "string" && value
+    ? cutString(value, limit).replace(/\p{Cc}/gu, " ")
+    : null;
+}
+
+export function modelOptions(answer: unknown) {
+  if (!isObject(answer) || !Array.isArray(answer.configOptions)) return;
+  const model = selector(answer.configOptions, "model");
+  const level = selector(answer.configOptions, "thought_level");
+  if (!model) return;
+  const levels: ThinkingLevel[] = [];
+  if (level)
+    for (const entry of entries(level.options)) {
+      const id = thinkingLevelIdSchema.safeParse(entry.value).data;
+      if (id && !levels.some((row) => row.id === id))
+        levels.push({ id, name: label(entry.name, maxThinkingLevelNameLength) ?? id });
+      if (levels.length === maxThinkingLevels) break;
+    }
+  const models: AgentModel[] = [];
+  const ids = new Set<string>();
+  for (const entry of entries(model.options)) {
+    const id = modelIdSchema.safeParse(entry.value).data;
+    if (!id || ids.has(id)) continue;
+    const current = id === model.current;
+    const parsed = agentModelSchema.safeParse({
+      id,
+      name: label(entry.name, maxModelNameLength) ?? id,
+      description: label(entry.description, maxModelDescriptionLength),
+      default: current,
+      thinkingLevels: current ? levels : [],
+      defaultThinkingLevel: current
+        ? (levels.find((row) => row.id === level?.current)?.id ?? null)
+        : null,
+    });
+    if (!parsed.success) continue;
+    models.push(parsed.data);
+    ids.add(id);
+    if (models.length === maxModels) break;
+  }
+  if (!models.length) return;
+  const current = models.find((row) => row.default);
+  return {
+    models,
+    modelId: model.id,
+    levelId: level?.id,
+    current,
+    ambiguous: level === null || (!!level && !current?.defaultThinkingLevel),
+  };
+}
+
+type Options = NonNullable<ReturnType<typeof modelOptions>>;
+type Pair = { model: string; level: string | null };
+
+function effective(state?: Options): Pair | undefined {
+  if (state?.current && !state.ambiguous)
+    return { model: state.current.id, level: state.current.defaultThinkingLevel };
+}
+
+function omitsModelOptions(answer: unknown) {
+  return (
+    isObject(answer) &&
+    Array.isArray(answer.configOptions) &&
+    !answer.configOptions.some(
+      (row: unknown) =>
+        isObject(row) && (row.category === "model" || row.category === "thought_level"),
+    )
+  );
+}
+
+export class AcpModels {
+  readonly #hooks: AcpHooks;
+  readonly #show: (id?: string, name?: string) => void;
+  #state?: Options;
+  #initial?: Pair;
+  #catalog?: AgentModel[];
+  #selectedDefault?: Pair;
+  #check?: (state: Options | undefined, answer: unknown) => void;
+
+  constructor(hooks: AcpHooks, show: (id?: string, name?: string) => void) {
+    this.#hooks = hooks;
+    this.#show = show;
+  }
+
+  initialize(reply: unknown) {
+    this.#catalog = this.#hooks.initializeModels?.(reply);
+  }
+
+  get resetOnResume() {
+    return !this.#hooks.sessionModelDefaults || this.#catalog?.some((row) => row.default);
+  }
+
+  get selection() {
+    return effective(this.#state);
+  }
+
+  observe(answer: unknown, fresh = false) {
+    const state = modelOptions(answer);
+    this.#state = state;
+    if (fresh) this.#initial = effective(state);
+    const model = state?.current;
+    this.#show(model?.id, model?.name);
+    this.#check?.(state, answer);
+  }
+
+  async change(
+    model: string | null,
+    level: string | null,
+    link: AcpLink,
+    sessionId: string,
+    policy: (answer: Fields) => boolean,
+    fail: () => void,
+  ): Promise<ModelSwitch> {
+    const text = acpTexts.modelRefused(this.#hooks.name);
+    const refused = { outcome: "refused", text } as const;
+    const failed = { outcome: "failed", text } as const;
+    const prior = effective(this.#state);
+    const target =
+      model ??
+      this.#catalog?.find((row) => row.default)?.id ??
+      this.#initial?.model ??
+      this.#hooks.defaults?.model;
+    if (!prior || !target || !this.#state?.models.some((row) => row.id === target)) return refused;
+    const desired =
+      level ??
+      this.#catalog?.find((row) => row.id === target)?.defaultThinkingLevel ??
+      (this.#initial?.model === target
+        ? this.#initial.level
+        : this.#selectedDefault?.model === target
+          ? this.#selectedDefault.level
+          : this.#hooks.defaults?.level(target));
+    if (
+      this.#hooks.sessionModelDefaults &&
+      level !== null &&
+      !thinkingLevelIdSchema.safeParse(level).success
+    )
+      return refused;
+    let wrote = false;
+    let uncertain = false;
+    const write = async (
+      configId: string,
+      value: string,
+      expected: { model: string; level?: string },
+    ) => {
+      const before = this.selection;
+      const levelId = this.#state?.levelId;
+      if (!before) return false;
+      let replied = false;
+      let mismatch = false;
+      let selectedLevel: string | null | undefined;
+      this.#check = (state, answer) => {
+        if (!replied && !state && omitsModelOptions(answer)) return;
+        const current = effective(state);
+        if (!current) {
+          mismatch = true;
+          return;
+        }
+        if (!replied && current.model === before.model && current.level === before.level) return;
+        if (current.model !== expected.model) mismatch = true;
+        else if (expected.level !== undefined) mismatch ||= current.level !== expected.level;
+        else if (this.#hooks.sessionModelDefaults) {
+          if (selectedLevel === undefined) selectedLevel = current.level;
+          else mismatch ||= current.level !== selectedLevel;
+        } else mismatch ||= state?.levelId === levelId && current.level !== before.level;
+      };
+      try {
+        await link.request(
+          "session/set_config_option",
+          { sessionId, configId, value },
+          9000,
+          (answer) => {
+            replied = true;
+            if (!isObject(answer) || !Array.isArray(answer.configOptions)) {
+              uncertain = true;
+              return;
+            }
+            this.observe(answer);
+            if (!policy(answer) || !this.selection) uncertain = true;
+          },
+        );
+        wrote = true;
+        await link.settled();
+        return replied && !uncertain && !mismatch && !!this.selection;
+      } catch (error) {
+        if (!(error instanceof RequestError) || (error.code !== -32602 && error.code !== -32601))
+          uncertain = true;
+        else {
+          await link.settled();
+          const current = effective(this.#state);
+          if (!current) uncertain = true;
+          else if (current.model !== prior.model || current.level !== prior.level) wrote = true;
+        }
+        return false;
+      } finally {
+        this.#check = undefined;
+      }
+    };
+    const apply = async (id: string, thinking: string | null | undefined) => {
+      const state = this.#state;
+      if (!state) return false;
+      const changed = state.current?.id !== id;
+      if (
+        changed &&
+        (!(await write(state.modelId, id, { model: id })) || this.#state?.modelId !== state.modelId)
+      )
+        return false;
+      const next = this.#state;
+      if (!next?.current || next.current.id !== id || next.ambiguous) return false;
+      const selected = changed && this.#hooks.sessionModelDefaults === true;
+      if (selected) this.#selectedDefault = effective(next);
+      if (thinking === undefined) return !next.levelId || selected;
+      if (next.current.defaultThinkingLevel === thinking) return true;
+      if (
+        !thinking ||
+        !next.levelId ||
+        !next.current.thinkingLevels.some((row) => row.id === thinking)
+      )
+        return false;
+      return (
+        (await write(next.levelId, thinking, { model: id, level: thinking })) &&
+        this.#state?.levelId === next.levelId
+      );
+    };
+    if (await apply(target, desired)) return { outcome: "switched" };
+    if (uncertain || (wrote && !(await apply(prior.model, prior.level)))) {
+      fail();
+      return failed;
+    }
+    return refused;
+  }
+}

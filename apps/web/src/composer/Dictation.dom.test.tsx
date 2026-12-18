@@ -1,0 +1,1023 @@
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import {
+  browserMicrophone,
+  loadMicrophone,
+  microphoneKey,
+  type Microphone,
+} from "../dictation/microphone";
+import { createMockDictationSource } from "../dictation/mock-source";
+import { chooseSpeechMachine, chooseSpeechUse } from "../dictation/place";
+import { saveShortcutMode } from "../dictation/shortcut-mode";
+import { setSendRecordings } from "../dictation/send-recordings";
+import { createWorkspace } from "../machines/workspace";
+import { createMockSource } from "../sessions/mock";
+import { failed, ok, type Outcome } from "../sessions/project-actions";
+import { openSettings } from "../shell/overlays";
+import { createAgentSource, deferred, openSession } from "../test/agents";
+import { renderApp } from "../test/app";
+import { machinesConnected } from "../test/connections";
+import { project, session } from "../test/sessions";
+import { setDraft } from "./drafts";
+
+const field = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
+const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+const bar = () => screen.getByRole("region", { name: "Dictation" });
+const idle = () => expect(screen.queryByRole("region", { name: "Dictation" })).toBeNull();
+const click = async (name: string) =>
+  act(async () => {
+    fireEvent.click(button(name));
+  });
+const down = (repeat = false) =>
+  fireEvent.keyDown(window, { key: "D", code: "KeyD", ctrlKey: true, shiftKey: true, repeat });
+const press = async () =>
+  act(async () => {
+    down();
+  });
+const enter = async () =>
+  act(async () => {
+    fireEvent.keyDown(field(), { key: "Enter" });
+  });
+const escape = () => fireEvent.keyDown(field(), { key: "Escape" });
+const change = (text: string) => fireEvent.change(field(), { target: { value: text } });
+const live = () => screen.queryByRole("group", { name: "Live text" });
+const announced = () =>
+  Array.from(document.querySelectorAll('[aria-live="polite"]'))
+    .map((node) => node.textContent)
+    .join(" ");
+
+async function setup(pieces: string[] = ["Hello", "world"]) {
+  const source = createAgentSource({ sessions: [session("a"), session("b")] });
+  const ticks = new Set<() => void>();
+  let chunk: (samples: Int16Array) => void;
+  let unplug: () => void;
+  const release = vi.fn(async () => {});
+  const start = vi.fn<Microphone["start"]>(async (_device, emit, unplugged) => {
+    chunk = emit;
+    unplug = unplugged;
+    return release;
+  });
+  const dictation = createMockDictationSource({
+    pieces,
+    ticker: (tick) => {
+      ticks.add(tick);
+      return () => ticks.delete(tick);
+    },
+    microphone: { start, inputs: async () => [], watchInputs: () => () => {} },
+  });
+  const send = vi.spyOn(source, "send");
+  const finish = vi.spyOn(dictation, "finish");
+  const cancel = vi.spyOn(dictation, "cancel");
+  const { user } = renderApp({ source, dictation });
+  await openSession();
+  const tick = async (times = 1) =>
+    act(async () => {
+      for (let i = 0; i < times; i++) for (const run of ticks) run();
+    });
+  return {
+    user,
+    source,
+    dictation,
+    tick,
+    send,
+    start,
+    release,
+    finish,
+    cancel,
+    chunk: (samples = new Int16Array(3200)) => chunk(samples),
+    unplug: async () => act(async () => unplug()),
+  };
+}
+
+afterEach(() => {
+  if (vi.isFakeTimers()) act(() => void vi.runOnlyPendingTimers());
+  vi.useRealTimers();
+  setSendRecordings(false);
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+test("every shortcut mode starts and stops as set, a hold survives a machine rename, the palette stops a recording in hold mode, and silence sends nothing", async () => {
+  const { source, start, release, finish, tick, send } = await setup([]);
+  saveShortcutMode("hold");
+  await click("Dictate");
+  expect(bar().textContent).toContain("Listening");
+  await act(async () => {
+    fireEvent.keyDown(window, { key: "k", code: "KeyK", ctrlKey: true });
+  });
+  const dialog = screen.getByRole("dialog", { name: "Command palette" });
+  await act(async () => {
+    fireEvent.click(within(dialog).getByText("Dictate"));
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(bar().textContent).toContain("Transcribing…");
+  await tick();
+  idle();
+  vi.useFakeTimers();
+  const modes = [
+    ["auto", 299, "d", false],
+    ["auto", 300, "Control", true],
+    ["toggle", 500, "Shift", false],
+    ["hold", 10, "blur", true],
+  ] as const;
+  for (const [mode, ms, key, stops] of modes) {
+    start.mockClear();
+    finish.mockClear();
+    saveShortcutMode(mode);
+    button("Search").focus();
+    await press();
+    expect(start).toHaveBeenCalledOnce();
+    down(true);
+    fireEvent.keyUp(window, { key: "e" });
+    act(() => {
+      vi.advanceTimersByTime(ms);
+    });
+    expect(finish).not.toHaveBeenCalled();
+    await act(async () => {
+      if (key === "blur") fireEvent.blur(window);
+      else fireEvent.keyUp(window, { key });
+    });
+    expect(finish).toHaveBeenCalledTimes(stops ? 1 : 0);
+    if (!stops) {
+      await press();
+      await act(async () => {
+        fireEvent.keyUp(window, { key: "d" });
+      });
+    }
+    expect(finish).toHaveBeenCalledOnce();
+    await press();
+    await act(async () => {
+      fireEvent.keyUp(window, { key: "d" });
+    });
+    expect(start).toHaveBeenCalledOnce();
+    expect(finish).toHaveBeenCalledOnce();
+    await tick();
+    idle();
+    expect(field().readOnly).toBe(false);
+  }
+  release.mockClear();
+  finish.mockClear();
+  await press();
+  const current = source.getConnection();
+  if (current.source !== "server") throw new Error("Expected a server");
+  vi.spyOn(source, "getConnection").mockReturnValue({ ...current, machine: "Renamed" });
+  act(() => source.reconnect());
+  expect(release).not.toHaveBeenCalled();
+  await act(async () => {
+    fireEvent.keyUp(window, { key: "Control" });
+  });
+  expect(release).toHaveBeenCalledOnce();
+  expect(finish).toHaveBeenCalledOnce();
+  await tick();
+  idle();
+  await click("Dictate");
+  await enter();
+  await tick();
+  expect(send).not.toHaveBeenCalled();
+  idle();
+});
+
+test("the button toggles and each pause replaces the saved selection then advances the caret", async () => {
+  const { tick, release, start } = await setup(["First", ",", "second"]);
+  localStorage.setItem(microphoneKey, "usb");
+  change("/fix @file old.next");
+  field().setSelectionRange(11, 14);
+  field().scrollTop = 17;
+  await click("Dictate");
+  expect(start.mock.calls[0]?.[0]).toBe("usb");
+  expect(button("Dictate").getAttribute("aria-pressed")).toBe("true");
+  expect(field().readOnly).toBe(true);
+  expect([field().selectionStart, field().selectionEnd]).toEqual([11, 14]);
+  field().setSelectionRange(0, 0);
+  await tick();
+  expect(field().value).toBe("/fix @file First.next");
+  expect(field().scrollTop).toBe(17);
+  await tick();
+  expect(field().value).toBe("/fix @file First,.next");
+  await click("Dictate");
+  expect(release).toHaveBeenCalledOnce();
+  expect(field().readOnly).toBe(true);
+  expect(button("Dictate").getAttribute("aria-pressed")).toBe("false");
+  await tick();
+  expect(field().value).toBe("/fix @file First, second.next");
+  expect(field().readOnly).toBe(false);
+  idle();
+});
+
+test("insertion spaces itself from the text around the caret and survives Cancel or Escape until undo", async () => {
+  const { tick, cancel } = await setup();
+  const cases = [
+    ["", 0, "Hello world", "Cancel"],
+    ["onetwo", 3, "one Hello world two", "Escape"],
+    ["\n two", 1, "\nHello world two", "Cancel"],
+  ] as const;
+  for (const [index, [text, at, expected, end]] of cases.entries()) {
+    change(text);
+    field().setSelectionRange(at, at);
+    await click("Dictate");
+    await tick(2);
+    if (end === "Cancel") await click("Cancel");
+    else await act(async () => escape());
+    expect(cancel).toHaveBeenCalledTimes(index + 1);
+    expect(field().value).toBe(expected);
+    idle();
+    fireEvent.keyDown(field(), { key: "z", ctrlKey: true });
+    expect(field().value).toBe(text);
+  }
+});
+
+test("only stable pieces are inserted and neither elapsed time nor live text is announced", async () => {
+  const { tick, dictation } = await setup(["Stable phrase"]);
+  vi.useFakeTimers();
+  dictation.update({ model: "parakeet-unified-en", engine: { state: "starting" } });
+  await click("Dictate");
+  expect(announced()).toContain("Loading Parakeet Unified English…");
+  act(() => dictation.update({ engine: { state: "loading" } }));
+  expect(bar().textContent).toContain("Loading");
+  act(() => dictation.update({ engine: { state: "ready" } }));
+  act(() => {
+    vi.advanceTimersByTime(4100);
+  });
+  expect(bar().textContent).toContain("Listening · Parakeet Unified English · test machine");
+  expect(bar().textContent).toContain("0:04");
+  await tick();
+  expect(live()?.textContent).toContain("Stable phrase");
+  expect(announced()).toContain("Listening");
+  expect(announced()).not.toMatch(/0:04|Stable/);
+  expect(field().value).toBe("");
+  act(() =>
+    dictation.emit({
+      name: "dictation.preview",
+      data: { dictation: "sample-1", piece: 0, committed: "", tentative: "" },
+    }),
+  );
+  expect(live()).toBeNull();
+  expect(field().value).toBe("");
+  await tick();
+  expect(live()).toBeNull();
+  expect(field().value).toBe("Stable phrase");
+  await click("Stop");
+  expect(announced()).toContain("Transcribing…");
+  await tick();
+  idle();
+});
+
+test("Send finishes first and sends once, but a worktree or agent change meanwhile leaves the draft and a stuck finish times out", async () => {
+  const { send, finish, cancel, tick, source } = await setup();
+  const branch = "ws/topic";
+  await click("Dictate");
+  await tick();
+  await click("Send");
+  await enter();
+  await act(async () => {
+    fireEvent.keyDown(field(), { key: "Enter", altKey: true });
+  });
+  expect(button("Finishing dictation…").disabled).toBe(true);
+  expect(finish).toHaveBeenCalledOnce();
+  expect(send).not.toHaveBeenCalled();
+  act(() => source.put({ sessions: [session("a", { model: "small" })] }));
+  await tick();
+  expect(send).toHaveBeenCalledExactlyOnceWith("a", "Hello world", "start");
+  expect(field().value).toBe("");
+  idle();
+  const changes = [
+    [{ worktree: { branch, state: "ready" } }, [{ worktree: { branch, state: "missing" } }]],
+    [{}, [{ agent: "other" }, {}]],
+  ] as const;
+  for (const [before, during] of changes) {
+    change("");
+    act(() => source.put({ sessions: [session("a", before)] }));
+    await click("Dictate");
+    await tick();
+    await enter();
+    for (const fields of during) act(() => source.put({ sessions: [session("a", fields)] }));
+    await tick();
+    expect(send).toHaveBeenCalledOnce();
+    expect(field().value).toBe("Hello world");
+  }
+  change("");
+  vi.useFakeTimers();
+  await click("Dictate");
+  await tick();
+  await enter();
+  act(() => {
+    vi.advanceTimersByTime(69999);
+  });
+  expect(field().readOnly).toBe(true);
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(bar().textContent).toContain("Dictation did not finish in time.");
+  await tick();
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(send).toHaveBeenCalledOnce();
+  expect(field().value).toBe("Hello");
+  expect(field().readOnly).toBe(false);
+});
+
+test("first use downloads with progress, survives a failed cancel, then waits for a fresh start", async () => {
+  const { tick, start, dictation } = await setup();
+  await dictation.deleteModel("cohere-2-nano");
+  await press();
+  expect(bar().textContent).toContain(
+    "Cohere Transcribe 2 Nano is not downloaded on test machine.",
+  );
+  expect(button("Choose another")).toBeTruthy();
+  await click("Download");
+  await tick(4);
+  expect(bar().textContent).toContain("Downloading Cohere Transcribe 2 Nano: 40% of 528 MB");
+  const reply = deferred<Outcome<void>>();
+  vi.spyOn(dictation, "cancelDownload").mockReturnValueOnce(reply.promise);
+  await click("Cancel");
+  expect(bar().textContent).toContain("Downloading");
+  await act(async () => reply.resolve(failed("Could not cancel")));
+  await tick();
+  expect(bar().textContent).toContain("50%");
+  expect(bar().textContent).toContain("Could not cancel");
+  expect(announced()).toContain("Could not cancel");
+  await click("Cancel");
+  idle();
+  await click("Dictate");
+  await click("Download");
+  await tick(10);
+  expect(announced()).toContain("Ready. Press Ctrl+Shift+D to dictate.");
+  expect(start).not.toHaveBeenCalled();
+  await click("Dictate");
+  expect(start).toHaveBeenCalledOnce();
+  escape();
+});
+
+test("a microphone that fails to start or a busy machine never starts the server and says why", async () => {
+  const { dictation, start, release } = await setup();
+  const begin = vi.spyOn(dictation, "begin");
+  const denied = vi
+    .fn<() => Promise<boolean>>()
+    .mockResolvedValueOnce(true)
+    .mockRejectedValueOnce(new Error("no answer"))
+    .mockResolvedValue(false);
+  Object.assign(dictation, { microphoneDenied: denied });
+  await click("Dictate");
+  expect(denied).not.toHaveBeenCalled();
+  await act(async () => escape());
+  begin.mockClear();
+  const failures = [
+    [
+      "NotFoundError",
+      "Windows blocks the microphone for desktop apps. Turn on Settings, Privacy & security, Microphone, Let desktop apps access your microphone.",
+    ],
+    ["NotFoundError", "No microphone found."],
+    [
+      "NotAllowedError",
+      "The microphone is blocked. Allow it in the system's privacy settings and try again.",
+    ],
+  ] as const;
+  for (const [name, message] of failures) {
+    start.mockRejectedValueOnce(new DOMException("no", name));
+    await click("Dictate");
+    expect(announced()).toContain(message);
+    expect(field().readOnly).toBe(false);
+    await click("Dismiss");
+  }
+  expect(denied).toHaveBeenCalledTimes(3);
+  expect(begin).not.toHaveBeenCalled();
+  start.mockClear();
+  release.mockClear();
+  act(() => dictation.update({ dictating: true }));
+  await click("Dictate");
+  expect(start).not.toHaveBeenCalled();
+  expect(announced()).toContain("Dictation is in use on test machine");
+  await click("Dismiss");
+  act(() => dictation.update({ dictating: false }));
+  begin.mockResolvedValueOnce(failed("busy", "dictation_busy"));
+  await click("Dictate");
+  expect(start).toHaveBeenCalledOnce();
+  expect(bar().textContent).toContain("Dictation is in use on test machine");
+  expect(release).toHaveBeenCalledOnce();
+});
+
+test("before begin replies, samples queue in order and never enter browser storage", async () => {
+  const { dictation, chunk } = await setup();
+  const open = vi.fn();
+  vi.stubGlobal("indexedDB", { open });
+  const ready = deferred<Outcome<{ dictation: string; model: string; liveText: boolean }>>();
+  vi.spyOn(dictation, "begin").mockReturnValueOnce(ready.promise);
+  const audio = vi.spyOn(dictation, "audio");
+  await click("Dictate");
+  const signature = "r86-pcm-DvY42k";
+  const bytes = Uint8Array.from(signature, (c) => c.charCodeAt(0));
+  chunk(new Int16Array(bytes.buffer));
+  chunk(new Int16Array([1, -1]));
+  expect(audio).not.toHaveBeenCalled();
+  await act(async () =>
+    ready.resolve(ok({ dictation: "mine", model: "cohere-2-nano", liveText: false })),
+  );
+  expect(audio.mock.calls.map(([data]) => data)).toEqual([
+    { dictation: "mine", seq: 0, pcm: btoa(signature) },
+    { dictation: "mine", seq: 1, pcm: "AQD//w==" },
+  ]);
+  escape();
+  for (const storage of [localStorage, sessionStorage]) {
+    for (const form of [signature, btoa(signature), bytes.toString()])
+      expect(JSON.stringify(storage)).not.toContain(form);
+  }
+  expect(open).not.toHaveBeenCalled();
+});
+
+async function cloudSetup() {
+  const context = await setup();
+  const { dictation } = context;
+  await act(async () => {
+    await dictation.configure({ provider: "groq", model: "cohere-2", cloudFallback: true });
+    await dictation.consent({ provider: "groq", given: true });
+    await dictation.setKey({ provider: "groq", key: "dummy" });
+  });
+  chooseSpeechUse("local", { cloud: true, provider: "groq" });
+  return { ...context, download: vi.spyOn(dictation, "download") };
+}
+
+test("cloud skips the local download, uses the actual provider and sends once, a withdrawn consent drops delivery, and a missing key leads to settings", async () => {
+  const { dictation, download, tick, send, finish, chunk, release } = await cloudSetup();
+  const audio = vi.spyOn(dictation, "audio");
+  const begin = dictation.begin;
+  const wait = deferred<void>();
+  dictation.begin = async (listener, params) => {
+    await wait.promise;
+    const result = await begin(listener, params);
+    if (result.ok) result.value.model = "cloud.xai";
+    return result;
+  };
+  change("Start end");
+  field().setSelectionRange(5, 5);
+  await click("Dictate");
+  expect(bar().textContent).toContain("Groq (cloud)");
+  chunk();
+  expect(audio).not.toHaveBeenCalled();
+  await act(async () => wait.resolve());
+  expect(audio).toHaveBeenCalledOnce();
+  expect(bar().textContent).toContain("xAI (cloud)");
+  act(() =>
+    dictation.emit({
+      name: "dictation.preview",
+      data: { dictation: "sample-1", piece: 0, committed: "No", tentative: "preview" },
+    }),
+  );
+  expect(live()).toBeNull();
+  await tick();
+  expect(field().value).toBe("Start Hello end");
+  await enter();
+  await enter();
+  expect(finish).toHaveBeenCalledOnce();
+  expect(send).not.toHaveBeenCalled();
+  await tick();
+  expect(send).toHaveBeenCalledExactlyOnceWith("a", "Start Hello world end", "start");
+  await click("Dictate");
+  await tick();
+  await enter();
+  await act(async () => {
+    await dictation.consent({ provider: "groq", given: false });
+  });
+  idle();
+  await tick();
+  expect(field().value).toBe("Hello");
+  expect(send).toHaveBeenCalledOnce();
+  await act(async () => {
+    await dictation.consent({ provider: "groq", given: true });
+  });
+  release.mockClear();
+  audio.mockClear();
+  dictation.begin = async () => {
+    chunk();
+    return failed("No\u0000 access." + "🐳".repeat(301), "cloud_key_missing");
+  };
+  await click("Dictate");
+  expect(release).toHaveBeenCalledOnce();
+  expect(audio).not.toHaveBeenCalled();
+  expect(announced()).toContain("No access." + "🐳".repeat(290));
+  expect(announced()).not.toContain("🐳".repeat(291));
+  await click("Dictation settings");
+  expect(await screen.findByRole("dialog", { name: "Dictation" })).toBeTruthy();
+  expect(download).not.toHaveBeenCalled();
+});
+
+test("fallback lasts for the recording and the notice lasts for five seconds", async () => {
+  const { dictation, tick, send } = await cloudSetup();
+  await act(async () => {
+    await dictation.configure({ model: "cohere-2-nano" });
+  });
+  vi.useFakeTimers();
+  await click("Dictate");
+  const text = "Using local.";
+  act(() => dictation.emit({ name: "dictation.notice", data: { dictation: "sample-1", text } }));
+  expect(bar().textContent).toContain("Cohere Transcribe 2 Nano");
+  expect(bar().textContent).not.toContain("(cloud)");
+  expect(bar().textContent).toContain(text);
+  act(() => {
+    vi.advanceTimersByTime(4999);
+  });
+  expect(announced()).toContain(text);
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(bar().textContent).not.toContain(text);
+  expect(bar().textContent).toContain("Cohere Transcribe 2 Nano");
+  expect(dictation.state()).toMatchObject({ state: { cloud: { provider: "groq" } } });
+  await tick();
+  await enter();
+  await tick();
+  expect(send).toHaveBeenCalledExactlyOnceWith("a", "Hello world", "start");
+});
+
+const suggestion = () => screen.queryByRole("region", { name: "Word list suggestion" });
+const revised = (piece: number, text: string, dictation = "sample-1") => ({
+  name: "dictation.revised" as const,
+  data: { dictation, piece, text },
+});
+const cleanUp = { revised: 1, unchanged: 0, discarded: 1, skipped: 1, failure: null };
+
+test("revise a piece once, keep the preview, caret, scroll and surrounding punctuation", async () => {
+  const { dictation, tick } = await setup(["first", "second"]);
+  act(() => dictation.update({ model: "parakeet-unified-en" }));
+  change("beforeafter");
+  field().setSelectionRange(6, 6);
+  field().scrollTop = 17;
+  await click("Dictate");
+  await tick(4);
+  act(() => {
+    dictation.emit({
+      name: "dictation.preview",
+      data: { dictation: "sample-1", piece: 2, committed: "still", tentative: " speaking" },
+    });
+    dictation.emit(revised(0, ","));
+    dictation.emit(revised(0, "duplicate"));
+    dictation.emit(revised(3, "unknown"));
+    dictation.emit(revised(1, "stale", "other"));
+  });
+  expect(live()?.textContent).toContain("speaking");
+  expect(field().value).toBe("before, second after");
+  expect(field().selectionStart).toBe(14);
+  expect(field().scrollTop).toBe(17);
+  act(() => setDraft("a", "unrelated"));
+  act(() => dictation.emit(revised(1, "changed")));
+  expect(field().value).toBe("unrelated");
+  await click("Cancel");
+  act(() => dictation.emit(revised(1, "late")));
+  expect(field().value).toBe("unrelated");
+});
+
+test("a transcription error and clean-up failure are both visible and earlier revisions remain", async () => {
+  const { dictation, tick, send } = await setup();
+  await click("Dictate");
+  await tick();
+  await enter();
+  act(() => {
+    dictation.emit(revised(0, "Revised"));
+    dictation.emit({
+      name: "dictation.ended",
+      data: {
+        dictation: "sample-1",
+        reason: "failed",
+        message: "No transcription",
+        cleanUp: { ...cleanUp, failure: "Model failed" },
+      },
+    });
+  });
+  expect(bar().textContent).toContain("Model failed");
+  expect(bar().textContent).toContain("No transcription");
+  expect(field().value).toBe("Revised");
+  expect(send).not.toHaveBeenCalled();
+});
+
+async function correct(tick: () => Promise<void>, fixed: string) {
+  await click("Dictate");
+  await act(async () => {
+    fireEvent.click(within(bar()).getByRole("button", { name: "Stop" }));
+  });
+  await tick();
+  change(fixed);
+}
+
+test("undone dictation teaches nothing, queue and steer count once each, dismissal resets the pair and case fixes add only the term", async () => {
+  const { dictation, source, tick, send } = await setup(["Github"]);
+  const read = vi.spyOn(dictation, "wordList");
+  for (let i = 0; i < 2; i++) {
+    change("GitHub");
+    field().select();
+    await click("Dictate");
+    await click("Stop");
+    await tick();
+    fireEvent.keyDown(field(), { key: "z", ctrlKey: true });
+    expect(field().value).toBe("GitHub");
+    await enter();
+  }
+  expect(read).not.toHaveBeenCalled();
+  expect(suggestion()).toBeNull();
+  const add = vi.spyOn(dictation, "addTerm");
+  act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+  for (const action of ["Escape", "Add to word list"]) {
+    await correct(tick, "GitHub");
+    await enter();
+    expect(send).toHaveBeenLastCalledWith("a", "GitHub", "steer");
+    expect(suggestion()).toBeNull();
+    await correct(tick, "GitHub");
+    await act(async () => {
+      fireEvent.keyDown(field(), { key: "Enter", altKey: true });
+    });
+    expect(send).toHaveBeenLastCalledWith("a", "GitHub", "queue");
+    expect(suggestion()?.textContent).toContain("Add GitHub to the word list?");
+    if (action === "Escape") fireEvent.keyDown(button("Dismiss suggestion"), { key: "Escape" });
+    else await click(action);
+    expect(suggestion()).toBeNull();
+  }
+  expect(add).toHaveBeenCalledExactlyOnceWith({ project: null, term: "GitHub", heardAs: [] });
+});
+
+test("only ordinary sends and an accepted write carry a private correction", async () => {
+  const marker = "PrivateMarker346";
+  const original = "PrivateMaker346";
+  const { dictation, tick, send } = await setup([original + " and " + original]);
+  const logs = (["log", "info", "warn", "error", "debug"] as const).map((name) =>
+    vi.spyOn(console, name),
+  );
+  const writes = vi.spyOn(Storage.prototype, "setItem");
+  const calls = (
+    [
+      "wordList",
+      "addTerm",
+      "updateTerm",
+      "removeTerm",
+      "audio",
+      "begin",
+      "finish",
+      "cancel",
+      "configure",
+    ] as const
+  ).map((name) => vi.spyOn(dictation, name));
+  const add = vi.spyOn(dictation, "addHeardAs");
+  try {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    for (const action of ["dismiss", "expire", "accept"]) {
+      await correct(tick, marker + " and " + marker);
+      await enter();
+      expect(suggestion()?.textContent).toContain(marker);
+      expect(add).not.toHaveBeenCalled();
+      if (action === "dismiss") await click("Dismiss suggestion");
+      if (action === "expire")
+        act(() => {
+          vi.advanceTimersByTime(86400000);
+        });
+      if (action === "accept") await click("Add to word list");
+      expect(suggestion()).toBeNull();
+    }
+    expect(add).toHaveBeenCalledExactlyOnceWith({ project: null, term: marker, heardAs: original });
+    expect(send).toHaveBeenCalledTimes(3);
+    const other = JSON.stringify([
+      localStorage,
+      sessionStorage,
+      writes.mock.calls,
+      ...[...logs, ...calls].map((spy) => spy.mock.calls),
+    ]);
+    for (const text of [marker, original]) expect(other).not.toContain(text);
+  } finally {
+    for (const spy of [...logs, writes]) spy.mockRestore();
+  }
+});
+
+describe("sending a recording as it is", () => {
+  const chip = () => screen.getByRole("group", { name: /^Recording\.wav/ });
+
+  async function setupRecording(model: string | null) {
+    const source = createMockSource({
+      projects: [project("p1")],
+      sessions: [session("a", { model })],
+    });
+    const ticks = new Set<() => void>();
+    let chunk: (samples: Int16Array) => void = () => {};
+    const start = vi.fn<Microphone["start"]>(async (_device, emit) => {
+      chunk = emit;
+      return async () => {};
+    });
+    const dictation = createMockDictationSource({
+      pieces: ["Hello", "world"],
+      ticker: (tick) => {
+        ticks.add(tick);
+        return () => ticks.delete(tick);
+      },
+      microphone: { start, inputs: async () => [], watchInputs: () => () => {} },
+    });
+    const send = vi.spyOn(source, "send");
+    const upload = vi.spyOn(source, "uploadRecording");
+    renderApp({ source, dictation });
+    await openSession("a");
+    await screen.findByRole("button", { name: /^(Record|Dictate)$/ });
+    const tick = async () =>
+      act(async () => {
+        for (const run of ticks) run();
+      });
+    const record = async () => {
+      await click("Record");
+      expect(bar().textContent).toContain("Recording to send as it is");
+      await act(async () => chunk(new Int16Array(16_000).fill(4000)));
+      await act(async () => {
+        fireEvent.click(within(bar()).getByRole("button", { name: "Stop" }));
+      });
+      await waitFor(() =>
+        expect(chip().getAttribute("aria-label")).toMatch(/0:01, recording, ready$/),
+      );
+    };
+    return { source, send, upload, start, tick, record };
+  }
+
+  test("with the setting on and a model that hears, stopping attaches the recording, which can be removed, goes only with Send and plays from the conversation", async () => {
+    setSendRecordings(true);
+    const { send, upload, start, record } = await setupRecording("sample-ear");
+    await record();
+    expect(start).toHaveBeenCalledOnce();
+    expect(upload).toHaveBeenCalledOnce();
+    expect(upload.mock.calls[0]![0]).toBe("Recording.wav");
+    expect(within(chip()).getByRole("button", { name: "Play the recording, 0:01" })).toBeTruthy();
+    expect(chip().querySelector("[data-levels]")).not.toBeNull();
+    expect(screen.queryByRole("region", { name: "Dictation" })).toBeNull();
+    await click("Remove Recording.wav");
+    expect(screen.queryByRole("group", { name: /^Recording\.wav/ })).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+
+    await record();
+    change("Listen to this");
+    await enter();
+    expect(send).toHaveBeenCalledWith("a", "Listen to this", "start", [expect.any(String)]);
+
+    const play = vi.fn(async () => {});
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL() {} }),
+    );
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(play);
+    const sent = await waitFor(() => {
+      const articles = screen.getAllByRole("article", { name: "You" });
+      return within(articles.at(-1)!).getByRole("group", { name: /^Recording\.wav, 0:01/ });
+    });
+    await act(async () => {
+      fireEvent.click(within(sent).getByRole("button", { name: "Play the recording, 0:01" }));
+    });
+    expect(play).toHaveBeenCalledOnce();
+    expect(within(sent).getByRole("button", { name: "Pause the recording, 0:01" })).toBeTruthy();
+  });
+
+  test("with the setting off, or a model that cannot hear, the microphone dictates as before", async () => {
+    const { source, upload } = await setupRecording("sample-ear");
+    await click("Dictate");
+    expect(bar().textContent).toContain("Listening");
+    await click("Cancel");
+    act(() => setSendRecordings(true));
+    await act(async () => {
+      await source.setModel("a", null, null);
+    });
+    await click("Dictate");
+    expect(bar().textContent).toContain("Listening");
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  test("a model changed to one that cannot hear says so, holds Send, and turns the recording into text", async () => {
+    setSendRecordings(true);
+    const { source, send, tick, record } = await setupRecording("sample-ear");
+    await record();
+    await act(async () => {
+      await source.setModel("a", null, null);
+    });
+    const notice = await screen.findByRole("status", {
+      name: (_name, element) => !!element.textContent?.includes("cannot hear"),
+    });
+    expect(notice.textContent).toContain("Sample large cannot hear recordings.");
+    expect(button("Dictate")).toBeTruthy();
+    change("Note");
+    await enter();
+    expect(send).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.click(within(notice).getByRole("button", { name: "Turn into text" }));
+    });
+    await waitFor(async () => {
+      await tick();
+      expect(field().value).toBe("Note Hello world");
+      expect(screen.queryByRole("group", { name: /^Recording\.wav/ })).toBeNull();
+    });
+    expect(screen.queryByText(/cannot hear recordings/)).toBeNull();
+  });
+});
+
+describe("where dictation runs", () => {
+  const remote = "000000000001";
+  const id = remote + "/s05";
+
+  function voice() {
+    return createMockDictationSource({
+      ticker: () => () => {},
+      microphone: {
+        start: async () => async () => {},
+        inputs: async () => [],
+        watchInputs: () => () => {},
+      },
+    });
+  }
+
+  async function start() {
+    const workspace = createWorkspace({});
+    renderApp({ workspace });
+    await machinesConnected(workspace.source, 2);
+    const here = voice();
+    const there = voice();
+    workspace.tools.get("local")!.dictation = here;
+    workspace.tools.get(remote)!.dictation = there;
+    const found = workspace.source.getState()!.sessions.find((item) => item.id === id)!;
+    return { workspace, here, there, session: found };
+  }
+
+  test("without a choice, a session elsewhere is dictated on this computer with its project's terms, and Cloud waits for consent", async () => {
+    const { here, there, session: elsewhere } = await start();
+    await there.addTerm({ project: "whaleshark", term: "pytest", heardAs: ["pie test"] });
+    const begin = vi.spyOn(here, "begin");
+    const away = vi.spyOn(there, "begin");
+    await openSession(id);
+    await click("Dictate");
+    await waitFor(() => expect(begin).toHaveBeenCalledOnce());
+    expect(begin.mock.calls[0]?.[1]).toEqual({
+      agent: elsewhere.agent,
+      engine: "local",
+      terms: [{ term: "pytest", heardAs: ["pie test"] }],
+    });
+    expect(away).not.toHaveBeenCalled();
+    expect(bar().textContent).toContain("workstation");
+    await click("Cancel");
+
+    chooseSpeechUse("local", { cloud: true, provider: "openai" });
+    await here.setKey({ provider: "openai", key: "dummy" });
+    await openSession("local/s01");
+    await click("Dictate");
+    await waitFor(() => expect(begin).toHaveBeenCalledTimes(2));
+    expect(begin.mock.calls[1]?.[1]).toMatchObject({ engine: "local" });
+    await click("Cancel");
+    await here.consent({ provider: "openai", given: true });
+    await click("Dictate");
+    await waitFor(() => expect(begin).toHaveBeenCalledTimes(3));
+    expect(begin.mock.calls[2]?.[1]).toMatchObject({ engine: "openai" });
+  });
+
+  test("a chosen connection that is not connected is named, with a way to connect or choose another", async () => {
+    const { workspace, here, there } = await start();
+    chooseSpeechMachine(remote);
+    act(() => there.setUnavailable("not-connected"));
+    const retry = vi.spyOn(workspace.store.desktop, "retry");
+    const begin = vi.spyOn(here, "begin");
+    await openSession("local/s01");
+    await click("Dictate");
+    expect(bar().textContent).toContain("Dictation runs on build-linux, which is not connected.");
+    expect(begin).not.toHaveBeenCalled();
+    await click("Connect");
+    expect(retry).toHaveBeenCalledExactlyOnceWith(remote);
+    await click("Choose another");
+    expect(await screen.findByRole("dialog", { name: "Dictation" })).toBeTruthy();
+  });
+});
+
+describe("the browser microphone", () => {
+  function stubAudio({ addModule = async () => {}, resume = async () => {}, drain = () => {} }) {
+    const close = vi.fn(async () => {});
+    vi.stubGlobal(
+      "AudioContext",
+      class {
+        constructor(options?: AudioContextOptions) {
+          if (options && options.sampleRate !== 16000) throw new Error("Unexpected rate");
+        }
+        close = close;
+        audioWorklet = { addModule };
+        resume = resume;
+        createMediaStreamSource = () => ({ connect: vi.fn() });
+      },
+    );
+    vi.stubGlobal(
+      "AudioWorkletNode",
+      class {
+        port = {
+          onmessage: vi.fn(),
+          close: vi.fn(),
+          postMessage: () => drain.call(this),
+        };
+      },
+    );
+    return close;
+  }
+
+  test("a saved microphone id is opaque and at most 512 characters, and the selector lists labelled inputs and falls back after removal", async () => {
+    for (const length of [512, 513]) {
+      const saved = "a".repeat(length);
+      localStorage.setItem(microphoneKey, saved);
+      expect(loadMicrophone()).toBe(length === 512 ? saved : "");
+    }
+    localStorage.removeItem(microphoneKey);
+    const dictation = createMockDictationSource({ ticker: () => () => {} });
+    let refresh: () => void;
+    dictation.microphone.watchInputs = (listener) => {
+      refresh = listener;
+      return () => {};
+    };
+    const { user } = renderApp({ dictation });
+    act(() => openSettings("dictation"));
+    await screen.findByRole("combobox", { name: "Microphone" });
+    const chooser = () => screen.getByRole("combobox", { name: "Microphone" });
+    expect(chooser().textContent).toBe("System default");
+    dictation.microphone.inputs = async () => [{ value: "opaque", label: "USB microphone" }];
+    await act(async () => refresh());
+    await user.click(chooser());
+    await user.click(await screen.findByRole("option", { name: "USB microphone" }));
+    expect(localStorage.getItem(microphoneKey)).toBe("opaque");
+    expect(chooser().textContent).toBe("USB microphone");
+    dictation.microphone.inputs = async () => [];
+    await act(async () => refresh());
+    expect(chooser().textContent).toBe("System default");
+    expect(screen.getByText(/Saved microphone unavailable/)).toBeTruthy();
+  });
+
+  test.each([
+    [true, false],
+    [false, true],
+  ])(
+    "the recorder releases the track and context, worklet failure %s, echo cancelled %s",
+    async (fail, cancelEcho) => {
+      const stop = vi.fn();
+      const getUserMedia = vi.fn(async () => ({ active: true, getTracks: () => [{ stop }] }));
+      vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+      const close = stubAudio({
+        addModule: async () => {
+          if (fail) throw new Error("load");
+        },
+        drain(this: { port: { onmessage: (event: { data: null }) => void } }) {
+          this.port.onmessage({ data: null });
+        },
+      });
+      const recording = browserMicrophone.start(
+        "usb",
+        vi.fn(),
+        vi.fn(),
+        new AbortController().signal,
+        cancelEcho,
+      );
+      if (fail) await expect(recording).rejects.toThrow("load");
+      else await (await recording)();
+      expect(getUserMedia).toHaveBeenCalledWith({
+        audio: {
+          channelCount: 1,
+          echoCancellation: cancelEcho,
+          noiseSuppression: cancelEcho,
+          autoGainControl: false,
+          deviceId: { ideal: "usb" },
+        },
+      });
+      expect(stop).toHaveBeenCalledOnce();
+      expect(close).toHaveBeenCalledOnce();
+    },
+  );
+
+  test("only named audio inputs with device ids are offered", async () => {
+    vi.stubGlobal("navigator", {
+      mediaDevices: {
+        enumerateDevices: async () => [
+          { kind: "audioinput", label: "Mic", deviceId: "m" },
+          { kind: "audiooutput", label: "Speaker", deviceId: "s" },
+          { kind: "videoinput", label: "Camera", deviceId: "c" },
+          { kind: "audioinput", label: "", deviceId: "x" },
+          { kind: "audioinput", label: "No ID", deviceId: "" },
+        ],
+      },
+    });
+    expect(await browserMicrophone.inputs()).toEqual([{ value: "m", label: "Mic" }]);
+  });
+
+  test.each(["addModule", "drain"])(
+    "abort closes the context even if %s never settles",
+    async (stall) => {
+      const stop = vi.fn();
+      const stalled = deferred<void>();
+      function step(name: string) {
+        if (name !== stall) return Promise.resolve();
+        stalled.resolve();
+        return new Promise<void>(() => {});
+      }
+      vi.stubGlobal("navigator", {
+        mediaDevices: { getUserMedia: async () => ({ active: true, getTracks: () => [{ stop }] }) },
+      });
+      const close = stubAudio({
+        addModule: () => step("addModule"),
+        resume: () => step("resume"),
+        drain: () => void step("drain"),
+      });
+      const controller = new AbortController();
+      const starting = browserMicrophone.start("", vi.fn(), vi.fn(), controller.signal);
+      void starting.catch(() => {});
+      if (stall === "drain") void (await starting)();
+      await stalled.promise;
+      controller.abort();
+      expect(stop).toHaveBeenCalledOnce();
+      expect(close).toHaveBeenCalledOnce();
+    },
+  );
+});

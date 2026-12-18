@@ -1,0 +1,337 @@
+package io.github.wilsonwan.whaleshark.connection
+
+import java.io.IOException
+import kotlin.time.TimeSource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Reaches the server of a machine through its `attach` command over SSH, one attempt to one address
+ * at a time. Carriers it hands out run in [scope] and end when it is cancelled.
+ */
+class Attacher(
+    private val scope: CoroutineScope,
+    private val client: SshClient,
+    private val keys: PhoneKeys,
+    private val knownHosts: KnownHosts,
+    private val prompts: PersonPrompts,
+    private val log: ConnectionLog,
+    private val appVersion: String,
+    private val limits: AttachLimits = AttachLimits(),
+    private val time: TimeSource = TimeSource.Monotonic,
+) {
+    private val oneAtATime = Mutex()
+
+    /** Calls [PersonPrompts] only with [person]. Cancelling closes what it opened. */
+    suspend fun attachTo(entry: MachineEntry, address: Address, person: Boolean): AttachResult =
+        attachVerified(entry, address, person).result
+
+    internal suspend fun attachVerified(
+        entry: MachineEntry,
+        address: Address,
+        person: Boolean,
+        name: () -> String = { entry.name },
+    ): Attachment = oneAtATime.withLock {
+        when (val login = signIn(entry, address, person)) {
+            is Login.Refused -> Attachment(login.failure)
+            is Login.Ready -> {
+                val attempt = Attempt(entry, address, person)
+                val result = attempt.attach(login.connection, name)
+                attempt.note(result.classification())
+                Attachment(result, login.key)
+            }
+        }
+    }
+
+    internal suspend fun signIn(
+        entry: MachineEntry,
+        address: Address,
+        person: Boolean,
+        required: HostKey? = null,
+    ): Login {
+        val attempt = Attempt(entry, address, person)
+        attempt.note(if (person) "connecting for the person" else "connecting")
+        val login =
+            try {
+                attempt.run(required)
+            } catch (_: IOException) {
+                Login.Refused(hostStoreFailure())
+            }
+        if (login is Login.Refused) attempt.note(login.failure.classification())
+        return login
+    }
+
+    private inner class Attempt(
+        private val entry: MachineEntry,
+        private val address: Address,
+        private val person: Boolean,
+    ) {
+        fun note(what: String) {
+            log.note(appVersion, entry, address, what)
+        }
+
+        suspend fun run(required: HostKey?): Login {
+            val stored = withContext(Dispatchers.IO) { knownHosts.find(entry.id, address) }
+            if (required != null && required != stored) {
+                return Login.Refused(
+                    AttachResult.NeedsPerson(pinMismatch(address, required, stored))
+                )
+            }
+            val opened =
+                when (val first = open(stored)) {
+                    is Opened.UnknownHostKey -> {
+                        if (!trusts(first.offered)) return Login.Refused(hostKeyUnknown())
+                        note("the person trusted the host key")
+                        val known =
+                            withContext(Dispatchers.IO) {
+                                knownHosts.trustIfUnknown(entry.id, address, first.offered)
+                            }
+                        if (known == first.offered) open(known)
+                        else hostKeyChanged(known, first.offered)
+                    }
+                    else -> first
+                }
+            return when (opened) {
+                is Opened.UnknownHostKey -> Login.Refused(hostKeyUnknown())
+                is Opened.Failed -> Login.Refused(opened.failure)
+                is Opened.Connected -> authenticate(opened)
+            }
+        }
+
+        private suspend fun authenticate(opened: Opened.Connected): Login {
+            var signedIn = false
+            try {
+                val failure =
+                    SignIn(entry, address, person, keys, prompts, limits).run(opened.connection)
+                if (failure != null) return Login.Refused(failure)
+                note("signed in")
+                signedIn = true
+                return Login.Ready(opened.connection, opened.key)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return Login.Refused(failure("Signing in to ${entry.name} failed."))
+            } finally {
+                if (!signedIn) withContext(NonCancellable) { opened.connection.close() }
+            }
+        }
+
+        private suspend fun trusts(offered: HostKey): Boolean {
+            if (!person) return false
+            val question = HostKeyQuestion(entry.name, address, offered.type, offered.fingerprint)
+            return withTimeoutOrNull(limits.hostKeyAnswer) { prompts.trustHostKey(question) } ==
+                true
+        }
+
+        private fun hostKeyUnknown() =
+            AttachResult.NeedsPerson(NeedsPersonReason.HostKeyUnknown(address))
+
+        private suspend fun open(stored: HostKey?): Opened {
+            var exchanged: HostKey? = null
+            var result: SshConnectResult? = null
+            val settled =
+                try {
+                    withTimeoutOrNull(limits.connect) {
+                        client
+                            .connect(address, stored?.type) { offered ->
+                                exchanged = offered
+                                offered == stored
+                            }
+                            .also { result = it }
+                    }
+                } catch (e: CancellationException) {
+                    closeLate(result)
+                    throw e
+                } catch (_: Exception) {
+                    return failed("The SSH connection to $address failed.")
+                }
+            if (settled == null) closeLate(result)
+            return when (settled) {
+                null -> Opened.Failed(AttachResult.Unreachable(address, UnreachableKind.TimeOut))
+                is SshConnectResult.Connected -> {
+                    val key = exchanged
+                    if (key == null || key != stored) {
+                        withContext(NonCancellable) { settled.connection.close() }
+                        failed("The SSH connection to $address failed.")
+                    } else Opened.Connected(settled.connection, key)
+                }
+                SshConnectResult.HostKeyRefused -> refusedHostKey(stored, exchanged)
+                is SshConnectResult.Unreachable ->
+                    Opened.Failed(AttachResult.Unreachable(address, settled.kind))
+                SshConnectResult.NoHostKeyOfType ->
+                    failed(
+                        "${entry.name} no longer offers the kind of host key this phone knows " +
+                            "(${stored?.type})."
+                    )
+                SshConnectResult.NoCommonAlgorithm ->
+                    failed("$address offers no SSH algorithm this app supports.")
+                SshConnectResult.Failed -> failed("The SSH connection to $address failed.")
+            }
+        }
+
+        private suspend fun closeLate(result: SshConnectResult?) {
+            if (result is SshConnectResult.Connected)
+                withContext(NonCancellable) { result.connection.close() }
+        }
+
+        private fun refusedHostKey(stored: HostKey?, refused: HostKey?): Opened =
+            when {
+                refused == null -> failed("$address sent a host key this app cannot use.")
+                stored == null -> Opened.UnknownHostKey(refused)
+                else -> hostKeyChanged(stored, refused)
+            }
+
+        private fun hostKeyChanged(stored: HostKey, offered: HostKey) =
+            Opened.Failed(AttachResult.NeedsPerson(pinMismatch(address, stored, offered)))
+
+        private fun failed(message: String) =
+            Opened.Failed(AttachResult.Failed(cutMessage(message)))
+
+        suspend fun attach(connection: SshConnection, name: () -> String): AttachResult {
+            var carrier: AttachCarrier? = null
+            var attached = false
+            try {
+                val asked = time.markNow()
+                val line =
+                    try {
+                        withTimeoutOrNull(limits.statusLine) {
+                            val command = connection.run(ATTACH_COMMAND)
+                            if (command == null) {
+                                StatusLine.CommandRefused
+                            } else {
+                                AttachCarrier(scope, connection, command, name, limits) {
+                                        note(it)
+                                    }
+                                    .also { carrier = it }
+                                    .readStatusLine()
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        return failure("The connection to ${entry.name} was lost.")
+                    }
+                val started = carrier
+                if (started != null && line is StatusLine.Read && line.status == AttachStatus.Ok) {
+                    started.start(line.rest)
+                    attached = true
+                    return AttachResult.Attached(
+                        started,
+                        timeLeft = limits.statusLine - asked.elapsedNow(),
+                    )
+                }
+                return statusFailure(line)
+            } finally {
+                if (!attached) {
+                    val started = carrier
+                    withContext(NonCancellable) {
+                        if (started == null) {
+                            connection.close()
+                        } else {
+                            started.close()
+                            started.awaitEnd()
+                        }
+                    }
+                }
+            }
+        }
+
+        private fun statusFailure(line: StatusLine?): AttachResult.Failure =
+            when (line) {
+                null -> AttachResult.Failed(limits.unansweredMessage(entry.name))
+                StatusLine.CommandRefused ->
+                    failure("${entry.name} refused to run the server's command.")
+                is StatusLine.Read ->
+                    when (val status = line.status) {
+                        AttachStatus.NotInstalled ->
+                            AttachResult.NotInstalled(NotInstalledReason.Missing)
+                        AttachStatus.NotRunning -> AttachResult.NotRunning
+                        is AttachStatus.Unusable ->
+                            failure(
+                                "The server on ${entry.name} cannot open its socket" +
+                                    "${status.code?.let { " ($it)" }.orEmpty()}."
+                            )
+                        AttachStatus.Ok,
+                        AttachStatus.Unknown ->
+                            failure(
+                                "${entry.name} answered with a status this app does not know. " +
+                                    "Update this app."
+                            )
+                    }
+                is StatusLine.Broken ->
+                    when (line.failure) {
+                        StatusLineFailure.TooMuchBeforeLine ->
+                            failure(
+                                "The computer printed more than 64 KiB before the server answered. " +
+                                    "Check the login scripts on ${entry.name}."
+                            )
+                        StatusLineFailure.LineTooLong ->
+                            failure(
+                                "${entry.name} answered with a status line longer than " +
+                                    "$MAX_STATUS_LINE_BYTES bytes."
+                            )
+                    }
+                is StatusLine.Ended ->
+                    if (line.exitStatus == OLD_SERVER_EXIT_STATUS) {
+                        AttachResult.NotInstalled(NotInstalledReason.Old)
+                    } else {
+                        failure(
+                            line.lastError ?: "${entry.name} ended the command without answering."
+                        )
+                    }
+            }
+
+        private fun failure(message: String) = AttachResult.Failed(cutMessage(message))
+    }
+
+    private sealed interface Opened {
+        class Connected(val connection: SshConnection, val key: HostKey) : Opened
+
+        class UnknownHostKey(val offered: HostKey) : Opened
+
+        class Failed(val failure: AttachResult.Failure) : Opened
+    }
+}
+
+internal class Attachment(val result: AttachResult, val key: HostKey? = null)
+
+internal sealed interface Login {
+    class Ready(val connection: SshConnection, val key: HostKey) : Login
+
+    class Refused(val failure: AttachResult.Failure) : Login
+}
+
+internal fun hostStoreFailure() =
+    AttachResult.Failed("This phone's stored host keys cannot be read or written.")
+
+internal fun pinMismatch(address: Address, expected: HostKey, actual: HostKey?) =
+    if (actual == null) NeedsPersonReason.HostKeyUnknown(address)
+    else NeedsPersonReason.HostKeyChanged(address, expected.fingerprint, actual.fingerprint)
+
+/** A server without the `attach` command fails its start with this status. */
+private const val OLD_SERVER_EXIT_STATUS = 2
+
+private fun AttachResult.classification(): String =
+    when (this) {
+        is AttachResult.Attached -> "attached"
+        is AttachResult.NeedsPerson -> "needs the person: ${reason.classification()}"
+        is AttachResult.NotInstalled -> "not installed: $reason"
+        AttachResult.NotRunning -> "not running"
+        is AttachResult.Unreachable -> "unreachable: $kind"
+        is AttachResult.Failed -> "failed"
+    }
+
+private fun NeedsPersonReason.classification() =
+    when (this) {
+        is NeedsPersonReason.HostKeyUnknown -> "unknown host key"
+        is NeedsPersonReason.HostKeyChanged -> "changed host key"
+        NeedsPersonReason.SignInNeeded -> "sign-in needed"
+        NeedsPersonReason.AuthRejected -> "sign-in rejected"
+        NeedsPersonReason.KeyUnreadable -> "phone key unreadable"
+    }

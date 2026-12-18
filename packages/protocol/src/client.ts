@@ -1,0 +1,644 @@
+import {
+  browserAnnounce,
+  browserCancel,
+  browserDeadlineMs,
+  browserFailure,
+  BrowserReadError,
+  checkedBrowserResult,
+  clientMethods,
+  maxBrowserCalls,
+  maxBrowserMessageBytes,
+  type BrowserActParams,
+  type BrowserActResult,
+  type BrowserReadParams,
+  type BrowserReadResult,
+} from "./client-methods.ts";
+import { unreadableEntities, type Entity } from "./directory.ts";
+import { ForwardStreams, type ForwardEndpoint, type ForwardHandle } from "./forward-streams.ts";
+import { encodeDataFrame, maxDataBytes, preamble } from "./frame.ts";
+import {
+  byeReason,
+  describeIssue,
+  encodeMessage,
+  errorCode,
+  type Bye,
+  type Hello,
+  type Message,
+  type Request,
+  type Reply,
+} from "./messages.ts";
+import {
+  eventDataSchema,
+  methods,
+  type EventData,
+  type EventName,
+  type MethodName,
+  type Params,
+  type Result,
+} from "./methods.ts";
+import { MessageReader } from "./reader.ts";
+import { compatible, featuresInUse, protocolMajor, supportedFeatures } from "./version.ts";
+
+export type ConnectionEnd =
+  /** The server's major version differs from this side's. */
+  | { kind: "incompatible"; serverHello: Hello }
+  /** The server sent `bye`, with a reason this side may not know. */
+  | { kind: "bye"; bye: Bye }
+  /** The server broke the rules of the stream or the envelope. This side sent `bye` and closed. */
+  | { kind: "protocol_error"; problem: string }
+  /** The stream ended without a `bye`, or this side closed it. */
+  | { kind: "closed" };
+
+export type CallFailure =
+  /** The server replied with an error. Its code may be one this side does not know. */
+  | { kind: "error"; code: string; message: string }
+  /** The server's result does not match the method's result schema. */
+  | { kind: "invalid_result"; problem: string }
+  /** The connection ended before the reply. */
+  | { kind: "ended"; end: ConnectionEnd };
+
+export class CallError extends Error {
+  readonly failure: CallFailure;
+
+  constructor(failure: CallFailure) {
+    super(describeFailure(failure));
+    this.name = "CallError";
+    this.failure = failure;
+  }
+}
+
+/** A sentence for people about why a call failed. */
+export function describeFailure(failure: CallFailure): string {
+  switch (failure.kind) {
+    case "error":
+      return failure.message;
+    case "invalid_result":
+      return `The server's result is invalid: ${failure.problem}`;
+    case "ended":
+      return describeEnd(failure.end);
+  }
+}
+
+/** A sentence for people about how a connection ended. */
+export function describeEnd(end: ConnectionEnd): string {
+  switch (end.kind) {
+    case "incompatible":
+      return `The server speaks protocol ${end.serverHello.protocol}, and this program speaks protocol ${protocolMajor}`;
+    case "bye":
+      return end.bye.message;
+    case "protocol_error":
+      return `The server broke the protocol: ${end.problem}`;
+    case "closed":
+      return "The connection closed";
+  }
+}
+
+export type KnownEvent = {
+  [N in EventName]: { name: N; data: EventData<N> };
+}[EventName];
+
+export interface ClientOptions {
+  browserAct?(params: BrowserActParams, signal: AbortSignal): Promise<BrowserActResult>;
+  browserRead?(params: BrowserReadParams, signal: AbortSignal): Promise<BrowserReadResult>;
+  /** Writes bytes to the carrier, in order. */
+  write(bytes: Uint8Array): void;
+  /** Closes the carrier. Called once, after the last write. */
+  close(cause?: unknown): void;
+  /** The program and its version, for the hello. */
+  app: { name: string; version: string };
+  /**
+   * Reports an event this side knows, with its data checked against the event table. Events of
+   * other names are ignored, and so is a known event whose data fails its schema: that goes to
+   * `onUnreadableEvent` and the connection stays.
+   */
+  onEvent?(event: KnownEvent): void;
+  /**
+   * Reports a known event whose data this side cannot read, such as a value from a newer server.
+   * The event is dropped. A client that follows what the event changes reads it again.
+   */
+  onUnreadableEvent?(name: KnownEvent["name"], problem: string): void;
+  /**
+   * Reports how many directory entities of a known kind a `directory.changed` event or a
+   * `directory.subscribe` result left out because their `data` could not be read, such as a value
+   * from a newer server. Called only with a count above zero, before the event or result is
+   * reported.
+   */
+  onUnreadableEntities?(count: number): void;
+  /**
+   * Called with each data frame, in order with events. Without it, data frames are skipped. An
+   * invalid data frame ends the connection with a protocol error.
+   */
+  onData?(transfer: number, data: Uint8Array): void;
+  /** Reports how the connection ended. Called once. */
+  onEnd?(end: ConnectionEnd): void;
+  /**
+   * The bytes written to the carrier and not yet sent. Without it, `upload` fails at once. The
+   * carrier's owner calls `drained` when it has sent what it held.
+   */
+  unsentBytes?(): number;
+  /** Opt in before hello, with unsentBytes and a scheduler for the next event-loop turn.
+   * Call drained on write progress, even when the carrier did not block. */
+  portForwardStreams?: { schedule(work: () => void): void };
+}
+
+/** The most unsent bytes at which an upload still writes its next frame. */
+export const maxUploadUnsentBytes = 4 * 1024 * 1024;
+
+/** The largest transfer number an upload takes. The numbers above it are left to the caller. */
+export const maxUploadTransfer = 2_147_483_647;
+
+export interface CallOptions {
+  /** Aborting it drops the call: it rejects at once with the signal's reason, and its reply is ignored. */
+  signal?: AbortSignal;
+}
+
+interface PendingCall {
+  method: MethodName;
+  resolve(result: Record<string, unknown>): void;
+  reject(error: CallError): void;
+}
+
+/**
+ * It holds no socket: a caller that wants a time limit sets one, and closes the connection when
+ * it runs out. `open` sends the preamble and the hello at once. `ready` resolves with the
+ * server's hello once it is accepted, and rejects with how the connection ended if it is not.
+ * Calls can be made before that: they are sent at once, and fail when the connection ends.
+ */
+export class ClientConnection {
+  /** This side's hello. */
+  readonly hello: Hello;
+  /** Resolves with the server's hello once it is accepted. Rejects with a CallError otherwise. */
+  readonly ready: Promise<Hello>;
+  /** Resolves with how the connection ended. */
+  readonly ended: Promise<ConnectionEnd>;
+
+  #options: ClientOptions;
+  #reader: MessageReader;
+  #streams?: ForwardStreams;
+  #pending = new Map<number, PendingCall>();
+  #nextId = 1;
+  #uploads = new Set<number>();
+  #drainWaiters = new Set<() => void>();
+  #opened = false;
+  #serverHello: Hello | undefined;
+  #features: string[] = [];
+  #end: ConnectionEnd | undefined;
+  #resolveReady!: (hello: Hello) => void;
+  #rejectReady!: (error: CallError) => void;
+  #resolveEnded!: (end: ConnectionEnd) => void;
+
+  constructor(options: ClientOptions) {
+    this.#options = options;
+    const forwarding = options.portForwardStreams;
+    const unsentBytes = options.unsentBytes?.bind(options);
+    if (forwarding && unsentBytes) {
+      this.#streams = new ForwardStreams({
+        schedule: (work) => forwarding.schedule(work),
+        unsentBytes,
+        write: (bytes) => this.#write(bytes),
+        cut: (cause) => this.#finish({ kind: "closed" }, true, cause),
+      });
+    }
+    this.#reader = new MessageReader({
+      onData: options.onData?.bind(options),
+      onStream: (frame) => this.#agreed() && !!this.#streams?.receive(frame),
+    });
+    this.hello = {
+      type: "hello",
+      protocol: protocolMajor,
+      features: this.#streams
+        ? [...supportedFeatures, "portForwardStreams"]
+        : [...supportedFeatures],
+      app: { name: options.app.name, version: options.app.version },
+    };
+    if (options.browserRead && unsentBytes) {
+      this.hello.features.push("clientRequests");
+      if (options.browserAct) this.hello.features.push("browserActions");
+    }
+    this.ready = new Promise<Hello>((resolve, reject) => {
+      this.#resolveReady = resolve;
+      this.#rejectReady = reject;
+    });
+    this.ready.catch((error: unknown) => {
+      if (!(error instanceof CallError)) throw error;
+    });
+    this.ended = new Promise((resolve) => (this.#resolveEnded = resolve));
+  }
+
+  /** The server's hello, once received. */
+  get serverHello(): Hello | undefined {
+    return this.#serverHello;
+  }
+
+  /** The feature flags in use, once the server's hello is accepted. */
+  get features(): readonly string[] {
+    return this.#features;
+  }
+
+  /** How the connection ended, once it has. */
+  get end(): ConnectionEnd | undefined {
+    return this.#end;
+  }
+
+  /** Sends the preamble and the hello. */
+  open(): void {
+    if (this.#opened) throw new Error("The connection is already open");
+    this.#opened = true;
+    this.#write(preamble);
+    this.#send(this.hello);
+    if (this.#serverHello) this.#features = featuresInUse(this.hello, this.#serverHello);
+  }
+
+  #agreed(): boolean {
+    return this.#opened && !this.#end && this.#features.includes("portForwardStreams");
+  }
+
+  openPortForward(session: string, port: number, endpoint: ForwardEndpoint): ForwardHandle {
+    if (!this.#agreed() || !this.#streams)
+      throw new Error("Port forward streams were not negotiated");
+    return this.#streams.open(session, port, endpoint);
+  }
+
+  /** Calls a method and resolves with its result, or rejects with a CallError. */
+  call<M extends MethodName>(
+    method: M,
+    params: Params<M> = {} as Params<M>,
+    options: CallOptions = {},
+  ): Promise<Result<M>> {
+    if (!this.#opened) return Promise.reject(new Error("Open the connection before calling"));
+    if (this.#end) return Promise.reject(new CallError({ kind: "ended", end: this.#end }));
+    const { signal } = options;
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    const id = this.#nextId++;
+    return new Promise<Result<M>>((resolve, reject) => {
+      let release = () => {};
+      this.#pending.set(id, {
+        method,
+        resolve: (result) => {
+          release();
+          resolve(result as Result<M>);
+        },
+        reject: (error) => {
+          release();
+          reject(error);
+        },
+      });
+      if (signal) {
+        const onAbort = () => {
+          this.#pending.delete(id);
+          reject(signal.reason);
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        release = () => signal.removeEventListener("abort", onAbort);
+      }
+      try {
+        if (method === "browser.announce") {
+          const parsed = browserAnnounce.params.safeParse(params);
+          if (!parsed.success) throw new BrowserReadError();
+          const bytes = encodeMessage({ type: "request", id, method, params: parsed.data });
+          if (bytes.length > maxBrowserMessageBytes) throw new BrowserReadError();
+          this.#write(bytes);
+        } else this.#send({ type: "request", id, method, params });
+      } catch (error) {
+        this.#pending.delete(id);
+        release();
+        reject(error);
+      }
+    });
+  }
+
+  /**
+   * Uploads a file: sends `attachments.upload` on a free transfer number from 1 to
+   * `maxUploadTransfer`, then the bytes in data frames of at most 1 MiB, and resolves with the
+   * reply. It writes a frame only while `unsentBytes()` is under `maxUploadUnsentBytes`, and
+   * otherwise waits for `drained`. It stops writing once the call settled, was dropped by its
+   * signal, or the connection ended. It rejects at once, sending nothing, without the
+   * `unsentBytes` option.
+   */
+  upload(
+    file: { name: string; bytes: Uint8Array },
+    options: CallOptions = {},
+  ): Promise<Result<"attachments.upload">> {
+    const unsentBytes = this.#options.unsentBytes?.bind(this.#options);
+    if (!unsentBytes) {
+      return Promise.reject(
+        new Error("This connection cannot upload: it does not report unsent bytes"),
+      );
+    }
+    let transfer = 0;
+    do transfer = 1 + Math.floor(Math.random() * maxUploadTransfer);
+    while (this.#uploads.has(transfer));
+    const params = { name: file.name, size: file.bytes.length, transfer };
+    if (!this.#opened || this.#end || options.signal?.aborted) {
+      return this.call("attachments.upload", params, options);
+    }
+    this.#uploads.add(transfer);
+    let settled = false;
+    let wake: (() => void) | undefined;
+    const reply = this.call("attachments.upload", params, options);
+    const result = reply.finally(() => {
+      settled = true;
+      this.#uploads.delete(transfer);
+      wake?.();
+    });
+    const write = async () => {
+      const { bytes } = file;
+      for (let offset = 0; offset < bytes.length;) {
+        if (settled) return;
+        if (unsentBytes() >= maxUploadUnsentBytes) {
+          await new Promise<void>((resolve) => {
+            const release = () => {
+              this.#drainWaiters.delete(release);
+              wake = undefined;
+              resolve();
+            };
+            wake = release;
+            this.#drainWaiters.add(release);
+          });
+          continue;
+        }
+        const end = Math.min(offset + maxDataBytes, bytes.length);
+        this.#write(encodeDataFrame(transfer, bytes.subarray(offset, end)));
+        offset = end;
+      }
+    };
+    write().catch((error: unknown) => this.#finish({ kind: "closed" }, true, error));
+    return result;
+  }
+
+  /** The carrier's owner calls it when the carrier sent what it held, so waiting uploads write on. */
+  drained(): void {
+    for (const wake of this.#drainWaiters) wake();
+    this.#streams?.drained();
+  }
+
+  receive(bytes: Uint8Array): void {
+    if (this.#end) return;
+    this.#reader.push(bytes);
+    for (;;) {
+      if (this.#end) return;
+      const result = this.#reader.next();
+      if (result === undefined || this.#end) return;
+      if (result.kind === "no_preamble")
+        return this.#finish({
+          kind: "protocol_error",
+          problem: "the stream does not start with the preamble",
+        });
+      if (result.kind === "protocol_error") return this.#protocolError(result.problem);
+      this.#handle(result.message);
+    }
+  }
+
+  /** Tells the connection that the carrier closed. Every call still waiting fails. */
+  streamClosed(): void {
+    this.#finish({ kind: "closed" }, false);
+  }
+
+  /** Closes the connection from this side. Every call still waiting fails. */
+  close(): void {
+    this.#finish({ kind: "closed" });
+  }
+
+  #handle(message: Message): void {
+    if (message.type === "bye") {
+      const end: ConnectionEnd =
+        message.reason === byeReason.incompatible && this.#serverHello
+          ? { kind: "incompatible", serverHello: this.#serverHello }
+          : { kind: "bye", bye: message };
+      return this.#finish(end);
+    }
+    if (!this.#serverHello) {
+      if (message.type !== "hello") {
+        return this.#protocolError(`a ${message.type} message came before the server's hello`);
+      }
+      this.#serverHello = message;
+      if (!compatible(this.hello, message)) {
+        this.#sendBye(
+          byeReason.incompatible,
+          `This client speaks protocol ${protocolMajor}, and the server speaks protocol ${message.protocol}`,
+        );
+        return this.#finish({ kind: "incompatible", serverHello: message });
+      }
+      this.#reader.helloAccepted();
+      if (this.#opened) this.#features = featuresInUse(this.hello, message);
+      this.#resolveReady(message);
+      return;
+    }
+    switch (message.type) {
+      case "hello":
+        return this.#protocolError("the server sent a second hello");
+      case "request":
+        return this.#reverse(message);
+      case "reply": {
+        const call = this.#pending.get(message.id);
+        if (!call) return;
+        this.#pending.delete(message.id);
+        if (
+          call.method === "browser.announce" &&
+          (this.#reader.lastMessageBytes > maxBrowserMessageBytes || message.error)
+        ) {
+          call.reject(
+            new CallError({
+              kind: "error",
+              ...browserFailure(
+                this.#reader.lastMessageBytes > maxBrowserMessageBytes
+                  ? undefined
+                  : message.error?.code,
+              ),
+            }),
+          );
+          return;
+        }
+        if (call.method === "mcp.signInStart" && this.#reader.lastMessageBytes > 32 * 1024) {
+          const problem = "The MCP sign-in reply exceeds 32 KiB";
+          call.reject(
+            new CallError(
+              message.error
+                ? { kind: "error", code: errorCode.tooLarge, message: problem }
+                : { kind: "invalid_result", problem },
+            ),
+          );
+          return;
+        }
+        if (message.error) {
+          call.reject(new CallError({ kind: "error", ...message.error }));
+          return;
+        }
+        const parsed = methods[call.method].result.safeParse(message.result);
+        if (parsed.success) {
+          if (call.method === "directory.subscribe") this.#leftOut(message.result, parsed.data);
+          call.resolve(parsed.data);
+        } else {
+          call.reject(
+            new CallError({
+              kind: "invalid_result",
+              problem: describeIssue(parsed.error, "result"),
+            }),
+          );
+        }
+        return;
+      }
+      case "event": {
+        if (message.name === "browser.cancel") {
+          if (
+            !this.#features.includes("clientRequests") ||
+            this.#reader.lastMessageBytes > maxBrowserMessageBytes
+          )
+            return;
+          const parsed = browserCancel.data.safeParse(message.data);
+          if (parsed.success) this.#reads.get(parsed.data.id)?.cancel();
+          return;
+        }
+        const schema = eventDataSchema(message.name);
+        if (!schema) return;
+        const parsed = schema.safeParse(message.data);
+        if (!parsed.success) {
+          this.#options.onUnreadableEvent?.(
+            message.name as KnownEvent["name"],
+            `a ${message.name} event is invalid: ${describeIssue(parsed.error, "data")}`,
+          );
+          return;
+        }
+        if (message.name === "directory.changed") this.#leftOut(message.data, parsed.data);
+        this.#options.onEvent?.({ name: message.name, data: parsed.data } as KnownEvent);
+        return;
+      }
+    }
+  }
+
+  #leftOut(received: unknown, read: unknown): void {
+    const count = unreadableEntities(
+      (received as { entities?: unknown }).entities,
+      (read as { entities: readonly Entity[] }).entities,
+    );
+    if (count > 0) this.#options.onUnreadableEntities?.(count);
+  }
+
+  #lastRequest = -1;
+  #reads = new Map<number, { session: string; cancel(reason?: BrowserReadError): void }>();
+
+  #reverse(request: Request): void {
+    const { id, method, params } = request;
+    if (!this.#features.includes("clientRequests") || id <= this.#lastRequest) return;
+    this.#lastRequest = id;
+    const fail = (code?: string) =>
+      this.#respond({ type: "reply", id, error: browserFailure(code) });
+    if (this.#reader.lastMessageBytes > maxBrowserMessageBytes)
+      return fail(errorCode.invalidParams);
+    const actions = this.#features.includes("browserActions");
+    let session: string;
+    let run: (signal: AbortSignal) => Promise<BrowserReadResult | BrowserActResult | undefined>;
+    if (method === "browser.act") {
+      if (!actions) return fail("unsupported");
+      const parsed = clientMethods[method].params.safeParse(params);
+      if (!parsed.success) return fail(errorCode.invalidParams);
+      session = parsed.data.session;
+      run = async (signal) =>
+        clientMethods[method].result.safeParse(
+          await this.#options.browserAct?.(parsed.data, signal),
+        ).data;
+    } else if (method === "browser.read") {
+      const parsed = clientMethods[method].params.safeParse(params);
+      if (!parsed.success) return fail(errorCode.invalidParams);
+      const { part, from } = parsed.data;
+      if (part === "outline" && !actions) return fail("unsupported");
+      session = parsed.data.session;
+      run = async (signal) => {
+        const page = checkedBrowserResult(
+          await this.#options.browserRead?.(parsed.data, signal),
+          from,
+        );
+        if (page?.part === part && (actions || !page.document)) return page;
+      };
+    } else return fail(errorCode.unknownMethod);
+    if (
+      this.#reads.size >= maxBrowserCalls ||
+      [...this.#reads.values()].some((call) => call.session === session)
+    )
+      return fail(errorCode.limitReached);
+    const controller = new AbortController();
+    const release = () => {
+      clearTimeout(timer);
+      return this.#reads.delete(id);
+    };
+    const cancel = (reason?: BrowserReadError) => {
+      if (release()) controller.abort(reason);
+    };
+    const timer = setTimeout(() => {
+      cancel(new BrowserReadError("timed_out"));
+      fail(errorCode.timedOut);
+    }, browserDeadlineMs);
+    this.#reads.set(id, { session, cancel });
+    void Promise.resolve()
+      .then(() => {
+        controller.signal.throwIfAborted();
+        return run(controller.signal);
+      })
+      .then(
+        (result) => {
+          if (!release()) return;
+          if (!result) return fail();
+          this.#respond({ type: "reply", id, result });
+        },
+        (error: unknown) => {
+          if (release()) fail(error instanceof BrowserReadError ? error.code : undefined);
+        },
+      );
+  }
+
+  #respond(reply: Reply): void {
+    if (this.#end) return;
+    try {
+      const bytes = encodeMessage(reply);
+      const held = this.#options.unsentBytes?.bind(this.#options);
+      if (
+        !held ||
+        bytes.length > maxBrowserMessageBytes ||
+        held() + bytes.length > maxUploadUnsentBytes
+      )
+        return this.close();
+      this.#write(bytes);
+      if (held() > maxUploadUnsentBytes) this.close();
+    } catch (error) {
+      this.#finish({ kind: "closed" }, true, error);
+    }
+  }
+
+  #protocolError(problem: string): void {
+    const end: ConnectionEnd = { kind: "protocol_error", problem };
+    try {
+      this.#sendBye(byeReason.protocolError, `The client could not read the server: ${problem}`);
+    } catch (error) {
+      return this.#finish(end, true, error);
+    }
+    this.#finish(end);
+  }
+
+  #send(message: Message): void {
+    this.#write(encodeMessage(message));
+  }
+
+  #write(bytes: Uint8Array): void {
+    this.#streams?.written(bytes.length);
+    this.#options.write(bytes);
+  }
+
+  #sendBye(reason: string, message: string): void {
+    this.#send({ type: "bye", reason, message });
+  }
+
+  #finish(end: ConnectionEnd, closeCarrier = true, cause?: unknown): void {
+    if (this.#end) return;
+    this.#end = end;
+    for (const read of this.#reads.values()) read.cancel();
+    this.#streams?.close();
+    if (closeCarrier) this.#options.close(cause);
+    const error = new CallError({ kind: "ended", end });
+    this.#rejectReady(error);
+    const pending = [...this.#pending.values()];
+    this.#pending.clear();
+    for (const call of pending) call.reject(error);
+    this.#resolveEnded(end);
+    this.#options.onEnd?.(end);
+  }
+}

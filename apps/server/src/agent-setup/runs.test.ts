@@ -1,0 +1,617 @@
+import { piAdapter } from "../pi.ts";
+import { Sessions } from "../sessions.ts";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+  chmodSync,
+  mkdirSync,
+  renameSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import type { AgentState, Reply, SetupRun } from "@whaleshark/protocol";
+import type { AgentAdapter, AgentCheck } from "../adapter.ts";
+import { TestClock } from "../test-sessions.ts";
+import { setupConnection, setupHandlers } from "../test-connection.ts";
+import { isRunning, waitUntilGone } from "../test-session-server.ts";
+import { setupAdapter } from "./test-adapter.ts";
+
+let home: string;
+let clock: TestClock;
+let adapters: AgentAdapter[];
+let state: AgentState;
+let logs: string[];
+const signIn = { agent: "a", action: "signIn", provider: "abc" };
+const install = { agent: "a", action: "install" };
+type Peer = ReturnType<typeof setupConnection>;
+const peers: Peer[] = [];
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "set-"));
+  symlinkSync("/bin/bash", join(home, "bash"));
+  program("echo ready; read -r answer");
+  clock = new TestClock();
+  logs = [];
+  state = "unknown";
+  adapters = Array.from("abcdef", (id) => ({
+    ...setupAdapter,
+    id,
+    name: id.toUpperCase(),
+    check: async () => ({ state, version: null, message: "check" }),
+  }));
+});
+afterEach(() => {
+  for (const peer of peers.splice(0)) peer.connection.closed();
+  clock.advance(905000);
+  rmSync(home, { recursive: true, force: true });
+});
+
+function program(body: string) {
+  for (const name of ["install", "agent"])
+    writeFileSync(join(home, name), "#!/bin/bash\n" + body, { mode: 0o700 });
+}
+
+function sharedHandlers() {
+  return setupHandlers({
+    adapters,
+    home,
+    dataDir: join(home, "data"),
+    sessionClock: clock,
+    environment: async () => ({ HOME: home, PATH: home }),
+    log: (line) => logs.push(line),
+  });
+}
+
+function connect(handlers = sharedHandlers()) {
+  const peer = setupConnection({ handlers });
+  peers.push(peer);
+  peer.hello();
+  return peer;
+}
+
+let id = 0;
+async function call(peer: Peer, method: string, params: Record<string, unknown> = {}) {
+  const request = ++id;
+  peer.request(request, "agents.setup" + method, params);
+  await new Promise((resolve) => setImmediate(resolve));
+  const reply = peer.sent.find((m): m is Reply => m.type === "reply" && m.id === request);
+  if (!reply) throw new Error("Missing reply");
+  return reply;
+}
+
+async function runs(peer: Peer) {
+  return (await call(peer, "Runs")).result?.runs as (SetupRun & { text?: string })[];
+}
+
+async function begin(peer: Peer, params: Record<string, unknown> = signIn) {
+  const reply = await call(peer, "Start", params);
+  expect(reply.error).toBeUndefined();
+  return (reply.result!.run as SetupRun).id;
+}
+
+function waitFor<T>(check: () => T | Promise<T>, timeout = 1000) {
+  return vi.waitFor(check, { interval: 5, timeout });
+}
+
+function pieces(peer: Peer) {
+  return peer.sent.flatMap((e) =>
+    e.type === "event" && e.name === "agents.setupOutput"
+      ? [e.data as { text: string; link?: string; replace?: true }]
+      : [],
+  );
+}
+
+function output(peer: Peer) {
+  return pieces(peer)
+    .map((piece) => piece.text)
+    .join("");
+}
+
+async function done(peer: Peer, run: string) {
+  await waitFor(() =>
+    expect(
+      peer.sent.some(
+        (e) =>
+          e.type === "event" &&
+          e.name === "agents.setupChanged" &&
+          (e.data.run as SetupRun).id === run &&
+          (e.data.run as SetupRun).state !== "running",
+      ),
+    ).toBe(true),
+  );
+  return (await runs(peer)).find((row) => row.id === run);
+}
+
+test("action, readiness, provider and run refusals are ordered", async () => {
+  adapters[1] = {
+    ...adapters[1],
+    setup: { install: { command: null, docs: "https://example.org" } },
+  };
+  adapters[2] = { ...adapters[2], setup: { signIn: { program: () => undefined, args: [] } } };
+  const peer = connect();
+  async function refusal(params: Record<string, unknown>, code: string, message?: string) {
+    const result = await call(peer, "Start", params);
+    expect(result.error?.code).toBe(code);
+    if (message) expect(result.error?.message).toBe(message);
+  }
+  await refusal({ ...signIn, agent: "no", provider: "-x" }, "unknown_agent");
+  await refusal(
+    { ...signIn, agent: "b" },
+    "unsupported",
+    "Whaleshark cannot sign in to this agent.",
+  );
+  await refusal({ ...install, agent: "b" }, "unsupported", "Whaleshark cannot install this agent.");
+  await refusal({ ...signIn, agent: "c" }, "invalid_params");
+  await refusal({ agent: "c", action: "signIn" }, "agent_unavailable");
+  for (const check of ["missing", "outdated", "ready", "signed-out"] as const) {
+    state = check;
+    clock.advance(10000);
+    if (check === "ready" || check === "signed-out")
+      await refusal({ ...install, provider: "?" }, "invalid_params", "A is already installed.");
+    else await refusal({ ...signIn, provider: "?" }, "agent_unavailable", "Install A first.");
+  }
+  state = "unknown";
+  clock.advance(10000);
+  await refusal(
+    { ...install, provider: "a" },
+    "invalid_params",
+    "Name the provider to sign in to.",
+  );
+  await begin(peer, install);
+  for (const provider of [undefined, "", "-x", "_x", ".x", "a".repeat(65), "a b", "a;", "a$", "Å"])
+    await refusal({ ...signIn, provider }, "invalid_params", "Name the provider to sign in to.");
+  await refusal(install, "setup_busy", "A is already being set up.");
+  await refusal(
+    { ...install, agent: "d" },
+    "setup_busy",
+    "Another agent is being installed. Wait for it to finish.",
+  );
+  expect(await runs(peer)).toHaveLength(1);
+});
+
+test("the last slot is reserved before two simultaneous starts can take it", async () => {
+  const peer = connect();
+  for (const agent of ["a", "b", "c"]) await begin(peer, { ...signIn, agent });
+  const replies = await Promise.all(
+    ["d", "e"].map((agent) => call(peer, "Start", { ...signIn, agent })),
+  );
+  expect(replies.filter((r) => r.result)).toHaveLength(1);
+  expect(replies.find((r) => r.error)?.error).toEqual({
+    code: "setup_busy",
+    message: "Too many setups are running.",
+  });
+  expect(await runs(peer)).toHaveLength(4);
+});
+
+test("the starting connection disappearing during the check cancels the launch", async () => {
+  const first = pendingCheck();
+  adapters[0] = { ...adapters[0], check: () => first.promise };
+  const peer = connect();
+  peer.request(0, "agents.setupStart", install);
+  peer.connection.closed();
+  first.resolve({ state: "outdated", message: "update", version: "1" });
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(logs.some((line) => line.startsWith("Started setup"))).toBe(false);
+});
+
+test("the 15 minute deadline ends a sign-in and a stalled writer holds one line", async () => {
+  program("echo ready; exec /bin/sleep 90");
+  const peer = connect();
+  const run = await begin(peer, signIn);
+  await waitFor(() => expect(output(peer)).toContain("ready"));
+  expect(peer.sent.slice(1, 4).map((e) => (e.type === "event" ? e.name : e.type))).toEqual([
+    "reply",
+    "agents.setupChanged",
+    "agents.setupOutput",
+  ]);
+  const [, second] = await Promise.all([
+    call(peer, "Input", { run, text: "🐟".repeat(4096) }),
+    call(peer, "Input", { run, text: "more" }),
+  ]);
+  expect(second.error?.code).toBe("setup_busy");
+  const signals = vi.spyOn(process, "kill");
+  try {
+    clock.advance(899999);
+    expect(signals).not.toHaveBeenCalledWith(expect.any(Number), "SIGKILL");
+  } finally {
+    signals.mockRestore();
+  }
+  expect((await runs(peer))[0].state).toBe("running");
+  clock.advance(1);
+  expect(await done(peer, run)).toMatchObject({
+    state: "timed-out",
+    exitCode: null,
+    check: "unknown",
+  });
+});
+
+test("stop allows exactly five seconds then kills the ignoring group only", async () => {
+  program(`trap '' TERM HUP
+/bin/sleep 90 &
+echo "$$ $!"
+wait`);
+  const outside = spawn("/bin/sleep", ["90"], { cwd: home, env: { HOME: home, PATH: home } });
+  try {
+    const peer = connect();
+    const run = await begin(peer);
+    await waitFor(() => expect(output(peer)).toMatch(/^\d+ \d+\n/));
+    const pids = output(peer).trim().split(" ").map(Number);
+    expect((await call(peer, "Stop", { run })).result).toEqual({});
+    clock.advance(4999);
+    expect(pids.every(isRunning)).toBe(true);
+    clock.advance(1);
+    expect(await done(peer, run)).toMatchObject({ state: "stopped", exitCode: null });
+    await Promise.all(pids.map((pid) => waitUntilGone(pid)));
+    expect(isRunning(outside.pid!)).toBe(true);
+  } finally {
+    outside.kill();
+    await once(outside, "exit");
+  }
+});
+
+test("the last eight summaries expire after ten minutes", async () => {
+  program("exit 0");
+  const peer = connect();
+  const ids: string[] = [];
+  for (let n = 0; n < 9; n++) {
+    const run = await begin(peer);
+    ids.push(run);
+    expect(await done(peer, run)).toMatchObject({ state: "succeeded", exitCode: 0 });
+  }
+  clock.advance(599999);
+  expect((await runs(peer)).map((r) => r.id)).toEqual(ids.slice(1));
+  clock.advance(1);
+  expect(await runs(peer)).toEqual([]);
+});
+
+test("a check already in flight cannot release the slot or supply the final state", async () => {
+  const old = pendingCheck();
+  const fresh = pendingCheck();
+  const check = vi
+    .fn<AgentAdapter["check"]>()
+    .mockResolvedValueOnce({ state: "ready", version: null })
+    .mockReturnValueOnce(old.promise)
+    .mockReturnValueOnce(fresh.promise);
+  adapters[0] = { ...adapters[0], check };
+  const peer = connect();
+  const run = await begin(peer);
+  await waitFor(() => expect(output(peer)).toContain("ready"));
+  clock.advance(10000);
+  peer.request(0, "agents.list", {});
+  await call(peer, "Input", { run, text: "done" });
+  await waitFor(() => expect(check).toHaveBeenCalledTimes(2));
+  old.resolve({ state: "missing", version: null, message: "missing" });
+  await waitFor(() => expect(check).toHaveBeenCalledTimes(3));
+  expect((await runs(peer))[0].state).toBe("running");
+  fresh.resolve({ state: "signed-out", version: null, message: "sign in" });
+  expect(await done(peer, run)).toMatchObject({ check: "signed-out" });
+  expect(check).toHaveBeenCalledTimes(3);
+});
+
+function pendingCheck() {
+  let resolve!: (value: AgentCheck) => void;
+  const promise = new Promise<AgentCheck>((finish) => {
+    resolve = finish;
+  });
+  return { resolve, promise };
+}
+
+test("an update rechecks working turns after waiting for readiness", async () => {
+  const check = pendingCheck();
+  const peer = connect();
+  const busy = vi.spyOn(Sessions.prototype, "hasRunningTurn").mockReturnValue(false);
+  try {
+    adapters[0] = { ...adapters[0], check: () => check.promise };
+    const waiting = connect();
+    const reply = call(waiting, "Start", install);
+    busy.mockReturnValue(true);
+    check.resolve({ state: "outdated", version: "1", message: "update" });
+    expect((await reply).error).toEqual({
+      code: "session_busy",
+      message: "A session of A is working. Wait for it to finish.",
+    });
+    expect(busy).toHaveBeenCalledWith("a");
+    state = "missing";
+    await begin(peer, install);
+  } finally {
+    busy.mockRestore();
+  }
+});
+
+test("an unavailable executable gives a fixed failure", async () => {
+  chmodSync(join(home, "agent"), 0o600);
+  const peer = connect();
+  const run = await begin(peer);
+  expect(await done(peer, run)).toMatchObject({ state: "failed", check: "unknown" });
+  expect(output(peer)).toBe("Whaleshark could not start the setup command.\n");
+});
+
+test("failure text includes the whole reason within 1024 code points", async () => {
+  adapters[0] = { ...adapters[0], name: "🐋".repeat(1024) };
+  state = "ready";
+  const peer = connect();
+  const message = (await call(peer, "Start", install)).error!.message;
+  expect(Array.from(message)).toHaveLength(1024);
+  expect(message).toMatch(/ is already installed\.$/);
+});
+
+test("the executable path and arguments with spaces stay intact", async () => {
+  program('[[ "$#" == 3 && "$1" == "one argument" && "$2" == "two words" && "$3" == "abc" ]]');
+  const command = join(home, "a program");
+  renameSync(join(home, "agent"), command);
+  adapters[0] = {
+    ...adapters[0],
+    setup: {
+      signIn: {
+        program: () => ({ command, args: ["one argument"] }),
+        args: ["two words", "{provider}"],
+      },
+    },
+  };
+  const peer = connect();
+  expect(await done(peer, await begin(peer))).toMatchObject({ state: "succeeded" });
+});
+
+test("a failed start reply frees the reservation before any program launches", async () => {
+  const handlers = sharedHandlers();
+  let fail = false;
+  const first = setupConnection({ handlers, failWrites: () => fail });
+  first.hello();
+  const peer = connect(handlers);
+  fail = true;
+  first.request(++id, "agents.setupStart", install);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(await runs(peer)).toEqual([]);
+  expect(logs.some((line) => line.startsWith("Started setup"))).toBe(false);
+  program("exit 0");
+  expect(await done(peer, await begin(peer, install))).toMatchObject({ state: "succeeded" });
+});
+
+test("the install slot lasts until the group of a leader that exited is ended", async () => {
+  program(`trap '' TERM HUP
+/bin/sleep 90 &
+echo "$$ $!"
+read -r finish
+exit 0`);
+  const adapter = adapters[0];
+  const check = vi.fn<AgentAdapter["check"]>((options) => adapter.check(options));
+  adapters[0] = { ...adapters[0], check };
+  const peer = connect();
+  const run = await begin(peer, install);
+  await waitFor(() => expect(output(peer)).toMatch(/^\d+ \d+\n/));
+  const [leader, worker] = output(peer).trim().split(" ").map(Number);
+  const signals = vi.spyOn(process, "kill");
+  try {
+    await call(peer, "Input", { run, text: "finish" });
+    await waitFor(() => expect(signals).toHaveBeenCalledWith(-leader, "SIGTERM"), 3000);
+    clock.advance(4999);
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(isRunning(worker)).toBe(true);
+    expect((await call(peer, "Start", { ...install, agent: "b" })).error?.code).toBe("setup_busy");
+    clock.advance(1);
+    expect(signals).toHaveBeenCalledWith(-leader, "SIGKILL");
+    await waitUntilGone(worker);
+    expect(await done(peer, run)).toMatchObject({ state: "succeeded", exitCode: 0 });
+    expect(check).toHaveBeenCalledTimes(2);
+  } finally {
+    signals.mockRestore();
+    if (isRunning(worker)) process.kill(worker, "SIGKILL");
+  }
+});
+
+test("handlers add a provider, accept a private key and list models despite a signed-out default", async () => {
+  const folder = join(home, "custom");
+  mkdirSync(folder);
+  mkdirSync(join(home, "data"));
+  writeFileSync(join(folder, "settings.json"), JSON.stringify({ defaultProvider: "example" }));
+  const script = join(home, "stand-in.mjs");
+  writeFileSync(
+    script,
+    `import {readFileSync,writeFileSync,existsSync} from "node:fs";
+ import {createInterface} from "node:readline";
+ const args=process.argv.slice(2);
+ const folder=process.env.PI_CODING_AGENT_DIR;
+ if(args[0]==="--version")console.log("1.10.0");
+ else if(args.join(" ")==="auth check --provider example")process.exit(1);
+ else if(args.includes("--extension"))console.log("[]");
+ else if(args.join(" ")==="auth login studio --api-key"){
+ console.log("Enter key");
+ process.stdin.once("data",chunk=>{
+ process.stdout.write(chunk);
+ writeFileSync(folder+"/signed-in","yes");
+ process.exit(0);
+ });
+ }else if(args.includes("rpc")){
+ for await(const line of createInterface({input:process.stdin})){
+ const {id,type:command}=JSON.parse(line);
+ const models=existsSync(folder+"/signed-in")?JSON.parse(readFileSync(folder+"/models.json")).providers.studio.models.map(model=>({...model,provider:"studio",reasoning:false})):[];
+ const data=command==="get_state"?{sessionId:"test"}:{models};
+ console.log(JSON.stringify({type:"response",id,command,success:true,data}));
+ }
+ }else process.exit(2);`,
+  );
+  const adapter = piAdapter(() => ({ command: process.execPath, args: [script] }), clock);
+  const peer = connect(
+    setupHandlers({
+      adapters: [adapter],
+      home,
+      dataDir: join(home, "data"),
+      sessionClock: clock,
+      environment: async () => ({ HOME: home, PATH: home, PI_CODING_AGENT_DIR: folder }),
+    }),
+  );
+  async function request(method: string, params: Record<string, unknown>) {
+    const number = ++id;
+    peer.request(number, method, params);
+    return waitFor(() => {
+      const reply = peer.sent.find((m): m is Reply => m.type === "reply" && m.id === number);
+      if (!reply) throw new Error("Waiting for " + method);
+      expect(reply.error).toBeUndefined();
+      return reply.result!;
+    }, 5000);
+  }
+  const agent = adapter.id;
+  expect(
+    await request("agents.setupProviders", {
+      agent,
+      action: "add",
+      provider: {
+        id: "studio",
+        baseUrl: "https://example.org",
+        api: "openai-completions",
+        models: ["one", "two"],
+      },
+    }),
+  ).toMatchObject({ providers: [{ id: "studio", removable: true }] });
+  expect(await request("agents.list", {})).toMatchObject({
+    agents: [{ state: "signed-out", setup: { signIn: { providerMethods: { canAdd: true } } } }],
+  });
+  const start = await request("agents.setupStart", {
+    agent,
+    action: "signIn",
+    provider: "studio",
+    apiKey: true,
+  });
+  const run = (start.run as SetupRun).id;
+  await waitFor(() => expect(output(peer)).toContain("Enter key"));
+  const key = crypto.randomUUID();
+  await request("agents.setupInput", { run, text: key });
+  expect(await done(peer, run)).toMatchObject({ state: "succeeded", check: "ready" });
+  expect(await request("agents.models", { agent })).toMatchObject({
+    models: [{ id: "studio/one" }, { id: "studio/two" }],
+  });
+  expect(JSON.stringify(peer.sent).includes(key)).toBe(false);
+});
+test("a failed key command reports a safe next step without echoing terminal output", async () => {
+  program('printf "ready\\n\\033]unfinished"; read -r line; echo "$line"; echo sensitive; exit 1');
+  const peer = connect();
+  const run = await begin(peer, { ...signIn, apiKey: true });
+  await waitFor(() => expect(output(peer)).toContain("ready"));
+  const key = crypto.randomUUID();
+  await call(peer, "Input", { run, text: key });
+  expect(await done(peer, run)).toMatchObject({ state: "failed", apiKeyFailed: true });
+  expect(output(peer).includes(key)).toBe(false);
+  expect(output(peer)).not.toContain("sensitive");
+  expect(output(peer)).not.toContain("API key sign-in failed");
+});
+
+test("provider setup follows the declaration and excludes mutations on list-only adapters", async () => {
+  const manage = vi.fn(async () => ({ providers: [] }));
+  const adapter = adapters[0]!;
+  adapters[0] = {
+    ...adapter,
+    setup: { signIn: { ...adapter.setup!.signIn!, providers: { canAdd: false, manage } } },
+  };
+  const peer = connect();
+  async function providers(agent: string, action: "list" | "remove") {
+    const number = ++id;
+    peer.request(number, "agents.setupProviders", {
+      agent,
+      action,
+      ...(action === "remove" && { id: "one" }),
+    });
+    return waitFor(() => {
+      const reply = peer.sent.find((m): m is Reply => m.type === "reply" && m.id === number);
+      if (!reply) throw new Error("Waiting for provider reply");
+      return reply;
+    });
+  }
+  expect((await providers("a", "list")).result).toEqual({ providers: [] });
+  expect((await providers("a", "remove")).error?.code).toBe("unsupported");
+  expect((await providers("b", "list")).error?.code).toBe("unsupported");
+  const run = await begin(peer);
+  expect((await providers("a", "list")).error?.code).toBe("setup_busy");
+  await call(peer, "Input", { run, text: "done" });
+  await done(peer, run);
+  expect(manage).toHaveBeenCalledTimes(1);
+});
+
+test("setup keys reach the terminal as individual raw key sequences", async () => {
+  writeFileSync(
+    join(home, "agent"),
+    `#!${process.execPath}
+process.stdin.setRawMode(true);
+console.log("ready");
+process.stdin.on("data", chunk => process.stdout.write(chunk.toString("hex")));`,
+  );
+  const peer = connect();
+  const run = await begin(peer);
+  await waitFor(() => expect(output(peer)).toContain("ready"));
+  let expected = "ready\n";
+  for (const [key, sequence] of [
+    ["enter", "\r"],
+    ["up", "\x1b[A"],
+    ["down", "\x1b[B"],
+  ] as const) {
+    await call(peer, "Input", { run, key });
+    expected += Buffer.from(sequence).toString("hex");
+    await waitFor(() => expect(output(peer)).toBe(expected));
+  }
+  await call(peer, "Stop", { run });
+  expect(await done(peer, run)).toMatchObject({ state: "stopped" });
+});
+
+test("a disconnect stops its sign-in while its install continues to an unsuccessful exit", async () => {
+  writeFileSync(
+    join(home, "install"),
+    '#!/bin/bash\necho waiting\nwhile [[ ! -e "$HOME/finish" ]]; do /bin/sleep 0.01; done\nexit 7',
+  );
+  const handlers = sharedHandlers();
+  const owner = connect(handlers);
+  const observer = connect(handlers);
+  const installing = await begin(owner, install);
+  const signingIn = await begin(owner, { ...signIn, agent: "b" });
+  await waitFor(() => expect(output(owner)).toMatch(/(?=.*waiting)(?=.*ready)/s));
+  owner.connection.closed();
+  expect(await done(observer, signingIn)).toMatchObject({ state: "stopped" });
+  state = "missing";
+  clock.advance(10000);
+  writeFileSync(join(home, "finish"), "");
+  expect(await done(observer, installing)).toMatchObject({
+    state: "failed",
+    exitCode: 7,
+    check: "missing",
+  });
+});
+
+test("a UTF-8 character and an address split between PTY reads are delivered intact", async () => {
+  program(String.raw`/usr/bin/stty -echo
+printf 'visit https://example.org/\xf0\x9f'
+read -r answer
+printf '\x90\x8b'`);
+  const peer = connect();
+  const run = await begin(peer);
+  await waitFor(() => expect(output(peer)).toContain("example.org/"));
+  expect(pieces(peer).every((piece) => piece.link === undefined)).toBe(true);
+  await call(peer, "Input", { run, text: "continue" });
+  await done(peer, run);
+  expect(pieces(peer).at(-1)?.link).toBe("https://example.org/🐋");
+});
+
+test("a live install replaces the same unfinished line as a reconnect sees", async () => {
+  program(String.raw`/usr/bin/stty -echo
+printf 'begin\nold'
+read -r line
+printf '\rnew\n'
+read -r line`);
+  const handlers = sharedHandlers();
+  const owner = connect(handlers);
+  const run = await begin(owner, install);
+  const live = () =>
+    pieces(owner).reduce(
+      (text, piece) =>
+        (piece.replace ? text.slice(0, text.lastIndexOf("\n") + 1) : text) + piece.text,
+      "",
+    );
+  await waitFor(() => expect(live()).toMatch(/old$/));
+  await call(owner, "Input", { run, text: "continue" });
+  await waitFor(() => expect(live()).toMatch(/new\n$/));
+  expect((await runs(connect(handlers)))[0]!.text).toBe("begin\nnew\n");
+  expect(live()).toBe("begin\nnew\n");
+  await call(owner, "Input", { run, text: "finish" });
+  await done(owner, run);
+});

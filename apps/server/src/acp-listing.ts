@@ -1,0 +1,296 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { CheckOptions, TitleOptions } from "./adapter.ts";
+import type { AcpProgram } from "./acp.ts";
+import { readSessionId, type AgentFacts } from "./acp-answers.ts";
+import { authentication } from "./acp-opening.ts";
+import type { AcpHooks } from "./acp-hooks.ts";
+import { modelOptions } from "./acp-models.ts";
+import { AcpLink } from "./acp-stream.ts";
+import { isObject } from "./acp-updates.ts";
+import { killProcessGroup, spawnAgentProcess, type AgentProcess } from "./agent-process.ts";
+import { readExitCode, removedOrAbsent } from "./agent-versions.ts";
+import type { SessionClock } from "./timeline.ts";
+
+export const sessionlessFailure = "The agent could not list its models.";
+const listingFailure = "The agent could not list its models and remove the temporary session.";
+
+export async function listAcpModels(
+  hooks: AcpHooks,
+  options: CheckOptions,
+  clock: SessionClock,
+  locate: (folder: string) => Promise<AcpProgram>,
+  initialize: unknown,
+  validate: (result: unknown) => AgentFacts,
+) {
+  const read = hooks.initializeModels;
+  if (read)
+    return isolatedAcp(hooks, options, clock, locate, initialize, validate, {
+      initialized: async (reply) => {
+        const models = read(reply);
+        if (!models.length) throw new Error(sessionlessFailure);
+        return models;
+      },
+    });
+  return isolatedAcp(
+    hooks,
+    options,
+    clock,
+    locate,
+    initialize,
+    validate,
+    async ({ answer, sessionId, ask }) => {
+      const state = modelOptions(answer);
+      if (!state) throw new Error(listingFailure);
+      if (hooks.inspectLevels) {
+        for (const model of state.models) {
+          if (model.default) continue;
+          const selected = modelOptions(
+            await ask("session/set_config_option", {
+              sessionId,
+              configId: state.modelId,
+              value: model.id,
+            }),
+          );
+          if (!selected || selected.modelId !== state.modelId || selected.current?.id !== model.id)
+            throw new Error(listingFailure);
+          model.thinkingLevels = selected.current.thinkingLevels;
+          model.defaultThinkingLevel = selected.current.defaultThinkingLevel;
+        }
+      }
+      return state.models;
+    },
+  );
+}
+
+interface TemporarySession {
+  answer: unknown;
+  sessionId: string;
+  link: AcpLink;
+  ask: (method: string, params: unknown) => Promise<unknown>;
+}
+
+interface TitleProcess extends Pick<TitleOptions, "folder" | "processes"> {
+  setup: NonNullable<AcpHooks["titleSetup"]>;
+  onUpdate(params: unknown): boolean;
+}
+
+export async function isolatedAcp<T>(
+  hooks: AcpHooks,
+  { env, signal }: CheckOptions,
+  clock: SessionClock,
+  locate: (folder: string) => Promise<AcpProgram>,
+  initialize: unknown,
+  validate: (result: unknown) => AgentFacts,
+  work:
+    | ((session: TemporarySession) => Promise<T>)
+    | { initialized: (reply: unknown, ask: TemporarySession["ask"]) => Promise<T> },
+  title?: TitleProcess,
+) {
+  const failed = title
+    ? "The agent could not write a title and remove the temporary session."
+    : typeof work === "function"
+      ? listingFailure
+      : sessionlessFailure;
+  const deadline = title ? Infinity : clock.now() + 20_000;
+  let agent: AgentProcess | undefined;
+  let folder: string | undefined;
+  let pid: number | undefined;
+  let decision = false;
+  let cleanupError = false;
+  let ended = false;
+  const remove = () => {
+    if (pid !== undefined) killProcessGroup(pid);
+    if (folder) rmSync(folder, { recursive: true, force: true });
+  };
+  const end = () => {
+    ended = true;
+    link.close();
+    void agent?.close();
+  };
+  let stopInspection = () => {};
+  function refuse() {
+    decision = true;
+    stopInspection();
+  }
+  const link = new AcpLink({
+    clock,
+    write: (line, written) => (agent ? agent.write(line, written) : written("skipped")),
+    pauseOutput: () => agent?.pauseOutput(),
+    resumeOutput: () => agent?.resumeOutput(),
+    onCleanupError: () => {
+      cleanupError = true;
+    },
+    onInvalidLine: typeof work === "function" ? undefined : end,
+    onUnsupportedRequest: title ? refuse : undefined,
+    onPermission: () => {
+      refuse();
+      return { outcome: { outcome: "cancelled" } };
+    },
+    onQuestion: () => {
+      refuse();
+      return { action: "cancel" };
+    },
+    rawLog: () => {},
+    log: () => {},
+    drop: title ? refuse : () => {},
+    onUpdate: (params) => {
+      if (title && !title.onUpdate(params)) refuse();
+    },
+  });
+  const ask = async (method: string, params: unknown) => {
+    const remaining = deadline - clock.now();
+    if (decision || ended || signal.aborted || remaining <= 0) throw new Error(failed);
+    return link.request(
+      method,
+      params,
+      method === "session/prompt" ? undefined : Math.min(remaining, 10_000),
+    );
+  };
+  try {
+    signal.throwIfAborted();
+    folder = title?.folder ?? mkdtempSync(join(tmpdir(), "whaleshark-acp-"));
+    if (!title) process.once("exit", remove);
+    const program = await locate(folder);
+    signal.throwIfAborted();
+    signal.addEventListener("abort", end, { once: true });
+    agent = spawnAgentProcess({
+      command: program.command,
+      args: [...program.args, ...hooks.args, ...(title?.setup.args ?? [])],
+      env,
+      folder,
+      sessionId: title ? "the ACP title" : "the ACP model listing",
+      log: () => {},
+      rawLog: () => {},
+      clock,
+      processes: title?.processes ?? {
+        add: (id) => {
+          pid = id;
+        },
+        remove: () => {
+          pid = undefined;
+        },
+      },
+      onOutput: (text) => link.push(text),
+      onOutputEnd: end,
+      onExit: end,
+    });
+    await agent.started;
+    const reply = await ask("initialize", initialize);
+    const facts = validate(reply);
+    if (typeof work !== "function") {
+      await link.settled();
+      if (decision || signal.aborted) throw new Error(failed);
+      return await work.initialized(reply, ask);
+    }
+    const deletion = (!title || hooks.titleDelete) && facts.sessionCapabilities.includes("delete");
+    const forget = title && hooks.titleDelete ? undefined : hooks.forget;
+    if (!deletion && !forget) throw new Error(failed);
+    if (
+      hooks.authMethod !== undefined &&
+      !isObject(await ask("authenticate", authentication(hooks)))
+    )
+      throw new Error(failed);
+    const answer = await ask("session/new", {
+      ...title?.setup.settings,
+      cwd: folder,
+      mcpServers: [],
+    });
+    const sessionId = readSessionId(answer);
+    if (!sessionId) throw new Error(failed);
+    signal.removeEventListener("abort", end);
+    const accepted =
+      !deletion &&
+      forget &&
+      /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/u.test(sessionId) &&
+      forget.accepts(sessionId);
+    try {
+      await link.settled();
+      if (decision || ended || (!deletion && !accepted)) throw new Error(failed);
+      signal.throwIfAborted();
+      const interrupted = new Promise<never>((_, reject) => {
+        stopInspection = () => reject(new Error(failed));
+      });
+      signal.addEventListener("abort", stopInspection, { once: true });
+      return await Promise.race([work({ answer, sessionId, link, ask }), interrupted]);
+    } finally {
+      signal.removeEventListener("abort", stopInspection);
+      if (title && (decision || signal.aborted)) {
+        await link.repliesQueued();
+        if (link.outstanding(link.nextId - 1) === "session/prompt")
+          await link.notify("session/cancel", { sessionId });
+      }
+      await clean(sessionId, folder);
+    }
+    async function clean(sessionId: string, folder: string) {
+      let closed = !facts.close;
+      if (facts.close) {
+        try {
+          closed = isObject(await link.request("session/close", { sessionId }, 2000));
+        } catch {
+          closed = false;
+        }
+      }
+      const afterExit = !deletion && forget?.afterExit;
+      if (afterExit) {
+        if (!facts.close || !closed) throw new Error(failed);
+        await link.settled();
+        link.close();
+        await agent?.close();
+      }
+      signal.addEventListener("abort", end, { once: true });
+      const timeoutMs = Math.min(
+        title && signal.aborted ? 2000 : 10_000,
+        deadline + 10_000 - clock.now(),
+      );
+      const removeSession = async (command: NonNullable<AcpHooks["forget"]>) => {
+        const run = {
+          command: program.command,
+          args: [...program.args, ...command.args, sessionId],
+          env,
+          cwd: folder,
+          clock,
+          signal: signal.aborted ? undefined : signal,
+          timeoutMs,
+        };
+        return afterExit
+          ? timeoutMs > 0 && removedOrAbsent(run, afterExit.notFound(sessionId))
+          : (await readExitCode(run)) === 0;
+      };
+      const removed = deletion
+        ? isObject(await link.request("session/delete", { sessionId }, timeoutMs))
+        : accepted && forget && (await removeSession(forget));
+      if (!afterExit && facts.sessionCapabilities.includes("list")) {
+        const checked = await link.request(
+          "session/list",
+          { cwd: folder },
+          Math.min(2000, deadline + 10_000 - clock.now()),
+        );
+        if (
+          !isObject(checked) ||
+          !Array.isArray(checked.sessions) ||
+          checked.sessions.length !== 0 ||
+          checked.nextCursor != null
+        )
+          throw new Error(failed);
+      }
+      await link.settled();
+      if (!closed || !removed || cleanupError || decision || signal.aborted)
+        throw new Error(failed);
+    }
+  } catch {
+    throw new Error(failed);
+  } finally {
+    signal.removeEventListener("abort", end);
+    if (title && decision) await link.repliesQueued();
+    link.close();
+    await agent?.close();
+    process.off("exit", remove);
+    if (folder && !title)
+      await rm(folder, { recursive: true, force: true }).catch(() => {
+        throw new Error(failed);
+      });
+  }
+}

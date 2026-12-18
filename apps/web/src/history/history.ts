@@ -1,0 +1,179 @@
+import type { ForgeView } from "../forge/navigation";
+import type { ComingSoonFeature } from "../shell/coming-soon";
+import { useSyncExternalStore } from "react";
+
+export type View =
+  | ForgeView
+  | { kind: "usage" }
+  | { kind: "coming-soon"; feature: ComingSoonFeature }
+  | { kind: "schedules"; machine: string; id?: string }
+  | { kind: "new" }
+  | { kind: "start" }
+  | { kind: "session"; id: string };
+
+export interface ViewHistory {
+  views: readonly View[];
+  /** The view shown. */
+  index: number;
+}
+
+export const historyLimit = 50;
+
+const newView: View = { kind: "new" };
+
+export function sameView(a: View, b: View) {
+  if (a.kind === "usage") return b.kind === "usage";
+  if (a.kind === "start") return b.kind === "start";
+  if (a.kind === "coming-soon") return b.kind === "coming-soon" && a.feature === b.feature;
+  if (a.kind === "forge")
+    return (
+      b.kind === "forge" &&
+      a.machine === b.machine &&
+      a.project === b.project &&
+      a.tab === b.tab &&
+      a.item === b.item &&
+      a.job === b.job &&
+      a.repository === b.repository &&
+      a.all === b.all &&
+      a.origin?.session === b.origin?.session &&
+      a.origin?.url === b.origin?.url
+    );
+  if (a.kind === "schedules")
+    return b.kind === "schedules" && a.machine === b.machine && a.id === b.id;
+  if (a.kind === "session") return b.kind === "session" && a.id === b.id;
+  return b.kind === "new";
+}
+
+export const initialHistory: ViewHistory = { views: [newView], index: 0 };
+
+export function currentView(history: ViewHistory): View {
+  return history.views[history.index]!;
+}
+
+/** Shows a view. The views ahead are dropped, and the oldest past the limit. */
+export function withView(history: ViewHistory, view: View): ViewHistory {
+  if (sameView(currentView(history), view)) return history;
+  const views = [...history.views.slice(0, history.index + 1), view].slice(-historyLimit);
+  return { views, index: views.length - 1 };
+}
+
+export function withBack(history: ViewHistory): ViewHistory {
+  return history.index > 0 ? { ...history, index: history.index - 1 } : history;
+}
+
+export function withForward(history: ViewHistory): ViewHistory {
+  return history.index < history.views.length - 1
+    ? { ...history, index: history.index + 1 }
+    : history;
+}
+
+/**
+  Drops the views of sessions that no longer exist. The view shown becomes the New session view
+  when its session is gone. Neighbouring views left the same are merged into one.
+*/
+export function withoutMissing(
+  history: ViewHistory,
+  exists: (id: string) => boolean,
+  keepForge: (view: ForgeView) => boolean = () => true,
+) {
+  const valid = (view: View) =>
+    view.kind === "forge" ? keepForge(view) : view.kind !== "session" || exists(view.id);
+  if (history.views.every(valid)) return history;
+  const views: View[] = [];
+  let index = 0;
+  history.views.forEach((view, position) => {
+    const current = position === history.index;
+    const kept = valid(view) ? view : current ? newView : null;
+    if (kept && !(views.length > 0 && sameView(views.at(-1)!, kept))) views.push(kept);
+    if (current) index = views.length - 1;
+  });
+  return { views, index };
+}
+
+let visit = 0;
+export const viewVisit = () => visit;
+let history: ViewHistory = initialHistory;
+const listeners = new Set<() => void>();
+
+type LeaveGuard = (proceed: () => void) => void;
+const guards = new Set<LeaveGuard>();
+
+export function blockViewChange(ask: LeaveGuard) {
+  const guard: LeaveGuard = (proceed) => ask(proceed);
+  guards.add(guard);
+  return () => {
+    guards.delete(guard);
+  };
+}
+
+function publish(change: (history: ViewHistory) => ViewHistory, approved: LeaveGuard[] = []) {
+  const next = change(history);
+  if (next === history) return;
+  if (!sameView(currentView(history), currentView(next))) {
+    const guard = Array.from(guards).findLast((ask) => !approved.includes(ask));
+    if (guard) {
+      const before = visit;
+      return guard(() => {
+        if (visit !== before || !guards.has(guard)) return;
+        publish(change, [...approved, guard]);
+      });
+    }
+  }
+  if (currentView(history) !== currentView(next)) visit++;
+  history = next;
+  for (const listener of listeners) listener();
+}
+
+export function getHistory(): ViewHistory {
+  return history;
+}
+
+export function subscribeHistory(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function useHistory(): ViewHistory {
+  return useSyncExternalStore(subscribeHistory, getHistory, getHistory);
+}
+
+export function showView(view: View) {
+  publish((current) => withView(current, view));
+}
+
+export function replaceView(view: View) {
+  publish((current) => {
+    const views = current.views.slice();
+    views[current.index] = view;
+    return { ...current, views };
+  });
+}
+
+export function canGoBack() {
+  return history.index > 0;
+}
+
+export function canGoForward() {
+  return history.index < history.views.length - 1;
+}
+
+export function goBack() {
+  publish(withBack);
+}
+
+export function goForward() {
+  publish(withForward);
+}
+
+export function dropMissingViews(
+  exists: (id: string) => boolean,
+  keepForge?: (view: ForgeView) => boolean,
+) {
+  publish((current) => withoutMissing(current, exists, keepForge));
+}
+
+export function resetHistory() {
+  publish(() => initialHistory);
+}

@@ -1,0 +1,292 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.runtime.*
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.MachineLink
+import io.github.wilsonwan.whaleshark.sessions.SessionActions
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import io.github.wilsonwan.whaleshark.sessions.TimelineStore
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
+
+internal class MachineSessions(
+    val link: MachineLink,
+    name: String,
+    parent: CoroutineScope,
+    val project: MutableStateFlow<String?>,
+    val worker: CoroutineDispatcher = Dispatchers.Default,
+    val machineId: String = name,
+    val drafts: Drafts = Drafts(),
+    val clock: TimeSource = TimeSource.Monotonic,
+) {
+    /** What messages call this connection. */
+    var name by mutableStateOf(name)
+
+    internal val scope = parent + SupervisorJob(parent.coroutineContext.job)
+    val actions = SessionActions(link, { this.name }, scope, worker)
+    val dictation = ComposerDictation(this)
+    var microphone: io.github.wilsonwan.whaleshark.dictation.Microphone? = null
+
+    /** Whether a new worktree from a remote branch fetches it first, as this phone is set. */
+    var fetchFirst: () -> Boolean = { true }
+
+    /** Whether the app may close at any moment, so that no dictation or upload should start. */
+    var closing: () -> Boolean = { false }
+
+    var uploads by mutableIntStateOf(0)
+
+    /** Whether the end of the app would lose what the person is saying or attaching. */
+    val occupied
+        get() = dictation.busy || uploads > 0 || composer?.conversation != null
+
+    /** The engine the person chose for dictation on this connection. */
+    var dictationEngine: () -> String = { LOCAL_ENGINE }
+    val selected = MutableStateFlow<String?>(null)
+
+    val connection
+        get() = link.state.value as? Connected
+
+    val forge = ForgeNavigation(this)
+    val archives = ArchivedSessions(this)
+    val fileRequests = FileRequests(clock)
+    val watching = PullWatchActions(this)
+    val rowActions = RowActions(this)
+    val identity = IdentityChange(this)
+    val serverSettings = ServerSettings(this)
+    val agentPreferences = AgentPreferenceStore(this)
+    val reads = ReadMarks(this)
+    val agents = AgentList(this, clock)
+    val setups = AgentSetups(this)
+    val projects = MachineProjects(this)
+    val models = ModelLists(this)
+    val stars = ServerStars(this)
+    val icons = ProjectIcons(this)
+    val queue = OpenQueue(this)
+    val newSession = NewSessionState(this)
+    private val composers = mutableMapOf<String, ComposerState>()
+
+    /** Each session's dismissed prediction, by the turn it came with. */
+    val dismissedPredictions = mutableStateMapOf<String, String>()
+    var composer by mutableStateOf<ComposerState?>(null)
+        private set
+
+    private val opened = MutableStateFlow<TimelineStore?>(null)
+    val timeline = opened.asStateFlow()
+    private val retryStore = MutableStateFlow<TimelineStore?>(null)
+
+    var page by mutableStateOf<PageViewer?>(null)
+        private set
+
+    /** The selected session, once it went away with its removed project. */
+    var removedWithProject by mutableStateOf<RemovedSession?>(null)
+
+    private var selectedProject: Pair<String, String>? = null
+
+    fun openPage(store: TimelineStore, id: String, title: String) {
+        if (opened.value !== store || selected.value != store.session) return
+        if (page == null) store.setViewingPage(true)
+        page?.release()
+        page = PageViewer(this, store, id, title).also { it.observe() }
+    }
+
+    fun closePage() {
+        page?.store?.setViewingPage(false)
+        page?.release()
+        page = null
+    }
+
+    fun composerFor(id: String, epoch: String): ComposerState {
+        val previous = composers[id]
+        if (previous?.epoch == epoch) return previous
+        previous?.request?.leave()
+        return ComposerState(this, id, epoch).also { composers[id] = it }
+    }
+
+    fun reopen(store: TimelineStore) {
+        if (store === opened.value) retryStore.value = store
+    }
+
+    init {
+        scope.launch {
+            combine(selected, link.directory.snapshot, link.state, ::Triple).collect {
+                (id, snapshot, state) ->
+                drafts.forge.retire(link)
+                watching.observe()
+                archives.observe()
+                agents.observe(id, snapshot, state as? Connected)
+                projects.observe()
+                val epoch = snapshot.cursor?.epoch
+                fun session(key: String) = snapshot.session(key)?.data as? EntityData.Session
+                composers.entries.removeAll { (key, controls) ->
+                    val row = session(key)
+                    val summary = row?.request?.takeIf { row.state == SessionState.NEEDS_YOU }
+                    val removed = controls.epoch != epoch || row == null && key != id
+                    if (removed || controls.request?.summary != summary) {
+                        controls.request?.leave(ended = !removed && key == id && summary == null)
+                        if (summary != null && controls.failure == ENDED_REQUEST)
+                            controls.failure = null
+                        controls.request = null
+                    }
+                    removed
+                }
+                val row = id?.let(::session)
+                if (id != null && row?.unread != true) reads.read(id)
+                if (row != null) newSession.lastProject = row.project
+                if (id != null && row != null) selectedProject = id to row.project
+                else if (id != null && selectedProject?.first == id)
+                    snapshot.removedProjects[selectedProject?.second]?.let {
+                        removedWithProject = RemovedSession(id, it)
+                        selectedProject = null
+                    }
+                newSession.updateDirectory(snapshot)
+                page?.let {
+                    if (row == null || it.store.session != id || it.epoch != epoch) closePage()
+                    else it.observe()
+                }
+                val controls =
+                    if (id != null && row != null && epoch != null) composerFor(id, epoch) else null
+                if (composer !== controls) {
+                    composer?.request?.leave()
+                    composer?.input?.focus(false)
+                }
+                if (controls != null && controls.contextFor != row?.agent)
+                    controls.showContext(null)
+                composer = controls
+                dictation.observe()
+                controls?.input?.validate()
+                newSession.input.validate()
+                queue.observe()
+                models.observe()
+                if (
+                    controls != null && row?.state == SessionState.NEEDS_YOU && row.request != null
+                ) {
+                    val request =
+                        controls.request
+                            ?: PendingRequest(controls, checkNotNull(row.request)).also {
+                                controls.request = it
+                            }
+                    request.connect(state as? Connected)
+                }
+            }
+        }
+        scope.launch {
+            timeline.collectLatest { store ->
+                store?.snapshot?.collect {
+                    page?.observe()
+                    composers[store.session]?.request?.checkTimeline()
+                }
+            }
+        }
+        scope.launch {
+            combine(selected, link.directory.snapshot, retryStore, ::Triple).collect {
+                (id, directory, retry) ->
+                val filter = project.value
+                if (
+                    filter != null &&
+                        directory.cursor != null &&
+                        EntityKey("project", filter) !in directory.entities
+                ) {
+                    project.compareAndSet(filter, null)
+                }
+                val store = opened.value
+                if (store?.session == id && (store == null || retry !== store)) return@collect
+                retryStore.compareAndSet(retry, null)
+                closePage()
+                opened.value = null
+                store?.close()
+                opened.value =
+                    if (id != null && directory.session(id) != null) actions.open(id) else null
+            }
+        }
+    }
+
+    fun cancel() {
+        forge.close()
+        drafts.forge.retire(link, removed = true)
+        dictation.shutdown()
+        setups.leave()
+        closePage()
+        scope.cancel()
+    }
+}
+
+internal class AgentList(private val machine: MachineSessions, private val clock: TimeSource) {
+    private var source by mutableStateOf<Connected?>(null)
+    private var result by mutableStateOf<SessionResult<List<Agent>>?>(null)
+
+    var cached by mutableStateOf(emptyList<Agent>())
+        private set
+
+    fun name(id: String) = cached.find { it.id == id }?.displayName ?: id
+
+    fun current(connection: Connected?) = result.takeIf { connection === source }
+
+    fun agent(connection: Connected, id: String) =
+        (current(connection) as? SessionResult.Success)?.value?.find { it.id == id }
+
+    private var previousSession: String? = null
+    private var previousDirectory = machine.link.directory.snapshot.value
+    private var nextExtra = clock.markNow()
+
+    fun observe(id: String?, snapshot: DirectorySnapshot, connection: Connected?) {
+        val opened = id != null && id != previousSession
+        val previous = previousDirectory
+        previousSession = id
+        previousDirectory = snapshot
+        if (connection == null) return
+        if (connection !== source || opened) {
+            refresh(connection)
+        } else if (
+            snapshot !== previous &&
+                nextExtra.hasPassedNow() &&
+                snapshot.entities.any { (key, entity) ->
+                    val row = entity.data as? EntityData.Session
+                    row != null && key !in previous.entities && cached.none { it.id == row.agent }
+                }
+        ) {
+            nextExtra = clock.markNow() + 10.seconds
+            refresh(connection)
+        }
+    }
+
+    private var revision = 0L
+
+    fun refresh(connection: Connected, fresh: Boolean = false) {
+        if (
+            connection !== machine.connection || (!fresh && source === connection && result == null)
+        )
+            return
+        val readRevision = ++revision
+        machine.setups.invalidateReview()
+        source = connection
+        result = null
+        machine.composer?.input?.validate()
+        machine.scope.launch {
+            if (machine.connection !== connection) return@launch
+            val read = machine.actions.agents(connection)
+            if (machine.connection === connection && readRevision == revision) {
+                if (read is SessionResult.Success) {
+                    cached = read.value
+                    machine.newSession.updateAgents(read.value)
+                }
+                result = read
+                machine.models.observe()
+            }
+        }
+    }
+}
+
+internal data class RemovedSession(val session: String, val projectName: String)

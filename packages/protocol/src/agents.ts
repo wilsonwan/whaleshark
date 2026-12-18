@@ -1,0 +1,215 @@
+import { agentText } from "./agent-identity.ts";
+import { z } from "zod";
+import {
+  agentIdSchema,
+  maxModelNameLength,
+  modelIdSchema,
+  thinkingLevelIdSchema,
+  type AddedModel,
+} from "./directory.ts";
+import { boundedText } from "./messages.ts";
+import { offeredModesSchema } from "./permissions.ts";
+
+export { maxAgentTextLength } from "./agent-identity.ts";
+
+export const agentStates = ["ready", "missing", "outdated", "signed-out", "unknown"] as const;
+export type AgentState = (typeof agentStates)[number];
+
+/** The most agents `agents.list` returns. */
+export const maxAgents = 64;
+
+/**
+ * An agent's state as a client reads it. A state this version does not know is read as `unknown`,
+ * so that an older client meets a newer server's states without failing.
+ */
+export const agentStateSchema = z
+  .string()
+  .transform((state): AgentState =>
+    (agentStates as readonly string[]).includes(state) ? (state as AgentState) : "unknown",
+  );
+
+/**
+ * A client that meets an agent without `capabilities`, or without a key, treats the capability
+ * as absent.
+ */
+export const agentCapabilitiesSchema = z.object({
+  limits: z.boolean().default(false),
+  limitStop: z.boolean().default(false),
+  spendReset: z.boolean().default(false),
+  models: z.boolean().default(false),
+  compact: z.boolean().default(false),
+  contextUsage: z.boolean().default(false),
+  subagents: z.boolean().default(false),
+  stopSubagent: z.boolean().default(false),
+  relayedServers: z.boolean().default(false),
+  commands: z.boolean().default(false),
+  steer: z.boolean(),
+  images: z.boolean().default(false),
+  files: z.boolean().default(false),
+  /** Whether it takes recordings with every model. A model may take them where its agent does not. */
+  audio: z.boolean().default(false),
+});
+
+export type AgentCapabilities = z.output<typeof agentCapabilitiesSchema>;
+
+export function httpsAddress(limit: number) {
+  return boundedText(limit).refine(
+    (address) => /^https:\/\/[^/\s\\?#"'<>][^\s\\"'<>]*$/iu.test(address) && URL.canParse(address),
+  );
+}
+
+export const setupCommandSchema = boundedText(500).refine(
+  (command) => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(command),
+);
+const docs = httpsAddress(300);
+export const agentSetupSchema = z.object({
+  install: z.object({ command: setupCommandSchema.nullable(), docs }).nullable(),
+  signIn: z
+    .object({
+      command: setupCommandSchema,
+      docs: docs.nullable(),
+      provider: z.boolean(),
+      providerMethods: z
+        .object({ canAdd: z.boolean(), apiKeyCommand: setupCommandSchema })
+        .optional(),
+    })
+    .nullable(),
+});
+
+export const agentSchema = z.object({
+  id: agentIdSchema,
+  name: agentText,
+  state: agentStateSchema,
+  version: agentText.nullable(),
+  /** For any state but `ready`, what is wrong and what the user can do. Otherwise `null`. */
+  message: agentText.nullable(),
+  /** The modes it offers now, in ladder order. Absent from older servers. */
+  permissionModes: offeredModesSchema.optional(),
+  /** Absent from older servers. */
+  capabilities: agentCapabilitiesSchema.optional(),
+  /** Whether the agent is given Whaleshark's tools. Absent from older servers. */
+  tools: z.boolean().optional(),
+  setup: agentSetupSchema.optional(),
+});
+
+export type Agent = z.output<typeof agentSchema>;
+
+export const agentsListParamsSchema = z.object({});
+
+export const agentsListResultSchema = z.object({
+  /** One entry per agent the server offers, in the server's order. */
+  agents: z.array(agentSchema).max(maxAgents),
+});
+
+export const agentsModelsParamsSchema = z.object({
+  agent: agentIdSchema,
+});
+
+export const maxModels = 100;
+export const maxModelDescriptionLength = 1000;
+export const maxThinkingLevels = 10;
+export const maxThinkingLevelNameLength = 100;
+
+export const thinkingLevelSchema = z.object({
+  id: thinkingLevelIdSchema,
+  name: boundedText(maxThinkingLevelNameLength),
+});
+
+export type ThinkingLevel = z.output<typeof thinkingLevelSchema>;
+
+/** Its thinking levels go from the least thinking to the most. */
+export const agentModelSchema = z
+  .object({
+    id: modelIdSchema,
+    name: boundedText(maxModelNameLength),
+    description: boundedText(maxModelDescriptionLength).nullable(),
+    /** The name of the API provider the agent runs it through, when the agent reports one. */
+    provider: boundedText(maxModelNameLength).optional(),
+    /** Whether the agent runs it when no model is chosen. */
+    default: z.boolean(),
+    fast: z.boolean().optional(),
+    /** Whether it takes recordings, attachments of the kind `audio`. Absent means it does not. */
+    audio: z.boolean().optional(),
+    /** Whether a person added it by id on this connection rather than the agent listing it. */
+    added: z.boolean().optional(),
+    thinkingLevels: z.array(thinkingLevelSchema).max(maxThinkingLevels),
+    defaultThinkingLevel: thinkingLevelIdSchema.nullable(),
+  })
+  .superRefine((model, context) => {
+    const ids = model.thinkingLevels.map((level) => level.id);
+    if (new Set(ids).size !== ids.length) {
+      context.addIssue({
+        code: "custom",
+        path: ["thinkingLevels"],
+        message: "expected unique ids",
+      });
+    }
+    if (model.defaultThinkingLevel !== null && !ids.includes(model.defaultThinkingLevel)) {
+      context.addIssue({
+        code: "custom",
+        path: ["defaultThinkingLevel"],
+        message: "expected the id of one of the model's levels",
+      });
+    }
+  });
+
+export type AgentModel = z.output<typeof agentModelSchema>;
+
+export const agentModelsSchema = z
+  .array(agentModelSchema)
+  .max(maxModels)
+  .superRefine((models, context) => {
+    if (new Set(models.map((model) => model.id)).size !== models.length) {
+      context.addIssue({ code: "custom", message: "expected unique ids" });
+    }
+    if (models.filter((model) => model.default).length > 1) {
+      context.addIssue({ code: "custom", message: "expected at most one default model" });
+    }
+  });
+
+export const agentsModelsResultSchema = z.object({
+  /** In the agent's order. */
+  models: agentModelsSchema,
+});
+
+/** Why a server refuses to start or switch to an agent turned off on it. */
+export const turnedOffText =
+  "This agent is turned off on this connection. Turn it on in Settings, Agents.";
+
+/**
+ * Appends the added models the listing lacks, up to `maxModels` in all. An added model takes the
+ * provider of the listed models whose ids share its prefix before a slash, when they agree on one.
+ */
+export function withAddedModels(
+  listed: readonly AgentModel[],
+  added: readonly AddedModel[],
+): AgentModel[] {
+  const models = [...listed];
+  for (const model of added) {
+    if (models.length >= maxModels) break;
+    if (models.some((known) => known.id === model.id)) continue;
+    const provider = sharedProvider(listed, model.id);
+    models.push({
+      id: model.id,
+      name: model.name ?? model.id,
+      description: null,
+      ...(provider !== undefined && { provider }),
+      default: false,
+      added: true,
+      thinkingLevels: [],
+      defaultThinkingLevel: null,
+    });
+  }
+  return models;
+}
+
+function sharedProvider(listed: readonly AgentModel[], id: string): string | undefined {
+  const slash = id.indexOf("/");
+  if (slash <= 0) return undefined;
+  const prefix = id.slice(0, slash + 1);
+  const providers = new Set(
+    listed.filter((model) => model.id.startsWith(prefix)).map((model) => model.provider),
+  );
+  const [only] = providers;
+  return providers.size === 1 ? only : undefined;
+}

@@ -1,0 +1,631 @@
+import { WatchProvider } from "./watch-actions";
+import type { Directory, Dispatch, Target } from "../mcp/source";
+import type { CloneInput, CloneSnapshot } from "./clones";
+import type {
+  Agent as ProtocolAgent,
+  BranchNamingChoice,
+  KnownEvent,
+  MachineIcon,
+  NewSessionAgent,
+  AgentPreferences,
+  AgentVariable,
+  Notification,
+  PriceRow,
+  Params,
+  Result,
+  SetupRun,
+  Attachment,
+  Page,
+  FilesFindResult,
+  GitTarget,
+  SessionsCommandsResult,
+  KeptWorktrees,
+  ProjectRemoval,
+} from "@whaleshark/protocol";
+import {
+  createContext,
+  createElement,
+  useContext,
+  useEffect,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import type { ServerState } from "../desktop/server";
+import type { OfferedMode, PermissionMode, ProjectTrust } from "../permissions/modes";
+import type { Answer, Request } from "../requests/model";
+import type { TimelineItem, TimelinePage } from "../timeline/model";
+import type { Project, Session } from "./model";
+import type { Failure, FolderListing, ListFolderParams, Outcome } from "./project-actions";
+
+export interface MachineSettings {
+  agentSettingsAccess?: "default" | "widened";
+  agentAnswerScope?: "started" | "any";
+  subagentFailures?: number;
+  subagentsRunning?: number;
+  subagentDepth?: number;
+  /** An open string: a mode this app does not know is shown by its id. */
+  defaultPermissionMode: string;
+  defaultProjectTrust: ProjectTrust;
+  newSessionAgent?: NewSessionAgent | null;
+  worktreeFolder?: string | null;
+  branchPrefix?: string;
+  branchNaming?: BranchNamingChoice;
+  branchInstructions?: string;
+  /** Absent or empty while the machine goes by its host name. */
+  displayName?: string;
+  displayIcon?: string;
+  worktreeIdleDays?: number;
+  worktreeSweep?: boolean;
+  priceOverrides?: PriceRow[];
+  continueAfterLimit?: boolean;
+  snoozeUntilLimit?: boolean;
+  allowPortForwardStreams?: boolean;
+  agentPreferences?: AgentPreferences;
+  promptSuggestions?: boolean;
+}
+
+export type Bases = Result<"worktrees.bases">;
+export type Base = Bases["default"];
+export type WorktreeDefaults = Bases["defaults"];
+export type MoveResult = Omit<Result<"sessions.moveToWorktree">, "session"> & { session: Session };
+export type WorktreeDetails = Result<"sessions.worktree">;
+export type WorktreeCheck = Result<"worktrees.check">;
+export type CleanupPlan = Result<"worktrees.cleanupPlan"> & {
+  names?: ReadonlyMap<string, Pick<Session, "title" | "project">>;
+};
+export type CleanupResult = Result<"worktrees.cleanUp">["results"][number];
+export type Copied = NonNullable<Result<"sessions.start">["copied"]>;
+
+export type SettingsChange =
+  | { priceOverrides: PriceRow[] }
+  | { agentSettingsAccess: "default" | "widened" }
+  | { agentAnswerScope: "started" | "any" }
+  | { subagentFailures: number }
+  | { subagentsRunning: number }
+  | { subagentDepth: number }
+  | { continueAfterLimit: boolean }
+  | { snoozeUntilLimit: boolean }
+  | { promptSuggestions: boolean }
+  | { allowPortForwardStreams: boolean }
+  | { worktreeIdleDays: number }
+  | { worktreeSweep: boolean }
+  | { newSessionAgent: NewSessionAgent | null }
+  | { agentPreferences: AgentPreferences }
+  | { worktreeFolder: string | null }
+  | { branchPrefix: string }
+  | { branchNaming: BranchNamingChoice }
+  | { branchInstructions: string }
+  | { displayName: string; displayIcon?: MachineIcon | "" }
+  | { defaultPermissionMode: PermissionMode; defaultProjectTrust?: ProjectTrust }
+  | { defaultPermissionMode?: PermissionMode; defaultProjectTrust: ProjectTrust };
+
+export interface ArchivedList {
+  next?: import("./archived").ArchivedPlace | null;
+  incomplete?: readonly string[];
+  searchFailure?: string;
+  searchRevision?: number;
+  /** Newest archived first: the pages loaded since the last reset, with no gap between them. */
+  sessions: readonly Session[];
+  /** Whether a page has been loaded since the last reset. */
+  loaded: boolean;
+  more: boolean;
+  /** Whether more may follow but the list is at its most, so no more are loaded. */
+  full: boolean;
+  loading: boolean;
+  /** Why the last load failed, until the next load starts. */
+  failure: Failure | null;
+}
+
+export const noArchived: ArchivedList = {
+  sessions: [],
+  loaded: false,
+  more: true,
+  full: false,
+  loading: false,
+  failure: null,
+};
+
+export interface SourceMachine {
+  mcp?: Directory;
+  id: string;
+  name: string;
+  /** The last icon its server gave. */
+  icon?: MachineIcon;
+  kind: "local" | "ssh";
+  active: boolean;
+  connection: ConnectionStatus;
+  settings: MachineSettings | null;
+  archivedCount: number | null;
+}
+
+export interface SourceState {
+  mcp?: Directory;
+  machines: readonly SourceMachine[];
+  filter?: string | null;
+  projects: readonly Project[];
+  /** Every session that is not archived, and the archived sessions the source holds. */
+  sessions: readonly Session[];
+  /** Null while the source has none, as from an older server. */
+  settings: MachineSettings | null;
+  /** How many archived sessions there are. Null while it is unknown, as from an older server. */
+  archivedCount: number | null;
+  archived: ArchivedList;
+}
+
+/** A change, as whole entities. */
+export interface SourceChange {
+  mcp?: Directory | null;
+  machines?: readonly SourceMachine[];
+  retired?: readonly string[];
+  /** Projects added or changed. */
+  projects: readonly Project[];
+  /** Sessions added or changed. */
+  sessions: readonly Session[];
+  removedProjects: readonly string[];
+  /**
+   * The projects among removedProjects that their server removed. The others left for another
+   * reason, such as a lost link or a retired machine.
+   */
+  removedOnServer?: readonly string[];
+  /** Sessions the source no longer holds, or a session it started and can no longer find. */
+  removedSessions: readonly string[];
+  /** The settings, when they changed. Null when the source no longer has any. */
+  settings?: MachineSettings | null;
+  archivedCount?: number | null;
+  archived?: ArchivedList;
+}
+
+export type RowAction =
+  | "pin"
+  | "unpin"
+  | "rename"
+  | "snooze"
+  | "wake"
+  | "archive"
+  | "unarchive"
+  | "mark as read"
+  | "mark as unread";
+
+export type ConnectionStatus =
+  | { source: "sample" }
+  | {
+      source: "server";
+      state: ServerState;
+      /** The machine's name, once the directory has given it. */
+      machine: string | null;
+      /** Absent until the directory has given it, and from a server too old to be renamed. */
+      hostName?: string;
+      /** The icon chosen on the server, and empty while none is. Absent as `hostName` is. */
+      icon?: string;
+      detectedIcon?: string;
+      /** True while a subscription has replied on the current connection. */
+      live: boolean;
+      syncFailed?: boolean;
+      /** The server on the current connection does not know the directory. */
+      tooOld: boolean;
+    };
+
+export interface TimelineListener {
+  item: (item: TimelineItem) => void;
+  /** Everything held before is stale: start over from this page, the newest. */
+  reload: (page: TimelinePage) => void;
+}
+
+/** `unknown` stands for any state this app does not know. Only `ready` can run. */
+export type AgentState = "ready" | "missing" | "outdated" | "signed-out" | "unknown";
+
+export interface AgentCapabilities {
+  relayedServers: boolean;
+  steer: boolean;
+  models: boolean;
+  compact: boolean;
+  contextUsage: boolean;
+  commands: boolean;
+  images: boolean;
+  files: boolean;
+  /** Recordings with every model. A model of the agent may take them where this is false. */
+  audio: boolean;
+  limits: boolean;
+  limitStop: boolean;
+  spendReset: boolean;
+  subagents: boolean;
+  stopSubagent: boolean;
+}
+
+export const noCapabilities: AgentCapabilities = {
+  relayedServers: false,
+  steer: false,
+  models: false,
+  compact: false,
+  contextUsage: false,
+  commands: false,
+  images: false,
+  files: false,
+  audio: false,
+  limits: false,
+  limitStop: false,
+  spendReset: false,
+  subagents: false,
+  stopSubagent: false,
+};
+
+export type SetupEvent = Extract<
+  KnownEvent,
+  { name: "agents.setupChanged" | "agents.setupOutput" }
+>;
+export type SetupSnapshot = Result<"agents.setupRuns">["runs"];
+type Scope = [] | [machine: string];
+export interface SetupSource<T extends Scope = []> {
+  setupProviders: (
+    ...args: [...T, params: Params<"agents.setupProviders">]
+  ) => Promise<Outcome<Result<"agents.setupProviders">["providers"]>>;
+  setupStart: (...args: [...T, params: Params<"agents.setupStart">]) => Promise<Outcome<SetupRun>>;
+  setupInput: (...args: [...T, params: Params<"agents.setupInput">]) => Promise<Outcome<void>>;
+  setupStop: (...args: [...T, params: Params<"agents.setupStop">]) => Promise<Outcome<void>>;
+  /** Called on receipt of the snapshot, before the source resolves the returned promise. */
+  setupRuns: (
+    ...args: [...T, receive?: (runs: SetupSnapshot) => void]
+  ) => Promise<Outcome<SetupSnapshot>>;
+  subscribeSetup: (...args: [...T, listener: (event: SetupEvent) => void]) => () => void;
+}
+
+export interface Agent {
+  tools?: boolean;
+  setup?: ProtocolAgent["setup"];
+  id: string;
+  name: string;
+  state: AgentState;
+  version: string | null;
+  /** For any state but `ready`, what is wrong and what the user can do. */
+  message: string | null;
+  /** The modes it offers now, in ladder order. Null when the source does not say. */
+  modes: readonly OfferedMode[] | null;
+  /** All false when the source does not say. */
+  capabilities: AgentCapabilities;
+}
+
+/**
+  With no turn running, each starts one. While a turn runs, `start` fails as busy, `steer` hands
+  the message to the running turn, and `queue` adds a follow-up.
+*/
+export type Delivery = "start" | "steer" | "queue";
+
+/**
+  An entry of a session's queue. A `steer` entry was handed to the running turn and not yet
+  taken; a `follow-up` waits for a turn to end. `unknown` is a kind this app does not know.
+*/
+export interface QueueEntry {
+  id: string;
+  from?: { session: string };
+  kind: "steer" | "follow-up" | "unknown";
+  text: string;
+  attachments?: readonly Attachment[];
+  /** When the user sent it, in milliseconds since the epoch. */
+  at: number;
+}
+
+export interface ThinkingLevel {
+  id: string;
+  name: string;
+}
+
+export interface Model {
+  id: string;
+  name: string;
+  description: string | null;
+  provider?: string;
+  isDefault: boolean;
+  defaultLevel?: string;
+  fast?: boolean;
+  /** It takes recordings. */
+  audio?: boolean;
+  /** A person added it by id on this connection. */
+  added?: boolean;
+  /** From the least thinking to the most. */
+  levels: readonly ThinkingLevel[];
+}
+
+export interface StartRequest {
+  ultracode?: boolean;
+  fast?: boolean;
+  worktree?: { base: Base; branch?: string };
+  project: string;
+  agent: string;
+  /** The first message, already trimmed. */
+  text: string;
+  attachments?: string[];
+  /** Null to let the source choose, as for an agent that offers no modes. */
+  mode: PermissionMode | null;
+  /** Null for the agent's default. */
+  model: string | null;
+  /** Null for the model's default. Always null when `model` is. */
+  thinkingLevel: string | null;
+  /** The forge issue or pull request the session starts from. */
+  from?: { kind: "issue" | "pullRequest"; number: number };
+}
+
+/**
+  `not-started` created no session. `not-sent` created the session but its first message was not
+  sent.
+*/
+export type StartOutcome =
+  | { outcome: "started"; session: string; copied?: Copied }
+  | { outcome: "not-started"; failure: Failure }
+  | { outcome: "not-sent"; session: string; copied?: Copied; failure: Failure };
+
+export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
+  forge: (project: string) => import("../forge/source").RoutedForge;
+  schedules?: import("../schedules/source").Schedules;
+  /** Absent from a source whose favorite models stay in the browser. */
+  favorites?: import("../new-session/favorites").Favorites;
+  changeMcp?: Dispatch;
+  scanMcp?: (target: Target) => Promise<Outcome<Result<"mcp.scanImports">>>;
+  importMcp?: (target: Target, found: string[]) => Promise<Outcome<Result<"mcp.importServers">>>;
+  repoMcp?: (target: Target, project: string) => Promise<Outcome<Result<"mcp.repoFiles">>>;
+  currentMcp?: (target: Target, project?: string) => boolean;
+  watch: (params: Params<"pullRequests.watch">) => Promise<Outcome<Result<"pullRequests.watch">>>;
+  reloadDirectory?: () => void;
+  canSignInMcp?: boolean;
+  forMachine?: (id: string) => SessionSource;
+  machineId?: string;
+  routeKey?: string;
+  /** Read the owning machine before an action, without publishing the next merged frame. */
+  readOwner?: (
+    connection: ConnectionStatus,
+  ) => Pick<SourceState, "sessions" | "settings"> | undefined;
+  close?: () => void;
+  getClones: (...args: T) => CloneSnapshot;
+  subscribeClones: (...args: [...T, listener: () => void]) => () => void;
+  retryClones: (...args: T) => void;
+  startClone: (...args: [...T, input: CloneInput]) => Promise<Outcome<string>>;
+  cancelClone: (...args: [...T, id: string]) => Promise<Outcome<void>>;
+  dismissClone: (...args: [...T, id: string]) => void;
+
+  listBases: (project: string) => Promise<Outcome<Bases>>;
+  setWorktreeSettings: (
+    project: string,
+    change: Partial<WorktreeDefaults>,
+  ) => Promise<Outcome<void>>;
+  moveToWorktree: (session: string, branch?: string) => Promise<Outcome<MoveResult>>;
+  worktreeDetails: (session: string) => Promise<Outcome<WorktreeDetails>>;
+  cleanupPlan: (...args: [...T, signal?: AbortSignal]) => Promise<Outcome<CleanupPlan>>;
+  cleanUp: (
+    ...args: [...T, selection: Params<"worktrees.cleanUp">]
+  ) => Promise<Outcome<Result<"worktrees.cleanUp">>>;
+  checkWorktree: (session: string) => Promise<Outcome<WorktreeCheck>>;
+  removeWorktree: (
+    session: string,
+    fingerprint: string,
+    deleteUnpushedBranch: boolean,
+  ) => Promise<Outcome<Result<"worktrees.remove">>>;
+  /** The current projects and sessions, or undefined while the source has delivered nothing. */
+  getState: () => SourceState | undefined;
+  /** Calls the listener after each change. Returns an unsubscribe. */
+  subscribe: (listener: (change: SourceChange) => void) => () => void;
+  /** The project's icon as a `data:` URL, or null when none is known. */
+  projectIcon: (project: string) => string | null;
+  /** Keeps the icon current while it is shown, and calls the listener after each change. */
+  watchProjectIcon: (project: string, listener: () => void) => () => void;
+  getConnection: () => ConnectionStatus;
+  /** Calls the listener after each change of the connection's state. Returns an unsubscribe. */
+  subscribeConnection: (listener: () => void) => () => void;
+  subscribeNotifications(
+    listener: (notification: Notification, first: boolean) => void,
+  ): () => void;
+  retryConnection: (...args: T) => void;
+
+  /*
+    None changes the source's sessions itself: the change reaches the UI
+    through a change, as every change does.
+  */
+  pin: (id: string) => Promise<Outcome<void>>;
+  unpin: (id: string) => Promise<Outcome<void>>;
+  /** Fails with `titleRule` for a title the server would refuse, without asking it. */
+  rename: (id: string, title: string) => Promise<Outcome<void>>;
+  /** Hides the session until the time, in milliseconds since the epoch. */
+  snooze: (id: string, until: number) => Promise<Outcome<void>>;
+  wake: (id: string) => Promise<Outcome<void>>;
+  archive: (id: string) => Promise<Outcome<void>>;
+  unarchive: (id: string) => Promise<Outcome<void>>;
+  /** Marks the session read, whatever made it unread. */
+  markRead: (id: string) => Promise<Outcome<void>>;
+  markUnread: (id: string) => Promise<Outcome<void>>;
+  /**
+    Marks the session read as far as this window has shown its timeline. Succeeds and does
+    nothing while no timeline listener follows the session. A mark the user made stays.
+  */
+  markSeen: (id: string) => Promise<Outcome<void>>;
+
+  /** Loads the drawer's next page, or its first after a reset. Does nothing while one loads. */
+  loadArchived: (retryFailed?: boolean) => void;
+  /**
+    Up to 10 archived sessions whose title or project's name holds every word of the text,
+    newest archived first. The source then holds them as it holds retained sessions, until the
+    next search answers. Null when a newer search replaced this one before its answer was used.
+  */
+  searchArchived: (text: string) => Promise<Outcome<readonly Session[]> | null>;
+  /**
+    The sessions the UI may show again: the one open and those in the history of views. The
+    source never lets go of them while it holds them, and reads them again after a reset. Each
+    call replaces the last.
+  */
+  retain: (ids: readonly string[]) => void;
+  /** Looks up a displayed reference without retaining it. Stop when it leaves the view. */
+  showReference: (id: string, settled?: () => void) => () => void;
+
+  switchAgent: (session: string, agent: string) => Promise<Outcome<void>>;
+  listCommands: (session: string) => Promise<Outcome<SessionsCommandsResult>>;
+  findFiles: (target: GitTarget, query: string) => Promise<Outcome<FilesFindResult>>;
+  upload: (
+    ...args: [...T, name: string, bytes: Uint8Array, signal: AbortSignal]
+  ) => Promise<Outcome<Attachment>>;
+  /** Uploads a WAV recording as an attachment of the kind `audio`. */
+  uploadRecording: (
+    ...args: [...T, name: string, bytes: Uint8Array, signal: AbortSignal]
+  ) => Promise<Outcome<Attachment>>;
+  /** The bytes of a stored recording. */
+  readRecording: (...args: [...T, id: string]) => Promise<Outcome<Uint8Array>>;
+  send: (
+    session: string,
+    text: string,
+    delivery: Delivery,
+    attachments?: string[],
+  ) => Promise<Outcome<void>>;
+  /** The session's queue, oldest first. */
+  queue: (session: string) => Promise<Outcome<readonly QueueEntry[]>>;
+  unqueue: (session: string, entry: string) => Promise<Outcome<void>>;
+  /** The agent's models, in the agent's order. */
+  listModels: (...args: [...T, agent: string]) => Promise<Outcome<readonly Model[]>>;
+  /**
+    Switches the session's model and thinking level together. Resolves once the source has
+    switched; the new values reach the UI through a change.
+  */
+  setModel: (
+    session: string,
+    model: string | null,
+    level: string | null,
+    ultracode?: boolean,
+    fast?: boolean,
+  ) => Promise<Outcome<void>>;
+  /** Starts a turn that compacts the session's conversation. Resolves once it has started. */
+  compact: (session: string) => Promise<Outcome<void>>;
+  /** The mock source ignores it unless one is running. */
+  stop: (session: string) => Promise<Outcome<void>>;
+  stopSubagent: (session: string, item: string) => Promise<Outcome<void>>;
+  /**
+    Only a person answers a request, so only the UI calls this, on the user's action. Fails with
+    `requestClosedText` for a request that is no longer open. The closed request reaches the UI
+    through a change.
+  */
+  answer: (session: string, request: string, answer: Answer) => Promise<Outcome<void>>;
+  /** An open request of the session with its details. Fails when it is missing or closed. */
+  requestDetails: (session: string, request: string) => Promise<Outcome<Request>>;
+  /** The new mode reaches the UI through a change. */
+  setMode: (session: string, mode: PermissionMode) => Promise<Outcome<void>>;
+
+  listPages: (session: string) => Promise<Outcome<Page[]>>;
+  /**
+    A page of a session's timeline: the newest items placed before `before`, or the newest of
+    all when it is missing. The fetch is the truth.
+  */
+  fetchTimeline: (session: string, before?: number) => Promise<TimelinePage>;
+  /**
+    Calls the listener with every version of an item written to the session's timeline after
+    the subscription began, as whole items, in `rev` order, or with a reload when what came
+    before can no longer be continued. Returns an unsubscribe. A source that talks to a server
+    fills any gap itself. The mock source never reloads.
+  */
+  subscribeTimeline: (session: string, listener: TimelineListener) => () => void;
+
+  /*
+    None changes the source's projects itself: a new or renamed project
+    reaches the UI through a change, as every change does.
+  */
+  listFolder: (...args: [...T, params: ListFolderParams]) => Promise<Outcome<FolderListing>>;
+  addProject: (...args: [...T, path: string]) => Promise<Outcome<Project>>;
+  renameProject: (id: string, name: string) => Promise<Outcome<void>>;
+  setProjectTrust: (id: string, trust: ProjectTrust) => Promise<Outcome<void>>;
+  setProjectVariables: (id: string, env: AgentVariable[]) => Promise<Outcome<void>>;
+  /** Saves the value of a secret variable of a project, or deletes it with a null value. */
+  setProjectSecret: (id: string, name: string, value: string | null) => Promise<Outcome<void>>;
+  /** What removing the project would stop and delete now, as its server counts it. */
+  projectRemoval: (id: string) => Promise<Outcome<ProjectRemoval>>;
+  /**
+    Removes the project. It and its sessions leave the UI through a change. The value lists the
+    worktrees kept on disk because they hold unsaved work.
+  */
+  removeProject: (id: string) => Promise<Outcome<KeptWorktrees>>;
+
+  /** The new values reach the UI through a change. */
+  updateSettings: (...args: [...T, change: SettingsChange]) => Promise<Outcome<void>>;
+  /**
+    Saves the value of a secret environment variable of an agent, or deletes it with a null value.
+    The value is never sent back; the listing reaches the UI through a change.
+  */
+  setAgentSecret: (
+    ...args: [...T, agent: string, name: string, value: string | null]
+  ) => Promise<Outcome<void>>;
+
+  usageReport: (
+    ...args: [...T, params: Params<"usage.report">]
+  ) => Promise<Outcome<Result<"usage.report">>>;
+  usageLimits: (
+    ...args: [...T, params: Params<"usage.limits">]
+  ) => Promise<Outcome<Result<"usage.limits">>>;
+  spendReset: (
+    ...args: [...T, params: Params<"usage.spendReset">]
+  ) => Promise<Outcome<Result<"usage.spendReset">>>;
+
+  /*
+    Neither changes the source's sessions itself: the new session
+    reaches the UI through a change, as every change does.
+  */
+  listAgents: (...args: [...T, fresh?: boolean]) => Promise<Outcome<readonly Agent[]>>;
+  startSession: (request: StartRequest) => Promise<StartOutcome>;
+}
+
+export function actionState(source: SessionSource, connection: ConnectionStatus) {
+  if (source.getConnection() !== connection) return;
+  return source.readOwner ? source.readOwner(connection) : source.getState();
+}
+
+const SourceContext = createContext<SessionSource | null>(null);
+
+export function SourceProvider({
+  source,
+  children,
+}: {
+  source: SessionSource;
+  children: ReactNode;
+}) {
+  return createElement(
+    SourceContext.Provider,
+    { value: source },
+    createElement(WatchProvider, null, children),
+  );
+}
+
+export function useSource(): SessionSource {
+  const source = useContext(SourceContext);
+  if (!source) throw new Error("No session source");
+  return source;
+}
+
+/** The source's current state. Undefined while it has delivered nothing. */
+export function useSourceState(): SourceState | undefined {
+  const source = useSource();
+  return useSyncExternalStore(source.subscribe, source.getState, source.getState);
+}
+
+const noSubscription = () => () => {};
+const noState = () => undefined;
+
+export function useSessionReference(id: string | null | undefined) {
+  const provider = useContext(SourceContext);
+  const source = id ? provider : null;
+  const read = source?.getState ?? noState;
+  const state = useSyncExternalStore(source?.subscribe ?? noSubscription, read, read);
+  useEffect(() => {
+    if (id && source) return source.showReference(id);
+  }, [id, source]);
+  return { source, state };
+}
+
+export function useConnection(): ConnectionStatus {
+  const source = useSource();
+  return useSyncExternalStore(
+    source.subscribeConnection,
+    source.getConnection,
+    source.getConnection,
+  );
+}
+
+/** A project's name, or "Unknown project" when the source does not list it. */
+export function projectName(state: SourceState | undefined, id: string): string {
+  return state?.projects.find((project) => project.id === id)?.name ?? "Unknown project";
+}
+
+export function useClones() {
+  const source = useSource();
+  return useSyncExternalStore(source.subscribeClones, source.getClones, source.getClones);
+}

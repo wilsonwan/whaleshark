@@ -1,0 +1,213 @@
+package io.github.wilsonwan.whaleshark.connection
+
+import io.github.wilsonwan.whaleshark.protocol.CallException
+import io.github.wilsonwan.whaleshark.protocol.CallFailure
+import io.github.wilsonwan.whaleshark.protocol.ClientConnection
+import io.github.wilsonwan.whaleshark.protocol.ConnectionEnd
+import io.github.wilsonwan.whaleshark.protocol.ConnectionState
+import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
+import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.Hello
+import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
+import io.github.wilsonwan.whaleshark.protocol.SessionMethods
+import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonObject
+
+/** The protocol's limit, less the directory's one subscribe and the one `ping`. */
+const val MAX_CALLS = MAX_WAITING_CALLS - 2
+
+private val PING_LIMIT = 10.seconds
+
+internal sealed interface SessionEnd {
+    val message: String
+
+    data class Incompatible(val server: Hello, override val message: String) : SessionEnd
+
+    data class PingUnanswered(override val message: String) : SessionEnd
+
+    data class Ended(override val message: String) : SessionEnd
+}
+
+internal class ProtocolSession(
+    private val carrier: AttachCarrier,
+    private val name: () -> String,
+    appVersion: String,
+    lastTransfer: Long = 0,
+) {
+    private val client =
+        ClientConnection(
+            carrier::write,
+            appVersion,
+            listOf("dictation", "dictation-engines", "favorites", "project-icons"),
+        )
+    private val closedBecause = CompletableDeferred<SessionEnd>()
+    private val checks = Channel<Unit>(Channel.CONFLATED)
+    private val undelivered = ArrayDeque<Event>()
+    private val delivery = Mutex()
+    private val freeCalls = Semaphore(MAX_CALLS)
+    private val transfers = AtomicLong(lastTransfer)
+
+    init {
+        client.addEventMessageListener { undelivered.add(it) }
+    }
+
+    val isOpen: Boolean
+        get() = client.state.value is ConnectionState.Open && !carrier.hasEnded
+
+    suspend fun start(directory: DirectoryStore): ConnectionState.Open? {
+        directory.follow(client)
+        client.open()
+        val open =
+            client.state.first { it != ConnectionState.AwaitingHello } as? ConnectionState.Open
+                ?: return null
+        subscribe(directory)
+        return open.takeIf { client.state.value is ConnectionState.Open }
+    }
+
+    private suspend fun subscribe(directory: DirectoryStore) {
+        try {
+            directory.subscribe()
+        } catch (_: CallException) {
+            end(ended("The server on ${name()} did not send its directory."))
+        }
+    }
+
+    suspend fun read(events: MutableSharedFlow<Event>) {
+        while (true) {
+            delivery.withLock {
+                client.receive(carrier.incoming.receiveCatching().getOrNull() ?: return)
+            }
+            while (undelivered.isNotEmpty()) events.emit(undelivered.removeFirst())
+        }
+    }
+
+    suspend fun watchCarrier() {
+        val end = carrier.awaitEnd()
+        delivery.withLock { end(ended(end.message)) }
+    }
+
+    fun check() {
+        checks.trySend(Unit)
+    }
+
+    suspend fun answerChecks() {
+        for (check in checks) {
+            withTimeoutOrNull(PING_LIMIT) { ping() }
+                ?: end(
+                    SessionEnd.PingUnanswered(
+                        cutMessage(
+                            "${name()} did not answer within ${PING_LIMIT.inWholeSeconds} seconds."
+                        )
+                    )
+                )
+        }
+    }
+
+    private suspend fun ping() {
+        try {
+            client.ping()
+        } catch (e: CallException) {
+            if (e.failure == CallFailure.TooManyWaiting) awaitCancellation()
+        }
+    }
+
+    suspend fun call(method: String, params: JsonObject) = withCall {
+        if (method == SessionMethods.dictationAudio.name)
+            coroutineScope {
+                client.call(method, params) { carrier.writeRequest(it, coroutineContext.job) }
+            }
+        else client.call(method, params)
+    }
+
+    suspend fun upload(upload: Upload) = withCall {
+        val transfer = transfers.incrementAndGet()
+        if (transfer > ProtocolLimits.MAX_UPLOAD_TRANSFER)
+            throw CallException(CallFailure.TooManyWaiting)
+        val call = uploadAttachment(upload.name, upload.size, transfer.toInt())
+        coroutineScope {
+            val ended =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    client.state.filterIsInstance<ConnectionState.Ended>().first()
+                    throw ConnectionEndedException(awaitEnd().message)
+                }
+            try {
+                val reply = upload.withSource { source ->
+                    val lastStarted = AtomicBoolean(upload.size == 0L)
+                    val result =
+                        async(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+                            val received =
+                                client.call(call.method.name, call.params) {
+                                    carrier.writeRequest(it, coroutineContext.job)
+                                }
+                            if (!lastStarted.get()) throw IOException()
+                            received
+                        }
+                    upload.stream(source, transfer.toInt()) { frame, last ->
+                        carrier.writeFrame(frame, if (last) ({ lastStarted.set(true) }) else null)
+                    }
+                    result
+                }
+                reply.await()
+            } finally {
+                ended.cancel()
+            }
+        }
+    }
+
+    private suspend inline fun withCall(block: () -> JsonObject): JsonObject {
+        if (!freeCalls.tryAcquire()) throw CallException(CallFailure.TooManyWaiting)
+        try {
+            return block()
+        } catch (e: CallException) {
+            if (!e.sent && e.failure is CallFailure.Ended) throw NotConnectedException()
+            throw if (e.failure is CallFailure.Ended) ConnectionEndedException(awaitEnd().message)
+            else e
+        } finally {
+            freeCalls.release()
+        }
+    }
+
+    fun end(cause: SessionEnd) {
+        closedBecause.complete(cause)
+        client.close()
+    }
+
+    suspend fun awaitEnd(): SessionEnd =
+        when (val end = client.state.filterIsInstance<ConnectionState.Ended>().first().end) {
+            is ConnectionEnd.Incompatible ->
+                SessionEnd.Incompatible(
+                    end.serverHello,
+                    cutMessage("The server on ${name()} speaks another version of the protocol."),
+                )
+            is ConnectionEnd.Bye ->
+                ended(end.message.ifBlank { "The server on ${name()} ended the connection." })
+            is ConnectionEnd.ProtocolError ->
+                ended("This app could not read the server on ${name()}: ${end.problem}.")
+            ConnectionEnd.NoPreamble ->
+                ended("${name()} did not answer with the Whaleshark protocol.")
+            ConnectionEnd.Closed -> closedBecause.await()
+        }
+
+    private fun ended(message: String) = SessionEnd.Ended(cutMessage(serverText(message)))
+}

@@ -1,0 +1,799 @@
+import {
+  encodeDataFrame,
+  maxDataBytes,
+  maxUploadTransfer,
+  attachmentsUploadParamsSchema,
+  maxFileBytes,
+  maxUploadUnsentBytes,
+  preamble,
+  protocolMajor,
+  uploadTimeLimitMs,
+} from "@whaleshark/protocol";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import {
+  firstWaitMs,
+  helloTimeoutMs,
+  maxUnackedBytes,
+  maxRequestTimeoutMs,
+  maxTimedOutRequests,
+  maxUnackedEvents,
+  requestTimeoutMs,
+  ServerConnection,
+  stableMs,
+  type ServerEvent,
+} from "./server-connection";
+import { FakeSocket } from "./fake-socket";
+import type { ConnectionState } from "./server-state";
+
+function setup({ random = () => 0 }: { random?: () => number } = {}) {
+  const sockets: FakeSocket[] = [];
+  const states: ConnectionState[] = [];
+  const events: ServerEvent[] = [];
+  const log: string[] = [];
+  const connection = new ServerConnection({
+    socket: "~/.whaleshark/server.sock",
+    app: { name: "whaleshark-desktop", version: "0.0.0" },
+    random,
+    log: (line) => log.push(line),
+    openCarrier: (carrierEvents) => {
+      const socket = new FakeSocket(carrierEvents);
+      sockets.push(socket);
+      return {
+        write: (bytes) => socket.write(bytes),
+        unsentBytes: () => socket.unsent,
+        close: () => {
+          socket.closed = true;
+        },
+      };
+    },
+  });
+  connection.attachPage({
+    state: (state) => states.push(state),
+    event: (event) => events.push(event),
+  });
+  connection.start();
+  const last = () => sockets.at(-1)!;
+  return { connection, sockets, states, events, log, last };
+}
+
+const settle = () => vi.advanceTimersByTimeAsync(0);
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("hello and states", () => {
+  test("a server's hello with the same major gives connected, with its version and connection 1", async () => {
+    const { connection, last, states } = setup();
+    expect(connection.state.state).toBe("connecting");
+    last().hello(protocolMajor, "2.0.0");
+    await settle();
+    expect(connection.state).toEqual({
+      state: "connected",
+      connection: 1,
+      server: { name: "whaleshark-server", version: "2.0.0" },
+      protocol: protocolMajor,
+      features: [],
+      socket: "~/.whaleshark/server.sock",
+      machine: "local",
+    });
+    expect(states).toEqual([connection.state]);
+    const hello = last().received[0];
+    expect(hello).toEqual({
+      type: "hello",
+      protocol: protocolMajor,
+      features: [
+        "dictation",
+        "schedule-checks",
+        "project-icons",
+        "dictation-engines",
+        "audio-attachments",
+        "favorites",
+        "read-aloud",
+        "automation-notifications",
+        "clientRequests",
+        "browserActions",
+      ],
+      app: { name: "whaleshark-desktop", version: "0.0.0" },
+    });
+  });
+
+  test("a different major followed by bye with incompatible gives incompatible", async () => {
+    const { connection, last } = setup();
+    last().hello(protocolMajor + 1, "3.0.0");
+    last().send({ type: "bye", reason: "incompatible", message: "No" });
+    await settle();
+    expect(connection.state).toMatchObject({
+      state: "incompatible",
+      server: { version: "3.0.0" },
+      serverProtocol: protocolMajor + 1,
+      appProtocol: protocolMajor,
+    });
+    expect(last().received.at(-1)).toMatchObject({ type: "bye", reason: "incompatible" });
+    expect(last().closed).toBe(true);
+  });
+
+  test("no hello within 10 seconds gives unavailable, and the app tries again", async () => {
+    const { connection, last, sockets } = setup();
+    last().accept();
+    last().events.data(preamble);
+    await vi.advanceTimersByTimeAsync(helloTimeoutMs - 1);
+    expect(connection.state.state).toBe("connecting");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(connection.state).toMatchObject({
+      state: "unavailable",
+      message: "The server did not send its hello within 10 seconds",
+      connectedBefore: false,
+    });
+    expect(sockets[0]!.closed).toBe(true);
+    await vi.advanceTimersByTimeAsync(firstWaitMs);
+    expect(sockets).toHaveLength(2);
+  });
+
+  test("each change of state is logged as one line, and a retry in the same state is not reported", async () => {
+    const { last, states, log } = setup();
+    last().events.failed({ code: "ENOENT", message: "connect ENOENT" });
+    await vi.advanceTimersByTimeAsync(firstWaitMs);
+    last().events.failed({ code: "ECONNREFUSED", message: "connect ECONNREFUSED" });
+    expect(states.map((state) => state.state)).toEqual(["not-running"]);
+    expect(log).toEqual([
+      "Server connection: connecting to ~/.whaleshark/server.sock",
+      "Server connection: no server is running at ~/.whaleshark/server.sock",
+    ]);
+  });
+});
+
+describe("connect failures", () => {
+  test("an unexpected error shows its code and the shortened path, never the system's message", () => {
+    const { connection, last } = setup();
+    last().events.failed({
+      code: "EPROTOTYPE",
+      message: "connect EPROTOTYPE /home/someone/.whaleshark/server.sock",
+    });
+    expect(connection.state).toMatchObject({
+      state: "unavailable",
+      message: "Cannot connect to ~/.whaleshark/server.sock (EPROTOTYPE)",
+    });
+    expect(JSON.stringify(connection.state)).not.toContain("/home/");
+    connection.retry();
+    last().events.failed({ message: "Something at /home/someone failed" });
+    expect(connection.state).toMatchObject({
+      message: "Cannot connect to ~/.whaleshark/server.sock",
+    });
+  });
+
+  test.each([
+    ["EACCES", "Permission denied"],
+    ["ENOTSOCK", "is not a socket"],
+    ["ENAMETOOLONG", "too long"],
+  ])("%s gives unavailable with a message", (code, words) => {
+    const { connection, last } = setup();
+    last().events.failed({
+      code,
+      message: code === "ENAMETOOLONG" ? "The socket path is too long" : "something broke",
+    });
+    expect(connection.state.state).toBe("unavailable");
+    expect(connection.state.state === "unavailable" && connection.state.message).toContain(words);
+  });
+
+  test.each([
+    ["busy", "The server is busy: The server already has 256 connections"],
+    ["protocol_error", "The server reported a protocol error: The server could not read"],
+  ])(
+    "bye with %s gives unavailable with a message, and the app keeps trying",
+    async (reason, message) => {
+      const { connection, last, sockets } = setup();
+      last().hello();
+      last().send({
+        type: "bye",
+        reason,
+        message:
+          reason === "busy"
+            ? "The server already has 256 connections"
+            : "The server could not read",
+      });
+      await settle();
+      expect(connection.state).toMatchObject({ state: "unavailable", message });
+      await vi.advanceTimersByTimeAsync(firstWaitMs);
+      expect(sockets).toHaveLength(2);
+    },
+  );
+});
+
+describe("back-off", () => {
+  test("a lost connection keeps its state until the next attempt's outcome", async () => {
+    const context = setup();
+    context.last().hello();
+    await vi.advanceTimersByTimeAsync(stableMs);
+    context.last().end();
+    expect(context.connection.state.state).toBe("connected");
+    await vi.advanceTimersByTimeAsync(firstWaitMs);
+    context.last().events.failed({ code: "EACCES", message: "denied" });
+    expect(context.connection.state).toMatchObject({
+      state: "unavailable",
+      connectedBefore: true,
+    });
+  });
+});
+
+describe("stopping", () => {
+  test("bye with stopping gives not-running, a retry at 250 ms, and connection 2 on success", async () => {
+    const context = setup();
+    context.last().hello();
+    await settle();
+    context.last().send({ type: "bye", reason: "stopping", message: "The server is stopping" });
+    expect(context.connection.state).toMatchObject({
+      state: "not-running",
+      connectedBefore: true,
+    });
+    await vi.advanceTimersByTimeAsync(firstWaitMs - 1);
+    expect(context.sockets).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(context.sockets).toHaveLength(2);
+    context.last().hello();
+    await settle();
+    expect(context.connection.state).toMatchObject({ state: "connected", connection: 2 });
+  });
+});
+
+describe("requests", () => {
+  async function connected() {
+    const context = setup();
+    context.last().hello();
+    await settle();
+    return context;
+  }
+
+  test("a method not in the table, and invalid params, are answered without sending", async () => {
+    const { connection, last } = await connected();
+    expect(await connection.request("files.delete", {})).toEqual({
+      outcome: "error",
+      machine: "local",
+      code: "unknown_method",
+      message: "This app has no such method",
+    });
+    expect(await connection.request(42, {})).toMatchObject({ code: "unknown_method" });
+    expect(await connection.request("__proto__", {})).toMatchObject({ code: "unknown_method" });
+    expect(
+      await connection.request("directory.subscribe", { cursor: { epoch: "", seq: -1 } }),
+    ).toMatchObject({ outcome: "error", code: "invalid_params" });
+    expect(await connection.request("ping", "not an object")).toMatchObject({
+      code: "invalid_params",
+    });
+    expect(last().requests()).toEqual([]);
+  });
+
+  test("a request cut by a lost connection gives connection_lost", async () => {
+    const { connection, last } = await connected();
+    const outcome = connection.request("ping", {});
+    await settle();
+    last().end();
+    expect(await outcome).toEqual({
+      outcome: "failure",
+      machine: "local",
+      reason: "connection_lost",
+    });
+    expect(await connection.request("ping", {})).toMatchObject({ reason: "not_connected" });
+  });
+
+  test("a request with no reply for 30 seconds gives timeout, and the connection stays open", async () => {
+    const { connection, last } = await connected();
+    const outcome = connection.request("ping", {});
+    await vi.advanceTimersByTimeAsync(requestTimeoutMs);
+    expect(await outcome).toEqual({ outcome: "failure", machine: "local", reason: "timeout" });
+    last().send({ type: "reply", id: last().requests()[0]!.id, result: {} });
+    await settle();
+    expect(last().closed).toBe(false);
+    expect(connection.state).toMatchObject({ state: "connected", connection: 1 });
+    const next = connection.request("ping", {});
+    await settle();
+    last().send({ type: "reply", id: last().requests()[1]!.id, result: {} });
+    expect(await next).toMatchObject({ outcome: "result" });
+  });
+
+  test("a time limit outside the range, or not a whole number, gives the default", async () => {
+    const { connection } = await connected();
+    for (const options of [
+      { timeoutMs: requestTimeoutMs - 1 },
+      { timeoutMs: maxRequestTimeoutMs + 1 },
+      { timeoutMs: 60_000.5 },
+      { timeoutMs: "60000" },
+      "60000",
+      null,
+    ]) {
+      const outcome = connection.request("ping", {}, options);
+      await vi.advanceTimersByTimeAsync(requestTimeoutMs);
+      expect(await outcome).toEqual({ outcome: "failure", machine: "local", reason: "timeout" });
+    }
+  });
+
+  test("past 100 requests that timed out and still wait, the connection closes and reconnects", async () => {
+    const { connection, last, sockets } = await connected();
+    const late = connection.request("ping", {});
+    await vi.advanceTimersByTimeAsync(requestTimeoutMs);
+    await late;
+    last().send({ type: "reply", id: last().requests()[0]!.id, result: {} });
+    const outcomes = Array.from({ length: maxTimedOutRequests }, () =>
+      connection.request("ping", {}),
+    );
+    await vi.advanceTimersByTimeAsync(requestTimeoutMs);
+    expect(await Promise.all(outcomes)).toHaveLength(maxTimedOutRequests);
+    expect(last().closed).toBe(false);
+    const one = connection.request("ping", {});
+    await vi.advanceTimersByTimeAsync(requestTimeoutMs);
+    expect(await one).toEqual({ outcome: "failure", machine: "local", reason: "timeout" });
+    expect(last().closed).toBe(true);
+    await vi.advanceTimersByTimeAsync(firstWaitMs);
+    expect(sockets).toHaveLength(2);
+  });
+
+  test("closing on quit closes the socket at once and drops waiting requests", async () => {
+    const { connection, last, sockets } = await connected();
+    const outcome = connection.request("ping", {});
+    await settle();
+    connection.close();
+    expect(last().closed).toBe(true);
+    expect(await outcome).toMatchObject({ reason: "connection_lost" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sockets).toHaveLength(1);
+  });
+});
+
+describe("a slow page", () => {
+  function changed(previous: number, name = "host", count = 1) {
+    return {
+      type: "event" as const,
+      name: "directory.changed",
+      data: {
+        epoch: "e",
+        previous,
+        seq: previous + 1,
+        entities: Array.from({ length: count }, (_, index) => ({
+          kind: "machine",
+          id: `m${index}`,
+          seq: previous + 1,
+          data: { name },
+        })),
+      },
+    };
+  }
+
+  test("a directory.changed it cannot read is dropped, the connection stays and the directory is read again", async () => {
+    const { connection, last, events } = setup();
+    last().hello();
+    await settle();
+    const before = last().requests().length;
+    last().send({ type: "event", name: "directory.changed", data: { previous: 0, seq: 1 } });
+    await settle();
+    expect(last().closed).toBe(false);
+    expect(events).toEqual([]);
+    expect(
+      last()
+        .requests()
+        .slice(before)
+        .map((request) => request.method),
+    ).toEqual(["directory.subscribe"]);
+    expect(connection.state.state).toBe("connected");
+  });
+
+  test("late events from a failed carrier cannot reach its replacement", async () => {
+    const { connection, last, events } = setup();
+    const old = last();
+    old.hello();
+    await settle();
+    old.events.failed({ message: "gone", code: "ENOENT" });
+    connection.retry();
+    last().hello();
+    await settle();
+    old.events.data(encodeDataFrame(maxUploadTransfer + 1, Uint8Array.of(1)));
+    old.send(changed(0, "old"));
+    last().send(changed(0, "new"));
+    expect(events).toEqual([
+      { machine: "local", connection: 2, name: "directory.changed", data: changed(0, "new").data },
+    ]);
+  });
+
+  test("past 1,000 unacknowledged events, forwarding stops and the connection closes", async () => {
+    const { connection, last, events, sockets } = setup();
+    last().hello();
+    await settle();
+    for (let seq = 0; seq < maxUnackedEvents + 50; seq++) last().send(changed(seq));
+    expect(events).toHaveLength(maxUnackedEvents);
+    expect(connection.unacknowledged.events).toBe(maxUnackedEvents);
+    expect(last().closed).toBe(true);
+    connection.acknowledge(maxUnackedEvents);
+    expect(connection.unacknowledged).toEqual({ events: 0, bytes: 0 });
+    await vi.advanceTimersByTimeAsync(firstWaitMs);
+    expect(sockets).toHaveLength(2);
+    last().hello();
+    await settle();
+    last().send(changed(0));
+    expect(events.at(-1)).toMatchObject({ connection: 2 });
+  });
+
+  test("an empty queue admits one event larger than 8 MiB", async () => {
+    const { connection, last, events } = setup();
+    last().hello();
+    await settle();
+    last().send(changed(0, "🐋".repeat(250), 8000));
+    expect(connection.unacknowledged.bytes).toBeGreaterThan(maxUnackedBytes);
+    expect(events).toHaveLength(1);
+    expect(last().closed).toBe(false);
+    last().send(changed(1));
+    expect(last().closed).toBe(true);
+    expect(events).toHaveLength(1);
+  });
+
+  test("acknowledgements that are not a positive count are ignored, and a page reload forgets what it held", async () => {
+    const { connection, last } = setup();
+    last().hello();
+    await settle();
+    last().send(changed(0), changed(1));
+    for (const count of [0, -1, 1.5, "1", null, Number.NaN]) connection.acknowledge(count);
+    expect(connection.unacknowledged.events).toBe(2);
+    connection.acknowledge(10);
+    expect(connection.unacknowledged.events).toBe(0);
+    last().send(changed(2));
+    connection.pageReset();
+    expect(connection.unacknowledged).toEqual({ events: 0, bytes: 0 });
+  });
+});
+
+describe("what this app cannot read", () => {
+  const machine = (id: string, name: unknown, seq = 1) => ({
+    kind: "machine",
+    id,
+    seq,
+    data: { name },
+  });
+  const change = (previous: number, ...entities: unknown[]) => ({
+    type: "event" as const,
+    name: "directory.changed",
+    data: { epoch: "e", previous, seq: previous + 1, entities },
+  });
+  const flagged = (states: ConnectionState[]) =>
+    states.filter((state) => state.state === "connected" && state.dropped);
+
+  test("an unreadable event flags the connection once, keeps it up, and a later readable event still applies", async () => {
+    const { connection, last, states, events, log } = setup();
+    last().hello();
+    await settle();
+    last().send(
+      { type: "event", name: "directory.changed", data: { previous: 0, seq: 1 } },
+      { type: "event", name: "directory.changed", data: { previous: 0, seq: 1 } },
+    );
+    await settle();
+    expect(flagged(states)).toEqual([{ ...connection.state, dropped: true }]);
+    expect(connection.state).toMatchObject({ state: "connected", connection: 1, dropped: true });
+    expect(last().closed).toBe(false);
+    expect(
+      log.filter((line) => line.includes("Dropped an event this app cannot read")),
+    ).toHaveLength(2);
+    last().send(change(0, machine("m1", "host")));
+    expect(events).toEqual([
+      {
+        machine: "local",
+        connection: 1,
+        name: "directory.changed",
+        data: change(0, machine("m1", "host")).data,
+      },
+    ]);
+  });
+
+  test("an unreadable entity in a change flags the connection once, and the rest of the change applies", async () => {
+    const { connection, last, states, events, log } = setup();
+    last().hello();
+    await settle();
+    last().send(
+      change(0, machine("m1", ""), machine("m2", "host")),
+      change(1, machine("m1", 42, 2)),
+    );
+    await settle();
+    expect(flagged(states)).toHaveLength(1);
+    expect(last().closed).toBe(false);
+    expect(
+      log.filter((line) => line.includes("Left out 1 directory entity this app cannot read")),
+    ).toHaveLength(2);
+    expect(events.map((event) => event.kind ?? "event")).toEqual(["event", "event"]);
+    expect(events[0]).toMatchObject({ connection: 1, data: { entities: [machine("m2", "host")] } });
+    last().send(change(2, machine("m1", "host", 3)));
+    expect(events.at(-1)).toMatchObject({ data: { entities: [machine("m1", "host", 3)] } });
+    expect(connection.state).toMatchObject({ state: "connected", dropped: true });
+  });
+
+  test("an unreadable entity in the directory a connection subscribes to flags it, and the next connection starts unflagged", async () => {
+    const { connection, last, states } = setup();
+    last().hello();
+    await settle();
+    const subscribed = connection.request("directory.subscribe", {});
+    await settle();
+    const subscribe = last()
+      .requests()
+      .find((request) => request.method === "directory.subscribe")!;
+    last().send({
+      type: "reply",
+      id: subscribe.id,
+      result: {
+        epoch: "e",
+        seq: 1,
+        reset: true,
+        entities: [machine("m1", ""), machine("m2", "host")],
+      },
+    });
+    expect(await subscribed).toMatchObject({
+      outcome: "result",
+      result: { entities: [machine("m2", "host")] },
+    });
+    expect(connection.state).toMatchObject({ state: "connected", connection: 1, dropped: true });
+    expect(last().closed).toBe(false);
+    last().events.failed({ message: "gone", code: "ENOENT" });
+    connection.retry();
+    last().hello();
+    await settle();
+    expect(connection.state).toMatchObject({ state: "connected", connection: 2 });
+    expect(connection.state).not.toHaveProperty("dropped");
+    last().send(change(0, machine("m1", "")));
+    await settle();
+    expect(connection.state).toMatchObject({ state: "connected", connection: 2, dropped: true });
+    expect(flagged(states).map((state) => state.state === "connected" && state.connection)).toEqual(
+      [1, 2],
+    );
+  });
+});
+
+describe("uploads", () => {
+  const params = { name: "notes.txt", size: 1 };
+
+  async function start() {
+    const { connection, last } = setup();
+    const socket = last();
+    socket.hello();
+    await settle();
+    return { connection, socket };
+  }
+
+  test("the largest allowed file travels in order on the transfer named in the request", async () => {
+    const { connection, socket } = await start();
+    const bytes = new Uint8Array(maxFileBytes);
+    bytes[0] = 1;
+    bytes[maxFileBytes - 1] = 2;
+    const file = { ...params, size: bytes.length };
+    const reply = connection.upload(file, bytes.buffer, 1, "local");
+    const request = socket.requests()[0]!;
+    const { transfer } = attachmentsUploadParamsSchema.parse(request.params);
+    expect(request).toMatchObject({ method: "attachments.upload", params: { ...file, transfer } });
+    expect(transfer).toBeGreaterThan(0);
+    expect(transfer).toBeLessThan(2 ** 31);
+    expect(socket.frames.every((frame) => frame.transfer === transfer)).toBe(true);
+    expect(Buffer.concat(socket.frames.map(({ data }) => data)).equals(bytes)).toBe(true);
+    const attachment = { ...file, id: "a1", kind: "file", mediaType: null };
+    socket.send({ type: "reply", id: request.id, result: { attachment } });
+    expect(await reply).toEqual({
+      outcome: "result",
+      machine: "local",
+      connection: 1,
+      result: { attachment },
+    });
+  });
+
+  test("a fifth upload sends nothing until one finishes", async () => {
+    const { connection, socket } = await start();
+    const upload = (id: number) => connection.upload(params, new ArrayBuffer(1), id, "local");
+    const replies = [1, 2, 3, 4].map(upload);
+    expect(await upload(5)).toMatchObject({ outcome: "error", code: "too_many_uploads" });
+    expect(socket.requests()).toHaveLength(4);
+    expect(socket.frames).toHaveLength(4);
+    socket.send({
+      type: "reply",
+      id: socket.requests()[0]!.id,
+      error: { code: "storage_full", message: "No room" },
+    });
+    expect(await replies[0]).toMatchObject({
+      outcome: "error",
+      machine: "local",
+      code: "storage_full",
+      message: "No room",
+    });
+    replies.push(upload(6));
+    expect(socket.requests()).toHaveLength(5);
+    connection.close();
+    expect((await Promise.all(replies)).slice(1)).toEqual(
+      Array(4).fill({ outcome: "failure", machine: "local", reason: "connection_lost" }),
+    );
+  });
+
+  test("an upload waits for the carrier to drain and dropping it stops further frames", async () => {
+    const { connection, socket } = await start();
+    socket.unsent = maxUploadUnsentBytes;
+    const upload = (id: number) =>
+      connection.upload(params, new Uint8Array([id]).buffer, id, "local");
+    const first = upload(1);
+    const second = upload(2);
+    expect(socket.requests()).toHaveLength(2);
+    expect(socket.frames).toHaveLength(0);
+    connection.dropUpload(1, "local");
+    connection.dropUpload(2, "other");
+    expect(await first).toMatchObject({ outcome: "failure" });
+    socket.unsent = 0;
+    socket.events.drained!();
+    await settle();
+    expect(socket.frames.map(({ data }) => [...data])).toEqual([[2]]);
+    connection.pageReset();
+    expect(await second).toMatchObject({ outcome: "failure" });
+  });
+
+  test("a stalled upload times out and cannot resume on drain", async () => {
+    const { connection, socket } = await start();
+    socket.unsent = maxUploadUnsentBytes;
+    const reply = connection.upload(params, new ArrayBuffer(1), 1, "local");
+    await vi.advanceTimersByTimeAsync(uploadTimeLimitMs);
+    expect(await reply).toMatchObject({ outcome: "failure", reason: "timeout" });
+    socket.unsent = 0;
+    socket.events.drained!();
+    await settle();
+    expect(socket.frames).toHaveLength(0);
+  });
+
+  test("rejects bad metadata, mismatched bytes, oversized files and duplicate calls before writing", async () => {
+    const { connection, socket } = await start();
+    const bytes = new ArrayBuffer(1);
+    const reply = connection.upload(params, bytes, 1, "local");
+    const tooBig = maxFileBytes + 1;
+    for (const refused of [
+      connection.upload(params, bytes, 1, "local"),
+      connection.upload(params, bytes, {}, "local"),
+      connection.upload(params, bytes, 1.5, "local"),
+      connection.upload({ ...params, name: false }, bytes, 2, "local"),
+      connection.upload(params, new ArrayBuffer(2), 2, "local"),
+      connection.upload(params, { byteLength: 1 }, 2, "local"),
+      connection.upload({ ...params, size: tooBig }, new ArrayBuffer(tooBig), 2, "local"),
+    ])
+      expect(await refused).toMatchObject({ outcome: "error", code: "invalid_params" });
+    expect(socket.requests()).toHaveLength(1);
+    expect(socket.frames).toHaveLength(1);
+    socket.end();
+    expect(await reply).toMatchObject({ outcome: "failure", reason: "connection_lost" });
+    expect(await connection.upload(params, bytes, 2, "local")).toMatchObject({
+      outcome: "failure",
+      reason: "not_connected",
+    });
+  });
+});
+
+describe("a page's dictation", () => {
+  const result = { dictation: "voice", model: "nano", liveText: false };
+  async function begin() {
+    const { connection, last } = setup();
+    last().hello();
+    await settle();
+    const params = { project: "p".repeat(200), agent: "a".repeat(64) };
+    const reply = connection.request("dictation.begin", { ...params, extra: true });
+    const socket = last();
+    expect(socket.requests()[0]?.params).toEqual(params);
+    const answer = () => socket.send({ type: "reply", id: socket.requests()[0]!.id, result });
+    const cancellations = () =>
+      socket
+        .requests()
+        .filter((r) => r.method === "dictation.cancel")
+        .map((r) => r.params);
+    return { connection, reply, answer, cancellations, socket };
+  }
+  test("a successful begin after timeout is cancelled on its original socket", async () => {
+    const { reply, answer, cancellations } = await begin();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(await reply).toMatchObject({ outcome: "failure", reason: "timeout" });
+    answer();
+    await settle();
+    expect(cancellations()).toEqual([{ dictation: "voice" }]);
+  });
+  test.each(["reset", "switch"])("%s cancels an active dictation once", async (action) => {
+    const { connection, reply, answer, cancellations } = await begin();
+    answer();
+    expect(await reply).toMatchObject({ outcome: "result", result });
+    if (action === "switch") connection.attachPage(undefined);
+    else connection.pageReset();
+    await settle();
+    expect(cancellations()).toEqual([{ dictation: "voice" }]);
+    connection.pageReset();
+    expect(cancellations()).toHaveLength(1);
+  });
+  test("a page reset while opening cancels a late result even if the page is the same", async () => {
+    const { connection, answer, cancellations, reply } = await begin();
+    connection.pageReset();
+    answer();
+    await settle();
+    expect(cancellations()).toEqual([{ dictation: "voice" }]);
+    expect(await reply).toMatchObject({ outcome: "failure", reason: "connection_lost" });
+  });
+  test.each([true, false])(
+    "a reset leaves an already ended dictation alone, same read %s",
+    async (sameRead) => {
+      const { socket, connection, answer, cancellations, reply } = await begin();
+      answer();
+      if (!sameRead) await reply;
+      socket.send({
+        type: "event",
+        name: "dictation.ended",
+        data: { dictation: "voice", reason: "finished", message: null },
+      });
+      await reply;
+      connection.pageReset();
+      expect(cancellations()).toEqual([]);
+    },
+  );
+});
+
+test("data and events arrive in order, count once and hold only their own bytes", async () => {
+  const { connection, last, events } = setup();
+  last().hello();
+  await settle();
+  const transfer = maxUploadTransfer + 1;
+  const data = Uint8Array.of(1, 2, 3);
+  last().events.data(encodeDataFrame(transfer, data));
+  last().send({
+    type: "event",
+    name: "terminals.resync",
+    data: { transfer, offset: 3, snapshotBytes: 1 },
+  });
+  last().events.data(encodeDataFrame(transfer, data.subarray(1)));
+  expect(events).toMatchObject([
+    { kind: "data", machine: "local", connection: 1, transfer, bytes: data },
+    { name: "terminals.resync" },
+    { kind: "data", transfer, bytes: data.subarray(1) },
+  ]);
+  expect(events[0]?.kind === "data" && events[0].bytes.buffer.byteLength).toBe(3);
+  connection.acknowledge(2);
+  expect(connection.unacknowledged).toEqual({ events: 1, bytes: 2 });
+  connection.acknowledge(1);
+  for (let i = 0; i < 8; i++)
+    last().events.data(encodeDataFrame(transfer, new Uint8Array(maxDataBytes)));
+  expect(connection.unacknowledged).toEqual({ events: 8, bytes: maxUnackedBytes });
+  expect(last().closed).toBe(false);
+  last().events.data(encodeDataFrame(transfer, Uint8Array.of(1)));
+  expect(last().closed).toBe(true);
+});
+test.each(["reload", "switch"])(
+  "%s releases even a pending transfer on its original connection",
+  async (action) => {
+    const { connection, last } = setup();
+    last().hello();
+    await settle();
+    const transfer = maxUploadTransfer + 1;
+    const params = { transfer, terminal: "one" };
+    const first = connection.request("terminals.attach", params);
+    if (action === "reload") connection.pageReset();
+    else connection.cancelTransfers();
+    expect(last().requests()).toMatchObject([
+      { method: "terminals.attach", params },
+      { method: "terminals.detach", params: { transfer } },
+    ]);
+    connection.pageReset();
+    last().events.data(encodeDataFrame(transfer, Uint8Array.of(1)));
+    last().send({
+      type: "event",
+      name: "terminals.resync",
+      data: { transfer, offset: 0, snapshotBytes: 1 },
+    });
+    expect(connection.unacknowledged).toEqual({ events: 0, bytes: 0 });
+    expect(last().requests()).toMatchObject([
+      { method: "terminals.attach", params },
+      { method: "terminals.detach", params: { transfer } },
+    ]);
+    expect(await connection.request("terminals.attach", params)).toMatchObject({
+      outcome: "error",
+    });
+    expect(
+      await connection.request(
+        "terminals.input",
+        { terminal: "one", data: "x" },
+        { connection: 2 },
+      ),
+    ).toMatchObject({ reason: "connection_lost" });
+    expect(last().requests()).toHaveLength(2);
+    connection.close();
+    expect(await first).toMatchObject({ outcome: "failure" });
+  },
+);

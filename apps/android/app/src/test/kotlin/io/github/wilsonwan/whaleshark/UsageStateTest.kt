@@ -1,0 +1,181 @@
+package io.github.wilsonwan.whaleshark
+
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.ScriptedUsage
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.junit.Assert.*
+import org.junit.Test
+
+class UsageStateTest {
+    private var now = ScriptedUsage.CLOCK_START
+    private val state = UsageState { now }
+
+    private suspend fun TestScope.source(
+        id: String,
+        micros: Long = 1,
+    ): Pair<FakeMachine, UsageSource> {
+        val fake = FakeMachine(backgroundScope)
+        fake.usage.costs(micros)
+        fake.connect()
+        val sessions =
+            MachineSessions(
+                fake,
+                id,
+                backgroundScope,
+                MutableStateFlow(null),
+                StandardTestDispatcher(testScheduler),
+                clock = testScheduler.timeSource,
+            )
+        testScheduler.runCurrent()
+        return fake to UsageSource(id, id, sessions)
+    }
+
+    /** Every read costs [micros] and has [pages] pages of 200 rows, or one row with none. */
+    private fun ScriptedUsage.costs(micros: Long, pages: Int = 0) {
+        val figures = figures(cost = micros)
+        report = { params ->
+            val offset = params["offset"]?.jsonPrimitive?.int ?: 0
+            val rows =
+                List(if (pages == 0) 1 else 200) {
+                    figures.changed {
+                        put("agent", "codex")
+                        put("model", "m${offset + it}")
+                    }
+                }
+            report(figures, listOf("codex" to List(7) { 1L to micros }), rows).changed {
+                if (offset + 200 < pages * 200) put("next", offset + 200)
+            }
+        }
+    }
+
+    private fun cost(source: UsageSource) =
+        state
+            .shown(listOf(source))
+            .single()
+            .let { it.answer as? UsageAnswer.Report }
+            ?.report
+            ?.totals
+            ?.costMicros
+            ?.toLong()
+
+    private fun TestScope.ask(vararg sources: UsageSource, refresh: Boolean = false) {
+        state.observe(sources.toList(), refresh)
+        testScheduler.runCurrent()
+    }
+
+    @Test
+    fun aLateOldAnswerDoesNotReplaceANewerOne() = runTest {
+        val (fake, source) = source("a")
+        val old = fake.hold("usage.report")
+        ask(source)
+        fake.usage.costs(2)
+        ask(source, refresh = true)
+        assertEquals(2L, cost(source))
+        old.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(2L, cost(source))
+        assertFalse(state.loading)
+    }
+
+    @Test
+    fun onlyTheConnectionThatCameBackIsAskedAgain() = runTest {
+        val (steady, office) = source("office")
+        val (dropping, laptop) = source("laptop")
+        ask(office, laptop)
+        dropping.drop()
+        ask(office, laptop)
+        val dropped = state.shown(listOf(office, laptop))
+        assertEquals(listOf(true, false), dropped.map { it.current })
+        assertEquals(1L, cost(laptop))
+
+        dropping.usage.costs(5)
+        val held = dropping.hold("usage.report")
+        dropping.connect()
+        ask(office, laptop)
+        assertEquals(1L, cost(laptop))
+        assertFalse(state.shown(listOf(laptop)).single().current)
+        held.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(5L, cost(laptop))
+        assertTrue(state.shown(listOf(laptop)).single().current)
+        assertEquals(1, steady.params("usage.report").size)
+    }
+
+    @Test
+    fun aSlowConnectionDoesNotHoldBackTheOthers() = runTest {
+        val (slow, laptop) = source("laptop")
+        val (_, office) = source("office", 3)
+        slow.hold("usage.report")
+        ask(laptop, office)
+        assertNull(cost(laptop))
+        assertEquals(3L, cost(office))
+        assertTrue(state.loading)
+    }
+
+    @Test
+    fun aRemovedConnectionLosesItsNumbersEvenWhileReading() = runTest {
+        val (fake, source) = source("a")
+        val (_, other) = source("b")
+        ask(source, other)
+        val held = fake.hold("usage.report")
+        ask(source, other, refresh = true)
+        state.machine = "a"
+        state.keepOnly(mapOf("b" to other.sessions))
+        held.complete(Unit)
+        testScheduler.runCurrent()
+        assertNull(cost(source))
+        assertNull(state.machine)
+        assertEquals(1L, cost(other))
+    }
+
+    @Test
+    fun theLeastRecentAnswersGoWhenTooMuchIsKept() = runTest {
+        val (fake, source) = source("a")
+        fake.usage.costs(1, pages = 9)
+        for (agent in usageAgents) {
+            state.agent = agent
+            ask(source)
+            assertEquals(1L, cost(source))
+            assertTrue(state.kept <= MOST_KEPT)
+        }
+        state.agent = usageAgents.first()
+        assertNull(cost(source))
+        state.agent = usageAgents.toList()[usageAgents.size - 2]
+        assertEquals(1L, cost(source))
+    }
+
+    @Test
+    fun aQuestionOnThePageIsNeverDroppedForSpace() = runTest {
+        val sources =
+            List(7) { i ->
+                source("m$i").also { it.first.usage.costs(1, pages = 9) }.second
+            }
+        ask(*sources.toTypedArray())
+        assertTrue(sources.all { cost(it) == 1L })
+    }
+
+    @Test
+    fun comingBackToThePageAsksAgain() = runTest {
+        val (fake, source) = source("a")
+        ask(source)
+        ask(source)
+        assertEquals(1, fake.params("usage.report").size)
+        state.leave()
+        ask(source)
+        assertEquals(2, fake.params("usage.report").size)
+    }
+
+    @Test
+    fun amountsOfAnEarlierReadingLandOnTheirOwnDays() {
+        val day = 86_400_000L
+        val buckets = List(7) { it * day }
+        assertEquals(0, buckets.nearest(5))
+        assertEquals(1, buckets.nearest(day - 5))
+        assertNull(buckets.nearest(-day))
+        assertNull(emptyList<Long>().nearest(0))
+    }
+}

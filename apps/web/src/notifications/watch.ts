@@ -1,0 +1,249 @@
+import type { Notification } from "@whaleshark/protocol";
+import { showView, subscribeHistory } from "../history/history";
+import type { MachinesStore } from "../machines/store";
+import { projectName, type SessionSource } from "../sessions/data";
+import type { Session } from "../sessions/model";
+import { openSession } from "../sessions/open";
+import type { DesktopNotifications } from "./desktop";
+import { automationLines, display, lines } from "./display";
+import { notificationSettings } from "./settings";
+
+function stillOpen(session: Session | undefined, request: string | undefined): session is Session {
+  return (
+    !!session?.unread &&
+    session.archivedAt === null &&
+    (request === undefined || session.request?.id === request)
+  );
+}
+
+const automationKey = "schedule:";
+
+interface Followed {
+  source: SessionSource;
+  name: string;
+  sessions: Map<string, Session>;
+  stop?: () => void;
+}
+
+export function watchNotifications(
+  desktop: DesktopNotifications,
+  sources: readonly SessionSource[],
+  machines: Pick<MachinesStore, "get" | "subscribe"> | null,
+  openKey: () => string | undefined,
+  missing: () => void,
+) {
+  const settings = notificationSettings(desktop);
+  let badgeEnabled = settings.get().preferences.badge;
+  const followed = new Map<string, Followed>();
+  const shown = new Map<string, { request: string | undefined }>();
+  let focused: boolean | undefined;
+  let supported = false;
+  let stopped = false;
+  let badge: { count: number } | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  function writeBadge(count: number) {
+    if (badge?.count === count) return;
+    const write = { count };
+    badge = write;
+    void desktop.setBadge(count).then((badgeSupported) => {
+      if (!stopped && badge === write) settings.reportSupport({ badgeSupported });
+    });
+  }
+
+  function updateBadge() {
+    clearTimeout(timer);
+    if (!badgeEnabled) return writeBadge(0);
+    let count = 0;
+    const now = Date.now();
+    let next = Infinity;
+    for (const { sessions } of followed.values()) {
+      for (const session of sessions.values()) {
+        if (session.state !== "needs-you" || !session.unread || session.archivedAt !== null)
+          continue;
+        if (session.snoozedUntil !== null && session.snoozedUntil > now) {
+          next = Math.min(next, session.snoozedUntil);
+        } else count++;
+      }
+    }
+    if (next !== Infinity) timer = setTimeout(updateBadge, Math.min(next - now, 2 ** 31 - 1));
+    writeBadge(Math.min(count, 9999));
+  }
+
+  function resolve(key: string) {
+    const slash = key.indexOf("/");
+    const entry = followed.get(key.slice(0, slash));
+    const id = entry?.source.forMachine ? key : key.slice(slash + 1);
+    return { source: entry?.source, session: entry?.sessions.get(id) };
+  }
+
+  function closeOld() {
+    const visible = focused && openKey();
+    for (const [key, { request }] of shown) {
+      if (key === visible || !stillOpen(resolve(key).session, request)) {
+        shown.delete(key);
+        desktop.close(key);
+      }
+    }
+  }
+
+  function receiveAutomation(
+    machine: string,
+    schedule: string,
+    item: Notification,
+    first: boolean,
+  ) {
+    const choice = display(item, !!focused, false, first, settings.get().preferences);
+    const entry = followed.get(machine);
+    if (!choice || !entry) return;
+    const source = entry.source.forMachine?.(machine) ?? entry.source;
+    const name = source.schedules?.known(schedule)?.name;
+    const { words, silent, urgency } = choice;
+    void desktop.show({
+      key: machine + "/" + automationKey + schedule,
+      ...automationLines(name, words, entry.name),
+      silent,
+      urgency,
+    });
+  }
+
+  function receive(machine: string, item: Notification, first: boolean) {
+    if (item.schedule !== undefined) return receiveAutomation(machine, item.schedule, item, first);
+    const key = machine + "/" + item.session;
+    const choice = display(item, !!focused, openKey() === key, first, settings.get().preferences);
+    if (!choice) return;
+    const { source, session } = resolve(key);
+    const request = item.cause === "needs-you" ? item.request?.id : undefined;
+    if (!source || !stillOpen(session, request)) return;
+    const { words, silent, urgency } = choice;
+    const name = followed.get(machine)!.name;
+    const project = projectName(source.getState(), session.project);
+    shown.delete(key);
+    if (shown.size >= 24) {
+      const oldest = shown.keys().next().value!;
+      shown.delete(oldest);
+      desktop.close(oldest);
+    }
+    const delivery = { request };
+    shown.set(key, delivery);
+    const retired = desktop.show({
+      key,
+      ...lines(session.title, words, name, project),
+      silent,
+      urgency,
+    });
+    function forget() {
+      if (shown.get(key) === delivery) shown.delete(key);
+    }
+    void retired.then(forget, forget);
+  }
+
+  const merged = new Map<SessionSource, () => void>();
+  function refresh() {
+    const active = new Set<string>();
+    for (const source of sources) {
+      const status = source.getConnection();
+      const state = source.getState();
+      if (source.forMachine && state) {
+        for (const machine of state.machines) {
+          if (!machine.active) continue;
+          active.add(machine.id);
+          followed.set(machine.id, { source, name: machine.name, sessions: new Map() });
+        }
+        for (const session of state.sessions)
+          followed.get(session.machine)?.sessions.set(session.id, session);
+        continue;
+      }
+      if (status.source !== "server" || status.state.machine === null || !state) continue;
+      const id = status.state.machine;
+      const summary = machines?.get().machines.find((machine) => machine.id === id);
+      if (machines && !summary?.active) continue;
+      active.add(id);
+      const entry = followed.get(id) ?? { source, name: "", sessions: new Map<string, Session>() };
+      entry.sessions = new Map(state.sessions.map((session) => [session.id, session]));
+      entry.name = summary?.name ?? status.machine ?? id;
+      followed.set(id, entry);
+    }
+    for (const [id, entry] of followed) {
+      if (active.has(id)) continue;
+      entry.stop?.();
+      followed.delete(id);
+    }
+    if (supported) {
+      for (const [id, entry] of followed) {
+        if (entry.source.forMachine) {
+          if (!merged.has(entry.source))
+            merged.set(
+              entry.source,
+              entry.source.subscribeNotifications((item, first) => {
+                const field = item.session === undefined ? "schedule" : "session";
+                const subject = item[field]!;
+                const slash = subject.indexOf("/");
+                receive(
+                  subject.slice(0, slash),
+                  { ...item, [field]: subject.slice(slash + 1) },
+                  first,
+                );
+              }),
+            );
+          continue;
+        }
+        entry.stop ??= entry.source.subscribeNotifications((item, first) =>
+          receive(id, item, first),
+        );
+      }
+    }
+    closeOld();
+    updateBadge();
+  }
+
+  const ends = [
+    desktop.onFocusChange((value) => {
+      focused = value;
+      closeOld();
+    }),
+    desktop.onClick((key) => {
+      const slash = key.indexOf("/");
+      if (key.startsWith(automationKey, slash + 1)) {
+        const id = key.slice(slash + 1 + automationKey.length);
+        showView({ kind: "schedules", machine: key.slice(0, slash), id });
+        return;
+      }
+      const { source, session } = resolve(key);
+      if (!source) return;
+      shown.delete(key);
+      if (session) openSession(source, session);
+      else missing();
+    }),
+    settings.subscribe(() => {
+      const enabled = settings.get().preferences.badge;
+      if (enabled === badgeEnabled) return;
+      badgeEnabled = enabled;
+      updateBadge();
+    }),
+    subscribeHistory(closeOld),
+    ...sources.flatMap((source) => [
+      source.subscribe(refresh),
+      source.subscribeConnection(refresh),
+    ]),
+  ];
+  if (machines) ends.push(machines.subscribe(refresh));
+  refresh();
+  void Promise.all([desktop.focused(), desktop.supported()]).then(([initial, available]) => {
+    if (stopped) return;
+    focused ??= initial;
+    supported = available;
+    settings.reportSupport({ supported });
+    refresh();
+  });
+
+  return () => {
+    stopped = true;
+    for (const end of ends) end();
+    for (const stop of merged.values()) stop();
+    for (const entry of followed.values()) entry.stop?.();
+    followed.clear();
+    closeOld();
+    updateBadge();
+  };
+}

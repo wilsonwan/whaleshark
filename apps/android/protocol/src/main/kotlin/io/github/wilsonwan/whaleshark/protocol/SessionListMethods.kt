@@ -1,0 +1,61 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+fun fitsTitleInput(input: String) =
+    input.length <= 2 * Limits.MAX_TITLE_INPUT_LENGTH &&
+        input.codePointCount(0, input.length) <= Limits.MAX_TITLE_INPUT_LENGTH
+
+fun sessionTitle(input: String): String? {
+    if (!fitsTitleInput(input)) return null
+    val title = input.trimmed()
+    if (title.codePointCount(0, title.length) !in 1..Limits.MAX_TITLE_LENGTH) return null
+    return title.takeUnless {
+        it.codePoints().anyMatch { code -> code < 32 || code == 127 || code in 0xd800..0xdfff }
+    }
+}
+
+fun renameSession(session: String, title: String) =
+    SessionCall(
+        SessionMethods.rename,
+        buildJsonObject {
+            put("session", entityId(session))
+            put("title", requireNotNull(sessionTitle(title)))
+        },
+    )
+
+fun pinSession(session: String, pinned: Boolean) =
+    SessionCall(
+        SessionMethods.pin,
+        buildJsonObject {
+            put("session", entityId(session))
+            put("pinned", pinned)
+        },
+    )
+
+fun snoozeSession(session: String, until: Long?) =
+    SessionCall(
+        SessionMethods.snooze,
+        buildJsonObject {
+            require(until == null || until in 0..MAX_SAFE_INTEGER)
+            put("session", entityId(session))
+            put("until", until)
+        },
+    )
+
+fun markRead(session: String, seq: Long? = null) =
+    SessionCall(
+        SessionMethods.markRead,
+        buildJsonObject {
+            put("session", entityId(session))
+            if (seq != null) {
+                require(seq in 0..MAX_SAFE_INTEGER)
+                put("seq", seq)
+            }
+        },
+    )
+
+fun markUnread(session: String) =
+    SessionCall(SessionMethods.markUnread, buildJsonObject { put("session", entityId(session)) })

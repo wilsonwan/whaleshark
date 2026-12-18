@@ -1,0 +1,145 @@
+import { expect } from "vite-plus/test";
+import type { PermissionMode } from "@whaleshark/protocol";
+import type { Sessions } from "../sessions.ts";
+import { memoryDatabase, setupHandlers, setupConnection } from "../test-connection.ts";
+import { TestClock, testAdapter, everyMode, fullAccessOnly } from "../test-sessions.ts";
+import { ToolCalls, type ToolCallsOptions } from "./calls.ts";
+import { TokenStore } from "./tokens.ts";
+import { tick } from "./test-secrets.ts";
+
+export const project = "p";
+
+export function setup(
+  options: {
+    mode?: PermissionMode;
+    dataDir?: string;
+    maxQueued?: number;
+    isFolder?: () => Promise<boolean>;
+    worktreeMark?: () => string;
+    limit?: number;
+    projects?: number;
+    extraAgents?: number;
+    reportsChildren?: boolean;
+    limitStop?: boolean;
+    db?: ReturnType<typeof memoryDatabase>;
+  } = {},
+) {
+  const db = options.db ?? memoryDatabase();
+  const clock = new TestClock();
+  const logs: string[] = [];
+  const log = (line: string) => logs.push(line);
+  const agent = testAdapter("test", everyMode, {
+    subagents: options.reportsChildren ?? false,
+    limitStop: options.limitStop ?? false,
+  });
+  const limited = testAdapter(
+    "limited",
+    everyMode.filter(({ mode }) => mode !== "accept-edits"),
+  );
+  const high = testAdapter("high", fullAccessOnly, { models: false });
+  const missing = testAdapter("missing");
+  missing.adapter.check = async () => ({ state: "missing", version: null, message: "Install it" });
+  if (!options.db) {
+    const add = db.prepare("INSERT INTO projects (id, name, path, trust) VALUES (?, ?, ?, ?)");
+    add.run(project, "API", "/srv/api", "trusted");
+    add.run("other", "Another", "/srv/other", "ask");
+    for (let index = 0; index < (options.projects ?? 0); index++) {
+      add.run(String(index), "🐋".repeat(100), "/" + "🐋".repeat(201) + index, "trusted");
+    }
+  }
+  let optionsForTools!: Omit<ToolCallsOptions, "log">;
+  const failed: unknown[] = [];
+  const handlers = setupHandlers({
+    db,
+    sessionClock: clock,
+    dataDir: options.dataDir,
+    maxQueued: options.maxQueued,
+    log,
+    adapters: [
+      agent.adapter,
+      limited.adapter,
+      high.adapter,
+      missing.adapter,
+      ...Array.from({ length: options.extraAgents ?? 0 }, (_, i) => ({
+        ...testAdapter("agent" + i).adapter,
+        name: "🐋".repeat(1024),
+      })),
+    ],
+    environment: async () => ({ PATH: "/usr/bin" }),
+    presenceFiles: {
+      isFolder: options.isFolder ?? (async () => true),
+      realPath: async (path) => path,
+      readStart: async (path) =>
+        Buffer.from(
+          path.endsWith("/.git")
+            ? "gitdir: /repo/worktrees/tree"
+            : path.endsWith("/gitdir")
+              ? "/tree/.git"
+              : (options.worktreeMark?.() ?? "tree"),
+        ),
+    },
+    maxSessions: options.limit ?? 2000,
+    onTools: (tools) => {
+      optionsForTools = tools;
+    },
+    fail: (error) => failed.push(error),
+  });
+  const sessions = optionsForTools.sessions() as Sessions;
+  const caller = sessions.start({
+    project,
+    agent: "test",
+    mode: options.mode ?? "accept-edits",
+    model: "large",
+    thinkingLevel: "high",
+  }).session.id;
+  const calls = new ToolCalls({ ...optionsForTools, log });
+  const tokens = new TokenStore();
+  const grant = (id: string) => tokens.ofSession(id) ?? tokens.issue(id, clock.now()).grant;
+  const call = (name: string, args: unknown, id = caller, signal = new AbortController().signal) =>
+    calls.call(grant(id), { name, args, signal, load: () => {} });
+  const result = async <T = unknown>(name: string, args: unknown, id = caller): Promise<T> => {
+    const answer = await call(name, args, id);
+    if (!("text" in answer)) throw new Error(JSON.stringify(answer));
+    expect(Buffer.byteLength(answer.text)).toBeLessThanOrEqual(8192);
+    return JSON.parse(answer.text) as T;
+  };
+  const launch = async (input: object = {}, id = caller) =>
+    result<{ session: { id: string; mode: string }; sent: boolean }>(
+      "session_start",
+      { text: "Build it", ...input },
+      id,
+    );
+  const start = () => sessions.start({ project, agent: "test" }).session.id;
+  const data = (id: string) => sessions.read({ sessions: [id] }).sessions[0]!.data;
+  const running = async () => {
+    const session = start();
+    sessions.send({ session, text: "go" });
+    await tick();
+    return session;
+  };
+  const peer = setupConnection({ handlers });
+  peer.hello();
+  return {
+    peer,
+    optionsForTools,
+    browser: optionsForTools.browser!(),
+    high,
+    db,
+    attachments: optionsForTools.conversation!().attachments,
+    clock,
+    agent,
+    limited,
+    sessions,
+    caller,
+    logs,
+    start,
+    data,
+    running,
+    call,
+    result,
+    launch,
+    grant,
+    tokens,
+    failed,
+  };
+}

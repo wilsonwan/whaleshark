@@ -1,0 +1,343 @@
+import {
+  errorCode,
+  limitWindowSchema,
+  limitsSchema,
+  maxAgents,
+  maxLimitMessage,
+  maxLimitText,
+  maxLimitWindows,
+  type AgentLimits,
+  type Limits,
+  type LimitWindow,
+} from "@whaleshark/protocol";
+import type { AgentAdapter, CheckOptions, ReportedLimits } from "../adapter.ts";
+import type { AgentModelsOptions } from "../agent-models.ts";
+import { agentEnvironment, scrubbedError } from "../variables.ts";
+import { cutString } from "../item-size.ts";
+import { MethodError } from "../method-error.ts";
+
+const minute = 60_000;
+const unavailable = "The agent could not report its plan limits";
+
+function display(text: string, max: number) {
+  return cutString(text, max).replace(/\p{Cc}/gu, " ");
+}
+
+function diagnostic(error: unknown) {
+  return error instanceof Error && error.message
+    ? display(error.message, maxLimitMessage)
+    : unavailable;
+}
+
+export function normaliseLimits(
+  value: Limits,
+  log: (line: string) => void,
+  scrub: (text: string) => string = (text) => text,
+): Limits {
+  if (!Array.isArray(value?.windows)) throw new Error(unavailable);
+  const windows = new Map<string, LimitWindow>();
+  let dropped = 0;
+  for (const window of value.windows) {
+    if (windows.size === maxLimitWindows) break;
+    const percent = window?.percentUsed;
+    const parsed = limitWindowSchema.safeParse({
+      lengthMs: window?.lengthMs,
+      ...(window?.weeklyShare !== undefined && { weeklyShare: window.weeklyShare }),
+      resetsAt: window?.resetsAt,
+      id: typeof window?.id === "string" ? scrub(window.id) : undefined,
+      label:
+        typeof window?.label === "string" ? display(scrub(window.label), maxLimitText) : undefined,
+      scope:
+        typeof window?.scope === "string"
+          ? display(scrub(window.scope), maxLimitText)
+          : window?.scope,
+      percentUsed:
+        typeof percent === "number" && Number.isFinite(percent) && percent >= 0
+          ? Math.round(Math.min(percent, 100) * 10) / 10
+          : percent,
+    });
+    if (!parsed.success || windows.has(parsed.data.id)) dropped++;
+    else windows.set(parsed.data.id, parsed.data);
+  }
+  if (dropped) log(`Dropped ${dropped} invalid plan windows`);
+  const account = limitsSchema.shape.account.safeParse(value.account).data;
+  const credits = limitsSchema.shape.credits.safeParse(value.credits).data;
+  return {
+    ...(account && { account }),
+    ...(credits && { credits }),
+    plan:
+      typeof value.plan === "string" && value.plan
+        ? display(scrub(value.plan), maxLimitText)
+        : null,
+    banked: limitsSchema.shape.banked.safeParse(value.banked).data ?? null,
+    windows: [...windows.values()],
+  };
+}
+
+let observation = 0;
+
+export function nextLimitObservation() {
+  return ++observation;
+}
+
+interface Reading {
+  lastRead: number;
+  updates: Map<string, number>;
+  value: AgentLimits;
+  pending?: Promise<void>;
+  retryAt: number;
+  delay: number;
+  spending: boolean;
+}
+
+export class PlanLimits {
+  #options: AgentModelsOptions;
+  #agents: readonly AgentAdapter[];
+  #readings = new Map<string, Reading>();
+  #active = 0;
+  #queue: (() => void)[] = [];
+  #stop = new Set<() => void>();
+  #closed = false;
+  #running = new Set<Promise<void>>();
+
+  constructor(options: AgentModelsOptions & { adapters: readonly AgentAdapter[] }) {
+    this.#options = options;
+    this.#agents = options.adapters.slice(0, maxAgents);
+    for (const adapter of this.#agents) {
+      this.#readings.set(adapter.id, {
+        lastRead: 0,
+        updates: new Map(),
+        retryAt: 0,
+        delay: 0,
+        spending: false,
+        value: {
+          agent: adapter.id,
+          state: adapter.capabilities.limits ? "waiting" : "missing",
+          limits: null,
+          readAt: null,
+          message: null,
+          spendReset: adapter.capabilities.spendReset,
+        },
+      });
+    }
+  }
+
+  async close() {
+    this.#closed = true;
+    for (const stop of this.#stop) stop();
+    for (const next of this.#queue.splice(0)) next();
+    await Promise.all(this.#running);
+  }
+
+  latest(agent: string) {
+    return this.#readings.get(agent)?.value.limits;
+  }
+
+  merge(agent: string, event: ReportedLimits, scrub?: (text: string) => string) {
+    const reading = this.#readings.get(agent);
+    if (!reading || reading.value.state === "missing" || !Array.isArray(event?.windows)) return;
+    const incoming = normaliseLimits(event, this.#options.log, scrub);
+    const old = reading.value.limits;
+    const windows = new Map(old?.windows.map((window) => [window.id, window]));
+    let changed = false;
+    for (const window of incoming.windows) {
+      const order = event.observations?.get(window.id) ?? nextLimitObservation();
+      if (order <= (reading.updates.get(window.id) ?? reading.lastRead)) continue;
+      if (windows.size >= maxLimitWindows && !windows.has(window.id)) continue;
+      reading.updates.set(window.id, order);
+      windows.set(window.id, window);
+      changed = true;
+    }
+    if (!changed && incoming.plan === null && incoming.banked === null) return;
+    this.#accept(reading, {
+      ...old,
+      plan: incoming.plan ?? old?.plan ?? null,
+      banked: incoming.banked ?? old?.banked ?? null,
+      windows: [...windows.values()],
+    });
+  }
+
+  #accept(reading: Reading, limits: Limits) {
+    reading.delay = reading.retryAt = 0;
+    reading.value = {
+      ...reading.value,
+      state: "ok",
+      limits,
+      readAt: this.#options.clock.now(),
+      message: null,
+    };
+  }
+
+  async list(refresh = false) {
+    const { clock } = this.#options;
+    const work = this.#agents.map((adapter) =>
+      this.#request(adapter, refresh ? 30_000 : 5 * minute),
+    );
+    let finish!: () => void;
+    const done = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    this.#stop.add(finish);
+    const timer = clock.setTimeout(finish, 10_000);
+    try {
+      await Promise.race([Promise.all(work), done]);
+      return { agents: [...this.#readings.values()].map(({ value }) => value) };
+    } finally {
+      this.#stop.delete(finish);
+      clock.clearTimeout(timer);
+    }
+  }
+
+  async #request(adapter: AgentAdapter, maxAge?: number) {
+    const reading = this.#readings.get(adapter.id)!;
+    if (this.#closed || !adapter.capabilities.limits || !adapter.readLimits) return;
+    if (reading.pending) return reading.pending;
+    const now = this.#options.clock.now();
+    const { readAt, limits } = reading.value;
+    const reset =
+      readAt !== null &&
+      limits?.windows.some(
+        ({ resetsAt }) => resetsAt !== null && resetsAt > readAt && resetsAt <= now,
+      );
+    if (
+      maxAge !== undefined &&
+      (now < reading.retryAt ||
+        (readAt !== null && now - readAt <= maxAge && !reading.delay && !reset))
+    )
+      return;
+    reading.value = { ...reading.value, state: "waiting", message: null };
+    reading.pending = this.#read(adapter, reading).finally(() => {
+      reading.pending = undefined;
+    });
+    return reading.pending;
+  }
+
+  async #read(adapter: AgentAdapter, reading: Reading) {
+    if (this.#active >= 4) await new Promise<void>((resolve) => this.#queue.push(resolve));
+    else this.#active++;
+    if (this.#closed) return;
+    const release = () => {
+      const next = this.#queue.shift();
+      if (next) next();
+      else this.#active--;
+    };
+    try {
+      const { value, limits } = await this.#run(
+        adapter,
+        async (options, scrub) => {
+          const value = await adapter.readLimits!(options);
+          return { value, limits: normaliseLimits(value, this.#options.log, scrub) };
+        },
+        release,
+      );
+      reading.lastRead = value.observed ?? nextLimitObservation();
+      const windows = new Map(limits.windows.map((w) => [w.id, w]));
+      const updates = new Map<string, number>();
+      for (const window of reading.value.limits?.windows ?? []) {
+        const order = reading.updates.get(window.id);
+        if (order === undefined || order <= reading.lastRead) continue;
+        if (windows.size >= maxLimitWindows && !windows.has(window.id)) continue;
+        windows.set(window.id, window);
+        updates.set(window.id, order);
+      }
+      reading.updates = updates;
+      this.#accept(reading, { ...limits, windows: [...windows.values()] });
+    } catch (error) {
+      reading.delay = Math.min(60 * minute, reading.delay * 2 || 5 * minute);
+      reading.retryAt = this.#options.clock.now() + reading.delay;
+      reading.value = { ...reading.value, state: "failed", message: diagnostic(error) };
+    }
+  }
+
+  async spend(agent: string, accountKey?: string, handle?: string) {
+    const adapter = this.#agents.find((candidate) => candidate.id === agent);
+    const reading = this.#readings.get(agent);
+    const log = (outcome: string) =>
+      this.#options.log(`Spending a banked reset for ${agent}: ${outcome}`);
+    let claimed = false;
+    try {
+      if (!adapter || !reading)
+        throw new MethodError(errorCode.unknownAgent, "This agent is unknown");
+      if (!adapter.capabilities.spendReset || !adapter.spendReset)
+        throw new MethodError(errorCode.unsupported, "This agent cannot spend a banked reset");
+      if (reading.spending)
+        throw new MethodError(errorCode.sessionBusy, "A reset is already being spent");
+      const limits = reading.value.state === "ok" ? reading.value.limits : null;
+      if (
+        (handle && !limits?.credits?.some((credit) => credit.handle === handle)) ||
+        (accountKey && (limits?.account?.key !== accountKey || (!handle && !limits.banked)))
+      )
+        throw new MethodError(
+          errorCode.failed,
+          "The account or reset balance changed. Refresh usage.",
+        );
+      reading.spending = claimed = true;
+      await this.#run(adapter, (options) => adapter.spendReset!(options, accountKey, handle));
+      log("spent");
+      await reading.pending;
+      await this.#request(adapter);
+      return reading.value;
+    } catch (error) {
+      const failure =
+        error instanceof MethodError ? error : new MethodError(errorCode.failed, diagnostic(error));
+      log(failure.code);
+      throw failure;
+    } finally {
+      if (claimed && reading) reading.spending = false;
+    }
+  }
+
+  async #run<T>(
+    adapter: AgentAdapter,
+    work: (options: CheckOptions, scrub: (text: string) => string) => Promise<T>,
+    release?: () => void,
+  ) {
+    const { check, environment, variables, clock } = this.#options;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let reject!: (reason: MethodError) => void;
+    const cancelled = new Promise<never>((_, fail) => {
+      reject = fail;
+    });
+    const abort = (reason: MethodError) => {
+      reject(reason);
+      controller.abort();
+    };
+    const stop = () => abort(new MethodError(errorCode.agentUnavailable, "The server is stopping"));
+    this.#stop.add(stop);
+    const timer = clock.setTimeout(
+      () =>
+        abort(new MethodError(errorCode.timedOut, "The agent did not respond within 30 seconds")),
+      30_000,
+    );
+    const run = async () => {
+      const status = await check(adapter);
+      signal.throwIfAborted();
+      if (status.state !== "ready")
+        throw new MethodError(errorCode.agentUnavailable, display(status.message, maxLimitMessage));
+      const inherited = await environment();
+      signal.throwIfAborted();
+      let scrub = (text: string) => text;
+      try {
+        const { env, scrub: hide } = agentEnvironment(inherited, adapter.id, variables);
+        scrub = hide;
+        return await work({ env, signal }, scrub);
+      } catch (error) {
+        throw scrubbedError(error, scrub);
+      }
+    };
+    const operation = run();
+    const finished = () => {
+      this.#running.delete(cleanup);
+      release?.();
+    };
+    const cleanup = operation.then(finished, finished);
+    this.#running.add(cleanup);
+    try {
+      return await Promise.race([operation, cancelled]);
+    } finally {
+      this.#stop.delete(stop);
+      clock.clearTimeout(timer);
+    }
+  }
+}

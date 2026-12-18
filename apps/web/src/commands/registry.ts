@@ -1,0 +1,658 @@
+import {
+  openForge,
+  writeActions,
+  forgeActions,
+  forgeFocus,
+  tabs,
+  type Tab,
+} from "../forge/navigation";
+import { scheduleMachine } from "../sessions/current";
+import { moveAvailable, moveOpened } from "../worktrees/move-command";
+import { canCheck, check, downloadAction } from "../update/current";
+import { showToolsTab, toolsPaneFits } from "../shell/tools-tab";
+import { showFiles, searchFiles, refreshFiles, treeTarget, searchTarget } from "../files/context";
+import { dictationShortcut } from "../dictation/display";
+import { canDictate, pressDictation, toggleDictation } from "../dictation/shortcut";
+import { agentPickerAvailable, openAgentPicker } from "../agent-line/picker";
+import { canCompact } from "../agent-line/compact";
+import { families, runningBelow } from "../sessions/subagents";
+import { stopAgent } from "../composer/StopDialog";
+import { actOnOpenSession, canActOnOpenSession } from "../sessions/open-actions";
+import { sessionDraft } from "../composer/drafts";
+import { composerOf, focusComposer } from "../composer/focus";
+import {
+  publishTarget,
+  canPublish,
+  showPublish,
+  canRefreshPullRequest,
+  refreshPullRequest,
+  pullRequestUrl,
+  openPullRequest,
+  commitTarget,
+  fetchGit,
+  filesTarget,
+  gitCommandAvailable,
+  pullGit,
+  pushGit,
+  refreshGit,
+  showGitCommit,
+  showGitFiles,
+} from "../git/commands";
+import {
+  canGoBack,
+  canGoForward,
+  currentView,
+  getHistory,
+  goBack,
+  goForward,
+  showView,
+} from "../history/history";
+import { capabilitiesOf } from "../new-session/agents";
+import { newSessionKey } from "../new-session/memory";
+import { getAppearance, setAppearance } from "../theme/appearance";
+import {
+  canCreate,
+  canClose,
+  canSwitch,
+  newTerminal,
+  closeTerminal,
+  switchTerminal,
+  toggleTerminals,
+  terminalFocus,
+} from "../terminals/context";
+import { toggleSidebar, toggleTools } from "../layout/layout";
+import { agentRunning, cleanupTarget, openedSession } from "../sessions/current";
+import {
+  getOverlays,
+  openAddProject,
+  openCleanup,
+  openFilePalette,
+  openPalette,
+  openSettings,
+} from "../shell/overlays";
+import { openHelp } from "../help/dialogs";
+import { matchesShortcut } from "./shortcuts";
+
+export interface Command {
+  id: string;
+  title: string;
+  /** More words the palette matches on. */
+  words?: readonly string[];
+  /** Written as shown, such as "Ctrl+Alt+B". */
+  shortcut?: string;
+  available: () => boolean;
+  run: () => void;
+  press?: () => void;
+  focusAfter?: () => HTMLElement | null;
+}
+
+const always = () => true;
+
+export const commands: readonly Command[] = [
+  {
+    id: "palette.open",
+    title: "Command palette",
+    words: ["search", "commands", "find"],
+    shortcut: "Ctrl+K",
+    available: () => !getOverlays().palette,
+    run: openPalette,
+  },
+  {
+    id: "settings.open",
+    title: "Open settings",
+    words: ["preferences", "options", "appearance"],
+    shortcut: "Ctrl+,",
+    available: always,
+    run: () => openSettings("general"),
+  },
+  {
+    id: "settings.shortcuts",
+    title: "Open keyboard shortcuts in Settings",
+    words: ["settings", "keys", "keybindings", "hotkeys"],
+    available: always,
+    run: () => openSettings("shortcuts"),
+  },
+  {
+    id: "settings.projects",
+    title: "Open projects",
+    words: ["settings", "folders", "workspace"],
+    available: always,
+    run: () => openSettings("projects"),
+  },
+  {
+    id: "settings.worktrees",
+    title: "Open worktree settings",
+    words: ["settings", "cleanup", "branch", "prefix", "folder"],
+    available: always,
+    run: () => openSettings("worktrees"),
+  },
+  {
+    id: "settings.about",
+    title: "Open about",
+    words: ["settings", "version", "updates", "releases"],
+    available: always,
+    run: () => openSettings("about"),
+  },
+  {
+    id: "help.shortcuts",
+    title: "Show keyboard shortcuts",
+    words: ["help", "keys", "hotkeys", "cheat sheet"],
+    shortcut: "Ctrl+/",
+    available: always,
+    run: () => openHelp("shortcuts"),
+  },
+  {
+    id: "help.notes",
+    title: "What's new",
+    words: ["help", "release notes", "changelog", "version"],
+    available: always,
+    run: () => openHelp("notes"),
+  },
+  {
+    id: "help.report",
+    title: "Report a problem",
+    words: ["help", "bug", "issue", "feedback"],
+    available: always,
+    run: () => openHelp("report"),
+  },
+  {
+    id: "update.check",
+    title: "Check for updates",
+    available: () => canCheck(),
+    run: () => {
+      check();
+      openSettings("about");
+    },
+  },
+  {
+    id: "update.download",
+    title: "Download and restart",
+    available: () => !!downloadAction(),
+    run: () => downloadAction()?.(),
+  },
+  {
+    id: "project.add",
+    title: "Add project",
+    words: ["new", "folder", "open", "workspace", "browse"],
+    available: always,
+    run: () => openAddProject(),
+  },
+  {
+    id: "schedules.open",
+    title: "Open automations",
+    words: ["schedule", "schedules", "scheduled", "timer", "repeat"],
+    available: always,
+    run: () => showView({ kind: "schedules", machine: scheduleMachine() }),
+  },
+  {
+    id: "bots.open",
+    title: "Open bots",
+    available: always,
+    run: () => showView({ kind: "coming-soon", feature: "bots" }),
+  },
+  {
+    id: "session.new",
+    title: "New session",
+    words: ["start", "create", "chat", "task", "agent"],
+    shortcut: "Ctrl+N",
+    available: always,
+    run: () => {
+      showView({ kind: "new" });
+      focusComposer(newSessionKey);
+    },
+    focusAfter: () => composerOf(newSessionKey),
+  },
+  {
+    id: "settings.connections",
+    title: "Open connections",
+    words: ["machine", "computer", "server", "ssh", "remote", "settings", "manage connections"],
+    shortcut: "Ctrl+Shift+M",
+    available: always,
+    run: () => openSettings("connections"),
+  },
+  {
+    id: "layout.sidebar",
+    title: "Toggle sidebar",
+    words: ["show", "hide", "left"],
+    shortcut: "Ctrl+B",
+    available: always,
+    run: toggleSidebar,
+  },
+  {
+    id: "layout.tools",
+    title: "Toggle tools pane",
+    words: ["show", "hide", "panel", "right"],
+    shortcut: "Ctrl+Alt+B",
+    available: () => toolsPaneFits(currentView(getHistory())),
+    run: toggleTools,
+  },
+  {
+    id: "layout.bottom",
+    title: "Toggle bottom pane",
+    words: ["show", "hide", "panel", "terminal"],
+    shortcut: "Ctrl+`",
+    available: always,
+    run: toggleTerminals,
+    focusAfter: terminalFocus,
+  },
+  {
+    id: "terminal.new",
+    title: "New terminal",
+    shortcut: "Ctrl+Shift+`",
+    available: canCreate,
+    run: newTerminal,
+    focusAfter: terminalFocus,
+  },
+  { id: "terminal.close", title: "Close terminal", available: canClose, run: closeTerminal },
+  {
+    id: "terminal.next",
+    title: "Next terminal",
+    shortcut: "Ctrl+PageDown",
+    available: canSwitch,
+    run: () => switchTerminal(1),
+    focusAfter: terminalFocus,
+  },
+  {
+    id: "terminal.previous",
+    title: "Previous terminal",
+    shortcut: "Ctrl+PageUp",
+    available: canSwitch,
+    run: () => switchTerminal(-1),
+    focusAfter: terminalFocus,
+  },
+  {
+    id: "history.back",
+    title: "Go back",
+    words: ["history", "previous", "view"],
+    shortcut: "Alt+Left",
+    available: canGoBack,
+    run: goBack,
+  },
+  {
+    id: "history.forward",
+    title: "Go forward",
+    words: ["history", "next", "view"],
+    shortcut: "Alt+Right",
+    available: canGoForward,
+    run: goForward,
+  },
+  {
+    id: "appearance.light",
+    title: "Use light mode",
+    words: ["theme", "colour", "color", "appearance"],
+    available: () => getAppearance().mode !== "light",
+    run: () => setAppearance({ mode: "light" }),
+  },
+  {
+    id: "appearance.dark",
+    title: "Use dark mode",
+    words: ["theme", "colour", "color", "appearance"],
+    available: () => getAppearance().mode !== "dark",
+    run: () => setAppearance({ mode: "dark" }),
+  },
+  {
+    id: "appearance.system",
+    title: "Use the system colour scheme",
+    words: ["theme", "mode", "color", "appearance", "automatic"],
+    available: () => getAppearance().mode !== "system",
+    run: () => setAppearance({ mode: "system" }),
+  },
+  {
+    id: "session.moveToWorktree",
+    title: "Move to worktree…",
+    available: moveAvailable,
+    run: moveOpened,
+    focusAfter: () => null,
+  },
+  {
+    id: "session.continueIn",
+    title: "Continue in…",
+    words: ["session", "connection", "computer", "move"],
+    available: () => openedSession() !== null,
+    run: () => showView({ kind: "coming-soon", feature: "continue-in" }),
+  },
+  {
+    id: "session.changes",
+    title: "Show changes",
+    words: ["session", "diff", "edits", "files"],
+    available: () => openedSession() !== null,
+    run: () => showToolsTab("changes"),
+  },
+  {
+    id: "session.subagents",
+    title: "Show subagents",
+    words: ["session", "agents", "tasks"],
+    available: () => openedSession() !== null,
+    run: () => showToolsTab("subagents"),
+  },
+  {
+    id: "session.archive",
+    title: "Archive this session",
+    words: ["session", "hide", "done", "remove"],
+    available: () => canActOnOpenSession("archive"),
+    run: () => actOnOpenSession("archive"),
+  },
+  {
+    id: "session.stop",
+    get title() {
+      const opened = openedSession();
+      return opened &&
+        runningBelow(families(opened.source.getState()?.sessions), opened.session.id).length
+        ? "Stop the agent and running subagents"
+        : "Stop the agent";
+    },
+    words: ["session", "interrupt", "cancel", "halt", "reply"],
+    available: () => {
+      const opened = openedSession();
+      return (
+        opened !== null &&
+        (agentRunning(opened.session) ||
+          runningBelow(families(opened.source.getState()?.sessions), opened.session.id).length > 0)
+      );
+    },
+    run: stopAgent,
+  },
+  {
+    id: "session.switchAgent",
+    title: "Switch agent…",
+    available: agentPickerAvailable,
+    run: openAgentPicker,
+  },
+  {
+    id: "session.compact",
+    title: "Compact the conversation",
+    words: ["session", "summarise", "summarize", "context", "shrink", "reduce"],
+    available: () => {
+      const opened = openedSession();
+      return (
+        opened !== null &&
+        canCompact(opened.session, capabilitiesOf(opened.source, opened.session.agent))
+      );
+    },
+    run: () => {
+      const opened = openedSession();
+      if (!opened) return;
+      const { id } = opened.session;
+      const draft = sessionDraft(opened.source, id);
+      void opened.source.compact(id).then((outcome) => {
+        if (!outcome.ok) draft.update({ failure: outcome.failure.message });
+      });
+    },
+  },
+  {
+    id: "session.dictate",
+    title: "Dictate",
+    words: ["voice", "microphone", "speech"],
+    shortcut: dictationShortcut,
+    available: canDictate,
+    run: toggleDictation,
+    press: pressDictation,
+  },
+  {
+    id: "settings.dictation",
+    title: "Open dictation settings",
+    words: ["settings", "voice", "speech", "transcription"],
+    available: always,
+    run: () => openSettings("dictation"),
+  },
+  {
+    id: "settings.word-list",
+    title: "Open word list",
+    words: ["settings", "voice", "dictation", "spellings"],
+    available: always,
+    run: () => openSettings("word-list"),
+  },
+  {
+    id: "settings.agents",
+    title: "Open agent settings",
+    words: ["install", "update", "sign in", "workspace"],
+    available: always,
+    run: () => openSettings("agents"),
+  },
+  {
+    id: "settings.mcp",
+    title: "Open MCP servers",
+    words: ["workspace", "credentials", "gateway"],
+    available: always,
+    run: () => openSettings("mcp"),
+  },
+  {
+    id: "settings.agent-tools",
+    title: "Open agent tools",
+    words: ["settings", "subagent", "limits"],
+    available: always,
+    run: () => openSettings("agent-tools"),
+  },
+  {
+    id: "browser.show",
+    title: "Show browser",
+    words: ["port", "forward"],
+    available: () => openedSession() !== null,
+    run: () => showToolsTab("browser"),
+  },
+  {
+    id: "files.show",
+    title: "Show files",
+    shortcut: "Ctrl+Shift+E",
+    available: () => openedSession() !== null,
+    run: showFiles,
+    focusAfter: treeTarget,
+  },
+  {
+    id: "files.go",
+    title: "Go to file",
+    shortcut: "Ctrl+P",
+    available: always,
+    run: openFilePalette,
+  },
+  {
+    id: "files.search",
+    title: "Search in files",
+    shortcut: "Ctrl+Shift+F",
+    available: () => openedSession() !== null,
+    run: searchFiles,
+    focusAfter: searchTarget,
+  },
+  {
+    id: "files.refresh",
+    title: "Files: Refresh",
+    available: () => openedSession() !== null,
+    run: refreshFiles,
+  },
+  {
+    id: "git.show",
+    title: "Show Git",
+    words: ["source control", "branch", "changes", "files", "diff", "status", "tools"],
+    shortcut: "Ctrl+Shift+G",
+    available: gitCommandAvailable,
+    run: showGitFiles,
+    focusAfter: filesTarget,
+  },
+  {
+    id: "git.refresh",
+    title: "Git: Refresh",
+    words: ["status", "reload", "changes", "read"],
+    available: gitCommandAvailable,
+    run: refreshGit,
+  },
+  {
+    id: "git.fetch",
+    title: "Git: Fetch",
+    words: ["remote", "download", "origin"],
+    available: gitCommandAvailable,
+    run: fetchGit,
+  },
+  {
+    id: "git.pull",
+    title: "Git: Pull",
+    words: ["remote", "download", "upstream", "merge"],
+    available: gitCommandAvailable,
+    run: pullGit,
+  },
+  {
+    id: "git.push",
+    title: "Git: Push",
+    words: ["remote", "upload", "origin"],
+    available: gitCommandAvailable,
+    run: pushGit,
+  },
+  {
+    id: "git.commit",
+    title: "Git: Commit",
+    words: ["message", "stage", "staged", "save"],
+    available: gitCommandAvailable,
+    run: showGitCommit,
+    focusAfter: commitTarget,
+  },
+  {
+    id: "git.publish",
+    title: "Git: Publish",
+    available: canPublish,
+    run: showPublish,
+    focusAfter: publishTarget,
+  },
+  {
+    id: "git.refreshPullRequest",
+    title: "Git: Refresh pull request",
+    available: canRefreshPullRequest,
+    run: refreshPullRequest,
+  },
+  {
+    id: "git.openPullRequest",
+    title: "Git: Open pull request on GitHub",
+    available: () => !!pullRequestUrl(),
+    run: openPullRequest,
+  },
+  {
+    id: "worktrees.cleanup",
+    title: "Clean up worktrees…",
+    words: ["cleanup", "merged", "idle"],
+    available: () => cleanupTarget() !== null,
+    run: () => {
+      const target = cleanupTarget();
+      if (target) openCleanup(target);
+    },
+  },
+  {
+    id: "forge.open",
+    title: "Forge: Open",
+    available: always,
+    run: () => openForge(),
+    focusAfter: forgeFocus,
+  },
+  ...Object.entries(tabs).map(([tab, label]) => ({
+    id: "forge." + tab,
+    title: "Forge: " + label,
+    available: always,
+    run: () => openForge(tab as Tab),
+    focusAfter: forgeFocus,
+  })),
+  {
+    id: "forge.search",
+    title: "Forge: Search",
+    shortcut: "Ctrl+F",
+    available: () => !!forgeActions()?.search,
+    run: () => forgeActions()?.search?.()?.focus(),
+    focusAfter: () => forgeActions()?.search?.() ?? null,
+  },
+  {
+    id: "forge.refresh",
+    title: "Forge: Refresh",
+    shortcut: "F5",
+    available: () => !!forgeActions(),
+    run: () => forgeActions()?.refresh(),
+  },
+  {
+    id: "forge.external",
+    title: "Forge: Open on GitHub",
+    available: () => !!forgeActions()?.external,
+    run: () => forgeActions()?.external?.(),
+  },
+  {
+    id: "forge.newIssue",
+    title: "Forge: New issue",
+    available: () => !!writeActions()?.newIssue,
+    run: () => writeActions()?.newIssue?.(),
+    focusAfter: () => document.querySelector<HTMLElement>("[data-forge-form] input"),
+  },
+  {
+    id: "forge.comment",
+    title: "Forge: Comment",
+    available: () => !!writeActions()?.comment,
+    run: () => writeActions()?.comment?.(),
+    focusAfter: () => document.querySelector<HTMLElement>("[data-forge-form] textarea"),
+  },
+  {
+    id: "forge.review",
+    title: "Forge: Review",
+    available: () => !!writeActions()?.review,
+    run: () => writeActions()?.review?.(),
+    focusAfter: () =>
+      document.querySelector<HTMLElement>(
+        "[data-forge-form] textarea, [data-forge-form] [role=combobox]",
+      ),
+  },
+  {
+    id: "forge.merge",
+    title: "Forge: Merge",
+    available: () => !!writeActions()?.merge,
+    run: () => writeActions()?.merge?.(),
+    focusAfter: () =>
+      document.querySelector<HTMLElement>(
+        "[data-forge-form] textarea, [data-forge-form] [role=combobox]",
+      ),
+  },
+  {
+    id: "forge.rerunFailed",
+    title: "Forge: Rerun failed jobs",
+    available: () => !!writeActions()?.rerunFailed,
+    run: () => writeActions()?.rerunFailed?.(),
+  },
+  {
+    id: "forge.start",
+    title: "Forge: Start session from this",
+    available: () => !!forgeActions()?.start,
+    run: () => forgeActions()?.start?.(),
+  },
+];
+
+export function commandById(id: string): Command {
+  const command = commands.find((candidate) => candidate.id === id);
+  if (!command) throw new Error(`No command ${id}`);
+  return command;
+}
+
+/** Runs a command when it is available. Returns whether it ran. */
+export function runCommand(command: Command): boolean {
+  if (!command.available()) return false;
+  command.run();
+  return true;
+}
+
+export function commandForKey(event: Parameters<typeof matchesShortcut>[0]): Command | undefined {
+  const command = commands.find(
+    (command) => command.shortcut !== undefined && matchesShortcut(event, command.shortcut),
+  );
+  return command?.press ? { ...command, run: command.press } : command;
+}
+
+/** True when every word typed appears in the text, ignoring case. */
+export function holdsWords(text: string, query: string): boolean {
+  const haystack = text.toLowerCase();
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((word) => haystack.includes(word));
+}
+
+/** True when every word typed appears in the command's title or words, ignoring case. */
+export function commandMatches(command: Command, query: string): boolean {
+  return holdsWords([command.title, ...(command.words ?? [])].join(" "), query);
+}
+
+/** Puts the commands whose title holds every word typed first, whether or not it has spaces. */
+export function titleMatchesFirst(matches: readonly Command[], query: string): Command[] {
+  const rank = ({ title }: Command) => (holdsWords(title.replace(/\s+/g, ""), query) ? 0 : 1);
+  return matches.toSorted((a, b) => rank(a) - rank(b));
+}

@@ -1,0 +1,1117 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import java.util.Base64
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import kotlinx.serialization.json.longOrNull
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+internal fun JsonObject.objects(name: String) =
+    getValue(name).jsonArray.map { it.jsonObject }.also { assertTrue(name, it.isNotEmpty()) }
+
+internal fun JsonObject.str(name: String) = getValue(name).jsonPrimitive.content
+
+internal fun JsonObject.num(name: String) = getValue(name).jsonPrimitive.long
+
+internal fun JsonObject.flag(name: String) = getValue(name).jsonPrimitive.boolean
+
+internal fun JsonObject.obj(name: String) = getValue(name).jsonObject
+
+internal fun JsonObject.item() = readItem(Fields(this, "item"))
+
+internal fun JsonObject.with(name: String, value: JsonElement) = JsonObject(this + (name to value))
+
+internal fun JsonObject.with(name: String, value: String) = with(name, JsonPrimitive(value))
+
+internal val itemExamples
+    get() = ExportedExamples.root.objects("items")
+
+class SessionExamplesTest {
+    private val deferred = setOf("subagent")
+
+    @Test
+    fun noticesCountUnicodeCodePoints() {
+        val notice = itemExamples.first { it.str("kind") == "notice" }
+        for (size in listOf(0, 1, 4000, 4001)) {
+            val text = "🐋".repeat(size)
+            val expected = if (size in 1..4000) ItemContent.Notice(text) else ItemContent.Unknown
+            assertEquals(expected, notice.with("text", text).item().content)
+        }
+    }
+
+    private fun compareItem(raw: JsonObject, item: TimelineItem) {
+        assertEquals(raw.str("id"), item.id)
+        assertEquals(raw.num("seq"), item.seq)
+        assertEquals(raw.num("rev"), item.rev)
+        assertEquals(raw.num("time"), item.time)
+        val kind = raw.str("kind")
+        val later =
+            kind in deferred || kind == "request" && raw.obj("details").str("kind") in deferred
+        assertEquals(raw.str("id"), later, item.content == ItemContent.Unknown)
+        when (val c = item.content) {
+            ItemContent.Unknown -> Unit
+            is ItemContent.Compaction -> compareFields(raw, c)
+            is ItemContent.AgentSwitch -> compareFields(raw, c)
+            is ItemContent.Page -> compareFields(raw, c)
+            is ItemContent.Notice -> assertEquals(ItemContent.Notice(raw.str("text")), c)
+            is ItemContent.User -> {
+                assertEquals("user", kind)
+                compareFields(raw["automatic"], c.automatic)
+                compareFields(raw["automaticId"], c.automaticId)
+                assertEquals(raw.str("text"), c.text)
+                compareFields(raw["attachments"] ?: JsonArray(emptyList()), c.attachments)
+            }
+            is ItemContent.Thinking ->
+                assertEquals(ItemContent.Thinking(raw.str("text"), raw.flag("streaming")), c)
+            is ItemContent.Agent ->
+                assertEquals(
+                    ItemContent.Agent(
+                        raw.str("author"),
+                        raw["model"]?.jsonPrimitive?.contentOrNull,
+                        raw.str("text"),
+                        raw.flag("streaming"),
+                    ),
+                    c,
+                )
+            is ItemContent.TurnEnd -> {
+                assertEquals(raw.str("outcome"), c.outcome.name.lowercase())
+                assertEquals(raw["error"]?.jsonPrimitive?.content, c.error)
+            }
+            is ItemContent.ToolRun -> {
+                assertEquals(raw.str("status"), c.status.name.lowercase())
+                assertEquals(raw["duration"]?.jsonPrimitive?.longOrNull, c.duration)
+                val tool = raw.obj("tool")
+                assertEquals(tool.str("kind"), c.tool.javaClass.simpleName.lowercase())
+                compareFields(tool, c.tool)
+            }
+            is ItemContent.Request -> {
+                assertEquals(raw.obj("details").str("kind"), c.details.kind)
+                compareFields(raw, c)
+            }
+        }
+    }
+
+    private fun compareFigures(raw: JsonObject, figures: UsageFigures) {
+        for ((key, value) in
+            listOf(
+                "input" to figures.input,
+                "output" to figures.output,
+                "cacheRead" to figures.cacheRead,
+                "cacheWrite" to figures.cacheWrite,
+                "reportedCostMicros" to figures.reportedCostMicros,
+                "estimatedCostMicros" to figures.estimatedCostMicros,
+                "unpricedTokens" to figures.unpricedTokens,
+            )) assertEquals(raw.getValue(key).jsonPrimitive.content, value.toString())
+        assertEquals(raw.num("turns"), figures.turns)
+        assertEquals(raw.str("priced"), figures.priced.name.lowercase())
+    }
+
+    private fun compareFields(raw: JsonElement?, value: Any?) {
+        when (value) {
+            null -> assertTrue("$raw", raw == null || raw == JsonNull)
+            is String -> assertEquals(JsonPrimitive(value), raw)
+            is Number -> assertEquals(JsonPrimitive(value), raw)
+            is Boolean -> assertEquals(JsonPrimitive(value), raw)
+            is SetupAction -> assertEquals(JsonPrimitive(value.wire), raw)
+            is Enum<*> -> assertEquals(JsonPrimitive(value.name.lowercase().replace('_', '-')), raw)
+            is List<*> -> {
+                val list = checkNotNull(raw).jsonArray
+                assertEquals(list.size, value.size)
+                list.forEachIndexed { i, element -> compareFields(element, value[i]) }
+            }
+            else -> {
+                val fields = checkNotNull(raw).jsonObject
+                value.javaClass.declaredFields
+                    .filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) }
+                    .forEach {
+                        it.isAccessible = true
+                        val field = it.get(value)
+                        val source =
+                            when {
+                                value is PullReading && it.name == "supportsWatch" ->
+                                    JsonPrimitive("watch" in fields)
+                                value is FullWatch && it.name == "summary" -> fields
+                                field is ToolOutput ||
+                                    field is ForgeTask ||
+                                    it.name == "summary" &&
+                                        (value is PullDetail || value is RunDetail) -> fields
+                                value is PullResult && it.name == "pull" -> fields["pullRequest"]
+                                value is PullDetail && it.name == "checks" ->
+                                    fields.obj("checks")["items"]
+                                value is PullDetail && it.name == "truncated" ->
+                                    fields.obj("checks")["truncated"]
+                                value is ForgeDiff && it.name == "hidden" ->
+                                    fields["shown"]?.takeUnless { shown ->
+                                        shown == JsonPrimitive(true)
+                                    }
+                                (value is AgentModel || value is EntityData.Session) &&
+                                    it.name == "fast" -> fields["fast"] ?: JsonPrimitive(false)
+                                value is ForgePull && it.name == "fromFork" ->
+                                    fields["fromFork"] ?: JsonPrimitive(false)
+                                (value is ForgeIssue || value is ForgeDetail) &&
+                                    it.name == "startedSessions" ->
+                                    fields["startedSessions"] ?: JsonArray(emptyList())
+                                value is AgentModel && it.name == "added" ->
+                                    fields["added"] ?: JsonPrimitive(false)
+                                value is EntityData.Session && it.name == "ultracode" ->
+                                    fields["ultracode"] ?: JsonPrimitive(false)
+                                value is EntityData.Project && it.name == "variables" ->
+                                    JsonArray(
+                                        fields["env"]?.jsonArray?.map { row ->
+                                            row.jsonObject.getValue("name")
+                                        } ?: emptyList()
+                                    )
+                                value is EntityData.Session && it.name == "worktree" ->
+                                    fields["worktree"]?.jsonObject?.get("state")
+                                else -> fields[it.name]
+                            }
+                        compareFields(source, field)
+                    }
+            }
+        }
+    }
+
+    @Test
+    fun itemsAndUnknownPairs() {
+        for (raw in itemExamples) compareItem(raw, raw.item())
+        for (pair in ExportedExamples.root.objects("unknownItems")) {
+            val item = pair.obj("item").item()
+            val expected = pair.obj("read")
+            assertEquals("unknown", expected.str("kind"))
+            assertEquals(expected.item().copy(encodedBytes = item.encodedBytes), item)
+        }
+    }
+
+    private fun compareItems(raw: JsonObject, items: List<TimelineItem>) {
+        val array = raw.getValue("items").jsonArray
+        assertEquals(array.size, items.size)
+        items.forEachIndexed { i, item -> compareItem(array[i].jsonObject, item) }
+    }
+
+    @Test
+    fun changesGoThroughTheConnection() {
+        val server = FakeServer().apply { accept() }
+        val changes = mutableListOf<TimelineChange>()
+        server.connection.addEventListener { changes += (it as KnownEvent.TimelineChanged).change }
+        for (raw in ExportedExamples.table("events").objects("timeline.changed")) {
+            server.receive(encodeMessage(Event("timeline.changed", raw.with("new", "field"))))
+            val change = changes.single()
+            assertEquals(raw.str("session"), change.session)
+            assertEquals(raw.str("epoch"), change.epoch)
+            assertEquals(raw.num("seq"), change.seq)
+            assertEquals(raw.num("previous"), change.previous)
+            compareItems(raw, change.items)
+            changes.clear()
+        }
+    }
+
+    private fun params(name: String, p: JsonObject): SessionCall<*>? {
+        if (name.startsWith("forge.")) return forgeParams(name, p)
+        fun session() = p.str("session")
+        fun mode() = PermissionMode.entries.single { it.wire == p.str("mode") }
+        return when (name) {
+            "pullRequests.get" -> getPullRequest(session())
+            "pullRequests.watch" ->
+                watchPullRequest(
+                    session(),
+                    readForgeRepository(Fields(p.obj("repository"), "repository")),
+                    p.num("number"),
+                    p.flag("on"),
+                )
+            "dictation.subscribe" -> subscribeDictation()
+            "dictation.begin" ->
+                beginDictation(
+                    p["project"]?.jsonPrimitive?.content,
+                    p["agent"]?.jsonPrimitive?.content,
+                    p["engine"]?.jsonPrimitive?.content,
+                    p["terms"]?.jsonArray?.map { term ->
+                        DictationTerm(
+                            term.jsonObject.str("term"),
+                            term.jsonObject.getValue("heardAs").jsonArray.map {
+                                it.jsonPrimitive.content
+                            },
+                        )
+                    },
+                )
+            "dictation.configure" ->
+                configureDictation(
+                    DictationChange(
+                        model = p["model"]?.jsonPrimitive?.content,
+                        device = p["device"]?.jsonPrimitive?.content,
+                        cleanUp = p["cleanUp"]?.jsonPrimitive?.boolean,
+                        provider = p["provider"]?.jsonPrimitive?.content,
+                        cloudModels =
+                            p["cloudModels"]?.jsonObject?.mapValues {
+                                it.value.jsonPrimitive.content
+                            },
+                        customAddress = p["customAddress"]?.jsonPrimitive?.contentOrNull,
+                        clearsAddress = p["customAddress"] == JsonNull,
+                        cloudFallback = p["cloudFallback"]?.jsonPrimitive?.boolean,
+                    )
+                )
+            "dictation.setKey" -> setDictationKey(p.str("provider"), p.str("key"))
+            "dictation.consent" ->
+                consentDictation(
+                    p.str("provider"),
+                    p.flag("given"),
+                    p["address"]?.jsonPrimitive?.content,
+                )
+            "dictation.audio" -> dictationAudio(p.str("dictation"), p.num("seq"), p.str("pcm"))
+            "dictation.finish" -> finishDictation(p.str("dictation"))
+            "dictation.cancel" -> cancelDictation(p.str("dictation"))
+            "dictation.download" -> downloadDictation(p.str("model"))
+            "dictation.cancelDownload" -> cancelDictationDownload(p.str("model"))
+            "attachments.upload" ->
+                uploadAttachment(
+                    p.str("name"),
+                    p.num("size"),
+                    p.num("transfer").toInt(),
+                    p["audio"]?.jsonPrimitive?.boolean == true,
+                )
+            "folders.list" ->
+                listFolders(p["path"]?.jsonPrimitive?.content, p["hidden"]?.jsonPrimitive?.boolean)
+            "projects.add" -> addProject(p.str("path"))
+            "projects.rename" -> renameProject(p.str("id"), p.str("name"))
+            "projects.setTrust" ->
+                setProjectTrust(
+                    p.str("project"),
+                    ProjectTrust.entries.single { it.wire == p.str("trust") },
+                )
+            "projects.setSecret" ->
+                setProjectSecret(
+                    p.str("project"),
+                    p.str("name"),
+                    p.getValue("value").jsonPrimitive.contentOrNull,
+                )
+            "projects.removal" -> projectRemoval(p.str("id"))
+            "projects.remove" -> removeProject(p.str("id"))
+            "projects.icon" ->
+                if (p["types"] != JsonArray(projectIconTypes.map(::JsonPrimitive))) null
+                else projectIcon(p.str("project"), p["version"]?.jsonPrimitive?.content)
+            "settings.update" ->
+                if (p.keys.all { it == "displayName" || it == "displayIcon" })
+                    updateIdentity(
+                        p["displayName"]?.jsonPrimitive?.content,
+                        p["displayIcon"]?.jsonPrimitive?.content,
+                    )
+                else settingsChange(p)?.let(::changeSettings)
+            "mcp.update" ->
+                if (p.keys != setOf("id", "enabled")) null
+                else
+                    enableMcpServer(
+                        p.getValue("id").jsonPrimitive.content,
+                        p.getValue("enabled").jsonPrimitive.boolean,
+                    )
+            "notifications.subscribe" -> subscribeNotifications()
+            "agents.list" -> listAgents()
+            "agents.setupStart" ->
+                setupStart(
+                    p.str("agent"),
+                    SetupAction.entries.single { it.wire == p.str("action") },
+                    p["provider"]?.jsonPrimitive?.content,
+                    p["apiKey"]?.jsonPrimitive?.boolean ?: false,
+                )
+            "agents.setupInput" ->
+                if ("key" in p)
+                    setupInput(p.str("run"), SetupKey.entries.single { it.wire == p.str("key") })
+                else setupInput(p.str("run"), p.str("text"))
+            "agents.setupStop" -> setupStop(p.str("run"))
+            "agents.setupRuns" -> setupRuns()
+            "sessions.commands" -> listCommands(session())
+            "files.list",
+            "files.read",
+            "files.search",
+            "files.find" -> {
+                val t = p.obj("target")
+                val target =
+                    if ("session" in t) FileTarget.Session(t.str("session"))
+                    else FileTarget.Project(t.str("project"))
+                val path = p["path"]?.jsonPrimitive?.content.orEmpty()
+                when (name) {
+                    "files.list" -> listFiles(target, path)
+                    "files.read" ->
+                        readFile(
+                            target,
+                            path,
+                            p["offset"]?.jsonPrimitive?.long,
+                            p["known"]?.jsonPrimitive?.content,
+                        )
+                    "files.search" ->
+                        searchFiles(
+                            target,
+                            p.str("query"),
+                            path,
+                            p["regex"]?.jsonPrimitive?.boolean,
+                            p["caseSensitive"]?.jsonPrimitive?.boolean,
+                        )
+                    else -> findFiles(target, p.str("query"))
+                }
+            }
+            "pages.list" -> listPages(session())
+            "pages.read" -> readPage(session(), p.str("page"))
+            "sessions.start" ->
+                if ("worktree" in p) null
+                else
+                    startSession(
+                        p.str("project"),
+                        p.str("agent"),
+                        if ("mode" in p) mode() else null,
+                        p["model"]?.jsonPrimitive?.content,
+                        p["thinkingLevel"]?.jsonPrimitive?.content,
+                        p["fast"]?.jsonPrimitive?.boolean == true,
+                        ultracode = p["ultracode"]?.jsonPrimitive?.boolean == true,
+                    )
+            "agents.models" -> listModels(p.str("agent"))
+            "sessions.compact" -> compactSession(session())
+            "sessions.setModel" ->
+                setModel(
+                    session(),
+                    p["model"]?.jsonPrimitive?.contentOrNull,
+                    p["thinkingLevel"]?.jsonPrimitive?.contentOrNull,
+                    p["fast"]?.jsonPrimitive?.boolean,
+                    p["ultracode"]?.jsonPrimitive?.boolean,
+                )
+            "sessions.rename" -> renameSession(session(), p.str("title"))
+            "sessions.pin" -> pinSession(session(), p.flag("pinned"))
+            "sessions.archive" -> archiveSession(session(), p.flag("archived"))
+            "sessions.archived" ->
+                archivedSessions(
+                    p["before"]?.jsonObject?.let { ArchivePlace(it.num("at"), it.str("id")) },
+                    p["query"]?.jsonPrimitive?.content,
+                )
+            "sessions.get" ->
+                getSessions(p.getValue("sessions").jsonArray.map { it.jsonPrimitive.content })
+            "sessions.snooze" -> snoozeSession(session(), p["until"]?.jsonPrimitive?.longOrNull)
+            "sessions.markRead" -> markRead(session(), p["seq"]?.jsonPrimitive?.long)
+            "sessions.markUnread" -> markUnread(session())
+            "sessions.stop" -> stopSession(session())
+            "sessions.setMode" -> setMode(session(), mode())
+            "sessions.switchAgent" -> switchAgent(session(), p.str("agent"))
+            "git.status",
+            "git.diff" -> {
+                val t = p.obj("target")
+                val target =
+                    if ("session" in t) FileTarget.Session(t.str("session"))
+                    else FileTarget.Project(t.str("project"))
+                if (name == "git.status") gitStatus(target)
+                else if (
+                    GitSide.entries.none { it.wire == p.str("side") } ||
+                        "ignoreWhitespace" in p ||
+                        "more" in p
+                )
+                    null
+                else
+                    gitDiff(
+                        target,
+                        p.str("path"),
+                        GitSide.entries.single { it.wire == p.str("side") },
+                        p["oldPath"]?.jsonPrimitive?.content,
+                    )
+            }
+            "usage.report" ->
+                if ("project" in p || "scope" in p) null
+                else
+                    usageReport(
+                        p.num("since"),
+                        p.num("until"),
+                        p["buckets"]?.jsonArray?.map { it.jsonPrimitive.long },
+                        UsageGroup.entries.single { it.wire == p.str("by") },
+                        p["agent"]?.jsonPrimitive?.content,
+                        p.num("offset"),
+                        everything = false,
+                    )
+            "usage.limits" -> usageLimits(p["refresh"]?.jsonPrimitive?.boolean == true)
+            "favorites.add" ->
+                addFavorite(
+                    FavoriteModel(
+                        p.str("agent"),
+                        p.str("model"),
+                        p.str("name"),
+                        p["provider"]?.jsonPrimitive?.content,
+                    )
+                )
+            "favorites.remove" -> removeFavorite(p.str("agent"), p.str("model"))
+            "sessions.send" ->
+                sendMessage(
+                    session(),
+                    p.str("text"),
+                    p["delivery"]?.let { d ->
+                        Delivery.entries.single { it.wire == d.jsonPrimitive.content }
+                    },
+                    p["attachments"]?.jsonArray?.map { it.jsonPrimitive.content },
+                )
+            "sessions.queue" -> readQueue(session())
+            "sessions.unqueue" -> unqueueMessage(session(), p.str("entry"))
+            "sessions.answer" -> {
+                val request = p.str("request")
+                val open =
+                    itemExamples
+                        .map { it.item().content }
+                        .filterIsInstance<ItemContent.Request>()
+                        .single { it.request == request && it.outcome == RequestOutcome.OPEN }
+                val a = p.obj("answer")
+                val answer =
+                    when (a.str("kind")) {
+                        "secret" ->
+                            return answerSecret(
+                                session(),
+                                request,
+                                open.details,
+                                a.getValue("value").jsonPrimitive.contentOrNull,
+                            )
+                        "approval" -> Answer.Approval(a.str("choice"))
+                        "trust" -> Answer.Trust(a.flag("trusted"))
+                        "question" ->
+                            if (a["answers"] == JsonNull) Answer.Dismiss
+                            else
+                                Answer.Questions(
+                                    a.objects("answers").map {
+                                        readQuestionAnswer(Fields(it, "answer"))
+                                    }
+                                )
+                        else -> error("missing answer")
+                    }
+                answerRequest(session(), request, open.details, answer)
+            }
+            "timeline.subscribe" ->
+                subscribeTimeline(
+                    session(),
+                    p["cursor"]?.jsonObject?.let { Cursor(it.str("epoch"), it.num("seq")) },
+                )
+            "timeline.fetch" -> fetchTimeline(session(), p["before"]?.jsonPrimitive?.long)
+            "timeline.unsubscribe" -> unsubscribeTimeline(session())
+            else -> error(name)
+        }
+    }
+
+    @Test
+    fun uploadBounds() {
+        val name = "🐋".repeat(255)
+        uploadAttachment(name, 20L * 1024 * 1024, Int.MAX_VALUE)
+        uploadAttachment("🐋", 0, 1)
+        for (invalid in listOf("", name + "🐋")) assertThrows(
+            IllegalArgumentException::class.java
+        ) {
+            uploadAttachment(invalid, 1, 1)
+        }
+        for (invalid in listOf(-1L, 20L * 1024 * 1024 + 1)) assertThrows(
+            IllegalArgumentException::class.java
+        ) {
+            uploadAttachment(name, invalid, 1)
+        }
+        assertThrows(IllegalArgumentException::class.java) { uploadAttachment(name, 0, 0) }
+    }
+
+    @Test
+    fun allMethodExamples() {
+        val expected =
+            setOf(
+                "dictation.subscribe",
+                "dictation.begin",
+                "dictation.audio",
+                "dictation.finish",
+                "dictation.cancel",
+                "dictation.download",
+                "dictation.cancelDownload",
+                "dictation.configure",
+                "dictation.setKey",
+                "dictation.consent",
+                "attachments.upload",
+                "folders.list",
+                "projects.add",
+                "projects.rename",
+                "pullRequests.get",
+                "pullRequests.watch",
+                "forge.lineComment",
+                "forge.reply",
+                "forge.review",
+                "forge.resolveThread",
+                "forge.editPullRequest",
+                "forge.setDraft",
+                "forge.updateBranch",
+                "forge.merge",
+                "forge.setAutoMerge",
+                "forge.setPullRequestState",
+                "forge.createIssue",
+                "forge.editIssue",
+                "forge.setIssueState",
+                "forge.addComment",
+                "forge.setLabels",
+                "forge.setAssignees",
+                "forge.setMilestone",
+                "forge.addSubIssue",
+                "forge.removeSubIssue",
+                "forge.rerunRun",
+                "forge.cancelRun",
+                "forge.account",
+                "forge.issues",
+                "forge.pullRequests",
+                "forge.issue",
+                "forge.runs",
+                "forge.choices",
+                "forge.comments",
+                "forge.comment",
+                "forge.pullRequest",
+                "forge.changedFiles",
+                "forge.fileDiff",
+                "forge.run",
+                "forge.log",
+                "forge.logSearch",
+                "forge.startText",
+                "notifications.subscribe",
+                "agents.list",
+                "agents.setupStart",
+                "agents.setupRuns",
+                "agents.setupInput",
+                "agents.setupStop",
+                "sessions.commands",
+                "files.list",
+                "files.read",
+                "files.search",
+                "files.find",
+                "agents.models",
+                "projects.setTrust",
+                "projects.setSecret",
+                "projects.icon",
+                "projects.removal",
+                "projects.remove",
+                "settings.update",
+                "mcp.update",
+                "sessions.setModel",
+                "sessions.compact",
+                "pages.list",
+                "pages.read",
+                "sessions.start",
+                "sessions.send",
+                "sessions.queue",
+                "sessions.unqueue",
+                "sessions.answer",
+                "sessions.rename",
+                "sessions.pin",
+                "sessions.archive",
+                "sessions.archived",
+                "sessions.get",
+                "sessions.snooze",
+                "sessions.markRead",
+                "sessions.markUnread",
+                "sessions.stop",
+                "sessions.setMode",
+                "sessions.switchAgent",
+                "git.status",
+                "git.diff",
+                "usage.report",
+                "usage.limits",
+                "favorites.add",
+                "favorites.remove",
+                "timeline.subscribe",
+                "timeline.unsubscribe",
+                "timeline.fetch",
+            )
+        assertEquals(expected, SessionMethods.readers.keys)
+        for ((name, method) in SessionMethods.readers) {
+            val table = ExportedExamples.table("methods").obj(name)
+            val calls =
+                table.objects("params").mapNotNull { raw ->
+                    params(name, raw)?.also {
+                        assertEquals(method, it.method)
+                        assertEquals(raw, it.params)
+                    }
+                }
+            assertTrue(name, calls.isNotEmpty())
+            for (raw in table.objects("result")) {
+                when (val result = method.result(raw.with("later", "field"))) {
+                    is PullReading,
+                    is WatchResult,
+                    is ForgeChange,
+                    is ForgeAccount,
+                    is ForgePage,
+                    is ForgeIssueResult,
+                    is ForgeComments,
+                    is ForgeCommentResult,
+                    is ForgeChoices,
+                    is PullResult,
+                    is RunResult,
+                    is ChangedFiles,
+                    is ForgeDiff,
+                    is LogPage,
+                    is LogMatches,
+                    is ForgeStartText,
+                    is GitStatus -> compareFields(raw, result)
+                    is DictationBegin -> compareFields(raw, result)
+                    is DictationState -> {
+                        assertEquals(raw.str("model"), result.model)
+                        assertEquals(raw.flag("dictating"), result.dictating)
+                        assertEquals(raw.flag("cleanUp"), result.cleanUp)
+                        assertEquals(
+                            raw["cloud"]?.jsonObject?.str("provider") ?: "local",
+                            result.provider,
+                        )
+                        assertEquals(
+                            raw.obj("engine")["message"]?.jsonPrimitive?.content,
+                            result.engineFailure,
+                        )
+                        val models = raw.objects("models")
+                        assertEquals(models.size, result.models.size)
+                        result.models.forEachIndexed { index, model ->
+                            val source = models[index]
+                            val download = source.obj("download")
+                            assertEquals(source.str("id"), model.id)
+                            assertEquals(source.str("name"), model.name)
+                            assertEquals(source.num("bytes"), model.bytes)
+                            assertEquals(download.str("state"), model.download.state)
+                            assertEquals(
+                                download["message"]?.jsonPrimitive?.content,
+                                model.download.message,
+                            )
+                            assertEquals(
+                                download["received"]?.jsonPrimitive?.long ?: 0L,
+                                model.download.received,
+                            )
+                            assertEquals(
+                                download["total"]?.jsonPrimitive?.long ?: 0L,
+                                model.download.total,
+                            )
+                        }
+                    }
+                    is StandingNotifications -> compareFields(raw, result)
+                    is TimelinePage -> {
+                        compareItems(raw, result.items)
+                        assertEquals(raw.flag("older"), result.older)
+                    }
+                    is TimelineSubscription -> {
+                        compareItems(raw, result.items)
+                        assertEquals(raw.str("epoch"), result.epoch)
+                        assertEquals(raw.num("seq"), result.seq)
+                        assertEquals(raw.flag("reset"), result.reset)
+                        assertEquals(raw.flag("older"), result.older)
+                    }
+                    is ProjectIconImage -> {
+                        val icon = raw.obj("icon")
+                        assertEquals(icon.str("version"), result.version)
+                        assertEquals(icon.str("type"), result.type)
+                        assertEquals(
+                            icon["data"]?.jsonPrimitive?.content,
+                            result.data?.let(Base64.getEncoder()::encodeToString),
+                        )
+                    }
+                    null -> assertEquals(JsonNull, raw["icon"])
+                    is SetupRun -> compareFields(raw["run"], result)
+                    is Attachment -> compareFields(raw["attachment"], result)
+                    is FolderListing -> compareFields(raw, result)
+                    is ProjectRemoval -> compareFields(raw, result)
+                    is KeptWorktrees -> compareFields(raw["kept"], result)
+                    is Project -> {
+                        val project = raw.obj("project")
+                        assertEquals(project.str("id"), result.id)
+                        compareFields(project, result.data)
+                    }
+                    is StartedSession -> {
+                        val session = raw.obj("session")
+                        val data = session.obj("data")
+                        compareFields(
+                            session.with(
+                                "data",
+                                data.with("unread", data["unread"] ?: JsonPrimitive(false)),
+                            ),
+                            result,
+                        )
+                    }
+                    is ArchivedPage,
+                    is FetchedSessions,
+                    is SessionCommands,
+                    is FileListing,
+                    is FilePage,
+                    is FileSearch,
+                    is FoundFiles,
+                    is PageRead -> compareFields(raw, result)
+                    is UsageReport -> {
+                        compareFigures(raw.obj("totals"), result.totals)
+                        val rows = raw.objects("rows")
+                        assertEquals(rows.size, result.rows.size)
+                        rows.forEachIndexed { i, row ->
+                            compareFigures(row, result.rows[i].figures)
+                            (result.rows[i] as? UsageRow.Project)?.let {
+                                assertEquals(row["removed"] == JsonPrimitive(true), it.removed)
+                            }
+                        }
+                        assertEquals(raw["next"]?.jsonPrimitive?.longOrNull, result.next)
+                    }
+                    is List<*> -> {
+                        if (method == SessionMethods.usageLimits) {
+                            val agents = raw.objects("agents")
+                            assertEquals(agents.size, result.size)
+                            agents.forEachIndexed { i, agent ->
+                                val read = result[i] as AgentLimits
+                                assertEquals(agent.str("agent"), read.agent)
+                                assertEquals(agent.str("state"), read.state.name.lowercase())
+                                val windows = agent["limits"]?.jsonObject?.objects("windows")
+                                assertEquals(windows?.size, read.limits?.windows?.size)
+                            }
+                            continue
+                        }
+                        if (method == SessionMethods.setupRuns) {
+                            compareFields(raw["runs"], result)
+                            continue
+                        }
+                        if (method == SessionMethods.queue) {
+                            val entries =
+                                raw.getValue("entries").jsonArray.map {
+                                    it.jsonObject.with(
+                                        "attachments",
+                                        it.jsonObject["attachments"] ?: JsonArray(emptyList()),
+                                    )
+                                }
+                            compareFields(JsonArray(entries), result)
+                            continue
+                        }
+                        if (method == SessionMethods.pages) {
+                            compareFields(raw["pages"], result)
+                            continue
+                        }
+                        if (method == SessionMethods.models) {
+                            compareFields(raw["models"], result)
+                            continue
+                        }
+                        val agents = raw.getValue("agents").jsonArray
+                        assertEquals(agents.size, result.size)
+                        result.forEachIndexed { i, entry ->
+                            val agent = agents[i].jsonObject
+                            val modes = agent["permissionModes"] ?: JsonArray(emptyList())
+                            val capabilities = agent["capabilities"]?.jsonObject
+                            val fields =
+                                listOf(
+                                        "steer",
+                                        "models",
+                                        "compact",
+                                        "contextUsage",
+                                        "images",
+                                        "files",
+                                        "commands",
+                                    )
+                                    .fold(agent.with("permissionModes", modes)) { fields, key ->
+                                        fields.with(
+                                            key,
+                                            capabilities?.get(key) ?: JsonPrimitive(false),
+                                        )
+                                    }
+                            compareFields(fields, entry)
+                        }
+                    }
+                    else -> assertEquals(Unit, result)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun badResultsFailOnlyTheirCallAndBadEventsAreLeftOut() = runTest {
+        val other = FakeServer().apply { accept() }
+        for (method in
+            listOf(
+                "dictation.subscribe",
+                "dictation.begin",
+                "sessions.queue",
+                "timeline.fetch",
+                "timeline.subscribe",
+                "sessions.start",
+                "attachments.upload",
+                "folders.list",
+                "projects.add",
+                "projects.rename",
+                "projects.removal",
+                "projects.remove",
+                "forge.lineComment",
+                "forge.reply",
+                "forge.review",
+                "forge.resolveThread",
+                "forge.editPullRequest",
+                "forge.setDraft",
+                "forge.updateBranch",
+                "forge.merge",
+                "forge.setAutoMerge",
+                "forge.setPullRequestState",
+                "forge.createIssue",
+                "forge.editIssue",
+                "forge.setIssueState",
+                "forge.addComment",
+                "forge.setLabels",
+                "forge.setAssignees",
+                "forge.setMilestone",
+                "forge.addSubIssue",
+                "forge.removeSubIssue",
+                "forge.rerunRun",
+                "forge.cancelRun",
+                "forge.account",
+                "forge.issues",
+                "forge.pullRequests",
+                "forge.issue",
+                "forge.runs",
+                "forge.choices",
+                "forge.comments",
+                "forge.comment",
+                "forge.pullRequest",
+                "forge.changedFiles",
+                "forge.fileDiff",
+                "forge.run",
+                "forge.log",
+                "forge.logSearch",
+                "forge.startText",
+                "notifications.subscribe",
+                "agents.list",
+                "agents.setupStart",
+                "agents.setupRuns",
+                "sessions.commands",
+                "files.list",
+                "files.read",
+                "files.search",
+                "files.find",
+                "agents.models",
+                "pages.list",
+                "pages.read",
+            )) {
+            val server = FakeServer().apply { accept() }
+            val call =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    runCatching { server.connection.call(method) }
+                }
+            server.send("""{"type":"reply","id":0,"result":{}}""")
+            assertTrue(
+                (call.await().exceptionOrNull() as CallException).failure is CallFailure.Unreadable
+            )
+            assertTrue(server.connection.state.value is ConnectionState.Open)
+        }
+        val data = ExportedExamples.table("events").objects("timeline.changed").first()
+        for (bad in
+            listOf(
+                data.with("items", "x"),
+                data.with("seq", data.getValue("previous")),
+                data.with("seq", JsonPrimitive(0)),
+            )) {
+            assertEventLeftOut("timeline.changed", bad)
+        }
+        assertTrue(other.connection.state.value is ConnectionState.Open)
+    }
+}
+
+private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
+    val refresh = p["refresh"]?.jsonPrimitive?.boolean
+    if (name == "forge.account") return forgeAccount(refresh)
+    val t = p.obj("target")
+    val target =
+        if ("project" in t) FileTarget.Project(t.str("project"))
+        else FileTarget.Session(t.str("session"))
+    fun number() = p.num("number").toInt()
+    val cursor = p["cursor"]?.jsonPrimitive?.content
+    return when (name) {
+        "forge.lineComment",
+        "forge.reply",
+        "forge.review",
+        "forge.resolveThread",
+        "forge.editPullRequest",
+        "forge.setDraft",
+        "forge.updateBranch",
+        "forge.merge",
+        "forge.setAutoMerge",
+        "forge.setPullRequestState",
+        "forge.createIssue",
+        "forge.editIssue",
+        "forge.setIssueState",
+        "forge.addComment",
+        "forge.setLabels",
+        "forge.setAssignees",
+        "forge.setMilestone",
+        "forge.addSubIssue",
+        "forge.removeSubIssue",
+        "forge.rerunRun",
+        "forge.cancelRun" -> {
+            val r = p.obj("repository")
+            val d =
+                ForgeDestination(
+                    t.str("project"),
+                    ForgeRepository(r.str("forge"), r.str("owner"), r.str("name")),
+                    p.str("login"),
+                )
+            fun line(o: JsonObject) =
+                ReviewLine(
+                    Anchor(
+                        o.str("path"),
+                        o.str("side"),
+                        o.num("line").toInt(),
+                        o["startLine"]?.jsonPrimitive?.longOrNull?.toInt(),
+                    ),
+                    o.str("body"),
+                )
+            fun n(key: String) = p[key]?.jsonPrimitive?.longOrNull?.toInt()
+            fun names(key: String) = p.getValue(key).jsonArray.map { it.jsonPrimitive.content }
+            fun value(key: String) = p[key]?.jsonPrimitive?.contentOrNull
+            when (name) {
+                "forge.lineComment" -> d.lineComment(number(), p.str("commit"), line(p))
+                "forge.reply" -> d.reply(number(), p.str("thread"), p.str("body"))
+                "forge.review" ->
+                    d.review(
+                        number(),
+                        p.str("commit"),
+                        p.str("event"),
+                        p.str("body"),
+                        p.getValue("comments").jsonArray.map { line(it.jsonObject) },
+                    )
+                "forge.resolveThread" ->
+                    d.resolveThread(number(), p.str("thread"), p.flag("resolved"))
+                "forge.editPullRequest" ->
+                    d.editPull(number(), p.num("expectedUpdatedAt"), value("title"), value("body"))
+                "forge.setDraft" -> d.setDraft(number(), p.flag("draft"))
+                "forge.updateBranch" -> d.updateBranch(number(), p.str("expectedHead"))
+                "forge.merge" ->
+                    d.merge(
+                        number(),
+                        p.str("expectedHead"),
+                        p.str("method"),
+                        value("title"),
+                        value("message"),
+                    )
+                "forge.setAutoMerge" ->
+                    d.autoMerge(number(), p.flag("enabled"), value("method"), value("expectedHead"))
+                "forge.setPullRequestState" -> d.pullState(number(), p.str("state") == "closed")
+                "forge.createIssue" ->
+                    d.create(
+                        p.str("title"),
+                        p.str("body"),
+                        names("labels"),
+                        names("assignees"),
+                        n("milestone"),
+                        n("parent"),
+                    )
+                "forge.editIssue" ->
+                    d.edit(number(), p.num("expectedUpdatedAt"), value("title"), value("body"))
+                "forge.setIssueState" ->
+                    d.state(
+                        number(),
+                        p.str("state") == "closed",
+                        value("reason"),
+                        n("duplicateOf"),
+                        value("comment"),
+                    )
+                "forge.addComment" -> d.comment(number(), p.str("body"))
+                "forge.setLabels" -> d.labels(number(), names("labels"))
+                "forge.setAssignees" -> d.assignees(number(), names("assignees"))
+                "forge.setMilestone" -> d.milestone(number(), n("milestone"))
+                "forge.rerunRun" -> d.rerun(p.str("run"), p.flag("failedOnly"))
+                "forge.cancelRun" -> d.cancel(p.str("run"))
+                else -> d.child(number(), p.num("child").toInt(), name == "forge.removeSubIssue")
+            }
+        }
+        "forge.choices" -> forgeChoices(target, refresh)
+        "forge.issue" -> forgeIssue(target, number(), refresh)
+        "forge.comments" -> forgeComments(target, number(), cursor)
+        "forge.comment" -> forgeComment(target, p.str("id"))
+        "forge.pullRequest" -> forgePullRequest(target, number(), refresh)
+        "forge.changedFiles" -> forgeChangedFiles(target, number(), cursor, refresh)
+        "forge.fileDiff" -> forgeFileDiff(target, number(), p.str("path"), refresh)
+        "forge.run" -> forgeRun(target, p.str("run"), refresh)
+        "forge.log" ->
+            forgeLog(target, p.str("job"), p.num("from"), p.num("count").toInt(), refresh)
+        "forge.logSearch" -> forgeLogSearch(target, p.str("job"), p.str("text"))
+        "forge.logEnd" -> forgeLogEnd(target, p.str("job"))
+        "forge.startText" -> forgeStartText(target, number(), p.str("kind"))
+        else -> {
+            val filter =
+                p["filter"]?.jsonObject?.let { f ->
+                    fun value(key: String) = f[key]?.jsonPrimitive?.content
+                    ForgeFilter(
+                        value("state"),
+                        value("query"),
+                        value("author"),
+                        value("assignee"),
+                        f["labels"]?.jsonArray?.map { it.jsonPrimitive.content },
+                        value("milestone"),
+                        value("sort"),
+                        value("review"),
+                        value("checks"),
+                        f["draft"]?.jsonPrimitive?.boolean,
+                        value("branch"),
+                        value("event"),
+                        value("status"),
+                        value("actor"),
+                        value("pullRequest")?.toInt(),
+                    )
+                }
+            forgeList(
+                target,
+                ForgeTab.entries.single { it.method.name == name },
+                filter,
+                cursor,
+                p["limit"]?.jsonPrimitive?.long?.toInt(),
+                refresh,
+            )
+        }
+    }
+}
+
+private val changeKeys =
+    setOf(
+        "defaultPermissionMode",
+        "defaultProjectTrust",
+        "newSessionAgent",
+        "branchPrefix",
+        "branchNaming",
+        "branchInstructions",
+        "continueAfterLimit",
+        "snoozeUntilLimit",
+        "promptSuggestions",
+        "worktreeSweep",
+        "worktreeIdleDays",
+    )
+
+private fun settingsChange(p: JsonObject): SettingsChange? {
+    if (!changeKeys.containsAll(p.keys)) return null
+    fun text(key: String) = p[key]?.jsonPrimitive?.content
+    fun flag(key: String) = p[key]?.jsonPrimitive?.boolean
+    val agent = p["newSessionAgent"]
+    return SettingsChange(
+        defaultPermissionMode =
+            text("defaultPermissionMode")?.let { wire ->
+                PermissionMode.entries.first { it.wire == wire }
+            },
+        defaultProjectTrust =
+            text("defaultProjectTrust")?.let { wire ->
+                ProjectTrust.entries.first { it.wire == wire }
+            },
+        newSessionAgent =
+            (agent as? JsonObject)?.let {
+                NewSessionAgent(
+                    it.getValue("agent").jsonPrimitive.content,
+                    it["model"]?.jsonPrimitive?.contentOrNull,
+                    it["thinkingLevel"]?.jsonPrimitive?.contentOrNull,
+                    it.getValue("fast").jsonPrimitive.boolean,
+                )
+            },
+        clearNewSessionAgent = agent is JsonNull,
+        branchPrefix = text("branchPrefix"),
+        branchNaming =
+            text("branchNaming")?.let { wire ->
+                BranchNaming.entries.first { it.wire == wire }
+            },
+        branchInstructions = text("branchInstructions"),
+        continueAfterLimit = flag("continueAfterLimit"),
+        snoozeUntilLimit = flag("snoozeUntilLimit"),
+        promptSuggestions = flag("promptSuggestions"),
+        worktreeSweep = flag("worktreeSweep"),
+        worktreeIdleDays = p["worktreeIdleDays"]?.jsonPrimitive?.int,
+    )
+}

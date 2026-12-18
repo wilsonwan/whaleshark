@@ -1,0 +1,114 @@
+import type {
+  Params,
+  Result,
+  LinkedPullRequest,
+  GitDiffResult,
+  GitBaseFilesResult,
+  GitRepository,
+  GitStatusEntry,
+} from "@whaleshark/protocol";
+import {
+  createContext,
+  createElement,
+  useContext,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import type { Outcome } from "../sessions/project-actions";
+
+export type Account = Result<"forge.account">;
+export type PullRequestReading = Result<"pullRequests.get">;
+export type Comparison = Omit<Params<"pullRequests.generate">, "session">;
+export type Suggestion = Result<"pullRequests.generate">;
+export type PublishFields = Omit<Params<"pullRequests.publish">, "session">;
+export type Published = Result<"pullRequests.publish">;
+export type { LinkedPullRequest, GitRepository, GitStatusEntry };
+export type GitDiff = GitDiffResult;
+
+export interface GitStatus {
+  folder: string;
+  repository: GitRepository | null;
+}
+
+export type DiffSide = "staged" | "unstaged" | "base";
+
+export interface DiffRequest {
+  path: string;
+  /** For a staged rename or copy only. */
+  oldPath?: string;
+  side: DiffSide;
+  ignoreWhitespace?: boolean;
+  /** More files to diff the same way; the answer's `more` holds them in order, possibly cut short. */
+  more?: readonly DiffFile[];
+}
+
+export interface DiffFile {
+  path: string;
+  oldPath?: string;
+}
+
+export type BaseFiles = GitBaseFilesResult;
+
+export type PathsChange = { paths: readonly string[] } | { all: true };
+
+/** `status` is null when the server could not read it in time after the write: read it again. */
+export interface WriteResult {
+  status: GitStatus | null;
+}
+
+export interface CommitResult extends WriteResult {
+  commit: string;
+}
+
+export interface PullResult extends WriteResult {
+  /** True when the HEAD moved. */
+  updated: boolean;
+}
+
+export interface PushResult extends WriteResult {
+  remote: string;
+  branch: string;
+}
+
+/**
+  A failure carries the server's code and message, or the app's own message when no answer came.
+  A failed write gives no status: read it again.
+*/
+export interface GitSource {
+  readonly sample: boolean;
+  machine: () => string;
+  account: (refresh?: boolean) => Promise<Outcome<Account>>;
+  getPullRequest: (session: string) => Promise<Outcome<PullRequestReading>>;
+  refreshPullRequest: (session: string, force?: boolean) => Promise<Outcome<PullRequestReading>>;
+  generate: (session: string, comparison: Comparison) => Promise<Outcome<Suggestion>>;
+  publish: (session: string, fields: PublishFields) => Promise<Outcome<Published>>;
+  /** A number that changes each time the app connects, or null while it is not connected. */
+  connection: () => number | null;
+  subscribeConnection: (listener: () => void) => () => void;
+  status: (session: string) => Promise<Outcome<GitStatus>>;
+  diff: (session: string, request: DiffRequest) => Promise<Outcome<GitDiff>>;
+  baseFiles: (session: string) => Promise<Outcome<BaseFiles>>;
+  stage: (session: string, change: PathsChange) => Promise<Outcome<WriteResult>>;
+  unstage: (session: string, change: PathsChange) => Promise<Outcome<WriteResult>>;
+  commit: (session: string, message: string) => Promise<Outcome<CommitResult>>;
+  fetch: (session: string) => Promise<Outcome<WriteResult>>;
+  pull: (session: string) => Promise<Outcome<PullResult>>;
+  push: (session: string) => Promise<Outcome<PushResult>>;
+}
+
+const GitContext = createContext<GitSource | null>(null);
+
+export function GitProvider({ source, children }: { source: GitSource; children: ReactNode }) {
+  return createElement(GitContext.Provider, { value: source }, children);
+}
+
+export function useGitSource(): GitSource {
+  const source = useContext(GitContext);
+  if (!source) throw new Error("No Git source");
+  return source;
+}
+
+export function useGitConnection(): number | null {
+  const source = useGitSource();
+  return useSyncExternalStore(source.subscribeConnection, source.connection, source.connection);
+}

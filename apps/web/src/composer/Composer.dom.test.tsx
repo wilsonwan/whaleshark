@@ -1,0 +1,1185 @@
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  maxMessageAttachments,
+  type Attachment,
+  type SessionsCommandsResult,
+} from "@whaleshark/protocol";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import type { QueueEntry, StartOutcome } from "../sessions/data";
+import { createMockSource, type MockOptions } from "../sessions/mock";
+import type { Session } from "../sessions/model";
+import {
+  appFailures,
+  expiredAttachmentText,
+  failed,
+  ok,
+  type Outcome,
+} from "../sessions/project-actions";
+import {
+  agentWith,
+  allCapabilities,
+  deferred,
+  done,
+  failure,
+  openSession,
+  queueEntry,
+  startApp,
+} from "../test/agents";
+import { newSessionView, renderApp } from "../test/app";
+import { requestOf } from "../test/requests";
+import { needing, openItem, project, session } from "../test/sessions";
+import { agentItem, userItem } from "../test/timeline";
+import { hoverForTooltip } from "../test/tooltip";
+import { getDraft } from "./drafts";
+import { focusComposer, registerComposer, resetComposerFocus } from "./focus";
+import { fullTextLimit, rowTextLimit, waitingLine } from "./QueueList";
+import { quotedReply } from "./quote";
+
+const quietAgent: MockOptions = { agent: { reply: () => [], followUp: () => [] } };
+const withSteer = agentWith("sample-ready", allCapabilities);
+const withoutSteer = agentWith("sample-ready", { ...allCapabilities, steer: false });
+
+function start(sessions: Session[] = [session("a", { title: "Alpha" })]) {
+  const source = createMockSource({ projects: [project("p1")], sessions }, quietAgent);
+  return { ...renderApp({ source }), source };
+}
+
+const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+const button = (name: string) => screen.queryByRole("button", { name });
+const messageField = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
+const userMessages = () =>
+  within(screen.getByRole("region", { name: "Conversation" }))
+    .queryAllByRole("article", { name: "You" })
+    .map((article) => article.textContent);
+
+describe("sending", () => {
+  test("Enter sends the text trimmed, the field empties at once and keeps focus, and the timeline goes to its end and follows", async () => {
+    const { user, source } = start();
+    const send = vi.spyOn(source, "send");
+    await openSession();
+    expect(field().placeholder).toBe("Send a message");
+    await user.click(field());
+    await user.keyboard("  Hi{Shift>}{Enter}{/Shift}yo {Shift>}{Enter}{/Shift}");
+    expect(field().value).toBe("  Hi\nyo \n");
+    await user.keyboard("{Enter}");
+    expect(send).toHaveBeenCalledWith("a", "Hi\nyo", "start");
+    expect(field().value).toBe("");
+    expect(document.activeElement).toBe(field());
+    await waitFor(() => expect(userMessages()).toHaveLength(1));
+    const message = screen.getByRole("article", { name: "You" });
+    expect(message.textContent).toContain("Hiyo");
+    expect(message.querySelector("br")).not.toBeNull();
+
+    const region = screen.getByRole("region", { name: "Conversation" });
+    const sizes = { scrollHeight: 2000, clientHeight: 500 };
+    let top = 0;
+    Object.defineProperties(region, {
+      scrollHeight: { configurable: true, get: () => sizes.scrollHeight },
+      clientHeight: { configurable: true, get: () => sizes.clientHeight },
+      scrollTop: {
+        configurable: true,
+        get: () => top,
+        set: (value: number) => {
+          top = Math.max(0, Math.min(value, sizes.scrollHeight - sizes.clientHeight));
+        },
+      },
+    });
+    region.scrollTop = 1500;
+    fireEvent.scroll(region);
+    fireEvent.wheel(region, { deltaY: -100 });
+    region.scrollTop = 300;
+    fireEvent.scroll(region);
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
+
+    await user.type(field(), "G{Enter}");
+    expect(region.scrollTop).toBe(1500);
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+    sizes.scrollHeight = 2400;
+    act(() => {
+      source.write("a", { id: "late", kind: "user", text: "More", time: Date.now() });
+    });
+    await waitFor(() => expect(region.scrollTop).toBe(1900));
+  });
+
+  test("Enter queues until the agents are listed, then steers a running turn and starts one when none runs; Alt+Enter always queues; blank text, Shift+Enter and a composing input method send nothing", async () => {
+    const { user, source } = startApp({ sessions: [needing("a")], agents: [withSteer] });
+    const listed = deferred<void>();
+    const list = source.listAgents.getMockImplementation()!;
+    source.listAgents.mockImplementationOnce(async (...args) => {
+      await listed.promise;
+      return list(...args);
+    });
+    await openSession();
+    await user.type(field(), "N{Enter}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "N", "queue");
+    await act(async () => listed.resolve());
+    await user.type(field(), "L{Enter}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "L", "steer");
+    expect(field().value).toBe("");
+    expect(document.activeElement).toBe(field());
+    act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+    await user.type(field(), "R{Enter}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "R", "steer");
+    await user.type(field(), "Q{Alt>}{Enter}{/Alt}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "Q", "queue");
+    expect(field().value).toBe("");
+
+    await user.keyboard("{Enter}{Alt>}{Enter}{/Alt}");
+    await user.keyboard("  {Shift>}{Enter}{/Shift} {Enter}{Alt>}{Enter}{/Alt}");
+    expect(field().value).toBe("  \n ");
+    await user.clear(field());
+    await user.keyboard("a{Shift>}{Enter}{/Shift}bか");
+    fireEvent.keyDown(field(), { key: "Enter", isComposing: true });
+    fireEvent.keyDown(field(), { key: "Enter", altKey: true, isComposing: true });
+    fireEvent.keyDown(field(), { key: "Enter", keyCode: 229 });
+    fireEvent.keyDown(field(), { key: "Enter", altKey: true, keyCode: 229 });
+    expect(field().value).toBe("a\nbか");
+    expect(source.send).toHaveBeenCalledTimes(4);
+    await user.clear(field());
+    for (const state of ["done", "idle"] as const) {
+      act(() => source.put({ sessions: [session("a", { state })] }));
+      await user.type(field(), `${state[0]}{Alt>}{Enter}{/Alt}`);
+      expect(source.send).toHaveBeenLastCalledWith("a", state[0], "queue");
+    }
+    await user.type(field(), "G{Enter}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "G", "start");
+    expect(source.send).toHaveBeenCalledTimes(7);
+  });
+});
+
+describe("the send and stop buttons", () => {
+  test("the send button shows with text, is named for what Enter does, sits left of Stop and sends once; Stop stops and says when it fails", async () => {
+    const { user, source } = startApp({
+      sessions: [session("a", { state: "working" })],
+      agents: [withSteer],
+    });
+    const stop = vi.spyOn(source, "stop");
+    await openSession();
+    expect(button("Stop")).not.toBeNull();
+    expect(button("Steer")).toBeNull();
+    await user.type(field(), "  ");
+    expect(button("Steer")).toBeNull();
+    await user.type(field(), "Hi");
+    const steer = button("Steer")!;
+    expect(steer.compareDocumentPosition(button("Stop")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(screen.queryByText("Enter", { selector: "kbd" })).toBeNull();
+    await hoverForTooltip(steer);
+    const tip = screen.getByText("Enter", { selector: "kbd" });
+    expect(tip.parentElement?.textContent).toBe("SteerEnter");
+    await user.dblClick(steer);
+    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Hi", "steer");
+    expect(button("Stop")).not.toBeNull();
+    await user.type(field(), "C");
+    for (const state of ["done", "idle", "stopped", "error"] as const) {
+      act(() => source.put({ sessions: [session("a", { state })] }));
+      expect(button("Send")).not.toBeNull();
+      expect(button("Stop")).toBeNull();
+    }
+    await user.click(button("Send")!);
+    expect(source.send).toHaveBeenLastCalledWith("a", "C", "start");
+    expect(document.activeElement).toBe(field());
+
+    act(() => source.put({ sessions: [needing("a")] }));
+    expect(button("Stop")).not.toBeNull();
+    act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+    await user.click(button("Stop")!);
+    expect(stop).toHaveBeenCalledWith("a");
+    expect(button("Stop")).toBeNull();
+    expect(document.activeElement).toBe(field());
+    stop.mockResolvedValue(failed(appFailures.not_connected));
+    act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+    await user.click(button("Stop")!);
+    const line = await screen.findByText(appFailures.not_connected);
+    expect(line.closest('[aria-live="polite"]')).not.toBeNull();
+  });
+
+  test("the palette hands focus to the opened composer, offers Stop the agent only while it works or needs you, and settings later returns focus to the row", async () => {
+    const { user, source } = start();
+    async function openPalette() {
+      await user.keyboard("{Control>}k{/Control}");
+      const dialog = await screen.findByRole("dialog", { name: "Command palette" });
+      const search = within(dialog).getByRole("combobox", {
+        name: "Search commands and sessions",
+      });
+      await waitFor(() => expect(document.activeElement).toBe(search));
+      return dialog;
+    }
+    async function paletteTitles() {
+      const dialog = await openPalette();
+      const titles = within(dialog)
+        .getAllByRole("option")
+        .map((option) => option.textContent);
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      return titles;
+    }
+    const palette = await openPalette();
+    expect(within(palette).queryByRole("option", { name: "Stop the agent" })).toBeNull();
+    await user.keyboard("Al");
+    await user.click(await within(palette).findByRole("option", { name: /Alpha/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(field()));
+
+    act(() => source.put({ sessions: [needing("a", "approval", undefined, { title: "Alpha" })] }));
+    expect(await paletteTitles()).toContain("Stop the agent");
+    const stop = vi.spyOn(source, "stop");
+    const dialog = await openPalette();
+    await user.click(within(dialog).getByRole("option", { name: "Stop the agent" }));
+    expect(stop).toHaveBeenCalledWith("a");
+    await waitFor(() =>
+      expect(source.getState()!.sessions.find((entry) => entry.id === "a")?.state).toBe("stopped"),
+    );
+    expect(await paletteTitles()).not.toContain("Stop the agent");
+
+    const row = screen.getByRole("button", { name: /^Alpha,/ });
+    await user.click(row);
+    expect(document.activeElement).toBe(row);
+    await user.keyboard("{Control>},{/Control}");
+    await screen.findByRole("dialog");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(row));
+  });
+});
+
+describe("a failed send", () => {
+  const busy = "The session is busy with another turn";
+
+  test("to an agent that cannot steer, Enter queues; a failure shows its message politely, puts the text back unless the user typed since, and goes on the next edit or send", async () => {
+    const { user, source } = startApp({
+      sessions: [session("a", { state: "working" })],
+      agents: [withoutSteer],
+    });
+    const replies: ReturnType<typeof deferred<Outcome<void>>>[] = [];
+    source.send.mockImplementation(() => {
+      const reply = deferred<Outcome<void>>();
+      replies.push(reply);
+      return reply.promise;
+    });
+    const failureLine = () => screen.queryByText(busy);
+    await openSession();
+    await user.type(field(), "Hi");
+    expect(button("Queue")).not.toBeNull();
+    await user.keyboard("{Enter}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "Hi", "queue");
+    expect(field().value).toBe("");
+    await act(async () => replies[0]!.resolve(failed(busy, "busy")));
+    expect(failureLine()!.closest('[aria-live="polite"]')).not.toBeNull();
+    expect(field().value).toBe("Hi");
+    expect(getDraft("a")).toBe("Hi");
+    fireEvent.keyDown(field(), { key: "Enter", repeat: true });
+    fireEvent.keyDown(field(), { key: "Enter", altKey: true, repeat: true });
+    expect(source.send).toHaveBeenCalledTimes(1);
+    await user.keyboard("!");
+    expect(failureLine()).toBeNull();
+
+    await user.keyboard("{Enter}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "Hi!", "queue");
+    await user.keyboard("O");
+    await act(async () => replies[1]!.resolve(failed(busy, "busy")));
+    expect(failureLine()).not.toBeNull();
+    expect(field().value).toBe("O");
+    expect(getDraft("a")).toBe("O");
+
+    await user.keyboard("{Enter}");
+    expect(failureLine()).toBeNull();
+    await act(async () => replies[2]!.resolve(ok(undefined)));
+    expect(field().value).toBe("");
+  });
+});
+
+describe("drafts", () => {
+  test("what was typed comes back per session, stays when a request arrives, and goes when its session is removed", async () => {
+    const { user, source } = start([session("a"), session("b", { state: "working" })]);
+    await openSession("a");
+    await user.type(field(), "A");
+    await openSession("b");
+    expect(field().value).toBe("");
+    await user.type(field(), "B");
+    await openSession("a");
+    expect(field().value).toBe("A");
+    await openSession("b");
+    expect(field().value).toBe("B");
+    await user.type(field(), "b");
+    source.write("b", openItem(requestOf("approval", "b-r")));
+    act(() => source.put({ sessions: [needing("b")] }));
+    expect(await screen.findByRole("region", { name: "Run a command" })).toBeTruthy();
+    expect(field().value).toBe("Bb");
+    expect(document.activeElement).toBe(field());
+    act(() => source.remove({ sessions: ["a"] }));
+    expect(getDraft("a")).toBe("");
+    expect(getDraft("b")).toBe("Bb");
+  });
+});
+
+describe("the queue", () => {
+  const list = () => screen.queryByRole("list", { name: "Queued messages" });
+  const rows = () => within(list()!).getAllByRole("listitem");
+  const rowButton = (row: HTMLElement, name: string) => within(row).queryByRole("button", { name });
+  const rowButtons = (row: HTMLElement) =>
+    within(row)
+      .queryAllByRole("button")
+      .map((element) => element.getAttribute("aria-label"));
+  const altUp = () => fireEvent.keyDown(field(), { key: "ArrowUp", altKey: true });
+
+  type State = "working" | "done" | "stopped" | "error" | "idle";
+
+  function startQueue(entries: readonly QueueEntry[], state: State = "done") {
+    const app = startApp({
+      sessions: [session("a", { state }), session("b", { state })],
+      agents: [withSteer],
+    });
+    app.source.setQueue("a", entries);
+    return app;
+  }
+
+  async function openQueue() {
+    await openSession();
+    await screen.findByRole("list", { name: "Queued messages" });
+  }
+
+  test("shows each kind of entry oldest first with its full text on hover, and the actions and waiting line the session's state and the field allow", async () => {
+    const longRow = "x".repeat(rowTextLimit + 50);
+    const longFull = `${"y".repeat(fullTextLimit)}tail`;
+    const { user, source } = startQueue(
+      [
+        queueEntry("s1", "steer", "Go left"),
+        queueEntry("f1", "follow-up", "a‮b"),
+        queueEntry("f2", "follow-up", longRow),
+        queueEntry("f3", "follow-up", longFull),
+        queueEntry("u1", "unknown", "From the future"),
+      ],
+      "working",
+    );
+    await openQueue();
+    const [steer, hidden, long, longer, unknown] = rows();
+    expect(steer!.textContent).toContain("Steering:");
+    expect(steer!.textContent).toContain("Go left");
+    expect(steer!.textContent).toContain("Waiting for the agent");
+    expect(rowButtons(steer!)).toEqual([]);
+    expect(hidden!.textContent).toContain("Follow-up:");
+    expect(rowButtons(hidden!)).toEqual(["Edit", "Remove"]);
+    expect(hidden!.querySelector("[data-hidden-character='U+202E']")).not.toBeNull();
+    expect(within(long!).getByText(`${"x".repeat(rowTextLimit)}…`)).toBeTruthy();
+    const description = (row: HTMLElement) =>
+      document.getElementById(row.getAttribute("aria-describedby")!)!.textContent;
+    expect(description(long!)).toBe(longRow);
+    expect(description(longer!)).toBe(`${"y".repeat(fullTextLimit)}…`);
+    expect(unknown!.textContent).toContain("Queued:");
+    expect(rowButtons(unknown!)).toEqual([]);
+    expect(screen.queryByText(waitingLine)).toBeNull();
+
+    const tooltip = () => screen.queryByText("From the future", { selector: ".floating-layer" });
+    expect(tooltip()).toBeNull();
+    await hoverForTooltip(within(unknown!).getAllByText("From the future")[0]!);
+    expect(tooltip()).not.toBeNull();
+    await user.type(field(), "D");
+    const edit = rowButton(hidden!, "Edit")!;
+    expect(edit.hasAttribute("data-disabled")).toBe(true);
+    await user.click(edit);
+    await hoverForTooltip(edit);
+    expect(screen.getByText(/Empty the field first/)).toBeTruthy();
+    await user.clear(field());
+    expect(edit.hasAttribute("data-disabled")).toBe(false);
+
+    const cases: [State, boolean][] = [
+      ["done", false],
+      ["idle", false],
+      ["stopped", true],
+      ["error", true],
+      ["working", false],
+    ];
+    for (const [index, [state, waits]] of cases.entries()) {
+      act(() =>
+        source.put({
+          sessions: [session("a", { state, queue: { count: 5, version: index + 9 } })],
+        }),
+      );
+      expect(rowButton(rows()[1]!, "Send now") === null).toBe(state === "working");
+      expect(rowButton(rows()[1]!, "Edit")).not.toBeNull();
+      expect(screen.queryByText(waitingLine) !== null).toBe(waits);
+    }
+
+    act(() => source.setQueue("a", [queueEntry("s1", "steer")]));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    act(() =>
+      source.put({
+        sessions: [session("a", { state: "stopped", queue: { count: 1, version: 20 } })],
+      }),
+    );
+    expect(screen.queryByText(waitingLine)).toBeNull();
+    field().focus();
+    altUp();
+    act(() => source.setQueue("a", []));
+    await waitFor(() => expect(list()).toBeNull());
+    altUp();
+    expect(source.unqueue).not.toHaveBeenCalled();
+  });
+
+  test("a failed Edit, Send now or Remove says why and keeps the row; Alt+Up edits the newest follow-up from an empty field only", async () => {
+    const { user, source } = startQueue([
+      queueEntry("f1", "follow-up", "Older"),
+      queueEntry("f2", "follow-up", "Newest"),
+      queueEntry("s1", "steer", "A steer"),
+    ]);
+    source.unqueue
+      .mockResolvedValueOnce(failure("That message was already sent to the agent."))
+      .mockResolvedValueOnce(failure("The entry is gone."))
+      .mockResolvedValueOnce(failure("The server could not remove it."));
+    await openQueue();
+    for (const [action, message] of [
+      ["Edit", "That message was already sent to the agent."],
+      ["Send now", "The entry is gone."],
+      ["Remove", "The server could not remove it."],
+    ]) {
+      await user.click(rowButton(rows()[0]!, action!)!);
+      expect(await screen.findByText(message!)).toBeTruthy();
+      expect(rows()).toHaveLength(3);
+      expect(field().value).toBe("");
+      expect(field().readOnly).toBe(false);
+    }
+    expect(source.unqueue).toHaveBeenCalledTimes(3);
+    expect(source.send).not.toHaveBeenCalled();
+
+    await user.type(field(), "T");
+    altUp();
+    expect(field().value).toBe("T");
+    await user.clear(field());
+    fireEvent.keyDown(field(), { key: "ArrowUp", altKey: true, repeat: true });
+    fireEvent.keyDown(field(), { key: "ArrowUp", altKey: true, shiftKey: true });
+    fireEvent.keyDown(field(), { key: "ArrowUp" });
+    fireEvent.keyDown(field(), { key: "ArrowUp", altKey: true, isComposing: true });
+    expect(source.unqueue).toHaveBeenCalledTimes(3);
+    altUp();
+    expect(source.unqueue).toHaveBeenLastCalledWith("a", "f2");
+    await waitFor(() => expect(field().value).toBe("Newest"));
+  });
+
+  test("Send now takes the entry out and then starts a turn, returning the text when that fails; Remove's row goes when the source reports it", async () => {
+    const { user, source } = startQueue([
+      queueEntry("f1", "follow-up", "Run this now"),
+      queueEntry("f2", "follow-up", "Too late"),
+      queueEntry("f3", "follow-up", "Drop me"),
+    ]);
+    await openQueue();
+    await user.click(rowButton(rows()[0]!, "Send now")!);
+    expect(source.unqueue).toHaveBeenCalledExactlyOnceWith("a", "f1");
+    await waitFor(() =>
+      expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Run this now", "start"),
+    );
+    expect(source.unqueue.mock.invocationCallOrder[0]).toBeLessThan(
+      source.send.mock.invocationCallOrder[0]!,
+    );
+    expect(field().value).toBe("");
+
+    await user.click(rowButton(rows()[2]!, "Remove")!);
+    expect(source.unqueue).toHaveBeenLastCalledWith("a", "f3");
+    expect(rows()).toHaveLength(3);
+    act(() => source.setQueue("a", [queueEntry("f2", "follow-up", "Too late")]));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(screen.queryByText("Drop me")).toBeNull();
+    expect(document.activeElement).toBe(field());
+
+    source.send.mockResolvedValueOnce(failure("The agent is busy with another reply."));
+    await user.click(rowButton(rows()[0]!, "Send now")!);
+    expect(await screen.findByText("The agent is busy with another reply.")).toBeTruthy();
+    await waitFor(() => expect(field().value).toBe("Too late"));
+  });
+});
+
+describe("suggestions", () => {
+  const typeInto = (value: string, caret = value.length) => {
+    messageField().focus();
+    fireEvent.change(messageField(), {
+      target: { value, selectionStart: caret, selectionEnd: caret },
+    });
+  };
+  const commands = (...names: string[]) =>
+    ok({
+      known: true,
+      commands: names.map((name) => ({ name, hint: "<text>\u200d", description: "Repeat \u202e" })),
+    });
+  const files = (...paths: string[]) => ok({ paths, complete: true });
+  const selected = () =>
+    document.getElementById(messageField().getAttribute("aria-activedescendant")!);
+  const startTwo = () => startApp({ sessions: [session("a"), session("b")] });
+
+  test("only the initial slash opens Commands, filters in two stable groups, and picks the original name", async () => {
+    const { source, user } = startTwo();
+    const ask = vi
+      .spyOn(source, "listCommands")
+      .mockResolvedValue(commands("deci", "EC\u200bho", "unrelated", "echo", "leCture"));
+    await openSession();
+    typeInto(" /");
+    typeInto("inside/a");
+    expect(ask).not.toHaveBeenCalled();
+    typeInto("/");
+    const box = screen.getByRole("combobox", { name: "Message" });
+    const list = screen.getByRole("listbox", { name: "Commands" });
+    expect(box.getAttribute("aria-expanded")).toBe("true");
+    expect(box.getAttribute("aria-controls")).toBe(list.id);
+    expect(await within(list).findAllByRole("option")).toHaveLength(5);
+    typeInto("/ec");
+    expect(ask).toHaveBeenCalledExactlyOnceWith("a");
+    const rows = within(list).getAllByRole("option");
+    expect(rows.map((row) => row.querySelector(".font-code")?.textContent)).toEqual([
+      "/EC\u200bho",
+      "/echo",
+      "/deci",
+      "/leCture",
+    ]);
+    expect(rows[0]!.querySelectorAll("[data-hidden-character]")).toHaveLength(3);
+    expect(selected()).toBe(rows[0]);
+    await user.keyboard("{ArrowDown}");
+    expect(selected()).toBe(rows[1]);
+    await user.keyboard("{ArrowUp}{Enter}");
+    expect(messageField().value).toBe("/EC\u200bho ");
+    expect(messageField().selectionStart).toBe(messageField().value.length);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(source.send).not.toHaveBeenCalled();
+    await user.keyboard("hi{Enter}");
+    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "/EC\u200bho hi", "start");
+  });
+
+  test("shows 50 commands, gives a long description on hover, closes on Escape, caret exit, a wider selection and blur, and sends with no choice", async () => {
+    const { source, user } = startTwo();
+    const long = "Installs and drives a tool. ".repeat(20).trim();
+    const ask = vi.spyOn(source, "listCommands").mockResolvedValue(
+      ok({
+        known: true,
+        commands: [
+          ...Array.from({ length: 52 }, (_, i) => ({
+            name: String(i),
+            hint: null,
+            description: "",
+          })),
+          { name: "tool", hint: null, description: long },
+        ],
+      }),
+    );
+    await openSession();
+    typeInto("/");
+    expect(await screen.findAllByRole("option")).toHaveLength(50);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    typeInto("/tool rest", 5);
+    expect(await screen.findByTitle(long)).toBeTruthy();
+    messageField().setSelectionRange(5, 10);
+    fireEvent.select(messageField());
+    expect(screen.queryByRole("listbox")).toBeNull();
+    typeInto("/1 x", 2);
+    await screen.findAllByRole("option");
+    await user.keyboard("{ArrowRight}");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    typeInto("/2");
+    await screen.findAllByRole("option");
+    act(() => messageField().blur());
+    expect(screen.queryByRole("listbox")).toBeNull();
+    typeInto("/zzz");
+    await screen.findByText("No command matches.");
+    await user.keyboard("{Enter}");
+    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "/zzz", "start");
+    expect(ask).toHaveBeenCalledTimes(5);
+  });
+
+  test("each opening asks again, ignores an older reply and shows unknown commands and failures", async () => {
+    const { source, user } = startTwo();
+    const old = deferred<Outcome<SessionsCommandsResult>>();
+    vi.spyOn(source, "listCommands")
+      .mockReturnValueOnce(old.promise)
+      .mockResolvedValueOnce(ok({ known: false, commands: [] }))
+      .mockResolvedValue(failed("Cannot list commands"));
+    await openSession();
+    typeInto("/");
+    expect(screen.getByText("Loading…")).toBeTruthy();
+    await user.keyboard("{Escape}");
+    typeInto("/e");
+    await screen.findByText("Commands are listed once the agent has started.");
+    await act(async () => old.resolve(commands("stale")));
+    expect(screen.queryByRole("option")).toBeNull();
+    await user.keyboard("{Escape}");
+    typeInto("/ec");
+    await screen.findByText("Cannot list commands");
+  });
+
+  test("New session uses the chosen project for files and has no commands", async () => {
+    const { source, user } = startTwo();
+    const ask = vi.spyOn(source, "listCommands");
+    const find = vi.spyOn(source, "findFiles").mockResolvedValue(files("My Notes/plan.md"));
+    await screen.findByRole("button", { name: /^Add (files|a saved prompt)/ });
+    typeInto("/");
+    expect(ask).not.toHaveBeenCalled();
+    typeInto("@pl");
+    await user.click(await screen.findByRole("option", { name: /plan.md/ }));
+    expect(find).toHaveBeenCalledExactlyOnceWith({ project: "p1" }, "pl");
+    expect(messageField().value).toBe('@"My Notes/plan.md" ');
+    expect(document.activeElement).toBe(messageField());
+  });
+
+  test("without commands a slash sends as text, and a mention works after white space and is inserted only where it fits", async () => {
+    const { source, user } = startApp({
+      sessions: [session("a")],
+      agents: [agentWith("sample-ready", {})],
+    });
+    const ask = vi.spyOn(source, "listCommands");
+    const find = vi
+      .spyOn(source, "findFiles")
+      .mockResolvedValue(ok({ paths: ["ab\u202e/c\u200bd", "two"], complete: false }));
+    await openSession();
+    typeInto("/test");
+    await user.keyboard("{Enter}");
+    expect(ask).not.toHaveBeenCalled();
+    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "/test", "start");
+    typeInto("email@domain");
+    expect(find).not.toHaveBeenCalled();
+    typeInto("see\n@c tail", 6);
+    const list = screen.getByRole("listbox", { name: "Files" });
+    await within(list).findByText("Not every file was searched.");
+    expect(selected()?.querySelectorAll("[data-hidden-character]")).toHaveLength(2);
+    expect(find).toHaveBeenCalledExactlyOnceWith({ session: "a" }, "c");
+    await user.keyboard("{ArrowDown}{Tab}");
+    expect(messageField().value).toBe("see\n@two  tail");
+    expect(messageField().selectionStart).toBe(9);
+
+    find.mockResolvedValue(files("file.txt"));
+    for (const extra of [1, 0]) {
+      const suffix = " " + "x".repeat(messageField().maxLength - "@file.txt  ".length + extra);
+      typeInto("@" + suffix, 1);
+      await screen.findByRole("option", { name: /file.txt/ });
+      fireEvent.keyDown(messageField(), { key: "Enter" });
+      expect(messageField().value.length).toBeLessThanOrEqual(messageField().maxLength);
+      expect(messageField().value).toBe((extra ? "@" : "@file.txt ") + suffix);
+    }
+    expect(source.send).toHaveBeenCalledOnce();
+  });
+});
+
+describe("attachments", () => {
+  const control = (name: string) => screen.getByRole("button", { name });
+  const attach = "Attach files or images";
+  const note = (name = "notes.txt", type = "text/plain") => new File(["abc"], name, { type });
+  const drop = (...files: File[]) => fireEvent.drop(messageField(), { dataTransfer: { files } });
+  const paste = (...files: File[]) => fireEvent.paste(messageField(), { clipboardData: { files } });
+  const stored: Attachment = {
+    name: "notes.txt",
+    kind: "file",
+    size: 3,
+    mediaType: null,
+    id: "notes",
+  };
+  const picture: Attachment = {
+    name: "dot.png",
+    kind: "image",
+    size: 68,
+    mediaType: "image/png",
+    id: "dot",
+  };
+  const startTwo = () => startApp({ sessions: [session("a"), session("b")] });
+  const chip = (name: RegExp) => screen.findByRole("group", { name });
+  const enter = () => fireEvent.keyDown(messageField(), { key: "Enter" });
+  const announcements = (message: string) =>
+    screen.getAllByText(message).filter((element) => element.closest('[aria-live="polite"]'));
+
+  test("the chooser takes several files, announces readiness, and the server decides the kind; the timeline shows sent chips without controls", async () => {
+    const { source, user } = startTwo();
+    const upload = vi
+      .spyOn(source, "upload")
+      .mockResolvedValueOnce(ok({ ...stored, name: "false.png" }))
+      .mockResolvedValueOnce(ok({ ...stored, name: "a\u202eb", id: "second" }));
+    await openSession();
+    const input = screen.getByLabelText<HTMLInputElement>("Choose files or images");
+    const open = vi.spyOn(input, "click");
+    await user.click(control("Add files, images or a saved prompt"));
+    await user.click(await screen.findByRole("menuitem", { name: attach }));
+    expect(open).toHaveBeenCalledOnce();
+    expect(input.multiple).toBe(true);
+    await user.upload(input, [note("false.png", "image/png"), note("a\u202eb")]);
+    await chip(/false.png, 3 bytes, file, ready/);
+    const marked = await chip(/a\u202eb, 3 bytes, file, ready/);
+    expect(marked.querySelector('[data-hidden-character="U+202E"]')).toBeTruthy();
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(announcements("Attachment ready")).toHaveLength(2);
+    expect(document.activeElement).toBe(messageField());
+    await user.click(control("Remove false.png"));
+    expect(document.activeElement).toBe(messageField());
+    expect(screen.queryByRole("group", { name: /false.png/ })).toBeNull();
+    enter();
+    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "", "start", ["second"]);
+
+    act(() => {
+      source.write("a", {
+        kind: "user",
+        text: "Look",
+        id: "one",
+        time: 1,
+        attachments: [{ ...stored, name: "a\u202eb" }],
+      });
+      source.write("a", { kind: "user", text: "", id: "two", time: 2, attachments: [picture] });
+    });
+    await chip(/dot.png.*image/);
+    const [first, second] = screen.getAllByRole("article", { name: "You" });
+    expect(first!.textContent).toContain("Look");
+    expect(first!.querySelector('[data-hidden-character="U+202E"]')).toBeTruthy();
+    expect(second!.textContent).toMatch(/^dot\.png68 bytes/);
+    expect(second!.querySelector("[data-quote-body]")!.textContent).toBe("");
+    expect(second!.querySelector("button,img,p")).toBeNull();
+  });
+
+  test("a drop waits for the upload, follows its session, and sends the returned id once, as a start, a steer or a queued message", async () => {
+    const { source, user } = startTwo();
+    const reply = deferred<Outcome<Attachment>>();
+    const upload = vi.spyOn(source, "upload").mockReturnValue(reply.promise);
+    await openSession();
+    await user.type(messageField(), "Hi");
+    fireEvent.dragOver(messageField(), { dataTransfer: { types: ["Files"] } });
+    expect(screen.getByText("Drop to attach").parentElement?.className).toContain("border-accent");
+    drop(note());
+    expect(screen.queryByText("Drop to attach")).toBeNull();
+    await chip(/notes.txt, 3 bytes, file, uploading/);
+    await waitFor(() => expect(upload).toHaveBeenCalledOnce());
+    expect(control("Send").getAttribute("aria-description")).toBe("Waiting for uploads");
+    expect(control("Send").hasAttribute("data-disabled")).toBe(true);
+    enter();
+    fireEvent.keyDown(messageField(), { key: "Enter", altKey: true });
+    expect(source.send).not.toHaveBeenCalled();
+    await openSession("b");
+    await act(async () => reply.resolve(ok(stored)));
+    expect(screen.queryByText("notes.txt")).toBeNull();
+    await openSession();
+    await chip(/notes.txt.*ready/);
+    expect(messageField().value).toBe("Hi");
+    await user.dblClick(control("Send"));
+    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Hi", "start", ["notes"]);
+    expect(screen.queryByText("notes.txt")).toBeNull();
+    expect(screen.queryByRole("article", { name: "You" })).toBeNull();
+
+    act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+    for (const [delivery, altKey] of [
+      ["steer", false],
+      ["queue", true],
+    ] as const) {
+      drop(note());
+      await chip(/notes.txt.*ready/);
+      fireEvent.keyDown(messageField(), { key: "Enter", altKey });
+      expect(source.send).toHaveBeenLastCalledWith("a", "", delivery, ["notes"]);
+    }
+    expect(source.send).toHaveBeenCalledTimes(3);
+  });
+
+  test("a failed upload explains itself and blocks Send until removed and attached again", async () => {
+    const { source, user } = startTwo();
+    const message = "The server has no room for this attachment.";
+    vi.spyOn(source, "upload")
+      .mockResolvedValueOnce(failed(message, "storage_full"))
+      .mockResolvedValueOnce(ok(stored));
+    await openSession();
+    await user.type(messageField(), "T");
+    paste(note());
+    const failedChip = await chip(/notes.txt.*failed/);
+    expect(document.getElementById(failedChip.getAttribute("aria-describedby")!)?.textContent).toBe(
+      message,
+    );
+    expect(
+      screen.getAllByText(message).some((element) => element.closest('[aria-live="polite"]')),
+    ).toBe(true);
+    expect(screen.getAllByText(message).some((element) => element.closest(".floating-layer"))).toBe(
+      false,
+    );
+    await hoverForTooltip(within(failedChip).getByRole("img", { name: "Upload failed" }));
+    expect(screen.getAllByText(message).some((element) => element.closest(".floating-layer"))).toBe(
+      true,
+    );
+    expect(control("Send").getAttribute("aria-description")).toBe(
+      "Remove the attachments that failed",
+    );
+    expect(control("Send").hasAttribute("data-disabled")).toBe(true);
+    enter();
+    expect(source.send).not.toHaveBeenCalled();
+    await user.click(control("Remove notes.txt"));
+    paste(note());
+    await chip(/notes.txt.*ready/);
+    enter();
+    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "T", "start", ["notes"]);
+  });
+
+  test("a switch to an images-only agent keeps text and chips but blocks the file; it refuses files, bounds the refused names, and blocks a file the server classified", async () => {
+    const { source, user } = startApp({
+      sessions: [session("a", { agent: "one" })],
+      agents: [agentWith("one", { files: true }), agentWith("two", { images: true })],
+    });
+    const upload = vi.spyOn(source, "upload").mockResolvedValue(ok(stored));
+    await openSession();
+    await user.type(messageField(), "r");
+    drop(note());
+    await chip(/notes.txt, 3 bytes, file, ready/);
+    act(() => source.put({ sessions: [session("a", { agent: "two" })] }));
+    expect(messageField().value).toBe("r");
+    expect(control("Send").getAttribute("aria-description")).toMatch(/Choose an agent/);
+    enter();
+    expect(source.send).not.toHaveBeenCalled();
+    await user.click(control("Remove notes.txt"));
+
+    expect(screen.getByLabelText("Choose files or images")).toBeTruthy();
+    drop(note("thing"));
+    expect(screen.getByText("thing: The agent does not take files.")).toBeTruthy();
+    drop(...Array.from({ length: maxMessageAttachments + 1 }, (_, i) => note(`refused-${i}.`)));
+    expect(screen.getByText(/refused-0/).textContent).not.toContain(
+      `refused-${maxMessageAttachments}.`,
+    );
+    expect(upload).toHaveBeenCalledOnce();
+    paste(note("false.png", "image/png"));
+    await chip(/notes.txt.*file, ready/);
+    enter();
+    expect(source.send).not.toHaveBeenCalled();
+    expect(control("Send").getAttribute("aria-description")).toMatch(/Choose an agent/);
+  });
+
+  test("a failed send restores chips and text in an empty draft and marks the expired chips", async () => {
+    const { source, user } = startTwo();
+    vi.spyOn(source, "upload")
+      .mockResolvedValueOnce(ok(picture))
+      .mockResolvedValueOnce(ok(stored))
+      .mockResolvedValueOnce(ok({ ...stored, name: "extra.txt", id: "extra" }));
+    source.send
+      .mockResolvedValueOnce({
+        ok: false,
+        failure: { message: expiredAttachmentText, code: "not_found", attachment: "dot" },
+      })
+      .mockResolvedValueOnce(failed(expiredAttachmentText, "not_found"));
+    await openSession();
+    await user.type(messageField(), "A");
+    paste(note("dot.png", "image/png"), note(), note("extra.txt"));
+    await chip(/extra.txt.*ready/);
+    await chip(/notes.txt.*ready/);
+    enter();
+    await chip(/dot.png.*failed/);
+    await chip(/notes.txt.*ready/);
+    await chip(/extra.txt.*ready/);
+    expect(messageField().value).toBe("A");
+    expect(screen.getAllByText(expiredAttachmentText).length).toBeGreaterThan(0);
+    await user.click(control("Remove dot.png"));
+    enter();
+    expect(source.send).toHaveBeenLastCalledWith("a", "A", "start", ["notes", "extra"]);
+    await chip(/notes.txt.*failed/);
+    await chip(/extra.txt.*failed/);
+    expect(screen.queryAllByRole("group", { name: /ready/ })).toHaveLength(0);
+  });
+
+  test("a first message can be attachment-only, waits for its upload, starts once, and a failed start moves its chips to the session", async () => {
+    const { source } = startTwo();
+    const file = deferred<Outcome<Attachment>>();
+    const started = deferred<StartOutcome>();
+    const upload = vi.spyOn(source, "upload").mockReturnValue(file.promise);
+    const startSession = vi.spyOn(source, "startSession").mockReturnValue(started.promise);
+    await screen.findByLabelText("Choose files or images");
+    drop(note("dot.png", "image/png"));
+    await chip(/dot.png.*uploading/);
+    enter();
+    expect(startSession).not.toHaveBeenCalled();
+    await act(async () => file.resolve(ok(picture)));
+    enter();
+    enter();
+    drop(note());
+    expect(startSession).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ text: "", attachments: ["dot"] }),
+    );
+    expect(upload).toHaveBeenCalledOnce();
+    expect(control("Remove dot.png").hasAttribute("data-disabled")).toBe(true);
+    await act(async () =>
+      started.resolve({ outcome: "not-sent", session: "a", failure: { message: "Busy" } }),
+    );
+    await screen.findByText("Busy");
+    await chip(/dot.png.*ready/);
+    enter();
+    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "", "start", ["dot"]);
+  });
+
+  const queued = { ...queueEntry("first", "follow-up", "Follow"), attachments: [stored, picture] };
+  test("Edit reserves the field while it takes the entry, puts its ready chips back without uploading, and they block another Edit or Send now", async () => {
+    const { source, user } = startTwo();
+    const upload = vi.spyOn(source, "upload");
+    const waiting = deferred<Outcome<void>>();
+    source.unqueue.mockReturnValueOnce(waiting.promise);
+    source.setQueue("a", [
+      { ...queueEntry("steer", "steer"), attachments: [picture] },
+      queueEntry("another"),
+      queued,
+    ]);
+    await openSession();
+    await screen.findByText("+2 attachments");
+    expect(screen.getByText("+1 attachment")).toBeTruthy();
+    await user.click(screen.getAllByRole("button", { name: "Edit" })[1]!);
+    await user.click(control("Add files, images or a saved prompt"));
+    const item = await screen.findByRole("menuitem", { name: attach });
+    expect(item.hasAttribute("data-disabled")).toBe(true);
+    await user.keyboard("{Escape}");
+    drop(note());
+    fireEvent.keyDown(messageField(), { key: "ArrowUp", altKey: true });
+    await user.type(messageField(), "t");
+    await act(async () => waiting.resolve(done()));
+    expect(messageField().value).toBe("Follow\nt");
+    await chip(/dot.png.*ready/);
+    await chip(/notes.txt.*ready/);
+    await user.clear(messageField());
+    expect(screen.getAllByRole("button", { name: "Edit" })[0]!.hasAttribute("data-disabled")).toBe(
+      true,
+    );
+    const sendNow = screen.getAllByRole("button", { name: "Send now" })[0]!;
+    expect(sendNow.hasAttribute("data-disabled")).toBe(true);
+    await user.click(sendNow);
+    fireEvent.keyDown(messageField(), { key: "ArrowUp", altKey: true });
+    expect(source.unqueue).toHaveBeenCalledExactlyOnceWith("a", "first");
+    expect(upload).not.toHaveBeenCalled();
+    enter();
+    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "", "start", ["notes", "dot"]);
+  });
+});
+
+describe("a pasted key", () => {
+  const key = "sk-or-v1-" + "0123456789abcdef".repeat(3) + "WXYZ";
+  const dialog = () => screen.findByRole("dialog", { name: "That looks like a key" });
+
+  function paste(text: string) {
+    return fireEvent.paste(messageField(), {
+      clipboardData: { files: [], getData: (type: string) => (type === "text/plain" ? text : "") },
+    });
+  }
+
+  async function start() {
+    const app = startApp({ sessions: [session("a")] });
+    await openSession();
+    fireEvent.change(messageField(), { target: { value: "use  now" } });
+    messageField().setSelectionRange(4, 4);
+    return app;
+  }
+
+  test("only a lone key asks; storing it saves a project secret and puts $NAME where the paste went, and Paste as is puts it in unchanged", async () => {
+    const { source, user } = await start();
+    const store = vi.spyOn(source, "setProjectSecret");
+    for (const text of [`${key}\n${key}`, `export KEY=${key}`, "hello world"]) {
+      expect(paste(text)).toBe(true);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
+    expect(paste(`  ${key}\n`)).toBe(false);
+    const shown = await dialog();
+    expect(within(shown).getByLabelText("Key").textContent).toBe("sk-or-••••••••WXYZ");
+    expect(shown.textContent).not.toContain(key.slice(6, -4));
+    expect(within(shown).getByLabelText("Variable name")).toHaveProperty(
+      "value",
+      "OPENROUTER_API_KEY",
+    );
+    await user.click(within(shown).getByRole("button", { name: "Store as variable" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(store).toHaveBeenCalledExactlyOnceWith("p1", "OPENROUTER_API_KEY", key);
+    expect(messageField().value).toBe("use $OPENROUTER_API_KEY now");
+    expect(messageField().selectionStart).toBe("use $OPENROUTER_API_KEY".length);
+
+    paste(` ${key}`);
+    await user.click(within(await dialog()).getByRole("button", { name: "Paste as is" }));
+    expect(messageField().value).toBe(`use $OPENROUTER_API_KEY ${key} now`);
+    expect(store).toHaveBeenCalledOnce();
+  });
+
+  test("in a new-session draft the key goes to the project picked for it", async () => {
+    const source = createMockSource(
+      { projects: [project("p2", "beta")], sessions: [] },
+      { agent: { reply: () => [], followUp: () => [] } },
+    );
+    const { user } = renderApp({ source });
+    const store = vi.spyOn(source, "setProjectSecret");
+    await waitFor(() => expect(newSessionView()).toBeTruthy());
+    paste(key);
+    await user.click(within(await dialog()).getByRole("button", { name: "Store as variable" }));
+    await waitFor(() => expect(messageField().value).toBe("$OPENROUTER_API_KEY"));
+    expect(store).toHaveBeenCalledExactlyOnceWith("p2", "OPENROUTER_API_KEY", key);
+  });
+});
+
+describe("the predicted reply", () => {
+  const shown = () => screen.queryByTestId("prediction")?.textContent ?? null;
+  const suggested = (id: string, suggestion: string) =>
+    session(id, { state: "done", suggestion, lastActivity: 1 });
+  const commands = (...names: string[]): Outcome<SessionsCommandsResult> =>
+    ok({ known: true, commands: names.map((name) => ({ name, hint: null, description: null })) });
+
+  test("each idle session shows its own suggestion with a Tab hint, and Tab, Right arrow or a click on the hint puts it in the field without sending; none shows while a turn runs or a request waits, and with the commands menu open Tab picks the command", async () => {
+    const { source, user } = startApp({
+      sessions: [
+        suggested("a", "Run the tests"),
+        suggested("b", "Fix the build"),
+        suggested("c", "Check lint"),
+        session("d", { state: "working", suggestion: "Run the tests" }),
+        needing("e", "approval", undefined, { suggestion: "Run the tests" }),
+        suggested("f", "Run the tests"),
+      ],
+    });
+    vi.spyOn(source, "listCommands").mockResolvedValue(commands("review"));
+    await openSession("a");
+    expect(shown()).toBe("Run the testsTab");
+    expect(messageField().placeholder).toBe("");
+    expect(messageField().getAttribute("aria-description")).toBe(
+      "Suggested: Run the tests. Tab puts it here.",
+    );
+    await openSession("b");
+    expect(shown()).toBe("Fix the buildTab");
+
+    await openSession("a");
+    await user.click(messageField());
+    await user.keyboard("{Tab}");
+    expect(messageField().value).toBe("Run the tests");
+    expect(messageField().selectionStart).toBe("Run the tests".length);
+    expect(document.activeElement).toBe(messageField());
+    expect(shown()).toBeNull();
+    await user.keyboard(" again");
+    expect(messageField().value).toBe("Run the tests again");
+
+    await openSession("b");
+    await user.click(screen.getByRole("button", { name: "Use the suggestion" }));
+    expect(messageField().value).toBe("Fix the build");
+    expect(document.activeElement).toBe(messageField());
+
+    await openSession("c");
+    await user.click(messageField());
+    await user.keyboard("{ArrowRight}");
+    expect(messageField().value).toBe("Check lint");
+    expect(source.send).not.toHaveBeenCalled();
+
+    await openSession("d");
+    expect(shown()).toBeNull();
+    await openSession("e");
+    expect(shown()).toBeNull();
+    await openSession("f");
+    fireEvent.change(messageField(), {
+      target: { value: "/", selectionStart: 1, selectionEnd: 1 },
+    });
+    messageField().focus();
+    const list = await screen.findByRole("listbox", { name: "Commands" });
+    await within(list).findAllByRole("option");
+    await user.keyboard("{Tab}");
+    expect(messageField().value).toBe("/review ");
+  });
+
+  test("typing hides the suggestion and keeps Tab and Right arrow as usual, and Escape dismisses it for the turn", async () => {
+    const { user } = startApp({ sessions: [suggested("a", "Run the tests")] });
+    await openSession();
+    await user.click(messageField());
+    await user.keyboard("x");
+    expect(shown()).toBeNull();
+    expect(fireEvent.keyDown(messageField(), { key: "Tab" })).toBe(true);
+    expect(fireEvent.keyDown(messageField(), { key: "ArrowRight" })).toBe(true);
+    expect(messageField().value).toBe("x");
+    await user.keyboard("{Backspace}");
+    expect(messageField().value).toBe("");
+    await vi.waitFor(() => expect(shown()).toBe("Run the testsTab"));
+
+    await user.keyboard("{Escape}");
+    expect(shown()).toBeNull();
+    expect(messageField().placeholder).toBe("Send a message");
+    await user.keyboard("{Tab}");
+    expect(messageField().value).toBe("");
+  });
+});
+
+describe("quote reply", () => {
+  async function setup() {
+    const source = createMockSource({
+      projects: [project("p1")],
+      sessions: [session("a"), session("b")],
+      timelines: { a: [userItem(1, "First\nSecond"), agentItem(2, "A **small** example.")] },
+    });
+    const send = vi.spyOn(source, "send");
+    const { user } = renderApp({ source });
+    await openSession("a");
+    const reply = () =>
+      within(screen.getByRole("article", { name: "You" })).getByRole("button", {
+        name: "Quote reply",
+      });
+    return { send, user, reply };
+  }
+
+  test("quote reply keeps the typed text, focuses the field, comes back separately after a failed delivery, and sends a Markdown quote", async () => {
+    expect(quotedReply("one\r\n\r\ntwo", "yes")).toBe("> one\n> \n> two\n\nyes");
+    const { send, user, reply } = await setup();
+    await user.type(messageField(), "My reply");
+    await user.click(reply());
+    expect(document.activeElement).toBe(messageField());
+    expect(messageField().value).toBe("My reply");
+    expect(screen.getByRole("group", { name: "Quoted message" }).textContent).toBe("First\nSecond");
+    expect(send).not.toHaveBeenCalled();
+
+    send.mockResolvedValueOnce(failed("Try later", "busy"));
+    await user.keyboard("{Enter}");
+    await screen.findByText("Try later");
+    expect(messageField().value).toBe("My reply");
+    expect(screen.getByRole("group", { name: "Quoted message" }).textContent).toBe("First\nSecond");
+
+    await user.click(messageField());
+    await user.keyboard("{Enter}");
+    expect(send).toHaveBeenLastCalledWith("a", "> First\n> Second\n\nMy reply", "start");
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("article", { name: "You" })[1]?.querySelector("blockquote")
+          ?.textContent,
+      ).toContain("Second"),
+    );
+    expect(screen.queryByRole("button", { name: "Remove quote" })).toBeNull();
+  });
+
+  test("selection quotes only the excerpt and removal keeps the draft across navigation", async () => {
+    const { user, send } = await setup();
+    await user.type(messageField(), "My draft");
+    const part = screen.getByText("small");
+    const range = document.createRange();
+    range.selectNodeContents(part);
+    const selection = document.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    fireEvent.pointerUp(part, { button: 0 });
+    expect(screen.getByRole("group", { name: "Quoted message" }).textContent).toBe("small");
+    selection.removeAllRanges();
+    await openSession("b");
+    expect(screen.queryByRole("group", { name: "Quoted message" })).toBeNull();
+    await openSession("a");
+    await user.click(screen.getByRole("button", { name: "Remove quote" }));
+    expect(messageField().value).toBe("My draft");
+    expect(screen.queryByRole("group", { name: "Quoted message" })).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("focus asked for before the composer is drawn", () => {
+  afterEach(() => {
+    resetComposerFocus();
+    document.body.replaceChildren();
+  });
+
+  function element<K extends keyof HTMLElementTagNameMap>(tag: K) {
+    return document.body.appendChild(document.createElement(tag));
+  }
+
+  test("goes to the composer from the element that asked", () => {
+    const opener = element("button");
+    opener.focus();
+    focusComposer("a");
+    const composer = element("textarea");
+    registerComposer("a", composer);
+    expect(document.activeElement).toBe(composer);
+  });
+
+  test("leaves focus where the person has since put it", () => {
+    const opener = element("button");
+    opener.focus();
+    focusComposer("a");
+    opener.remove();
+    const search = element("input");
+    search.focus();
+    const composer = element("textarea");
+    registerComposer("a", composer);
+    expect(document.activeElement).toBe(search);
+    registerComposer("a", null);
+    registerComposer("a", composer);
+    expect(document.activeElement).toBe(search);
+  });
+});

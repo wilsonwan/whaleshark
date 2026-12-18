@@ -1,0 +1,653 @@
+import type { DatabaseSync } from "node:sqlite";
+import { applicationId } from "./database.ts";
+
+/**
+ * Its body runs inside the transaction that applies every pending migration, and may run SQL and
+ * code against the open database. It never opens a file outside the database and never starts a
+ * process.
+ */
+export interface Migration {
+  /** Its place in the list, from 1, without gaps. The database's version is the last one applied. */
+  number: number;
+  /** What it does, for the log. */
+  name: string;
+  /** A body that returns a promise anyway fails. */
+  run(db: DatabaseSync): undefined;
+}
+
+export const scheduleCheckMigration = 27;
+
+/** Every migration this server knows, in order. Fixed at build time. */
+export const migrations: readonly Migration[] = [
+  {
+    number: 1,
+    name: "mark the database as Whaleshark's",
+    run(db) {
+      db.exec(`PRAGMA application_id = ${applicationId}`);
+    },
+  },
+  {
+    number: 2,
+    name: "add the projects table",
+    run(db) {
+      db.exec(`
+        CREATE TABLE projects (
+          id TEXT NOT NULL PRIMARY KEY,
+          name TEXT NOT NULL,
+          path TEXT NOT NULL UNIQUE
+        ) STRICT
+      `);
+    },
+  },
+  {
+    number: 3,
+    name: "add the sessions and timeline tables",
+    run(db) {
+      db.exec(`
+        CREATE TABLE sessions (
+          id TEXT NOT NULL PRIMARY KEY,
+          project_id TEXT NOT NULL REFERENCES projects (id),
+          agent TEXT NOT NULL,
+          title TEXT NOT NULL,
+          state TEXT NOT NULL,
+          created INTEGER NOT NULL,
+          last_activity INTEGER NOT NULL,
+          seq INTEGER NOT NULL
+        ) STRICT;
+        CREATE INDEX sessions_project ON sessions (project_id);
+        CREATE TABLE timeline_items (
+          session_id TEXT NOT NULL REFERENCES sessions (id),
+          seq INTEGER NOT NULL,
+          id TEXT NOT NULL,
+          rev INTEGER NOT NULL,
+          open INTEGER NOT NULL,
+          body TEXT NOT NULL,
+          PRIMARY KEY (session_id, seq),
+          UNIQUE (session_id, id)
+        ) STRICT;
+        CREATE INDEX timeline_items_open ON timeline_items (session_id) WHERE open = 1;
+      `);
+    },
+  },
+  {
+    number: 4,
+    name: "index the timeline by rev",
+    run(db) {
+      db.exec("CREATE INDEX timeline_items_rev ON timeline_items (session_id, rev)");
+    },
+  },
+  {
+    number: 5,
+    name: "add the agent's reference to sessions",
+    run(db) {
+      db.exec("ALTER TABLE sessions ADD COLUMN agent_reference TEXT");
+    },
+  },
+  {
+    number: 6,
+    name: "add project trust, session modes and the settings table",
+    run(db) {
+      db.exec(`
+        ALTER TABLE projects ADD COLUMN trust TEXT NOT NULL DEFAULT 'ask';
+        ALTER TABLE sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'full-access';
+        CREATE TABLE settings (name TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL) STRICT;
+      `);
+    },
+  },
+  {
+    number: 7,
+    name: "add the follow-up queue",
+    run(db) {
+      db.exec(`
+        ALTER TABLE sessions ADD COLUMN queue_version INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE queue_entries (
+          session_id TEXT NOT NULL REFERENCES sessions (id),
+          id TEXT NOT NULL,
+          position INTEGER NOT NULL,
+          kind TEXT NOT NULL,
+          text TEXT NOT NULL,
+          at INTEGER NOT NULL,
+          PRIMARY KEY (session_id, id)
+        ) STRICT;
+      `);
+    },
+  },
+  {
+    number: 8,
+    name: "add the model, the thinking level and the context figure to sessions",
+    run(db) {
+      db.exec(`
+        ALTER TABLE sessions ADD COLUMN model TEXT;
+        ALTER TABLE sessions ADD COLUMN thinking_level TEXT;
+        ALTER TABLE sessions ADD COLUMN context_used INTEGER;
+        ALTER TABLE sessions ADD COLUMN context_limit INTEGER;
+      `);
+    },
+  },
+  {
+    number: 9,
+    name: "add the worktree settings of projects",
+    run(db) {
+      db.exec(`
+        ALTER TABLE projects ADD COLUMN copy_ignored TEXT NOT NULL DEFAULT '[".env",".env.*"]';
+        ALTER TABLE projects ADD COLUMN worktree_by_default INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE projects ADD COLUMN default_base TEXT;
+      `);
+    },
+  },
+  {
+    number: 10,
+    name: "add read marks, pins, snoozes, archiving and the user's titles to sessions",
+    run(db) {
+      db.exec(`
+        ALTER TABLE sessions ADD COLUMN title_by_user INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE sessions ADD COLUMN unread_by TEXT;
+        ALTER TABLE sessions ADD COLUMN unread_seq INTEGER;
+        ALTER TABLE sessions ADD COLUMN pinned_at INTEGER;
+        ALTER TABLE sessions ADD COLUMN snoozed_until INTEGER;
+        ALTER TABLE sessions ADD COLUMN archived_at INTEGER;
+        CREATE INDEX sessions_archived ON sessions (archived_at, id) WHERE archived_at IS NOT NULL;
+        CREATE INDEX sessions_snoozed ON sessions (snoozed_until) WHERE snoozed_until IS NOT NULL;
+      `);
+    },
+  },
+  {
+    number: 11,
+    name: "add the attachments table",
+    run(db) {
+      db.exec(`
+        CREATE TABLE attachments (
+          id TEXT NOT NULL PRIMARY KEY,
+          kind TEXT NOT NULL,
+          name TEXT NOT NULL,
+          size INTEGER NOT NULL,
+          media_type TEXT,
+          file TEXT NOT NULL,
+          state TEXT NOT NULL,
+          since INTEGER NOT NULL,
+          session_id TEXT,
+          entry_id TEXT,
+          position INTEGER
+        ) STRICT;
+        CREATE INDEX attachments_entry ON attachments (session_id, entry_id) WHERE entry_id IS NOT NULL;
+        CREATE INDEX attachments_since ON attachments (state, since);
+      `);
+    },
+  },
+  {
+    number: 12,
+    name: "add the worktrees of sessions",
+    run(db) {
+      db.exec(`
+        CREATE TABLE worktrees (
+          id TEXT NOT NULL PRIMARY KEY,
+          project_id TEXT NOT NULL REFERENCES projects (id),
+          session_id TEXT REFERENCES sessions (id),
+          repository TEXT NOT NULL,
+          folder TEXT NOT NULL,
+          session_folder TEXT NOT NULL,
+          branch TEXT NOT NULL,
+          base TEXT NOT NULL,
+          base_commit TEXT NOT NULL,
+          state TEXT NOT NULL,
+          created INTEGER NOT NULL,
+          removed INTEGER
+        ) STRICT;
+        CREATE INDEX worktrees_state ON worktrees (state);
+        CREATE UNIQUE INDEX worktrees_folder ON worktrees (folder) WHERE state <> 'removed';
+        CREATE UNIQUE INDEX worktrees_branch ON worktrees (repository, branch) WHERE state <> 'removed';
+        ALTER TABLE sessions ADD COLUMN worktree_id TEXT REFERENCES worktrees (id);
+      `);
+    },
+  },
+  {
+    number: 13,
+    name: "store pages with sessions",
+    run(db) {
+      db.exec(`
+        CREATE TABLE pages (
+          id TEXT NOT NULL PRIMARY KEY,
+          session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          size INTEGER NOT NULL,
+          file TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          removed INTEGER NOT NULL
+        ) STRICT;
+        CREATE INDEX pages_session ON pages (session_id, created_at);
+        CREATE INDEX pages_oldest ON pages (updated_at) WHERE removed = 0;
+      `);
+    },
+  },
+  {
+    number: 14,
+    name: "store the machine's MCP servers and switches",
+    run(db) {
+      db.exec(`
+        CREATE TABLE mcp_servers (
+          id TEXT NOT NULL PRIMARY KEY,
+          name TEXT NOT NULL UNIQUE,
+          enabled INTEGER NOT NULL,
+          transport TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        ) STRICT;
+        CREATE TABLE mcp_switches (
+          server TEXT NOT NULL REFERENCES mcp_servers (id) ON DELETE CASCADE,
+          scope TEXT NOT NULL,
+          id TEXT NOT NULL,
+          switched_on INTEGER NOT NULL,
+          PRIMARY KEY (server, scope, id)
+        ) STRICT;
+      `);
+    },
+  },
+  {
+    number: 15,
+    name: "record usage by turn and model",
+    run(db) {
+      db.exec(`
+        ALTER TABLE sessions ADD COLUMN usage_so_far TEXT;
+        CREATE TABLE usage (
+          id INTEGER PRIMARY KEY,
+          session_id TEXT NOT NULL REFERENCES sessions (id),
+          project_id TEXT NOT NULL REFERENCES projects (id),
+          agent TEXT NOT NULL,
+          turn_seq INTEGER NOT NULL,
+          at INTEGER,
+          model TEXT,
+          input ANY NOT NULL,
+          output ANY NOT NULL,
+          cache_read ANY NOT NULL,
+          cache_write ANY NOT NULL,
+          reasoning ANY,
+          cost_micros ANY
+        ) STRICT;
+        CREATE UNIQUE INDEX usage_turn ON usage (session_id, turn_seq, ifnull(model, ''));
+        CREATE INDEX usage_at ON usage (at, id);
+        CREATE INDEX usage_pending ON usage (session_id) WHERE at IS NULL;
+      `);
+    },
+  },
+  {
+    number: 16,
+    name: "store personal and project dictation word lists",
+    run(db) {
+      db.exec(`
+        CREATE TABLE word_list_terms (
+          id TEXT NOT NULL PRIMARY KEY,
+          project_id TEXT REFERENCES projects (id) ON DELETE CASCADE,
+          term TEXT NOT NULL,
+          term_key TEXT NOT NULL,
+          heard_as TEXT NOT NULL,
+          updated INTEGER NOT NULL
+        ) STRICT;
+        CREATE UNIQUE INDEX word_list_spelling ON word_list_terms (ifnull(project_id, ''), term_key);
+        CREATE INDEX word_list_project ON word_list_terms (project_id);
+      `);
+    },
+  },
+  {
+    number: 17,
+    name: "link sessions to pull requests",
+    run(db) {
+      db.exec(`
+        CREATE TABLE session_pull_requests (
+          session_id TEXT PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE,
+          forge TEXT NOT NULL,
+          host TEXT NOT NULL,
+          owner TEXT NOT NULL,
+          name TEXT NOT NULL,
+          number INTEGER NOT NULL,
+          url TEXT,
+          title TEXT NOT NULL,
+          state TEXT NOT NULL,
+          head TEXT NOT NULL,
+          base TEXT NOT NULL,
+          head_commit TEXT NOT NULL,
+          checks TEXT NOT NULL,
+          linked_by TEXT NOT NULL,
+          linked_at INTEGER NOT NULL,
+          checked_at INTEGER NOT NULL,
+          summary TEXT GENERATED ALWAYS AS (json_object(
+            'number', number, 'state', state, 'checks', json_extract(checks, '$.summary'),
+            'failed', min(99999, json_extract(checks, '$.counts.failed')),
+            'pending', min(99999, json_extract(checks, '$.counts.pending'))
+          )) STORED
+        ) STRICT;
+      `);
+    },
+  },
+  {
+    number: 18,
+    name: "record which session started a session",
+    run(db) {
+      db.exec(`
+        ALTER TABLE sessions ADD COLUMN started_by TEXT REFERENCES sessions (id);
+        CREATE INDEX last_agent_message ON timeline_items (session_id, seq DESC)
+          WHERE json_extract(body, '$.kind') = 'agent';
+      `);
+    },
+  },
+  {
+    number: 19,
+    name: "continue sessions after a plan limit resets",
+    run(db) {
+      db.exec(`
+        ALTER TABLE sessions ADD COLUMN continue_at INTEGER;
+        ALTER TABLE sessions ADD COLUMN continue_count INTEGER NOT NULL DEFAULT 0;
+        CREATE INDEX sessions_continue ON sessions(continue_at) WHERE continue_at IS NOT NULL;
+      `);
+    },
+  },
+  {
+    number: 20,
+    name: "record the sender, permission ceiling and hops of queued messages",
+    run(db) {
+      db.exec(`
+        ALTER TABLE queue_entries ADD COLUMN sender TEXT REFERENCES sessions (id);
+        ALTER TABLE queue_entries ADD COLUMN ceiling TEXT;
+        ALTER TABLE queue_entries ADD COLUMN hops INTEGER;
+      `);
+    },
+  },
+  {
+    number: 21,
+    name: "record the end of a worktree's last turn",
+    run(db) {
+      db.exec("ALTER TABLE worktrees ADD COLUMN last_turn_end INTEGER");
+      db.prepare(`
+        UPDATE worktrees SET last_turn_end = CASE
+          WHEN s.state = 'done' THEN ?
+          ELSE (SELECT json_extract(body, '$.time') FROM timeline_items
+                WHERE session_id = s.id AND json_extract(body, '$.kind') = 'turn-end'
+                ORDER BY seq DESC LIMIT 1)
+        END
+        FROM sessions s WHERE s.worktree_id = worktrees.id AND s.id = worktrees.session_id
+          AND s.state IN ('done', 'stopped', 'error')
+      `).run(Date.now());
+    },
+  },
+  {
+    number: 22,
+    name: "record subagent parents and groups of archived sessions",
+    run(db) {
+      db.exec(`
+        ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions (id);
+        CREATE INDEX session_children ON sessions (parent_id, created DESC, id DESC);
+        ALTER TABLE sessions ADD COLUMN archive_group TEXT;
+        ALTER TABLE timeline_items ADD COLUMN child_id TEXT REFERENCES sessions (id);
+        CREATE TABLE pending_subagent_reports (
+          id TEXT PRIMARY KEY,
+          parent_id TEXT NOT NULL REFERENCES sessions (id),
+          notice TEXT NOT NULL
+        ) STRICT;
+      `);
+    },
+  },
+  {
+    number: 23,
+    name: "keep a pending handover and index the first user message",
+    run(db) {
+      db.exec(`
+        ALTER TABLE sessions ADD COLUMN pending_handover INTEGER;
+        CREATE INDEX first_user_message ON timeline_items (session_id, seq)
+          WHERE json_extract(body, '$.kind') = 'user';
+      `);
+    },
+  },
+  {
+    number: 24,
+    name: "keep schedules, their runs and scheduled message origins",
+    run(db) {
+      db.exec(`
+        ALTER TABLE sessions ADD COLUMN schedule_id TEXT;
+        ALTER TABLE queue_entries ADD COLUMN schedule_id TEXT;
+        CREATE TABLE schedules (
+          id TEXT PRIMARY KEY,
+          definition TEXT NOT NULL,
+          creator TEXT,
+          enabled INTEGER NOT NULL,
+          next_due_at INTEGER,
+          updated_at INTEGER NOT NULL,
+          disabled_reason TEXT
+        ) STRICT, WITHOUT ROWID;
+        CREATE INDEX schedules_due ON schedules (next_due_at) WHERE next_due_at IS NOT NULL;
+        CREATE TABLE schedule_claims (
+          schedule TEXT NOT NULL REFERENCES schedules (id) ON DELETE CASCADE,
+          due_at INTEGER NOT NULL,
+          PRIMARY KEY (schedule, due_at)
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE schedule_runs (
+          sequence INTEGER PRIMARY KEY,
+          id TEXT UNIQUE NOT NULL,
+          schedule TEXT NOT NULL REFERENCES schedules (id) ON DELETE CASCADE,
+          due_at INTEGER NOT NULL,
+          started_at INTEGER NOT NULL,
+          ended_at INTEGER,
+          outcome TEXT NOT NULL,
+          session TEXT,
+          reason TEXT,
+          manual INTEGER NOT NULL
+        ) STRICT;
+        CREATE UNIQUE INDEX timed_runs ON schedule_runs (schedule, due_at) WHERE manual = 0;
+        CREATE INDEX schedule_history ON schedule_runs (schedule, sequence DESC);
+        CREATE INDEX pending_schedule_runs ON schedule_runs (schedule) WHERE ended_at IS NULL;
+      `);
+    },
+  },
+  {
+    number: 25,
+    name: "save unfinished moves into worktrees",
+    run(db) {
+      db.exec(`
+        CREATE TABLE worktree_move_deliveries (
+          run TEXT PRIMARY KEY,
+          definition TEXT NOT NULL
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE worktree_moves (
+          id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL REFERENCES sessions (id),
+          phase TEXT NOT NULL CHECK (phase IN ('saving','saved','applied','done','failed')),
+          saved TEXT NOT NULL,
+          displacement TEXT,
+          applied_files INTEGER NOT NULL DEFAULT 0,
+          applied_index INTEGER NOT NULL DEFAULT 0,
+          rolled_back INTEGER NOT NULL DEFAULT 0,
+          index_cleared INTEGER NOT NULL DEFAULT 0,
+          cleared INTEGER NOT NULL DEFAULT 0,
+          leftovers TEXT NOT NULL DEFAULT '[]'
+        ) STRICT;
+        CREATE INDEX project_worktrees ON worktrees (project_id, created DESC, id DESC)
+          WHERE session_id IS NOT NULL;
+      `);
+    },
+  },
+  {
+    number: 26,
+    name: "retain terminal jobs and queued job reports",
+    run(db) {
+      db.exec(`
+        ALTER TABLE queue_entries ADD COLUMN job_id TEXT;
+        CREATE TABLE terminal_jobs (
+          id TEXT PRIMARY KEY,
+          session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          created INTEGER NOT NULL,
+          state TEXT NOT NULL DEFAULT 'running',
+          ended INTEGER,
+          code INTEGER,
+          signal TEXT,
+          output TEXT,
+          had_secret INTEGER NOT NULL DEFAULT 0,
+          removed INTEGER NOT NULL DEFAULT 0,
+          closed INTEGER NOT NULL DEFAULT 0,
+          suppressed INTEGER NOT NULL DEFAULT 0,
+          told INTEGER NOT NULL DEFAULT 0
+        ) STRICT, WITHOUT ROWID;
+        CREATE INDEX session_jobs ON terminal_jobs(session, closed, ended, id);
+      `);
+    },
+  },
+  {
+    number: scheduleCheckMigration,
+    name: "store schedule check scripts, approval and results",
+    run(db) {
+      db.exec(`
+        ALTER TABLE schedules ADD COLUMN script TEXT;
+        ALTER TABLE schedules ADD COLUMN script_approved INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE schedule_runs ADD COLUMN check_result TEXT;
+      `);
+    },
+  },
+  {
+    number: 28,
+    name: "watch linked pull requests",
+    run(db) {
+      db.exec(`
+      ALTER TABLE queue_entries ADD COLUMN watch_number TEXT;
+      CREATE TABLE pull_request_watches (
+        session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+        data TEXT NOT NULL,
+        summary TEXT NOT NULL
+      ) STRICT, WITHOUT ROWID;
+      CREATE TRIGGER remove_pull_watch AFTER DELETE ON session_pull_requests
+        WHEN NOT EXISTS (SELECT 1 FROM session_pull_requests WHERE session_id=OLD.session_id)
+        BEGIN DELETE FROM pull_request_watches WHERE session=OLD.session_id; END;
+    `);
+    },
+  },
+  {
+    number: 29,
+    name: "keep the favorite models",
+    run(db) {
+      db.exec(`
+        CREATE TABLE favorite_models (
+          position INTEGER PRIMARY KEY AUTOINCREMENT,
+          agent TEXT NOT NULL,
+          model TEXT NOT NULL,
+          name TEXT NOT NULL,
+          provider TEXT,
+          UNIQUE (agent, model)
+        ) STRICT;
+      `);
+    },
+  },
+  {
+    number: 30,
+    name: "keep each session's plan",
+    run(db) {
+      db.exec(`ALTER TABLE sessions ADD COLUMN plan TEXT;`);
+    },
+  },
+  {
+    number: 31,
+    name: "keep the forge item a session was started from",
+    run(db) {
+      db.exec(`
+        CREATE TABLE session_forge_items (
+          session_id TEXT PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE,
+          kind TEXT NOT NULL,
+          number INTEGER NOT NULL,
+          created INTEGER NOT NULL
+        ) STRICT;
+        CREATE INDEX session_forge_items_item ON session_forge_items (kind, number);
+      `);
+    },
+  },
+  {
+    number: 32,
+    name: "keep when each pull request was last seen",
+    run(db) {
+      db.exec(`
+        CREATE TABLE forge_seen (
+          forge TEXT NOT NULL,
+          host TEXT NOT NULL COLLATE NOCASE,
+          owner TEXT NOT NULL COLLATE NOCASE,
+          name TEXT NOT NULL COLLATE NOCASE,
+          number INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (forge, host, owner, name, number)
+        ) STRICT;
+      `);
+    },
+  },
+  {
+    number: 33,
+    name: "add the environment variables of projects",
+    run(db) {
+      db.exec(`ALTER TABLE projects ADD COLUMN env TEXT NOT NULL DEFAULT '[]';`);
+    },
+  },
+  {
+    number: 34,
+    name: "keep removed projects and the usage of removed sessions",
+    run(db) {
+      db.exec(`
+        CREATE TABLE projects_kept (
+          id TEXT NOT NULL PRIMARY KEY,
+          name TEXT NOT NULL,
+          path TEXT NOT NULL,
+          trust TEXT NOT NULL DEFAULT 'ask',
+          copy_ignored TEXT NOT NULL DEFAULT '[".env",".env.*"]',
+          worktree_by_default INTEGER NOT NULL DEFAULT 0,
+          default_base TEXT,
+          env TEXT NOT NULL DEFAULT '[]',
+          removed_at INTEGER
+        ) STRICT;
+        INSERT INTO projects_kept (id, name, path, trust, copy_ignored, worktree_by_default,
+          default_base, env)
+          SELECT id, name, path, trust, copy_ignored, worktree_by_default, default_base, env
+          FROM projects ORDER BY rowid;
+        DROP TABLE projects;
+        ALTER TABLE projects_kept RENAME TO projects;
+        CREATE UNIQUE INDEX projects_path ON projects (path) WHERE removed_at IS NULL;
+        CREATE TABLE usage_kept (
+          id INTEGER PRIMARY KEY,
+          session_id TEXT NOT NULL,
+          project_id TEXT NOT NULL REFERENCES projects (id),
+          agent TEXT NOT NULL,
+          turn_seq INTEGER NOT NULL,
+          at INTEGER,
+          model TEXT,
+          input ANY NOT NULL,
+          output ANY NOT NULL,
+          cache_read ANY NOT NULL,
+          cache_write ANY NOT NULL,
+          reasoning ANY,
+          cost_micros ANY
+        ) STRICT;
+        INSERT INTO usage_kept SELECT id, session_id, project_id, agent, turn_seq, at, model, input,
+          output, cache_read, cache_write, reasoning, cost_micros FROM usage;
+        DROP TABLE usage;
+        ALTER TABLE usage_kept RENAME TO usage;
+        CREATE UNIQUE INDEX usage_turn ON usage (session_id, turn_seq, ifnull(model, ''));
+        CREATE INDEX usage_at ON usage (at, id);
+        CREATE INDEX usage_pending ON usage (session_id) WHERE at IS NULL;
+        CREATE TABLE removed_sessions (
+          id TEXT NOT NULL PRIMARY KEY,
+          agent TEXT NOT NULL,
+          agent_reference TEXT,
+          title TEXT NOT NULL
+        ) STRICT, WITHOUT ROWID;
+      `);
+    },
+  },
+];
+
+/**
+ * The version a list brings a database to: the number of its last migration. It throws when the
+ * list is empty or its numbers do not run from 1 without gaps, which is a mistake in the code.
+ */
+export function latestVersion(list: readonly Migration[]): number {
+  if (list.length === 0) throw new Error("The list of migrations is empty");
+  list.forEach((migration, index) => {
+    if (migration.number !== index + 1) {
+      throw new Error(
+        `Migration ${migration.number} is at place ${index + 1} in the list: numbers must run from 1 without gaps`,
+      );
+    }
+  });
+  return list.length;
+}

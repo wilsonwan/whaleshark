@@ -1,0 +1,279 @@
+import {
+  errorCode,
+  type FilesFindResult,
+  type FilesListResult,
+  type FilesReadResult,
+  type FilesSearchResult,
+  type GitTarget,
+  type ParsedParams,
+} from "@whaleshark/protocol";
+import { isSystemError } from "./exit.ts";
+import { Abandoned, FileCall, filesTimeLimitMs, privateDataPath } from "./files-call.ts";
+import { FileListings } from "./files-find.ts";
+import { bestMatches } from "./files-find-match.ts";
+import { listFolder } from "./files-list.ts";
+import { readFile, readHtmlFile } from "./files-read.ts";
+import { searchFolder, searchTimedOutMessage, searchTimeLimitMs } from "./files-search.ts";
+import { systemFiles, type FilesSystem } from "./files-system.ts";
+import type { RunGit } from "./git-run.ts";
+import { quote } from "./log.ts";
+import { MethodError } from "./method-error.ts";
+import type { SessionClock } from "./timeline.ts";
+
+export const maxRunningFileCalls = 8;
+export const maxWaitingFileCalls = 64;
+
+export interface FilesOptions {
+  dataDir: string;
+  folder: (target: GitTarget) => Promise<{ path: string; worktree: boolean }>;
+  runGit: RunGit;
+  clock: SessionClock;
+  log: (line: string) => void;
+  system?: FilesSystem;
+}
+
+type FilesMethod = "files.list" | "files.read" | "files.search" | "files.find" | "show_page";
+
+interface CallSettings {
+  timeLimitMs: number;
+  timedOutMessage: string;
+  unloggedCode: string;
+  signal?: AbortSignal;
+}
+
+/**
+ * At most 8 calls run at a time over all connections, and 64 wait in the order they arrived; one
+ * more fails at once with `files_busy`. Each call gets `timed_out` 10 seconds after it arrived,
+ * 15 for a search, whether it waited or ran. One that times out while waiting never starts; one
+ * that times out while running starts no further file system call or Git command, and keeps its
+ * place until the call it was waiting on returns. A search keeps its place only until it has
+ * opened its folder, and Git runs it after that. A search that its signal ends fails with the
+ * signal's reason, in the same way.
+ */
+export class Files {
+  #options: FilesOptions;
+  #system: FilesSystem;
+  #running = 0;
+  #waiting = new Set<() => void>();
+  #listings: FileListings;
+
+  constructor(options: FilesOptions) {
+    this.#options = options;
+    this.#system = options.system ?? systemFiles;
+    this.#listings = new FileListings(options.clock);
+  }
+
+  get heldListings(): number {
+    return this.#listings.size;
+  }
+
+  forget(folder: string): void {
+    this.#listings.forget(folder);
+  }
+
+  get running(): number {
+    return this.#running;
+  }
+
+  get waiting(): number {
+    return this.#waiting.size;
+  }
+
+  list(params: ParsedParams<"files.list">): Promise<FilesListResult> {
+    return this.#call(
+      "files.list",
+      params.target,
+      {
+        timeLimitMs: filesTimeLimitMs,
+        timedOutMessage: "The folder took longer than 10 seconds to list.",
+        unloggedCode: errorCode.notFound,
+      },
+      async (call, subject) => {
+        const listing = await listFolder(call, params.path);
+        if (listing.unknownMarks !== undefined) {
+          this.#options.log(`${subject} could not read the ignored files: ${listing.unknownMarks}`);
+        }
+        return listing.result;
+      },
+    );
+  }
+
+  read(params: ParsedParams<"files.read">, maxBytes?: number): Promise<FilesReadResult> {
+    return this.#call(
+      "files.read",
+      params.target,
+      {
+        timeLimitMs: filesTimeLimitMs,
+        timedOutMessage: "The file took longer than 10 seconds to read.",
+        unloggedCode: errorCode.notFound,
+      },
+      (call) => readFile(call, params, maxBytes),
+    );
+  }
+
+  readPage(session: string, path: string, signal: AbortSignal): Promise<string> {
+    return this.#call(
+      "show_page",
+      { session },
+      {
+        timeLimitMs: filesTimeLimitMs,
+        timedOutMessage: "The file took longer than 10 seconds to read.",
+        unloggedCode: errorCode.notFound,
+        signal,
+      },
+      (call) => readHtmlFile(call, path),
+    );
+  }
+
+  search(params: ParsedParams<"files.search">, signal: AbortSignal): Promise<FilesSearchResult> {
+    return this.#call(
+      "files.search",
+      params.target,
+      {
+        timeLimitMs: searchTimeLimitMs,
+        timedOutMessage: searchTimedOutMessage,
+        unloggedCode: errorCode.superseded,
+        signal,
+      },
+      (call, _subject, release) => searchFolder(call, params, signal, release),
+    );
+  }
+
+  find(params: ParsedParams<"files.find">): Promise<FilesFindResult> {
+    return this.#call(
+      "files.find",
+      params.target,
+      {
+        timeLimitMs: filesTimeLimitMs,
+        timedOutMessage: "The folder took longer than 10 seconds to list.",
+        unloggedCode: errorCode.notFound,
+      },
+      async (call, subject) => {
+        const listing = await this.#listings.get(call, (reason) =>
+          this.#options.log(`${subject} listed the folder without Git: ${reason}`),
+        );
+        return { paths: bestMatches(listing.paths, params.query), complete: listing.complete };
+      },
+    );
+  }
+
+  #call<T>(
+    method: FilesMethod,
+    target: GitTarget,
+    settings: CallSettings,
+    work: (call: FileCall, subject: string, release: () => void) => Promise<T>,
+  ): Promise<T> {
+    const { clock, log } = this.#options;
+    const { signal } = settings;
+    const startedAt = clock.now();
+    const kind = target.project === undefined ? "session" : "project";
+    const subject = `${method} on ${kind} ${quote(target.project ?? target.session ?? "", 200)}`;
+    return new Promise<T>((resolve, reject) => {
+      let settled = false;
+      const fail = (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        const code = error instanceof MethodError ? error.code : errorCode.internal;
+        if (code !== settings.unloggedCode) {
+          log(`${subject} failed with ${code} after ${clock.now() - startedAt} ms`);
+        }
+        reject(error);
+      };
+      if (signal?.aborted) {
+        fail(signal.reason);
+        return;
+      }
+      if (this.#running >= maxRunningFileCalls && this.#waiting.size >= maxWaitingFileCalls) {
+        fail(
+          new MethodError(
+            errorCode.filesBusy,
+            "The server is reading too many files at once. Try again in a moment.",
+          ),
+        );
+        return;
+      }
+      const abandon = { abandoned: false };
+      const finish = () => {
+        clock.clearTimeout(timer);
+        signal?.removeEventListener("abort", end);
+      };
+      const start = () => {
+        this.#waiting.delete(start);
+        this.#running++;
+        let held = true;
+        const release = () => {
+          if (!held) return;
+          held = false;
+          this.#running--;
+          this.#startNext();
+        };
+        this.#run(target, startedAt, abandon)
+          .then((call) => work(call, subject, release))
+          .then(
+            (value) => {
+              settled = true;
+              finish();
+              resolve(value);
+            },
+            (error: unknown) => {
+              finish();
+              fail(error);
+            },
+          )
+          .finally(release);
+      };
+      const abandonWith = (error: unknown) => {
+        abandon.abandoned = true;
+        this.#waiting.delete(start);
+        finish();
+        fail(error);
+      };
+      const end = () => abandonWith(signal?.reason);
+      const timer = clock.setTimeout(
+        () => abandonWith(new MethodError(errorCode.timedOut, settings.timedOutMessage)),
+        settings.timeLimitMs,
+      );
+      signal?.addEventListener("abort", end, { once: true });
+      if (this.#running < maxRunningFileCalls) start();
+      else this.#waiting.add(start);
+    });
+  }
+
+  #startNext(): void {
+    const next = this.#waiting.values().next();
+    if (!next.done && this.#running < maxRunningFileCalls) next.value();
+  }
+
+  async #run(
+    target: GitTarget,
+    startedAt: number,
+    abandon: { abandoned: boolean },
+  ): Promise<FileCall> {
+    const { path: folder, worktree } = await this.#options.folder(target);
+    if (abandon.abandoned) throw new Abandoned("The call timed out");
+    let root: Buffer;
+    try {
+      root = await this.#system.realPath(Buffer.from(folder));
+    } catch (error) {
+      if (isSystemError(error) && (error.code === "EACCES" || error.code === "EPERM")) {
+        throw new MethodError(
+          errorCode.permissionDenied,
+          "The server cannot enter the working folder.",
+        );
+      }
+      if (isSystemError(error)) {
+        throw new MethodError(errorCode.notFound, "The working folder no longer exists.");
+      }
+      throw error;
+    }
+    const { dataDir } = this.#options;
+    return new FileCall({
+      root,
+      dataPath: privateDataPath(root.toString(), dataDir, worktree ? folder : undefined),
+      system: this.#system,
+      runGit: this.#options.runGit,
+      startedAt,
+      abandon,
+    });
+  }
+}

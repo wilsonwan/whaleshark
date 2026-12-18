@@ -1,0 +1,64 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class WorktreesTest {
+    private val examples =
+        ExportedExamples.root.obj("methods").obj("worktrees.bases").objects("result")
+
+    @Test
+    fun basesSayWhatIsCheckedOutAndWhatTheServerWouldTake() {
+        val (full, empty) = examples.map(SessionMethods.bases::result)
+        assertEquals(Checkout("main", "4f2a9c1"), full.current)
+        assertEquals(listOf(Base.Local("main"), Base.Local("ws/fix-login")), full.local)
+        assertEquals(Base.Remote("origin", "main"), full.default)
+        assertTrue(full.offers(Base.Current))
+        assertTrue(full.offers(Base.Remote("origin", "release/1.2", fetch = false)))
+        assertFalse(full.offers(Base.Local("gone")))
+        assertEquals(Checkout(null, null), empty.current)
+        assertFalse(empty.offers(Base.Current))
+        assertTrue(empty.worktreeByDefault)
+        assertTrue(empty.truncated)
+    }
+
+    @Test
+    fun aBaseOfAnUnknownKindIsRefused() {
+        val raw = examples.first()
+        val other = raw.with("default", buildJsonObject { put("kind", "tag") })
+        assertThrows(JsonReadException::class.java) { SessionMethods.bases.result(other) }
+        assertThrows(JsonReadException::class.java) {
+            SessionMethods.bases.result(raw.with("current", JsonNull))
+        }
+    }
+
+    @Test
+    fun aStartCarriesTheBaseOfItsWorktree() {
+        fun sent(base: Base?) = startSession("p", "fake", worktree = base).params["worktree"]
+        assertEquals(null, sent(null))
+        assertEquals(
+            buildJsonObject { putJsonObject("base") { put("kind", "current") } },
+            sent(Base.Current),
+        )
+        assertEquals(
+            buildJsonObject {
+                putJsonObject("base") {
+                    put("kind", "remote")
+                    put("remote", "origin")
+                    put("branch", "main")
+                    put("fetch", JsonPrimitive(false))
+                }
+            },
+            sent(Base.Remote("origin", "main", fetch = false)),
+        )
+        assertThrows(IllegalArgumentException::class.java) { sent(Base.Local("x".repeat(256))) }
+    }
+}

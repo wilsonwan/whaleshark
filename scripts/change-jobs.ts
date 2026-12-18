@@ -1,13 +1,134 @@
-export function jobsForPaths(paths: readonly string[] | undefined) {
-  if (!paths) return { lint: true, test: true, build: true };
-  const jobs = { lint: false, test: false, build: false };
+export interface PathJobs {
+  windows: boolean;
+  lint: boolean;
+  test: boolean;
+  build: boolean;
+  bundle: boolean;
+  package: boolean;
+  android: boolean;
+  release: boolean;
+}
+
+export function mergedJobFlags(jobs: PathJobs) {
+  return {
+    ...jobs,
+    build_job: jobs.lint || jobs.build,
+    package_job: jobs.package || jobs.bundle,
+    bundle_only: jobs.bundle && !jobs.package,
+  };
+}
+
+export function jobsForPaths(paths: readonly string[] | undefined): PathJobs {
+  if (!paths)
+    return {
+      windows: true,
+      lint: true,
+      test: true,
+      build: true,
+      bundle: true,
+      package: true,
+      android: true,
+      release: true,
+    };
+  const jobs = {
+    windows: false,
+    lint: false,
+    test: false,
+    build: false,
+    bundle: false,
+    android: false,
+    release: false,
+  };
   for (const path of paths) {
+    jobs.release ||= affectsRelease(path);
+    if (path.startsWith("apps/android/")) {
+      jobs.android = true;
+      jobs.test ||= path === "apps/android/version.txt";
+      continue;
+    }
+    jobs.android ||= affectsAndroid(path);
     if (path.endsWith(".md") || path === "LICENSE") continue;
+    jobs.windows ||= affectsWindows(path);
     jobs.lint = true;
     const config =
       !path.startsWith("apps/") || /(?:^|\/)(?:[^/]*config[^/]*|package\.json)$/.test(path);
     jobs.test ||= config || /\.[cm]?tsx?$/.test(path);
     jobs.build ||= config || path.startsWith("apps/");
+    jobs.bundle = jobs.build;
   }
-  return jobs;
+  return { ...jobs, package: jobs.build };
+}
+
+function releaseInput(path: string) {
+  return (
+    /^(?:package\.json|pnpm-(?:workspace|lock)\.yaml|\.node-version|\.npmrc)$/.test(path) ||
+    /^apps\/(desktop|server)\/package\.json$/.test(path) ||
+    /^\.github\/workflows\/(check|release|release-build|android-release)\.yml$/.test(path) ||
+    path.startsWith(".github/actions/install/") ||
+    /^scripts\/.*(release|set-version|signing|apk|android-setup|android-bounded-read)/.test(path) ||
+    path.startsWith("packages/server-release/") ||
+    path === "packages/protocol/src/server-version.ts"
+  );
+}
+
+function affectsRelease(path: string) {
+  return (
+    releaseInput(path) ||
+    path === "apps/desktop/askpass.json" ||
+    path === "scripts/windows-helper.ts" ||
+    path === "apps/android/app/src/main/AndroidManifest.xml" ||
+    path === "apps/desktop/src/carried-server.ts" ||
+    /^scripts\/.*(package|bundle|node-runtime|server-tarball|windows-build-id|askpass|android-sdk|gradle-wrapper|allow-electron-userns|change-jobs|changed-paths|changes)/.test(
+      path,
+    ) ||
+    /^apps\/android\/(version\.txt|signing-certificate\.txt|gradle\/.*|gradlew(?:\.bat)?|.*(?:\.gradle\.kts|gradle\.properties|\.pro)$)/.test(
+      path,
+    ) ||
+    /^apps\/desktop\/(release-key\.pub|assets\/|src\/(update\/|packager|bounded-file|setup\/release))/.test(
+      path,
+    ) ||
+    /^apps\/server\/(node-runtime\.json|src\/bundle\/)/.test(path) ||
+    /^(?:apps\/(?:desktop|server|web)\/)?(?:vite\.config\.ts|tsconfig[^/]*\.json|package\.json)$/.test(
+      path,
+    ) ||
+    /^packages\/(?:protocol|server-release)\/package\.json$/.test(path)
+  );
+}
+
+const androidInputs = new Set([
+  "scripts/check-gradle-wrapper.ts",
+  "scripts/gradle-wrapper-check.ts",
+  "scripts/gradle-wrapper-check.test.ts",
+  "apps/desktop/release-key.pub",
+  "apps/desktop/src/update/signature.ts",
+  "apps/desktop/src/update/signed-list.ts",
+]);
+
+function affectsAndroid(path: string) {
+  return (
+    path.startsWith("packages/protocol/src/") ||
+    releaseInput(path) ||
+    path === "apps/web/src/theme/tokens.css" ||
+    path.startsWith("scripts/android-") ||
+    path.startsWith("scripts/licences/") ||
+    path === "apps/web/src/licences/list.ts" ||
+    androidInputs.has(path)
+  );
+}
+
+function affectsWindows(path: string) {
+  return (
+    path.startsWith("apps/desktop/") ||
+    /^apps\/web\/src\/(desktop|connection|machines|settings)\//.test(path) ||
+    path === "apps/web/src/App.tsx" ||
+    path === "apps/web/package.json" ||
+    path === "apps/web/src/test/dom-setup.ts" ||
+    path.startsWith("packages/") ||
+    path.startsWith(".github/") ||
+    /^(scripts|tests)\/.*(windows|askpass|desktop-setup|change-jobs|changed-paths|changes)/.test(
+      path,
+    ) ||
+    (/^(package\.json|pnpm-.*\.yaml|\.node-version|\.npmrc|.*config[^/]*\.(ts|json))$/.test(path) &&
+      !path.includes("/"))
+  );
 }

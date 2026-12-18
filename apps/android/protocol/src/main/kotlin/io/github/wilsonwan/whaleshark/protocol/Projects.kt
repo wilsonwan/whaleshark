@@ -1,0 +1,262 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import java.util.Base64
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+
+data class Project(val id: String, val data: EntityData.Project)
+
+data class FolderEntry(
+    val name: String,
+    val git: Boolean,
+    val link: Boolean,
+    val readable: Boolean,
+    val project: String?,
+)
+
+data class FolderListing(
+    val path: String,
+    val parent: String?,
+    val home: String,
+    val project: String?,
+    val entries: List<FolderEntry>,
+    val truncated: Boolean,
+)
+
+internal fun readProjectResult(result: Fields): Project {
+    val project = result.fields("project")
+    return Project(project.text("id", Limits.MAX_ENTITY_ID_LENGTH), readProject(project))
+}
+
+private fun Fields.projectId() =
+    optional("project") { value, path -> readText(value, path, Limits.MAX_ENTITY_ID_LENGTH) }
+
+// The server's maxFoldersListed, independent of the protocol's frame limit.
+private const val MAX_FOLDERS = 2000
+
+internal fun readFolders(result: Fields): FolderListing {
+    val rows = result.array("entries")
+    val entries =
+        List(minOf(rows.size, MAX_FOLDERS)) { i ->
+            val path = "${result.at("entries")}[$i]"
+            val entry = Fields(readObject(rows[i], path), path)
+            FolderEntry(
+                entry.text("name", Limits.MAX_PATH_LENGTH),
+                entry.boolean("git"),
+                entry.boolean("link"),
+                entry.boolean("readable"),
+                entry.projectId(),
+            )
+        }
+    return FolderListing(
+        result.text("path", Limits.MAX_PATH_LENGTH),
+        result.orNull("parent") { value, path -> readText(value, path, Limits.MAX_PATH_LENGTH) },
+        result.text("home", Limits.MAX_PATH_LENGTH),
+        result.projectId(),
+        entries,
+        result.boolean("truncated") || rows.size > MAX_FOLDERS,
+    )
+}
+
+fun entryPath(folder: String, name: String) =
+    if (folder.endsWith('/')) folder + name else "$folder/$name"
+
+fun validClientPath(path: String) =
+    (path.startsWith('/') || path == "~" || path.startsWith("~/")) &&
+        '\u0000' !in path &&
+        path.codePointCount(0, path.length) <= Limits.MAX_PATH_LENGTH
+
+/** Removes the white space that the server's own trim removes. */
+internal fun String.trimmed() = trim {
+    it in '\t'..'\r' || it == '\uFEFF' || Character.isSpaceChar(it)
+}
+
+const val MAX_RENAME_INPUT = 1000
+
+fun projectName(input: String): String? {
+    if (input.codePointCount(0, input.length) > MAX_RENAME_INPUT) return null
+    val name = input.trimmed()
+    return name.takeIf {
+        it.codePointCount(0, it.length) in 1..Limits.MAX_PROJECT_NAME_LENGTH &&
+            it.none(Char::isISOControl)
+    }
+}
+
+fun listFolders(path: String? = null, hidden: Boolean? = null) =
+    SessionCall(
+        SessionMethods.folders,
+        buildJsonObject {
+            if (path != null) {
+                require(validClientPath(path))
+                put("path", path)
+            }
+            if (hidden != null) put("hidden", hidden)
+        },
+    )
+
+fun addProject(path: String) =
+    SessionCall(
+        SessionMethods.addProject,
+        buildJsonObject {
+            require(validClientPath(path))
+            put("path", path)
+        },
+    )
+
+fun renameProject(id: String, name: String) =
+    SessionCall(
+        SessionMethods.renameProject,
+        buildJsonObject {
+            put("id", entityId(id))
+            put("name", requireNotNull(projectName(name)))
+        },
+    )
+
+fun setProjectTrust(project: String, trust: ProjectTrust) =
+    SessionCall(
+        SessionMethods.setTrust,
+        buildJsonObject {
+            put("project", entityId(project))
+            put("trust", trust.wire)
+        },
+    )
+
+private val envName = Regex("[A-Za-z_][A-Za-z0-9_]{0,127}")
+
+fun validEnvName(name: String) = envName.matches(name)
+
+/** The protocol's maxAgentVariables, which also bounds a project's variables. */
+const val MAX_PROJECT_VARIABLES = 32
+
+/** The protocol's maxMcpSecretBytes, counted in UTF-8. */
+private const val MAX_SECRET_VALUE_BYTES = 16 * 1024
+
+/**
+ * A value the server saves as a secret: not empty, at most [MAX_SECRET_VALUE_BYTES] in UTF-8, and
+ * free of control characters but the tab, of unpaired surrogates and of line and paragraph
+ * separators.
+ */
+fun validSecretValue(value: String): Boolean {
+    if (value.isEmpty() || value.length > MAX_SECRET_VALUE_BYTES) return false
+    var index = 0
+    while (index < value.length) {
+        val char = value[index]
+        if (char.isHighSurrogate() && index + 1 < value.length && value[index + 1].isLowSurrogate())
+            index += 2
+        else if (
+            char.isSurrogate() ||
+                char != '\t' && Character.getType(char) == Character.CONTROL.toInt() ||
+                char == '\u2028' ||
+                char == '\u2029'
+        )
+            return false
+        else index++
+    }
+    return value.encodeToByteArray().size <= MAX_SECRET_VALUE_BYTES
+}
+
+/** Saves [value] as the secret variable [name] of [project]. A null value deletes it. */
+fun setProjectSecret(project: String, name: String, value: String?) =
+    SessionCall(
+        SessionMethods.setProjectSecret,
+        buildJsonObject {
+            require(validEnvName(name) && (value == null || validSecretValue(value)))
+            put("project", entityId(project))
+            put("name", name)
+            put("value", value)
+        },
+    )
+
+/** The image types the phone can draw, in the order it prefers them. */
+val projectIconTypes = listOf("image/png", "image/webp", "image/jpeg")
+
+/**
+ * A project's icon, of at most [ICON_BYTES] bytes. [data] is null when [version] is the one the
+ * phone holds already.
+ */
+class ProjectIconImage(val version: String, val type: String, val data: ByteArray?)
+
+/** Asks for the icon of [project]. The answer is null when it has none the phone can draw. */
+fun projectIcon(project: String, version: String? = null) =
+    SessionCall(
+        SessionMethods.projectIcon,
+        buildJsonObject {
+            put("project", entityId(project))
+            putJsonArray("types") { projectIconTypes.forEach(::add) }
+            version?.let {
+                require(it.length in 1..ICON_TEXT)
+                put("version", it)
+            }
+        },
+    )
+
+const val ICON_BYTES = 512 * 1024
+private const val ICON_TEXT = 64
+
+internal fun readProjectIcon(fields: Fields): ProjectIconImage? =
+    fields.nullable("icon") { value, path ->
+        val icon = Fields(readObject(value, path), path)
+        val data =
+            icon.optional("data") { encoded, at ->
+                val text = readString(encoded, at)
+                if (text.length > 4 * ((ICON_BYTES + 2) / 3)) invalid(at, "expected an icon")
+                runCatching { Base64.getDecoder().decode(text) }
+                    .getOrNull()
+                    ?.takeIf { it.isNotEmpty() && it.size <= ICON_BYTES }
+                    ?: invalid(at, "expected an icon")
+            }
+        ProjectIconImage(icon.text("version", ICON_TEXT), icon.text("type", ICON_TEXT), data)
+    }
+
+data class KeptWorktree(val folder: String, val branch: String)
+
+/** [listed] holds the first of the [count] worktrees, at most [MAX_KEPT_WORKTREES_LISTED]. */
+data class KeptWorktrees(val count: Long, val listed: List<KeptWorktree>)
+
+/**
+ * What removing a project would stop and delete. [sessions] counts archived ones too, [running] the
+ * sessions whose turn runs now, and [worktrees] the worktrees the removal deletes from disk.
+ */
+data class ProjectRemoval(
+    val sessions: Long,
+    val running: Long,
+    val terminals: Long,
+    val automations: Long,
+    val variables: Long,
+    val worktrees: Long,
+    val kept: KeptWorktrees,
+)
+
+const val MAX_KEPT_WORKTREES_LISTED = 50
+
+internal fun readKeptWorktrees(result: Fields): KeptWorktrees {
+    val kept = result.fields("kept")
+    return KeptWorktrees(
+        kept.count("count"),
+        kept.list("listed", max = MAX_KEPT_WORKTREES_LISTED) {
+            KeptWorktree(it.text("folder", Limits.MAX_PATH_LENGTH), it.ref("branch"))
+        },
+    )
+}
+
+internal fun readProjectRemoval(result: Fields) =
+    ProjectRemoval(
+        result.count("sessions"),
+        result.count("running"),
+        result.count("terminals"),
+        result.count("automations"),
+        result.count("variables"),
+        result.count("worktrees"),
+        readKeptWorktrees(result),
+    )
+
+/** Asks what removing [project] would do. Fails with `not_found` once it is gone. */
+fun projectRemoval(project: String) =
+    SessionCall(SessionMethods.projectRemoval, buildJsonObject { put("id", entityId(project)) })
+
+/** Removes [project]. Removing one that is already gone succeeds and changes nothing. */
+fun removeProject(project: String) =
+    SessionCall(SessionMethods.removeProject, buildJsonObject { put("id", entityId(project)) })

@@ -1,0 +1,185 @@
+import type { Attachment, TimelineItem as ProtocolItem } from "@whaleshark/protocol";
+import type { FileChange } from "../diff/model";
+import type { RequestRecord } from "../requests/model";
+
+/*
+  Every change to a timeline is a row, appended with the session's next sequence number. A row
+  adds an item or holds a new version of one. Rows are never changed or removed, and neither are
+  items.
+*/
+
+interface ItemFields {
+  /** Unique within its session. */
+  id: string;
+  /** The sequence number of the row that added the item. It places the item, which never moves. */
+  seq: number;
+  /** The sequence number of the row that holds this version. The first version's equals `seq`. */
+  rev: number;
+  /** When the item was added, in milliseconds since the epoch. */
+  time: number;
+}
+
+export interface UserMessage extends ItemFields {
+  kind: "user";
+  turn?: { model: string | null; effort: string | null };
+  automatic?: string;
+  automaticId?: string;
+  text: string;
+  from?: { session: string };
+  attachments?: readonly Attachment[];
+}
+
+export interface AgentMessage extends ItemFields {
+  kind: "agent";
+  /** The agent's display name. */
+  author: string;
+  model: string | null;
+  text: string;
+  streaming: boolean;
+}
+
+export interface Thinking extends ItemFields {
+  kind: "thinking";
+  text: string;
+  streaming: boolean;
+}
+
+/** An item of a kind this app cannot show. It only holds its place. */
+export interface UnknownItem extends ItemFields {
+  kind: "unknown";
+}
+
+export const turnOutcomes = ["stopped", "interrupted", "failed"] as const;
+export type TurnOutcome = (typeof turnOutcomes)[number];
+
+/** Added only when a turn ends early. */
+export type TurnEnd = ItemFields & { kind: "turn-end" } & (
+    | { outcome: "failed"; error: string; limit?: { resetsAt: number | null } }
+    | { outcome: Exclude<TurnOutcome, "failed">; error?: never }
+  );
+
+export const toolStatuses = ["running", "done", "failed", "declined", "cancelled"] as const;
+/** Declined means a person refused the call. Cancelled means the turn ended before it finished. */
+export type ToolStatus = (typeof toolStatuses)[number];
+
+interface Output {
+  output: string | null;
+  outputTruncated?: boolean;
+}
+
+export interface CommandTool extends Output {
+  kind: "command";
+  command: string;
+  exitCode: number | null;
+}
+
+export interface EditTool {
+  kind: "edit";
+  /** One or more file changes, in order. */
+  changes: readonly FileChange[];
+  /** How many changes after these the server dropped to keep the item within its size limit. */
+  changesOmitted?: number;
+}
+
+export interface ReadTool {
+  kind: "read";
+  path: string;
+  /** The first and last line read, or null for the whole file. */
+  lines: { first: number; last: number } | null;
+}
+
+export interface SearchTool extends Output {
+  kind: "search";
+  query: string;
+  path: string | null;
+  results: number | null;
+}
+
+export interface FetchTool extends Output {
+  kind: "fetch";
+  url: string;
+}
+
+export interface OtherTool extends Output {
+  kind: "other";
+  /** The tool's name as the agent gave it. */
+  name: string;
+  /** A one-line summary. */
+  summary: string | null;
+  input: string | null;
+}
+
+export type Tool = CommandTool | EditTool | ReadTool | SearchTool | FetchTool | OtherTool;
+export type ToolKind = Tool["kind"];
+
+/** A tool call the agent made. Output grows while it runs, each growth a new version. */
+export interface ToolCall extends ItemFields {
+  kind: "tool";
+  tool: Tool;
+  status: ToolStatus;
+  /** How long it ran in milliseconds, once it is no longer running. Or null. */
+  duration: number | null;
+}
+
+/**
+  A request the agent made of a person, and how it stands. It is added open, and gets one new
+  version when it closes.
+*/
+export type RequestItem = ItemFields & {
+  kind: "request";
+  /** The request's id. */
+  request: string;
+} & RequestRecord;
+
+export const compactionStatuses = ["running", "done", "failed", "cancelled"] as const;
+export type CompactionStatus = (typeof compactionStatuses)[number];
+
+export type Compaction = ItemFields & {
+  kind: "compaction";
+  automatic: boolean;
+  /** Each null when the agent did not report it. */
+  tokensBefore: number | null;
+  tokensAfter: number | null;
+} & (
+    | { status: "failed"; error: string }
+    | { status: Exclude<CompactionStatus, "failed">; error?: never }
+  );
+
+export interface PageItem extends ItemFields {
+  kind: "page";
+  page: string;
+  title: string;
+  size: number;
+  removed: boolean;
+}
+
+export type AgentSwitch = Extract<ProtocolItem, { kind: "agent-switch" }>;
+export type SubagentItem = Extract<ProtocolItem, { kind: "subagent" }>;
+
+export type TimelineItem =
+  | AgentSwitch
+  | SubagentItem
+  | (ItemFields & { kind: "notice"; text: string })
+  | PageItem
+  | UserMessage
+  | AgentMessage
+  | Thinking
+  | TurnEnd
+  | ToolCall
+  | RequestItem
+  | Compaction
+  | UnknownItem;
+
+/** A page of a timeline: at most `pageSize` items, oldest first, each in its latest version. */
+export interface TimelinePage {
+  items: readonly TimelineItem[];
+  hasOlder: boolean;
+}
+
+export const pageSize = 50;
+
+export const outcomeLabels: Record<TurnOutcome, string> = {
+  stopped: "Stopped",
+  interrupted: "Interrupted",
+  failed: "Failed",
+};

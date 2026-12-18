@@ -12,6 +12,6 @@ Do not report a security vulnerability in an issue. See [SECURITY.md](SECURITY.m
 
 Whaleshark has one maintainer. Every change follows the same path:
 
-1. The maintainer approves an issue.
+1. The maintainer decides what to build.
 2. An AI coding agent implements it in a pull request.
 3. The maintainer reviews the pull request and merges it.

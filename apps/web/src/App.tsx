@@ -1,12 +1,273 @@
-import { Toggle } from "@base-ui/react/toggle";
+import {
+  createForgeNavigation,
+  setForgeNavigation,
+  type ForgeNavigation,
+} from "./forge/navigation";
+import type { Workspace } from "./machines/workspace";
+import { SpeechSourcesContext } from "./dictation/place";
+import { DictationProvider } from "./dictation/source";
+import { splitId } from "./sessions/whole-id";
+import { TerminalProvider } from "./terminals/context";
+import type { TerminalSource } from "./terminals/source";
+import { CSPProvider } from "@base-ui/react/csp-provider";
+import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore, useState } from "react";
+import { useGlobalShortcuts } from "./commands/keyboard";
+import { dropMissingDrafts, machineOf } from "./composer/drafts";
+import { SetupProvider } from "./connection/ServerSetup";
+import { startupDesktop, type Desktop } from "./desktop/desktop";
+import { dropMissingCommitDrafts } from "./git/drafts";
+import { FilesProvider } from "./files/context";
+import type { FilesSource } from "./files/source";
+import { GitProvider, type GitSource } from "./git/source";
+import {
+  currentView,
+  dropMissingViews,
+  getHistory,
+  subscribeHistory,
+  useHistory,
+} from "./history/history";
+import { useMouseHistoryButtons } from "./history/mouse";
+import { PromptDialog } from "./machines/PromptDialog";
+import { MachinesProvider } from "./machines/context";
+import { keepConversations } from "./machines/memory";
+import { createMachinesStore } from "./machines/store";
+import { Notifications } from "./notifications/Notifications";
+import { CommandPalette } from "./palette/CommandPalette";
+import { useNewMachine } from "./new-session/memory";
+import { abandonStart } from "./new-session/start";
+import { AddProjectDialog } from "./projects/AddProjectDialog";
+import { setCommandSource } from "./sessions/current";
+import {
+  SourceProvider,
+  type SessionSource,
+  type SourceChange,
+  type SourceState,
+} from "./sessions/data";
+import { ownScope, useScopeChoice } from "./settings/scope";
+import { SettingsWindow } from "./settings/SettingsWindow";
+import { ReadAloudProvider } from "./read-aloud/context";
+import { useStartGate } from "./start/gate";
+import { deviceSpeech } from "./read-aloud/device";
+import { createPlayer, webAudioOutput } from "./read-aloud/player";
+import { CleanupOverlay } from "./worktrees/CleanupDialog";
+import { useOverlays } from "./shell/overlays";
+import { CrashBoundary } from "./shell/CrashBoundary";
+import { Shell } from "./shell/Shell";
+import { TooltipProvider } from "./ui/Tooltip";
 
-export function App() {
+function removedProjectOf(
+  before: SourceState | undefined,
+  change: SourceChange | undefined,
+  session: string | undefined,
+): string | undefined {
+  const project = before?.sessions.find((row) => row.id === session)?.project;
+  if (project === undefined || !change?.removedOnServer?.includes(project)) return undefined;
+  return before?.projects.find((row) => row.id === project)?.name;
+}
+
+function useDropMissing(source: SessionSource, forge: ForgeNavigation) {
+  const [notice, setNotice] = useState<string>();
+  useEffect(() => {
+    let before = source.getState();
+    const sessionsOf = new Map<string, ReadonlySet<string>>();
+    const drop = (change?: SourceChange) => {
+      const state = source.getState();
+      const ids = new Set(state?.sessions.map((session) => session.id));
+      const view = currentView(getHistory());
+      const shown = view.kind === "session" ? view.id : undefined;
+      const removedProject = removedProjectOf(before, change, shown);
+      if (shown !== undefined && !ids.has(shown) && removedProject)
+        setNotice(`The project ${removedProject} was removed`);
+      else if (source.forMachine && view.kind === "session" && !ids.has(view.id)) {
+        const id = splitId(view.id)?.machine;
+        const machine = before?.machines.find((m) => m.id === id);
+        if (machine && change?.retired?.includes(machine.id))
+          setNotice(machine.name + " was disconnected");
+      }
+      before = state;
+      const projects = new Set(
+        state?.projects.filter((p) => !change?.retired?.includes(p.machine)).map((p) => p.id),
+      );
+      for (const id of change?.removedProjects ?? []) projects.delete(id);
+      forge.prune((id) => projects.has(id));
+      dropMissingViews(
+        (id) => ids.has(id),
+        (view) => !view.project || projects.has(view.project),
+      );
+      if (source.forMachine) {
+        for (const row of state?.machines ?? []) dropMissingDrafts(row.id, ids);
+        dropMissingCommitDrafts((id) => ids.has(id));
+        return;
+      }
+      if (!state) return;
+      const status = source.getConnection();
+      if (status.source === "server" && status.state.machine === null) return;
+      sessionsOf.set(machineOf(status), ids);
+      const exists = (id: string) => [...sessionsOf.values()].some((known) => known.has(id));
+      dropMissingDrafts(machineOf(status), ids);
+      dropMissingCommitDrafts(exists);
+    };
+    drop();
+    return source.subscribe(drop);
+  }, [source, forge]);
+  return notice ? (
+    <div role="alert" className="fixed bottom-3 left-3 z-50 rounded-lg bg-surface-2 p-3">
+      {notice}{" "}
+      <button type="button" onClick={() => setNotice(undefined)}>
+        Dismiss
+      </button>
+    </div>
+  ) : null;
+}
+
+function useRetainHistory(source: SessionSource, forge: ForgeNavigation) {
+  useEffect(() => {
+    const retain = () => {
+      forge.record();
+      const ids = getHistory().views.flatMap((view) => (view.kind === "session" ? [view.id] : []));
+      source.retain([...new Set(ids)]);
+    };
+    retain();
+    return subscribeHistory(retain);
+  }, [source, forge]);
+}
+
+type AppProps = Parameters<typeof AppContent>[0];
+
+export function App(props: AppProps) {
   return (
-    <main className="mx-auto flex min-h-screen max-w-xl flex-col items-start justify-center gap-5 px-8">
-      <h1 className="text-4xl font-semibold tracking-tight">Whaleshark</h1>
-      <Toggle className="rounded-md border border-slate-400 px-4 py-2 data-pressed:bg-slate-800 data-pressed:text-white">
-        Sample toggle
-      </Toggle>
-    </main>
+    <CrashBoundary>
+      <AppContent {...props} />
+    </CrashBoundary>
   );
+}
+
+function AppContent({
+  desktop = startupDesktop,
+  source,
+  git,
+  files,
+  terminals,
+  workspace,
+  forge: provided,
+}: {
+  workspace?: Workspace;
+  forge?: ForgeNavigation;
+  desktop?: Desktop;
+  source: SessionSource;
+  git: GitSource;
+  files?: FilesSource;
+  terminals?: TerminalSource;
+}) {
+  useGlobalShortcuts();
+  useMouseHistoryButtons();
+  const forge = useMemo(() => provided ?? createForgeNavigation(source), [provided, source]);
+  const notice = useDropMissing(source, forge);
+  const state = useSyncExternalStore(source.subscribe, source.getState, source.getState);
+  const view = currentView(useHistory());
+  const target = state?.filter ?? "local";
+  const newTarget = useNewMachine();
+  const open =
+    view.kind === "schedules" || (view.kind === "forge" && view.machine)
+      ? view.machine
+      : (view.kind === "session" && splitId(view.id)?.machine) || newTarget;
+  const sessionSource = source.forMachine?.(open) ?? source;
+  const { wordList } = useOverlays();
+  const settingsScope = ownScope(useScopeChoice(), state?.machines ?? []);
+  const settingsTarget = wordList?.machine ?? settingsScope;
+  const settingsSource = source.forMachine?.(settingsTarget) ?? source;
+  const active = workspace?.tools.get(open) ?? workspace?.fallback;
+  const settings = workspace?.tools.get(settingsTarget) ?? workspace?.fallback;
+  const speechSources = useMemo(
+    () => (workspace ? (id: string) => workspace.tools.get(id)?.dictation : null),
+    [workspace],
+  );
+  useRetainHistory(source, forge);
+  useStartGate(source);
+  const readAloud = useMemo(() => {
+    const sourceFor = (machine: string) => workspace?.tools.get(machine)?.readAloud;
+    return {
+      sourceFor,
+      player: createPlayer({ sourceFor, output: webAudioOutput, speech: deviceSpeech }),
+    };
+  }, [workspace]);
+  useEffect(() => () => readAloud.player.stop(), [readAloud]);
+  useEffect(() => keepConversations(source), [source]);
+  const part = desktop.server ? desktop.machines : undefined;
+  const machines = useMemo(
+    () => workspace?.store ?? (part ? createMachinesStore(part) : null),
+    [part, workspace],
+  );
+  useEffect(() => machines?.start(), [machines]);
+  useLayoutEffect(() => {
+    setForgeNavigation(forge);
+    setCommandSource(source);
+    return () => {
+      setForgeNavigation(null);
+      setCommandSource(null);
+      abandonStart();
+    };
+  }, [source, machines, forge]);
+  return (
+    <CSPProvider disableStyleElements>
+      <ReadAloudProvider value={readAloud}>
+        <SpeechSourcesContext.Provider value={speechSources}>
+          <SourceProvider source={source}>
+            <MachinesProvider store={machines}>
+              <GitProvider source={active?.git ?? git}>
+                <TooltipProvider>
+                  <SetupProvider desktop={desktop}>
+                    <SourceProvider source={sessionSource}>
+                      <FilesProvider source={active?.files ?? files}>
+                        <TerminalProvider source={active?.terminals ?? terminals}>
+                          <Voice source={active?.dictation}>
+                            <Shell
+                              gitFor={(machine) =>
+                                workspace
+                                  ? (workspace.tools.get(machine) ?? workspace.fallback).git
+                                  : git
+                              }
+                              forge={forge}
+                              directory={source}
+                              desktopWindow={desktop.window}
+                              pages={desktop.pages}
+                            />
+                          </Voice>
+                        </TerminalProvider>
+                      </FilesProvider>
+                    </SourceProvider>
+                    <CommandPalette />
+                    <SourceProvider source={source.forMachine?.(target) ?? source}>
+                      <CleanupOverlay />
+                    </SourceProvider>
+                    <SourceProvider source={settingsSource}>
+                      <Voice source={settings?.dictation}>
+                        <SettingsWindow />
+                      </Voice>
+                    </SourceProvider>
+                    <AddProjectDialog />
+                  </SetupProvider>
+                  {notice}
+                  {desktop.notifications && (
+                    <Notifications desktop={desktop.notifications} machines={machines} />
+                  )}
+                  {machines && desktop.prompts ? <PromptDialog prompts={desktop.prompts} /> : null}
+                </TooltipProvider>
+              </GitProvider>
+            </MachinesProvider>
+          </SourceProvider>
+        </SpeechSourcesContext.Provider>
+      </ReadAloudProvider>
+    </CSPProvider>
+  );
+}
+
+function Voice({
+  source,
+  children,
+}: {
+  source?: import("./dictation/source").DictationSource;
+  children: React.ReactNode;
+}) {
+  return source ? <DictationProvider source={source}>{children}</DictationProvider> : children;
 }

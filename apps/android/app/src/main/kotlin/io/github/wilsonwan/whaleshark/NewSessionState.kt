@@ -1,0 +1,487 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.runtime.*
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import io.github.wilsonwan.whaleshark.sessions.StartResult
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+internal fun startingMode(offers: List<OfferedMode>, preferred: String?): PermissionMode? {
+    val limit = PermissionMode.entries.find { it.wire == preferred } ?: PermissionMode.FULL_ACCESS
+    return offers.lastOrNull { it.mode <= limit }?.mode ?: offers.firstOrNull()?.mode
+}
+
+internal data class StartChoices(
+    val project: ProjectChoice?,
+    val agent: Agent?,
+    val mode: PermissionMode?,
+    val draft: Draft,
+    val choice: ModelChoice,
+    val epoch: String?,
+    val base: Base?,
+) {
+    val attachmentProblem
+        get() = draft.attachmentProblem(agent)
+}
+
+internal class NewSessionState(override val machine: MachineSessions) : Dictated {
+    private val key = DraftKey(machine.machineId, null)
+    private val directory
+        get() = machine.link.directory.snapshot.value
+
+    private val agents
+        get() = machine.agents
+
+    override val input: MessageInput =
+        MessageInput(
+            machine,
+            key,
+            { pending == null && !dictating },
+            { agentId },
+            { place?.project },
+        ) {
+            val project = projectId
+            val snapshot = directory
+            val epoch = snapshot.cursor?.epoch
+            if (
+                !opened ||
+                    project == null ||
+                    epoch == null ||
+                    EntityKey("project", project) !in snapshot.entities
+            )
+                null
+            else SuggestionTarget(FileTarget.Project(project), agentId, epoch)
+        }
+
+    val waiting = WaitingFiles(input)
+    private var projectId by mutableStateOf<String?>(null)
+    private var agentId by mutableStateOf<String?>(null)
+    private var chosenMode by mutableStateOf<PermissionMode?>(null)
+    private var chosen by mutableStateOf(ModelChoice())
+    var unavailable by mutableStateOf(false)
+        private set
+
+    override var draft: Draft
+        get() = machine.drafts[key]
+        set(value) {
+            machine.drafts[key] = value
+        }
+
+    override var cleanUpFailure by mutableStateOf<String?>(null)
+    override val sending = false
+    override val reserved
+        get() = pending != null
+
+    override val shown
+        get() = opened
+
+    override val place
+        get() =
+            projectId
+                ?.takeIf { EntityKey("project", it) in directory.entities }
+                ?.let { DictationPlace(it, agentId) }
+
+    private var opened = false
+    val modelAgent
+        get() = agentId.takeIf { opened || pending != null }
+
+    private var lastAgent: String? = null
+    var visit = 0
+        private set
+
+    var lastProject: String? = null
+    var pending by mutableStateOf<StartChoices?>(null)
+        private set
+
+    var destination by mutableStateOf<String?>(null)
+        private set
+
+    override var failure by mutableStateOf<String?>(null)
+
+    val worktree = WorktreeChoice(machine)
+
+    var fetchFailed by mutableStateOf(false)
+        private set
+
+    private fun observePlaces(fresh: Boolean = false) {
+        val connection = machine.connection
+        val project = projectId
+        if (!opened && pending == null) return
+        if (fresh && connection != null && project != null) worktree.load(connection, project)
+        else worktree.observe(connection, project)
+    }
+
+    private var proposal: Pair<String, Entity>? by mutableStateOf(null)
+    private var proposedFrom: StartedFrom? = null
+
+    fun propose(project: String, text: String, from: StartedFrom? = null): Boolean {
+        val snapshot = directory
+        val entity = snapshot.entities[EntityKey("project", project)] ?: return false
+        val epoch = snapshot.cursor?.epoch ?: return false
+        if (
+            pending != null ||
+                machine.drafts.protected(key) ||
+                machine.drafts[key].chips.isNotEmpty()
+        )
+            return false
+        val draft = Draft(text)
+        machine.drafts[key] = draft
+        if (machine.drafts[key] !== draft) return false
+        proposal = epoch to entity
+        proposedFrom = from
+        failure = null
+        open(project)
+        return true
+    }
+
+    private fun matches(snapshot: DirectorySnapshot): Boolean {
+        val (epoch, entity) = proposal ?: return true
+        return snapshot.cursor?.epoch == epoch && snapshot.entities[entity.key] == entity
+    }
+
+    fun open(filter: String?) {
+        if (machine.drafts[key].empty) {
+            proposal = null
+            proposedFrom = null
+        }
+        input.dismiss()
+        input.invalidatePicker()
+        visit++
+        opened = true
+        destination = null
+        val kept = proposal == null && !machine.drafts[key].empty && project(projectId) && visit > 1
+        if (pending == null && !kept) {
+            val list = directory.projectList(filter)
+            projectId = proposal?.second?.id ?: list.chosen.id ?: lastProject ?: newestProject()
+            updateProjects(list.projects)
+            agentId = lastAgent
+            resetModel()
+            chosenMode = null
+            if (lastAgent == null)
+                preset()?.let {
+                    agentId = it.agent
+                    chosen = ModelChoice(it.model, it.thinkingLevel, it.fast)
+                }
+        }
+        machine.connection?.let(agents::refresh)
+        observePlaces(fresh = true)
+    }
+
+    private fun preset() =
+        (directory.entities[EntityKey("settings", "machine")]?.data as? EntityData.Settings)
+            ?.newSessionAgent
+
+    private fun project(id: String?) = id != null && EntityKey("project", id) in directory.entities
+
+    private fun newestProject() =
+        directory.entities.values
+            .mapNotNull { it.data as? EntityData.Session }
+            .maxByOrNull { it.lastActivity }
+            ?.project
+
+    /**
+     * Takes the text typed on another connection, which gets the text of this one in exchange. The
+     * attachments stay, as they were uploaded to their connection.
+     */
+    fun exchangeText(other: NewSessionState, name: String) {
+        if (pending != null || other.pending != null || other.dictating) return
+        val typed = other.input.draft
+        val own = input.draft.text
+        edit(typed.text)
+        other.edit(own)
+        waiting.add(other.waiting.release(), other.waiting.problems)
+        other.waiting.clear()
+        if (other.input.draft.chips.isNotEmpty())
+            input.report("The attachments stay on ${name.oneLine()}. Add them here again.")
+    }
+
+    /** Opens in place of the form of another connection, on the project of that name. */
+    fun takeOver(other: NewSessionState, from: String, project: String?) {
+        open(null)
+        exchangeText(other, from)
+        directory
+            .projectList(null)
+            .projects
+            .find { it.id != null && it.name == project }
+            ?.let {
+                chooseProject(checkNotNull(it.id))
+            }
+    }
+
+    /** Goes on with what was chosen before, such as after the phone was folded. */
+    fun restore(filter: String?) {
+        if (opened) return
+        if (visit == 0) return open(filter)
+        opened = true
+        machine.connection?.let(agents::refresh)
+        observePlaces()
+    }
+
+    fun close() {
+        input.focus(false)
+        opened = false
+        machine.models.observe()
+    }
+
+    private fun resetModel() {
+        chosen = ModelChoice()
+        unavailable = false
+    }
+
+    fun checkModels(agent: String, models: List<AgentModel>) {
+        if (agentId == agent && !chosen.offeredBy(models)) unavailable = true
+    }
+
+    fun chooseModel(
+        connection: Connected,
+        agent: String,
+        previous: ModelChoice,
+        choice: ModelChoice,
+    ) {
+        if (
+            pending != null ||
+                agent != modelAgent ||
+                previous != chosen ||
+                connection !== machine.connection ||
+                machine.agents.agent(connection, agent) == null ||
+                !choice.offeredBy(machine.models.offered(connection, agent))
+        )
+            return
+        chosen = choice
+        unavailable = false
+    }
+
+    private fun updateProjects(projects: List<ProjectChoice>) {
+        if (proposal != null) return
+        if (projectId == null || projects.none { it.id == projectId })
+            projectId = projects.firstOrNull { it.id != null }?.id
+    }
+
+    fun updateDirectory(snapshot: DirectorySnapshot) {
+        if (visit != 0 && EntityKey("project", projectId.orEmpty()) !in snapshot.entities)
+            updateProjects(snapshot.projectList(null).projects)
+        observePlaces()
+    }
+
+    private fun readyAgent(list: List<Agent>): Agent? {
+        val preferences = machine.agentPreferences.current
+        return list.find {
+            it.id == agentId && it.state == AgentState.READY && !preferences.off(it.id)
+        } ?: list.firstOrNull { it.state == AgentState.READY && !preferences.off(it.id) }
+    }
+
+    fun updateAgents(list: List<Agent>) {
+        val agent = readyAgent(list)
+        if (agent?.id != agentId || agent?.offers().orEmpty().none { it.mode == chosenMode })
+            chosenMode = null
+        if (agent?.id != agentId) resetModel()
+        if (agent?.models != true && chosen.model != null) unavailable = true
+        agentId = agent?.id
+        input.validate()
+    }
+
+    fun chooseProject(id: String) {
+        if (pending == null && EntityKey("project", id) in directory.entities) {
+            proposal = null
+            projectId = id
+        }
+        observePlaces()
+        input.validate()
+    }
+
+    fun chooseAgent(id: String) {
+        if (pending != null || agents.cached.none { it.id == id && it.state == AgentState.READY })
+            return
+        if (agentId != id) {
+            chosenMode = null
+            resetModel()
+            machine.agentPreferences.current?.get(id)?.startWith?.let {
+                chosen = ModelChoice(it)
+            }
+        }
+        agentId = id
+        input.validate()
+        lastAgent = id
+        machine.models.observe()
+    }
+
+    /** Chooses a starred model, which may belong to another agent whose models are not read yet. */
+    fun chooseFavorite(agent: String, model: String) {
+        if (
+            pending != null || agents.cached.none { it.id == agent && it.state == AgentState.READY }
+        )
+            return
+        if (agentId != agent) chosenMode = null
+        agentId = agent
+        lastAgent = agent
+        chosen = ModelChoice(model)
+        unavailable = false
+        machine.connection?.let { connection ->
+            machine.models.offered(connection, agent)?.let { checkModels(agent, it) }
+        }
+        input.validate()
+        machine.models.observe()
+    }
+
+    fun chooseMode(agent: Agent, mode: PermissionMode) {
+        if (
+            pending == null &&
+                agent == readyAgent(agents.cached) &&
+                agent.offers().any { it.mode == mode }
+        ) {
+            agentId = agent.id
+            chosenMode = mode
+        }
+    }
+
+    fun edit(text: String) = input.edit(text)
+
+    private fun mode(agent: Agent?, snapshot: DirectorySnapshot): PermissionMode? {
+        val offers = agent?.offers().orEmpty()
+        val settings =
+            snapshot.entities[EntityKey("settings", "machine")]?.data as? EntityData.Settings
+        return chosenMode?.takeIf { mode -> offers.any { it.mode == mode } }
+            ?: startingMode(offers, settings?.defaultPermissionMode)
+    }
+
+    fun choices(snapshot: DirectorySnapshot, list: ProjectList): StartChoices {
+        pending?.let {
+            return it
+        }
+        val agent = readyAgent(agents.cached)
+        val project =
+            list.projects.find { it.id != null && it.id == projectId && matches(snapshot) }
+        return StartChoices(
+            project,
+            agent,
+            mode(agent, snapshot),
+            machine.drafts[key],
+            chosen,
+            snapshot.cursor?.epoch,
+            worktree.base,
+        )
+    }
+
+    /** False when it did not start. */
+    fun start(connection: Connected, sent: StartChoices): Boolean {
+        val project = sent.project?.id ?: return false
+        val agent = sent.agent ?: return false
+        fun eligible(): Boolean {
+            val snapshot = directory
+            val read = agents.current(connection) as? SessionResult.Success ?: return false
+            return machine.connection === connection &&
+                sent.draft === machine.drafts[key] &&
+                sent.draft.attachmentProblem(agents.agent(connection, agent.id)) == null &&
+                projectId == project &&
+                matches(snapshot) &&
+                EntityKey("project", project) in snapshot.entities &&
+                agentId == agent.id &&
+                agent.state == AgentState.READY &&
+                agent in read.value &&
+                sent.mode == mode(agent, snapshot) &&
+                sent.epoch == snapshot.cursor?.epoch &&
+                sent.base == worktree.base &&
+                worktree.ready &&
+                sent.choice == chosen &&
+                !unavailable &&
+                sent.choice.offeredBy(machine.models.offered(connection, agent.id))
+        }
+        if (
+            pending != null ||
+                dictating ||
+                sent.draft !== machine.drafts[key] ||
+                !sent.draft.sendable ||
+                !eligible()
+        )
+            return false
+        input.invalidatePicker()
+        val origin = visit
+        lastAgent = agent.id
+        input.focus(false)
+        pending = sent
+        failure = null
+        fetchFailed = false
+        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val start = machine.drafts.Start(key)
+            try {
+                val result =
+                    machine.actions.start(
+                        project = project,
+                        agent = agent.id,
+                        text = sent.draft.text,
+                        attachments = sent.draft.attachments,
+                        mode = sent.mode,
+                        connection = connection,
+                        model = sent.choice.model,
+                        thinkingLevel = sent.choice.level,
+                        fast = sent.choice.fast,
+                        worktree = sent.base,
+                        ultracode = sent.choice.ultracode && agent.id == ULTRACODE_AGENT,
+                        from = proposedFrom.takeIf { proposal != null },
+                        onCreated = start::created,
+                        projectCurrent = {
+                            proposal == null || it == project && matches(directory)
+                        },
+                        eligible = ::eligible,
+                    )
+                when (result) {
+                    is StartResult.Refused -> {
+                        failure = result.failure.displayMessage()
+                        fetchFailed = result.failure.code == ErrorCodes.FETCH_FAILED
+                        machine.connection?.let(agents::refresh)
+                    }
+                    is StartResult.Uncertain ->
+                        failure =
+                            "The session may have been created. Check the session list before starting again."
+                    is StartResult.Started -> finish(result, connection, sent.draft, origin)
+                }
+            } finally {
+                start.close()
+                pending = null
+                machine.models.observe()
+            }
+        }
+        return true
+    }
+
+    private suspend fun finish(
+        result: StartResult.Started,
+        connection: Connected,
+        draft: Draft,
+        origin: Int,
+    ) {
+        val session = EntityKey("session", result.id)
+        val link = machine.link
+        combine(link.directory.snapshot, link.state, ::Pair).first { (snapshot, state) ->
+            session in snapshot.entities || state is Connected && state !== connection
+        }
+        val snapshot = directory
+        if (session !in snapshot.entities) {
+            failure = "The new session is missing from the session list."
+            return
+        }
+        if (origin == visit) destination = result.id
+        val error = result.sendFailure
+        if (error != null) {
+            val composer = machine.composerFor(result.id, checkNotNull(snapshot.cursor).epoch)
+            val message =
+                if (error.replyLost)
+                    "The message may have arrived. Check the conversation before sending again."
+                else if (draft.attachments.isNotEmpty()) error.sendFailure(draft) else error.message
+            if (!composer.draft.empty || composer.reserved || composer.busy(Operation.SEND)) {
+                failure =
+                    "$message The session already has a draft. Your first message is still in Start a session."
+                composer.failure = failure
+                return
+            }
+            machine.drafts[key] = Draft()
+            composer.draft = draft
+            composer.failure = message
+        } else machine.drafts[key] = Draft()
+        proposal = null
+    }
+}

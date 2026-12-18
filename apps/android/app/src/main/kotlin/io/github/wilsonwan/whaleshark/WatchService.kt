@@ -1,0 +1,469 @@
+package io.github.wilsonwan.whaleshark
+
+import android.app.ForegroundServiceStartNotAllowedException
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.SystemClock
+import android.provider.Settings
+import androidx.compose.runtime.*
+import androidx.core.content.ContextCompat
+import io.github.wilsonwan.whaleshark.connection.MachineConnections
+import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.watch.Watch
+import java.util.UUID
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+
+class WatchService : Service() {
+    private val owner
+        get() = (application as WhalesharkApp).watch
+
+    override fun onBind(intent: Intent?) = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "stop") {
+            owner.stop(intent.identifier)
+            if (!owner.running) stopSelf(startId)
+            return START_STICKY
+        }
+        val action = intent?.takeIf { it.action != null }
+        owner.promote(
+            intent == null,
+            { notification ->
+                startForeground(
+                    WATCH_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                )
+            },
+            {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            },
+            action,
+        )
+        return if (action != null && !owner.running) START_NOT_STICKY else START_STICKY
+    }
+}
+
+internal class WatchOwner(
+    app: WhalesharkApp,
+    private val scope: CoroutineScope,
+    private val connections: () -> MachineConnections,
+    private val elapsed: () -> Long = SystemClock::elapsedRealtime,
+    private val wall: () -> Long = System::currentTimeMillis,
+    private val start: () -> Unit = {
+        ContextCompat.startForegroundService(app, Intent(app, WatchService::class.java))
+    },
+) {
+    val notices = Notices(app) { app.lock.hidesText }
+    val opening = MutableStateFlow<Opening?>(null)
+    val explain = MutableStateFlow(false)
+    private val machines = app.shell.machines
+    private val lock = app.lock
+    private val links = mutableMapOf<String, Link>()
+    private var visible = false
+    private var onScreen: NoticeDestination? = null
+    private var paused = false
+    private var starting = false
+    private var stopService: (() -> Unit)? = null
+    val running
+        get() = stopService != null
+
+    private var runId = ""
+    private var restoring = false
+    private var allowed = notices.allowed
+    private var timer: Job? = null
+    private var lastUpdate = 0L
+    private var info = Ongoing()
+    private val seen = mutableSetOf<NoticeDestination>()
+    var flags by mutableStateOf<WatchFlags?>(null)
+        private set
+
+    var setup by mutableStateOf<SetupFlags?>(null)
+        private set
+
+    var connectedOnce by mutableStateOf(false)
+        private set
+
+    var watching by mutableStateOf(false)
+        private set
+
+    val unseen: Refusal?
+        get() {
+            val saved = setup ?: return null
+            val latest = flags ?: return null
+            if (latest.sequence == 0L && latest.refused == 0L) return null
+            if (
+                latest.sequence == saved.acknowledgedSequence &&
+                    latest.refused == saved.acknowledged
+            )
+                return null
+            return Refusal(latest.refused, latest.sequence)
+        }
+
+    fun updateSetup(change: SetupFlags.() -> SetupFlags) {
+        val next = checkNotNull(setup).change()
+        if (next == setup) return
+        setup = next
+        scope.launch(io) { files.await().save(next) }
+    }
+
+    fun acknowledge(event: Refusal) {
+        if (event != unseen) return
+        updateSetup { copy(acknowledged = event.time, acknowledgedSequence = event.sequence) }
+    }
+
+    fun requested() = remember(checkNotNull(flags).copy(asked = true))
+
+    private val loadedFlags = CompletableDeferred<Unit>()
+    val settingsLoaded
+        get() = loadedFlags.isCompleted
+
+    private var saved: Map<String, Long?>? = null
+    private val io = Dispatchers.IO.limitedParallelism(1)
+    private val files =
+        scope.async(io) {
+            WatchFiles(
+                app.noBackupFilesDir,
+                Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, 0),
+            )
+        }
+
+    init {
+        scope.launch {
+            val (stored, savedSetup) =
+                withContext(io) {
+                    val files = files.await()
+                    files.flags(elapsed()) to files.setup()
+                }
+            setup = savedSetup
+            flags = stored
+            loadedFlags.complete(Unit)
+            refresh()
+        }
+        scope.launch {
+            machines.filterNotNull().collect {
+                sync(it)
+                refresh()
+            }
+        }
+    }
+
+    private inner class Link(val machine: Machine) {
+        val id = machine.entry.id
+        val connection = checkNotNull(machine.connection)
+        val stream = checkNotNull(machine.sessions).link
+        val watch = Watch()
+        val own = scope + SupervisorJob(scope.coroutineContext.job)
+        var closes = connections().hiddenCloses(id)
+        var previous: MachineState? = null
+        val feed =
+            NoticeFeed(own, stream, ::refresh, elapsed) { n, mode ->
+                val directory = stream.directory.snapshot.value
+                notices.show(id, connection.name, directory, n, mode, onScreen)
+            }
+
+        fun observe() {
+            own.launch {
+                combine(stream.state, stream.directory.snapshot, stream.directory.activity) {
+                        _,
+                        _,
+                        _ ->
+                        Unit
+                    }
+                    .collect { refresh() }
+            }
+        }
+
+        fun check(now: Long, grant: Boolean) {
+            val state = stream.state.value
+            val connected = state as? MachineState.Connected
+            val closesNow = connections().hiddenCloses(id)
+            if (closesNow != closes) {
+                closes = closesNow
+                feed.closed()
+                watch.clear()
+            }
+            if (machines.value.orEmpty().none { it.sessions === machine.sessions }) {
+                watch.clear()
+                return
+            }
+            feed.follow(connected, grant)
+            val fresh = state !== previous
+            previous = state
+            fun followRequests() {
+                notices.follow(id, checkNotNull(machine.sessions)) {
+                    machines.value.orEmpty().any {
+                        it.sessions === machine.sessions && it.connection === connection
+                    }
+                }
+            }
+            if (connected != null) {
+                connectedOnce = true
+                if (fresh) notices.connected(id)
+                watch.connected(now)
+                if (feed.failed) watch.clear()
+                if (stream.directory.activity.value.current && stream.state.value === connected) {
+                    val snapshot = stream.directory.snapshot.value
+                    notices.reconcile(id, snapshot)
+                    if (!feed.failed)
+                        watch.update(snapshot, wall(), now, running && allowed && !paused)
+                    for (event in feed.drain(snapshot)) watch.delivered(event, snapshot)
+                }
+                followRequests()
+                return
+            }
+            followRequests()
+            if (!watch.held) return
+            when (state) {
+                is MachineState.NeedsPerson,
+                is MachineState.Incompatible,
+                is MachineState.NotInstalled -> {
+                    if (watch.active && running && allowed)
+                        notices.stopped(id, connection.name, state.status(wall()).words)
+                    watch.clear()
+                }
+                MachineState.Idle -> if (!watch.pending) watch.clear() else unreachable(now)
+                else -> unreachable(now)
+            }
+        }
+
+        private fun unreachable(now: Long) {
+            if (watch.disconnected(now) && running && allowed)
+                notices.stopped(id, connection.name, null)
+        }
+    }
+
+    private fun sync(all: List<Machine>) {
+        val retired = mutableSetOf<String>()
+        val current =
+            all.filter { it.connection != null && it.sessions != null }.associateBy { it.entry.id }
+        for ((id, link) in links.toMap()) {
+            if (
+                current[id]?.sessions !== link.machine.sessions ||
+                    current[id]?.connection !== link.connection
+            ) {
+                link.own.cancel()
+                retired.add(id)
+                links.remove(id)
+            }
+        }
+        notices.retain(current.keys - retired)
+        for ((id, machine) in current) {
+            if (id in links) continue
+            val link = Link(machine)
+            links[id] = link
+            link.observe()
+        }
+    }
+
+    fun visibility(shown: Boolean) {
+        visible = shown
+        if (shown) paused = false else onScreen = null
+        refresh()
+    }
+
+    fun screen(key: NoticeDestination?) {
+        onScreen = key
+        if (key != null) notices.opened(key)
+    }
+
+    fun tap(value: Opening) {
+        value.target?.let(notices::opened)
+        opening.value = value
+    }
+
+    private fun remember(value: WatchFlags) {
+        flags = value
+        scope.launch(io) { files.await().save(value) }
+    }
+
+    private fun persist(records: Map<String, Long?>) {
+        if (records == saved) return
+        saved = records
+        scope.launch(io) { files.await().save(records) }
+    }
+
+    private fun describe(held: List<Link>): Ongoing {
+        val sessions =
+            held
+                .flatMap {
+                    it.stream.directory.snapshot.value.live(
+                        it.id,
+                        it.connection.name,
+                        it.watch.sessions,
+                    )
+                }
+                .leading()
+                .map { if (lock.hidesText) it.masked() else it }
+        val running = sessions.map { it.target }
+        seen += running
+        return Ongoing(
+            sessions,
+            (seen - running.toSet()).size,
+            held.map { it.connection.name },
+            held.firstOrNull { it.watch.outage != null }?.connection?.name,
+        )
+    }
+
+    private var checking = false
+    private var again = false
+
+    fun refresh() {
+        if (checking) {
+            again = true
+            return
+        }
+        checking = true
+        try {
+            do {
+                again = false
+                evaluate()
+            } while (again)
+        } finally {
+            checking = false
+        }
+    }
+
+    private fun evaluate() {
+        val now = elapsed()
+        val wasAllowed = allowed
+        allowed = notices.allowed
+        for (link in links.values) link.check(now, allowed && !wasAllowed)
+        val active = links.values.filter { it.watch.active }
+        val held = links.values.filter { it.watch.held }
+        val stored = flags
+        watching = active.any { it.watch.sessions.isNotEmpty() }
+        if (notices.granted) explain.value = false
+        var next = if (visible || held.isNotEmpty()) now + 60_000 else Long.MAX_VALUE
+        if (!allowed || paused || (!restoring && held.isEmpty())) {
+            if (running) end()
+        } else if (running && !restoring) {
+            connections().watch(held.mapTo(mutableSetOf()) { it.connection })
+            persist(active.associate { it.id to it.watch.outage })
+            val latest = describe(held)
+            if (latest != info) {
+                if (now - lastUpdate >= 5000) {
+                    info = latest
+                    lastUpdate = now
+                    notices.update(info, runId)
+                } else next = minOf(next, lastUpdate + 5000)
+            }
+            for (link in held) next = minOf(next, link.watch.deadline ?: Long.MAX_VALUE)
+        } else if (!running && !starting && active.isNotEmpty() && stored != null) {
+            starting = true
+            try {
+                start()
+            } catch (_: ForegroundServiceStartNotAllowedException) {
+                refused()
+            }
+        }
+        timer?.cancel()
+        if (next != Long.MAX_VALUE)
+            timer = scope.launch {
+                delay((next - now).coerceAtLeast(1))
+                refresh()
+            }
+    }
+
+    fun promote(
+        restart: Boolean,
+        promote: (android.app.Notification) -> Unit,
+        stop: () -> Unit,
+        action: Intent? = null,
+    ) {
+        if (action != null) {
+            if (!running) {
+                try {
+                    promote(notices.ongoing(info, runId))
+                } catch (_: ForegroundServiceStartNotAllowedException) {
+                    refused()
+                    return
+                } finally {
+                    stop()
+                }
+            }
+            notices.answer(action)
+            return
+        }
+        starting = false
+        if (running) return
+        runId = UUID.randomUUID().toString()
+        seen.clear()
+        info = describe(links.values.filter { it.watch.held })
+        try {
+            promote(notices.ongoing(info, runId))
+        } catch (_: ForegroundServiceStartNotAllowedException) {
+            stop()
+            refused()
+            return
+        }
+        stopService = stop
+        lastUpdate = elapsed()
+        restoring = restart
+        if (restart) saved = null
+        if (restart && notices.allowed) restore(runId)
+        refresh()
+    }
+
+    private fun restore(token: String) {
+        scope.launch {
+            val records = withContext(io) { files.await().restore(elapsed()) }
+            val all = machines.filterNotNull().first()
+            if (token != runId || !restoring) return@launch
+            sync(all)
+            if (notices.allowed) {
+                val now = elapsed()
+                for ((id, since) in records) {
+                    val link = links[id] ?: continue
+                    if (link.stream.state.value != MachineState.Idle) continue
+                    link.watch.restore(since ?: now)
+                    if (link.watch.disconnected(now))
+                        notices.stopped(id, link.connection.name, null)
+                    else link.connection.start()
+                }
+            }
+            restoring = false
+            refresh()
+        }
+    }
+
+    fun stop(token: String?) {
+        if (running && token == runId) {
+            paused = true
+            end()
+        }
+    }
+
+    private fun refused() {
+        paused = true
+        starting = false
+        end()
+        val now = elapsed()
+        val at = wall()
+        scope.launch {
+            loadedFlags.await()
+            val stored = checkNotNull(flags)
+            val warn = stored.canWarn(now) && notices.allowed
+            remember(
+                stored.copy(
+                    refused = at,
+                    sequence = stored.nextSequence,
+                    warned = if (warn) now else stored.warned,
+                )
+            )
+            if (warn) notices.refused()
+        }
+    }
+
+    private fun end() {
+        restoring = false
+        for (link in links.values) if (link.watch.pending) link.watch.clear()
+        connections().watch(emptySet())
+        persist(emptyMap())
+        stopService?.invoke()
+        stopService = null
+    }
+}

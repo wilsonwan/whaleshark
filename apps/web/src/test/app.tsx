@@ -1,0 +1,126 @@
+import { render } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { onTestFinished, vi } from "vite-plus/test";
+import { chooseTerminalSource } from "../terminals/choose";
+import { createMockTerminalSource } from "../terminals/mock-source";
+import type { TerminalSource } from "../terminals/source";
+import { createMockFilesSource } from "../files/mock-source";
+import type { FilesSource } from "../files/source";
+import type { Workspace } from "../machines/workspace";
+import { App } from "../App";
+import type { Desktop, DesktopWindow } from "../desktop/desktop";
+import { createMockDictationSource } from "../dictation/mock-source";
+import { DictationProvider, type DictationSource } from "../dictation/source";
+import { createMockGitSource } from "../git/mock-source";
+import type { GitSource } from "../git/source";
+import { resetHistory } from "../history/history";
+import { finishGettingStarted } from "../start/progress";
+import { initLayout } from "../layout/layout";
+import { resetNewSession } from "../new-session/memory";
+import type { SessionSource } from "../sessions/data";
+import { createMockSource } from "../sessions/mock";
+import { chooseScope } from "../settings/scope";
+import { resetOverlays } from "../shell/overlays";
+import { initAppearance } from "../theme/appearance";
+
+export const newSessionView = () => document.querySelector('[data-view="new-session"]');
+
+export function setWindowSize(width: number, height = 900, notify = true) {
+  Object.defineProperty(window, "innerWidth", { value: width, configurable: true, writable: true });
+  Object.defineProperty(window, "innerHeight", {
+    value: height,
+    configurable: true,
+    writable: true,
+  });
+  if (notify) window.dispatchEvent(new Event("resize"));
+}
+
+export function stubSystemScheme(dark: boolean) {
+  const listeners = new Set<() => void>();
+  const query = {
+    get matches() {
+      return dark;
+    },
+    addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
+    removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener),
+  };
+  vi.stubGlobal("matchMedia", (text: string) =>
+    text === "(prefers-color-scheme: dark)" ? query : { ...query, matches: false },
+  );
+  return (next: boolean) => {
+    dark = next;
+    for (const listener of listeners) listener();
+  };
+}
+
+export function fakeDesktopWindow() {
+  let maximised = false;
+  const listeners = new Set<(maximised: boolean) => void>();
+  const window = {
+    minimise: vi.fn(),
+    toggleMaximise: vi.fn(),
+    close: vi.fn(),
+    isMaximised: vi.fn(async () => maximised),
+    onMaximisedChange: vi.fn((listener: (maximised: boolean) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    }),
+  } satisfies DesktopWindow;
+  const report = (next: boolean) => {
+    maximised = next;
+    for (const listener of listeners) listener(next);
+  };
+  return { window, report };
+}
+
+/**
+  The source is empty unless the test gives its own.
+*/
+export function renderApp({
+  workspace,
+  desktop = {},
+  width = 1440,
+  height = 900,
+  source = workspace?.source ?? createMockSource({ projects: [], sessions: [] }),
+  dictation = createMockDictationSource({ ticker: () => () => {} }),
+  terminals = chooseTerminalSource(desktop, () => createMockTerminalSource(source)),
+  files = createMockFilesSource({}),
+  git = createMockGitSource({ repositories: {} }),
+  fresh = false,
+}: {
+  /** Starts as a first start would, with Getting started not yet finished. */
+  fresh?: boolean;
+  workspace?: Workspace;
+  desktop?: Desktop;
+  width?: number;
+  height?: number;
+  source?: SessionSource;
+  dictation?: DictationSource;
+  git?: GitSource;
+  files?: FilesSource;
+  terminals?: TerminalSource;
+} = {}) {
+  if (workspace) onTestFinished(() => workspace.close());
+  setWindowSize(width, height, false);
+  resetOverlays();
+  chooseScope(null);
+  resetHistory();
+  resetNewSession();
+  if (!fresh) finishGettingStarted();
+  initAppearance();
+  initLayout();
+  const user = userEvent.setup();
+  const result = render(
+    <DictationProvider source={dictation}>
+      <App
+        workspace={workspace}
+        desktop={desktop}
+        source={source}
+        git={git}
+        files={files}
+        terminals={terminals}
+      />
+    </DictationProvider>,
+  );
+  return { user, source, git, files, terminals, ...result };
+}

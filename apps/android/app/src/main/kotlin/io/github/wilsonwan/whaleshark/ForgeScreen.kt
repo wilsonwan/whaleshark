@@ -1,0 +1,424 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.retain.RetainedEffect
+import androidx.compose.runtime.retain.retain
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.*
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.forge.*
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.theme.LineIcons
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+@Composable
+internal fun ForgeScreen(
+    frame: Frame,
+    all: List<Machine>,
+    machine: Machine?,
+    overview: ForgeOverview,
+    pick: (Machine) -> Unit,
+    back: () -> Unit,
+    active: () -> Boolean,
+    create: () -> Unit,
+    linked: (String) -> Unit,
+    side: (@Composable () -> Unit)?,
+) {
+    val sessions = machine?.sessions
+    val nav = sessions?.forge
+    val store = nav?.store
+    val machineId = machine?.entry?.id
+    val kept = machineId?.let(overview::place) ?: ForgePlace()
+    var restoring by remember(machineId) { mutableStateOf(store == null && kept.item != null) }
+    val peek = store?.state?.collectAsState()?.value
+    val opened =
+        machine != null && peek != null && !peek.retired && (peek.item != null || peek.form != null)
+    if (opened)
+        SideEffect {
+            overview.lastOpened =
+                ForgeOpened(
+                    checkNotNull(machine).entry.id,
+                    checkNotNull(store).project,
+                    peek.item.orEmpty(),
+                )
+        }
+    val leave: (() -> Unit) -> Unit = { go -> store?.leaving(go) ?: go() }
+    val home: @Composable () -> Unit = {
+        ForgeHome(
+            frame,
+            all,
+            overview,
+            if (opened)
+                ForgeOpened(
+                    checkNotNull(machine).entry.id,
+                    checkNotNull(store).project,
+                    peek.item.orEmpty(),
+                )
+            else null,
+            { chosen, source, key ->
+                leave {
+                    pick(chosen)
+                    chosen.sessions?.forge?.open(source.project, overview.tab, key)
+                }
+            },
+        ) { chosen, source ->
+            leave {
+                pick(chosen)
+                val target = chosen.sessions?.forge ?: return@leave
+                target.open(source.project, ForgeTab.ISSUES)
+                target.creating = true
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize().testTag("forge")) {
+        if (machine == null || sessions == null || nav == null) {
+            Panes(frame.listWidth, home, side)
+            return@Box
+        }
+        RetainedEffect(nav) { onRetire { nav.close() } }
+        val state = machine.state()
+        val directory = machine.directory()
+        val online = state is Connected
+        val status: @Composable () -> Unit = {
+            if (!online)
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    ConnectionStatus(state, directory.cursor != null)
+                }
+        }
+        if (store == null) {
+            val shownNow = active()
+            LaunchedEffect(directory.cursor, online, shownNow) {
+                if (!restoring) return@LaunchedEffect
+                val id = kept.project ?: return@LaunchedEffect
+                if (!online || directory.cursor == null || !shownNow) return@LaunchedEffect
+                restoring = false
+                if (directory.projectList(null).projects.any { it.id == id })
+                    nav.open(id, kept.tab, kept.item)
+            }
+            Panes(frame.listWidth, home, side)
+            return@Box
+        }
+        val view by key(store) { store.state.collectAsState() }
+        if (view.retired || !store.current()) {
+            LaunchedEffect(store) {
+                if (nav.store === store) {
+                    overview.keep(machine.entry.id, ForgePlace())
+                    nav.close()
+                }
+            }
+            return@Box
+        }
+        SideEffect {
+            overview.keep(machine.entry.id, ForgePlace(store.project, view.item, view.tab))
+        }
+        if (view.item == null && view.form == null) {
+            val ready = forgeReady(store, view)
+            LaunchedEffect(store, view, ready, nav.creating) {
+                if (nav.store !== store) return@LaunchedEffect
+                if (!nav.creating) nav.close()
+                else if (ready && view.offers(ForgeOperation.CREATE) && active()) {
+                    nav.creating = false
+                    store.begin(ForgeOperation.CREATE, view)
+                }
+            }
+            Panes(frame.listWidth, home, side)
+            return@Box
+        }
+        val enabled = online && Part.ACCOUNT !in view.busy && view.login != null
+        val positions = retain(store, view.item, view.tab) { mutableMapOf<String, LazyListState>() }
+        val folded = retain(store, view.item) { mutableStateMapOf<String, Boolean>() }
+        val viewed = retain(store) { mutableStateMapOf<String, Boolean>() }
+        val diffPosition = retain(store, view.selection.path) { LazyListState() }
+        val actions: @Composable () -> Unit = {
+            ForgeActions(store, view) { active() && nav.store === store }
+        }
+        val detail: @Composable (IssueProposal) -> Unit = { proposal ->
+            key(store, view.item, view.tab) {
+                ForgeDetailPane(
+                    sessions,
+                    store,
+                    view,
+                    enabled,
+                    proposal,
+                    positions,
+                    folded,
+                    viewed,
+                    diffPosition,
+                ) {
+                    if (
+                        active() &&
+                            nav.store === store &&
+                            store.current() &&
+                            view.version == store.state.value.version
+                    )
+                        store.leaving { linked(it) }
+                }
+            }
+        }
+        val whole = view.selection.path != null || view.selection.log != null
+        val item: @Composable () -> Unit = {
+            val proposal =
+                retain(store, view.version, view.proposalRevision, state) {
+                    IssueProposal(sessions, store, active, create)
+                }
+            SideEffect {
+                proposal.active = { active() && nav.store === store }
+                proposal.opened = create
+            }
+            val ready = forgeReady(store, view)
+            val controls =
+                if (view.form == null && view.item != null && store.place(view) != null)
+                    view.controls()
+                else emptyList()
+            val main = view.mainControls(controls)
+            val startable =
+                view.form == null &&
+                    !whole &&
+                    view.selection.runId == null &&
+                    (view.detail != null || view.selection.pull != null)
+            val startEnabled = enabled && Part.DETAIL !in view.busy && Part.START !in view.busy
+            val start = { store.leaving { proposal.prepare() } }
+            val startMain = startable && view.tab == ForgeTab.ISSUES
+            val github = githubOpener(view.shown()?.url.takeIf { view.form == null })
+            val menuFocus = remember { FocusRequester() }
+            var menuReturn by remember(store) { mutableStateOf(MenuReturn.NONE) }
+            val modal = view.form != null || view.question != null || view.full
+            if (menuReturn == MenuReturn.OPENING && modal)
+                SideEffect { menuReturn = MenuReturn.OPEN }
+            if (menuReturn == MenuReturn.OPEN && !modal)
+                LaunchedEffect(Unit) {
+                    repeat(2) { withFrameNanos {} }
+                    if (ready && store.state.value.visit == view.visit) menuFocus.requestFocus()
+                    menuReturn = MenuReturn.NONE
+                }
+            val menu = buildList {
+                for (control in controls - main.toSet()) add(
+                    MenuEntry(
+                        control.label,
+                        control.action.icon,
+                        enabled = ready,
+                        tag = control.tag,
+                    ) {
+                        store.begin(control.action, view, control.child)
+                        if (control.action.question || control.action.draft)
+                            menuReturn = MenuReturn.OPENING
+                    }
+                )
+                if (startable && !startMain)
+                    add(
+                        MenuEntry(
+                            "Start session",
+                            LineIcons.play,
+                            enabled = startEnabled,
+                            tag = "forge-start",
+                        ) {
+                            start()
+                        }
+                    )
+                if (github != null)
+                    add(
+                        MenuEntry("Open on GitHub", LineIcons.globe, tag = "forge-url") { github() }
+                    )
+                add(
+                    MenuEntry(
+                        "Refresh",
+                        LineIcons.refreshCw,
+                        divided = isNotEmpty(),
+                        enabled = online && Part.ACCOUNT !in view.busy,
+                        tag = "forge-refresh",
+                        act = store::refresh,
+                    )
+                )
+            }
+            val destination =
+                directory.projectList(null).projects.find { it.id == store.project }?.name
+                    ?: store.project
+            Page(
+                view.heading(),
+                back.takeIf {
+                    !frame.wide ||
+                        whole ||
+                        view.selection.runId != null && view.tab == ForgeTab.PULLS
+                },
+                menu = menu,
+                menuFocus = menuFocus,
+                detail = {
+                    Text(
+                        remember(destination) { forgeLine(destination) },
+                        inlineContent = marks,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 13.sp,
+                    )
+                },
+            ) {
+                if (!frame.wide || whole) {
+                    status()
+                    ForgeStatus(store, view, Part.ACCOUNT, online)
+                }
+                actions()
+                if (view.form == null) {
+                    Box(Modifier.weight(1f)) { detail(proposal) }
+                    ForgeBar(store, view, main, start.takeIf { startMain }, startEnabled)
+                }
+            }
+        }
+        if (whole) item() else Panes(frame.listWidth, home, side ?: item)
+    }
+}
+
+private enum class MenuReturn {
+    NONE,
+    OPENING,
+    OPEN,
+}
+
+internal val ForgeTab.label
+    get() =
+        when (this) {
+            ForgeTab.PULLS -> "PRs"
+            ForgeTab.ISSUES -> "Issues"
+            ForgeTab.RUNS -> "Runs"
+        }
+
+/** The tab's items as they read inside a sentence. */
+internal val ForgeTab.items
+    get() = if (this == ForgeTab.PULLS) label else label.lowercase()
+
+/** A message of the server or GitHub with the app's short word for a pull request. */
+internal fun String.shortenPulls() = replace("pull request", "PR").replace("Pull request", "PR")
+
+internal fun Browser.heading(): String {
+    val shown = shown()
+    return when {
+        selection.log != null -> "Log"
+        selection.path != null -> "Changes"
+        item == null -> "New issue"
+        selection.runId != null || tab == ForgeTab.RUNS ->
+            (shown as? ForgeRun)?.let { "Run #${it.number}" } ?: "Run"
+        tab == ForgeTab.PULLS -> "PR #${(shown as? ForgePull)?.number ?: item}"
+        else -> "Issue #$item"
+    }
+}
+
+@Composable
+internal fun ForgeButton(label: String, tag: String, enabled: Boolean = true, click: () -> Unit) {
+    TextButton(
+        onClick = click,
+        enabled = enabled,
+        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag(tag),
+    ) {
+        Text(fileLabel(label), inlineContent = marks)
+    }
+}
+
+@Composable
+internal fun ForgeStatus(store: ForgeStore, view: Browser, part: Part, enabled: Boolean) {
+    if (part in view.busy) Text("Loading…", Modifier.testTag("loading-$part"))
+    view.errors[part]?.let { failure ->
+        val update = if (failure.code == "unknown_method") " Update the server." else ""
+        Text(fileLabel(failure.message.shortenPulls() + update), inlineContent = marks)
+        Action("Try again", "retry-$part", enabled = enabled) { store.retry(part) }
+    }
+}
+
+internal fun forgeLine(text: String) = revealHidden(text.forgePlain().oneLine())
+
+internal fun String.forgePlain() =
+    replace(Regex("[\\p{Cc}&&[^\n]]")) {
+        "⟨U+" + it.value.single().code.toString(16).uppercase().padStart(4, '0') + "⟩"
+    }
+
+internal fun forgeDate(millis: Long): String =
+    DateTimeFormatter.ofPattern("d MMM uuuu HH:mm")
+        .withZone(ZoneId.systemDefault())
+        .format(Instant.ofEpochMilli(millis))
+
+private fun labels(labels: List<ForgeLabel>, more: Boolean) =
+    labels.joinToString { it.name } + if (more) " (more labels)" else ""
+
+private fun people(assignees: List<ForgePerson>, more: Boolean) =
+    assignees.joinToString { it.login } + if (more) " (more assignees)" else ""
+
+internal fun ForgeRow.description(): String = buildString {
+    fun issue(
+        number: Int,
+        state: String,
+        author: ForgePerson?,
+        tags: List<ForgeLabel>,
+        tagsMore: Boolean,
+        assignees: List<ForgePerson>,
+        assigneesMore: Boolean,
+        milestone: ForgeMilestone?,
+        comments: Long,
+        progress: ForgeProgress?,
+    ) {
+        appendLine("Issue #$number $title · $state")
+        appendLine("By ${author?.login?:"ghost"} · $comments comments")
+        appendLine("Labels ${labels(tags,tagsMore)}")
+        appendLine("Assignees ${people(assignees,assigneesMore)}")
+        milestone?.let { appendLine("Milestone ${it.title}") }
+        progress?.let { appendLine("${it.completed} of ${it.total} sub-issues complete") }
+    }
+    when (val row = this@description) {
+        is ForgeIssue ->
+            with(row) {
+                issue(
+                    number,
+                    state,
+                    author,
+                    labels,
+                    labelsMore,
+                    assignees,
+                    assigneesMore,
+                    milestone,
+                    comments,
+                    subIssues,
+                )
+            }
+        is ForgeDetail ->
+            with(row) {
+                issue(
+                    number,
+                    state,
+                    author,
+                    labels,
+                    labelsMore,
+                    assignees,
+                    assigneesMore,
+                    milestone,
+                    comments,
+                    subIssues,
+                )
+            }
+        is ForgePull ->
+            with(row) {
+                appendLine("PR #$number $title · $state")
+                appendLine("$head into $base · By ${author?.login?:"ghost"}")
+                appendLine("Labels ${labels(labels,labelsMore)}")
+                appendLine("Assignees ${people(assignees,assigneesMore)}")
+                appendLine(
+                    "Review ${review?:"none"} · Checks ${checks.summary} · Mergeability $mergeable"
+                )
+                appendLine("$additions additions, $deletions deletions")
+            }
+        is ForgeRun ->
+            with(row) {
+                appendLine("Run #$number $title · $status ${result.orEmpty()}")
+                appendLine("$workflow · ${branch.orEmpty()} · $event · ${actor?.login?:"ghost"}")
+            }
+    }
+    append("Updated ${forgeDate(updatedAt)}")
+}

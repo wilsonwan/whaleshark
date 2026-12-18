@@ -1,0 +1,271 @@
+import type { CleanupTarget } from "../worktrees/cleanup";
+import type { SessionSource } from "../sessions/data";
+import type { CloneInput } from "../sessions/clones";
+import { useSyncExternalStore } from "react";
+import { noteReturnedFocus } from "../ui/returned-focus";
+
+/*
+  At most one is open. Each remembers the element that had focus before it opened, so focus goes
+  back there when it closes, even when the palette hands over to settings.
+*/
+
+export type SettingsPage =
+  | "general"
+  | "shortcuts"
+  | "notifications"
+  | "connections"
+  | "agent-tools"
+  | "projects"
+  | "worktrees"
+  | "about"
+  | "licence"
+  | "licences"
+  | "dictation"
+  | "read-aloud"
+  | "conversation"
+  | "sessions"
+  | "word-list"
+  | "mcp"
+  | "agents";
+
+/** Where the Add project dialog was opened from. After Getting started, it returns there. */
+export type AddProjectFrom = "projects" | "elsewhere" | "start";
+
+export interface Overlays {
+  cleanup: CleanupTarget | null;
+  addMachine?: string;
+  /** The tab the Add project dialog opens on. */
+  addTab?: "existing" | "clone";
+  addOpening?: number;
+  revealSource?: SessionSource;
+  cloneReview?: { source: SessionSource; input: CloneInput };
+  palette: boolean;
+  fileMode: boolean;
+  /** The settings page shown, or null when the settings window is closed. */
+  settings: SettingsPage | null;
+  /**
+    A single setting the page brings into view, focuses and highlights. `at` tells repeated finds
+    apart; `because` is a line the page shows to say why it was opened.
+  */
+  setting?: { name: string; at: number; because?: string };
+  wordList?: { machine: string; project: string | null; route: string | undefined };
+  /** Where the Add project dialog was opened from, or null when it is closed. */
+  addProject: AddProjectFrom | null;
+  /** A project the Projects page brings into view once it lists it. */
+  reveal: string | null;
+  /**
+    True when the settings window opens again because the Add project dialog it opened closed:
+    focus then goes back to the page's Add project button.
+  */
+  focusAddProject: boolean;
+}
+
+const closed: Overlays = {
+  cleanup: null,
+  palette: false,
+  fileMode: false,
+  settings: null,
+  addProject: null,
+  reveal: null,
+  focusAddProject: false,
+};
+let opening = 0;
+let finds = 0;
+let current: Overlays = closed;
+let returnFocus: HTMLElement | null = null;
+/**
+  Where focus goes when the palette closes, in place of where it was before it opened. It holds
+  for that one close only: opening a layer again clears it.
+*/
+let focusNext: (() => HTMLElement | null) | null = null;
+const listeners = new Set<() => void>();
+
+function publish(next: Overlays) {
+  current = next;
+  for (const listener of listeners) listener();
+}
+
+function focused(): HTMLElement | null {
+  const active = globalThis.document?.activeElement;
+  return active instanceof HTMLElement && active !== document.body ? active : null;
+}
+
+export function getOverlays(): Overlays {
+  return current;
+}
+
+export function subscribeOverlays(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function useOverlays(): Overlays {
+  return useSyncExternalStore(subscribeOverlays, getOverlays, getOverlays);
+}
+
+export function overlayOpen() {
+  return (
+    current.cleanup !== null ||
+    current.palette ||
+    current.settings !== null ||
+    current.addProject !== null
+  );
+}
+
+export function openCleanup(target: CleanupTarget) {
+  if (!overlayOpen()) {
+    returnFocus = focused();
+    focusNext = null;
+  }
+  publish({ ...closed, cleanup: target });
+}
+
+export function closeCleanup() {
+  if (current.cleanup) publish(closed);
+}
+
+export function focusWhenUncovered(element: HTMLElement) {
+  if (overlayOpen()) returnFocus = element;
+  else if (!document.querySelector('[role="dialog"]')) element.focus();
+}
+
+export function paletteInvoker() {
+  return current.palette ? returnFocus : focused();
+}
+
+export function openPalette() {
+  if (overlayOpen()) return;
+  returnFocus = focused();
+  focusNext = null;
+  publish({ ...closed, palette: true });
+}
+
+export function openFilePalette() {
+  if (!current.palette) openPalette();
+  if (current.palette) publish({ ...current, fileMode: true });
+}
+
+/** Closes the palette. With `focus`, focus goes where it points, not back where it was. */
+export function closePalette({ focus }: { focus?: () => HTMLElement | null } = {}) {
+  if (!current.palette) return;
+  if (focus) focusNext = focus;
+  publish({ ...current, palette: false });
+}
+
+/** Opens settings on a page. Opened from the palette, it closes the palette first. */
+export function openSettings(page: SettingsPage, setting?: string, because?: string) {
+  if (!overlayOpen()) {
+    returnFocus = focused();
+    focusNext = null;
+  }
+  publish({
+    ...closed,
+    settings: page,
+    ...(setting !== undefined && {
+      setting: { name: setting, at: ++finds, ...(because !== undefined && { because }) },
+    }),
+  });
+}
+
+export function openWordList(machine: string, project: string | null, route: string | undefined) {
+  publish({ ...closed, settings: "word-list", wordList: { machine, project, route } });
+}
+
+export function showSettingsPage(page: SettingsPage) {
+  if (current.settings !== null && current.settings !== page)
+    publish({ ...closed, settings: page });
+}
+
+export function closeSettings() {
+  if (current.settings !== null) publish(closed);
+}
+
+/**
+  Opens the Add project dialog in place of any other layer. Opened from the Projects page, it
+  shows that page again when it closes.
+*/
+export function openAddProject(
+  from: AddProjectFrom = "elsewhere",
+  machine?: string,
+  tab?: "existing" | "clone",
+) {
+  if (current.addProject !== null) return;
+  if (!overlayOpen()) {
+    returnFocus = focused();
+    focusNext = null;
+  }
+  publish({
+    ...closed,
+    addProject: from,
+    addMachine: machine,
+    ...(tab && { addTab: tab }),
+    addOpening: ++opening,
+  });
+}
+
+export function closeAddProject() {
+  if (current.addProject === null) return;
+  publish(
+    current.addProject === "projects"
+      ? { ...closed, settings: "projects", focusAddProject: true, addMachine: current.addMachine }
+      : closed,
+  );
+}
+
+/** Closes the Add project dialog after it added a project, and shows the project's row. */
+export function showAddedProject(id: string, source: SessionSource) {
+  if (current.addProject === null) return;
+  if (current.addProject === "start") return publish(closed);
+  publish({ ...closed, settings: "projects", reveal: id, revealSource: source });
+}
+
+/** Opens the Projects page of the settings and brings the project's row into view. */
+export function openProjectSettings(id: string, source: SessionSource) {
+  if (!overlayOpen()) {
+    returnFocus = focused();
+    focusNext = null;
+  }
+  publish({ ...closed, settings: "projects", reveal: id, revealSource: source });
+}
+
+export function revealed() {
+  if (current.reveal !== null) publish({ ...current, reveal: null, revealSource: undefined });
+}
+
+/**
+  Where focus goes when a layer closes: the element focused before it opened, while it is
+  still in the document. None while another layer takes over.
+*/
+export function focusAfterClose(): HTMLElement | boolean {
+  if (overlayOpen()) return false;
+  const target = focusNext ? (focusNext() ?? false) : returnFocus?.isConnected ? returnFocus : true;
+  if (target instanceof HTMLElement) noteReturnedFocus(target);
+  return target;
+}
+
+export function resetOverlays() {
+  returnFocus = null;
+  focusNext = null;
+  publish(closed);
+}
+
+export function reviewClone({ url, parent, name }: CloneInput, source: SessionSource) {
+  publish({
+    ...closed,
+    addProject: "projects",
+    addOpening: ++opening,
+    addMachine: source.machineId,
+    cloneReview: { source, input: { url, parent, name } },
+  });
+}
+
+export function clearCloneReview() {
+  if (current.cloneReview) publish({ ...current, cloneReview: undefined });
+}
+
+export function closeForNewSession(focus: () => HTMLElement | null) {
+  focusNext = focus;
+  publish(closed);
+}

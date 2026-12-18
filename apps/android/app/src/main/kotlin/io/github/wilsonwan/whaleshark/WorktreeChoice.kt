@@ -1,0 +1,122 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.Base
+import io.github.wilsonwan.whaleshark.protocol.Bases
+import io.github.wilsonwan.whaleshark.protocol.Checkout
+import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
+import io.github.wilsonwan.whaleshark.protocol.same
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import kotlinx.coroutines.launch
+
+/** Where a new session works: in the project's folder, or in a new worktree from a base. */
+internal class WorktreeChoice(private val machine: MachineSessions) {
+    private data class Source(val connection: Connected, val project: String)
+
+    private var source: Source? = null
+    private var read by mutableStateOf<SessionResult<Bases>?>(null)
+    private var chosen by mutableStateOf<Boolean?>(null)
+    private var picked by mutableStateOf<Base?>(null)
+    private var fetch by mutableStateOf(machine.fetchFirst())
+
+    val bases
+        get() = (read as? SessionResult.Success)?.value
+
+    val failure
+        get() = read as? SessionResult.Failure
+
+    val known
+        get() = read != null
+
+    val worktree
+        get() = chosen ?: bases?.worktreeByDefault ?: false
+
+    /** What the worktree starts from, or null in the project's folder. */
+    val base: Base?
+        get() {
+            val bases = bases?.takeIf { worktree } ?: return null
+            val base = picked?.takeIf(bases::offers) ?: bases.default
+            return if (base is Base.Remote) base.copy(fetch = fetch) else base
+        }
+
+    val ready
+        get() = if (worktree) base?.let { bases?.offers(it) } == true else known
+
+    /** Reads what the project offers when the connection or the project changed. */
+    fun observe(connection: Connected?, project: String?) {
+        val now = source
+        if (
+            connection != null &&
+                project != null &&
+                (now?.connection !== connection || now.project != project)
+        )
+            load(connection, project)
+    }
+
+    /** Reads what the project offers now. The list read before stays until the answer. */
+    fun load(connection: Connected, project: String) {
+        if (source?.project != project) {
+            read = null
+            chosen = null
+            picked = null
+        }
+        fetch = machine.fetchFirst()
+        val asked = Source(connection, project)
+        source = asked
+        machine.scope.launch {
+            val result = machine.actions.bases(connection, project)
+            if (source === asked && (result is SessionResult.Success || !result.lost()))
+                read = result
+        }
+    }
+
+    fun retry() {
+        val asked = source ?: return
+        read = null
+        load(asked.connection, asked.project)
+    }
+
+    fun choose(worktree: Boolean) {
+        chosen = worktree
+        fetch = machine.fetchFirst()
+    }
+
+    fun choose(base: Base) {
+        picked = base
+        fetch = machine.fetchFirst()
+    }
+
+    /** Takes the remote branch as it was last fetched. */
+    fun skipFetch() {
+        fetch = false
+    }
+}
+
+private fun SessionResult<*>.lost() = this is SessionResult.Failure && replyLost
+
+internal fun Base.label(current: Checkout) =
+    when (this) {
+        is Base.Local -> branch
+        is Base.Remote -> "$remote/$branch"
+        Base.Current -> current.branch ?: current.commit?.let { "Detached at $it" } ?: "Current"
+    }
+
+internal fun Base.sameAs(other: Base, current: Checkout) =
+    when {
+        this is Base.Remote && other is Base.Remote -> same(other)
+        else -> checkedOut(current) == other.checkedOut(current)
+    }
+
+/** The checked-out commit is the same start as the branch that is checked out. */
+private fun Base.checkedOut(current: Checkout) =
+    current.branch?.takeIf { this == Base.Current }?.let { Base.Local(it) } ?: this
+
+internal fun SessionResult.Failure.worktreeProblem() =
+    when (code) {
+        ErrorCodes.NOT_A_REPOSITORY -> "This project's folder is not in a Git repository."
+        ErrorCodes.UNKNOWN_METHOD -> "Update the server to use worktrees."
+        else -> displayMessage()
+    }

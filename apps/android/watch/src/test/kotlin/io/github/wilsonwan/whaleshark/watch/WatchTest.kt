@@ -1,0 +1,209 @@
+package io.github.wilsonwan.whaleshark.watch
+
+import io.github.wilsonwan.whaleshark.protocol.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class WatchTest {
+    private val working =
+        EntityData.Session(
+            "p",
+            "agent",
+            "title",
+            SessionState.WORKING,
+            1,
+            1,
+            null,
+            null,
+            null,
+            unread = true,
+        )
+    private val done = working.copy(state = SessionState.DONE)
+    private val request = SessionRequest("r", "secret", 1, 1)
+    private val asking = working.copy(state = SessionState.NEEDS_YOU, request = request)
+    private val needs = SessionNotice("n", "s", "needs-you", NoticeRequest("r", "secret"), 1)
+    private val finished = SessionNotice("f", "s", "finished", null, 2)
+
+    private fun directory(row: EntityData.Session, epoch: String = "e") =
+        DirectorySnapshot(Cursor(epoch, 1), mapOf(EntityKey("session", "s") to Entity("s", 1, row)))
+
+    @Test
+    fun statesAndSnooze() {
+        for (state in SessionState.entries) assertEquals(
+            state in listOf(SessionState.WORKING, SessionState.NEEDS_YOU),
+            watched(directory(working.copy(state = state)), 0).isNotEmpty(),
+        )
+        assertTrue(watched(directory(working.copy(archivedAt = 0)), 0).isEmpty())
+        val snoozed =
+            directory(working.copy(snoozedUntil = 60000, hold = SessionHold("background", 90000)))
+        assertTrue(watched(snoozed, 59999).isEmpty())
+        assertEquals(setOf("s"), watched(snoozed, 60000))
+    }
+
+    @Test
+    fun deadlineUsesElapsedEvenWithNoWallTimeChange() {
+        val watch = Watch()
+        fun update(row: EntityData.Session, now: Long) = watch.update(directory(row), 0, now, true)
+        update(working, 0)
+        update(done, 2)
+        update(done, 30001)
+        assertTrue(watch.held)
+        update(done, 30002)
+        assertFalse(watch.held)
+        update(working, 40000)
+        update(done, 40001)
+        watch.delivered(finished, directory(done))
+        assertFalse(watch.held)
+        update(working, 50000)
+        val queued = done.copy(queue = SessionQueue(1, 1))
+        update(queued, 50001)
+        watch.delivered(finished, directory(queued))
+        assertTrue(watch.held)
+        update(working, 50002)
+        assertNull(watch.deadline)
+        assertFalse(watch.disconnected(50003))
+        assertTrue(watch.active)
+        assertFalse(watch.disconnected(50003 + HOUR - 1))
+        assertTrue(watch.disconnected(50003 + HOUR))
+        assertFalse(watch.held)
+    }
+
+    @Test
+    fun noGraceAfterArchiveSnoozeOrDropAndRestoresAreIndependent() {
+        val a = Watch()
+        val b = Watch()
+        a.restore(100)
+        b.restore(200)
+        a.update(directory(done), 0, 300, true)
+        assertFalse(a.held)
+        assertTrue(b.pending)
+        assertTrue(b.disconnected(200 + HOUR))
+        for (row in listOf(working.copy(snoozedUntil = 1), working.copy(archivedAt = 1), done)) {
+            a.update(directory(working), 0, 400, true)
+            a.update(directory(row), 0, 401, true)
+            assertEquals(row == done, a.held)
+            a.disconnected(402)
+            assertFalse(a.held)
+        }
+    }
+
+    @Test
+    fun removalAndKinds() {
+        assertTrue(needs.matches(asking))
+        for (row in
+            listOf(
+                null,
+                working,
+                asking.copy(unread = false),
+                asking.copy(archivedAt = 0),
+                asking.copy(request = request.copy(id = "other")),
+                asking.copy(request = request.copy(kind = "trust")),
+            )) assertFalse(needs.matches(row))
+        assertTrue(finished.matches(working.copy(snoozedUntil = 900)))
+        assertFalse(finished.copy(cause = "other").matches(working))
+        for (kind in listOf("approval", "question", "trust", "secret", "other")) {
+            val n = needs.copy(request = NoticeRequest("r", kind))
+            assertEquals(
+                if (kind == "other") "Needs you"
+                else "Needs you: " + kind.replaceFirstChar { it.uppercase() },
+                n.words(),
+            )
+        }
+    }
+
+    @Test
+    fun firstGrantReconnectAndReusedIds() {
+        val history = NoticeHistory()
+        val modes = mutableListOf<NoticeDelivery>()
+        fun receive(
+            n: SessionNotice,
+            epoch: String = "e",
+            grant: Boolean = false,
+            events: List<SessionNotice> = emptyList(),
+        ) {
+            history.receive(
+                directory(asking, epoch),
+                StandingNotifications(epoch, listOf(n)),
+                events.map { SentNotification(epoch, it) },
+                grant,
+            ) { _, mode ->
+                modes.add(mode)
+                !grant
+            }
+        }
+        receive(needs)
+        receive(needs, grant = true)
+        receive(needs, grant = true)
+        receive(finished, events = listOf(needs, finished, finished.copy(id = "new", at = 3)))
+        assertEquals(
+            listOf(
+                NoticeDelivery.SILENT,
+                NoticeDelivery.SILENT,
+                NoticeDelivery.ALERT,
+                NoticeDelivery.ALERT,
+            ),
+            modes,
+        )
+        history.closed()
+        receive(finished.copy(id = "old"))
+        receive(finished, "next")
+        assertEquals(listOf(NoticeDelivery.SKIP, NoticeDelivery.SKIP), modes.takeLast(2))
+    }
+
+    @Test
+    fun boundedEventsAndNewerStandingNotice() {
+        val batch = NoticeBatch()
+        repeat(101) {
+            batch.hold(SentNotification("e", finished.copy(id = "$it", at = it.toLong())))
+        }
+        val events = batch.drain()
+        assertEquals(100, events.size)
+        assertEquals("1", events.first().notification.id)
+        val ids = mutableListOf<String>()
+        NoticeHistory().receive(
+            directory(done),
+            StandingNotifications("e", listOf(finished.copy(at = 1000))),
+            events,
+            false,
+        ) { n, _ ->
+            ids.add(n.id)
+            false
+        }
+        assertEquals(listOf("f"), ids)
+    }
+
+    @Test
+    fun matchingRequestStillRequiresNeedsYouState() {
+        assertFalse(needs.matches(asking.copy(state = SessionState.WORKING)))
+    }
+
+    @Test fun snapshotSupersedesEqualTimeEvents() = overlappingBatch(10)
+
+    @Test fun snapshotSupersedesEventsAfterClockRollback() = overlappingBatch(5)
+
+    private fun overlappingBatch(latestTime: Long) {
+        val history = NoticeHistory()
+        val old = finished.copy(id = "old", at = 10)
+        val latest = finished.copy(id = "new", at = latestTime)
+        val seen = mutableListOf<String>()
+        fun subscribe(list: List<SessionNotice>, vararg events: SessionNotice) {
+            history.receive(
+                directory(done),
+                StandingNotifications("e", list),
+                events.map { SentNotification("e", it) },
+                false,
+            ) { n, _ ->
+                seen.add(n.id)
+                false
+            }
+        }
+        subscribe(emptyList())
+        subscribe(listOf(latest), old, latest)
+        subscribe(listOf(latest))
+        assertEquals(listOf("new"), seen)
+        val next = finished.copy(id = "next", at = 1)
+        subscribe(listOf(latest), old, latest, next)
+        subscribe(listOf(next))
+        assertEquals(listOf("new", "next"), seen)
+    }
+}

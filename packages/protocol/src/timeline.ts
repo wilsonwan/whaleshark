@@ -1,0 +1,563 @@
+import { agentIdSchema, agentText } from "./agent-identity.ts";
+import { z } from "zod";
+import { messageAttachmentsSchema } from "./attachments.ts";
+import { boundedText, safeCount } from "./messages.ts";
+import { maxPathLength } from "./paths.ts";
+
+/** Field names and string values are binding, because the Kotlin parser reads the same bytes. */
+
+import { maxItemBytes } from "./timeline-limits.ts";
+
+export { maxItemBytes };
+/** The longest item `id`, in characters. */
+export const maxItemIdLength = 100;
+
+/** An item's `id`: 1 to 100 characters, made by the server, unique within its session. */
+export const itemIdSchema = boundedText(maxItemIdLength);
+
+export const diffLineKinds = ["context", "added", "removed"] as const;
+
+/** One line of a hunk, without its line break. */
+export const diffLineSchema = z.object({
+  kind: z.enum(diffLineKinds),
+  text: z.string(),
+});
+
+export const hunkSchema = z.object({
+  /** The number of the hunk's first line in the old file. */
+  oldStart: safeCount(),
+  /** The number of the hunk's first line in the new file. */
+  newStart: safeCount(),
+  lines: z.array(diffLineSchema),
+});
+
+export const fileChangeKinds = ["added", "modified", "deleted", "renamed"] as const;
+
+/**
+ * A change to one file. `oldPath` is present only on a rename, and `hunks` only on a change that
+ * is not binary.
+ */
+export const fileChangeSchema = z
+  .object({
+    change: z.enum(fileChangeKinds),
+    path: z.string(),
+    oldPath: z.string().optional(),
+    binary: z.boolean(),
+    hunks: z.array(hunkSchema).optional(),
+    /** How many of the change's lines the server dropped to keep the item within its limit. */
+    linesOmitted: safeCount(),
+  })
+  .superRefine((change, context) => {
+    if ((change.change === "renamed") !== (change.oldPath !== undefined)) {
+      context.addIssue({
+        code: "custom",
+        path: ["oldPath"],
+        message: "expected oldPath on a rename, and only on a rename",
+      });
+    }
+    if (change.binary === (change.hunks !== undefined)) {
+      context.addIssue({
+        code: "custom",
+        path: ["hunks"],
+        message: "expected hunks on a change that is not binary, and only on one",
+      });
+    }
+  });
+
+export type DiffLine = z.output<typeof diffLineSchema>;
+export type Hunk = z.output<typeof hunkSchema>;
+export type FileChange = z.output<typeof fileChangeSchema>;
+
+const output = { output: z.string().nullable(), outputTruncated: z.boolean() };
+
+export const toolSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("command"),
+    command: z.string(),
+    ...output,
+    exitCode: z.int().nullable(),
+  }),
+  z.object({
+    kind: z.literal("edit"),
+    changes: z.array(fileChangeSchema).min(1),
+    /** How many changes, from the end, the server dropped to keep the item within its limit. */
+    changesOmitted: safeCount(),
+  }),
+  z.object({
+    kind: z.literal("read"),
+    path: z.string(),
+    /** The first and last line read, or null for the whole file. */
+    lines: z.object({ first: safeCount(), last: safeCount() }).nullable(),
+  }),
+  z.object({
+    kind: z.literal("search"),
+    query: z.string(),
+    path: z.string().nullable(),
+    results: safeCount().nullable(),
+    ...output,
+  }),
+  z.object({
+    kind: z.literal("fetch"),
+    url: z.string(),
+    ...output,
+  }),
+  z.object({
+    kind: z.literal("other"),
+    /** The tool's name as the agent gave it. */
+    name: z.string(),
+    summary: z.string().nullable(),
+    input: z.string().nullable(),
+    ...output,
+  }),
+]);
+
+export type Tool = z.output<typeof toolSchema>;
+export type ToolKind = Tool["kind"];
+
+/** `declined`: the tool did not run, because a person or a rule refused it before it started. */
+export const toolStatuses = ["running", "done", "failed", "declined", "cancelled"] as const;
+export type ToolStatus = (typeof toolStatuses)[number];
+
+export const turnOutcomes = ["stopped", "interrupted", "failed"] as const;
+export type TurnOutcome = (typeof turnOutcomes)[number];
+
+export const compactionTriggers = ["manual", "auto"] as const;
+export const compactionStatuses = ["running", "done", "failed", "cancelled"] as const;
+export const maxCompactionErrorLength = 4000;
+
+export const maxRequestIdLength = 64;
+export const maxRequestTitleLength = 200;
+export const maxRequestReasonLength = 4000;
+export const minChoices = 2;
+export const maxChoices = 8;
+export const maxChoiceIdLength = 64;
+export const maxChoiceLabelLength = 100;
+export const maxToolNameLength = 200;
+export const maxQuestions = 8;
+export const maxQuestionTextLength = 4000;
+export const maxQuestionHeaderLength = 100;
+export const maxOptions = 16;
+export const maxOptionLabelLength = 200;
+export const maxOptionDescriptionLength = 4000;
+export const maxWrittenLength = 10_000;
+export const maxNoticeLength = 4000;
+export const maxPageHtmlBytes = 4 * 1024 * 1024;
+export const maxPageTitleLength = 120;
+
+export const pageIdSchema = z
+  .string()
+  .max(64)
+  .regex(/^[A-Za-z0-9-]+$/);
+export const pageTitleSchema = boundedText(maxPageTitleLength)
+  .refine(
+    (title) => !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(title),
+    "expected a single line of Unicode text",
+  )
+  .meta({ maxLength: maxPageTitleLength });
+
+export const pageItemSchema = z.object({
+  kind: z.literal("page"),
+  page: pageIdSchema,
+  title: pageTitleSchema,
+  size: z.int().min(0).max(maxPageHtmlBytes),
+  removed: z.boolean(),
+});
+
+/** A request's id: 1 to 64 ASCII letters, digits and hyphens, made by the server. */
+export const requestIdSchema = z
+  .string()
+  .regex(
+    new RegExp(`^[A-Za-z0-9-]{1,${maxRequestIdLength}}$`),
+    `expected 1 to ${maxRequestIdLength} ASCII letters, digits and hyphens`,
+  );
+
+export const approvalSubjectSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("command"), command: z.string() }),
+  z.object({
+    kind: z.literal("edit"),
+    changes: z.array(fileChangeSchema).min(1),
+    /** How many changes, from the end, the server dropped to keep the item within its limit. */
+    changesOmitted: safeCount(),
+  }),
+  z.object({
+    kind: z.literal("tool"),
+    name: boundedText(maxToolNameLength),
+    input: z.string().nullable(),
+  }),
+]);
+
+export const approvalChoiceSchema = z.object({
+  id: boundedText(maxChoiceIdLength),
+  label: boundedText(maxChoiceLabelLength),
+  allows: z.boolean(),
+});
+
+/** An approval offers 2 to 8 choices, with unique ids: at least one allows and one denies. */
+export const approvalSchema = z
+  .object({
+    kind: z.literal("approval"),
+    title: boundedText(maxRequestTitleLength),
+    reason: boundedText(maxRequestReasonLength).nullable(),
+    subject: approvalSubjectSchema,
+    choices: z.array(approvalChoiceSchema).min(minChoices).max(maxChoices),
+  })
+  .superRefine((approval, context) => {
+    const { choices } = approval;
+    if (!choices.some((choice) => choice.allows) || choices.every((choice) => choice.allows)) {
+      context.addIssue({
+        code: "custom",
+        path: ["choices"],
+        message: "expected a choice that allows and a choice that denies",
+      });
+    }
+    if (new Set(choices.map((choice) => choice.id)).size !== choices.length) {
+      context.addIssue({ code: "custom", path: ["choices"], message: "expected unique ids" });
+    }
+  });
+
+export const questionOptionSchema = z.object({
+  label: boundedText(maxOptionLabelLength),
+  description: boundedText(maxOptionDescriptionLength).nullable(),
+});
+
+/** Option labels are unique within the question. A question with no options takes a written answer. */
+export const questionSchema = z
+  .object({
+    text: boundedText(maxQuestionTextLength),
+    header: boundedText(maxQuestionHeaderLength).nullable(),
+    options: z.array(questionOptionSchema).max(maxOptions),
+    multiple: z.boolean(),
+    written: z.boolean(),
+  })
+  .superRefine((question, context) => {
+    const labels = question.options.map((option) => option.label);
+    if (new Set(labels).size !== labels.length) {
+      context.addIssue({ code: "custom", path: ["options"], message: "expected unique labels" });
+    }
+    if (labels.length === 0 && !question.written) {
+      context.addIssue({
+        code: "custom",
+        path: ["written"],
+        message: "expected a written answer on a question with no options",
+      });
+    }
+  });
+
+export const questionsSchema = z.object({
+  kind: z.literal("question"),
+  questions: z.array(questionSchema).min(1).max(maxQuestions),
+});
+
+/** The server asks whether the project's folder may run its own agent settings. */
+export const trustRequestSchema = z.object({
+  kind: z.literal("trust"),
+  folder: boundedText(maxPathLength),
+  why: boundedText(maxRequestReasonLength).nullable(),
+});
+
+export const maxSecretLabelLength = 100;
+export const maxSecretReasonLength = 1000;
+
+/** A person answers with a secret, which is never stored. */
+export const secretRequestSchema = z.object({
+  kind: z.literal("secret"),
+  label: boundedText(maxSecretLabelLength),
+  reason: boundedText(maxSecretReasonLength).nullable(),
+});
+
+export const requestDetailsSchema = z.discriminatedUnion("kind", [
+  approvalSchema,
+  questionsSchema,
+  trustRequestSchema,
+  secretRequestSchema,
+]);
+
+export type ApprovalSubject = z.output<typeof approvalSubjectSchema>;
+export type Approval = z.output<typeof approvalSchema>;
+export type Question = z.output<typeof questionSchema>;
+export type RequestDetails = z.output<typeof requestDetailsSchema>;
+export type RequestKind = RequestDetails["kind"];
+
+export const questionAnswerSchema = z.object({
+  chosen: z.array(boundedText(maxOptionLabelLength)).max(maxOptions),
+  written: boundedText(maxWrittenLength).nullable(),
+});
+
+export type QuestionAnswer = z.output<typeof questionAnswerSchema>;
+
+/**
+ * `dismissed` is only for a question or a secret request. `cancelled`: its turn ended before it
+ * was answered, or the agent withdrew it.
+ */
+export const requestOutcomes = ["open", "answered", "dismissed", "cancelled"] as const;
+export type RequestOutcome = (typeof requestOutcomes)[number];
+
+export const sessionAttributionSchema = z.object({ session: boundedText(200) });
+
+const requestItemFields = {
+  kind: z.literal("request"),
+  request: requestIdSchema,
+  details: requestDetailsSchema,
+  outcome: z.enum(requestOutcomes),
+  choice: z.object({ label: boundedText(maxChoiceLabelLength), allows: z.boolean() }).optional(),
+  answers: z.array(questionAnswerSchema).optional(),
+  answeredBy: sessionAttributionSchema.optional(),
+  trusted: z.boolean().optional(),
+};
+
+const secretItemKeys = new Set([
+  "id",
+  "seq",
+  "rev",
+  "time",
+  "kind",
+  "request",
+  "details",
+  "outcome",
+]);
+
+/**
+ * A request item: added `open`, and changed once, when it closes. An answered approval carries
+ * `choice`, an answered question `answers`, one per question, and an answered trust request
+ * `trusted`; no other item carries any of them. An approval or a trust request is never dismissed.
+ * A secret request carries no field beyond `kind`, `request`, `details` and `outcome`, and an
+ * envelope's: the value a person gave is not in it.
+ */
+export const requestItemSchema = z
+  .looseObject(requestItemFields)
+  .superRefine((item, context) => {
+    if (item.details.kind === "secret") {
+      for (const key of Object.keys(item)) {
+        if (!secretItemKeys.has(key)) {
+          context.addIssue({
+            code: "custom",
+            path: [key],
+            message:
+              "expected no field on a secret request beyond its request, details and outcome",
+          });
+        }
+      }
+    }
+    const answered = item.outcome === "answered";
+    if (
+      item.answeredBy !== undefined &&
+      (item.details.kind !== "question" || (!answered && item.outcome !== "dismissed"))
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["answeredBy"],
+        message: "expected answeredBy only on an answered or dismissed question",
+      });
+    }
+    const approval = item.details.kind === "approval";
+    if ((answered && approval) !== (item.choice !== undefined)) {
+      context.addIssue({
+        code: "custom",
+        path: ["choice"],
+        message: "expected a choice on an answered approval, and only on one",
+      });
+    }
+    if ((answered && item.details.kind === "trust") !== (item.trusted !== undefined)) {
+      context.addIssue({
+        code: "custom",
+        path: ["trusted"],
+        message: "expected trusted on an answered trust request, and only on one",
+      });
+    }
+    if ((answered && item.details.kind === "question") !== (item.answers !== undefined)) {
+      context.addIssue({
+        code: "custom",
+        path: ["answers"],
+        message: "expected answers on an answered question, and only on one",
+      });
+    }
+    if (
+      item.answers !== undefined &&
+      item.details.kind === "question" &&
+      item.answers.length !== item.details.questions.length
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["answers"],
+        message: "expected one answer per question",
+      });
+    }
+    if (
+      item.details.kind !== "question" &&
+      item.details.kind !== "secret" &&
+      item.outcome === "dismissed"
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["outcome"],
+        message:
+          "expected an approval or a trust request to be answered or cancelled, never dismissed",
+      });
+    }
+  })
+  .pipe(z.object(requestItemFields));
+
+export const subagentLimits = {
+  name: 100,
+  description: 1000,
+  lastTool: 200,
+  summary: 400,
+  result: 16_000,
+  error: 1000,
+  depth: 16,
+} as const;
+
+function displayText(max: number) {
+  return z.union([z.literal(""), boundedText(max)]);
+}
+
+export const subagentSchema = z
+  .object({
+    kind: z.literal("subagent"),
+    name: boundedText(subagentLimits.name).nullable(),
+    description: displayText(subagentLimits.description),
+    status: z.enum(["running", "done", "failed", "stopped"]),
+    progress: z
+      .object({
+        tokens: safeCount(),
+        toolUses: safeCount(),
+        lastTool: displayText(subagentLimits.lastTool).nullable(),
+        summary: displayText(subagentLimits.summary).nullable(),
+      })
+      .nullable(),
+    result: displayText(subagentLimits.result).nullable(),
+    resultCut: z.boolean(),
+    error: displayText(subagentLimits.error).optional(),
+    duration: safeCount().nullable(),
+    depth: z.int().min(1).max(subagentLimits.depth).nullable(),
+  })
+  .refine(
+    (item) =>
+      (item.status === "failed") === (item.error !== undefined) &&
+      (item.status !== "running" || (item.result === null && item.duration === null)) &&
+      (!item.resultCut || item.result !== null),
+  );
+
+export type Subagent = z.output<typeof subagentSchema>;
+
+export const maxHandoverLength = 60_000;
+const switchAgent = z.object({ id: agentIdSchema, name: agentText });
+
+export const itemContentSchema = z.discriminatedUnion("kind", [
+  z
+    .object({
+      kind: z.literal("user"),
+      turn: z.object({ model: z.string().nullable(), effort: z.string().nullable() }).optional(),
+      from: sessionAttributionSchema.optional(),
+      automatic: z.enum(["limit-reset", "schedule", "job-ended", "watch"]).optional(),
+      automaticId: z
+        .string()
+        .regex(/^[A-Za-z0-9_-]{1,64}$/)
+        .optional(),
+      text: z.string(),
+      /** Present only when the message has at least one. */
+      attachments: messageAttachmentsSchema.optional(),
+    })
+    .refine(
+      (item) =>
+        item.automatic !== "watch" ||
+        (!item.from &&
+          !!item.automaticId &&
+          /^[1-9][0-9]{0,9}$/.test(item.automaticId) &&
+          Number(item.automaticId) <= 2 ** 31 - 1),
+    ),
+  z.object({
+    kind: z.literal("agent"),
+    /** The agent's display name. */
+    author: z.string(),
+    /** A model label, or null. */
+    model: z.string().nullable(),
+    text: z.string(),
+    streaming: z.boolean(),
+  }),
+  z.object({ kind: z.literal("thinking"), text: z.string(), streaming: z.boolean() }),
+  z.object({ kind: z.literal("notice"), text: boundedText(maxNoticeLength) }),
+  pageItemSchema,
+  z.object({
+    kind: z.literal("agent-switch"),
+    from: switchAgent,
+    to: switchAgent,
+    handover: boundedText(maxHandoverLength),
+    leftOut: safeCount(),
+  }),
+  subagentSchema,
+  z.object({
+    kind: z.literal("tool"),
+    tool: toolSchema,
+    status: z.enum(toolStatuses),
+    /** How long it ran, in milliseconds, once it is no longer running. Or null. */
+    duration: safeCount().nullable(),
+  }),
+  z
+    .object({
+      kind: z.literal("turn-end"),
+      outcome: z.enum(turnOutcomes),
+      limit: z.object({ resetsAt: safeCount().nullable() }).optional(),
+      /** Present only when the outcome is `failed`. */
+      error: z.string().optional(),
+    })
+    .refine((end) => end.limit === undefined || end.outcome === "failed")
+    .refine((end) => (end.outcome === "failed") === (end.error !== undefined), {
+      path: ["error"],
+      message: "expected an error on a failed turn end, and only on one",
+    }),
+  requestItemSchema,
+  z
+    .object({
+      kind: z.literal("compaction"),
+      trigger: z.enum(compactionTriggers),
+      status: z.enum(compactionStatuses),
+      /** Null when the agent did not report it, as `tokensAfter`. */
+      tokensBefore: safeCount().nullable(),
+      tokensAfter: safeCount().nullable(),
+      /** Present only when the status is `failed`. */
+      error: boundedText(maxCompactionErrorLength).optional(),
+    })
+    .refine((item) => (item.status === "failed") === (item.error !== undefined), {
+      path: ["error"],
+      message: "expected an error on a failed compaction, and only on one",
+    }),
+]);
+
+export type ItemContent = z.output<typeof itemContentSchema>;
+export type ItemKind = ItemContent["kind"];
+
+export const itemEnvelopeSchema = z.object({
+  id: itemIdSchema,
+  /** The session's sequence number when the item was added. It places the item. */
+  seq: safeCount(),
+  /** The session's sequence number when this version was written. */
+  rev: safeCount(),
+  /** When the item was added, in milliseconds since the epoch. */
+  time: safeCount(),
+});
+
+export type ItemEnvelope = z.output<typeof itemEnvelopeSchema>;
+
+export type KnownItem = ItemEnvelope & ItemContent;
+
+/**
+ * An item this version cannot show: its kind is unknown, or its fields do not match the schema of
+ * its kind, such as a tool status added later. It is kept by its `id`, `seq`, `rev` and `time`.
+ */
+export type UnknownItem = ItemEnvelope & { kind: "unknown" };
+
+export type TimelineItem = KnownItem | UnknownItem;
+
+/**
+ * An item as a client reads it. The envelope must be valid. When the content is not, because its
+ * kind or a value is unknown, the item is read as an unknown item instead of failing the message
+ * that carried it.
+ */
+export const timelineItemSchema = z
+  .looseObject({ ...itemEnvelopeSchema.shape, kind: z.string() })
+  .transform((raw): TimelineItem => {
+    const envelope: ItemEnvelope = { id: raw.id, seq: raw.seq, rev: raw.rev, time: raw.time };
+    const content = itemContentSchema.safeParse(raw);
+    return content.success ? { ...envelope, ...content.data } : { ...envelope, kind: "unknown" };
+  });

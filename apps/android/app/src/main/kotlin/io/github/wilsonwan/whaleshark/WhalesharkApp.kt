@@ -1,0 +1,404 @@
+package io.github.wilsonwan.whaleshark
+
+import android.Manifest
+import android.app.Application
+import android.content.pm.PackageManager
+import android.os.Build
+import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.ConnectionLog
+import io.github.wilsonwan.whaleshark.connection.HostKey
+import io.github.wilsonwan.whaleshark.connection.MachineConnection
+import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.machines.Machines
+import io.github.wilsonwan.whaleshark.protocol.MachineIcon
+import io.github.wilsonwan.whaleshark.sessions.ConnectionLink
+import io.github.wilsonwan.whaleshark.setup.MachineSetup
+import java.io.File
+import java.io.IOException
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+internal const val LAN_REFUSED =
+    "Whaleshark may not reach your local network. Allow it in the app's settings, or use the computer's tailnet address."
+internal const val SAVE_FAILED =
+    "Could not save the change. Check the host keys and available storage."
+internal const val DAMAGED = "The saved connections could not be read."
+
+open class WhalesharkApp : Application() {
+    internal lateinit var captures: Deferred<File>
+    internal lateinit var shell: Shell
+    internal lateinit var watch: WatchOwner
+    internal lateinit var sessionIcon: SessionIconSetting
+    internal lateinit var phone: PhoneSettings
+    internal lateinit var reading: ReadingSettings
+    internal lateinit var voice: VoiceSettings
+    internal val start by lazy { StartSetting(scope, this) }
+    internal val sharing by lazy { Sharing(this, scope) }
+    internal val widgets by lazy { WidgetFeed(Widgets(this), scope) }
+    internal val forge by lazy {
+        ForgeOverview(scope, getSharedPreferences("forge", MODE_PRIVATE))
+    }
+    internal val lock by lazy { AppLock(this, scope, changed = ::lockChanged) }
+    internal val updates by lazy { createUpdates(scope) }
+
+    internal open fun createUpdates(scope: CoroutineScope): Updates {
+        val running = BuildConfig.VERSION_NAME.removeSuffix("-debug")
+        return Updates(this, scope, running, installer = { createInstall(scope, running) })
+    }
+
+    internal val releaseNotes by lazy { createReleaseNotes() }
+
+    internal open fun createReleaseNotes() = ReleaseNotes(BuildConfig.VERSION_NAME)
+
+    private fun createInstall(scope: CoroutineScope, running: String): UpdateInstall? {
+        val key = releaseKey(assets) ?: return null
+        val files = ReleaseFiles(running, key)
+        val store = { getSharedPreferences("updates", MODE_PRIVATE) }
+        return UpdateInstall(scope, files, PhoneInstaller(this), store, ::occupied)
+    }
+
+    private fun occupied() = shell.machines.value.orEmpty().any { it.sessions?.occupied == true }
+
+    internal fun lookForUpdates() {
+        scope.launch { updates.start() }
+    }
+
+    private fun lockChanged(settings: LockSettings) {
+        if (settings.enabled) watch.notices.forgetShown()
+        watch.refresh()
+        scope.launch(Dispatchers.IO) { Widgets(this@WhalesharkApp).render() }
+    }
+
+    private lateinit var machines: Machines
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val helps = mutableMapOf<MachineEntry, ConnectionHelp>()
+
+    /** The connection help of [entry], kept with its result while the app runs. */
+    internal fun connectionHelp(entry: MachineEntry) =
+        helps.getOrPut(entry) { ConnectionHelp(entry, shell::network, scope, shell::check) }
+
+    internal open fun createWatch(scope: CoroutineScope) =
+        WatchOwner(this, scope, { machines.connections })
+
+    internal open fun createMachines(prompts: PromptQueue) = Machines(this, prompts)
+
+    internal open fun createServerPanel(
+        connection: MachineConnection,
+        setup: MachineSetup,
+    ): ServerPanel = MachineServerPanel(connection, setup, scope)
+
+    private val drafts = Drafts()
+
+    internal open fun createSessions(
+        connection: MachineConnection,
+        project: MutableStateFlow<String?>,
+    ) =
+        MachineSessions(
+                ConnectionLink(connection),
+                connection.entry.name,
+                scope,
+                project,
+                machineId = connection.entry.id,
+                drafts = drafts,
+            )
+            .also { sessions ->
+                sessions.closing = { updates.install?.closing == true }
+                sessions.fetchFirst = { phone.fetchBeforeWorktree }
+                sessions.dictationEngine = { voice.engine(connection.entry.id) }
+            }
+
+    override fun onCreate() {
+        super.onCreate()
+        captures = scope.async(Dispatchers.IO) { prepareCaptures(cacheDir) }
+        phone = PhoneSettings(scope, this)
+        scope.launch { phone.load() }
+        reading = ReadingSettings(scope, this)
+        voice = VoiceSettings(scope, this)
+        scope.launch { voice.load() }
+        scope.launch { reading.load() }
+        val prompts = PromptQueue()
+        machines = createMachines(prompts)
+        shell =
+            Shell(
+                prompts,
+                machines,
+                scope,
+                { noBackupFilesDir },
+                ::createSessions,
+                ::createServerPanel,
+                drafts::removeMachine,
+            ) {
+                Build.VERSION.SDK_INT < 37 ||
+                    checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) ==
+                        PackageManager.PERMISSION_GRANTED
+            }
+        watch = createWatch(scope)
+        machines.onVisibility = watch::visibility
+        scope.launch {
+            shell.load()
+            start.load { !shell.machines.value.isNullOrEmpty() }
+        }
+        scope.launch { lock.load() }
+        Shortcuts(this).follow(scope, shell.machines, lock.settings)
+        widgets.follow(shell.machines)
+        sessionIcon = SessionIconSetting(scope, this)
+        scope.launch { sessionIcon.load() }
+    }
+
+    override fun onTerminate() {
+        scope.cancel()
+        machines.close()
+        super.onTerminate()
+    }
+}
+
+internal data class Machine(
+    val entry: MachineEntry,
+    val name: String,
+    val connection: MachineConnection?,
+    val project: MutableStateFlow<String?>,
+    val sessions: MachineSessions?,
+    val setup: MachineSetup?,
+    val server: ServerPanel?,
+    val icon: MachineIcon = MachineIcon.SERVER,
+)
+
+internal sealed interface AddState {
+    data object Idle : AddState
+
+    data object Saving : AddState
+
+    data class Saved(val entry: MachineEntry) : AddState
+}
+
+internal data class ConfirmRemoval(val pins: Map<Address, HostKey>)
+
+internal class Shell(
+    val prompts: PromptQueue,
+    private val engine: Machines,
+    private val scope: CoroutineScope,
+    folder: () -> File,
+    private val createSessions: (MachineConnection, MutableStateFlow<String?>) -> MachineSessions,
+    private val createServerPanel: (MachineConnection, MachineSetup) -> ServerPanel,
+    private val removeDrafts: (String) -> Unit,
+    private val allowed: () -> Boolean,
+) {
+    private val connections
+        get() = engine.connections
+
+    val keys
+        get() = engine.phoneKeys
+
+    fun network() = engine.network()
+
+    suspend fun check(entry: MachineEntry, address: Address, log: ConnectionLog) =
+        engine.check(entry, address, log)
+
+    private val known
+        get() = engine.knownHosts
+
+    private val file by lazy { SavedMachines(folder, known) }
+    private val identities = SeenIdentities(folder)
+    private val writing = Mutex()
+    @Volatile private var seen = emptyMap<String, Identity>()
+    val addState = MutableStateFlow<AddState>(AddState.Idle)
+    val pendingPermission = MutableStateFlow<String?>(null)
+    val machines = MutableStateFlow<List<Machine>?>(null)
+    val message = MutableStateFlow<String?>(null)
+    private val changes = Mutex()
+    private val entries
+        get() = machines.value.orEmpty().map { it.entry }
+
+    suspend fun load() = changes.withLock {
+        val saved =
+            withContext(Dispatchers.IO) {
+                try {
+                    file.read()
+                } catch (_: Exception) {
+                    Saved(emptyList(), true)
+                }
+            }
+        if (saved.damaged) message.value = DAMAGED
+        seen = withContext(Dispatchers.IO) { identities.read() }
+        publish(saved.entries)
+    }
+
+    private fun publish(all: List<MachineEntry>) {
+        val permission = allowed()
+        connections.update(all.mapNotNull { it.reachable(Build.VERSION.SDK_INT, permission) })
+        val previous = machines.value.orEmpty().associateBy { it.entry.id }
+        val entries = all.associateBy { it.id }
+        for ((id, machine) in previous) {
+            val replaced = machine.connection !== connections.get(id)
+            if (replaced) machine.sessions?.cancel()
+            if (id !in entries) removeDrafts(id)
+            if (replaced || machine.entry != entries[id]) {
+                machine.server?.close()
+                machine.setup?.cancel()
+            }
+        }
+        if (seen.keys.any { it !in entries }) remember(seen.filterKeys { it in entries })
+        show(
+            all.map { entry ->
+                val old = previous[entry.id]
+                val connection = connections.get(entry.id)
+                val project = old?.project ?: MutableStateFlow<String?>(null)
+                val sessions =
+                    if (connection === old?.connection) old?.sessions
+                    else
+                        connection?.let {
+                            createSessions(it, project).also { follow(entry.id, it) }
+                        }
+                val setup =
+                    if (connection === old?.connection && entry == old?.entry) old.setup
+                    else
+                        connection?.let { link ->
+                            MachineSetup(link, scope) { target ->
+                                val allowedEntry = entry.reachable(Build.VERSION.SDK_INT, allowed())
+                                target.address in allowedEntry?.addresses.orEmpty()
+                            }
+                        }
+                val server =
+                    if (setup === old?.setup) old?.server
+                    else setup?.let { createServerPanel(checkNotNull(connection), it) }
+                Machine(entry, entry.name, connection, project, sessions, setup, server)
+            }
+        )
+    }
+
+    private fun show(all: List<Machine>) {
+        val names = shownNames(all.map { it.entry }, seen)
+        machines.value =
+            all.map { machine ->
+                    val name = names.getValue(machine.entry.id)
+                    machine.connection?.name = name
+                    machine.sessions?.name = name
+                    machine.copy(
+                        name = name,
+                        icon = seen[machine.entry.id]?.icon ?: MachineIcon.SERVER,
+                    )
+                }
+                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+    }
+
+    private fun follow(id: String, sessions: MachineSessions) {
+        sessions.scope.launch {
+            sessions.link.directory.snapshot
+                .mapNotNull { it.machine }
+                .distinctUntilChanged()
+                .collect { machine ->
+                    val identity =
+                        machine.identity?.let { it.copy(icon = it.icon ?: seen[id]?.icon) }
+                    if (identity == seen[id]) return@collect
+                    remember(if (identity == null) seen - id else seen + (id to identity))
+                    machines.value?.let(::show)
+                }
+        }
+    }
+
+    private fun remember(identities: Map<String, Identity>) {
+        seen = identities
+        scope.launch(Dispatchers.IO) {
+            writing.withLock {
+                try {
+                    this@Shell.identities.write(seen)
+                } catch (_: IOException) {}
+            }
+        }
+    }
+
+    fun refreshPermission() {
+        if (machines.value != null) publish(entries)
+    }
+
+    fun needsPermission(entry: MachineEntry) =
+        entry.needsPermission(Build.VERSION.SDK_INT, allowed())
+
+    fun connect(id: String) {
+        refreshPermission()
+        connections.get(id)?.connect()
+    }
+
+    suspend fun pins(entry: MachineEntry) =
+        withContext(Dispatchers.IO) {
+            entry.addresses
+                .mapNotNull { address -> known.find(entry.id, address)?.let { address to it } }
+                .toMap()
+        }
+
+    suspend fun forget(id: String, address: Address) =
+        withContext(Dispatchers.IO) {
+            changes.withLock { known.forget(id, address) }
+        }
+
+    fun add(form: Form, pins: Map<Address, HostKey>) {
+        if (!addState.compareAndSet(AddState.Idle, AddState.Saving)) return
+        scope.launch {
+            try {
+                changes.withLock {
+                    if (pins.isNotEmpty()) require(form.duplicate(entries) == null)
+                    val next = form.entry(UUID.randomUUID().toString())
+                    val updated = entries + next
+                    withContext(Dispatchers.IO) { file.write(updated, next, pins) }
+                    publish(updated)
+                    addState.value = AddState.Saved(next)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                message.value = SAVE_FAILED
+            } finally {
+                addState.compareAndSet(AddState.Saving, AddState.Idle)
+            }
+        }
+    }
+
+    suspend fun edit(
+        old: MachineEntry,
+        form: Form?,
+        confirmed: Map<Address, HostKey>,
+    ): ConfirmRemoval? =
+        withContext(NonCancellable + Dispatchers.Main.immediate) {
+            changes.withLock {
+                require(old in entries)
+                val next = form?.entry(old.id)
+                val removed =
+                    old.addresses.filter { a -> next?.addresses.orEmpty().none { a.same(it) } }
+                val forget =
+                    if (next == null) removed
+                    else {
+                        val current = pins(old)
+                        val pinned = removed.filter { it in current }
+                        if (pinned.any { current[it] != confirmed[it] })
+                            return@withLock ConfirmRemoval(current)
+                        pinned
+                    }
+                val updated = (entries - old) + listOfNotNull(next)
+                withContext(Dispatchers.IO) { file.write(updated) }
+                publish(updated)
+                try {
+                    withContext(Dispatchers.IO) {
+                        for (address in forget) known.forget(old.id, address)
+                    }
+                } catch (_: Exception) {
+                    message.value = "Some host keys could not be removed."
+                }
+                null
+            }
+        }
+}

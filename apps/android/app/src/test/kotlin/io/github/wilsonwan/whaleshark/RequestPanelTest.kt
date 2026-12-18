@@ -1,0 +1,486 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.test.*
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.*
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class RequestPanelTest : ConversationFixture() {
+    private fun tag(name: String) = compose.onNodeWithTag(name)
+
+    private fun panelText(value: String) =
+        compose.onNode(hasText(value) and hasAnyAncestor(hasTestTag("request")))
+
+    private fun JsonObject.field(name: String) = getValue(name).jsonPrimitive.content
+
+    private fun FakeMachine.answers() =
+        params("sessions.answer").map { it.getValue("answer").jsonObject }
+
+    private val send
+        get() = tag("send-answer")
+
+    private val marker = "\u202e\u200b"
+    private val spoken = "hidden character U+202Ehidden character U+200B"
+
+    private suspend fun FakeMachine.showRequest(
+        seq: Int,
+        details: JsonObject,
+        kind: String = details.field("kind"),
+    ) {
+        val item =
+            example(32).changed {
+                put("id", "item-$seq")
+                put("request", "ask-$seq")
+                put("seq", seq)
+                put("rev", seq)
+                put("details", details)
+            }
+        publish("s", item)
+        change(
+            FakeMachine.session("s").sessionData {
+                put("state", "needs-you")
+                putJsonObject("request") {
+                    put("id", "ask-$seq")
+                    put("kind", kind)
+                    put("at", 1)
+                    put("seq", seq)
+                }
+            }
+        )
+    }
+
+    private fun details(seq: Int) = example(seq).getValue("details").jsonObject
+
+    @Test
+    fun equalLabelsSpeakTheirEffectsAndTheHeadingTakesFocusFirst() = runTest {
+        val machine = open(0)
+        machine.showRequest(
+            1,
+            details(32).changed {
+                putJsonArray("choices") {
+                    for (allow in listOf(false, true)) addJsonObject {
+                        put("id", "choice-$allow")
+                        put("allows", allow)
+                        put("label", "Same$marker")
+                    }
+                }
+            },
+        )
+        settle()
+        val heading = panelText("Approval needed")
+        heading
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+            .assertIsFocused()
+        val nodes =
+            compose
+                .onAllNodes(
+                    hasAnyAncestor(hasTestTag("request")) and
+                        SemanticsMatcher.keyIsDefined(SemanticsProperties.Focused)
+                )
+                .fetchSemanticsNodes()
+        assertEquals(heading.fetchSemanticsNode().id, nodes.first().id)
+        tag("choice-0").assertContentDescriptionEquals("Same$spoken, denies")
+        tag("choice-1").assertContentDescriptionEquals("Same$spoken, allows").performClick()
+        settle()
+        assertEquals("choice-true", machine.answers().single().field("choice"))
+    }
+
+    private fun editsTogether(write: Boolean) = runTest {
+        val machine = open(0)
+        machine.showRequest(1, details(44))
+        settle()
+        tag("option-0-0").performClick()
+        val first = tag("option-1-0").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        val second =
+            tag("option-1-1").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        val edit = tag("written-1").fetchSemanticsNode().config[SemanticsActions.SetText].action!!
+        compose.runOnIdle {
+            assertTrue(first())
+            assertTrue(if (write) edit(AnnotatedString("also")) else second())
+        }
+        send.reach().performClick()
+        settle()
+        val answer = machine.answers().single().getValue("answers").jsonArray[1].jsonObject
+        assertEquals(
+            if (write) listOf("Unit") else listOf("Unit", "End to end"),
+            answer.getValue("chosen").jsonArray.map { it.jsonPrimitive.content },
+        )
+        if (write) assertEquals("also", answer.field("written"))
+    }
+
+    @Test fun twoCheckboxesInOneFrameKeepBothChoices() = editsTogether(false)
+
+    @Test fun typingInTheSameFrameKeepsTheCheckbox() = editsTogether(true)
+
+    @Test
+    fun offeredChoicesAreLiteralOrderedAndSentByOriginalId() = runTest {
+        val machine = open(0)
+        for (size in listOf(ProtocolLimits.MIN_CHOICES, ProtocolLimits.MAX_CHOICES)) {
+            val approval =
+                details(32).changed {
+                    put("title", "title$marker")
+                    put("reason", "reason$marker")
+                    putJsonObject("subject") {
+                        put("kind", "command")
+                        put("command", "command$marker")
+                    }
+                    putJsonArray("choices") {
+                        repeat(size) { i ->
+                            addJsonObject {
+                                put("id", "id$i")
+                                put("label", "choice$i$marker")
+                                put("allows", i != 0)
+                            }
+                        }
+                    }
+                }
+            machine.showRequest(size, approval)
+            settle()
+            tag("request").assertContentDescriptionEquals("Request from the agent")
+            panelText("Approval needed")
+                .assert(
+                    SemanticsMatcher.expectValue(
+                        SemanticsProperties.LiveRegion,
+                        LiveRegionMode.Polite,
+                    )
+                )
+            for (field in listOf("title", "reason", "command")) panelText("$field$spoken")
+                .assertExists()
+            tag("dismiss-request").assertDoesNotExist()
+            tag("choice-0")
+                .assertIsNotFocused()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.TraversalIndex, 1f))
+            tag("choice-$size").assertDoesNotExist()
+            repeat(size) { i ->
+                val before = machine.answers().size
+                machine.failNext("sessions.answer", "internal", "echoed")
+                tag("choice-$i")
+                    .assertContentDescriptionEquals("choice$i$spoken")
+                    .reach()
+                    .assertHeightIsAtLeast(48.dp)
+                    .performClick()
+                settle()
+                assertEquals(before + 1, machine.answers().size)
+                assertEquals("id$i", machine.answers().last().field("choice"))
+                text("echoed").assertDoesNotExist()
+            }
+        }
+    }
+
+    @Test
+    fun questionsKeepOriginalLabelsAndRejectOverlongWrittenAnswers() = runTest {
+        val machine = open(0)
+        val questions = details(44).getValue("questions").jsonArray
+        val first =
+            questions[0].jsonObject.changed {
+                put("header", "head$marker")
+                put("text", "question$marker")
+                putJsonArray("options") {
+                    addJsonObject {
+                        put("label", "label$marker")
+                        put("description", "hint$marker")
+                    }
+                }
+            }
+        machine.showRequest(
+            1,
+            details(44).changed { put("questions", JsonArray(listOf(first, questions[1]))) },
+        )
+        settle()
+        panelText("Question from the agent").assertExists()
+        panelText("head$spoken").assertExists()
+        tag("question-0").assertContentDescriptionEquals("question$spoken")
+        tag("option-0-0")
+            .assertContentDescriptionEquals("label$spoken\nhint$spoken")
+            .assertTextContains("hint$spoken")
+            .assertIsNotSelected()
+            .performClick()
+        tag("written-0").performTextReplacement("written")
+        tag("option-0-0").assertIsNotSelected().performClick()
+        tag("written-0").assertTextContains("")
+        send
+            .assertIsNotEnabled()
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.StateDescription,
+                    "Answer every question.",
+                )
+            )
+        tag("option-1-0").assertIsOff().performClick()
+        tag("option-1-1").performClick()
+        tag("option-1-0").assertIsOn()
+        val answer = "🦈".repeat(ProtocolLimits.MAX_WRITTEN_LENGTH)
+        tag("written-1").performTextReplacement(answer)
+        send.assertIsEnabled()
+        tag("written-1").performTextReplacement(answer + "!")
+        tag("written-1").assertTextContains(answer)
+        send.assertIsNotEnabled()
+        text("Answers are limited to 10,000 characters. You entered 10,001.").assertExists()
+        tag("written-1").performTextReplacement("  both  ")
+        assertTrue(machine.answers().isEmpty())
+        send.reach().performClick()
+        send.assertIsNotEnabled()
+        settle()
+        val answers = machine.answers().single().getValue("answers").jsonArray
+        assertEquals(
+            JsonArray(listOf(JsonPrimitive("label$marker"))),
+            answers[0].jsonObject["chosen"],
+        )
+        assertEquals(JsonNull, answers[0].jsonObject["written"])
+        assertEquals(
+            listOf("Unit", "End to end"),
+            answers[1].jsonObject.getValue("chosen").jsonArray.map { it.jsonPrimitive.content },
+        )
+        assertEquals("  both  ", answers[1].jsonObject.field("written"))
+        tag("request").assertDoesNotExist()
+    }
+
+    @Test
+    fun maximumGroupsScrollAndAllowIncompleteDismissal() = runTest {
+        val machine = open(0)
+        machine.showRequest(
+            1,
+            details(44).changed {
+                putJsonArray("questions") {
+                    repeat(ProtocolLimits.MAX_QUESTIONS) { index ->
+                        addJsonObject {
+                            put("header", JsonNull)
+                            put("text", "group$index")
+                            put("multiple", true)
+                            put("written", false)
+                            putJsonArray("options") {
+                                repeat(ProtocolLimits.MAX_OPTIONS) { i ->
+                                    addJsonObject {
+                                        put("label", "option$i")
+                                        put("description", JsonNull)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        )
+        settle()
+        val height = tag("conversation").fetchSemanticsNode().size.height
+        assertTrue(tag("request").fetchSemanticsNode().size.height <= height / 2)
+        tag("written-0").assertDoesNotExist()
+        tag("question-7").assertContentDescriptionEquals("group7")
+        tag("option-7-15").performScrollTo().assertIsDisplayed().performClick()
+        send.assertIsNotEnabled()
+        tag("dismiss-request").reach().performClick()
+        settle()
+        assertEquals(JsonNull, machine.answers().single()["answers"])
+    }
+
+    @Test
+    fun trustBothWaysAndLostConfirmationNeverRepeat() = runTest {
+        val machine = open(0)
+        for ((i, trusted) in listOf(true, false).withIndex()) {
+            machine.showRequest(
+                1 + i * 2,
+                details(54).changed {
+                    put("folder", "folder$marker")
+                    put("why", "why$marker")
+                },
+            )
+            settle()
+            panelText("Trust needed").assertExists()
+            panelText("Trust this folder?").assertExists()
+            panelText("folder$spoken").assertExists()
+            panelText("why$spoken").assertExists()
+            val gate = machine.hold("sessions.answer")
+            val button = tag(if (trusted) "trust-folder" else "refuse-folder")
+            button.performClick()
+            button.assertIsNotEnabled()
+            settle()
+            machine.drop()
+            machine.connect()
+            gate.complete(Unit)
+            settle()
+            assertEquals(i + 1, machine.answers().size)
+            assertEquals(JsonPrimitive(trusted), machine.answers().last()["trusted"])
+            tag("request").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun missingUnknownSecretUnreadableAndMismatchedRequestsHaveNoAction() = runTest {
+        val machine = open(0)
+        machine.change(FakeMachine.session("s").sessionData { put("state", "needs-you") })
+        settle()
+        text(NEWER_REQUEST).assertExists()
+        for ((index, kind) in listOf("later", "secret", "approval").withIndex()) {
+            machine.showRequest(index + 1, buildJsonObject { put("kind", "later") }, kind)
+            settle()
+            text(NEWER_REQUEST).assertExists()
+            tag("retry-request").assertDoesNotExist()
+            tag("choice-0").assertDoesNotExist()
+        }
+        machine.showRequest(4, details(54), "approval")
+        settle()
+        text("The details of this request could not be found.").assertExists()
+        tag("trust-folder").assertDoesNotExist()
+        assertTrue(machine.answers().isEmpty())
+    }
+
+    @Test
+    fun secretWordsAreMarkedInThePanelSheetAndRecord() = runTest {
+        val machine = open(0)
+        machine.showRequest(
+            1,
+            buildJsonObject {
+                put("kind", "secret")
+                put("label", "Token$marker")
+                put("reason", "Download$marker")
+            },
+        )
+        settle()
+        panelText("Token$spoken").assertExists()
+        panelText("Download$spoken").assertExists()
+        await(hasContentDescription("Token$spoken\nWaiting for you"))
+        tag("give-secret").reach().performClick()
+        await(hasTestTag("provide-secret"))
+        for (word in listOf("Token$spoken", "Download$spoken")) compose
+            .onNode(hasText(word) and hasAnyAncestor(isDialog()))
+            .assertExists()
+        tag("cancel-secret").performScrollTo().performClick()
+        tag("decline-secret").reach().performClick()
+        settle()
+        await(hasContentDescription("Token$spoken\nDeclined"))
+    }
+
+    @Test
+    fun editShowsTwoHundredLinesAndServerOmissions() = runTest {
+        val machine = open(0)
+        for (n in 200..201) {
+            machine.showRequest(
+                n,
+                details(37).changed {
+                    putJsonObject("subject") {
+                        put("kind", "edit")
+                        put("changesOmitted", 3)
+                        putJsonArray("changes") {
+                            addJsonObject {
+                                put("change", "added")
+                                put("path", "path$marker")
+                                put("binary", false)
+                                put("linesOmitted", 4)
+                                putJsonArray("hunks") {
+                                    addJsonObject {
+                                        put("oldStart", 1)
+                                        put("newStart", 1)
+                                        putJsonArray("lines") {
+                                            for (i in 1..n) addJsonObject {
+                                                put("kind", "added")
+                                                put("text", "$i$marker")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+            )
+            settle()
+            panelText("Added path$spoken").assertExists()
+            compose.onNodeWithContentDescription("added 200$spoken").assertExists()
+            compose.onNodeWithContentDescription("added 201$spoken").assertDoesNotExist()
+            panelText("4 lines not shown").assertExists()
+            panelText("3 more files not shown").assertExists()
+            if (n == 200) tag("show-diff").assertDoesNotExist()
+            else tag("show-diff").performScrollTo().performClick()
+        }
+        tag("full-diff").performScrollToNode(hasContentDescription("added 201$spoken"))
+        machine.publish("s", row(202))
+        machine.call("sessions.markUnread", markUnread("s").params)
+        settle()
+        await(hasText("message 202"))
+        settle()
+        assertTrue(machine.params("sessions.markRead").isEmpty())
+        compose.onNode(hasTestTag("back") and hasAnyAncestor(isDialog())).performClick()
+        settle()
+        assertEquals(listOf(markRead("s", 202).params), machine.params("sessions.markRead"))
+    }
+
+    @Test
+    fun largeCommandsAndToolInputsKeepMarksAndEllipses() = runTest {
+        val machine = open(0)
+        val value = "start$marker" + "x".repeat(65536 - 9) + "…!"
+        for ((index, seq) in listOf(32, 39).withIndex()) {
+            machine.showRequest(
+                index + 1,
+                details(seq).changed {
+                    putJsonObject("subject") {
+                        if (seq == 32) {
+                            put("kind", "command")
+                            put("command", value)
+                        } else {
+                            put("kind", "tool")
+                            put("name", "tool$marker")
+                            put("input", value)
+                        }
+                    }
+                },
+            )
+            settle()
+            if (seq == 39) panelText("tool$spoken").assertExists()
+            compose.onNodeWithText("start$spoken", substring = true).assertExists()
+            compose.onNodeWithText("…!", substring = true).performScrollTo().assertIsDisplayed()
+            tag("choice-0").assertIsDisplayed()
+        }
+    }
+
+    private fun approval(command: String) =
+        details(32).changed {
+            putJsonObject("subject") {
+                put("kind", "command")
+                put("command", command)
+            }
+        }
+
+    @Test
+    fun aLongCommandWrapsAndLeavesTheChoicesInSight() = runTest {
+        val machine = open(30)
+        machine.showRequest(100, approval("run " + "word ".repeat(400) + "end"))
+        settle()
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        val command = compose.onNodeWithText("run word", substring = true)
+        command.performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            assertTrue(it(layouts))
+        }
+        assertTrue(layouts.single().lineCount > 10)
+        assertFalse(layouts.single().didOverflowWidth)
+        val box = tag("message").getUnclippedBoundsInRoot()
+        for (i in 0..2) {
+            tag("choice-$i").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+            assertTrue(tag("choice-$i").getUnclippedBoundsInRoot().bottom <= box.top)
+        }
+    }
+
+    @Test
+    @org.robolectric.annotation.Config(qualifiers = "w720dp-h400dp-land")
+    fun aShortScreenScrollsTheChoicesWithTheRequest() = runTest {
+        val machine = open(0)
+        machine.showRequest(1, approval("pnpm test"))
+        settle()
+        for (i in 0..2) tag("choice-$i").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun aConversationThatOpensOnARequestStartsAtItsEnd() = runTest {
+        open(30) { showRequest(31, approval("pnpm test")) }
+        settle()
+        tag("choice-0").assertIsDisplayed()
+        tag("jump-latest").assertDoesNotExist()
+        compose.onNodeWithText("message 30").assertIsDisplayed()
+    }
+}

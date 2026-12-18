@@ -1,0 +1,1858 @@
+import { createMockForgeSource } from "../forge/mock-source";
+import { mockSchedules } from "../schedules/mock";
+import { sampleDirectory, mockMcp, mockDiscovery } from "../mcp/mock";
+import { sampleReport } from "../usage/sample-report";
+import { families, runningBelow } from "./subagents";
+import { mockUsage } from "../usage/mock-usage";
+import { canRun } from "../new-session/choose";
+import { noSwitchMode, switchBlock, switchMode } from "./agent-switch";
+import { mockClones } from "./mock-clones";
+import { mockWorktrees } from "./mock-worktrees";
+import { machineSettingsError } from "./worktree-actions";
+import { mockSetup, sampleSetup } from "../agents/mock";
+import {
+  describeIssue,
+  errorCode,
+  filesFindParamsSchema,
+  maxFindPaths,
+  maxHandoverLength,
+  maxMessageAttachments,
+  maxPagesPerSession,
+  maxSnoozeMs,
+  sessionsSendParamsSchema,
+  sessionsStopSubagentParamsSchema,
+  turnedOffText,
+  withAddedModels,
+  type AgentVariable,
+  type Attachment,
+  type KeptWorktrees,
+  type ProjectRemoval,
+} from "@whaleshark/protocol";
+import { agentRunning } from "./current";
+import {
+  pageSize,
+  type TimelineItem,
+  type TimelinePage,
+  type ToolCall,
+  type ToolStatus,
+} from "../timeline/model";
+import { startingMode, type PermissionMode, type ProjectTrust } from "../permissions/modes";
+import {
+  closeRecord,
+  requestClosedText,
+  type Answer,
+  type ClosedRecord,
+  type Request,
+} from "../requests/model";
+import {
+  compareArchived,
+  drawerSessions,
+  keepIdentity,
+  maxSearchResults,
+  placeOf,
+  type ArchivedPlace,
+} from "./archived";
+import type {
+  Agent,
+  AgentCapabilities,
+  Bases,
+  ConnectionStatus,
+  Delivery,
+  MachineSettings,
+  Model,
+  QueueEntry,
+  RowAction,
+  SettingsChange,
+  SessionSource,
+  SourceChange,
+  SourceState,
+  StartOutcome,
+  StartRequest,
+  TimelineListener,
+} from "./data";
+import { noArchived, noCapabilities, projectName } from "./data";
+import {
+  compactionTurn,
+  mockAgent,
+  steeredReply,
+  type MockAgent,
+  type ReplyContext,
+} from "./mock-agent";
+import { folder, maxProjects, mockFolders, projectNameFor, type FolderTree } from "./mock-folders";
+import { mockUploads, sampleCommands, sampleMatches } from "./mock-inputs";
+import type { ContextFigure, Project, Session, SessionState } from "./model";
+import {
+  alreadySentText,
+  checkName,
+  checkTitle,
+  failed,
+  ok,
+  queueFullText,
+  unsupportedText,
+  type Failure,
+  type Outcome,
+} from "./project-actions";
+import { sessionMatches } from "./search";
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+/** An item as the mock writes it. The mock gives it its sequence numbers. */
+export type ItemDraft = DistributiveOmit<TimelineItem, "seq" | "rev">;
+
+/** An item a script adds. It takes the time the step plays. */
+export type ScriptItem = DistributiveOmit<ItemDraft, "time">;
+
+/**
+  A status other than running with no duration given takes the time since the call was added.
+*/
+export interface ToolUpdate {
+  id: string;
+  status?: ToolStatus;
+  /** For a command only. */
+  exitCode?: number | null;
+  duration?: number | null;
+}
+
+/**
+  `delay` is the time after the step before it, in milliseconds.
+  `append` adds text to an agent message or thinking, or output to a tool call. `finish` ends
+  the streaming of either, and `tool` changes a tool call. `ask` asks a person a request: the
+  session needs the user, the request is added to the timeline, and the script waits for the
+  answer. It goes on with the steps `after` gives for the answer, or with the agent's follow-up when it has none.
+*/
+export type ScriptStep = { delay: number } & (
+  | { add: ScriptItem }
+  | { append: { id: string; text: string } }
+  | { finish: string }
+  | { tool: ToolUpdate }
+  | { hold: string | null }
+  | { state: Exclude<SessionState, "needs-you"> }
+  | { ask: Request; after?: (record: ClosedRecord) => readonly ScriptStep[] }
+);
+
+export interface Script {
+  session: string;
+  steps: readonly ScriptStep[];
+}
+
+export interface SampleSet {
+  bases?: Readonly<Record<string, Bases | null>>;
+  changedWorktrees?: readonly string[];
+  projects: readonly Project[];
+  sessions: readonly Session[];
+  /** Each session's timeline, oldest first. Each item is written as one row. */
+  timelines?: Readonly<Record<string, readonly ItemDraft[]>>;
+  /** Scripts the source plays once, from when it is made. */
+  scripts?: readonly Script[];
+  queues?: Readonly<Record<string, readonly QueueEntry[]>>;
+  /** The folders the folder browser lists. An empty home folder when missing. */
+  folders?: FolderTree;
+  /** The machine's settings: the sample settings when missing, none when null, as from an older server. */
+  settings?: MachineSettings | null;
+}
+
+export interface MockSource extends SessionSource {
+  /** Adds or replaces whole entities, as a server would report them. */
+  put(entities: {
+    settings?: MachineSettings;
+    projects?: readonly Project[];
+    sessions?: readonly Session[];
+  }): void;
+  setGitLink(
+    this: void,
+    session: string,
+    summary: Session["pullRequest"],
+    repository: import("../git/source").PullRequestReading["repository"],
+  ): void;
+  setPullRequest(session: string, pullRequest: Session["pullRequest"]): void;
+  remove(ids: { projects?: readonly string[]; sessions?: readonly string[] }): void;
+  /**
+    Writes an item into a session's timeline as one row: a new item, or a new version of the
+    item with the same id, which keeps its place and its time. Returns the version written.
+  */
+  write(session: string, item: ItemDraft): TimelineItem;
+  /**
+    Plays a script with timers, in place of any the session is playing. Returns a way to stop
+    it.
+  */
+  play(script: Script): () => void;
+}
+
+export interface MockOptions {
+  /**
+    Links each session to the pull request of its project with the session's pull request number
+    in the made-up forge, as the server does when the repository matches.
+  */
+  forgeLinksByNumber?: boolean;
+  /** A `data:` URL for each project that has an icon. */
+  projectIcons?: Readonly<Record<string, string>>;
+  filePaths?: readonly string[];
+  /** The agent that answers messages. The scripted mock agent unless a test gives its own. */
+  agent?: MockAgent;
+  /** The agents a session can be started with. The sample agents unless a test gives its own. */
+  agents?: readonly Agent[];
+  models?: Readonly<Record<string, readonly Model[]>>;
+  /**
+    Runs before each row action, Mark seen and each load or search of archived sessions, with
+    the session's id, or null for a load or a search. A failure makes the action fail with it,
+    or a load end with it as the list's failure. A promise holds the action until it settles.
+  */
+  gate?: (
+    action: RowAction | "mark seen" | "load archived" | "search archived",
+    session: string | null,
+  ) => Failure | undefined | Promise<Failure | undefined>;
+}
+
+/** The most sessions that are not archived, as the server holds. */
+export const maxSessions = 2000;
+
+export const mockArchivedPageSize = 20;
+
+export const maxQueuedMessages = 20;
+
+/** In tokens. */
+export const contextLimit = 200_000;
+
+export const replyContextTokens = 6_000;
+
+const compactedShare = 0.15;
+
+export const sampleModels: Readonly<Record<string, readonly Model[]>> = {
+  "sample-ready": [
+    {
+      id: "sample-large",
+      name: "Sample large",
+      description: "The larger sample model, which thinks in three levels",
+      isDefault: true,
+      levels: [
+        { id: "low", name: "Low" },
+        { id: "medium", name: "Medium" },
+        { id: "high", name: "High" },
+      ],
+    },
+    { id: "sample-small", name: "Sample small", description: null, isDefault: false, levels: [] },
+    {
+      id: "sample-ear",
+      name: "Sample listener",
+      description: "A sample model that hears recordings",
+      isDefault: false,
+      audio: true,
+      levels: [],
+    },
+  ],
+};
+
+export const sampleSettings: MachineSettings = {
+  agentSettingsAccess: "default",
+  agentAnswerScope: "started",
+  subagentFailures: 3,
+  subagentsRunning: 4,
+  subagentDepth: 4,
+  allowPortForwardStreams: true,
+  defaultPermissionMode: "full-access",
+  defaultProjectTrust: "ask",
+  newSessionAgent: null,
+  worktreeFolder: null,
+  branchPrefix: "ws/",
+  branchNaming: "prefix",
+  branchInstructions: "",
+  worktreeIdleDays: 14,
+  worktreeSweep: false,
+  continueAfterLimit: false,
+  snoozeUntilLimit: false,
+  agentPreferences: {},
+  promptSuggestions: true,
+};
+
+export const sampleAgents: readonly Agent[] = [
+  {
+    id: "sample-ready",
+    tools: true,
+    setup: sampleSetup,
+    name: "Sample agent",
+    state: "ready",
+    version: "1.0.0",
+    message: null,
+    modes: [
+      { mode: "ask", enforcedBy: "agent" },
+      { mode: "accept-edits", enforcedBy: "agent" },
+      { mode: "auto", enforcedBy: "agent" },
+      { mode: "full-access", enforcedBy: "agent" },
+    ],
+    capabilities: {
+      steer: true,
+      models: true,
+      compact: true,
+      contextUsage: true,
+      commands: true,
+      images: true,
+      files: true,
+      audio: false,
+      limits: true,
+      limitStop: true,
+      spendReset: true,
+      subagents: true,
+      stopSubagent: true,
+      relayedServers: true,
+    },
+  },
+  {
+    id: "sample-careful",
+    tools: false,
+    name: "Sample agent, no auto mode",
+    state: "ready",
+    version: "1.0.0",
+    message: null,
+    modes: [
+      { mode: "ask", enforcedBy: "app" },
+      { mode: "accept-edits", enforcedBy: "agent" },
+      { mode: "full-access", enforcedBy: "app" },
+    ],
+    capabilities: { ...noCapabilities, limits: true },
+  },
+  {
+    id: "sample-missing",
+    setup: sampleSetup,
+    name: "Sample agent, not installed",
+    state: "missing",
+    version: null,
+    message: "The sample agent is not installed. Install it, then try again.",
+    modes: null,
+    capabilities: { ...noCapabilities, limits: true },
+  },
+  {
+    id: "sample-outdated",
+    setup: sampleSetup,
+    name: "Sample agent, out of date",
+    state: "outdated",
+    version: "0.1.0",
+    message: "The sample agent is too old. Update it, then try again.",
+    modes: null,
+    capabilities: noCapabilities,
+  },
+  {
+    id: "sample-signed-out",
+    setup: sampleSetup,
+    name: "Sample agent, signed out",
+    state: "signed-out",
+    version: "1.0.0",
+    message: "No one is signed in to the sample agent. Sign in, then try again.",
+    modes: null,
+    capabilities: { ...noCapabilities, limits: true },
+  },
+  {
+    id: "sample-unknown",
+    setup: {
+      ...sampleSetup,
+      signIn: { command: "sample login <provider>", docs: null, provider: true },
+    },
+    name: "Sample agent, state unknown",
+    state: "unknown",
+    version: null,
+    message: "The sample agent's state could not be checked. Try again in a moment.",
+    modes: null,
+    capabilities: noCapabilities,
+  },
+];
+
+/** The folder tree of a sample set that gives none: an empty home folder. */
+export function emptyFolderTree(): FolderTree {
+  return { home: "/home/user", root: folder({ home: folder({ user: folder() }) }) };
+}
+
+const sampleConnection: ConnectionStatus = { source: "sample" };
+
+/** The author of a reply when the session has no agent message. */
+export const defaultAuthor = { author: "Mock agent", model: null } as const;
+
+export const olderPageDelay = 300;
+
+interface StoredTimeline {
+  last: number;
+  items: TimelineItem[];
+  index: Map<string, number>;
+  listeners: Set<TimelineListener>;
+}
+
+function withOutput(call: ToolCall, text: string): ToolCall {
+  const { tool } = call;
+  if (tool.kind === "edit" || tool.kind === "read") return call;
+  return { ...call, tool: { ...tool, output: (tool.output ?? "") + text } };
+}
+
+function updateTool(call: ToolCall, update: ToolUpdate): ToolCall {
+  const status = update.status ?? call.status;
+  let duration = update.duration === undefined ? call.duration : update.duration;
+  if (update.duration === undefined && status !== "running" && call.status === "running") {
+    duration = Date.now() - call.time;
+  }
+  const tool =
+    call.tool.kind === "command" && update.exitCode !== undefined
+      ? { ...call.tool, exitCode: update.exitCode }
+      : call.tool;
+  return { ...call, tool, status, duration };
+}
+
+interface Player {
+  stop(): void;
+  resume(request: string, record: ClosedRecord): boolean;
+}
+
+function keyForRepository(repo: import("../git/source").PullRequestReading["repository"]) {
+  return JSON.stringify([repo?.forge, repo?.owner.toLowerCase(), repo?.name.toLowerCase()]);
+}
+
+export function createMockSource(sample: SampleSet, options: MockOptions = {}): MockSource {
+  const agent = options.agent ?? mockAgent;
+  const agents = [...(options.agents ?? sampleAgents)];
+  const models = options.models ?? sampleModels;
+  const nameOf = (id: string) => agents.find((candidate) => candidate.id === id)?.name ?? id;
+  const named = (session: Session): Session =>
+    session.agentName === nameOf(session.agent)
+      ? session
+      : { ...session, agentName: nameOf(session.agent) };
+  const repositories = new Map<string, string>();
+  const forges = new Map<string, ReturnType<typeof createMockForgeSource>>();
+  const hidden = new Map<string, Session>();
+  const userMarks = new Set<string>();
+  let end: ArchivedPlace | null | undefined;
+  let pagesLoading = false;
+  let pagesFailure: Failure | null = null;
+  let searchToken = 0;
+  for (const session of sample.sessions) {
+    if (session.archivedAt !== null && session.state !== "needs-you") {
+      hidden.set(session.id, named(session));
+    }
+  }
+  const shownAtFirst = sample.sessions.filter((session) => !hidden.has(session.id)).map(named);
+  let state: SourceState = {
+    machines: [],
+    projects: [...sample.projects],
+    mcp: sampleDirectory(sample.projects[0]?.id),
+    sessions: shownAtFirst,
+    settings: sample.settings === undefined ? sampleSettings : sample.settings,
+    archivedCount:
+      hidden.size + shownAtFirst.filter((session) => session.archivedAt !== null).length,
+    archived: noArchived,
+  };
+  const listeners = new Set<(change: SourceChange) => void>();
+  const timelines = new Map<string, StoredTimeline>();
+  const players = new Map<string, Player>();
+  const holdTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const queues = new Map<string, readonly QueueEntry[]>(Object.entries(sample.queues ?? {}));
+  const uploads = mockUploads(maxSessions * maxMessageAttachments);
+  for (const queue of queues.values()) {
+    for (const entry of queue) uploads.mark(entry.attachments ?? [], "queued");
+  }
+  const compacting = new Map<string, number | null>();
+  let queued = 0;
+  let sent = 0;
+  let added = 0;
+  let started = 0;
+  const folders = mockFolders(
+    sample.folders ?? emptyFolderTree(),
+    (realPath) => state.projects.find((project) => project.path === realPath)?.id,
+  );
+
+  function publish(change: Partial<SourceChange>, give: readonly string[] = []) {
+    const shown: Session[] = [];
+    for (const session of (change.sessions ?? []).map(named)) {
+      if (!session.unread) userMarks.delete(session.id);
+      if (hidden.has(session.id) && session.archivedAt !== null && !give.includes(session.id)) {
+        hidden.set(session.id, session);
+      } else {
+        hidden.delete(session.id);
+        shown.push(session);
+      }
+    }
+    for (const id of change.removedSessions ?? []) {
+      hidden.delete(id);
+      userMarks.delete(id);
+    }
+    for (const project of change.removedProjects ?? []) forges.delete(project);
+    const partial = {
+      projects: change.projects ?? [],
+      sessions: shown,
+      removedProjects: change.removedProjects ?? [],
+      removedSessions: change.removedSessions ?? [],
+      ...(change.removedOnServer && { removedOnServer: change.removedOnServer }),
+      ...(change.mcp && { mcp: change.mcp }),
+      ...(change.settings !== undefined && { settings: change.settings }),
+    };
+    const replace = <T extends { id: string }>(
+      list: readonly T[],
+      changed: readonly T[],
+      removed: readonly string[],
+    ) => {
+      const byId = new Map(changed.map((entity) => [entity.id, entity]));
+      const kept = list
+        .filter((entity) => !removed.includes(entity.id))
+        .map((entity) => byId.get(entity.id) ?? entity);
+      const known = new Set(list.map((entity) => entity.id));
+      return [...kept, ...changed.filter((entity) => !known.has(entity.id))];
+    };
+    const sessions = replace(state.sessions, partial.sessions, partial.removedSessions);
+    const archivedCount =
+      hidden.size + sessions.filter((session) => session.archivedAt !== null).length;
+    const archived = keepIdentity(state.archived, {
+      sessions: drawerSessions(sessions, end),
+      next: end,
+      loaded: end !== undefined,
+      more: end !== null,
+      full: false,
+      loading: pagesLoading,
+      failure: pagesFailure,
+    });
+    const full: SourceChange = {
+      ...partial,
+      ...(archivedCount !== state.archivedCount && { archivedCount }),
+      ...(archived !== state.archived && { archived }),
+    };
+    state = {
+      machines: [],
+      mcp: full.mcp ?? state.mcp,
+      projects: replace(state.projects, full.projects, full.removedProjects),
+      sessions,
+      settings: full.settings === undefined ? state.settings : full.settings,
+      archivedCount,
+      archived,
+    };
+    for (const listener of listeners) listener(full);
+  }
+
+  const find = (id: string) => state.sessions.find((candidate) => candidate.id === id);
+  const findAny = (id: string) => find(id) ?? hidden.get(id);
+
+  const trees = mockWorktrees(
+    sample.bases,
+    sample.changedWorktrees,
+    findAny,
+    () => state,
+    (session) => publish({ sessions: [session] }),
+  );
+
+  const capabilitiesOf = (session: Session): AgentCapabilities =>
+    agents.find((candidate) => candidate.id === session.agent)?.capabilities ?? noCapabilities;
+
+  const takenBy = (session: Session): AgentCapabilities => {
+    const capabilities = capabilitiesOf(session);
+    const models = sampleModels[session.agent] ?? [];
+    const model = models.find((item) =>
+      session.model === null ? item.isDefault : item.id === session.model,
+    );
+    return { ...capabilities, audio: capabilities.audio || !!model?.audio };
+  };
+
+  const queueOf = (session: string): readonly QueueEntry[] => queues.get(session) ?? [];
+
+  function withQueue(session: Session, entries: readonly QueueEntry[]): Session {
+    queues.set(session.id, entries);
+    return { ...session, queue: { count: entries.length, version: session.queue.version + 1 } };
+  }
+
+  function setState(id: string, next: Exclude<SessionState, "needs-you">) {
+    const entry = find(id);
+    if (!entry) return;
+    const { request: _request, ...session } = entry;
+    if (next === "working" || (entry.state !== "working" && entry.state !== "needs-you")) {
+      publish({ sessions: [{ ...session, state: next }] });
+    } else endTurn({ ...session, state: next });
+  }
+
+  function contextAfterTurn(session: Session): ContextFigure | null {
+    const dropsTo = compacting.get(session.id);
+    compacting.delete(session.id);
+    if (!capabilitiesOf(session).contextUsage) return session.context;
+    if (dropsTo !== undefined) {
+      return dropsTo !== null && session.state === "done" && session.context
+        ? { ...session.context, used: dropsTo }
+        : session.context;
+    }
+    const { used = 0, limit = contextLimit } = session.context ?? {};
+    return { used: used + replyContextTokens, limit };
+  }
+
+  function endTurn(ended: Session) {
+    const held = queueOf(ended.id);
+    const untaken = held.filter((entry) => entry.kind === "steer");
+    const entries =
+      untaken.length === 0
+        ? held
+        : [
+            ...untaken.map((entry) => ({ ...entry, kind: "follow-up" as const })),
+            ...held.filter((entry) => entry.kind !== "steer"),
+          ];
+    const session: Session = {
+      ...ended,
+      context: contextAfterTurn(ended),
+      unread: true,
+      snoozedUntil: null,
+    };
+    if (session.hold) {
+      if (session.state === "done") session.state = "working";
+      else {
+        cancelExpiry(session.id);
+        session.hold = null;
+      }
+    }
+    const [oldest, ...rest] = entries;
+    if (ended.state === "done" && oldest?.kind === "follow-up") {
+      beginTurn(withQueue(session, rest), oldest.text, {}, oldest.attachments, oldest.from);
+    } else {
+      publish({ sessions: [untaken.length === 0 ? session : withQueue(session, entries)] });
+    }
+  }
+
+  function takeSteers(session: string): ScriptStep[] {
+    const held = queueOf(session);
+    const entry = find(session);
+    const steers = held.filter((candidate) => candidate.kind === "steer");
+    if (!entry || steers.length === 0) return [];
+    publish({
+      sessions: [
+        withQueue(
+          entry,
+          held.filter((candidate) => candidate.kind !== "steer"),
+        ),
+      ],
+    });
+    return steers.flatMap((steer) => {
+      const context = replyContext(session);
+      write(session, {
+        id: `${context.prefix}message`,
+        kind: "user",
+        text: steer.text,
+        ...(steer.from && { from: steer.from }),
+        ...(steer.attachments && { attachments: steer.attachments }),
+        time: Date.now(),
+      });
+      return steeredReply(steer.text, context);
+    });
+  }
+
+  function timeline(session: string): StoredTimeline {
+    let stored = timelines.get(session);
+    if (!stored) {
+      stored = { last: 0, items: [], index: new Map(), listeners: new Set() };
+      timelines.set(session, stored);
+    }
+    return stored;
+  }
+
+  function write(session: string, draft: ItemDraft): TimelineItem {
+    if (draft.kind === "user" && draft.attachments) uploads.mark(draft.attachments, "sent");
+    const stored = timeline(session);
+    const rev = ++stored.last;
+    const position = stored.index.get(draft.id);
+    const previous = position === undefined ? undefined : stored.items[position]!;
+    const item = {
+      ...draft,
+      seq: previous?.seq ?? rev,
+      rev,
+      time: previous?.time ?? draft.time,
+    } as TimelineItem;
+    if (position === undefined) {
+      stored.index.set(item.id, stored.items.length);
+      stored.items.push(item);
+    } else {
+      stored.items[position] = item;
+    }
+    for (const listener of stored.listeners) listener.item(item);
+    return item;
+  }
+
+  function latest(session: string, id: string) {
+    const stored = timelines.get(session);
+    const position = stored?.index.get(id);
+    return position === undefined ? undefined : stored!.items[position];
+  }
+
+  function ask(session: string, request: Request) {
+    const { id, ...details } = request;
+    const at = Date.now();
+    const { seq } = write(session, {
+      id,
+      kind: "request",
+      request: id,
+      details,
+      outcome: "open",
+      time: at,
+    } as ItemDraft);
+    const entry = find(session);
+    if (!entry) return;
+    publish({
+      sessions: [
+        {
+          ...entry,
+          state: "needs-you",
+          unread: true,
+          request: { id, kind: request.kind, at, seq },
+        },
+      ],
+    });
+  }
+
+  function cancelExpiry(id: string) {
+    clearTimeout(holdTimers.get(id));
+    holdTimers.delete(id);
+  }
+
+  function betweenTurns(
+    entry: Session,
+  ): entry is Session & { state: "working"; hold: NonNullable<Session["hold"]> } {
+    return entry.hold !== null && entry.state === "working" && !players.has(entry.id);
+  }
+
+  function setHold(id: string, reason: string | null) {
+    const entry = find(id);
+    if (!entry) return;
+    cancelExpiry(id);
+    if (reason === null) {
+      const next: Session = betweenTurns(entry) ? { ...entry, state: "done" } : entry;
+      publish({ sessions: [{ ...next, hold: null }] });
+      return;
+    }
+    const minute = 60_000;
+    holdTimers.set(
+      id,
+      setTimeout(() => setHold(id, null), minute),
+    );
+    publish({ sessions: [{ ...entry, hold: { reason, until: Date.now() + minute } }] });
+  }
+
+  function playStep(session: string, step: ScriptStep) {
+    if ("ask" in step) {
+      ask(session, step.ask);
+    } else if ("hold" in step) {
+      setHold(session, step.hold);
+    } else if ("add" in step) {
+      write(session, { ...step.add, time: Date.now() } as ItemDraft);
+    } else if ("append" in step) {
+      const item = latest(session, step.append.id);
+      if (item?.kind === "agent" || item?.kind === "thinking") {
+        write(session, { ...item, text: item.text + step.append.text });
+      }
+      if (item?.kind === "tool") write(session, withOutput(item, step.append.text));
+    } else if ("tool" in step) {
+      const item = latest(session, step.tool.id);
+      if (item?.kind === "tool") write(session, updateTool(item, step.tool));
+    } else if ("finish" in step) {
+      const item = latest(session, step.finish);
+      if (item?.kind === "agent" || item?.kind === "thinking") {
+        write(session, { ...item, streaming: false });
+      }
+    } else {
+      setState(session, step.state);
+    }
+  }
+
+  function play(script: Script) {
+    const { session } = script;
+    players.get(session)?.stop();
+    let queue = [...script.steps];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let waiting: Extract<ScriptStep, { ask: Request }> | null = null;
+    const player: Player = {
+      stop() {
+        clearTimeout(timer);
+        waiting = null;
+        if (players.get(session) === player) players.delete(session);
+      },
+      resume(request, record) {
+        if (waiting?.ask.id !== request) return false;
+        const after = waiting.after ?? ((closed) => agent.followUp(closed, replyContext(session)));
+        waiting = null;
+        queue = [...after(record), ...queue];
+        next();
+        return true;
+      },
+    };
+    const next = () => {
+      const step = queue.shift();
+      if (!step) {
+        player.stop();
+        return;
+      }
+      timer = setTimeout(() => {
+        const steered = takeSteers(session);
+        if (steered.length > 0) {
+          queue = [...steered, { ...step, delay: 0 }, ...queue];
+          next();
+          return;
+        }
+        playStep(session, step);
+        if ("ask" in step) waiting = step;
+        else next();
+      }, step.delay);
+    };
+    players.set(session, player);
+    next();
+    return () => player.stop();
+  }
+
+  function replyContext(session: string): ReplyContext {
+    const items = timelines.get(session)?.items ?? [];
+    const last = items.findLast((item) => item.kind === "agent" || item.kind === "agent-switch");
+    const entry = find(session);
+    const folder = state.projects.find((project) => project.id === entry?.project)?.path ?? "/";
+    return {
+      prefix: freshPrefix(session),
+      author:
+        last?.kind === "agent-switch"
+          ? { author: last.to.name, model: entry?.model ?? null }
+          : last?.kind === "agent"
+            ? { author: last.author, model: last.model }
+            : defaultAuthor,
+      folder,
+    };
+  }
+
+  function freshPrefix(session: string) {
+    const ids = [...(timelines.get(session)?.index.keys() ?? [])];
+    let prefix: string;
+    do prefix = `reply${++sent}.`;
+    while (ids.some((id) => id.startsWith(prefix)));
+    return prefix;
+  }
+
+  const done = Promise.resolve(ok(undefined));
+
+  const refusal = <T>(message: string, code: string): Promise<Outcome<T>> =>
+    Promise.resolve(failed<T>(message, code));
+
+  const noSuchSession = <T>(session: string) =>
+    refusal<T>(`No session has the id ${JSON.stringify(session)}`, errorCode.notFound);
+
+  function beginTurn(
+    entry: Session,
+    text: string,
+    fields: Partial<Session>,
+    attachments?: readonly Attachment[],
+    from?: QueueEntry["from"],
+  ) {
+    const context = replyContext(entry.id);
+    write(entry.id, {
+      id: `${context.prefix}message`,
+      kind: "user",
+      text,
+      ...(from && { from }),
+      ...(attachments?.length && { attachments }),
+      time: Date.now(),
+    });
+    publish({
+      sessions: [{ ...entry, limitWait: undefined, state: "working", ...fields } as Session],
+    });
+    play({ session: entry.id, steps: agent.reply(text, context) });
+  }
+
+  const listCommands: SessionSource["listCommands"] = async (session) => {
+    const entry = findAny(session);
+    if (!entry) return noSuchSession(session);
+    if (!capabilitiesOf(entry).commands) return failed(unsupportedText, errorCode.unsupported);
+    const last = timelines
+      .get(session)
+      ?.items.findLast((item) => item.kind === "user" || item.kind === "agent-switch");
+    const known = entry.state !== "idle" && last?.kind !== "agent-switch";
+    return ok({ known, commands: known ? sampleCommands : [] });
+  };
+
+  const findFiles: SessionSource["findFiles"] = async (target, query) => {
+    const parsed = filesFindParamsSchema.safeParse({ target, query });
+    if (!parsed.success)
+      return failed(describeIssue(parsed.error, "params"), errorCode.invalidParams);
+    if (target.session !== undefined && !findAny(target.session))
+      return noSuchSession(target.session);
+    if (
+      target.project !== undefined &&
+      !state.projects.some((project) => project.id === target.project)
+    ) {
+      return failed(`No project has the id ${JSON.stringify(target.project)}`, errorCode.notFound);
+    }
+    return ok({
+      paths: sampleMatches(query, options.filePaths).slice(0, maxFindPaths),
+      complete: true,
+    });
+  };
+
+  function send(
+    session: string,
+    text: string,
+    delivery: Delivery,
+    ids: string[] = [],
+  ): Promise<Outcome<void>> {
+    const parsed = sessionsSendParamsSchema.safeParse({
+      session,
+      text,
+      delivery,
+      attachments: ids,
+    });
+    if (!parsed.success)
+      return refusal(describeIssue(parsed.error, "params"), errorCode.invalidParams);
+    const entry = findAny(session);
+    if (!entry) return noSuchSession(session);
+    if (entry.worktree && entry.worktree.state !== "ready")
+      return refusal("The session’s worktree is unavailable.", "worktree_" + entry.worktree.state);
+    const checked = uploads.check(ids, takenBy(entry));
+    if (!checked.ok) return Promise.resolve(checked);
+    const attachments = checked.value;
+    if (entry.archivedAt !== null && atCap()) return capRefusal();
+    const now = Date.now();
+    const fresh = { lastActivity: now, unread: false, snoozedUntil: null, archivedAt: null };
+    if (betweenTurns(entry) || (entry.state !== "working" && entry.state !== "needs-you")) {
+      beginTurn(entry, text, fresh, attachments);
+      return done;
+    }
+    if (delivery === "start") {
+      return refusal(
+        "The session is working on a turn, so it cannot take a message",
+        errorCode.sessionBusy,
+      );
+    }
+    if (delivery === "steer" && !capabilitiesOf(entry).steer) {
+      return refusal(unsupportedText, errorCode.unsupported);
+    }
+    const held = queueOf(session);
+    if (held.length >= maxQueuedMessages) return refusal(queueFullText, errorCode.queueFull);
+    const added: QueueEntry = {
+      id: `q${++queued}`,
+      kind: delivery === "steer" ? "steer" : "follow-up",
+      text,
+      at: now,
+      ...(attachments.length && { attachments }),
+    };
+    uploads.mark(attachments, "queued");
+    publish({ sessions: [{ ...withQueue(entry, [...held, added]), ...fresh } as Session] });
+    return done;
+  }
+
+  const atCap = () =>
+    state.sessions.filter((session) => session.archivedAt === null).length >= maxSessions;
+
+  const capRefusal = () =>
+    refusal<void>(
+      `This connection already has ${maxSessions.toLocaleString("en-GB")} sessions that are not archived, its most. Archive some to make room.`,
+      errorCode.tooManySessions,
+    );
+
+  function gated(
+    action: RowAction | "mark seen",
+    session: string,
+    run: (entry: Session) => Promise<Outcome<void>>,
+  ): Promise<Outcome<void>> {
+    const act = (refused: Failure | undefined): Promise<Outcome<void>> => {
+      if (refused) return Promise.resolve({ ok: false, failure: refused });
+      const entry = findAny(session);
+      return entry ? run(entry) : noSuchSession(session);
+    };
+    const verdict = options.gate?.(action, session);
+    return verdict instanceof Promise ? verdict.then(act) : act(verdict);
+  }
+
+  function change(entry: Session, fields: Partial<Session>): Promise<Outcome<void>> {
+    const next = { ...entry, ...fields } as Session;
+    if (JSON.stringify(next) !== JSON.stringify(entry)) publish({ sessions: [next] });
+    return done;
+  }
+
+  const refuseArchived = (entry: Session, what: "pinned" | "snoozed") =>
+    entry.archivedAt === null
+      ? undefined
+      : refusal<void>(
+          `The session is archived, so it cannot be ${what}`,
+          errorCode.sessionArchived,
+        );
+
+  function pin(id: string, pinned: boolean) {
+    return gated(pinned ? "pin" : "unpin", id, (entry) => {
+      if (!pinned) return change(entry, { pinnedAt: null });
+      return (
+        refuseArchived(entry, "pinned") ?? change(entry, { pinnedAt: entry.pinnedAt ?? Date.now() })
+      );
+    });
+  }
+
+  function snooze(id: string, until: number | null) {
+    return gated(until === null ? "wake" : "snooze", id, (entry) => {
+      if (until === null) return change(entry, { snoozedUntil: null });
+      const now = Date.now();
+      if (until <= now || until > now + maxSnoozeMs) {
+        return refusal(
+          "A session is snoozed until a time after now and at most 366 days after now",
+          errorCode.invalidParams,
+        );
+      }
+      return refuseArchived(entry, "snoozed") ?? change(entry, { snoozedUntil: until });
+    });
+  }
+
+  const groups = new Map<string, symbol>();
+  function archive(id: string, archived: boolean) {
+    return gated(archived ? "archive" : "unarchive", id, (entry) => {
+      if (!archived && entry.archivedAt === null) return done;
+      const all = [...state.sessions, ...hidden.values()];
+      const descendants = families(all).descendants.get(id) ?? [];
+      const group = archived ? Symbol() : groups.get(id);
+      const affected = [entry, ...descendants].filter((row) =>
+        archived
+          ? row.archivedAt === null
+          : row.id === id || (row.archivedAt !== null && group && groups.get(row.id) === group),
+      );
+      if (affected.some((row) => row.state === "working" || row.state === "needs-you" || row.hold))
+        return refusal(
+          "The session is working on a turn, so it cannot be archived until the turn ends",
+          errorCode.sessionBusy,
+        );
+      if (
+        !archived &&
+        state.sessions.filter((row) => row.archivedAt === null).length + affected.length >
+          maxSessions
+      )
+        return capRefusal();
+      const fields = archived
+        ? { archivedAt: Date.now(), pinnedAt: null, snoozedUntil: null }
+        : { archivedAt: null };
+      for (const row of affected) {
+        if (archived && group) groups.set(row.id, group);
+        else groups.delete(row.id);
+      }
+      if (affected.length) publish({ sessions: affected.map((row) => ({ ...row, ...fields })) });
+      return done;
+    });
+  }
+
+  function rename(id: string, title: string) {
+    return gated("rename", id, (entry) => {
+      const checked = checkTitle(title);
+      if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
+      return change(entry, { title: checked.title });
+    });
+  }
+
+  function markUnread(id: string) {
+    return gated("mark as unread", id, (entry) => {
+      userMarks.add(id);
+      return change(entry, { unread: true });
+    });
+  }
+
+  function markSeen(id: string) {
+    return gated("mark seen", id, (entry) =>
+      userMarks.has(id) ? done : change(entry, { unread: false }),
+    );
+  }
+
+  function allArchived(): Session[] {
+    return [
+      ...hidden.values(),
+      ...state.sessions.filter((session) => session.archivedAt !== null),
+    ].sort((a, b) => compareArchived(placeOf(a), placeOf(b)));
+  }
+
+  function giveOut(sessions: readonly Session[]) {
+    publish(
+      { sessions },
+      sessions.map((session) => session.id),
+    );
+  }
+
+  function loadArchived() {
+    if (pagesLoading || end === null) return;
+    const after = end;
+    pagesLoading = true;
+    pagesFailure = null;
+    publish({});
+    const load = (refused: Failure | undefined) => {
+      pagesLoading = false;
+      if (refused) {
+        pagesFailure = refused;
+        publish({});
+        return;
+      }
+      const rest = allArchived().filter(
+        (session) => after === undefined || compareArchived(placeOf(session), after) > 0,
+      );
+      const page = rest.slice(0, mockArchivedPageSize);
+      end = rest.length > page.length ? placeOf(page.at(-1)!) : null;
+      giveOut(page);
+    };
+    const verdict = options.gate?.("load archived", null);
+    void Promise.resolve(verdict).then(load);
+  }
+
+  function searchArchived(text: string): Promise<Outcome<readonly Session[]> | null> {
+    const token = ++searchToken;
+    const search = (refused: Failure | undefined): Outcome<readonly Session[]> | null => {
+      if (token !== searchToken) return null;
+      if (refused) return { ok: false, failure: refused };
+      const found = allArchived()
+        .filter((session) => sessionMatches(session, projectName(state, session.project), text))
+        .slice(0, maxSearchResults);
+      giveOut(found);
+      return ok(found.map((session) => find(session.id) ?? session));
+    };
+    return Promise.resolve(options.gate?.("search archived", null)).then(search);
+  }
+
+  function readQueue(session: string): Promise<Outcome<readonly QueueEntry[]>> {
+    return findAny(session) ? Promise.resolve(ok(queueOf(session))) : noSuchSession(session);
+  }
+
+  function unqueue(session: string, entry: string): Promise<Outcome<void>> {
+    const found = find(session);
+    if (!found) return noSuchSession(session);
+    const held = queueOf(session);
+    const target = held.find((candidate) => candidate.id === entry);
+    if (!target) return refusal(alreadySentText, errorCode.notFound);
+    if (target.kind === "steer") return refusal(alreadySentText, errorCode.alreadySent);
+    uploads.mark(target.attachments ?? [], "pending");
+    publish({
+      sessions: [
+        withQueue(
+          found,
+          held.filter((candidate) => candidate !== target),
+        ),
+      ],
+    });
+    return done;
+  }
+
+  function modelRefusal(
+    agent: string,
+    capabilities: AgentCapabilities,
+    model: string | null,
+    level: string | null,
+  ) {
+    if (!capabilities.models) return { message: unsupportedText, code: errorCode.unsupported };
+    if (model === null) {
+      return level === null
+        ? undefined
+        : { message: "Expected a model with a thinking level", code: errorCode.invalidParams };
+    }
+    const listed = offeredModels(agent).find((candidate) => candidate.id === model);
+    if (!listed) {
+      return {
+        message: `The agent does not list the model ${model}`,
+        code: errorCode.modelUnavailable,
+      };
+    }
+    if (model.startsWith("refuse-")) {
+      return { message: `The agent refused the model ${model}`, code: errorCode.modelUnavailable };
+    }
+    if (level !== null && !listed.levels.some((candidate) => candidate.id === level)) {
+      return {
+        message: `The model ${model} does not offer the thinking level ${level}`,
+        code: errorCode.modelUnavailable,
+      };
+    }
+    return undefined;
+  }
+
+  function listModels(agentId: string): Promise<Outcome<readonly Model[]>> {
+    const listed = agents.find((candidate) => candidate.id === agentId);
+    if (!listed) {
+      return refusal(`No agent has the id ${JSON.stringify(agentId)}`, errorCode.unknownAgent);
+    }
+    if (!listed.capabilities.models) return refusal(unsupportedText, errorCode.unsupported);
+    return Promise.resolve(ok(offeredModels(agentId)));
+  }
+
+  function offeredModels(agent: string): readonly Model[] {
+    const listed = models[agent] ?? [];
+    const added = state.settings?.agentPreferences?.[agent]?.added ?? [];
+    if (added.length === 0) return listed;
+    const merged = withAddedModels(
+      listed.map((model) => ({
+        id: model.id,
+        name: model.name,
+        description: model.description,
+        ...(model.provider !== undefined && { provider: model.provider }),
+        default: model.isDefault,
+        thinkingLevels: [],
+        defaultThinkingLevel: null,
+      })),
+      added,
+    );
+    return [
+      ...listed,
+      ...merged.slice(listed.length).map((model) => ({
+        id: model.id,
+        name: model.name,
+        description: null,
+        ...(model.provider !== undefined && { provider: model.provider }),
+        isDefault: false,
+        added: true,
+        levels: [],
+      })),
+    ];
+  }
+
+  function turnedOff(agent: string) {
+    return state.settings?.agentPreferences?.[agent]?.off === true;
+  }
+
+  function switchAgent(session: string, agent: string): Promise<Outcome<void>> {
+    const entry = findAny(session);
+    if (!entry) return noSuchSession(session);
+    if (entry.agent === agent) return done;
+    const block = switchBlock(entry);
+    if (block) return refusal(block.message, block.code);
+    if (turnedOff(agent)) return refusal(turnedOffText, errorCode.agentUnavailable);
+    const chosen = agents.find((candidate) => candidate.id === agent);
+    if (!chosen || !canRun(chosen))
+      return refusal(chosen?.message || "Agent unavailable", errorCode.agentUnavailable);
+    const mode = switchMode(entry, chosen, findAny);
+    if (mode === null) return refusal(chosen.name + noSwitchMode, errorCode.modeUnavailable);
+
+    const messages = timeline(session).items.filter(
+      (item) => item.kind === "user" || item.kind === "agent",
+    );
+    const lines: string[] = [];
+    let remaining = maxHandoverLength;
+    for (const message of messages.reverse()) {
+      const line = (message.kind === "user" ? "You" : message.author) + ": " + message.text;
+      remaining -= Array.from(line).length + (lines.length ? 1 : 0);
+      if (remaining < 0) break;
+      lines.push(line);
+    }
+    write(session, {
+      id: freshPrefix(session) + "switch",
+      time: Date.now(),
+      kind: "agent-switch",
+      from: { id: entry.agent, name: entry.agentName },
+      to: { id: agent, name: chosen.name },
+      handover: lines.reverse().join("\n") || "No messages in this sample record.",
+      leftOut: messages.length - lines.length,
+    });
+    publish({
+      sessions: [
+        {
+          ...entry,
+          agent,
+          agentName: chosen.name,
+          mode: mode ?? entry.mode,
+          model: null,
+          thinkingLevel: null,
+          ultracode: undefined,
+          fast: undefined,
+          context: null,
+          limitWait: null,
+        },
+      ],
+    });
+    return done;
+  }
+
+  function setModel(
+    session: string,
+    model: string | null,
+    level: string | null,
+    ultracode?: boolean,
+    fast?: boolean,
+  ): Promise<Outcome<void>> {
+    const entry = find(session);
+    if (!entry) return noSuchSession(session);
+    const refused = modelRefusal(entry.agent, capabilitiesOf(entry), model, level);
+    if (refused) return refusal(refused.message, refused.code);
+    publish({
+      sessions: [
+        {
+          ...entry,
+          model,
+          thinkingLevel: level,
+          ultracode: ultracode ?? entry.ultracode,
+          fast: fast ?? (entry.model === model && entry.fast),
+        },
+      ],
+    });
+    return done;
+  }
+
+  function compact(session: string): Promise<Outcome<void>> {
+    const entry = find(session);
+    if (!entry) return noSuchSession(session);
+    if (!capabilitiesOf(entry).compact) return refusal(unsupportedText, errorCode.unsupported);
+    if (entry.state === "working" || entry.state === "needs-you") {
+      return refusal(
+        "The session is working on a turn, so it cannot compact its conversation",
+        errorCode.sessionBusy,
+      );
+    }
+    if (entry.state === "idle") {
+      return refusal(
+        "The session has no conversation to compact yet: send it a message first",
+        errorCode.invalidParams,
+      );
+    }
+    const before = entry.context?.used ?? null;
+    const after = before === null ? null : Math.round(before * compactedShare);
+    compacting.set(session, after);
+    publish({
+      sessions: [
+        { ...entry, limitWait: undefined, state: "working", lastActivity: Date.now() } as Session,
+      ],
+    });
+    play({ session, steps: compactionTurn(replyContext(session), before, after) });
+    return done;
+  }
+
+  function startSession({
+    project,
+    agent: agentId,
+    text,
+    attachments,
+    mode: wanted,
+    model,
+    thinkingLevel,
+    ultracode,
+    fast,
+    worktree,
+  }: StartRequest): Promise<StartOutcome> {
+    const notStarted = (message: string, code: string): Promise<StartOutcome> =>
+      Promise.resolve({ outcome: "not-started", failure: { message, code } });
+    if (!state.projects.some((candidate) => candidate.id === project)) {
+      return notStarted(`No project has the id ${JSON.stringify(project)}`, errorCode.notFound);
+    }
+    if (turnedOff(agentId)) return notStarted(turnedOffText, errorCode.agentUnavailable);
+    const chosen = agents.find((candidate) => candidate.id === agentId);
+    if (chosen?.state !== "ready") {
+      return notStarted(
+        chosen?.message ?? `No agent has the id ${JSON.stringify(agentId)}`,
+        errorCode.agentUnavailable,
+      );
+    }
+    const offered = chosen.modes?.map((entry) => entry.mode) ?? [];
+    if (wanted !== null && !offered.includes(wanted)) {
+      return notStarted(
+        `${chosen.name} does not offer the mode ${wanted}`,
+        errorCode.modeUnavailable,
+      );
+    }
+    const refused =
+      model === null && thinkingLevel === null
+        ? undefined
+        : modelRefusal(chosen.id, chosen.capabilities, model, thinkingLevel);
+    if (refused) return notStarted(refused.message, refused.code);
+    const mode = wanted ?? startingMode(offered, state.settings?.defaultPermissionMode ?? null);
+    let id: string;
+    do id = `started-${++started}`;
+    while (find(id));
+    const created = worktree ? trees.create(id, project, worktree, text) : null;
+    if (created && !created.ok)
+      return Promise.resolve({ outcome: "not-started", failure: created.failure });
+    publish({
+      sessions: [
+        {
+          machine: "local",
+          id,
+          project,
+          agent: agentId,
+          agentName: chosen.name,
+          mode,
+          title: "",
+          state: "idle",
+          unread: false,
+          pinnedAt: null,
+          snoozedUntil: null,
+          archivedAt: null,
+          lastActivity: Date.now(),
+          queue: { count: 0, version: 0 },
+          model,
+          thinkingLevel,
+          ...(ultracode && { ultracode }),
+          ...(fast && agentId === "claudecode" && { fast }),
+          context: null,
+          hold: null,
+          worktree: created?.value ?? null,
+          pullRequest: null,
+        },
+      ],
+    });
+    return send(id, text, "start", attachments).then((sent) =>
+      sent.ok
+        ? { outcome: "started", session: id }
+        : { outcome: "not-sent", session: id, failure: sent.failure },
+    );
+  }
+
+  function stop(session: string): Promise<Outcome<void>> {
+    for (const child of runningBelow(families(state.sessions), session)) void stopOne(child.id);
+    return stopOne(session);
+  }
+
+  function stopOne(session: string): Promise<Outcome<void>> {
+    const entry = find(session);
+    if (!entry || (entry.state !== "working" && entry.state !== "needs-you")) return done;
+    if (betweenTurns(entry)) {
+      cancelExpiry(session);
+      publish({ sessions: [{ ...entry, state: "stopped", hold: null }] });
+      return done;
+    }
+    players.get(session)?.stop();
+    for (const item of timelines.get(session)?.items ?? []) {
+      if ((item.kind === "agent" || item.kind === "thinking") && item.streaming) {
+        write(session, { ...item, streaming: false });
+      }
+      if (item.kind === "compaction" && item.status === "running") {
+        write(session, { ...item, status: "cancelled" });
+      }
+      if (item.kind === "tool" && item.status === "running") {
+        write(session, updateTool(item, { id: item.id, status: "cancelled" }));
+      }
+      if (item.kind === "request" && item.outcome === "open") {
+        write(session, { ...item, outcome: "cancelled" } as ItemDraft);
+      }
+    }
+    write(session, {
+      id: `${freshPrefix(session)}end`,
+      kind: "turn-end",
+      outcome: "stopped",
+      time: Date.now(),
+    });
+    setState(session, "stopped");
+    return done;
+  }
+
+  function openRequest(session: string, request: string) {
+    const item = latest(session, request);
+    return item?.kind === "request" && item.outcome === "open" ? item : undefined;
+  }
+
+  function requestDetails(session: string, request: string): Promise<Outcome<Request>> {
+    const item = latest(session, request);
+    if (item?.kind !== "request") {
+      return Promise.resolve(
+        failed(
+          `The session has no request with the id ${JSON.stringify(request)}`,
+          errorCode.notFound,
+        ),
+      );
+    }
+    if (item.outcome !== "open") {
+      return Promise.resolve(failed(requestClosedText, errorCode.requestClosed));
+    }
+    return Promise.resolve(ok({ ...item.details, id: item.request } as Request));
+  }
+
+  function answer(session: string, request: string, given: Answer): Promise<Outcome<void>> {
+    const entry = find(session);
+    const item = openRequest(session, request);
+    if (entry?.state !== "needs-you" || entry.request.id !== request || !item) {
+      return Promise.resolve(failed(requestClosedText, errorCode.requestClosed));
+    }
+    const record = closeRecord(item.details, given);
+    if (!record) {
+      return Promise.resolve(
+        failed("The answer does not fit the request", errorCode.invalidParams),
+      );
+    }
+    write(session, { ...item, ...record } as ItemDraft);
+    if (record.details.kind === "trust") {
+      void setProjectTrust(
+        entry.project,
+        given.kind === "trust" && given.trusted ? "trusted" : "untrusted",
+      );
+    }
+    setState(session, "working");
+    if (!players.get(session)?.resume(request, record)) {
+      play({ session, steps: agent.followUp(record, replyContext(session)) });
+    }
+    return done;
+  }
+
+  function setMode(session: string, mode: PermissionMode): Promise<Outcome<void>> {
+    const entry = find(session);
+    if (!entry) {
+      return Promise.resolve(
+        failed(`No session has the id ${JSON.stringify(session)}`, errorCode.notFound),
+      );
+    }
+    const offered = agents.find((candidate) => candidate.id === entry.agent)?.modes;
+    if (!offered?.some((candidate) => candidate.mode === mode)) {
+      return Promise.resolve(
+        failed(`The agent does not offer the mode ${mode}`, errorCode.modeUnavailable),
+      );
+    }
+    publish({ sessions: [{ ...entry, mode }] });
+    return done;
+  }
+
+  function setProjectTrust(id: string, trust: ProjectTrust): Promise<Outcome<void>> {
+    const project = state.projects.find((candidate) => candidate.id === id);
+    if (!project) {
+      return Promise.resolve(
+        failed(`No project has the id ${JSON.stringify(id)}`, errorCode.notFound),
+      );
+    }
+    publish({ projects: [{ ...project, trust }] });
+    return done;
+  }
+
+  function changeProjectVariables(
+    id: string,
+    change: (env: readonly AgentVariable[]) => AgentVariable[],
+  ): Promise<Outcome<void>> {
+    const project = state.projects.find((candidate) => candidate.id === id);
+    if (!project) {
+      return Promise.resolve(
+        failed(`No project has the id ${JSON.stringify(id)}`, errorCode.notFound),
+      );
+    }
+    const { env: before = [], ...rest } = project;
+    const env = change(before);
+    publish({ projects: [env.length ? { ...rest, env } : rest] });
+    return done;
+  }
+
+  function setProjectSecret(
+    id: string,
+    name: string,
+    value: string | null,
+  ): Promise<Outcome<void>> {
+    if (value !== null && Array.from(value).length < 4)
+      return Promise.resolve(
+        failed("A secret value needs at least four characters.", errorCode.invalidParams),
+      );
+    return changeProjectVariables(id, (env) => {
+      const others = env.filter((row) => row.name !== name);
+      return value === null ? others : [...others, { name, secret: true }];
+    });
+  }
+
+  function projectRemoval(id: string): Promise<Outcome<ProjectRemoval>> {
+    const project = state.projects.find((candidate) => candidate.id === id);
+    if (!project) {
+      return Promise.resolve(
+        failed(`No project has the id ${JSON.stringify(id)}`, errorCode.notFound),
+      );
+    }
+    const owned = state.sessions.filter((session) => session.project === id);
+    return Promise.resolve(
+      ok({
+        sessions: owned.length,
+        running: owned.filter((session) => agentRunning(session)).length,
+        terminals: 0,
+        automations: 0,
+        variables: project.env?.length ?? 0,
+        worktrees: owned.filter((session) => session.worktree?.state === "ready").length,
+        kept: { count: 0, listed: [] },
+      }),
+    );
+  }
+
+  function removeProject(id: string): Promise<Outcome<KeptWorktrees>> {
+    const owned = state.sessions.filter((session) => session.project === id).map(({ id }) => id);
+    if (state.projects.some((project) => project.id === id)) {
+      for (const session of owned) {
+        players.get(session)?.stop();
+        cancelExpiry(session);
+        queues.delete(session);
+      }
+      publish({ removedProjects: [id], removedOnServer: [id], removedSessions: owned });
+    }
+    return Promise.resolve(ok({ count: 0, listed: [] }));
+  }
+
+  function updateSettings(change: SettingsChange): Promise<Outcome<void>> {
+    if (
+      !state.settings ||
+      ("allowPortForwardStreams" in change && state.settings.allowPortForwardStreams === undefined)
+    ) {
+      return Promise.resolve(failed("The server does not keep settings, so they cannot change"));
+    }
+    const error = machineSettingsError(change);
+    if (error) return Promise.resolve(failed(error, "invalid_params"));
+    publish({ settings: { ...state.settings, ...change } });
+    return done;
+  }
+
+  function setAgentSecret(
+    agent: string,
+    name: string,
+    value: string | null,
+  ): Promise<Outcome<void>> {
+    const preferences = state.settings?.agentPreferences;
+    if (!state.settings || preferences === undefined)
+      return Promise.resolve(failed("The server does not keep settings, so they cannot change"));
+    const { env = [], ...rest } = preferences[agent] ?? {};
+    const others = env.filter((row) => row.name !== name);
+    const rows = value === null ? others : [...others, { name, secret: true as const }];
+    const preference = rows.length ? { ...rest, env: rows } : rest;
+    publish({
+      settings: { ...state.settings, agentPreferences: { ...preferences, [agent]: preference } },
+    });
+    return done;
+  }
+
+  function page(session: string, before: number | undefined): TimelinePage {
+    const items = timelines.get(session)?.items ?? [];
+    let end = items.length;
+    if (before !== undefined) {
+      let low = 0;
+      while (low < end) {
+        const middle = (low + end) >>> 1;
+        if (items[middle]!.seq < before) low = middle + 1;
+        else end = middle;
+      }
+    }
+    const start = Math.max(0, end - pageSize);
+    return { items: items.slice(start, end), hasOlder: start > 0 };
+  }
+
+  for (const [session, drafts] of Object.entries(sample.timelines ?? {})) {
+    for (const draft of drafts) write(session, draft);
+  }
+  for (const script of sample.scripts ?? []) play(script);
+
+  const { start: clone, ...clones } = mockClones(
+    folders,
+    () => state.projects.length >= maxProjects,
+  );
+  return {
+    forge(project) {
+      let forge = forges.get(project);
+      if (!forge) {
+        forge = createMockForgeSource(
+          project,
+          () => state.sessions.find((s) => s.project === project)?.id,
+          options.forgeLinksByNumber
+            ? (number) =>
+                state.sessions
+                  .filter((s) => s.project === project && s.pullRequest?.number === number)
+                  .map((s) => s.id)
+            : undefined,
+        );
+        forges.set(project, forge);
+      }
+      return forge;
+    },
+    ...clones,
+    schedules: mockSchedules(shownAtFirst.find((s) => !s.parent && s.archivedAt === null)),
+    canSignInMcp: true,
+    ...mockDiscovery(
+      () => state.mcp!,
+      (mcp) => publish({ mcp }),
+      (id) => state.projects.some((p) => p.id === id),
+    ),
+    changeMcp: mockMcp(
+      () => state.mcp!,
+      (mcp) => publish({ mcp }),
+    ),
+    close() {
+      for (const player of players.values()) player.stop();
+      for (const id of holdTimers.keys()) cancelExpiry(id);
+      listeners.clear();
+    },
+    startClone(input) {
+      return clone(input, this.addProject);
+    },
+    getState: () => state,
+    getConnection: () => sampleConnection,
+    subscribeConnection: () => () => {},
+    subscribeNotifications: () => () => {},
+    retryConnection: () => {},
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    pin: (id) => pin(id, true),
+    unpin: (id) => pin(id, false),
+    rename,
+    snooze: (id, until) => snooze(id, until),
+    wake: (id) => snooze(id, null),
+    archive: (id) => archive(id, true),
+    unarchive: (id) => archive(id, false),
+    markRead: (id) => gated("mark as read", id, (entry) => change(entry, { unread: false })),
+    markUnread,
+    markSeen,
+    loadArchived,
+    searchArchived,
+    retain: () => {},
+    showReference(id, settled) {
+      const session = hidden.get(id);
+      if (session) giveOut([session]);
+      settled?.();
+      return () => {};
+    },
+    listCommands,
+    findFiles,
+    upload: uploads.upload,
+    uploadRecording: uploads.uploadRecording,
+    readRecording: uploads.readRecording,
+    send,
+    queue: readQueue,
+    unqueue,
+    listModels,
+    switchAgent,
+    setModel,
+    compact,
+    stop,
+    async stopSubagent(session, item) {
+      if (!sessionsStopSubagentParamsSchema.safeParse({ session, item }).success)
+        return failed("Invalid session or subagent item.", errorCode.invalidParams);
+      const entry = find(session);
+      if (!entry) return noSuchSession(session);
+      if (!capabilitiesOf(entry).stopSubagent)
+        return failed(unsupportedText, errorCode.unsupported);
+      const run = latest(session, item);
+      if (run?.kind !== "subagent" || run.status !== "running")
+        return failed("This subagent is not running.", errorCode.notFound);
+      write(session, { ...run, status: "stopped" });
+      return done;
+    },
+    answer,
+    requestDetails,
+    setMode,
+    listPages(session) {
+      return Promise.resolve(
+        ok(
+          timeline(session)
+            .items.filter((item) => item.kind === "page")
+            .slice(-maxPagesPerSession)
+            .reverse()
+            .map(({ page, title, size, removed, time }) => ({
+              id: page,
+              title,
+              size,
+              removed,
+              createdAt: time,
+              updatedAt: time,
+            })),
+        ),
+      );
+    },
+    fetchTimeline(session, before) {
+      const result = page(session, before);
+      if (before === undefined) return Promise.resolve(result);
+      return new Promise((resolve) => setTimeout(() => resolve(result), olderPageDelay));
+    },
+    subscribeTimeline(session, listener) {
+      const stored = timeline(session);
+      const subscription = { ...listener };
+      stored.listeners.add(subscription);
+      return () => {
+        stored.listeners.delete(subscription);
+      };
+    },
+    listFolder: (params) => Promise.resolve(folders.list(params)),
+    addProject(path) {
+      const checked = folders.checkProjectFolder(path);
+      if (!checked.ok) return Promise.resolve(checked);
+      const real = checked.value;
+      const existing = state.projects.find((project) => project.path === real);
+      if (existing) {
+        return Promise.resolve(
+          failed(`${real} is already the project ${existing.name}`, errorCode.alreadyAdded),
+        );
+      }
+      if (state.projects.length >= maxProjects) {
+        return Promise.resolve(
+          failed(
+            `The server already holds ${maxProjects} projects, its most, so ${real} cannot be added`,
+            errorCode.tooManyProjects,
+          ),
+        );
+      }
+      let id: string;
+      do id = `added-${++added}`;
+      while (state.projects.some((project) => project.id === id));
+      const project: Project = {
+        machine: "local",
+        id,
+        name: projectNameFor(real),
+        path: real,
+        trust: state.settings?.defaultProjectTrust ?? "ask",
+      };
+      publish({ projects: [project] });
+      return Promise.resolve(ok(project));
+    },
+    projectIcon: (project) => options.projectIcons?.[project] ?? null,
+    watchProjectIcon: () => () => {},
+    renameProject(id, name) {
+      const checked = checkName(name);
+      if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
+      const project = state.projects.find((candidate) => candidate.id === id);
+      if (!project) {
+        return Promise.resolve(
+          failed(`No project has the id ${JSON.stringify(id)}`, errorCode.notFound),
+        );
+      }
+      if (project.name !== checked.name)
+        publish({ projects: [{ ...project, name: checked.name }] });
+      return Promise.resolve(ok(undefined));
+    },
+    setProjectTrust,
+    setProjectVariables: (id: string, env: AgentVariable[]) =>
+      changeProjectVariables(id, () => env),
+    setProjectSecret,
+    projectRemoval,
+    removeProject,
+    ...trees.actions,
+    updateSettings,
+    setAgentSecret,
+    ...mockUsage(agents),
+    usageReport: sampleReport(sample, () => state.settings?.priceOverrides ?? []),
+    ...mockSetup(agents),
+    listAgents: () => Promise.resolve(ok([...agents])),
+    startSession,
+    watch({ session, number, on, repository }) {
+      const row = find(session);
+      if (!row) return refusal("Session not found.", "not_found");
+      if (row.archivedAt !== null) return refusal("Session archived.", "session_archived");
+      const link = row.pullRequest;
+      const stored = repositories.get(session);
+      if (
+        link?.number !== number ||
+        (stored !== undefined && stored !== keyForRepository(repository))
+      )
+        return refusal("The link changed.", "forge_conflict");
+      if (link.state === "merged" || link.state === "closed")
+        return refusal("The pull request is closed.", "pull_request_closed");
+      const watch = on
+        ? {
+            state: "on",
+            on,
+            by: "person" as const,
+            since: Date.now(),
+            wakes: 0,
+            pending: 0,
+            lastWakeAt: null,
+          }
+        : null;
+      publish({ sessions: [{ ...row, pullRequest: { ...link, watch } }] });
+      return Promise.resolve(ok({ watch }));
+    },
+    setGitLink(id, summary, repository) {
+      const session = findAny(id);
+      if (!session) return;
+      const key = keyForRepository(repository);
+      const previous = session.pullRequest;
+      const same =
+        previous && summary && previous.number === summary.number && repositories.get(id) === key;
+      if (summary) repositories.set(id, key);
+      else repositories.delete(id);
+      const pullRequest = same ? { ...summary, watch: previous.watch } : summary;
+      publish({ sessions: [{ ...session, pullRequest }] });
+    },
+    setPullRequest(id, pullRequest) {
+      const session = findAny(id);
+      if (session) publish({ sessions: [{ ...session, pullRequest }] });
+    },
+    put: ({ settings, projects = [], sessions = [] }) =>
+      publish(
+        { projects, sessions, ...(settings && { settings }) },
+        sessions.map((session) => session.id),
+      ),
+    remove: ({ projects = [], sessions = [] }) => {
+      for (const session of sessions) {
+        players.get(session)?.stop();
+        cancelExpiry(session);
+        queues.delete(session);
+      }
+      publish({ removedProjects: projects, removedSessions: sessions });
+    },
+    write,
+    play,
+  };
+}

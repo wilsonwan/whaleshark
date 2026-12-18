@@ -1,0 +1,830 @@
+import { act, fireEvent, screen, within, waitFor } from "@testing-library/react";
+import { beforeEach, afterEach, expect, test, vi, describe } from "vite-plus/test";
+import { commandById, runCommand } from "../commands/registry";
+import { currentView, getHistory, goBack, showView } from "../history/history";
+import { getMemory } from "../new-session/memory";
+import { createMockSource } from "../sessions/mock";
+import { failed, ok, type Outcome } from "../sessions/project-actions";
+import { openPalette, closePalette } from "../shell/overlays";
+import { deferred } from "../test/agents";
+import { renderApp, newSessionView } from "../test/app";
+import { project, session } from "../test/sessions";
+import { createMockForgeSource } from "./mock-source";
+import { accumulate } from "./List";
+import { appendComments } from "./Comments";
+import type { Reply, ForgeSource } from "./source";
+import { showEverythingInForge, workOnThis, actionButton } from "../test/forge";
+import { draftFor, newSessionKey } from "../composer/drafts";
+import { createMachinesStore } from "../machines/store";
+import { mergedSource } from "../sessions/merged-source";
+import type { ConnectionStatus } from "../sessions/data";
+import { connectedState, fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
+import { openForge } from "./navigation";
+import { folder } from "../sessions/mock-folders";
+import { forgetAllProjectsAnswers } from "./AllList";
+import { reviewCountEveryMs } from "./review-count";
+import { defaultFields, rememberShow, showOf, showsFor, withShow } from "./show";
+
+describe("lists, search and items", () => {
+  beforeEach(showEverythingInForge);
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+  const region = () => screen.getByRole("region", { name: "Forge" });
+  const button = (name: string | RegExp) => actionButton(region(), name);
+  const row = (id: number) => region().querySelector<HTMLElement>('[data-row="' + id + '"]')!;
+  const command = async (id: string) => {
+    await act(async () => {
+      expect(runCommand(commandById("forge." + id))).toBe(true);
+    });
+  };
+  const click = async (el: HTMLElement) => {
+    await act(async () => {
+      fireEvent.click(el);
+    });
+  };
+  const change = async (name: string, value: string) => {
+    await act(async () => {
+      fireEvent.change(within(region()).getByLabelText(name), { target: { value } });
+    });
+  };
+  function setup() {
+    const source = createMockSource({ projects: [project("p1")], sessions: [session("s")] });
+    const forge = createMockForgeSource("p1", "s");
+    source.forge = () => forge;
+    const send = vi.spyOn(source, "startSession");
+    const retain = vi.spyOn(source, "retain");
+    renderApp({ source });
+    return { source, forge, send, retain };
+  }
+  test("the shell, scoped commands, overlays, summary, session link and history focus", async () => {
+    const { forge, retain } = setup();
+    const list = vi.spyOn(forge, "pullRequests");
+    const detail = vi.spyOn(forge, "pullRequest");
+    const outside = screen.getByRole("button", { name: "Forge" });
+    expect(fireEvent.keyDown(outside, { key: "F5" })).toBe(true);
+    expect(fireEvent.keyDown(outside, { key: "f", ctrlKey: true })).toBe(true);
+    await click(outside);
+    expect(document.activeElement).toBe(
+      within(region()).getByRole("list", { name: "Pull requests (30)" }),
+    );
+    expect(within(region()).getByRole("tablist")).toBeTruthy();
+    expect(list).toHaveBeenCalledExactlyOnceWith({
+      limit: 30,
+      filter: { state: "open", sort: "updated" },
+    });
+    expect(detail).not.toHaveBeenCalled();
+    fireEvent.keyDown(row(100), { key: "f", ctrlKey: true });
+    expect(document.activeElement).toBe(within(region()).getByLabelText("Search"));
+    fireEvent.keyDown(row(100), { key: "F5", repeat: true });
+    const behind = row(100);
+    act(() => openPalette());
+    fireEvent.keyDown(behind, { key: "F5" });
+    act(() => closePalette());
+    expect(list).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      fireEvent.keyDown(row(100), { key: "F5" });
+    });
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ refresh: true }));
+    await click(row(100));
+    expect(document.activeElement?.textContent).toContain("Update the sidebar 100");
+    expect(detail).toHaveBeenCalledExactlyOnceWith({ number: 100 });
+    expect(commandById("forge.external").available()).toBe(true);
+    expect(commandById("forge.start").available()).toBe(true);
+    await click(button(/Session s/));
+    expect(currentView(getHistory())).toEqual({ kind: "session", id: "s" });
+    expect(retain).toHaveBeenLastCalledWith(["s"]);
+    await act(async () => {
+      goBack();
+    });
+    await act(async () => {
+      fireEvent.keyDown(region(), { key: "ArrowLeft", altKey: true });
+    });
+    expect(document.activeElement).toBe(row(100));
+    await act(async () => {
+      fireEvent.keyDown(region(), { key: "ArrowRight", altKey: true });
+    });
+    expect(document.activeElement?.tagName).toBe("H2");
+    expect(retain).toHaveBeenLastCalledWith(["s"]);
+  });
+  test("a single delayed search, Enter, stale pages, refresh and no polling", async () => {
+    const { forge } = setup();
+    const list = vi.spyOn(forge, "issues");
+    await command("issues");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await change("Search", "is:");
+    await change("Search", "is:private");
+    await act(() => vi.advanceTimersByTimeAsync(399));
+    expect(list).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(list.mock.lastCall?.[0].filter?.query).toBe("is:private");
+    const pending = deferred<Outcome<Reply<"issues">>>();
+    list.mockReturnValueOnce(pending.promise);
+    await change("Search", "😀".repeat(257));
+    const enter = async () => {
+      await act(async () => {
+        fireEvent.keyDown(within(region()).getByLabelText("Search"), { key: "Enter" });
+      });
+    };
+    await enter();
+    expect(list.mock.lastCall?.[0].filter?.query).toBe("😀".repeat(256));
+    await change("Search", "");
+    await enter();
+    await act(async () => pending.resolve(failed("stale")));
+    expect(region().textContent).not.toContain("stale");
+    await act(() => vi.advanceTimersByTimeAsync(3600000));
+    expect(list).toHaveBeenCalledTimes(4);
+    list.mockResolvedValueOnce(failed("cursor", "invalid_params"));
+    await click(button("Load more"));
+    expect(list.mock.calls.slice(-2).map(([p]) => p.cursor)).toEqual(["30", undefined]);
+    await click(button("Load more"));
+    expect(row(60)).toBeTruthy();
+    await click(row(60));
+    await act(async () => {
+      goBack();
+    });
+    expect(document.activeElement).toBe(row(60));
+    await command("refresh");
+    expect(row(60)).toBeNull();
+  });
+  test("filters for issues are scoped to the tab", async () => {
+    const { forge } = setup();
+    const list = vi.spyOn(forge, "issues");
+    const choices = vi.spyOn(forge, "choices");
+    await command("issues");
+    await click(button("Filters"));
+    expect(choices).toHaveBeenCalledTimes(1);
+    await change("Author", "outside");
+    expect(list.mock.lastCall?.[0].filter).toMatchObject({ author: "outside" });
+    await change("Label 5", "bug");
+    expect(list.mock.lastCall?.[0].filter).toMatchObject({ labels: ["bug"] });
+    await command("runs");
+    await command("issues");
+    expect(list.mock.lastCall?.[0].filter).toMatchObject({ author: "outside" });
+  });
+  test.each([true, false])("the 500 and 1,000 bounds with more=%s", async (more) => {
+    const f = createMockForgeSource("p1");
+    const notes = await f.comments({ number: 1 }),
+      rows = await f.issues({ limit: 50 });
+    if (!notes.ok || !rows.ok) throw Error();
+    const items = Array(499).fill(notes.value.items[0]);
+    const page = appendComments(items, {
+      items: notes.value.items.slice(0, more ? 2 : 1),
+      next: null,
+    });
+    expect(page.items).toHaveLength(500);
+    expect(page.more).toBe(more);
+    const first = accumulate({ ...rows.value, unreadable: 949 });
+    const last = accumulate(
+      { ...rows.value, items: rows.value.items.slice(0, 1), next: "another", capped: more },
+      first,
+    );
+    expect(last.items).toHaveLength(51);
+    expect(last.unreadable).toBe(949);
+    expect(last.next).toBeNull();
+    expect(last.capped).toBe(more);
+    expect(accumulate({ ...rows.value, unreadable: 1 }, first).items).toHaveLength(50);
+    expect(accumulate({ ...rows.value, unreadable: 52 }, first).items).toHaveLength(0);
+  });
+  test("account retry, rate limiting, server messages and a non-forge remote", async () => {
+    const { forge } = setup();
+    const list = vi
+      .spyOn(forge, "issues")
+      .mockResolvedValueOnce(failed("Sign in", "forge_signed_out"));
+    const account = vi
+      .spyOn(forge, "account")
+      .mockResolvedValueOnce(ok({ state: "unavailable", message: "Missing" }))
+      .mockResolvedValueOnce(ok({ state: "signed-out", message: "Not yet" }));
+    await command("issues");
+    for (const message of [
+      "GitHub is not signed in on",
+      "The GitHub tool (gh) is not installed on",
+      "GitHub is not signed in on",
+    ]) {
+      expect(region().textContent).toContain(message);
+      expect(button("Copy command")).toBeTruthy();
+      expect(list).toHaveBeenCalledTimes(1);
+      await click(button("Check again"));
+    }
+    expect(account.mock.calls).toEqual([
+      [{ refresh: true }],
+      [{ refresh: true }],
+      [{ refresh: true }],
+      [{}],
+    ]);
+    expect(row(1)).toBeTruthy();
+    list.mockResolvedValueOnce(failed("**Wait**\u202e", "forge_rate_limited"));
+    await command("refresh");
+    expect(row(1)).toBeTruthy();
+    expect(region().textContent).toContain("**Wait**");
+    list.mockResolvedValueOnce(failed("No remote", "not_on_forge"));
+    await click(button("Try again"));
+    expect(region().textContent).toContain("Only GitHub is supported for now.");
+    expect(within(region()).queryByRole("tablist")).toBeNull();
+    expect(within(region()).getByLabelText("Project")).toBeTruthy();
+  });
+  test("run details use the run id, reject unsafe links and bypass the cache on refresh", async () => {
+    const { forge } = setup();
+    const runs = await forge.runs({ limit: 1 });
+    if (!runs.ok) throw Error();
+    runs.value.items[0]!.url = "javascript:alert(1)";
+    vi.spyOn(forge, "runs").mockResolvedValueOnce(runs);
+    const opened = await forge.run({ run: "1001" });
+    if (!opened.ok) throw Error();
+    opened.value.run.url = "javascript:alert(1)";
+    const run = vi.spyOn(forge, "run").mockResolvedValueOnce(opened);
+    await command("runs");
+    await click(row(1001));
+    expect(run).toHaveBeenCalledExactlyOnceWith({ run: "1001" });
+    expect(commandById("forge.external").available()).toBe(false);
+    expect(within(region()).queryByRole("link")).toBeNull();
+    await command("refresh");
+    expect(run).toHaveBeenLastCalledWith({ run: "1001", refresh: true });
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    await command("external");
+    expect(open).toHaveBeenCalledWith(
+      "https://github.com/example/p1/actions/runs/1001",
+      "_blank",
+      "noopener,noreferrer",
+    );
+  });
+  test("a capped page shows the result limit", async () => {
+    const { forge } = setup();
+    const first = await forge.issues({ limit: 1 });
+    if (!first.ok) throw Error();
+    vi.spyOn(forge, "issues").mockResolvedValue(
+      ok({ ...first.value, unreadable: 966, capped: true, next: null }),
+    );
+    await command("issues");
+    expect(region().textContent).toContain("966 unreadable");
+    expect(region().textContent).toContain("Only the first 1,000 results");
+    expect(within(region()).queryByText("Load more")).toBeNull();
+  });
+
+  test("only comment bodies render Markdown and related issues stop at fifty", async () => {
+    const { forge } = setup();
+    const result = await forge.issue({ number: 1 });
+    if (!result.ok) throw Error();
+    const { issue } = result.value;
+    const odd = "**hidden**\u200b";
+    issue.subIssueItems = Array.from({ length: 51 }, (_, i) => ({
+      ...issue.subIssueItems[0]!,
+      number: i + 2,
+      title: odd,
+    }));
+    Object.assign(issue.commentPage.items[0]!, { body: odd, author: { login: odd } });
+    vi.spyOn(forge, "issue").mockResolvedValueOnce(result);
+    await command("issues");
+    await click(row(1));
+    const mark = '[data-hidden-character="U+200B"]';
+    const related = within(region()).getAllByRole("button", { name: /^#\d+ / });
+    expect(related).toHaveLength(50);
+    expect(related[0]?.querySelector(mark)).toBeTruthy();
+    expect(related[0]?.textContent).toContain("**hidden**");
+    await click(within(region()).getByRole("tab", { name: "Activity" }));
+    const article = region().querySelector("article")!;
+    expect(article.querySelector("p")?.querySelector(mark)).toBeTruthy();
+    expect(article.querySelector("p")?.textContent).toContain("**hidden**");
+    expect(article.querySelector("strong")?.textContent).toBe("hidden");
+    expect(article.querySelectorAll(mark)).toHaveLength(2);
+  });
+  test("Work on this offers only fitting requests and fills the new session with the chosen one and a worktree on the branch", async () => {
+    const { forge, send } = setup();
+    const pull = forge.pullRequest.bind(forge);
+    vi.spyOn(forge, "pullRequest").mockImplementation(async (params) => {
+      const result = await pull(params);
+      if (!result.ok || params.number !== 102) return result;
+      return ok({ ...result.value, pullRequest: { ...result.value.pullRequest, threads: [] } });
+    });
+    const entries = () => screen.getAllByRole("menuitem").map((item) => item.textContent);
+    await command("pullRequests");
+    await click(row(102));
+    await click(button(/Work on this/));
+    expect(entries()).not.toContain("Fix the failing checks");
+    expect(entries()).not.toContain("Answer the review comments");
+    await act(async () => fireEvent.keyDown(document.activeElement!, { key: "Escape" }));
+    await command("pullRequests");
+    await click(row(101));
+    await click(button(/Work on this/));
+    expect(entries()).toContain("Fix the failing checks");
+    expect(entries()).toContain("Answer the review comments");
+    await click(screen.getByRole("menuitem", { name: "Review this pull request" }));
+    expect(newSessionView()?.querySelector("textarea")?.value).toMatch(
+      /^Review this pull request and list what should change before it is merged\. Change nothing\.\n\n\S/,
+    );
+    expect(getMemory().choice).toMatchObject({
+      project: "p1",
+      checked: true,
+      base: { kind: "remote", remote: "origin", branch: "topic-101" },
+    });
+    expect(send).not.toHaveBeenCalled();
+    await command("issues");
+    await click(row(1));
+    await workOnThis("Investigate this issue");
+    await click(screen.getByText("Replace"));
+    expect(newSessionView()?.querySelector("textarea")?.value).toMatch(/^Investigate this issue: /);
+    expect(getMemory().choice).toMatchObject({ checked: true, base: null });
+  });
+  test("rows are one Tab stop moved through with the arrow keys, and Escape on an item returns to the list", async () => {
+    setup();
+    await command("pullRequests");
+    const rows = () => [...region().querySelectorAll<HTMLElement>("button[data-row]")];
+    expect(rows().filter((r) => r.tabIndex === 0)).toHaveLength(1);
+    act(() => rows()[0]!.focus());
+    fireEvent.keyDown(rows()[0]!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(rows()[1]);
+    expect(rows()[1]!.tabIndex).toBe(0);
+    fireEvent.keyDown(rows()[1]!, { key: "End" });
+    expect(document.activeElement).toBe(rows().at(-1));
+    fireEvent.keyDown(document.activeElement!, { key: "Home" });
+    expect(document.activeElement).toBe(rows()[0]);
+    const list = currentView(getHistory());
+    await click(row(101));
+    await act(async () => fireEvent.keyDown(document.body, { key: "Escape" }));
+    expect(currentView(getHistory())).toBe(list);
+  });
+  test("an unread pull request shows a dot until it is opened, and a server without markSeen is ignored", async () => {
+    const { forge } = setup();
+    const seen = vi.spyOn(forge, "markSeen");
+    await click(screen.getByRole("button", { name: "Forge" }));
+    const dot = (id: number) => row(id).querySelector("[data-unread]");
+    expect(dot(112)).toBeTruthy();
+    expect(dot(100)).toBeNull();
+    expect(row(112).getAttribute("aria-label")).toContain("unread");
+    seen.mockResolvedValueOnce(
+      failed("This server cannot show the forge yet. Update the server.") as Outcome<
+        Record<string, never>
+      >,
+    );
+    const focused = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    await click(row(112));
+    expect(seen).not.toHaveBeenCalled();
+    focused.mockReturnValue(true);
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(seen).toHaveBeenCalledExactlyOnceWith({ number: 112, updatedAt: expect.any(Number) });
+    await act(async () => {
+      goBack();
+    });
+    expect(dot(112)).toBeNull();
+    expect(row(112).getAttribute("aria-label")).not.toContain("unread");
+  });
+});
+
+describe("machines and routes", () => {
+  beforeEach(showEverythingInForge);
+
+  const raw = "same/project";
+  const remote = sshSummary(forgeId, "Build", connectedState(1, "1", [], forgeId), {
+    selection: 1,
+  });
+  const local = localSummary();
+  const whole = forgeId + "/" + raw;
+  const cleanup: Array<() => void> = [];
+  afterEach(() => {
+    for (const close of cleanup.splice(0)) close();
+    vi.runOnlyPendingTimers();
+    vi.useRealTimers();
+  });
+  function part(id: string) {
+    const source = createMockSource({
+      projects: [project(raw)],
+      sessions: [session("same/id", { title: "Archived " + id, project: raw, archivedAt: 1 })],
+    });
+    const forge = createMockForgeSource(raw, "same/id");
+    const bind = vi.fn(() => forge);
+    source.forge = bind;
+    const listeners = new Set<() => void>();
+    const connected = (n: number): ConnectionStatus => ({
+      source: "server",
+      state: connectedState(n, "1", [], id),
+      machine: id,
+      live: true,
+      tooOld: false,
+    });
+    let connection = connected(1);
+    source.getConnection = () => connection;
+    source.subscribeConnection = (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    };
+    function change(n: number) {
+      connection = n
+        ? connected(n)
+        : {
+            source: "server",
+            state: {
+              state: "unavailable",
+              machine: id,
+              socket: "",
+              connectedBefore: true,
+              message: "Offline",
+            },
+            machine: id,
+            live: false,
+            tooOld: false,
+          };
+      for (const fn of listeners) fn();
+    }
+    return { source, forge, bind, change };
+  }
+  async function start() {
+    vi.useFakeTimers();
+    const machines = fakeMachines([local, remote]);
+    const store = createMachinesStore(machines.part);
+    const here = part("local"),
+      there = part(forgeId);
+    const merged = mergedSource(store, (row) => (row.id === "local" ? here.source : there.source));
+    cleanup.push(store.start(), merged.close);
+    await vi.advanceTimersByTimeAsync(1);
+    const app = renderApp({ source: merged.root });
+    cleanup.unshift(app.unmount);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    here.bind.mockClear();
+    there.bind.mockClear();
+    return { here, there, machines, merged };
+  }
+  const tick = () => act(() => vi.advanceTimersByTimeAsync(101));
+  const region = () => screen.getByRole("region", { name: "Forge" });
+  const click = async (el: HTMLElement) => {
+    await act(async () => {
+      fireEvent.click(el);
+    });
+  };
+  const issue = () => region().querySelector<HTMLElement>('[data-row="1"]')!;
+
+  test("the fixed project survives machine filtering, archived links use their own route and the last chosen project wins", async () => {
+    const { here, there, machines } = await start();
+    await act(async () =>
+      showView({ kind: "forge", project: whole, machine: forgeId, tab: "pullRequests" }),
+    );
+    expect(there.bind).toHaveBeenCalledWith(raw);
+    expect(here.bind).not.toHaveBeenCalled();
+    await tick();
+    const link = within(region()).getByRole("button", { name: /Archived/ });
+    expect(link.textContent).toContain(forgeId);
+    await act(async () =>
+      machines.set([
+        { ...local, selection: 1 },
+        { ...remote, selection: undefined },
+      ]),
+    );
+    expect(currentView(getHistory())).toMatchObject({ project: whole });
+    await click(link);
+    expect(currentView(getHistory())).toEqual({ kind: "session", id: forgeId + "/same/id" });
+    await act(async () => openForge("issues"));
+    expect(currentView(getHistory())).toMatchObject({ project: "local/" + raw });
+    await act(async () => machines.set([local, { ...remote, selection: undefined }]));
+    await act(async () => showView({ kind: "new" }));
+    await act(async () => openForge("issues"));
+    expect(currentView(getHistory())).toMatchObject({ project: "local/" + raw });
+    await act(async () =>
+      showView({ kind: "forge", project: whole, machine: forgeId, tab: "issues" }),
+    );
+    await click(issue());
+    await workOnThis();
+    expect(getMemory()).toMatchObject({ machine: forgeId, project: whole });
+    expect(newSessionView()?.querySelector("textarea")?.value).toContain("~~~forge-quote");
+    expect(draftFor(newSessionKey, "local").read().text).toBe("");
+    expect(machines.mocks.connect).not.toHaveBeenCalled();
+  });
+  test("an outdated connected server asks for an update without reading", async () => {
+    const { there } = await start();
+    const status = there.source.getConnection();
+    if (status.source !== "server") throw Error();
+    there.source.getConnection = vi.fn().mockReturnValue({ ...status, tooOld: true, live: false });
+    await act(async () => openForge("issues"));
+    expect(region().textContent).toContain("Server needs an update");
+    expect(there.bind).not.toHaveBeenCalled();
+  });
+  test("a connection change cannot replay a comment or attach it to the same raw id on another machine", async () => {
+    const { here, there } = await start();
+    const held = deferred<Outcome<Reply<"addComment">>>();
+    const send = vi.spyOn(there.forge, "addComment").mockReturnValueOnce(held.promise);
+    const localSend = vi.spyOn(here.forge, "addComment");
+    const view = {
+      kind: "forge",
+      project: whole,
+      machine: forgeId,
+      tab: "issues",
+      item: "2",
+    } as const;
+    await act(async () => showView(view));
+    const comment = () => click(within(region()).getByText("Comment"));
+    await comment();
+    fireEvent.change(within(region()).getByLabelText("Comment"), {
+      target: { value: "remote only" },
+    });
+    await click(within(region()).getByText("Post comment"));
+    expect(send).toHaveBeenCalledTimes(1);
+    await act(async () => there.change(0));
+    await tick();
+    await act(async () => showView({ ...view, project: "local/" + raw, machine: "local" }));
+    await comment();
+    expect(within(region()).getByLabelText<HTMLTextAreaElement>("Comment").value).toBe("");
+    await act(async () => held.resolve(failed("old result")));
+    expect(region().textContent).not.toContain("old result");
+    act(() => there.change(2));
+    await tick();
+    await act(async () => showView({ ...view }));
+    await comment();
+    expect(within(region()).getByLabelText<HTMLTextAreaElement>("Comment").value).toBe(
+      "remote only",
+    );
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(localSend).not.toHaveBeenCalled();
+  });
+
+  test("watch uses the raw id on the detail machine even when another machine is selected", async () => {
+    const { here, there, machines } = await start();
+    const id = "same/id";
+    const pullRequest = {
+      number: 100,
+      state: "open",
+      checks: "none",
+      pending: 0,
+      failed: 0,
+      watch: null,
+    } as const;
+    for (const part of [here, there])
+      part.source.put({ sessions: [session(id, { project: raw, title: "Shared", pullRequest })] });
+    const localWatch = vi.spyOn(here.source, "watch");
+    const watch = vi.spyOn(there.source, "watch");
+    const view = {
+      kind: "forge",
+      project: whole,
+      machine: forgeId,
+      tab: "pullRequests",
+      item: "100",
+    } as const;
+    await tick();
+    await act(async () => showView(view));
+    await act(async () =>
+      machines.set([
+        { ...local, selection: 1 },
+        { ...remote, selection: undefined },
+      ]),
+    );
+    await tick();
+    const control = () =>
+      within(region()).getByRole("switch", { name: "Watch pull request #100 for Shared" });
+    await click(control());
+    expect(watch).toHaveBeenCalledExactlyOnceWith({
+      session: id,
+      number: 100,
+      repository: { forge: "github", owner: "example", name: "same-project" },
+      on: true,
+    });
+    expect(localWatch).not.toHaveBeenCalled();
+  });
+});
+
+describe("All projects", () => {
+  afterEach(() => {
+    forgetAllProjectsAnswers();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+  const region = () => screen.getByRole("region", { name: "Forge" });
+  const settle = () => act(async () => {});
+  const allView = {
+    kind: "forge",
+    project: "",
+    machine: "",
+    tab: "pullRequests",
+    all: "chosen",
+  } as const;
+
+  function setup(ids: string[], forges: Record<string, Partial<ForgeSource>> = {}) {
+    const source = createMockSource({
+      projects: ids.map((id) => project(id)),
+      sessions: [],
+      folders: { home: "/home/u", root: folder({ home: folder({ u: folder({ a: folder() }) }) }) },
+    });
+    const made = new Map<string, ForgeSource>();
+    source.forge = (id) => {
+      if (!made.has(id)) made.set(id, { ...createMockForgeSource(id), ...forges[id] });
+      return made.get(id)!;
+    };
+    renderApp({ source });
+    return { source, forge: (id: string) => source.forge(id) };
+  }
+
+  test("All projects lists every project's pull requests waiting for my review, newest first", async () => {
+    const reads = vi.fn(createMockForgeSource("alpha").pullRequests);
+    setup(["alpha", "beta", "gamma"], {
+      alpha: { pullRequests: reads },
+      gamma: { pullRequests: async () => failed("No remote.", "no_remote") },
+    });
+    await act(async () => showView(allView));
+    await settle();
+    expect(reads).toHaveBeenCalledExactlyOnceWith({
+      limit: 30,
+      filter: { state: "open", sort: "updated", review: "requested-from-me" },
+    });
+    const list = within(region()).getByRole("list", { name: /Pull requests/ });
+    const names = within(list)
+      .getAllByRole("button", { name: /^#/ })
+      .map((b) => b.getAttribute("aria-label"));
+    expect(names.some((n) => n?.endsWith("· alpha"))).toBe(true);
+    expect(names.some((n) => n?.endsWith("· beta"))).toBe(true);
+    expect(names[0]).toMatch(/review waiting/);
+    expect(within(region()).getByText("Not on GitHub, so left out: gamma.")).toBeTruthy();
+    await act(async () =>
+      fireEvent.click(within(region()).getByRole("button", { name: "Filters" })),
+    );
+    expect(within(region()).getByRole("combobox", { name: "Show" }).textContent).toContain(
+      "Needs my review",
+    );
+  });
+
+  test("a row opens the item in its own project and its back arrow returns to All projects", async () => {
+    setup(["alpha", "beta"]);
+    await act(async () => showView(allView));
+    await settle();
+    const row = within(region()).getAllByRole("button", { name: /· beta$/ })[0]!;
+    await act(async () => fireEvent.click(row));
+    expect(currentView(getHistory())).toMatchObject({ kind: "forge", project: "beta" });
+    expect(currentView(getHistory())).toHaveProperty("item");
+    await settle();
+    await act(async () =>
+      fireEvent.click(within(region()).getByRole("button", { name: "Show list" })),
+    );
+    expect(currentView(getHistory())).toMatchObject({ kind: "forge", all: "chosen", project: "" });
+  });
+
+  test("an empty Needs my review offers Show everything", async () => {
+    setup(["alpha", "beta"], {
+      alpha: {
+        pullRequests: async (p) =>
+          createMockForgeSource("alpha").pullRequests({
+            ...p,
+            filter: { ...p.filter, query: p.filter?.review ? "nothing matches" : undefined },
+          }),
+      },
+      beta: {
+        pullRequests: async (p) =>
+          createMockForgeSource("beta").pullRequests({
+            ...p,
+            filter: { ...p.filter, query: p.filter?.review ? "nothing matches" : undefined },
+          }),
+      },
+    });
+    await act(async () => showView(allView));
+    await settle();
+    expect(within(region()).getByText(/Nothing waiting for your review/)).toBeTruthy();
+    await act(async () =>
+      fireEvent.click(within(region()).getByRole("button", { name: "Show everything" })),
+    );
+    await settle();
+    expect(within(region()).getAllByRole("button", { name: /· alpha$/ }).length).toBeGreaterThan(0);
+  });
+
+  test("Forge opens on All projects, or on the one project that is on GitHub", async () => {
+    setup(["alpha", "beta"]);
+    await act(async () => openForge());
+    await settle();
+    expect(currentView(getHistory())).toMatchObject({ all: "default", project: "" });
+    expect(within(region()).getByRole("combobox", { name: "Project" }).textContent).toContain(
+      "All projects",
+    );
+  });
+
+  test("projects of the same name on two connections are told apart by connection", async () => {
+    const machines = fakeMachines([localSummary(), sshSummary(forgeId, "Build box")]);
+    const store = createMachinesStore(machines.part);
+    const part = () =>
+      createMockSource({ projects: [project("p1", "shop")], sessions: [session("s1")] });
+    const merged = mergedSource(store, part);
+    const stop = store.start();
+    const { user, unmount } = renderApp({ source: merged.root });
+    try {
+      await waitFor(() => expect(merged.root.getState()?.projects).toHaveLength(2));
+      await user.click(screen.getByRole("button", { name: "Forge" }));
+      await user.click(await screen.findByRole("combobox", { name: "Project" }));
+      const names = (await screen.findAllByRole("option")).map((option) => option.textContent);
+      expect(names).toEqual(["All projects", "shop · This computer", "shop · Build box"]);
+    } finally {
+      unmount();
+      stop();
+    }
+  });
+
+  const forgeEntry = () => screen.getByRole("button", { name: "Forge" });
+
+  function countSetup() {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const source = createMockSource({
+      projects: [project("p1"), project("p2")],
+      sessions: [],
+      folders: { home: "/home/u", root: folder({ home: folder({ u: folder({ p3: folder() }) }) }) },
+    });
+    const online = source.getConnection();
+    let connection = online;
+    const listeners = new Set<() => void>();
+    source.getConnection = () => connection;
+    source.subscribeConnection = (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    };
+    const setOnline = (value: boolean) => {
+      connection = value
+        ? online
+        : {
+            source: "server",
+            state: { state: "no-machine", machine: null, socket: "" },
+            machine: null,
+            live: false,
+            tooOld: false,
+          };
+      for (const listener of listeners) listener();
+    };
+    const forges = new Map<string, ForgeSource>();
+    const reads = vi.fn<(id: string) => void>();
+    const failing = new Set<string>();
+    source.forge = (id) => {
+      if (!forges.has(id)) forges.set(id, createMockForgeSource(id));
+      const forge = forges.get(id)!;
+      return {
+        ...forge,
+        pullRequests: (p) => {
+          reads(id);
+          return failing.has(id)
+            ? Promise.resolve(failed("GitHub did not answer.", "forge_failed"))
+            : forge.pullRequests(p);
+        },
+      };
+    };
+    renderApp({ source });
+    return { reads, source, setOnline, failing };
+  }
+  let hidden = false;
+  function setHidden(value: boolean) {
+    hidden = value;
+    vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    document.dispatchEvent(new Event("visibilitychange"));
+  }
+
+  test("the Forge entry counts pull requests waiting for my review and reads seldom", async () => {
+    const { reads } = countSetup();
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(forgeEntry().getAttribute("aria-description")).toBe(
+      "72 pull requests wait for your review",
+    );
+    expect(reads.mock.calls).toEqual([["p1"], ["p2"]]);
+    await act(async () =>
+      showView({ kind: "forge", project: "", machine: "", tab: "pullRequests", all: "chosen" }),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(reads).toHaveBeenCalledTimes(2);
+    act(() => setHidden(true));
+    await act(() => vi.advanceTimersByTimeAsync(reviewCountEveryMs * 3));
+    expect(reads).toHaveBeenCalledTimes(2);
+    act(() => setHidden(false));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(reads).toHaveBeenCalledTimes(4);
+  });
+
+  test("the count follows added projects and is not shown while offline", async () => {
+    const { reads, source, setOnline } = countSetup();
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    const before = forgeEntry().getAttribute("aria-description");
+    const added = await act(() => source.addProject("~/p3"));
+    expect(added.ok).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(reads.mock.calls.map(([id]) => id)).toContain(added.ok && added.value.id);
+    expect(forgeEntry().getAttribute("aria-description")).not.toBe(before);
+    act(() => setOnline(false));
+    expect(forgeEntry().getAttribute("aria-description")).toBeNull();
+  });
+
+  test("pull requests start on Needs my review and issues on Assigned to me", () => {
+    expect(defaultFields("pullRequests")).toEqual({
+      state: "open",
+      sort: "updated",
+      review: "requested-from-me",
+    });
+    expect(defaultFields("issues")).toEqual({ state: "open", sort: "updated", assignee: "@me" });
+    expect(defaultFields("runs")).toEqual({});
+    expect(showsFor("issues")).not.toContain("needs-review");
+    expect(showsFor("runs")).toEqual([]);
+  });
+
+  test("the Show choice is kept per tab and replaces the people filters", () => {
+    rememberShow("pullRequests", "mine");
+    rememberShow("issues", "needs-review");
+    expect(defaultFields("pullRequests")).toMatchObject({ author: "@me" });
+    expect(defaultFields("issues")).toMatchObject({ assignee: "@me" });
+    const fields = withShow({ state: "open", author: "someone", review: "approved" }, "assigned");
+    expect(fields).toEqual({ state: "open", assignee: "@me" });
+    expect(showOf(fields)).toBe("assigned");
+    expect(showOf({ state: "open" })).toBe("everything");
+    expect(showOf({ author: "someone" })).toBeUndefined();
+    expect(showOf({ author: "@me", assignee: "@me" })).toBeUndefined();
+  });
+});

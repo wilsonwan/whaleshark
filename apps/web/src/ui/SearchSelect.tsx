@@ -1,0 +1,115 @@
+import { useState, type ReactNode } from "react";
+import { Combobox } from "@base-ui/react/combobox";
+import { Check, ChevronDown, Search } from "lucide-react";
+import { cx, disabledLook, inlineIcon } from "./classes";
+import { Revealed } from "./Revealed";
+import type { SelectProps } from "./Select";
+export type { SelectItem } from "./Select";
+
+function LeadIcon({ icon }: { icon: ReactNode }) {
+  return icon ? <span className={cx("flex shrink-0 text-muted", inlineIcon)}>{icon}</span> : null;
+}
+
+export function Select<Value extends string>({
+  items,
+  value,
+  defaultValue,
+  onValueChange,
+  open,
+  onOpenChange,
+  icon,
+  placeholder,
+  notice,
+  disabled,
+  className,
+  ...props
+}: SelectProps<Value>) {
+  const [shown, setShown] = useState(false);
+  const byValue = new Map(items.map((item) => [item.value, item]));
+  const label = (key: Value) => byValue.get(key)?.label ?? key;
+  return (
+    <Combobox.Root<Value>
+      items={items.map((item) => item.value)}
+      itemToStringLabel={label}
+      value={value}
+      defaultValue={defaultValue}
+      onValueChange={(key) => {
+        if (key !== null && byValue.has(key)) onValueChange?.(key);
+      }}
+      open={open ?? shown}
+      onOpenChange={(next) => {
+        setShown(next);
+        onOpenChange?.(next);
+      }}
+      disabled={disabled}
+    >
+      <Combobox.Trigger
+        {...props}
+        className={cx(
+          "inline-flex h-7 w-full min-w-0 max-w-full items-center gap-2 rounded-md bg-surface px-2 text-left text-small hover:bg-hover data-popup-open:bg-hover",
+          disabledLook,
+          className,
+        )}
+      >
+        <LeadIcon icon={icon} />
+        <span className="min-w-0 flex-1 truncate">
+          <Combobox.Value placeholder={placeholder}>
+            {(key: Value | null) => (key === null ? placeholder : <Revealed text={label(key)} />)}
+          </Combobox.Value>
+        </span>
+        <ChevronDown className="size-3.5 shrink-0 text-muted" strokeWidth={1.75} />
+      </Combobox.Trigger>
+      <Combobox.Portal>
+        <Combobox.Positioner align="start" sideOffset={4} className="z-50">
+          <Combobox.Popup
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+                event.stopPropagation();
+                setShown(false);
+                onOpenChange?.(false);
+              }
+            }}
+            className="floating-layer flex max-h-(--available-height) w-[min(max(14rem,var(--anchor-width)),var(--available-width))] flex-col rounded-lg p-1 text-small"
+          >
+            <label className="flex h-8 shrink-0 items-center gap-2 px-2 text-muted">
+              <Search className="size-3.5" />
+              <Combobox.Input
+                aria-label="Search options"
+                placeholder="Search"
+                className="min-w-0 flex-1 bg-transparent text-primary outline-none"
+              />
+            </label>
+            <Combobox.Empty className="px-2 text-muted">No matches</Combobox.Empty>
+            <Combobox.List className="max-h-49 overflow-y-auto overscroll-contain">
+              {(key: Value) => {
+                const item = byValue.get(key);
+                return (
+                  <Combobox.Item
+                    key={key}
+                    value={key}
+                    disabled={item?.disabled}
+                    aria-label={item?.accessibleName}
+                    title={item?.detail ?? label(key)}
+                    className={cx(
+                      "flex h-7 items-center gap-2 rounded-md px-2 outline-none data-highlighted:bg-hover",
+                      disabledLook,
+                    )}
+                  >
+                    <LeadIcon icon={item?.icon} />
+                    <span className="min-w-0 flex-1 truncate">
+                      <Revealed text={label(key)} />
+                    </span>
+                    <Combobox.ItemIndicator>
+                      <Check className="size-3.5" />
+                    </Combobox.ItemIndicator>
+                  </Combobox.Item>
+                );
+              }}
+            </Combobox.List>
+            {notice}
+          </Combobox.Popup>
+        </Combobox.Positioner>
+      </Combobox.Portal>
+    </Combobox.Root>
+  );
+}

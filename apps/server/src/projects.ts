@@ -1,0 +1,324 @@
+import { bestEffort } from "./best-effort.ts";
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import {
+  agentVariablesSchema,
+  type AgentVariable,
+  copyIgnoredSchema,
+  defaultCopyIgnored,
+  errorCode,
+  maxPathLength,
+  maxProjectNameLength,
+  type Project,
+  projectTrustSchema,
+  type ProjectTrust,
+  type ParsedParams,
+  type ProjectWorktreeSettings,
+  worktreeBaseSchema,
+} from "@whaleshark/protocol";
+import type { Directory } from "./directory.ts";
+import { quote } from "./log.ts";
+import { MethodError } from "./method-error.ts";
+
+export const maxProjects = 1000;
+
+/** The name a project gets when nothing is left of its folder's name. */
+export const fallbackProjectName = "Project";
+
+/**
+ * A new project's name, from its folder's real path: the last part, with control characters
+ * replaced by spaces, trimmed, and cut to 100 characters, counted as code points. A name cut in
+ * the middle is trimmed again. The root folder's name is `/`, and a name with nothing left is
+ * `Project`.
+ */
+export function projectName(realPath: string): string {
+  if (realPath === "/") return "/";
+  const last = realPath.slice(realPath.lastIndexOf("/") + 1);
+  const trimmed = last.replace(/\p{Cc}/gu, " ").trim();
+  const characters = Array.from(trimmed);
+  const name =
+    characters.length <= maxProjectNameLength
+      ? trimmed
+      : characters.slice(0, maxProjectNameLength).join("").trimEnd();
+  return name === "" ? fallbackProjectName : name;
+}
+
+export interface ProjectsOptions {
+  db: DatabaseSync;
+  directory: Directory;
+  log: (line: string) => void;
+  /** The most projects this server holds. */
+  limit: number;
+  defaultTrust: () => ProjectTrust;
+}
+
+export type StoredProject = Omit<Project, "env"> & { trust: ProjectTrust; env: AgentVariable[] };
+
+/**
+ * Every change is one transaction, and the directory changes only after it committed. Everything
+ * here is synchronous, so two requests never interleave inside a change.
+ */
+export class Projects {
+  #options: ProjectsOptions;
+  #byId = new Map<string, StoredProject>();
+  #byPath = new Map<string, StoredProject>();
+
+  constructor(options: ProjectsOptions) {
+    this.#options = options;
+  }
+
+  get size(): number {
+    return this.#byId.size;
+  }
+
+  /** Reads every stored project and puts each in the directory, in the order they were added. */
+  load(): void {
+    const rows = this.#options.db
+      .prepare(
+        "SELECT id, name, path, trust, env FROM projects WHERE removed_at IS NULL ORDER BY rowid",
+      )
+      .all();
+    for (const row of rows) {
+      const trust = projectTrustSchema.safeParse(row.trust);
+      const env = agentVariablesSchema.safeParse(parseJson(row.env));
+      const project: StoredProject = {
+        id: String(row.id),
+        name: String(row.name),
+        path: String(row.path),
+        trust: trust.success ? trust.data : "ask",
+        env: env.success ? env.data : [],
+      };
+      this.#remember(project);
+      this.#put(project);
+    }
+  }
+
+  list(): StoredProject[] {
+    return [...this.#byId.values()].sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
+    );
+  }
+
+  get(id: string): StoredProject | undefined {
+    return this.#byId.get(id);
+  }
+
+  /** The project whose path is this real path. */
+  at(realPath: string): StoredProject | undefined {
+    return this.#byPath.get(realPath);
+  }
+
+  /** The real paths of every project's folder. */
+  paths(): IterableIterator<string> {
+    return this.#byPath.keys();
+  }
+
+  /**
+   * A project's worktree settings, read from the database. A stored value this server cannot read
+   * gives the default.
+   */
+  worktreeSettings(id: string): ProjectWorktreeSettings {
+    if (!this.#byId.has(id)) {
+      throw new MethodError(errorCode.notFound, `No project has the id ${quote(id, 200)}`);
+    }
+    const row = this.#options.db
+      .prepare("SELECT copy_ignored, worktree_by_default, default_base FROM projects WHERE id = ?")
+      .get(id);
+    const copyIgnored = copyIgnoredSchema.safeParse(parseJson(row?.copy_ignored));
+    const defaultBase = worktreeBaseSchema.safeParse(parseJson(row?.default_base));
+    return {
+      copyIgnored: copyIgnored.success ? copyIgnored.data : [...defaultCopyIgnored],
+      worktreeByDefault: row?.worktree_by_default === 1,
+      defaultBase: defaultBase.success ? defaultBase.data : null,
+    };
+  }
+
+  /** Changes the worktree settings given, in one transaction. */
+  setWorktreeSettings(params: ParsedParams<"projects.setWorktreeSettings">): void {
+    const { project: id, copyIgnored, worktreeByDefault, defaultBase } = params;
+    if (!this.#byId.has(id)) {
+      throw new MethodError(errorCode.notFound, `No project has the id ${quote(id, 200)}`);
+    }
+    this.#transaction((db) => {
+      if (copyIgnored !== undefined) {
+        db.prepare("UPDATE projects SET copy_ignored = ? WHERE id = ?").run(
+          JSON.stringify(copyIgnored),
+          id,
+        );
+      }
+      if (worktreeByDefault !== undefined) {
+        db.prepare("UPDATE projects SET worktree_by_default = ? WHERE id = ?").run(
+          worktreeByDefault ? 1 : 0,
+          id,
+        );
+      }
+      if (defaultBase !== undefined) {
+        db.prepare("UPDATE projects SET default_base = ? WHERE id = ?").run(
+          defaultBase === null ? null : JSON.stringify(defaultBase),
+          id,
+        );
+      }
+    });
+    this.#options.log(`Changed the worktree settings of the project ${id}`);
+  }
+
+  checkAdd(realPath: string): void {
+    const existing = this.#byPath.get(realPath);
+    if (existing) {
+      throw new MethodError(
+        errorCode.alreadyAdded,
+        `${realPath} is already the project ${existing.name}`,
+      );
+    }
+    const { limit } = this.#options;
+    if (this.#byId.size >= limit) {
+      throw new MethodError(
+        errorCode.tooManyProjects,
+        `The server already holds ${limit} projects, its most, so ${realPath} cannot be added`,
+      );
+    }
+  }
+
+  /**
+   * Adds a folder, by its real path, as a project. It is refused when a project has the same path
+   * or the server holds its most projects.
+   */
+  add(realPath: string): StoredProject {
+    this.checkAdd(realPath);
+    const project = {
+      id: randomUUID(),
+      name: projectName(realPath),
+      path: realPath,
+      trust: this.#options.defaultTrust(),
+      env: [],
+    };
+    this.#transaction((db) => {
+      db.prepare("INSERT INTO projects (id, name, path, trust) VALUES (?, ?, ?, ?)").run(
+        project.id,
+        project.name,
+        project.path,
+        project.trust,
+      );
+    });
+    this.#remember(project);
+    this.#put(project);
+    this.#options.log(`Added the project ${project.id} at ${quote(realPath, maxPathLength)}`);
+    return project;
+  }
+
+  /**
+   * Changes a project's name, which the caller has trimmed and checked. A name equal to the
+   * current one changes nothing.
+   */
+  rename(id: string, name: string): StoredProject {
+    const current = this.#byId.get(id);
+    if (!current) {
+      throw new MethodError(errorCode.notFound, `No project has the id ${quote(id, 200)}`);
+    }
+    if (current.name === name) return current;
+    this.#transaction((db) => {
+      db.prepare("UPDATE projects SET name = ? WHERE id = ?").run(name, id);
+    });
+    const project = { ...current, name };
+    this.#remember(project);
+    this.#put(project);
+    this.#options.log(`Renamed the project ${id}`);
+    return project;
+  }
+
+  setTrust(id: string, trust: ProjectTrust): boolean {
+    const current = this.#byId.get(id);
+    if (!current) {
+      throw new MethodError(errorCode.notFound, `No project has the id ${quote(id, 200)}`);
+    }
+    if (current.trust === trust) return false;
+    this.#transaction(() => this.writeTrust(id, trust));
+    return this.trustStored(id, trust);
+  }
+
+  /** Replaces the project's environment variables. Returns whether they changed. */
+  setVariables(id: string, env: AgentVariable[]): boolean {
+    const current = this.#byId.get(id);
+    if (!current) {
+      throw new MethodError(errorCode.notFound, `No project has the id ${quote(id, 200)}`);
+    }
+    if (JSON.stringify(current.env) === JSON.stringify(env)) return false;
+    this.#transaction((db) => {
+      db.prepare("UPDATE projects SET env = ? WHERE id = ?").run(JSON.stringify(env), id);
+    });
+    const project = { ...current, env };
+    this.#remember(project);
+    this.#put(project);
+    this.#options.log(`Changed the environment variables of the project ${id}`);
+    return true;
+  }
+
+  /**
+   * Forgets a project whose row the caller marked removed, and tells clients with its tombstone.
+   * Returns false when no project has the id.
+   */
+  forget(id: string): boolean {
+    const project = this.#byId.get(id);
+    if (!project) return false;
+    this.#byId.delete(id);
+    this.#byPath.delete(project.path);
+    this.#options.directory.put({ kind: "project", id, data: { removed: true } });
+    this.#options.log(`Removed the project ${id}`);
+    return true;
+  }
+
+  writeTrust(id: string, trust: ProjectTrust): void {
+    this.#options.db.prepare("UPDATE projects SET trust = ? WHERE id = ?").run(trust, id);
+  }
+
+  trustStored(id: string, trust: ProjectTrust): boolean {
+    const current = this.#byId.get(id);
+    if (current === undefined || current.trust === trust) return false;
+    const project = { ...current, trust };
+    this.#remember(project);
+    this.#put(project);
+    this.#options.log(`Set the trust of the project ${id} to ${trust}`);
+    return true;
+  }
+
+  #transaction(change: (db: DatabaseSync) => void): void {
+    const { db } = this.#options;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      change(db);
+      db.exec("COMMIT");
+    } catch (error) {
+      bestEffort(() => {
+        if (db.isTransaction) db.exec("ROLLBACK");
+      });
+      throw error;
+    }
+  }
+
+  #remember(project: StoredProject): void {
+    this.#byId.set(project.id, project);
+    this.#byPath.set(project.path, project);
+  }
+
+  #put(project: StoredProject): void {
+    this.#options.directory.put({ kind: "project", id: project.id, data: projectData(project) });
+  }
+}
+
+function projectData({ name, path, trust, env }: StoredProject) {
+  return { name, path, trust, ...(env.length ? { env } : {}) };
+}
+
+/** The project as clients get it. */
+export function clientProject(project: StoredProject): Project {
+  return { id: project.id, ...projectData(project) };
+}
+
+function parseJson(text: unknown): unknown {
+  if (typeof text !== "string") return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}

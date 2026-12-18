@@ -1,0 +1,685 @@
+import {
+  agentIdSchema,
+  BrowserReadError,
+  browserDeadlineMs,
+  type BrowserActInput,
+  type BrowserActResult,
+  type BrowserReadResult,
+} from "@whaleshark/protocol";
+import { readPage, metadata, perform, settled, documentCurrent, discard } from "./reader";
+import {
+  session,
+  type BrowserWindow,
+  type WebContents,
+  type Session,
+  type Rectangle,
+} from "electron";
+import { randomBytes } from "node:crypto";
+import { isolatedView, restrictPageSession } from "../page-view";
+import { placeView, shortcuts } from "../view-placement";
+import { browserChannels } from "../server-channels";
+import { positive, targetValid, type Target, type Forwards } from "./forwards";
+import { bounded, destination } from "./address";
+import { guard, keepDocument, pin, requests, sink } from "./network";
+
+type Choice = NonNullable<ReturnType<Forwards["select"]>>;
+type State =
+  | "loading"
+  | "loaded"
+  | "blocked"
+  | "certificate"
+  | "login"
+  | "failed"
+  | "evicted"
+  | "offline"
+  | "empty"
+  | "timeout";
+interface Slot {
+  partition: Session;
+  ready: Promise<boolean>;
+  busy: boolean;
+  broken: boolean;
+}
+interface View {
+  target: Target;
+  choice: Choice;
+  slot: Slot;
+  view: number;
+  load: number;
+  state: State;
+  pending?: string;
+  committed?: number;
+  address: string;
+  title: string;
+  timer?: ReturnType<typeof setTimeout>;
+  wc?: WebContents;
+  placement?: ReturnType<typeof placeView>;
+  sharing?: "starting" | "shared" | "stopped" | "failed";
+  actions?: true;
+  document?: string;
+  action?: {
+    cancel: (code?: BrowserReadError["code"]) => void;
+    placed: () => void;
+    navigation: (url: string) => void;
+  };
+  withdraw?: () => void;
+  reading?: { cancel: () => void; timer: ReturnType<typeof setTimeout> };
+  retire: () => void;
+}
+function key(t: Target) {
+  return JSON.stringify([t.machine, t.route, t.session]);
+}
+function bounds(value: unknown): value is Rectangle | null {
+  if (value === null) return true;
+  if (!value || typeof value !== "object" || Object.keys(value).length !== 4) return false;
+  const { x, y, width, height } = value as Rectangle;
+  return [x, y, width, height].every(Number.isFinite);
+}
+
+export async function clean(partition: Session) {
+  partition.webRequest.onBeforeRequest((_details, done) => done({ cancel: true }));
+  partition.webRequest.onHeadersReceived(null);
+  await partition.closeAllConnections();
+  await partition.clearAuthCache();
+  await partition.clearCache();
+  await partition.clearData();
+  await partition.clearStorageData();
+  await partition.closeAllConnections();
+}
+
+export function browsers(
+  win: BrowserWindow,
+  forwards: Pick<Forwards, "select" | "request" | "watch">,
+  devPort: number,
+) {
+  const live = new Map<string, View>();
+  const ended = new Map<string, ReturnType<typeof snapshot>>();
+  const slots: Slot[] = [];
+  let serial = 0;
+  let bindings: ReturnType<typeof shortcuts> = [];
+  let listener: ReturnType<typeof sink> | undefined;
+  let closed = false;
+  let reservedPort: number | undefined;
+  function current(row: View) {
+    return live.get(key(row.target)) === row && row.choice.current();
+  }
+  function allowed(row: View, url: string) {
+    return current(row) && destination(url, row.choice.url.origin);
+  }
+  function historyAddress(row: View, offset: number) {
+    const h = row.wc?.navigationHistory;
+    if (!h || !h.canGoToOffset(offset)) return;
+    const entry = h.getEntryAtIndex(h.getActiveIndex() + offset);
+    if (entry && allowed(row, entry.url)) return entry.url;
+  }
+  function snapshot(row: View) {
+    const active = !!row.wc && !row.wc.isDestroyed() && current(row);
+    return {
+      ...row.target,
+      view: row.view,
+      load: row.load,
+      state: row.state,
+      sharing: row.sharing,
+      actions: row.actions,
+      address: row.address,
+      title: row.title,
+      back: active && !!historyAddress(row, -1),
+      forward: active && !!historyAddress(row, 1),
+    };
+  }
+  function send(row: View, shortcut?: number | "escape") {
+    if (!win.isDestroyed() && !win.webContents.isDestroyed())
+      win.webContents.send(browserChannels.view, { ...snapshot(row), shortcut });
+  }
+  function readable(row: View) {
+    return (
+      row.state === "loaded" &&
+      row.placement?.visible() &&
+      row.wc &&
+      !row.wc.isDestroyed() &&
+      row.wc.getURL() === row.address &&
+      allowed(row, row.address)
+    );
+  }
+  function read(row: View, from: number, part: "outline" | "text", signal: AbortSignal) {
+    return new Promise<BrowserReadResult>((resolve, reject) => {
+      if (row.sharing !== "shared") throw new BrowserReadError("browser_not_shared");
+      if (signal.aborted || !row.wc || !readable(row)) throw new BrowserReadError();
+      if (row.reading || row.action) throw new BrowserReadError("limit_reached");
+      if (part === "outline" && !row.actions) throw new BrowserReadError("not_allowed");
+      if (row.actions) row.document ??= randomBytes(16).toString("hex");
+      const document = new AbortController();
+      const cancel = () => {
+        document.abort();
+        signal.removeEventListener("abort", cancel);
+        reject(
+          new BrowserReadError(
+            row.sharing === "shared" ? "browser_unavailable" : "browser_not_shared",
+          ),
+        );
+      };
+      const timer = setTimeout(() => {
+        reject(new BrowserReadError("timed_out"));
+        end(row, "timeout");
+      }, browserDeadlineMs);
+      row.reading = { cancel, timer };
+      signal.addEventListener("abort", cancel, { once: true });
+      const finish = () => {
+        signal.removeEventListener("abort", cancel);
+        clearTimeout(timer);
+        row.reading = undefined;
+      };
+      void readPage(row.wc, from, document.signal, part, row.document).then(
+        (page) => {
+          finish();
+          if (!signal.aborted && row.sharing === "shared" && readable(row)) resolve(page);
+          else cancel();
+        },
+        () => {
+          finish();
+          cancel();
+        },
+      );
+    });
+  }
+  function act(row: View, input: BrowserActInput, signal: AbortSignal) {
+    return new Promise<BrowserActResult>((resolve, reject) => {
+      if (!row.actions || row.sharing !== "shared")
+        throw new BrowserReadError("browser_not_shared");
+      if (row.reading || row.action) throw new BrowserReadError("limit_reached");
+      if (input.document !== row.document) throw new BrowserReadError("not_found");
+      const wc = row.wc;
+      if (!wc || signal.aborted || !current(row)) throw new BrowserReadError();
+      const before = row.address;
+      let phase: "waiting" | "checking" | "performing" | "expecting" | "loading" | "quiet" =
+        "waiting";
+      let observed: string | undefined;
+      let expected: string | undefined;
+      let timer: ReturnType<typeof setTimeout>;
+      const abort = () => cancel();
+      function finish() {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", abort);
+        row.action = undefined;
+      }
+      function cancel(code: BrowserReadError["code"] = "browser_unavailable") {
+        if (row.action !== pending) return;
+        finish();
+        reject(new BrowserReadError(code));
+      }
+      function complete() {
+        if (row.action !== pending) return;
+        if (signal.aborted || !readable(row) || !row.wc || !row.actions) return cancel();
+        finish();
+        resolve({ ...metadata(row.wc), changed: before !== row.address });
+      }
+      function navigation(url: string) {
+        if (phase === "performing" && !observed) {
+          observed = url;
+          return;
+        }
+        if (phase !== "expecting" || expected !== url) return cancel("not_found");
+        phase = "loading";
+      }
+      function expectLoad(url: string) {
+        expected = url;
+        phase = "expecting";
+        if (observed) {
+          navigation(observed);
+          placed();
+        }
+      }
+      function placed() {
+        if (row.action !== pending || !readable(row)) return;
+        if (phase === "loading") return complete();
+        if (phase !== "waiting") return;
+        if (signal.aborted || input.document !== row.document || !wc) return cancel("not_found");
+        phase = "checking";
+        clearTimeout(timer);
+        timer = setTimeout(() => cancel("timed_out"), 5000);
+        const deadline = Date.now() + 5000;
+        void documentCurrent(wc, input.document)
+          .then((valid) => {
+            if (row.action !== pending) return;
+            if (!valid || row.document !== input.document) return cancel("not_found");
+            if (signal.aborted || !readable(row)) return cancel();
+            if (Date.now() >= deadline) return cancel("timed_out");
+            dispatch(wc, deadline);
+          })
+          .catch(() => cancel());
+      }
+      function dispatch(wc: WebContents, deadline: number) {
+        switch (input.action) {
+          case "navigate":
+            if (!allowed(row, input.url)) return cancel("not_allowed");
+            const address = new URL(input.url).href;
+            expectLoad(address);
+            navigate(row, address);
+            break;
+          case "back":
+          case "forward":
+          case "reload":
+            if (!move(row, wc, input.action, expectLoad)) cancel("not_allowed");
+            break;
+          default:
+            phase = "performing";
+            void perform(wc, input, deadline)
+              .then(async (url) => {
+                if (row.action !== pending) return;
+                if (url) return expectLoad(url);
+                if (observed) return cancel("not_found");
+                phase = "quiet";
+                if (await settled(wc)) complete();
+              })
+              .catch((error: unknown) => {
+                cancel(error instanceof BrowserReadError ? error.code : undefined);
+              });
+        }
+      }
+      const pending = { cancel, placed, navigation };
+      row.action = pending;
+      signal.addEventListener("abort", abort, { once: true });
+      timer = setTimeout(abort, 500);
+      placed();
+    });
+  }
+  function share(row: View, agent: string, actions?: true) {
+    if (row.withdraw || !readable(row)) return;
+    row.sharing = "starting";
+    row.actions = actions;
+    row.withdraw = row.choice.browser?.(
+      row.target.session,
+      agent,
+      ({ from, part }, signal) => read(row, from, part, signal),
+      (state) => {
+        row.sharing = state;
+        if (state !== "shared") {
+          row.withdraw = undefined;
+          if (row.document && row.wc && !row.wc.isDestroyed() && current(row))
+            discard(row.wc, row.document);
+          row.document = undefined;
+          row.actions = undefined;
+          row.action?.cancel("browser_not_shared");
+          row.reading?.cancel();
+        }
+        if (current(row)) send(row);
+      },
+      actions ? ({ input }, signal) => act(row, input, signal) : undefined,
+    );
+    if (!row.withdraw) {
+      row.actions = undefined;
+      row.sharing = "failed";
+    }
+    send(row);
+  }
+  function end(row: View, state: State) {
+    const id = key(row.target);
+    if (live.get(id) !== row) return;
+    live.delete(id);
+    row.withdraw?.();
+    clearTimeout(row.reading?.timer);
+    row.choice.signal.removeEventListener("abort", row.retire);
+    clearTimeout(row.timer);
+    row.state = state;
+    row.address = row.title = "";
+    row.load = ++serial;
+    if (state !== "empty") ended.set(id, snapshot(row));
+    if (ended.size > 128) ended.delete(ended.keys().next().value!);
+    send(row);
+    const { wc, slot } = row;
+    const destroyed =
+      wc && !wc.isDestroyed()
+        ? new Promise<void>((resolve) => wc.once("destroyed", () => resolve()))
+        : Promise.resolve();
+    if (wc && !wc.isDestroyed()) {
+      wc.stop();
+      if (!row.placement) wc.close({ waitForBeforeUnload: false });
+    }
+    row.placement?.end();
+    slot.busy = false;
+    slot.ready = slot.ready
+      .then(async (ok) => {
+        if (!ok) return false;
+        await destroyed;
+        await clean(slot.partition);
+        return true;
+      })
+      .catch(() => {
+        slot.broken = true;
+        return false;
+      });
+  }
+  function sync() {
+    for (const row of live.values()) if (!current(row)) end(row, "offline");
+  }
+  function start(row: View, url: string) {
+    row.reading?.cancel();
+    row.document = undefined;
+    row.action?.navigation(url);
+    row.pending = url;
+    row.placement?.place(null);
+    clearTimeout(row.timer);
+    row.state = "loading";
+    const load = (row.load = ++serial);
+    row.timer = setTimeout(() => {
+      if (row.load === load) end(row, "timeout");
+    }, 30000);
+    send(row);
+  }
+  function report(row: View, state: "blocked" | "certificate" | "login") {
+    if (!current(row)) return;
+    row.reading?.cancel();
+    row.action?.cancel("not_allowed");
+    if (state === "blocked") {
+      clearTimeout(row.timer);
+      row.pending = undefined;
+    } else {
+      setImmediate(() => {
+        if (current(row) && row.state === state) end(row, state);
+      });
+    }
+    row.state = state;
+    send(row);
+  }
+  function navigate(row: View, url: string) {
+    if (!row.wc || !allowed(row, url)) return end(row, "offline");
+    start(row, url);
+    loadAddress(row, row.wc, url);
+  }
+  function loadAddress(row: View, wc: WebContents, url: string) {
+    const load = row.load;
+    void wc.loadURL(url).catch(() => {
+      if (current(row) && row.load === load && row.state === "loading") end(row, "failed");
+    });
+  }
+  function attach(row: View) {
+    const partition = row.slot.partition;
+    requests(
+      partition,
+      row.choice.url.origin,
+      () => current(row),
+      () => report(row, "blocked"),
+    );
+    const view = isolatedView(partition);
+    const wc = (row.wc = view.webContents);
+    guard(
+      wc,
+      (url) => allowed(row, url),
+      (state) => report(row, state),
+    );
+    row.placement = placeView(
+      win,
+      view,
+      () => bindings,
+      (shortcut) => {
+        if (current(row)) send(row, shortcut);
+      },
+      () => {
+        row.reading?.cancel();
+        if (!row.pending) row.action?.cancel();
+      },
+    );
+    wc.on("render-process-gone", () => end(row, "failed"));
+    wc.on("destroyed", () => end(row, "failed"));
+    wc.on("did-start-navigation", (event) => {
+      if (!event.isMainFrame || !current(row) || !allowed(row, event.url) || event.isSameDocument)
+        return;
+      if (row.state !== "loading" || row.pending !== event.url) start(row, event.url);
+    });
+    wc.on("will-redirect", (e) => {
+      if (e.isMainFrame && allowed(row, e.url)) row.pending = e.url;
+    });
+    function commit(url: string) {
+      if (!current(row) || wc.getURL() !== url) return;
+      if (!allowed(row, url)) {
+        const load = row.load;
+        setImmediate(() => {
+          if (row.load === load) end(row, "failed");
+        });
+        return;
+      }
+      row.address = url;
+      row.title = Array.from(wc.getTitle().slice(0, 240)).slice(0, 120).join("");
+      send(row);
+    }
+    wc.on("did-navigate", (_e, url) => {
+      if (!current(row) || wc.getURL() !== url) return;
+      if (row.pending !== url && allowed(row, url)) return;
+      row.committed = row.load;
+      commit(url);
+    });
+    wc.on("did-navigate-in-page", (_e, url, main) => {
+      if (!main || !current(row) || wc.getURL() !== url) return;
+      row.reading?.cancel();
+      row.document = undefined;
+      if (row.pending !== url) row.action?.navigation(url);
+      if (row.pending === url) {
+        row.pending = undefined;
+        clearTimeout(row.timer);
+        row.state = "loaded";
+      }
+      commit(url);
+      row.action?.placed();
+    });
+    wc.on("page-title-updated", () => {
+      if (row.address) commit(row.address);
+    });
+    wc.on("dom-ready", () => {
+      const document = row.committed;
+      keepDocument(wc, () => {
+        if (!current(row) || document !== row.committed) return false;
+        if (!row.pending || row.committed === row.load) report(row, "blocked");
+        return true;
+      });
+    });
+    wc.on("did-finish-load", () => {
+      if (
+        !current(row) ||
+        !row.pending ||
+        row.committed !== row.load ||
+        row.address !== wc.getURL()
+      )
+        return;
+      if (!allowed(row, wc.getURL())) return end(row, "failed");
+      row.pending = undefined;
+      clearTimeout(row.timer);
+      if (row.state === "loading") row.state = "loaded";
+      commit(wc.getURL());
+    });
+    wc.on("did-fail-load", (_event, code, _message, url, main) => {
+      if (!main || code === -3 || !current(row)) return;
+      const refused = row.state === "blocked" && !allowed(row, url);
+      if (!refused && row.pending !== url) return;
+      const load = row.load;
+      setImmediate(() => {
+        if (load !== row.load || !current(row) || wc.getURL() !== url) return;
+        if (!refused && row.pending !== url) return;
+        if (refused && row.address && allowed(row, row.address)) {
+          navigate(row, row.address);
+          report(row, "blocked");
+        } else
+          end(row, row.state === "login" || row.state === "certificate" ? row.state : "failed");
+      });
+    });
+    loadAddress(row, wc, row.choice.url.href);
+  }
+  function acquire() {
+    let slot = slots.find((s) => !s.busy && !s.broken);
+    if (!slot && slots.length < 4) {
+      const partition = session.fromPartition(randomBytes(16).toString("hex"), { cache: false });
+      slot = { partition, ready: Promise.resolve(true), busy: false, broken: true };
+      slots.push(slot);
+      restrictPageSession(partition);
+      slot.broken = false;
+    }
+    return slot;
+  }
+  function open(target: Target, connection: number, text: string) {
+    if (closed) return;
+    const choice = forwards.select(target, connection, text);
+    if (!choice) return;
+    const port = Number(choice.url.port || (choice.url.protocol === "https:" ? 443 : 80));
+    if (port === devPort || port === reservedPort) return;
+    const id = key(target);
+    const old = live.get(id);
+    if (old) {
+      if (current(old) && old.wc && old.choice.url.origin === choice.url.origin) {
+        old.action?.cancel();
+        navigate(old, choice.url.href);
+        return true;
+      }
+      end(old, "empty");
+    }
+    if (slots.length === 4 && !slots.some((s) => !s.busy && !s.broken)) {
+      const oldest = live.values().next().value;
+      if (oldest) end(oldest, "evicted");
+    }
+    let slot: Slot | undefined;
+    try {
+      slot = acquire();
+    } catch {
+      return;
+    }
+    if (!slot) return;
+    slot.busy = true;
+    ended.delete(id);
+    const row: View = {
+      target,
+      choice,
+      slot,
+      view: ++serial,
+      load: 0,
+      state: "loading",
+      address: "",
+      title: "",
+      retire: () => end(row, "offline"),
+    };
+    live.set(id, row);
+    choice.signal.addEventListener("abort", row.retire, { once: true });
+    start(row, choice.url.href);
+    const proxy = (listener ??= sink().then((active) => {
+      reservedPort = active.port;
+      return active;
+    }));
+    slot.ready = slot.ready
+      .then(async (ok) => {
+        if (!ok) throw Error("Unavailable");
+        const active = await proxy;
+        if (!current(row)) return true;
+        if (port === active.port) throw Error("Reserved");
+        await pin(slot.partition, choice.url.origin, active.port);
+        if (current(row)) attach(row);
+        return true;
+      })
+      .catch(() => {
+        end(row, "failed");
+        return !slot.broken;
+      });
+    return true;
+  }
+  async function request(input: unknown) {
+    if (closed || !input || typeof input !== "object") return;
+    const data = input as Record<string, unknown>;
+    const { action, view, load, rect, connection, text } = data;
+    const count = Object.keys(data).length;
+    if (action === "bindings" && count === 2) {
+      bindings = shortcuts(data.bindings);
+      return;
+    }
+    if (!targetValid(input)) return;
+    const { machine, route, session } = input;
+    const target = { machine, route, session };
+    const id = key(target);
+    sync();
+    const row = live.get(id);
+    if ((action === "status" || action === "peek") && count === 4) {
+      if (action === "status") forwards.watch(target);
+      return row ? snapshot(row) : ended.get(id);
+    }
+    if (action === "load" && count === 6 && positive(connection) && bounded(text))
+      return open(target, connection, text);
+    if (action === "share" || action === "unshare") {
+      if (!row || row.view !== view || !positive(load)) return;
+      if (action === "unshare") {
+        if (count === 6) row.withdraw?.();
+        return;
+      }
+      const agent = agentIdSchema.safeParse(data.agent);
+      if (row.load === load && agent.success) {
+        if (count === 7) share(row, agent.data);
+        if (count === 8 && data.actions === true) share(row, agent.data, true);
+      }
+      return;
+    }
+    if (typeof action !== "string") return;
+    if (!["place", "focus", "back", "forward", "reload", "dismiss"].includes(action))
+      return forwards.request(input);
+    if (!row || row.view !== view || row.load !== load || count !== (action === "place" ? 7 : 6))
+      return;
+    if (action === "dismiss") return end(row, "empty");
+    if (action === "place") {
+      if (!bounds(rect) || row.state === "loading") return row.placement?.place(null);
+      if (rect) {
+        live.delete(id);
+        live.set(id, row);
+      }
+      row.placement?.place(rect);
+      if (rect) row.action?.placed();
+      return;
+    }
+    if (action === "focus") return row.placement?.focus();
+    if (!row.wc || row.state === "loading" || !allowed(row, row.address)) return;
+    if (!allowed(row, row.wc.getURL())) return end(row, "failed");
+    if (action === "back" || action === "forward" || action === "reload") {
+      row.action?.cancel();
+      move(row, row.wc, action);
+    }
+  }
+  function move(
+    row: View,
+    wc: WebContents,
+    action: "back" | "forward" | "reload",
+    expectLoad?: (url: string) => void,
+  ) {
+    if (action === "reload") {
+      expectLoad?.(row.address);
+      start(row, row.address);
+      wc.reload();
+    } else {
+      const offset = action === "back" ? -1 : 1;
+      const url = historyAddress(row, offset);
+      if (!url) return false;
+      expectLoad?.(url);
+      wc.navigationHistory.goToOffset(offset);
+    }
+    return true;
+  }
+  function clear() {
+    for (const row of live.values()) end(row, "empty");
+    ended.clear();
+    bindings = [];
+  }
+  function close() {
+    closed = true;
+    clear();
+    void listener?.then(
+      (s) => s.close(),
+      () => {},
+    );
+  }
+  win.webContents.on("did-start-navigation", (e) => {
+    if (e.isMainFrame && !e.isSameDocument) clear();
+  });
+  win.webContents.on("render-process-gone", clear);
+  win.webContents.on("destroyed", clear);
+  function hide() {
+    for (const row of live.values()) {
+      row.reading?.cancel();
+      row.action?.cancel();
+    }
+  }
+  win.on("hide", hide);
+  win.on("minimize", hide);
+  win.on("closed", close);
+  return { open, sync, request, close };
+}

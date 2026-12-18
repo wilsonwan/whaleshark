@@ -1,0 +1,90 @@
+import { describe, expect, test } from "vite-plus/test";
+import {
+  compatible,
+  featuresInUse,
+  protocolMajor,
+  serverFeatures,
+  supportedFeatures,
+} from "./version.ts";
+
+describe("compatibility", () => {
+  test("a version 1 client announces each feature it supports", () => {
+    expect(protocolMajor).toBe(1);
+    expect(supportedFeatures).toEqual([
+      "dictation",
+      "schedule-checks",
+      "project-icons",
+      "dictation-engines",
+      "audio-attachments",
+      "favorites",
+      "read-aloud",
+      "automation-notifications",
+    ]);
+  });
+
+  test("a current client and server negotiate schedule checks and project icons", () => {
+    expect(
+      featuresInUse({ features: [...supportedFeatures] }, { features: [...serverFeatures] }),
+    ).toEqual([
+      "dictation",
+      "schedule-checks",
+      "project-icons",
+      "dictation-engines",
+      "audio-attachments",
+      "favorites",
+      "read-aloud",
+      "automation-notifications",
+    ]);
+  });
+
+  test("an older server cannot negotiate schedule checks", () => {
+    expect(
+      featuresInUse(
+        { features: [...supportedFeatures] },
+        { features: ["dictation", "portForwardStreams"] },
+      ),
+    ).toEqual(["dictation"]);
+  });
+
+  test("a server announces every feature it offers", () => {
+    expect(serverFeatures).toEqual([
+      "dictation",
+      "portForwardStreams",
+      "schedule-checks",
+      "clientRequests",
+      "browserActions",
+      "project-icons",
+      "dictation-engines",
+      "audio-attachments",
+      "favorites",
+      "read-aloud",
+      "automation-notifications",
+    ]);
+  });
+
+  test("equal majors can talk, whatever else differs", () => {
+    expect(compatible({ protocol: 1 }, { protocol: 1 })).toBe(true);
+    expect(compatible({ protocol: 7 }, { protocol: 7 })).toBe(true);
+  });
+
+  test("different majors cannot, in both directions", () => {
+    expect(compatible({ protocol: 1 }, { protocol: 2 })).toBe(false);
+    expect(compatible({ protocol: 2 }, { protocol: 1 })).toBe(false);
+    expect(compatible({ protocol: 1 }, { protocol: 0 })).toBe(false);
+  });
+
+  test("the flags in use are those both sides announced", () => {
+    expect(featuresInUse({ features: ["a", "b", "c"] }, { features: ["c", "a", "d"] })).toEqual([
+      "a",
+      "c",
+    ]);
+    expect(featuresInUse({ features: [] }, { features: ["a"] })).toEqual([]);
+    expect(featuresInUse({ features: ["a", "a"] }, { features: ["a"] })).toEqual(["a"]);
+  });
+
+  test("flags only the other side announced, such as unknown ones, are ignored", () => {
+    expect(
+      featuresInUse({ features: [...supportedFeatures] }, { features: ["from.the.future"] }),
+    ).toEqual([]);
+  });
+});

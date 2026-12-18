@@ -1,0 +1,14 @@
+{
+  "name": "@whaleshark/protocol",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./attachment-limits": "./src/attachment-limits.ts",
+    "./timeline-limits": "./src/timeline-limits.ts"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  }
+}

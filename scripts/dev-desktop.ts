@@ -1,6 +1,12 @@
 import { spawnSync } from "node:child_process";
+import { homedir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { createServer } from "vite-plus";
+import { devDataDirOrExit, devDesktopArgs } from "./dev-instance.ts";
+import { restartDevExitCode } from "../apps/desktop/src/window-channels.ts";
 import { runElectron } from "./electron-process.ts";
+
+const dataDir = devDataDirOrExit(fileURLToPath(new URL("..", import.meta.url)), homedir());
 
 const build = spawnSync("pnpm", ["--filter", "@whaleshark/desktop", "build"], {
   stdio: "inherit",
@@ -12,7 +18,13 @@ try {
   await server.listen();
   const url = server.resolvedUrls?.local[0];
   if (!url) throw new Error("The web dev server has no local URL");
-  process.exitCode = await runElectron([`--web-dev-port=${new URL(url).port}`]);
+  console.log(`Data folder: ${dataDir}`);
+  const args = devDesktopArgs(new URL(url).port, dataDir, process.argv.slice(2));
+  let code: number;
+  do {
+    code = await runElectron(args);
+  } while (code === restartDevExitCode);
+  process.exitCode = code;
 } finally {
   await server.close();
 }

@@ -1,0 +1,439 @@
+import { z } from "zod";
+import type { DatabaseSync } from "node:sqlite";
+import {
+  agentSettingsAccessSchema,
+  agentAnswerScopeSchema,
+  agentPreferencesSchema,
+  errorCode,
+  settingsUpdateParamsSchema,
+  type Approval,
+  subagentSettings,
+  branchInstructionsSchema,
+  branchNamingSchema,
+  branchPrefixSchema,
+  displayIconSchema,
+  displayNameSchema,
+  defaultBranchPrefix,
+  maxSettingsBytes,
+  permissionModeSchema,
+  priceOverridesSchema,
+  projectTrustSchema,
+  newSessionAgentUpdateSchema,
+  settingsEntityId,
+  type NewSessionAgent,
+  type ParsedParams,
+  type SettingsValues,
+  worktreeFolderSchema,
+} from "@whaleshark/protocol";
+import { previewJson } from "./given-secrets.ts";
+import { MethodError } from "./method-error.ts";
+import type { Directory } from "./directory.ts";
+import { inTransaction } from "./session-store.ts";
+
+export const defaultSubagentSettings = {
+  subagentDepth: 4,
+  subagentsRunning: 4,
+  subagentFailures: 3,
+};
+
+export const defaultSettings: SettingsValues = {
+  ...defaultSubagentSettings,
+  continueAfterLimit: false,
+  snoozeUntilLimit: false,
+  worktreeSweep: false,
+  worktreeIdleDays: 14,
+  defaultPermissionMode: "full-access",
+  defaultProjectTrust: "ask",
+  newSessionAgent: null,
+  worktreeFolder: null,
+  branchPrefix: defaultBranchPrefix,
+  branchNaming: "prefix",
+  branchInstructions: "",
+  allowPortForwardStreams: true,
+  agentSettingsAccess: "default",
+  agentAnswerScope: "started",
+  agentPreferences: {},
+  promptSuggestions: true,
+};
+
+interface ValueSchema<T> {
+  safeParse(value: unknown): { success: true; data: T } | { success: false };
+}
+
+const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValues[Name]> } = {
+  defaultPermissionMode: permissionModeSchema,
+  defaultProjectTrust: projectTrustSchema,
+  newSessionAgent: newSessionAgentUpdateSchema.nullable(),
+  worktreeFolder: worktreeFolderSchema.nullable(),
+  branchPrefix: branchPrefixSchema,
+  branchNaming: branchNamingSchema,
+  branchInstructions: branchInstructionsSchema,
+  displayName: displayNameSchema,
+  displayIcon: displayIconSchema,
+  priceOverrides: priceOverridesSchema,
+  ...subagentSettings,
+  continueAfterLimit: z.boolean(),
+  snoozeUntilLimit: z.boolean(),
+  worktreeSweep: z.boolean(),
+  worktreeIdleDays: z.int().min(1).max(365),
+  allowPortForwardStreams: z.boolean(),
+  agentSettingsAccess: agentSettingsAccessSchema,
+  agentAnswerScope: agentAnswerScopeSchema,
+  agentPreferences: agentPreferencesSchema,
+  promptSuggestions: z.boolean(),
+};
+
+const unloggedValues: ReadonlySet<keyof SettingsValues> = new Set([
+  "worktreeFolder",
+  "branchPrefix",
+  "branchInstructions",
+  "displayName",
+  "displayIcon",
+  "priceOverrides",
+  "agentPreferences",
+]);
+
+const names = Object.keys(valueSchemas) as (keyof SettingsValues)[];
+
+const hour = 60 * 60 * 1000;
+type Name = keyof SettingsValues;
+type Update = ParsedParams<"settings.update">;
+type Rule =
+  | { access: "agent"; confirm: boolean }
+  | { access: "widenable"; confirm: true }
+  | { access: "person"; confirm: false };
+
+const settingAccess: Record<Name, Rule> = {
+  branchPrefix: { access: "agent", confirm: false },
+  branchNaming: { access: "agent", confirm: false },
+  branchInstructions: { access: "agent", confirm: true },
+  displayName: { access: "agent", confirm: true },
+  displayIcon: { access: "agent", confirm: true },
+  priceOverrides: { access: "agent", confirm: false },
+  worktreeIdleDays: { access: "agent", confirm: false },
+  newSessionAgent: { access: "agent", confirm: true },
+  worktreeFolder: { access: "agent", confirm: true },
+  worktreeSweep: { access: "agent", confirm: true },
+  continueAfterLimit: { access: "agent", confirm: true },
+  snoozeUntilLimit: { access: "agent", confirm: true },
+  defaultPermissionMode: { access: "widenable", confirm: true },
+  defaultProjectTrust: { access: "widenable", confirm: true },
+  subagentDepth: { access: "widenable", confirm: true },
+  subagentsRunning: { access: "widenable", confirm: true },
+  subagentFailures: { access: "widenable", confirm: true },
+  agentSettingsAccess: { access: "person", confirm: false },
+  agentAnswerScope: { access: "person", confirm: false },
+  allowPortForwardStreams: { access: "person", confirm: false },
+  agentPreferences: { access: "person", confirm: false },
+  promptSuggestions: { access: "agent", confirm: true },
+};
+
+export function settingChange(
+  rule: { access?: unknown; confirm?: unknown } | undefined,
+  widened: boolean,
+) {
+  if (rule?.access === "agent" && typeof rule.confirm === "boolean")
+    return rule.confirm ? "confirm" : "direct";
+  if (rule?.access === "widenable" && rule.confirm === true && widened) return "confirm";
+  return undefined;
+}
+
+export class SettingsError extends MethodError {}
+
+export type SettingsResult = { updated: Name[] };
+export type SettingsCommit = (write: () => void, notices: string[]) => void;
+export interface SettingsAgent {
+  session: string;
+  now(): number;
+  check(): void;
+  scrub: (text: string) => string;
+  commit: SettingsCommit;
+  confirm(
+    details: Approval,
+    stale: AbortSignal,
+    apply: (commit: SettingsCommit) => SettingsResult,
+  ): Promise<SettingsResult>;
+}
+
+export function checkSettingText(scrub: (text: string) => string, text: string) {
+  if (scrub(text) !== text)
+    throw new SettingsError(errorCode.notAllowed, "A setting contains private text");
+}
+
+function sameStoredValue(left: unknown, right: unknown) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function isAgentChoice(value: object): value is NewSessionAgent {
+  return "thinkingLevel" in value && "fast" in value;
+}
+
+function checkStrings(scrub: (text: string) => string, value: SettingsValues[Name]) {
+  if (typeof value === "string") checkSettingText(scrub, value);
+  if (Array.isArray(value)) {
+    for (const row of value) {
+      if (row.agent !== null) checkSettingText(scrub, row.agent);
+      checkSettingText(scrub, row.model);
+    }
+  } else if (typeof value === "object" && value !== null && isAgentChoice(value)) {
+    for (const part of [value.agent, value.model, value.thinkingLevel])
+      if (part !== null) checkSettingText(scrub, part);
+  }
+}
+
+function preview(changes: unknown) {
+  const input = previewJson(changes);
+  if (Array.from(input).length > 32768)
+    throw new SettingsError(
+      errorCode.limitReached,
+      "The preview is too large. Propose smaller changes.",
+    );
+  return {
+    kind: "approval",
+    title: "Change this connection's settings?",
+    reason: null,
+    subject: { kind: "tool", name: "settings_update", input },
+    choices: [
+      { id: "allow", label: "Allow once", allows: true },
+      { id: "deny", label: "Deny", allows: false },
+    ],
+  } satisfies Approval;
+}
+
+export interface SettingsOptions {
+  containsToken(text: string): boolean;
+  changed?: (params: Update) => void;
+  db: DatabaseSync;
+  directory: Directory;
+  log: (line: string) => void;
+}
+
+export class Settings {
+  #options: SettingsOptions;
+  #changes = new Map<string, number[]>();
+  #pending = new Map<string, { names: Name[]; stale: AbortController }>();
+  #values: SettingsValues = { ...defaultSettings };
+
+  constructor(options: SettingsOptions) {
+    this.#options = options;
+  }
+
+  get values(): SettingsValues {
+    return this.#values;
+  }
+
+  /**
+   * An invalid value disables forwarding. Other invalid settings get their default.
+   * A row of a name this server does not know is left alone.
+   */
+  load(): void {
+    const { db, log } = this.#options;
+    const rows = db
+      .prepare(
+        `SELECT name, CASE WHEN name IN ('priceOverrides','allowPortForwardStreams') AND octet_length(value) > ?
+           THEN NULL ELSE value END AS value
+         FROM settings WHERE name IN (${names.map(() => "?").join(", ")})`,
+      )
+      .all(maxSettingsBytes, ...names);
+    const values: Record<string, unknown> = { ...defaultSettings };
+    for (const row of rows) {
+      const name = String(row.name) as keyof SettingsValues;
+      const value = parse<unknown>(String(row.value), valueSchemas[name]);
+      if (value === undefined && name === "allowPortForwardStreams") {
+        values[name] = false;
+        log("The stored allowPortForwardStreams value is invalid, so port forwarding is off");
+      } else if (value === undefined) {
+        log(
+          `The stored setting ${name} holds a value this server does not know, so it uses the default`,
+        );
+      } else {
+        values[name] = value;
+      }
+    }
+    this.#values = values as unknown as SettingsValues;
+    this.#put();
+  }
+
+  #access(name: Name) {
+    return settingChange(settingAccess[name], this.#values.agentSettingsAccess === "widened");
+  }
+
+  #value(name: Name) {
+    if (name === "priceOverrides") return this.#values.priceOverrides ?? [];
+    if (name === "displayName" || name === "displayIcon") return this.#values[name] ?? "";
+    return this.#values[name];
+  }
+
+  #checkValue(value: SettingsValues[Name], scrub?: (text: string) => string) {
+    const encoded = JSON.stringify(value);
+    if (this.#options.containsToken(encoded))
+      throw new SettingsError(errorCode.notAllowed, "A setting contains private text");
+    if (scrub) {
+      checkStrings(scrub, value);
+      checkSettingText(scrub, encoded);
+    }
+  }
+
+  read(scrub: (text: string) => string, selection?: string[]) {
+    if (selection?.some((name) => !Object.hasOwn(valueSchemas, name)))
+      throw new SettingsError(errorCode.invalidParams, "Unknown setting");
+    return names
+      .slice()
+      .sort()
+      .flatMap((name) => {
+        if (selection && !selection.includes(name)) return [];
+        const change = this.#access(name);
+        if (!change) {
+          if (!selection) return [];
+          throw new SettingsError(errorCode.notAllowed, "This setting is private");
+        }
+        const value = this.#value(name);
+        this.#checkValue(value, scrub);
+        return [{ name, value, change }];
+      });
+  }
+
+  update(caller: "person", params: Update): void;
+  update(caller: SettingsAgent, params: Update): SettingsResult | Promise<SettingsResult>;
+  update(caller: "person" | SettingsAgent, params: Update) {
+    if (caller !== "person") caller.check();
+    const parsed = settingsUpdateParamsSchema.safeParse(params);
+    if (!parsed.success) throw new SettingsError(errorCode.invalidParams, "Invalid settings");
+    const given = names.filter((name) => parsed.data[name] !== undefined);
+    if (caller === "person") {
+      for (const name of given) this.#checkValue(parsed.data[name]);
+      this.#write(caller, parsed.data, given, (write) => inTransaction(this.#options.db, write));
+      return;
+    }
+    if (given.length > 8) throw new SettingsError(errorCode.invalidParams, "Too many settings");
+    const batch = structuredClone(parsed.data);
+    const changes = this.#prepare(caller, batch, given);
+    const updated = changes.map(({ name }) => name);
+    if (!changes.length) return { updated };
+    if (!changes.some(({ change }) => change === "confirm")) {
+      this.#write(caller, batch, updated, caller.commit);
+      return { updated };
+    }
+    if (this.#pending.has(caller.session))
+      throw new SettingsError("busy", "A settings proposal is already open");
+    const details = preview(changes.map(({ name, old, value }) => ({ name, old, new: value })));
+    const checkPreview = () => {
+      checkSettingText(caller.scrub, details.subject.input);
+      checkSettingText(caller.scrub, JSON.stringify(details));
+    };
+    checkPreview();
+    const stale = new AbortController();
+    this.#pending.set(caller.session, { names: given, stale });
+    const clear = () => {
+      if (this.#pending.get(caller.session)?.stale === stale) this.#pending.delete(caller.session);
+    };
+    try {
+      return caller
+        .confirm(details, stale.signal, (commit) => {
+          caller.check();
+          if (this.#pending.get(caller.session)?.stale !== stale || stale.signal.aborted)
+            throw new SettingsError("busy", "The settings proposal expired");
+          clear();
+          const current = this.#prepare(caller, batch, given);
+          if (!sameStoredValue(changes, current))
+            throw new SettingsError("busy", "The settings proposal changed");
+          checkPreview();
+          this.#write(caller, batch, updated, commit);
+          return { updated };
+        })
+        .finally(clear);
+    } catch (error) {
+      clear();
+      throw error;
+    }
+  }
+
+  #prepare(caller: SettingsAgent, params: Update, given: Name[]) {
+    const changes = given.flatMap((name) => {
+      const change = this.#access(name);
+      if (!change) throw new SettingsError(errorCode.notAllowed, "This setting is private");
+      const old = this.#value(name);
+      const value = params[name];
+      this.#checkValue(old, caller.scrub);
+      this.#checkValue(value, caller.scrub);
+      return sameStoredValue(old, value) ? [] : [{ name, old, value, change }];
+    });
+    const updated = changes.map(({ name }) => name);
+    checkSettingText(caller.scrub, JSON.stringify({ updated }));
+    for (const name of updated) checkSettingText(caller.scrub, notice(name));
+    const recent = this.#recent(caller.session, caller.now());
+    if (recent.length + updated.length > 10)
+      throw new SettingsError(
+        errorCode.limitReached,
+        "A session can change only 10 settings per hour",
+      );
+    return changes;
+  }
+
+  #recent(session: string, now: number) {
+    return (this.#changes.get(session) ?? []).filter((at) => at > now - hour);
+  }
+
+  #write(
+    caller: "person" | SettingsAgent,
+    values: Update,
+    selected: Name[],
+    commit: SettingsCommit,
+  ) {
+    const given = selected.map((name) => [name, values[name]] as const);
+    const changed = selected.filter((name) => !sameStoredValue(this.#value(name), values[name]));
+    const params: Update = Object.fromEntries(given);
+    const write = () => {
+      if (params.continueAfterLimit === false)
+        this.#options.db.exec(
+          "UPDATE sessions SET continue_at = NULL WHERE continue_at IS NOT NULL",
+        );
+      const upsert = this.#options.db.prepare(
+        "INSERT INTO settings (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+      );
+      for (const [name, value] of given) upsert.run(name, JSON.stringify(value));
+    };
+    commit(write, caller === "person" ? [] : selected.map(notice));
+    if (caller !== "person") {
+      const now = caller.now();
+      for (const [session, times] of this.#changes)
+        if (times[times.length - 1]! <= now - hour) this.#changes.delete(session);
+      const recent = this.#recent(caller.session, now);
+      this.#changes.set(caller.session, [...recent, ...selected.map(() => now)]);
+    }
+    this.#values = { ...this.#values, ...params };
+    for (const proposal of this.#pending.values()) {
+      if (
+        changed.includes("agentSettingsAccess") ||
+        changed.some((name) => proposal.names.includes(name))
+      )
+        proposal.stale.abort();
+    }
+    this.#options.changed?.(params);
+    this.#put();
+    for (const [name, value] of given) {
+      if (caller !== "person" || unloggedValues.has(name) || typeof value !== "string")
+        this.#options.log(`Set the setting ${name}`);
+      else this.#options.log(`Set the setting ${name} to ${value}`);
+    }
+  }
+
+  #put(): void {
+    this.#options.directory.put({ kind: "settings", id: settingsEntityId, data: this.#values });
+  }
+}
+
+function parse<T>(text: string, schema: ValueSchema<T>): T | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  const parsed = schema.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+}
+
+function notice(name: Name) {
+  return `Changed the setting ${name}.`;
+}

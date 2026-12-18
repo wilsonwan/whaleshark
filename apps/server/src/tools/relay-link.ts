@@ -1,0 +1,513 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { ServerResponse } from "node:http";
+import type { Writable } from "node:stream";
+import { HttpTransport, type HttpOptions } from "./http-transport.ts";
+import type { GivenSecrets } from "../given-secrets.ts";
+import type { SessionClock } from "../timeline.ts";
+import {
+  LinkBuffers,
+  StdioTransport,
+  startMs,
+  replyMs,
+  RelayWriter,
+  type Payload,
+  type RelayBudget,
+} from "./relay-buffers.ts";
+import { decodeMessage, isId, validResult, type Id, type Message } from "./relay-message.ts";
+
+export { startMs, replyMs };
+export const maxRequests = 16;
+const badLink = "The MCP server connection ended.";
+const tooMany = "Too many unanswered MCP requests.";
+const headers = { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" };
+const event = (text: string) => "event: message\ndata: " + text + "\n\n";
+function failure(id: Id, message: string) {
+  return JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32000, message } });
+}
+export function refuse(res: ServerResponse, id: Id, message: string) {
+  res.writeHead(200, { "Content-Type": "application/json" }).end(failure(id, message));
+}
+
+interface Request {
+  method: string;
+  progress?: string;
+  timer: unknown;
+  stream?: RelayWriter;
+  releaseId?: () => void;
+  replying?: boolean;
+}
+
+interface Options {
+  http?: HttpOptions;
+  clock: SessionClock;
+  budget: RelayBudget;
+  name: string;
+  secrets: GivenSecrets;
+  established?: () => void;
+  ended: () => void;
+  refused: (limit: string) => void;
+}
+
+function key(id: Id) {
+  return createHash("sha256").update(JSON.stringify(id)).digest("base64url");
+}
+
+export class RelayLink {
+  id?: string;
+  readonly reading = new AbortController();
+  #http?: HttpTransport;
+  #phase: "starting" | "initialized" | "ready" | "closed" = "starting";
+  #version?: string;
+  #client = new Map<Id, Request>();
+  #server = new Map<Id, Request>();
+  #seenClient = new Set<string>();
+  #seenServer = new Set<string>();
+  #options: Options;
+  #stdio?: StdioTransport;
+  #get?: { writer: RelayWriter; open: boolean };
+  #waiting: Payload[] = [];
+  #buffers: LinkBuffers;
+  #writers = new Set<RelayWriter>();
+  #bearer?: string;
+  #tokens = new Map<
+    string,
+    {
+      active: number;
+      fromServer: ReturnType<GivenSecrets["messageChecks"]>;
+      fromClient: ReturnType<GivenSecrets["messageChecks"]>;
+    }
+  >();
+  #fromServer?: ReturnType<GivenSecrets["messageChecks"]>;
+  #fromClient?: ReturnType<GivenSecrets["messageChecks"]>;
+
+  constructor(options: Options) {
+    this.#options = options;
+    this.#buffers = new LinkBuffers(options.budget, () => {
+      options.refused("64 messages, 4 MiB per link or 64 MiB overall");
+      this.close();
+    });
+    if (options.http) {
+      const credentials = Object.values(options.http.credentials);
+      this.#checks(credentials);
+      this.#http = new HttpTransport(options.http, {
+        clock: options.clock,
+        buffers: this.#buffers,
+        name: options.name,
+        version: () => this.#version,
+        session: (id) => {
+          this.#fromServer = options.secrets.messageChecks([...credentials, id]);
+        },
+        screen: (access, text) => {
+          this.bearer(access);
+          const checks = this.#tokens.get(access)!;
+          if (text && !decodeMessage(Buffer.from(text), options.secrets.messageChecks([access])()))
+            throw new Error();
+          checks.active++;
+          return () => {
+            if (!--checks.active && access !== this.#bearer) this.#tokens.delete(access);
+          };
+        },
+        refused: (id, reason) => {
+          if (this.starting) return this.close(reason);
+          const target = this.#finish(this.#client, id);
+          target?.stream?.send({ text: event(failure(id, reason)), end: true, release: () => {} });
+        },
+        accepted: (hash) => this.#finish(this.#server, hash),
+        close: (reason) => this.close(reason),
+        receive: (bytes, source, json) => {
+          const decoded = decodeMessage(bytes, this.#screen("fromServer"));
+          if (!decoded) throw new Error();
+          const { message, compact } = decoded;
+          const answer = message.kind === "response";
+          if (answer ? message.id !== source : json) throw new Error();
+          this.#receive(message, compact, source);
+          return answer;
+        },
+      });
+    } else {
+      this.#stdio = new StdioTransport(this.#buffers, () => {
+        options.refused("256 KiB command line");
+        this.close();
+      });
+    }
+  }
+
+  bearer(access: string) {
+    if (this.#bearer === access) return;
+    if (this.#bearer && !this.#tokens.get(this.#bearer)?.active) this.#tokens.delete(this.#bearer);
+    this.#bearer = access;
+    if (!this.#tokens.has(access)) {
+      const checks = () => this.#options.secrets.messageChecks([access]);
+      this.#tokens.set(access, { active: 0, fromClient: checks(), fromServer: checks() });
+    }
+  }
+
+  #screen(direction: "fromServer" | "fromClient") {
+    const base = direction === "fromServer" ? this.#fromServer : this.#fromClient;
+    const checks = Array.from(this.#tokens.values(), (entry) => entry[direction]());
+    if (base) checks.push(base());
+    return (text: string) => checks.some((check) => check(text));
+  }
+
+  reserveBody(size: number) {
+    return this.#buffers.hold(size);
+  }
+
+  get starting() {
+    return this.#phase === "starting";
+  }
+  get closed() {
+    return this.#phase === "closed";
+  }
+
+  #checks(credentials: string[]) {
+    this.#fromServer = this.#options.secrets.messageChecks(credentials);
+    this.#fromClient = this.#options.secrets.messageChecks(credentials);
+  }
+
+  attach(stdin: Writable, credentials: string[]) {
+    this.#checks(credentials);
+    if (
+      !this.#stdio!.attach(stdin, (text) => !!decodeMessage(Buffer.from(text), this.#fromClient!()))
+    )
+      this.close();
+  }
+
+  handle(
+    res: ServerResponse,
+    method: string,
+    version: string | undefined,
+    body: ReturnType<typeof decodeMessage>,
+    elapsed: number,
+  ) {
+    if (version !== undefined && this.#version !== undefined && version !== this.#version)
+      return res.writeHead(400).end();
+    if (method === "DELETE") {
+      this.close();
+      if (this.#http) return this.#http.send({ method: "DELETE", res });
+      return res.writeHead(200).end();
+    }
+    if (this.#http?.full) {
+      if (this.starting) this.close();
+      return res.writeHead(503).end();
+    }
+    if (method === "GET") {
+      if (this.#get) return res.writeHead(409).end();
+      const writer = this.#stream(res);
+      const get = { writer, open: false };
+      this.#get = get;
+      const open = () => {
+        res.writeHead(200, headers);
+        res.flushHeaders();
+        get.open = true;
+        this.#flush(writer);
+      };
+      res.once("close", () => {
+        if (this.#get === get) this.#get = undefined;
+      });
+      if (this.#http)
+        this.#http.send({
+          method: "GET",
+          res,
+          open,
+          end: () => {
+            get.open = false;
+            writer.end();
+          },
+        });
+      else open();
+      return;
+    }
+    if (!body) return res.writeHead(400).end();
+    const { message, compact } = body;
+    if (this.#fromClient && !decodeMessage(Buffer.from(compact), this.#screen("fromClient"))) {
+      this.close();
+      return res.writeHead(400).end();
+    }
+    if (
+      this.#phase === "initialized" &&
+      message.kind === "notification" &&
+      message.method === "notifications/initialized"
+    ) {
+      this.#phase = "ready";
+    } else if (this.starting) {
+      if (message.kind !== "request" || message.method !== "initialize")
+        return res.writeHead(400).end();
+    } else if (
+      message.kind !== "response" &&
+      (message.method === "initialize" ||
+        message.method === "notifications/initialized" ||
+        (this.#phase !== "ready" && message.method !== "ping"))
+    ) {
+      return res.writeHead(400).end();
+    }
+    let replyTo: string | undefined;
+    if (message.kind === "request") {
+      const { id, method } = message;
+      if (this.#seenClient.has(key(id))) return res.writeHead(400).end();
+      if (!this.#remember(this.#seenClient, id)) return refuse(res, id, badLink);
+      if (this.#client.size >= maxRequests) {
+        this.#options.refused("16 client requests");
+        return refuse(res, id, tooMany);
+      }
+      const releaseId = this.#buffers.hold(Buffer.byteLength(JSON.stringify(id)), false);
+      if (!releaseId) return refuse(res, id, badLink);
+      const stream = this.#stream(res);
+      const request: Request = {
+        method: method === "initialize" || method === "tools/list" ? method : "other",
+        progress: message.progress === undefined ? undefined : key(message.progress),
+        stream,
+        releaseId,
+        timer: this.#timer(this.starting ? startMs : replyMs, elapsed),
+      };
+      this.#client.set(id, request);
+      res.once("close", () => {
+        request.stream = undefined;
+      });
+      if (!this.starting) {
+        res.writeHead(200, headers);
+        this.#flush(stream);
+      }
+    } else if (message.kind === "response") {
+      replyTo = key(message.id);
+      const target = this.#server.get(replyTo);
+      if (!target || target.replying || !validResult(target.method, message.result))
+        return res.writeHead(400).end();
+      target.replying = true;
+    } else if (message.method === "notifications/cancelled") {
+      if (this.#cancel(this.#client, message)) return res.writeHead(202).end();
+    }
+    if (!this.#write(compact, message.kind === "request" ? message.id : undefined, res, replyTo)) {
+      if (!res.headersSent) res.writeHead(503).end();
+      return;
+    }
+    if (!this.#http && message.kind !== "request") {
+      if (replyTo) this.#finish(this.#server, replyTo);
+      res.writeHead(202).end();
+    }
+  }
+
+  #remember(seen: Set<string>, id: Id) {
+    if (seen.size >= 65536) {
+      this.#options.refused("65536 request ids per direction");
+      this.close();
+      return false;
+    }
+    seen.add(key(id));
+    return true;
+  }
+
+  #timer(ms: number, elapsed = 0) {
+    return this.#options.clock.setTimeout(
+      () => {
+        this.#options.refused(ms === startMs ? "30 second start" : "5 minute response");
+        this.close(
+          ms === startMs
+            ? "The MCP server " + this.#options.name + " did not start within 30 seconds."
+            : badLink,
+        );
+      },
+      Math.max(0, ms - elapsed),
+    );
+  }
+
+  #stream(res: ServerResponse) {
+    const stream = new RelayWriter(res);
+    this.#writers.add(stream);
+    res.once("close", () => this.#writers.delete(stream));
+    return stream;
+  }
+
+  #write(text: string, id?: Id, res?: ServerResponse, replyTo?: string) {
+    const request = id === undefined ? undefined : key(id);
+    if (this.#http) {
+      const release = this.#buffers.hold(Buffer.byteLength(text));
+      if (!release) return false;
+      this.#http.send({
+        method: "POST",
+        payload: { text, release, request },
+        replyTo,
+        id,
+        res: id === undefined ? res : undefined,
+      });
+      return true;
+    }
+    return this.#stdio!.write(text, request);
+  }
+
+  #flush(stream: RelayWriter) {
+    for (const pending of this.#waiting.splice(0)) stream.send(pending);
+  }
+
+  #finish(map: Map<Id, Request>, id: Id) {
+    const request = map.get(id);
+    if (!request) return;
+    request.releaseId?.();
+    this.#options.clock.clearTimeout(request.timer);
+    map.delete(id);
+    return request;
+  }
+
+  #cancel(map: Map<Id, Request>, message: Extract<Message, { kind: "notification" }>) {
+    const id = message.params?.requestId;
+    if (!isId(id)) return true;
+    const hash = key(id);
+    const stored = map === this.#client ? id : hash;
+    if (map.get(stored)?.method === "initialize") return true;
+    const target = this.#finish(map, stored);
+    if (!target) return true;
+    if (map === this.#client) {
+      target.stream?.clear();
+      target.stream?.stream.end();
+      this.#http?.cancel(hash, "request");
+      return this.#stdio?.discard(hash);
+    }
+    if (target.replying) this.#http?.cancel(hash, "reply");
+    const queued = this.#waiting.findIndex((item) => item.request === hash);
+    if (queued !== -1) {
+      this.#waiting.splice(queued, 1)[0]!.release();
+      return true;
+    }
+    for (const writer of this.#writers) if (writer.discard(hash)) return true;
+    return false;
+  }
+
+  read(chunk: Buffer) {
+    this.#buffers.read(chunk, (bytes) => {
+      try {
+        const decoded = decodeMessage(bytes, this.#fromServer?.());
+        if (!decoded) return this.close();
+        this.#receive(decoded.message, decoded.compact);
+      } catch {
+        this.close();
+      }
+    });
+  }
+
+  #receive(message: Message, text: string, source?: Id) {
+    if (message.kind === "response") {
+      const { id, result } = message;
+      const target = this.#client.get(id);
+      if (!target) {
+        if (!this.#seenClient.has(key(id))) this.close();
+        return;
+      }
+      if (!validResult(target.method, result)) return this.close();
+      const stream = target.stream;
+      if (!stream) {
+        this.#finish(this.#client, id);
+        if (this.starting) this.close();
+        return;
+      }
+      target.releaseId?.();
+      const frame = event(text);
+      const release = this.#buffers.hold(Buffer.byteLength(frame));
+      if (!release) return;
+      if (this.starting) {
+        if (result) {
+          this.id = randomUUID();
+          this.#version = String(result.protocolVersion);
+          this.#phase = "initialized";
+          this.#options.established?.();
+        }
+        const res = stream.stream as ServerResponse;
+        res.writeHead(200, { ...headers, ...(this.id && { "Mcp-Session-Id": this.id }) });
+        this.#flush(stream);
+      }
+      this.#client.delete(id);
+      stream.send({
+        text: frame,
+        end: true,
+        release: () => {
+          this.#options.clock.clearTimeout(target.timer);
+          release();
+          if (this.starting) this.close();
+        },
+      });
+      return;
+    }
+    if (
+      message.method === "initialize" ||
+      message.method === "notifications/initialized" ||
+      (this.#phase !== "ready" &&
+        message.method !== "ping" &&
+        message.method !== "notifications/message")
+    )
+      return this.close();
+    if (message.kind === "request") {
+      if (this.#seenServer.has(key(message.id))) return this.close();
+      if (!this.#remember(this.#seenServer, message.id)) return;
+      if (this.starting && message.method === "ping") {
+        this.#write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: {} }));
+        return;
+      }
+      if (this.#server.size >= maxRequests) {
+        this.#options.refused("16 server requests");
+        this.#write(failure(message.id, tooMany));
+        return;
+      }
+      this.#server.set(key(message.id), {
+        method: message.method === "tools/list" ? "tools/list" : "other",
+        timer: this.#timer(replyMs),
+      });
+    } else if (message.method === "notifications/cancelled" && this.#cancel(this.#server, message))
+      return;
+    const frame = event(text);
+    const release = this.#buffers.hold(Buffer.byteLength(frame));
+    if (!release) return;
+    const progress =
+      message.kind === "notification" && message.method === "notifications/progress"
+        ? message.params?.progressToken
+        : undefined;
+    const requests = [...this.#client.values()];
+    const related = isId(progress)
+      ? requests.find((request) => request.progress === key(progress))
+      : undefined;
+    const stream =
+      (source === undefined ? undefined : this.#client.get(source)?.stream) ??
+      related?.stream ??
+      (this.#get?.open ? this.#get.writer : undefined) ??
+      requests.find((request) => request.stream)?.stream;
+    const payload = {
+      text: frame,
+      release,
+      request: message.kind === "request" ? key(message.id) : undefined,
+    };
+    if (stream && !this.starting) stream.send(payload);
+    else this.#waiting.push(payload);
+  }
+
+  close(reason = badLink) {
+    if (this.closed) return;
+    this.#phase = "closed";
+    this.reading.abort();
+    this.#http?.close();
+    this.id = undefined;
+    this.#buffers.close();
+    this.#stdio?.close();
+    this.#fromServer = undefined;
+    this.#fromClient = undefined;
+    this.#waiting = [];
+    this.#seenClient.clear();
+    this.#seenServer.clear();
+    for (const [id, request] of this.#client) {
+      this.#finish(this.#client, id);
+      if (!request.stream) continue;
+      const res = request.stream.stream as ServerResponse;
+      this.#writers.delete(request.stream);
+      request.stream.clear();
+      if (res.destroyed) continue;
+      if (!res.headersSent) refuse(res, id, reason);
+      else if (res.writableNeedDrain) res.destroy();
+      else res.end(event(failure(id, reason)));
+    }
+    for (const id of this.#server.keys()) this.#finish(this.#server, id);
+    for (const writer of this.#writers) {
+      writer.clear();
+      if (writer.stream.writableNeedDrain) writer.stream.destroy();
+      else writer.stream.end();
+    }
+    this.#writers.clear();
+    this.#options.ended();
+  }
+}

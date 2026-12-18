@@ -1,0 +1,187 @@
+import { encodeMessage, preamble, type Reply } from "@whaleshark/protocol";
+import { test, expect, vi } from "vite-plus/test";
+import type { ClientRequester } from "./connection.ts";
+import { setupConnection, setupHandlers } from "./test-connection.ts";
+import { clientHello } from "./test-support.ts";
+
+const params = { session: "s", generation: "a".repeat(32), part: "text" as const, from: 0 };
+const result = {
+  part: "text",
+  url: "http://127.0.0.1/",
+  title: "Page",
+  text: "ok",
+  next: null,
+  truncated: false,
+};
+function setup(features = ["clientRequests"]) {
+  let requester!: ClientRequester;
+  let fail = false;
+  const handlers = setupHandlers({});
+  const connected = handlers.connected;
+  handlers.connected = (peer) => {
+    requester = peer.requester!;
+    return connected?.(peer) ?? (() => {});
+  };
+  const peer = setupConnection({ handlers, failWrites: () => fail });
+  peer.connection.receive(Buffer.concat([preamble, encodeMessage({ ...clientHello(), features })]));
+  return {
+    ...peer,
+    requester,
+    fail: () => {
+      fail = true;
+    },
+    reply: (reply: Reply) => peer.connection.receive(encodeMessage(reply)),
+    read: (session = "s", signal = new AbortController().signal) =>
+      requester.read({ ...params, session }, signal),
+  };
+}
+
+test("ordinary requests and reverse calls are independent and unknown result fields stay on the wire", async () => {
+  const { read, reply, request, sent, clock } = setup();
+  const first = read();
+  request(0, "ping");
+  expect(sent.slice(1)).toEqual([
+    { type: "request", method: "browser.read", id: 0, params },
+    { type: "reply", id: 0, result: {} },
+  ]);
+  reply({ type: "reply", id: 1, result: {} });
+  reply({ type: "reply", id: 0, result: { ...result, other: "private" } });
+  await expect(first).resolves.toEqual(result);
+  const second = read();
+  reply({ type: "reply", id: 0, result });
+  reply({ type: "reply", id: 1, error: { code: "made_up", message: "private" } });
+  await expect(second).rejects.toMatchObject({
+    code: "browser_unavailable",
+    message: expect.not.stringContaining("private"),
+  });
+  expect(clock.pending).toBe(0);
+});
+
+test("oversize and malformed results, invalid params and oversized announcements never reach consumers", async () => {
+  const { read, reply, request, sent, logs } = setup();
+  await expect(read("")).rejects.toMatchObject({ code: "browser_unavailable" });
+  for (const [id, patch] of [
+    { next: 0 },
+    { text: "😀".repeat(2048) },
+    { future: "x".repeat(16384) },
+  ].entries()) {
+    const call = read();
+    reply({ type: "reply", id, result: { ...result, ...patch } });
+    await expect(call).rejects.toMatchObject({ code: "browser_unavailable" });
+  }
+  request(0, "browser.announce", { ...params, shared: true, future: "x".repeat(16384) });
+  expect(sent.at(-1)).toMatchObject({ error: { code: "invalid_params" } });
+  expect(logs).toEqual([]);
+});
+
+test("limits apply per connection and cancellation frees a slot before a late reply", async () => {
+  const { read, reply, sent, clock, connection } = setup();
+  const controller = new AbortController();
+  const cancelled = read("a", controller.signal);
+  await expect(read("a")).rejects.toMatchObject({ code: "limit_reached" });
+  const calls = ["b", "c", "d"].map((session) => read(session));
+  await expect(read("e")).rejects.toMatchObject({ code: "limit_reached" });
+  controller.abort();
+  await expect(cancelled).rejects.toMatchObject({ code: "browser_unavailable" });
+  expect(sent.at(-1)).toEqual({ type: "event", name: "browser.cancel", data: { id: 0 } });
+  reply({ type: "reply", id: 0, result });
+  clock.advance(14999);
+  expect(clock.pending).toBe(3);
+  const later = read("e");
+  clock.advance(1);
+  for (const call of calls) await expect(call).rejects.toMatchObject({ code: "timed_out" });
+  expect(sent.slice(-3)).toEqual(
+    [1, 2, 3].map((id) => ({ type: "event", name: "browser.cancel", data: { id } })),
+  );
+  connection.stop(true);
+  await expect(later).rejects.toMatchObject({ code: "browser_unavailable" });
+  expect(clock.pending).toBe(0);
+  await expect(read()).rejects.toMatchObject({ code: "browser_unavailable" });
+});
+
+test("no negotiation, pre-abort and failed writes leave no wait", async () => {
+  const old = setup([]);
+  await expect(old.read()).rejects.toMatchObject({ code: "browser_unavailable" });
+  old.request(1, "browser.announce", { ...params, shared: true });
+  expect(old.sent.at(-1)).toMatchObject({ error: { code: "unsupported" } });
+  const { read, fail, clock, connection, sent } = setup();
+  await expect(read("s", AbortSignal.abort())).rejects.toMatchObject({
+    code: "browser_unavailable",
+  });
+  expect(sent).toHaveLength(1);
+  fail();
+  await expect(read()).rejects.toMatchObject({ code: "browser_unavailable" });
+  expect(connection.state).toBe("closed");
+  expect(clock.pending).toBe(0);
+});
+
+test("a valid small result cannot bypass the reply envelope limit", async () => {
+  const { read, connection } = setup();
+  for (const id of [0, 1]) {
+    const reply = { type: "reply" as const, id, result, future: "" };
+    reply.future = "x".repeat(16384 + id - encodeMessage(reply).length);
+    const call = read();
+    connection.receive(encodeMessage(reply));
+    if (id === 0) await expect(call).resolves.toEqual(result);
+    else await expect(call).rejects.toMatchObject({ code: "browser_unavailable" });
+  }
+});
+
+test("reverse ids stop at the last safe integer without wrapping", async () => {
+  const { read, reply, sent, connection } = setup();
+  const first = read();
+  reply({ type: "reply", id: 0, result });
+  await first;
+  const limited = Object.setPrototypeOf(Number.bind(null), Number);
+  Object.defineProperty(limited, "MAX_SAFE_INTEGER", { value: 1 });
+  function readAtLimit() {
+    vi.stubGlobal("Number", limited);
+    try {
+      return read();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }
+  const last = readAtLimit();
+  reply({ type: "reply", id: 1, result });
+  await expect(last).resolves.toEqual(result);
+  const excess = readAtLimit();
+  connection.closed();
+  await expect(excess).rejects.toMatchObject({ code: "limit_reached" });
+  expect(sent.filter((message) => message.type === "request").map((message) => message.id)).toEqual(
+    [0, 1],
+  );
+});
+
+test("actions require both features, share the read slot and redact untrusted errors", async () => {
+  const signal = new AbortController().signal;
+  const action = {
+    session: params.session,
+    generation: params.generation,
+    input: { document: "d".repeat(32), action: "reload" as const },
+  };
+  for (const features of [[], ["clientRequests"], ["browserActions"]]) {
+    const { requester, sent } = setup(features);
+    await expect(requester.act!(action, signal)).rejects.toMatchObject({
+      code: "browser_unavailable",
+    });
+    await expect(requester.read({ ...params, part: "outline" }, signal)).rejects.toMatchObject({
+      code: "browser_unavailable",
+    });
+    expect(sent).toHaveLength(1);
+  }
+  const { requester, sent, read, reply, clock } = setup(["clientRequests", "browserActions"]);
+  const pending = requester.act!(action, signal);
+  expect(sent.at(-1)).toEqual({ type: "request", method: "browser.act", id: 0, params: action });
+  await expect(read()).rejects.toMatchObject({ code: "limit_reached" });
+  reply({ type: "reply", id: 0, error: { code: "not_found", message: "private" } });
+  await expect(pending).rejects.toMatchObject({
+    code: "not_found",
+    message: expect.not.stringContaining("private"),
+  });
+  const late = requester.act!(action, signal);
+  clock.advance(15_000);
+  await expect(late).rejects.toMatchObject({ code: "timed_out" });
+  reply({ type: "reply", id: 1, result: { url: result.url, title: "test", changed: false } });
+  expect(sent.filter((message) => message.type === "request")).toHaveLength(2);
+});

@@ -1,0 +1,45 @@
+import type { Outcome } from "../sessions/project-actions";
+import type { PublishDraft } from "./publish";
+import type { GitSource, Published } from "./source";
+import type { WriteAction } from "./store";
+
+export type PublishEdits = Partial<Record<"title" | "body" | "message", symbol>>;
+export interface SavedDraft extends PublishDraft {
+  edits: PublishEdits;
+}
+
+export function editDraft(form: SavedDraft, fields: Partial<PublishDraft>): SavedDraft {
+  const edits = { ...form.edits };
+  for (const field of ["title", "body", "message"] as const)
+    if (field in fields) edits[field] = Symbol();
+  return { ...form, ...fields, edits };
+}
+
+interface PublishMemory {
+  draft: SavedDraft | null;
+  formState: "closed" | "open" | "unsupported";
+  pending: { action: WriteAction; done: Promise<unknown> } | null;
+  result: Outcome<Published> | null;
+}
+
+const windows = new WeakMap<GitSource, Map<string, PublishMemory>>();
+
+export function publishMemory(source: GitSource, session: string) {
+  let records = windows.get(source);
+  if (!records) {
+    records = new Map();
+    windows.set(source, records);
+  }
+  const key = JSON.stringify([source.machine(), session]);
+  const memory: PublishMemory = records.get(key) ?? {
+    draft: null,
+    formState: "closed",
+    pending: null,
+    result: null,
+  };
+  const save = () => {
+    if (memory.draft || memory.pending || memory.result) records.set(key, memory);
+    else records.delete(key);
+  };
+  return { memory, save };
+}

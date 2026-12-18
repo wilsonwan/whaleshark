@@ -1,0 +1,151 @@
+import { access, constants, realpath, stat } from "node:fs/promises";
+import { dirname, isAbsolute } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { errorCode, type GitTarget } from "@whaleshark/protocol";
+import { isSystemError } from "./exit.ts";
+import { gitMessage, type GitCommand, type GitOutput } from "./git-run.ts";
+import { folderOwner } from "./session-store.ts";
+import { MethodError } from "./method-error.ts";
+import { worktreeMissing, worktreeRemoved } from "./worktree-presence.ts";
+
+export const maxSmallOutputBytes = 1024 * 1024;
+
+/** Runs a Git command of one method call, within that call's time limit. */
+export type Run = (command: Omit<GitCommand, "startedAt" | "timeLimitMs">) => Promise<GitOutput>;
+
+export interface Repository {
+  /** The top-level folder, as a real path. */
+  root: string;
+  /** The repository's own Git folder, as `git rev-parse --absolute-git-dir` gives it. */
+  gitDir: string;
+}
+
+export interface GitTargetsOptions {
+  db: DatabaseSync;
+  projects: { get(id: string): { path: string } | undefined };
+  removal?: (session: string) => Promise<void>;
+}
+
+export class GitTargets {
+  #options: GitTargetsOptions;
+
+  constructor(options: GitTargetsOptions) {
+    this.#options = options;
+  }
+
+  /**
+   * The working folder of a target: a project's folder, or a session's, which is its worktree's
+   * session folder when it has one, once no removal of that worktree runs. It fails with `not_found`
+   * when the project, the session or the folder does not exist, or when a link replaced a folder of
+   * a worktree, with `worktree_missing` or `worktree_removed` for a session whose worktree is, and
+   * with `permission_denied` when the server cannot enter the folder. No message names the id, and
+   * only `worktree_missing` names the folder.
+   */
+  async folder(target: GitTarget): Promise<string> {
+    return (await this.workingFolder(target)).path;
+  }
+
+  async workingFolder(target: GitTarget) {
+    const { db, projects } = this.#options;
+    let projectId = target.project;
+    let worktree: { state: string; folder: string; session_folder: string } | undefined;
+    if (projectId === undefined) {
+      const owner = folderOwner(db, target.session ?? "");
+      await this.#options.removal?.(owner);
+      const row = db
+        .prepare(
+          "SELECT s.project_id, w.state, w.folder, w.session_folder FROM sessions s LEFT JOIN worktrees w ON w.id = s.worktree_id WHERE s.id = ?",
+        )
+        .get(owner) as
+        | { project_id: string; state: string | null; folder: string; session_folder: string }
+        | undefined;
+      if (row === undefined) throw new MethodError(errorCode.notFound, "No session has this id.");
+      projectId = row.project_id;
+      if (row.state !== null) worktree = { ...row, state: row.state };
+    }
+    const project = projects.get(projectId);
+    if (project === undefined) throw new MethodError(errorCode.notFound, "No project has this id.");
+    if (worktree?.state === "removed") throw worktreeRemoved();
+    if (worktree !== undefined && worktree.state !== "ready")
+      throw worktreeMissing(worktree.folder);
+    const path = worktree?.session_folder ?? project.path;
+    try {
+      if (worktree !== undefined && (await realpath(path)) !== path) throw new Error("a link");
+      if (!(await stat(path)).isDirectory()) throw new Error("not a folder");
+      await access(path, constants.R_OK | constants.X_OK);
+    } catch (error) {
+      if (isSystemError(error) && (error.code === "EACCES" || error.code === "EPERM")) {
+        throw new MethodError(
+          errorCode.permissionDenied,
+          "The server cannot enter the working folder.",
+        );
+      }
+      throw new MethodError(errorCode.notFound, "The working folder no longer exists.");
+    }
+    return { path, worktree: worktree !== undefined };
+  }
+
+  /** The repository a folder is in, or null when the folder is not inside a working tree. */
+  async repository(run: Run, folder: string): Promise<Repository | null> {
+    const output = await run({
+      cwd: folder,
+      args: ["rev-parse", "--show-toplevel", "--absolute-git-dir"],
+      maxStdout: maxSmallOutputBytes,
+      overflow: "fail",
+    });
+    if (output.code !== 0) {
+      if (/not a git repository|must be run in a work tree/.test(output.stderr)) return null;
+      throw new MethodError(
+        errorCode.gitFailed,
+        gitMessage(output.stderr, [], hiddenFolders(folder)),
+      );
+    }
+    const [top, gitDir] = outputLines(output.stdout, 2);
+    if (top === undefined || !isAbsolute(top) || gitDir === undefined || !isAbsolute(gitDir)) {
+      throw new MethodError(
+        errorCode.gitFailed,
+        "Git gave the repository's folder in a form the server cannot read.",
+      );
+    }
+    return { root: await realpath(top), gitDir };
+  }
+}
+
+export interface Hidden {
+  files?: readonly string[];
+  folders: readonly string[];
+}
+
+export function checkExit(output: GitOutput, hidden: Hidden, noIndex = false): void {
+  // `git diff --no-index` exits with 1 when the files differ.
+  if (output.cut || output.code === 0 || (noIndex && output.code === 1)) return;
+  throw new MethodError(
+    errorCode.gitFailed,
+    gitMessage(output.stderr, hidden.files, hidden.folders),
+  );
+}
+
+/** The folder, every folder above it but `/`, and the repository's top-level folder. */
+export function hiddenFolders(folder: string, root?: string): string[] {
+  const folders = root === undefined ? [] : [root];
+  for (let path = folder; path !== dirname(path); path = dirname(path)) folders.push(path);
+  return folders;
+}
+
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+export function decodeLine(bytes: Buffer): string | undefined {
+  try {
+    return strictUtf8.decode(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The output's lines when it is UTF-8 and has exactly `count` of them, else an empty list. */
+export function outputLines(output: Buffer, count: number): string[] {
+  const text = decodeLine(output);
+  if (text === undefined || !text.endsWith("\n")) return [];
+  const lines = text.slice(0, -1).split("\n");
+  return lines.length === count ? lines : [];
+}

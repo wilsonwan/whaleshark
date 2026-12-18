@@ -5,4 +5,12 @@ minimumReleaseAge: 4320
 overrides:
   vite: npm:@voidzero-dev/vite-plus-core@8.4.0
 allowBuilds:
+  cpu-features: false
   electron: true
+  electron-winstaller: false
+  koffi: false
+  node-pty: false
+  onnxruntime-node: false
+  ssh2: false
+ignoredOptionalDependencies:
+  - "@anthropic-ai/claude-agent-sdk-*"

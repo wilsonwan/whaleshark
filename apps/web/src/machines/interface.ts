@@ -1,0 +1,299 @@
+import { isMachineIcon, type MachineIcon } from "@whaleshark/protocol";
+import { callable } from "../desktop/callable";
+import { maxEntries, maxNameCharacters } from "./fields";
+import {
+  readState,
+  unreadableState,
+  validMachine,
+  type DesktopServer,
+  type MachineState,
+} from "../desktop/server";
+import { withDistinctNames } from "./distinct";
+
+export interface MachineSummary {
+  id: string;
+  /** With the address after it when another connection has the same name. */
+  name: string;
+  /** The last icon its server gave. */
+  icon?: MachineIcon;
+  kind: "local" | "ssh";
+  /** False after Disconnect, when the app keeps no link. */
+  active: boolean;
+  route?: number;
+  selection?: number;
+  state: MachineState;
+  activity?: "idle" | "busy" | "unknown";
+  host?: string;
+  user?: string;
+  port?: number;
+  identityFile?: string;
+  connectAtStart?: boolean;
+}
+
+export interface MachineEntryInput {
+  /** Set to edit a saved connection. */
+  id?: string;
+  host: string;
+  user?: string;
+  port?: number;
+  identityFile?: string;
+  connectAtStart: boolean;
+}
+
+export const entryFields = ["host", "user", "port", "identityFile"] as const;
+
+export type EntryField = (typeof entryFields)[number];
+
+export type MachineResult =
+  | { ok: true; id: string }
+  | { ok: false; field?: EntryField; message: string };
+
+export type MachineView = { user: string; hostname: string; port: number } | { error: string };
+
+export interface DesktopMachines {
+  server(id: string): DesktopServer;
+  /** This computer first when available, then the saved connections in the order saved. */
+  list(): Promise<MachineSummary[]>;
+  onChange(listener: (machines: MachineSummary[]) => void): () => void;
+  /** A new connection starts immediately and becomes the chosen machine. */
+  save(entry: MachineEntryInput): Promise<MachineResult>;
+  remove(id: string): Promise<MachineResult>;
+  connect(id: string): void;
+  disconnect(id: string): void;
+  retry(id: string): void;
+  /** Null shows all machines. */
+  choose(id: string | null): void;
+  chosen(): Promise<string | null>;
+  describe(id: string): Promise<MachineView>;
+  /** One step of the check of an SSH connection, run on this computer. Absent from older apps. */
+  check?(id: string, step: CheckStep): Promise<StepResult>;
+  storeProblem(): Promise<string | null>;
+}
+
+export const checkSteps = ["ssh", "address", "port"] as const;
+export type CheckStep = (typeof checkSteps)[number];
+
+/** `detail` and `advice` are for a person, and hold no key, password or remote output. */
+export type StepResult =
+  | { outcome: "passed"; detail: string }
+  | { outcome: "failed"; detail: string; advice: string }
+  | { outcome: "skipped"; detail: string };
+
+export const unreadableResultText = "The desktop app gave an answer this page cannot read.";
+
+export const maxNoteLength = 300;
+
+const methods = [
+  "list",
+  "onChange",
+  "save",
+  "remove",
+  "connect",
+  "disconnect",
+  "retry",
+  "choose",
+  "chosen",
+  "describe",
+  "storeProblem",
+] as const;
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+const isText = (value: unknown): value is string => typeof value === "string";
+const isPort = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= 65535;
+const cut = (text: string) => Array.from(text).slice(0, maxNoteLength).join("");
+
+function readSummary(value: unknown): MachineSummary | undefined {
+  const summary = record(value);
+  if (!summary) return undefined;
+  const { id, name, kind, active } = summary;
+  if (
+    !validMachine(id) ||
+    !isText(name) ||
+    !name ||
+    name.length > 2 * maxNameCharacters ||
+    Array.from(name).length > maxNameCharacters ||
+    /\p{Cc}/u.test(name) ||
+    typeof active !== "boolean"
+  )
+    return undefined;
+  if (kind !== "local" && kind !== "ssh") return undefined;
+  if ((kind === "local") !== (id === "local")) return undefined;
+  const checked = record(summary.state)?.machine === id ? readState(summary.state) : undefined;
+  const state = checked ?? { ...unreadableState, machine: id };
+  const read: MachineSummary = { id, name, kind, active, state };
+  if (isMachineIcon(summary.icon)) read.icon = summary.icon;
+  if (typeof summary.route === "number" && Number.isSafeInteger(summary.route) && summary.route > 0)
+    read.route = summary.route;
+  if (
+    typeof summary.selection === "number" &&
+    Number.isSafeInteger(summary.selection) &&
+    summary.selection > 0
+  )
+    read.selection = summary.selection;
+  if (summary.activity === "idle" || summary.activity === "busy" || summary.activity === "unknown")
+    read.activity = summary.activity;
+  if (kind === "local") return read;
+  if (!isText(summary.host)) return undefined;
+  read.host = summary.host;
+  if (isText(summary.user)) read.user = summary.user;
+  if (isPort(summary.port)) read.port = summary.port;
+  if (isText(summary.identityFile)) read.identityFile = summary.identityFile;
+  if (typeof summary.connectAtStart === "boolean") read.connectAtStart = summary.connectAtStart;
+  return read;
+}
+
+function readList(value: unknown, localServer: boolean): MachineSummary[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const machines: MachineSummary[] = [];
+  let saved = 0;
+  for (const item of value.slice(0, maxEntries + 1)) {
+    const machine = readSummary(item);
+    if (!machine || (!localServer && machine.kind === "local") || seen.has(machine.id)) continue;
+    if (machine.kind === "ssh" && ++saved > maxEntries) continue;
+    seen.add(machine.id);
+    machines.push(machine);
+  }
+  return withDistinctNames(machines);
+}
+
+const unreadableResult: MachineResult = { ok: false, message: unreadableResultText };
+
+function readResult(value: unknown): MachineResult {
+  const result = record(value);
+  if (!result) return unreadableResult;
+  if (result.ok === true) {
+    return validMachine(result.id) ? { ok: true, id: result.id } : unreadableResult;
+  }
+  if (result.ok !== false || !isText(result.message)) return unreadableResult;
+  const field = entryFields.find((name) => name === result.field);
+  return { ok: false, ...(field ? { field } : {}), message: result.message };
+}
+
+function readStep(value: unknown): StepResult {
+  const step = record(value);
+  const detail = step && isText(step.detail) ? cut(step.detail) : undefined;
+  if (step && detail !== undefined) {
+    if (step.outcome === "passed" || step.outcome === "skipped")
+      return { outcome: step.outcome, detail };
+    if (step.outcome === "failed" && isText(step.advice))
+      return { outcome: "failed", detail, advice: cut(step.advice) };
+  }
+  return { outcome: "skipped", detail: unreadableResultText };
+}
+
+function readView(value: unknown): MachineView {
+  const view = record(value);
+  if (
+    view &&
+    isText(view.user) &&
+    isText(view.hostname) &&
+    isPort(view.port) &&
+    view.error === undefined
+  ) {
+    return { user: view.user, hostname: view.hostname, port: view.port };
+  }
+  return { error: view && isText(view.error) ? cut(view.error) : unreadableResultText };
+}
+
+export function readMachines(
+  value: unknown,
+  localServer = true,
+): Omit<DesktopMachines, "server"> | undefined {
+  const source = record(value);
+  if (!source) return undefined;
+  const raw: Record<string, (...args: unknown[]) => unknown> = {};
+  for (const name of methods) {
+    const method = source[name];
+    if (typeof method !== "function") return undefined;
+    raw[name] = (...args) => (method as (...args: unknown[]) => unknown).apply(source, args);
+  }
+  const check = source.check;
+  return {
+    ...(typeof check === "function" && {
+      check: async (id: string, step: CheckStep) => {
+        try {
+          return readStep(await (check as (...args: unknown[]) => unknown).call(source, id, step));
+        } catch {
+          return { outcome: "skipped" as const, detail: unreadableResultText };
+        }
+      },
+    }),
+    list: async () => {
+      try {
+        return readList(await raw.list!(), localServer);
+      } catch {
+        return [];
+      }
+    },
+    onChange: (listener) => {
+      let unsubscribe: unknown;
+      try {
+        unsubscribe = raw.onChange!((machines: unknown) =>
+          listener(readList(machines, localServer)),
+        );
+      } catch {
+        return () => {};
+      }
+      return () => {
+        if (callable(unsubscribe)) unsubscribe();
+      };
+    },
+    save: async (entry) => {
+      try {
+        return readResult(await raw.save!(entry));
+      } catch {
+        return unreadableResult;
+      }
+    },
+    remove: async (id) => {
+      try {
+        return readResult(await raw.remove!(id));
+      } catch {
+        return unreadableResult;
+      }
+    },
+    connect: (id) => {
+      raw.connect!(id);
+    },
+    disconnect: (id) => {
+      raw.disconnect!(id);
+    },
+    retry: (id) => {
+      raw.retry!(id);
+    },
+    choose: (id) => {
+      raw.choose!(id);
+    },
+    chosen: async () => {
+      try {
+        const chosen = await raw.chosen!();
+        if (validMachine(chosen) && (localServer || chosen !== "local")) return chosen;
+        return null;
+      } catch {
+        return null;
+      }
+    },
+    describe: async (id) => {
+      try {
+        return readView(await raw.describe!(id));
+      } catch {
+        return { error: unreadableResultText };
+      }
+    },
+    storeProblem: async () => {
+      try {
+        const problem = await raw.storeProblem!();
+        return isText(problem) && problem !== "" ? cut(problem) : null;
+      } catch {
+        return null;
+      }
+    },
+  };
+}

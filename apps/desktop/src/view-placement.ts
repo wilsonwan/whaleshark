@@ -1,0 +1,149 @@
+import { isRecord } from "./record.ts";
+import type { BrowserWindow, Input, Rectangle, WebContentsView } from "electron";
+
+interface Shortcut {
+  key: string;
+  code?: string;
+  release?: boolean;
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+}
+
+export function shortcuts(value: unknown): Shortcut[] {
+  const limit = 16 * 1024;
+  if (!Array.isArray(value) || value.length > limit) return [];
+  let bytes = 2;
+  const items: unknown[] = Array.from(value);
+  const valid = items.every((item): item is Shortcut => {
+    if (
+      !isRecord(item) ||
+      !Object.keys(item).every((k) =>
+        ["key", "code", "release", "ctrl", "alt", "shift"].includes(k),
+      ) ||
+      typeof item.key !== "string" ||
+      item.key.length > limit ||
+      (item.code !== undefined && (typeof item.code !== "string" || item.code.length > limit)) ||
+      (item.release !== undefined && typeof item.release !== "boolean") ||
+      typeof item.ctrl !== "boolean" ||
+      typeof item.alt !== "boolean" ||
+      typeof item.shift !== "boolean"
+    )
+      return false;
+    bytes += Buffer.byteLength(JSON.stringify(item)) + (bytes === 2 ? 0 : 1);
+    return bytes <= limit;
+  });
+  return valid ? items : [];
+}
+
+function matches(input: Input, shortcut: Shortcut) {
+  return (
+    !input.meta &&
+    input.control === shortcut.ctrl &&
+    input.shift === shortcut.shift &&
+    input.alt === shortcut.alt &&
+    (input.key.toLowerCase() === shortcut.key ||
+      (!/^[ -~]$/.test(input.key) && !!shortcut.code && input.code === shortcut.code))
+  );
+}
+
+export function clipped(
+  rect: Rectangle,
+  zoom: number,
+  [width, height]: number[],
+): Rectangle | null {
+  const { x, y, width: w, height: h } = rect;
+  if (![x, y, w, h, zoom].every(Number.isFinite)) return null;
+  const left = Math.max(0, Math.ceil(x * zoom));
+  const top = Math.max(0, Math.ceil(y * zoom));
+  const right = Math.min(width, Math.floor((x + w) * zoom));
+  const bottom = Math.min(height, Math.floor((y + h) * zoom));
+  return right > left && bottom > top
+    ? { x: left, y: top, width: right - left, height: bottom - top }
+    : null;
+}
+
+const showing = new WeakMap<BrowserWindow, () => void>();
+
+export function placeView(
+  win: BrowserWindow,
+  view: WebContentsView,
+  bindings: () => Shortcut[],
+  report: (shortcut: number | "escape") => void,
+  hidden?: () => void,
+) {
+  const wc = view.webContents;
+  let rect: Rectangle | null = null;
+  let visible = false;
+  let focused = false;
+  wc.on("focus", () => {
+    focused = true;
+  });
+  wc.on("blur", () => {
+    focused = false;
+  });
+  view.setVisible(false);
+  win.contentView.addChildView(view);
+  function release() {
+    if (focused && !win.webContents.isDestroyed()) win.webContents.focus();
+    focused = false;
+  }
+  function hide() {
+    rect = null;
+    update();
+  }
+  function update() {
+    const zoom = win.webContents.getZoomFactor();
+    const bounds = rect && clipped(rect, zoom, win.getContentSize());
+    if (!bounds) {
+      if (showing.get(win) === hide) showing.delete(win);
+      if (visible) {
+        release();
+        hidden?.();
+      }
+      visible = false;
+      view.setVisible(false);
+      return;
+    }
+    if (showing.get(win) !== hide) showing.get(win)?.();
+    showing.set(win, hide);
+    wc.setZoomMode("manual");
+    wc.setZoomFactor(zoom);
+    view.setBounds(bounds);
+    view.setVisible(true);
+    visible = true;
+  }
+  win.on("resize", update);
+  win.webContents.on("zoom-changed", update);
+  wc.on("before-input-event", (event, input) => {
+    if (!visible || !focused) return;
+    const action =
+      input.key === "Escape"
+        ? "escape"
+        : bindings().findIndex((binding) => matches(input, binding));
+    if (action === -1) return;
+    event.preventDefault();
+    if (input.type !== "keyDown" || input.isAutoRepeat) return;
+    if (action === "escape" || bindings()[action]?.release) release();
+    report(action);
+  });
+  return {
+    visible: () => visible && !win.isDestroyed() && win.isVisible() && !win.isMinimized(),
+    place(next: Rectangle | null) {
+      rect = next;
+      update();
+    },
+    focus() {
+      if (visible) wc.focus();
+    },
+    end() {
+      if (showing.get(win) === hide) showing.delete(win);
+      win.off("resize", update);
+      win.webContents.off("zoom-changed", update);
+      if (!wc.isDestroyed() && visible) release();
+      visible = false;
+      if (!win.isDestroyed()) win.contentView.removeChildView(view);
+      if (!wc.isDestroyed()) wc.close({ waitForBeforeUnload: false });
+    },
+  };
+}

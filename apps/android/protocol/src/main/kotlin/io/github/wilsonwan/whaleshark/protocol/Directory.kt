@@ -1,0 +1,432 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+data class Cursor(val epoch: String, val seq: Long)
+
+data class EntityKey(val kind: String, val id: String)
+
+/** [seq] is the `seq` of the entity's last change. */
+data class Entity(val id: String, val seq: Long, val data: EntityData) {
+    val key: EntityKey
+        get() = EntityKey(data.kind, id)
+}
+
+sealed interface EntityData {
+    val kind: String
+
+    /**
+     * [name] is the display name when one is set, and otherwise the host name. [hostName] and
+     * [icon] are null when an older server sends none; [icon] is empty while none is chosen. Icons
+     * are open strings.
+     */
+    data class Machine(
+        val name: String,
+        val archivedSessions: Long? = null,
+        val hostName: String? = null,
+        val icon: String? = null,
+        val detectedIcon: String? = null,
+    ) : EntityData {
+        override val kind: String
+            get() = "machine"
+    }
+
+    /**
+     * [trust] is null when an older server sends none. [variables] are the names of the project's
+     * environment variables, plain and secret, in the server's order.
+     */
+    data class Project(
+        val name: String,
+        val path: String,
+        val trust: ProjectTrust?,
+        val variables: List<String> = emptyList(),
+    ) : EntityData {
+        override val kind: String
+            get() = "project"
+    }
+
+    /**
+     * A project the server removed, with every session in it. A [DirectoryStore] drops both and
+     * never holds this.
+     */
+    data object RemovedProject : EntityData {
+        override val kind: String
+            get() = "project"
+    }
+
+    /**
+     * [created] and [lastActivity] are in milliseconds since the epoch. [mode] is an open string.
+     * [suggestion] is the prompt the agent predicts the user sends next, sent only while the
+     * session is idle.
+     */
+    data class Session(
+        val project: String,
+        val agent: String,
+        val title: String,
+        val state: SessionState,
+        val created: Long,
+        val lastActivity: Long,
+        val request: SessionRequest?,
+        val mode: String?,
+        val queue: SessionQueue?,
+        val hold: SessionHold? = null,
+        val model: String? = null,
+        val thinkingLevel: String? = null,
+        val context: SessionContext? = null,
+        val unread: Boolean = false,
+        val pinnedAt: Long? = null,
+        val snoozedUntil: Long? = null,
+        val archivedAt: Long? = null,
+        val pullRequest: SessionPull? = null,
+        val fast: Boolean = false,
+        val ultracode: Boolean = false,
+        val worktree: WorktreeState? = null,
+        val suggestion: String? = null,
+    ) : EntityData {
+        override val kind: String
+            get() = "session"
+    }
+
+    /** The starred models, in the order they were starred. */
+    data class Favorites(val models: List<FavoriteModel>) : EntityData {
+        override val kind: String
+            get() = "favorites"
+    }
+
+    /**
+     * [defaultPermissionMode] is an open string. [displayName] is null or empty while the machine
+     * goes by its host name. Every other nullable value is null when an older server sends none,
+     * apart from [newSessionAgent], which is also null while none is set, and [worktreeFolder],
+     * which is also null for the default folder.
+     */
+    data class Settings(
+        val defaultPermissionMode: String,
+        val defaultProjectTrust: ProjectTrust,
+        val displayName: String? = null,
+        val knowsNewSessionAgent: Boolean = false,
+        val newSessionAgent: NewSessionAgent? = null,
+        val worktreeFolder: String? = null,
+        val branchPrefix: String? = null,
+        val branchNaming: BranchNaming? = null,
+        val branchInstructions: String? = null,
+        val continueAfterLimit: Boolean? = null,
+        val snoozeUntilLimit: Boolean? = null,
+        val promptSuggestions: Boolean? = null,
+        val worktreeSweep: Boolean? = null,
+        val worktreeIdleDays: Int? = null,
+        val agentPreferences: Map<String, AgentPreference>? = null,
+    ) : EntityData {
+        override val kind: String
+            get() = "settings"
+    }
+
+    /** The machine's MCP servers, in the server's order. */
+    data class Mcp(val servers: List<McpServer>) : EntityData {
+        override val kind: String
+            get() = "mcp"
+    }
+}
+
+/** A value this version does not know is read as [ASK]. */
+enum class ProjectTrust(val wire: String) {
+    ASK("ask"),
+    TRUSTED("trusted"),
+    UNTRUSTED("untrusted"),
+}
+
+/** A state this version does not know is read as [IDLE]. */
+enum class SessionState(val wire: String) {
+    IDLE("idle"),
+    WORKING("working"),
+    NEEDS_YOU("needs-you"),
+    DONE("done"),
+    STOPPED("stopped"),
+    ERROR("error"),
+}
+
+/** [kind] is an open set. [at] is in milliseconds since the epoch; [seq] is its timeline item's. */
+data class SessionRequest(val id: String, val kind: String, val at: Long, val seq: Long)
+
+data class SessionContext(val used: Long, val limit: Long)
+
+data class SessionHold(val reason: String, val until: Long)
+
+data class SessionQueue(val count: Long, val version: Long)
+
+/** [entities] holds only kinds this version knows. */
+data class DirectorySubscribeResult(
+    val epoch: String,
+    val seq: Long,
+    val reset: Boolean,
+    val entities: List<Entity>,
+)
+
+/** [entities] holds only kinds this version knows. [seq] is above [previous]. */
+data class DirectoryChange(
+    val epoch: String,
+    val previous: Long,
+    val seq: Long,
+    val entities: List<Entity>,
+)
+
+private const val MAX_PROMPT_SUGGESTION_LENGTH = 2000
+
+internal val agentId = Regex("[a-z][a-z0-9]*")
+internal val requestId = Regex("[A-Za-z0-9-]{1,${ProtocolLimits.MAX_REQUEST_ID_LENGTH}}")
+
+private fun readBounded(value: JsonElement, path: String, max: Int): String {
+    val text = readString(value, path)
+    if (text.length > max) invalid(path, "expected at most $max characters")
+    return text
+}
+
+private val entityDataReaders: Map<String, (Fields) -> EntityData> =
+    mapOf(
+        "machine" to
+            { data ->
+                EntityData.Machine(
+                    data.text("name", ProtocolLimits.MAX_MACHINE_NAME_LENGTH),
+                    data.optional("archivedSessions", ::readCount),
+                    data.optional("hostName") { value, path ->
+                        readText(value, path, ProtocolLimits.MAX_MACHINE_NAME_LENGTH)
+                    },
+                    data.optional("icon") { value, path ->
+                        readBounded(value, path, ProtocolLimits.MAX_MACHINE_ICON_LENGTH)
+                    },
+                    data.optional("detectedIcon") { value, path ->
+                        readText(value, path, ProtocolLimits.MAX_MACHINE_ICON_LENGTH)
+                    },
+                )
+            },
+        "project" to
+            { data ->
+                if ("removed" in data.json && data.boolean("removed")) EntityData.RemovedProject
+                else readProject(data)
+            },
+        "favorites" to { data -> EntityData.Favorites(data.list("models", read = ::readFavorite)) },
+        "session" to ::readSession,
+        "settings" to
+            { data ->
+                EntityData.Settings(
+                    defaultPermissionMode =
+                        data.text("defaultPermissionMode", ProtocolLimits.MAX_MODE_ID_LENGTH),
+                    defaultProjectTrust =
+                        readProjectTrust(
+                            data.required("defaultProjectTrust"),
+                            data.at("defaultProjectTrust"),
+                        ),
+                    displayName =
+                        data.optional("displayName") { value, path ->
+                            readBounded(value, path, ProtocolLimits.MAX_MACHINE_NAME_LENGTH)
+                        },
+                    knowsNewSessionAgent = "newSessionAgent" in data.json,
+                    newSessionAgent = data.nullable("newSessionAgent", ::readNewSessionAgent),
+                    worktreeFolder =
+                        data.nullable("worktreeFolder") { value, path ->
+                            readText(value, path, ProtocolLimits.MAX_PATH_LENGTH)
+                        },
+                    branchPrefix =
+                        data.optional("branchPrefix") { value, path ->
+                            readBounded(value, path, ProtocolLimits.MAX_PATH_LENGTH)
+                        },
+                    branchNaming = data.optional("branchNaming", ::readBranchNaming),
+                    branchInstructions =
+                        data.optional("branchInstructions") { value, path ->
+                            readBounded(value, path, ProtocolLimits.MAX_PATH_LENGTH)
+                        },
+                    continueAfterLimit = data.optional("continueAfterLimit", ::readBoolean),
+                    snoozeUntilLimit = data.optional("snoozeUntilLimit", ::readBoolean),
+                    promptSuggestions = data.optional("promptSuggestions", ::readBoolean),
+                    worktreeSweep = data.optional("worktreeSweep", ::readBoolean),
+                    worktreeIdleDays =
+                        data.optional("worktreeIdleDays") { value, path ->
+                            readCount(value, path)
+                                .also {
+                                    if (it !in 1..365) invalid(path, "expected 1 to 365 days")
+                                }
+                                .toInt()
+                        },
+                    agentPreferences = data.optional("agentPreferences", ::readAgentPreferences),
+                )
+            },
+        "mcp" to { data -> EntityData.Mcp(data.list("servers", read = ::readMcpServer)) },
+    )
+
+internal fun readProject(data: Fields) =
+    EntityData.Project(
+        name = data.text("name", ProtocolLimits.MAX_PROJECT_NAME_LENGTH),
+        path = data.text("path", ProtocolLimits.MAX_PATH_LENGTH),
+        trust = data.optional("trust", ::readProjectTrust),
+        variables =
+            data.optional("env") { _, _ ->
+                data.list("env", max = MAX_PROJECT_VARIABLES) { variable ->
+                    variable.string("name").also {
+                        if (!validEnvName(it))
+                            invalid(variable.at("name"), "expected a variable name")
+                    }
+                }
+            } ?: emptyList(),
+    )
+
+internal fun readSession(data: Fields): EntityData.Session {
+    val agent = data.string("agent")
+    if (!agentId.matches(agent) || agent.length > ProtocolLimits.MAX_AGENT_ID_LENGTH) {
+        invalid(
+            data.at("agent"),
+            "expected a lowercase ASCII word of at most ${ProtocolLimits.MAX_AGENT_ID_LENGTH} characters",
+        )
+    }
+    val state = data.string("state")
+    val archived = data.nullable("archivedAt", ::readCount)
+    return EntityData.Session(
+        unread = "unread" in data.json && data.boolean("unread"),
+        fast = "fast" in data.json && data.boolean("fast"),
+        ultracode = "ultracode" in data.json && data.boolean("ultracode"),
+        worktree =
+            data.nullable("worktree") { value, path ->
+                val state = Fields(readObject(value, path), path).string("state")
+                WorktreeState.entries.find { it.wire == state } ?: WorktreeState.MISSING
+            },
+        archivedAt = archived,
+        pullRequest =
+            data.nullable("pullRequest") { _, _ -> readSessionPull(data.fields("pullRequest")) },
+        pinnedAt = data.nullable("pinnedAt", ::readCount).takeIf { archived == null },
+        snoozedUntil = data.nullable("snoozedUntil", ::readCount).takeIf { archived == null },
+        project = data.text("project", ProtocolLimits.MAX_ENTITY_ID_LENGTH),
+        agent = agent,
+        title = data.string("title"),
+        state = SessionState.entries.firstOrNull { it.wire == state } ?: SessionState.IDLE,
+        created = data.count("created"),
+        lastActivity = data.count("lastActivity"),
+        request = data.nullable("request", ::readSessionRequest),
+        mode =
+            data.optional("mode") { value, path ->
+                readText(value, path, ProtocolLimits.MAX_MODE_ID_LENGTH)
+            },
+        hold =
+            data.nullable("hold") { value, path ->
+                val hold = Fields(readObject(value, path), path)
+                SessionHold(
+                    hold.text("reason", ProtocolLimits.MAX_HOLD_REASON_LENGTH),
+                    hold.count("until"),
+                )
+            },
+        model = data.nullable("model", ::readModelId),
+        thinkingLevel = data.nullable("thinkingLevel", ::readLevelId),
+        context =
+            data.nullable("context") { value, path ->
+                val context = Fields(readObject(value, path), path)
+                val limit = context.count("limit")
+                if (limit == 0L) invalid(context.at("limit"), "expected a positive limit")
+                SessionContext(context.count("used"), limit)
+            },
+        queue =
+            data.optional("queue") { value, path ->
+                val queue = Fields(readObject(value, path), path)
+                SessionQueue(queue.count("count"), queue.count("version"))
+            },
+        suggestion =
+            data.optional("suggestion") { value, path ->
+                readText(value, path, MAX_PROMPT_SUGGESTION_LENGTH)
+            },
+    )
+}
+
+private fun readSessionRequest(value: JsonElement, path: String): SessionRequest {
+    val request = Fields(readObject(value, path), path)
+    val id = request.string("id")
+    if (!requestId.matches(id)) {
+        invalid(
+            request.at("id"),
+            "expected 1 to ${ProtocolLimits.MAX_REQUEST_ID_LENGTH} ASCII letters, digits and hyphens",
+        )
+    }
+    return SessionRequest(
+        id = id,
+        kind = request.text("kind", ProtocolLimits.MAX_REQUEST_KIND_LENGTH),
+        at = request.count("at"),
+        seq = request.count("seq"),
+    )
+}
+
+private fun readProjectTrust(value: JsonElement, path: String): ProjectTrust {
+    val trust = readText(value, path, ProtocolLimits.MAX_PROJECT_TRUST_LENGTH)
+    return ProjectTrust.entries.firstOrNull { it.wire == trust } ?: ProjectTrust.ASK
+}
+
+private fun readEntities(value: JsonElement, path: String): List<Entity> =
+    readArray(value, path).mapIndexedNotNull { index, element ->
+        try {
+            val entity = Fields(readObject(element, "$path[$index]"), "$path[$index]")
+            val kind = entity.string("kind")
+            val id = entity.text("id", ProtocolLimits.MAX_ENTITY_ID_LENGTH)
+            val seq = entity.count("seq")
+            val data = entity.fields("data")
+            entityDataReaders[kind]?.let { read -> Entity(id, seq, read(data)) }
+        } catch (_: JsonReadException) {
+            null
+        }
+    }
+
+internal fun readDirectorySubscribeResult(result: Fields) =
+    DirectorySubscribeResult(
+        epoch = result.text("epoch", ProtocolLimits.MAX_EPOCH_LENGTH),
+        seq = result.count("seq"),
+        reset = result.boolean("reset"),
+        entities = readEntities(result.required("entities"), result.at("entities")),
+    )
+
+internal fun readDirectoryChange(data: Fields): DirectoryChange {
+    val change =
+        DirectoryChange(
+            epoch = data.text("epoch", ProtocolLimits.MAX_EPOCH_LENGTH),
+            previous = data.count("previous"),
+            seq = data.count("seq"),
+            entities = readEntities(data.required("entities"), data.at("entities")),
+        )
+    if (change.seq <= change.previous) invalid(data.at("seq"), "expected seq to be above previous")
+    return change
+}
+
+internal fun directorySubscribeParams(cursor: Cursor?): JsonObject = buildJsonObject {
+    if (cursor != null) {
+        put(
+            "cursor",
+            buildJsonObject {
+                put("epoch", cursor.epoch)
+                put("seq", cursor.seq)
+            },
+        )
+    }
+}
+
+/** A state this version does not know is read as [MISSING]. */
+enum class WorktreeState(val wire: String) {
+    READY("ready"),
+    MISSING("missing"),
+    REMOVED("removed"),
+}
+
+/** [name] and [provider] are what to show while the agent's list of models is not loaded. */
+data class FavoriteModel(
+    val agent: String,
+    val model: String,
+    val name: String,
+    val provider: String? = null,
+)
+
+private fun readFavorite(f: Fields) =
+    FavoriteModel(
+        f.string("agent").also {
+            if (!agentId.matches(it) || it.length > ProtocolLimits.MAX_AGENT_ID_LENGTH)
+                invalid(f.at("agent"), "invalid agent id")
+        },
+        readModelId(f.required("model"), f.at("model")),
+        f.text("name", ProtocolLimits.MAX_MODEL_NAME_LENGTH),
+        f.optional("provider") { value, path ->
+            readText(value, path, ProtocolLimits.MAX_MODEL_NAME_LENGTH)
+        },
+    )

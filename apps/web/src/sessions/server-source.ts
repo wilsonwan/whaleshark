@@ -1,0 +1,1793 @@
+import { createForgeServerSource } from "../forge/server-source";
+import { createProjectIcons } from "../projects/icon-store";
+import { browserKey, createFavorites } from "../new-session/favorites";
+import { createSchedules } from "../schedules/source";
+import {
+  signIn,
+  stale,
+  outcome as mcpOutcome,
+  uncertain,
+  type Target,
+  type Bridge,
+  type Directory,
+} from "../mcp/source";
+import type { FollowSlots } from "./follow-slots";
+import { noMachine } from "../desktop/server";
+import { serverClones } from "./server-clones";
+import type {
+  Cursor,
+  DirectoryChanged,
+  Entity,
+  MachineEntity,
+  MethodName,
+  Params,
+  Result,
+  SessionEntity,
+  TimelineChanged,
+} from "@whaleshark/protocol";
+import {
+  methods,
+  errorCode,
+  maxBranchHintCharacters,
+  maxArchivedPageSessions,
+  maxArchivedQueryLength,
+  maxGetSessions,
+  sessionsStopSubagentParamsSchema,
+  settingsEntityId,
+} from "@whaleshark/protocol";
+import type {
+  DesktopServer,
+  RequestOptions,
+  RequestOutcome,
+  ServerEventMessage,
+  ServerState,
+} from "../desktop/server";
+import { receiveNotifications } from "../notifications/receive";
+import { requestClosedText, type Request, type SummaryKind } from "../requests/model";
+import type { TimelineItem } from "../timeline/model";
+import {
+  compareArchived,
+  drawerSessions,
+  keepIdentity,
+  maxEmptyPages,
+  maxHeldArchived,
+  maxSearchResults,
+  placeOf,
+  type ArchivedPlace,
+} from "./archived";
+import type {
+  Agent,
+  AgentState,
+  ArchivedList,
+  ConnectionStatus,
+  MachineSettings,
+  SessionSource,
+  SetupEvent,
+  SourceChange,
+  SourceState,
+  StartOutcome,
+  StartRequest,
+  TimelineListener,
+} from "./data";
+import { noArchived, noCapabilities } from "./data";
+import type { PlanStep, Project, Session, SessionState } from "./model";
+import {
+  alreadySentText,
+  appFailures,
+  checkName,
+  checkPath,
+  checkTitle,
+  expiredAttachmentText,
+  failed,
+  failureTexts,
+  ok,
+  type Failure,
+  type Outcome,
+} from "./project-actions";
+import { machineSettingsError, projectSettingsError, startFailure } from "./worktree-actions";
+import { requestDetails, timelineItem } from "./server-items";
+
+export const requestMissingText = "The details of this request could not be found.";
+
+export const requestUnshowableText = "This request needs a newer version of the app.";
+
+export const maxDetailFetches = 4;
+
+/**
+  How long the main process waits for a call that reads an agent's models, which the server may
+  take 30 seconds over, and for a switch of model, which may follow that listing with 10 seconds
+  more.
+*/
+export const modelCallTimeoutMs = 60_000;
+
+/** The wait before subscribing again after a subscription that failed on a live connection. */
+export const subscribeRetryMs = 5000;
+
+export const unknownAgentRetryMs = 10_000;
+
+export const maxAwaitedStarts = 8;
+
+export const archivedChangedText = "The server's sessions changed while it answered. Try again.";
+
+export interface ServerSource extends SessionSource {
+  readonly cursor: Cursor | undefined;
+  /** Stops for good: nothing more is sent or reported, and every later call fails. */
+  close(): void;
+}
+
+type DirectoryEvent = Extract<ServerEventMessage, { kind: "event" }>;
+
+const connectionGone = (outcome: RequestOutcome) =>
+  outcome.outcome === "failure" &&
+  (outcome.reason === "connection_lost" || outcome.reason === "not_connected");
+
+const sessionStates: Readonly<Record<string, Exclude<SessionState, "needs-you">>> = {
+  idle: "idle",
+  working: "working",
+  done: "done",
+  stopped: "stopped",
+  error: "error",
+};
+
+const summaryKinds: readonly string[] = ["approval", "question", "trust", "secret"];
+
+const agentStates: Readonly<Record<string, AgentState>> = {
+  ready: "ready",
+  missing: "missing",
+  outdated: "outdated",
+  "signed-out": "signed-out",
+  unknown: "unknown",
+};
+
+const planStates: readonly string[] = ["todo", "doing", "done"];
+
+function planStep(step: { text: string; state: string }): PlanStep {
+  return {
+    text: step.text,
+    state: planStates.includes(step.state) ? (step.state as PlanStep["state"]) : "todo",
+  };
+}
+
+function sessionOf(
+  { id, data }: Pick<SessionEntity, "id" | "data">,
+  agentName: string,
+  machine: string,
+): Session {
+  const fields = {
+    id,
+    machine,
+    project: data.project,
+    ...(data.parent !== undefined && { parent: data.parent }),
+    ...(data.limitWait && { limitWait: data.limitWait }),
+    ...(data.schedule && { schedule: data.schedule }),
+    ...(data.startedBy !== undefined && { startedBy: data.startedBy }),
+    agent: data.agent,
+    agentName,
+    mode: data.mode ?? null,
+    title: data.title,
+    unread: data.unread ?? false,
+    pinnedAt: data.pinnedAt ?? null,
+    snoozedUntil: data.snoozedUntil ?? null,
+    archivedAt: data.archivedAt ?? null,
+    lastActivity: data.lastActivity,
+    queue: data.queue ?? { count: 0, version: 0 },
+    model: data.model ?? null,
+    thinkingLevel: data.thinkingLevel ?? null,
+    ...(data.fast && { fast: true }),
+    ...(data.ultracode && { ultracode: true }),
+    context: data.context ?? null,
+    ...(data.plan && { plan: data.plan.map(planStep) }),
+    ...(data.suggestion && { suggestion: data.suggestion }),
+    hold: data.hold ?? null,
+    worktree: data.worktree ?? null,
+    pullRequest: data.pullRequest ?? null,
+  };
+  if (data.state === "needs-you") {
+    if (!data.request) return { ...fields, state: "working" };
+    const { id: request, kind, at, seq } = data.request;
+    const known = (summaryKinds.includes(kind) ? kind : "unknown") as SummaryKind;
+    return { ...fields, state: "needs-you", request: { id: request, kind: known, at, seq } };
+  }
+  return {
+    ...fields,
+    state: Object.hasOwn(sessionStates, data.state) ? sessionStates[data.state]! : "idle",
+  };
+}
+
+type ListedAgent = Result<"agents.list">["agents"][number];
+
+function agentOf({
+  id,
+  name,
+  state,
+  version,
+  message,
+  permissionModes,
+  setup,
+  tools,
+  capabilities,
+}: ListedAgent): Agent {
+  return {
+    id,
+    name,
+    state: Object.hasOwn(agentStates, state) ? agentStates[state]! : "unknown",
+    version,
+    message,
+    ...(setup && { setup }),
+    ...(tools !== undefined && { tools }),
+    modes: permissionModes ?? null,
+    capabilities: capabilities
+      ? {
+          relayedServers: capabilities.relayedServers ?? false,
+          steer: capabilities.steer,
+          models: capabilities.models,
+          compact: capabilities.compact,
+          contextUsage: capabilities.contextUsage,
+          commands: capabilities.commands,
+          images: capabilities.images,
+          files: capabilities.files,
+          audio: capabilities.audio ?? false,
+          limits: capabilities.limits ?? false,
+          limitStop: capabilities.limitStop ?? false,
+          spendReset: capabilities.spendReset ?? false,
+          subagents: capabilities.subagents ?? false,
+          stopSubagent: capabilities.stopSubagent ?? false,
+        }
+      : noCapabilities,
+  };
+}
+
+type SearchResult = Outcome<readonly Session[]> | null;
+
+function failureOf(outcome: Exclude<RequestOutcome, { outcome: "result" }>): Failure {
+  if (outcome.outcome === "failure") return { message: appFailures[outcome.reason] };
+  const message =
+    outcome.code === "request_closed"
+      ? requestClosedText
+      : (failureTexts[outcome.code] ?? outcome.message);
+  return { message, code: outcome.code };
+}
+
+function secretAnswerOutcome(outcome: RequestOutcome<"sessions.answer">): Outcome<void> {
+  if (outcome.outcome === "result") return ok(undefined);
+  if (outcome.outcome === "failure" || outcome.code === errorCode.requestClosed)
+    return { ok: false, failure: failureOf(outcome) };
+  if (outcome.code === errorCode.invalidParams)
+    return failed("The secret answer is invalid.", outcome.code);
+  return failed("The server could not take this answer.");
+}
+
+function cutQuery(text: string): string {
+  return Array.from(text).slice(0, maxArchivedQueryLength).join("");
+}
+
+interface Follow {
+  release?: () => void;
+  listeners: Set<TimelineListener>;
+  cursor: Cursor | undefined;
+  generation: number;
+  state: "idle" | "subscribing" | "current";
+  held: TimelineChanged[];
+  retryTimer: ReturnType<typeof setTimeout> | undefined;
+  seen: Cursor | undefined;
+  marked: Cursor | undefined;
+  marking: Promise<Outcome<void>> | undefined;
+}
+
+const sameCursor = (a: Cursor, b: Cursor | undefined) => a.epoch === b?.epoch && a.seq === b.seq;
+
+export function createServerSource(
+  server: DesktopServer,
+  localServer = true,
+  slots?: FollowSlots,
+  owner = "local",
+  bridge?: Bridge,
+): ServerSource {
+  let closed = false;
+  let state: ServerState = localServer
+    ? { state: "connecting", socket: "", machine: owner }
+    : noMachine;
+  let machine: string | undefined;
+  let connection: number | undefined;
+  let cursor: Cursor | undefined;
+  let machines = new Map<string, MachineEntity>();
+  let projects = new Map<string, Project>();
+  let sessions = new Map<string, Session>();
+  const versions = new Map<string, { epoch: string; seq: number }>();
+  const used = new Set<string>();
+  let retained = new Set<string>();
+  let found = new Set<string>();
+  let awaited: string[] = [];
+  let settings: MachineSettings | null = null;
+  let archivedCount: number | null = null;
+  let end: ArchivedPlace | null | undefined;
+  let pagesLoading = false;
+  let pagesFailure: Failure | null = null;
+  let pagesGeneration = 0;
+  let archived: ArchivedList = noArchived;
+  let askingArchived = false;
+  const archivedTurns: (() => void)[] = [];
+  let searching = false;
+  let searchToken = 0;
+  let searchWaiting:
+    | { text: string; token: number; resolve: (result: SearchResult) => void }
+    | undefined;
+  let getQueue: string[] = [];
+  let getting: { generation: number; batch: string[] } | undefined;
+  const references = new Map<string, { count: number; listeners: Set<() => void> }>();
+  const pendingReferences = new Set<string>();
+  let getGeneration = 0;
+  let epochAsked: string | undefined;
+  let names = new Map<string, string>();
+  const setupListeners = new Set<(event: SetupEvent) => void>();
+  let listing: { on: number | undefined; result: Promise<Outcome<readonly Agent[]>> } | undefined;
+  let listings = 0;
+  let namedBy = 0;
+  let askedForUnknown = -Infinity;
+  const details = new Map<string, { request: string; result: Promise<Outcome<Request>> }>();
+  let fetching = 0;
+  const waiting: (() => void)[] = [];
+  let mcp: Directory | undefined;
+  let data: SourceState | undefined;
+  let live = false;
+  let tooOld = false;
+  let subscription = 0;
+  let subscribing = false;
+  let syncFailed = false;
+  let held: ServerEventMessage[] = [];
+  let heldBytes = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let status: ConnectionStatus = currentStatus();
+  let stateSeen = false;
+  const dataListeners = new Set<(change: SourceChange) => void>();
+  const connectionListeners = new Set<() => void>();
+  const unanswered = new Set<() => void>();
+
+  function ask<M extends MethodName>(
+    method: M,
+    params: Params<M>,
+    options?: RequestOptions,
+  ): Promise<RequestOutcome<M>> {
+    return onMachine<M>(() => server.request(method, params, options));
+  }
+
+  function onMachine<M extends MethodName>(
+    run: () => Promise<RequestOutcome<M>>,
+  ): Promise<RequestOutcome<M>> {
+    if (closed || state.state === "no-machine")
+      return Promise.resolve({ outcome: "failure", reason: "not_connected" });
+    return new Promise((resolve, reject) => {
+      const lose = () => resolve({ outcome: "failure", reason: "connection_lost" });
+      unanswered.add(lose);
+      run()
+        .then(resolve, reject)
+        .finally(() => unanswered.delete(lose));
+    });
+  }
+
+  const schedules = createSchedules(ask);
+  const icons = createProjectIcons((params) => ask("projects.icon", params));
+  const favorites = createFavorites(ask, browserKey(owner));
+  const notifications = receiveNotifications(
+    () => ask("notifications.subscribe", {}),
+    (id) => sessions.has(id),
+    subscribeRetryMs,
+  );
+
+  const isKept = (id: string) => retained.has(id) || found.has(id);
+
+  function currentStatus(): ConnectionStatus {
+    const machine = machines.values().next().value;
+    return {
+      source: "server",
+      state,
+      machine: machine?.data.name ?? null,
+      ...(machine?.data.hostName !== undefined && { hostName: machine.data.hostName }),
+      ...(machine?.data.icon !== undefined && { icon: machine.data.icon }),
+      ...(machine?.data.detectedIcon !== undefined && { detectedIcon: machine.data.detectedIcon }),
+      live,
+      tooOld,
+      ...(syncFailed && { syncFailed }),
+    };
+  }
+
+  function notifyConnection() {
+    const next = currentStatus();
+    schedules.sync(next);
+    icons.sync(next);
+    favorites.sync(next);
+    if (JSON.stringify(next) === JSON.stringify(status)) return;
+    status = next;
+    for (const listener of connectionListeners) listener();
+  }
+
+  const follows = new Map<string, Follow>();
+
+  const nameOf = (agent: string) => names.get(agent) ?? agent;
+
+  function touch(id: string) {
+    used.delete(id);
+    used.add(id);
+  }
+
+  function forget(id: string) {
+    sessions.delete(id);
+    notifications.forget(id);
+    versions.delete(id);
+    used.delete(id);
+    details.delete(id);
+  }
+
+  function hold(entity: SessionEntity, epoch: string): Session | undefined {
+    const version = versions.get(entity.id);
+    if (version?.epoch === epoch && version.seq > entity.seq) return undefined;
+    versions.set(entity.id, { epoch, seq: entity.seq });
+    touch(entity.id);
+    awaited = awaited.filter((id) => id !== entity.id);
+    const session = sessionOf(entity, nameOf(entity.data.agent), state.machine ?? "local");
+    const before = sessions.get(session.id);
+    if (JSON.stringify(before) === JSON.stringify(session)) return undefined;
+    sessions.set(session.id, session);
+    if (before?.request && before.request.id !== session.request?.id) details.delete(session.id);
+    return session;
+  }
+
+  function holdAll(entities: readonly SessionEntity[], epoch: string): Session[] {
+    return entities.flatMap((entity) => hold(entity, epoch) ?? []);
+  }
+
+  function apply(
+    entities: readonly Entity[],
+    epoch: string,
+  ): Pick<
+    SourceChange,
+    | "projects"
+    | "sessions"
+    | "settings"
+    | "mcp"
+    | "removedProjects"
+    | "removedOnServer"
+    | "removedSessions"
+  > {
+    schedules.apply(entities);
+    favorites.apply(entities);
+    const previousMcp = mcp;
+    const changedProjects: Project[] = [];
+    const changedSessions: Session[] = [];
+    const removedProjects: string[] = [];
+    const removedSessions: string[] = [];
+    let changedSettings: MachineSettings | undefined;
+    for (const entity of entities) {
+      if (entity.kind === "machine") machines.set(entity.id, entity);
+      else if (entity.kind === "mcp" && entity.id === "machine") mcp = entity.data;
+      else if (entity.kind === "project") {
+        const { data } = entity;
+        if ("removed" in data) {
+          projects.delete(entity.id);
+          removedProjects.push(entity.id);
+          for (const [id, session] of sessions) {
+            if (session.project !== entity.id) continue;
+            forget(id);
+            removedSessions.push(id);
+          }
+          continue;
+        }
+        const { name, path } = data;
+        if (typeof name !== "string" || typeof path !== "string") continue;
+        const project = {
+          machine: state.machine ?? "local",
+          id: entity.id,
+          name,
+          path,
+          trust: data.trust ?? null,
+          ...(data.env ? { env: data.env } : {}),
+        };
+        const before = projects.get(project.id);
+        if (JSON.stringify(before) === JSON.stringify(project)) continue;
+        projects.set(project.id, project);
+        changedProjects.push(project);
+      } else if (entity.kind === "session") {
+        const session = hold(entity, epoch);
+        if (session) changedSessions.push(session);
+      } else if (entity.kind === "settings" && entity.id === settingsEntityId) {
+        const {
+          defaultPermissionMode,
+          defaultProjectTrust,
+          newSessionAgent,
+          worktreeFolder,
+          branchPrefix,
+          branchNaming,
+          branchInstructions,
+          displayName,
+          displayIcon,
+          worktreeIdleDays,
+          allowPortForwardStreams,
+          agentSettingsAccess,
+          agentAnswerScope,
+          subagentDepth,
+          subagentsRunning,
+          subagentFailures,
+          worktreeSweep,
+          priceOverrides,
+          continueAfterLimit,
+          snoozeUntilLimit,
+          agentPreferences,
+          promptSuggestions,
+        } = entity.data;
+        const next = {
+          defaultPermissionMode,
+          defaultProjectTrust,
+          ...(newSessionAgent !== undefined && { newSessionAgent }),
+          ...(worktreeFolder !== undefined && { worktreeFolder }),
+          ...(branchPrefix !== undefined && { branchPrefix }),
+          ...(branchNaming !== undefined && { branchNaming }),
+          ...(branchInstructions !== undefined && { branchInstructions }),
+          ...(displayName !== undefined && { displayName }),
+          ...(displayIcon !== undefined && { displayIcon }),
+          ...(worktreeIdleDays !== undefined && { worktreeIdleDays }),
+          ...(allowPortForwardStreams !== undefined && { allowPortForwardStreams }),
+          ...(agentSettingsAccess !== undefined && { agentSettingsAccess }),
+          ...(agentAnswerScope !== undefined && { agentAnswerScope }),
+          ...(subagentDepth !== undefined && { subagentDepth }),
+          ...(subagentsRunning !== undefined && { subagentsRunning }),
+          ...(subagentFailures !== undefined && { subagentFailures }),
+          ...(worktreeSweep !== undefined && { worktreeSweep }),
+          ...(priceOverrides && { priceOverrides }),
+          ...(continueAfterLimit !== undefined && { continueAfterLimit }),
+          ...(agentPreferences !== undefined && { agentPreferences }),
+          ...(snoozeUntilLimit !== undefined && { snoozeUntilLimit }),
+          ...(promptSuggestions !== undefined && { promptSuggestions }),
+        };
+        if (JSON.stringify(settings) !== JSON.stringify(next)) changedSettings = next;
+        settings = next;
+      }
+    }
+    return {
+      ...(previousMcp !== mcp && { mcp }),
+      projects: changedProjects.filter((project) => projects.has(project.id)),
+      sessions: changedSessions.filter((session) => sessions.has(session.id)),
+      removedProjects,
+      ...(removedProjects.length > 0 && { removedOnServer: removedProjects }),
+      removedSessions,
+      ...(changedSettings && { settings: changedSettings }),
+    };
+  }
+
+  function letGoOfLongestUnused(): string[] {
+    let count = 0;
+    for (const session of sessions.values()) if (session.archivedAt !== null) count++;
+    if (count <= maxHeldArchived) return [];
+    const removed: string[] = [];
+    const shown = drawerSessions(sessions.values(), end);
+    const inDrawer = new Set(shown.map((session) => session.id));
+    for (const id of used) {
+      if (count <= maxHeldArchived) break;
+      if (sessions.get(id)?.archivedAt == null || isKept(id) || inDrawer.has(id)) continue;
+      forget(id);
+      removed.push(id);
+      count--;
+    }
+    let cut = shown.length;
+    while (count > maxHeldArchived && cut > 0) {
+      const { id } = shown[--cut]!;
+      if (isKept(id)) continue;
+      forget(id);
+      removed.push(id);
+      count--;
+    }
+    if (cut < shown.length) end = cut > 0 ? placeOf(shown[cut - 1]!) : undefined;
+    return removed;
+  }
+
+  function askForUnknownAgents(arrived: readonly Session[]) {
+    if (connection === undefined || arrived.every((session) => names.has(session.agent))) return;
+    if (Date.now() - askedForUnknown < unknownAgentRetryMs) return;
+    askedForUnknown = Date.now();
+    void listAgents();
+  }
+
+  const isFull = (shown: readonly Session[]) =>
+    shown.length > maxHeldArchived - maxArchivedPageSessions;
+
+  function report(change: Omit<SourceChange, "archivedCount" | "archived">, first = false) {
+    if (closed) return;
+    const evicted = letGoOfLongestUnused();
+    const machine = machines.values().next().value;
+    const count = machine?.data.archivedSessions ?? null;
+    const shown = drawerSessions(sessions.values(), end);
+    const list = keepIdentity(archived, {
+      sessions: shown,
+      next: end,
+      loaded: end !== undefined,
+      more: end !== null,
+      full: end !== null && isFull(shown),
+      loading: pagesLoading,
+      failure: pagesFailure,
+    });
+    const full: SourceChange = {
+      ...change,
+      sessions: change.sessions.filter((session) => sessions.has(session.id)),
+      removedSessions: [...change.removedSessions, ...evicted],
+      ...(count !== archivedCount && { archivedCount: count }),
+      ...(list !== archived && { archived: list }),
+    };
+    archivedCount = count;
+    archived = list;
+    const empty =
+      full.projects.length === 0 &&
+      full.sessions.length === 0 &&
+      full.mcp === undefined &&
+      full.settings === undefined &&
+      full.removedProjects.length === 0 &&
+      full.removedSessions.length === 0 &&
+      full.archivedCount === undefined &&
+      full.archived === undefined;
+    if (!first && (empty || data === undefined)) return;
+    data = {
+      machines: [],
+      ...(mcp && { mcp }),
+      projects: [...projects.values()],
+      sessions: [...sessions.values()],
+      settings,
+      archivedCount,
+      archived,
+    };
+    for (const listener of dataListeners) listener(full);
+    askForUnknownAgents(full.sessions);
+  }
+
+  const noChange = { projects: [], sessions: [], removedProjects: [], removedSessions: [] };
+
+  function deliver(follow: Follow, send: (listener: TimelineListener) => void) {
+    for (const listener of follow.listeners) send(listener);
+  }
+
+  function followTimeline(session: string, follow: Follow) {
+    clearTimeout(follow.retryTimer);
+    if (connection === undefined || closed) return;
+    const generation = ++follow.generation;
+    const on = connection;
+    follow.state = "subscribing";
+    follow.held = [];
+    const { cursor } = follow;
+    follow.release?.();
+    const params = cursor ? { session, cursor } : { session };
+    const reply = slots?.start(() => server.request("timeline.subscribe", params));
+    follow.release = reply?.cancel;
+    void (reply ? reply.result : ask("timeline.subscribe", params)).then((outcome) => {
+      if (follows.get(session) !== follow || generation !== follow.generation) return;
+      follow.state = "idle";
+      const pending = follow.held;
+      follow.held = [];
+      if (outcome.outcome === "result" && outcome.connection === on) {
+        const { result } = outcome;
+        follow.state = "current";
+        follow.cursor = { epoch: result.epoch, seq: result.seq };
+        const items = result.items.map(timelineItem);
+        if (result.reset) {
+          follow.seen = undefined;
+          const page = { items, hasOlder: result.older };
+          deliver(follow, (listener) => listener.reload(page));
+        } else {
+          for (const item of items) deliver(follow, (listener) => listener.item(item));
+        }
+        for (const change of pending) {
+          judgeTimeline(session, follow, change);
+          if (generation !== follow.generation) break;
+        }
+        void sendSeen(session, follow);
+      } else if (outcome.outcome !== "error" && !connectionGone(outcome)) {
+        follow.retryTimer = setTimeout(() => followTimeline(session, follow), subscribeRetryMs);
+      }
+    });
+  }
+
+  function judgeTimeline(session: string, follow: Follow, change: TimelineChanged) {
+    if (follow.state === "subscribing") {
+      follow.held.push(change);
+      return;
+    }
+    const { cursor } = follow;
+    if (!cursor) return;
+    if (change.epoch !== cursor.epoch) return followTimeline(session, follow);
+    if (change.seq <= cursor.seq) return;
+    if (change.previous !== cursor.seq) return followTimeline(session, follow);
+    follow.cursor = { epoch: change.epoch, seq: change.seq };
+    const items: TimelineItem[] = change.items.map(timelineItem);
+    for (const item of items) deliver(follow, (listener) => listener.item(item));
+  }
+
+  function followAll() {
+    for (const [session, follow] of follows) followTimeline(session, follow);
+  }
+
+  function stopFollowing(follow: Follow) {
+    follow.generation++;
+    follow.release?.();
+    follow.state = "idle";
+    follow.held = [];
+    clearTimeout(follow.retryTimer);
+  }
+
+  function startOver() {
+    clones.disconnect(true);
+    notifications.reset();
+    icons.clear();
+    listing = undefined;
+    const removedProjects = [...projects.keys()];
+    const removedSessions = [...sessions.keys()];
+    const before = { settings, archivedCount, mcp };
+    for (const lose of unanswered) lose();
+    for (const id of removedSessions) forget(id);
+    awaited = [];
+    references.clear();
+    reset([]);
+    connection = undefined;
+    cursor = undefined;
+    names = new Map();
+    archivedCount = null;
+    for (const follow of follows.values()) {
+      follow.cursor = undefined;
+      follow.seen = undefined;
+    }
+    if (data === undefined) return;
+    data = undefined;
+    const change: SourceChange = {
+      projects: [],
+      sessions: [],
+      removedProjects,
+      removedSessions,
+      ...(before.mcp && { mcp: null }),
+      ...(before.settings !== null && { settings: null }),
+      ...(before.archivedCount !== null && { archivedCount: null }),
+      ...(archived !== noArchived && { archived: noArchived }),
+    };
+    for (const listener of dataListeners) listener(change);
+  }
+
+  function applyState(next: ServerState) {
+    if (closed) return;
+    if (
+      slots &&
+      connection !== undefined &&
+      (next.state !== "connected" || next.connection !== connection)
+    ) {
+      for (const lose of unanswered) lose();
+      for (const follow of follows.values()) follow.seen = undefined;
+    }
+    if (machine !== undefined && next.machine !== machine) startOver();
+    if (machine === next.machine && state.socket !== next.socket) {
+      clones.disconnect(true);
+      if (next.state === "connected" && next.connection === connection)
+        clones.connect(next.connection);
+    }
+    machine = next.machine ?? undefined;
+    state = next;
+    if (next.state !== "connected") syncFailed = false;
+    if (next.state === "connected") {
+      if (next.connection !== connection) {
+        connection = next.connection;
+        retryReferences();
+        live = false;
+        tooOld = false;
+        subscribe(true);
+        followAll();
+        void listAgents();
+        if (slots) clones.disconnect();
+        else clones.connect(next.connection);
+      }
+    } else {
+      clones.disconnect();
+      notifications.pause(true);
+      connection = undefined;
+      live = false;
+      subscription++;
+      subscribing = false;
+      held = [];
+      clearTimeout(retryTimer);
+      for (const follow of follows.values()) stopFollowing(follow);
+    }
+    notifyConnection();
+  }
+
+  function subscribe(newConnection = false) {
+    clearTimeout(retryTimer);
+    if (tooOld || connection === undefined) return;
+    notifications.pause(newConnection);
+    const generation = ++subscription;
+    const on = connection;
+    subscribing = true;
+    heldBytes = 0;
+    held = [];
+    if (live || syncFailed) {
+      syncFailed = false;
+      live = false;
+      notifyConnection();
+    }
+    void ask("directory.subscribe", cursor ? { cursor } : {}).then((outcome) => {
+      if (generation !== subscription) return;
+      subscribing = false;
+      const pending = held;
+      held = [];
+      if (outcome.outcome === "result" && outcome.connection === on) {
+        const { result } = outcome;
+        const before = { projects, sessions, settings, mcp };
+        if (result.reset) reset(result.entities);
+        const changed = apply(result.entities, result.epoch);
+        const removedOnServer = [
+          ...new Set([
+            ...(changed.removedOnServer ?? []),
+            ...[...before.projects.keys()].filter((id) => !projects.has(id)),
+          ]),
+        ];
+        if (mcp && mcp === before.mcp) {
+          mcp = { ...mcp };
+          changed.mcp = mcp;
+        }
+        cursor = { epoch: result.epoch, seq: result.seq };
+        live = true;
+        if (slots) clones.connect(on);
+        report(
+          {
+            ...changed,
+            ...(before.mcp && !mcp && { mcp: null }),
+            ...(before.settings !== null && settings === null && { settings: null }),
+            removedProjects: [...new Set([...changed.removedProjects, ...removedOnServer])],
+            ...(removedOnServer.length > 0 && { removedOnServer }),
+            removedSessions: [
+              ...new Set([
+                ...changed.removedSessions,
+                ...[...before.sessions.keys()].filter((id) => !sessions.has(id)),
+              ]),
+            ],
+          },
+          data === undefined,
+        );
+        notifyConnection();
+        void drainGets();
+        for (const event of pending) {
+          judge(event);
+          if (subscribing) break;
+        }
+        if (generation === subscription) notifications.ready(on, result.epoch);
+      } else if (outcome.outcome === "error" && outcome.code === "unknown_method") {
+        tooOld = true;
+        notifyConnection();
+      } else if (!connectionGone(outcome)) {
+        syncFailed = true;
+        notifyConnection();
+        retryTimer = setTimeout(subscribe, subscribeRetryMs);
+      }
+    });
+  }
+
+  function reset(entities: readonly Entity[]) {
+    schedules.apply([], true);
+    favorites.apply(entities, true);
+    const given = new Set(
+      entities.flatMap((entity) => (entity.kind === "session" ? entity.id : [])),
+    );
+    const kept = new Map<string, Session>();
+    for (const [id, session] of sessions) {
+      if (!given.has(id) && isKept(id)) kept.set(id, session);
+    }
+    for (const id of sessions.keys()) {
+      if (kept.has(id)) continue;
+      versions.delete(id);
+      used.delete(id);
+      if (!given.has(id)) notifications.forget(id);
+    }
+    machines = new Map();
+    projects = new Map();
+    sessions = kept;
+    mcp = undefined;
+    settings = null;
+    details.clear();
+    pagesGeneration++;
+    end = undefined;
+    pagesLoading = false;
+    pagesFailure = null;
+    getGeneration++;
+    getQueue = [...kept.keys(), ...awaited.filter((id) => !given.has(id))];
+    retryReferences();
+  }
+
+  function retryReferences() {
+    pendingReferences.clear();
+    for (const id of references.keys()) {
+      if (!sessions.has(id) && !getQueue.includes(id)) pendingReferences.add(id);
+    }
+  }
+
+  function staleReply(epoch: string, sentOn: string | undefined) {
+    if (cursor === undefined || sentOn !== cursor.epoch || epoch === epochAsked) return;
+    epochAsked = epoch;
+    if (!subscribing) subscribe();
+  }
+
+  function showReference(id: string, settled?: () => void) {
+    const entry = references.get(id) ?? { count: 0, listeners: new Set<() => void>() };
+    if (settled) entry.listeners.add(settled);
+    entry.count++;
+    references.set(id, entry);
+    const inFlight = getting?.generation === getGeneration && getting.batch.includes(id);
+    if (!sessions.has(id) && !inFlight && !getQueue.includes(id)) {
+      if (pendingReferences.size === 0) queueMicrotask(() => void drainGets());
+      pendingReferences.add(id);
+    }
+    return () => {
+      if (settled) entry.listeners.delete(settled);
+      if (--entry.count || references.get(id) !== entry) return;
+      references.delete(id);
+      pendingReferences.delete(id);
+    };
+  }
+
+  function finishReference(id: string) {
+    const listeners = references.get(id)?.listeners;
+    if (!listeners) return;
+    for (const listener of listeners) listener();
+    listeners.clear();
+  }
+
+  async function drainGets() {
+    if (closed || getting || !live) return;
+    const on = connection;
+    const generation = getGeneration;
+    const required = getQueue.splice(0, maxGetSessions);
+    const batch = [...required];
+    for (const id of pendingReferences) {
+      if (batch.length === maxGetSessions) break;
+      pendingReferences.delete(id);
+      if (!sessions.has(id)) batch.push(id);
+      else finishReference(id);
+    }
+    if (!batch.length) return;
+    getting = { generation, batch };
+    const sentOn = cursor?.epoch;
+    const outcome = await ask("sessions.get", { sessions: batch });
+    getting = undefined;
+    if (closed) return;
+    if (generation === getGeneration) {
+      settleGets(required, outcome, sentOn);
+      if (connection === on) for (const id of batch) finishReference(id);
+    }
+    if (!connectionGone(outcome) || connection !== on) void drainGets();
+  }
+
+  function settleGets(
+    required: readonly string[],
+    outcome: RequestOutcome<"sessions.get">,
+    sentOn: string | undefined,
+  ) {
+    if (connectionGone(outcome)) {
+      getQueue = [...required, ...getQueue];
+      for (const id of required) pendingReferences.delete(id);
+      return;
+    }
+    if (outcome.outcome !== "result") {
+      const ended = required.filter((id) => awaited.includes(id));
+      awaited = awaited.filter((id) => !ended.includes(id));
+      report({ ...noChange, removedSessions: ended });
+      return;
+    }
+    const { epoch, sessions: given, missing } = outcome.result;
+    if (epoch !== cursor?.epoch) return staleReply(epoch, sentOn);
+    const changed = holdAll(given, epoch);
+    const gone = missing.filter(
+      (id) => required.includes(id) && (sessions.has(id) || awaited.includes(id)),
+    );
+    for (const id of gone) forget(id);
+    awaited = awaited.filter((id) => !gone.includes(id));
+    report({ ...noChange, sessions: changed, removedSessions: gone });
+  }
+
+  async function askArchived(params: Params<"sessions.archived">) {
+    if (askingArchived) await new Promise<void>((resume) => archivedTurns.push(resume));
+    else askingArchived = true;
+    try {
+      const sentOn = cursor?.epoch;
+      const outcome = await ask("sessions.archived", params);
+      return { outcome, sentOn };
+    } finally {
+      const next = archivedTurns.shift();
+      if (next) next();
+      else askingArchived = false;
+    }
+  }
+
+  function loadArchived() {
+    if (pagesLoading || end === null) return;
+    if (isFull(drawerSessions(sessions.values(), end))) return;
+    pagesLoading = true;
+    pagesFailure = null;
+    report(noChange);
+    void loadPages(pagesGeneration);
+  }
+
+  async function loadPages(generation: number) {
+    for (let followed = 0; ; followed++) {
+      const { outcome, sentOn } = await askArchived(end ? { before: end } : {});
+      if (generation !== pagesGeneration) return;
+      if (outcome.outcome !== "result") {
+        pagesLoading = false;
+        pagesFailure = failureOf(outcome);
+        report(noChange);
+        return;
+      }
+      const { epoch, sessions: page, next } = outcome.result;
+      if (epoch !== cursor?.epoch) {
+        pagesLoading = false;
+        pagesFailure = { message: archivedChangedText };
+        report(noChange);
+        staleReply(epoch, sentOn);
+        return;
+      }
+      const changed = holdAll(page, epoch);
+      end = next;
+      const follow = page.length === 0 && next !== null && followed < maxEmptyPages;
+      if (!follow) pagesLoading = false;
+      report({ ...noChange, sessions: changed });
+      if (!follow) return;
+    }
+  }
+
+  function searchArchived(text: string): Promise<SearchResult> {
+    const token = ++searchToken;
+    const query = cutQuery(text.trim());
+    if (query === "") {
+      searchWaiting?.resolve(null);
+      searchWaiting = undefined;
+      return Promise.resolve(ok([]));
+    }
+    return new Promise((resolve) => {
+      if (!searching) return void runSearch(query, token, resolve);
+      searchWaiting?.resolve(null);
+      searchWaiting = { text: query, token, resolve };
+    });
+  }
+
+  async function runSearch(query: string, token: number, resolve: (result: SearchResult) => void) {
+    searching = true;
+    const { outcome, sentOn } = await askArchived({ query });
+    searching = false;
+    const next = searchWaiting;
+    searchWaiting = undefined;
+    if (next) void runSearch(next.text, next.token, next.resolve);
+    if (token !== searchToken) return resolve(null);
+    if (outcome.outcome !== "result") return resolve({ ok: false, failure: failureOf(outcome) });
+    const { epoch, sessions: matches } = outcome.result;
+    if (epoch !== cursor?.epoch) {
+      staleReply(epoch, sentOn);
+      return resolve(failed(archivedChangedText));
+    }
+    const taken = matches.slice(0, maxSearchResults);
+    found = new Set(taken.map((entity) => entity.id));
+    report({ ...noChange, sessions: holdAll(taken, epoch) });
+    resolve(
+      ok(
+        taken
+          .flatMap((entity) => sessions.get(entity.id) ?? [])
+          .filter((session) => session.archivedAt !== null)
+          .sort((a, b) => compareArchived(placeOf(a), placeOf(b))),
+      ),
+    );
+  }
+
+  function retain(ids: readonly string[]) {
+    retained = new Set(ids);
+    for (const id of ids) if (sessions.has(id)) touch(id);
+  }
+
+  function listAgents(fresh = false): Promise<Outcome<readonly Agent[]>> {
+    if (!fresh && listing && listing.on === connection) return listing.result;
+    const generation = ++listings;
+    const entry = {
+      on: connection,
+      result: call("agents.list", {}, ({ agents }) => agents.map(agentOf)).then((outcome) => {
+        if (listing === entry) listing = undefined;
+        if (outcome.ok && generation > namedBy) {
+          namedBy = generation;
+          nameAgents(outcome.value);
+        }
+        return outcome;
+      }),
+    };
+    listing = entry;
+    return entry.result;
+  }
+
+  function nameAgents(agents: readonly Agent[]) {
+    names = new Map(agents.map((agent) => [agent.id, agent.name]));
+    const renamed: Session[] = [];
+    for (const session of sessions.values()) {
+      const agentName = nameOf(session.agent);
+      if (agentName === session.agentName) continue;
+      const next = { ...session, agentName };
+      sessions.set(session.id, next);
+      renamed.push(next);
+    }
+    report({ ...noChange, sessions: renamed });
+  }
+
+  function judge(event: ServerEventMessage) {
+    if (connection === undefined) return;
+    if (event.kind === "event" && event.connection !== connection) return;
+    if (event.kind === "event" && event.name === "clones.changed")
+      return clones.changed(event.data.clones);
+    if (
+      event.kind === "event" &&
+      (event.name === "agents.setupChanged" || event.name === "agents.setupOutput")
+    ) {
+      for (const listener of setupListeners) listener(event);
+      return;
+    }
+    if (event.kind === "event" && event.name === "timeline.changed") {
+      const follow = follows.get(event.data.session);
+      if (follow) judgeTimeline(event.data.session, follow, event.data);
+      return;
+    }
+    if (event.kind === "event" && event.name === "notifications.sent")
+      return notifications.sent(event.data);
+    if (event.kind === "invalid") followAll();
+    if (tooOld) return;
+    if (subscribing) {
+      heldBytes += new TextEncoder().encode(JSON.stringify(event)).length;
+      if (held.length >= 1000 || heldBytes > 8 * 1024 * 1024) {
+        cursor = undefined;
+        return subscribe();
+      }
+      held.push(event);
+      return;
+    }
+    if (event.kind === "invalid") return subscribe();
+    if (event.name !== "directory.changed" || !cursor) return;
+    const change: DirectoryChanged = (event as DirectoryEvent & { name: "directory.changed" }).data;
+    if (change.epoch !== cursor.epoch) return subscribe();
+    if (change.seq <= cursor.seq) return;
+    if (change.previous !== cursor.seq) return subscribe();
+    const changed = apply(change.entities, change.epoch);
+    cursor = { epoch: change.epoch, seq: change.seq };
+    report(changed);
+    notifyConnection();
+  }
+
+  const clones = serverClones(ask, () => live);
+  const stopEvents = server.onEvent(judge);
+  const stopStates = server.onStateChange((next) => {
+    stateSeen = true;
+    applyState(next);
+  });
+  void server.getState().then((first) => {
+    if (!stateSeen) applyState(first);
+  });
+
+  async function call<M extends MethodName, T>(
+    method: M,
+    params: Params<M>,
+    value: (result: Result<M>) => T,
+    timeoutMs?: number,
+  ): Promise<Outcome<T>> {
+    const outcome = await ask(method, params, timeoutMs === undefined ? undefined : { timeoutMs });
+    return outcome.outcome === "result"
+      ? ok(value(outcome.result))
+      : (method === "sessions.switchAgent" ||
+            method === "usage.report" ||
+            method === "usage.limits" ||
+            method === "usage.spendReset") &&
+          outcome.outcome === "error"
+        ? failed(outcome.message, outcome.code)
+        : { ok: false, failure: failureOf(outcome) };
+  }
+
+  const cleanupPlan: SessionSource["cleanupPlan"] = async (signal) => {
+    const target = status;
+    const epoch = cursor?.epoch;
+    const plan = await call("worktrees.cleanupPlan", {}, (result) => result, 330_000);
+    if (!plan.ok) return plan;
+    const names = new Map<string, Pick<Session, "title" | "project">>();
+    const ids = new Set(
+      [...plan.value.proposed, ...plan.value.skipped].map((item) => item.session),
+    );
+    const missing = [...ids].filter((id) => !sessions.has(id));
+    while (missing.length && status === target && !signal?.aborted) {
+      const batch = missing.splice(0, maxGetSessions);
+      const reply = await ask("sessions.get", { sessions: batch });
+      if (reply.outcome !== "result" || reply.result.epoch !== epoch || cursor?.epoch !== epoch)
+        break;
+      for (const { id, data } of reply.result.sessions)
+        names.set(id, { title: data.title, project: data.project });
+    }
+    return status === target ? ok({ ...plan.value, names }) : failed(appFailures.connection_lost);
+  };
+
+  async function connectionCall<
+    M extends
+      | "sessions.stopSubagent"
+      | "agents.setupProviders"
+      | "agents.setupStart"
+      | "agents.setupInput"
+      | "agents.setupStop"
+      | "agents.setupRuns",
+    T,
+  >(
+    method: M,
+    params: Params<M>,
+    read: (result: Result<M>) => T,
+    receive?: (value: T) => void,
+  ): Promise<Outcome<T>> {
+    const on = connection;
+    const reply = await onMachine<M>(() =>
+      server.request(method, params).then((outcome) => {
+        if (outcome.outcome === "result" && on === connection && outcome.connection === on)
+          receive?.(read(outcome.result));
+        return outcome;
+      }),
+    );
+    if (on !== connection || (reply.outcome === "result" && reply.connection !== on))
+      return failed(appFailures.connection_lost);
+    if (reply.outcome === "error") return failed(reply.message, reply.code);
+    return reply.outcome === "result" ? ok(read(reply.result)) : failed(appFailures[reply.reason]);
+  }
+
+  const done = () => undefined;
+
+  async function markSeen(session: string): Promise<Outcome<void>> {
+    const follow = follows.get(session);
+    if (!follow?.cursor) return ok(undefined);
+    follow.seen = follow.cursor;
+    return sendSeen(session, follow);
+  }
+
+  function sendSeen(session: string, follow: Follow): Promise<Outcome<void>> {
+    if (follow.marking) return follow.marking;
+    if (!follow.seen || sameCursor(follow.seen, follow.marked)) {
+      return Promise.resolve(ok(undefined));
+    }
+    follow.marking = markUpToSeen(session, follow, follow.seen);
+    return follow.marking;
+  }
+
+  async function markUpToSeen(
+    session: string,
+    follow: Follow,
+    first: Cursor,
+  ): Promise<Outcome<void>> {
+    for (let sent = first; ; sent = follow.seen) {
+      const outcome = await call("sessions.markRead", { session, seq: sent.seq }, done);
+      if (outcome.ok) follow.marked = sent;
+      if (!follow.seen || sameCursor(follow.seen, sent)) {
+        follow.marking = undefined;
+        return outcome;
+      }
+    }
+  }
+
+  async function turn<T>(run: () => Promise<T>): Promise<T> {
+    if (fetching >= maxDetailFetches) await new Promise<void>((resume) => waiting.push(resume));
+    else fetching++;
+    try {
+      return await run();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else fetching--;
+    }
+  }
+
+  async function fetchDetails(session: string, seq: number, request: string) {
+    const outcome = await turn(() => ask("timeline.fetch", { session, before: seq + 1 }));
+    if (outcome.outcome === "error") {
+      return failed<Request>(
+        outcome.code === "request_closed" ? requestClosedText : outcome.message,
+        outcome.code,
+      );
+    }
+    if (outcome.outcome === "failure") return failed<Request>(appFailures[outcome.reason]);
+    const item = outcome.result.items.at(-1);
+    if (item?.kind !== "request" || item.request !== request) {
+      return failed<Request>(requestMissingText);
+    }
+    if (item.outcome !== "open") return failed<Request>(requestClosedText);
+    const shown = requestDetails(item.details);
+    return shown ? ok({ ...shown, id: request }) : failed<Request>(requestUnshowableText);
+  }
+
+  function requestDetailsOf(session: string, request: string): Promise<Outcome<Request>> {
+    const summary = sessions.get(session)?.request;
+    if (summary?.id !== request) return Promise.resolve(failed(requestClosedText));
+    const held = details.get(session);
+    if (held?.request === request) return held.result;
+    const entry = {
+      request,
+      result: fetchDetails(session, summary.seq, request).then((outcome) => {
+        if (!outcome.ok && details.get(session) === entry) details.delete(session);
+        return outcome;
+      }),
+    };
+    details.set(session, entry);
+    return entry.result;
+  }
+
+  const send: SessionSource["send"] = async (session, text, delivery, attachments) => {
+    const outcome = await call(
+      "sessions.send",
+      {
+        session,
+        text,
+        ...(delivery !== "start" && { delivery }),
+        ...(attachments?.length && { attachments }),
+      },
+      done,
+    );
+    if (outcome.ok || outcome.failure.code !== errorCode.notFound || !attachments?.length)
+      return outcome;
+    const { code, message } = outcome.failure;
+    if (message.startsWith("No session has the id ")) return outcome;
+    const attachment = attachments.find((id) => message.includes(JSON.stringify(id)));
+    return {
+      ok: false,
+      failure: { code, message: expiredAttachmentText, ...(attachment && { attachment }) },
+    };
+  };
+
+  async function startSession({
+    project,
+    agent,
+    text,
+    attachments,
+    mode,
+    model,
+    thinkingLevel,
+    fast,
+    ultracode,
+    worktree,
+    from,
+  }: StartRequest): Promise<StartOutcome> {
+    const startedOn = state.machine;
+    const on = connection;
+    const branch = worktree?.branch?.trim();
+    const request = worktree && {
+      base: worktree.base,
+      ...(branch
+        ? { branch }
+        : { hint: Array.from(text.trim()).slice(0, maxBranchHintCharacters).join("") }),
+    };
+    if (request) {
+      const failure = startFailure(request);
+      if (failure) return { outcome: "not-started", failure };
+    }
+    const started = await call(
+      "sessions.start",
+      {
+        project,
+        agent,
+        ...(request && { worktree: request }),
+        ...(mode !== null && { mode }),
+        ...(model !== null && { model }),
+        ...(thinkingLevel !== null && { thinkingLevel }),
+        ...(fast && { fast }),
+        ...(ultracode && { ultracode }),
+        ...(from && { from }),
+      },
+      (result) => result,
+      worktree ? 600_000 : model === null ? undefined : modelCallTimeoutMs,
+    );
+    if (!started.ok) return { outcome: "not-started", failure: started.failure };
+    const { session: entity, copied } = started.value;
+    const session = entity.id;
+    const created = { session, ...(copied && { copied }) };
+    if (state.machine !== startedOn || (worktree && on !== connection)) {
+      return { outcome: "not-sent", ...created, failure: { message: appFailures.connection_lost } };
+    }
+    if (!sessions.has(session)) awaited = [...awaited, session].slice(-maxAwaitedStarts);
+    if (worktree && !entity.data.worktree) {
+      return {
+        outcome: "not-sent",
+        ...created,
+        failure: {
+          message:
+            "The server started the session without a worktree. Your message was not sent into the project folder.",
+        },
+      };
+    }
+    const sent = await send(session, text, "start", attachments);
+    return sent.ok
+      ? { outcome: "started", ...created }
+      : { outcome: "not-sent", ...created, failure: sent.failure };
+  }
+
+  function currentMcp(target: Target) {
+    return (
+      !closed &&
+      live &&
+      connection !== undefined &&
+      state.machine === owner &&
+      status === target.connection &&
+      target.directory === mcp
+    );
+  }
+
+  async function discover<M extends "mcp.scanImports" | "mcp.importServers" | "mcp.repoFiles">(
+    target: Target,
+    method: M,
+    params: Params<M>,
+  ): Promise<Outcome<Result<M>>> {
+    const on = connection;
+    if (
+      !currentMcp(target) ||
+      !methods[method].params.safeParse(params).success ||
+      ("project" in params && !projects.has(params.project))
+    )
+      return failed(stale);
+    const lost = () =>
+      method === "mcp.importServers"
+        ? failed<Result<M>>(uncertain, "uncertain")
+        : failed<Result<M>>("Could not read the preview. It may be too large or unavailable.");
+    try {
+      const reply = await ask(method, params, { connection: on });
+      if (
+        closed ||
+        connection !== on ||
+        status !== target.connection ||
+        reply.outcome === "failure"
+      )
+        return lost();
+      if (reply.outcome === "error") {
+        if (reply.code === "not_found") return failed("This project is no longer available.");
+        if (reply.code === "unknown_method") return failed("Update the server on this connection.");
+        return failed("Request refused. The entries may be too large.");
+      }
+      if (reply.connection !== on) return lost();
+      return ok(reply.result);
+    } catch {
+      return lost();
+    }
+  }
+
+  return {
+    forge: (project) => createForgeServerSource(server, project),
+    get cursor() {
+      return cursor;
+    },
+    schedules,
+    favorites,
+    close() {
+      schedules.apply([], true);
+      closed = true;
+      connection = undefined;
+      live = false;
+      status = currentStatus();
+      schedules.sync(status);
+      icons.close();
+      favorites.sync(status);
+      for (const lose of unanswered) lose();
+      unanswered.clear();
+      setupListeners.clear();
+      clones.close();
+      notifications.pause(true);
+      stopStates();
+      stopEvents();
+      clearTimeout(retryTimer);
+      subscription++;
+      for (const follow of follows.values()) stopFollowing(follow);
+      follows.clear();
+    },
+    subscribeNotifications: (listener) => notifications.listen(listener),
+    getState: () => data,
+    projectIcon: icons.read,
+    watchProjectIcon: icons.watch,
+    ...clones.actions,
+    subscribe: (listener) => {
+      dataListeners.add(listener);
+      return () => {
+        dataListeners.delete(listener);
+      };
+    },
+    getConnection: () => status,
+    subscribeConnection: (listener) => {
+      connectionListeners.add(listener);
+      return () => {
+        connectionListeners.delete(listener);
+      };
+    },
+    retryConnection: () => {
+      if (closed) return;
+      if (syncFailed) subscribe();
+      else server.retry();
+    },
+    pin: (session) => call("sessions.pin", { session, pinned: true }, done),
+    unpin: (session) => call("sessions.pin", { session, pinned: false }, done),
+    rename: (session, title) => {
+      const checked = checkTitle(title);
+      if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
+      return call("sessions.rename", { session, title: checked.title }, done);
+    },
+    snooze: (session, until) => call("sessions.snooze", { session, until }, done),
+    wake: (session) => call("sessions.snooze", { session, until: null }, done),
+    archive: (session) => call("sessions.archive", { session, archived: true }, done),
+    unarchive: (session) => call("sessions.archive", { session, archived: false }, done),
+    markRead: (session) => call("sessions.markRead", { session }, done),
+    markUnread: (session) => call("sessions.markUnread", { session }, done),
+    markSeen,
+    loadArchived,
+    searchArchived,
+    retain,
+    showReference,
+    switchAgent: (session, agent) =>
+      call("sessions.switchAgent", { session, agent }, () => undefined, modelCallTimeoutMs),
+    listCommands: (session) => call("sessions.commands", { session }, (result) => result),
+    findFiles: (target, query) => call("files.find", { target, query }, (result) => result),
+    upload: async (name, bytes, signal) => {
+      const outcome = await onMachine<"attachments.upload">(() =>
+        server.upload({ name, size: bytes.byteLength }, bytes, signal),
+      );
+      return outcome.outcome === "result"
+        ? ok(outcome.result.attachment)
+        : { ok: false, failure: failureOf(outcome) };
+    },
+    uploadRecording: async (name, bytes, signal) => {
+      const outcome = await onMachine<"attachments.upload">(() =>
+        server.upload({ name, size: bytes.byteLength, audio: true }, bytes, signal),
+      );
+      return outcome.outcome === "result"
+        ? ok(outcome.result.attachment)
+        : { ok: false, failure: failureOf(outcome) };
+    },
+    readRecording: (id) =>
+      call("attachments.read", { id }, ({ data }) =>
+        Uint8Array.from(atob(data), (char) => char.charCodeAt(0)),
+      ),
+    send,
+    queue: (session) =>
+      call("sessions.queue", { session }, ({ entries }) =>
+        entries.map(({ id, kind, text, at, attachments, from }) => ({
+          id,
+          kind: kind === "steer" || kind === "follow-up" ? kind : "unknown",
+          text,
+          at,
+          ...(from && { from }),
+          ...(attachments && { attachments }),
+        })),
+      ),
+    unqueue: async (session, entry) => {
+      const outcome = await call("sessions.unqueue", { session, entry }, () => undefined);
+      return !outcome.ok && outcome.failure.code === errorCode.notFound && sessions.has(session)
+        ? failed(alreadySentText, errorCode.notFound)
+        : outcome;
+    },
+    listModels: (agent) =>
+      call(
+        "agents.models",
+        { agent },
+        ({ models }) =>
+          models.map(
+            ({
+              id,
+              name,
+              description,
+              provider,
+              default: isDefault,
+              thinkingLevels,
+              defaultThinkingLevel,
+              fast,
+              audio,
+              added,
+            }) => ({
+              ...(fast && { fast }),
+              ...(audio && { audio }),
+              ...(added && { added }),
+              ...(provider && { provider }),
+              ...(defaultThinkingLevel && { defaultLevel: defaultThinkingLevel }),
+              id,
+              name,
+              description,
+              isDefault,
+              levels: thinkingLevels.map((level) => ({ id: level.id, name: level.name })),
+            }),
+          ),
+        modelCallTimeoutMs,
+      ),
+    setModel: (session, model, thinkingLevel, ultracode, fast) =>
+      call(
+        "sessions.setModel",
+        {
+          session,
+          model,
+          thinkingLevel,
+          ...(fast !== undefined && { fast }),
+          ...(ultracode !== undefined && { ultracode }),
+        },
+        () => undefined,
+        modelCallTimeoutMs,
+      ),
+    compact: (session) => call("sessions.compact", { session }, () => undefined),
+    stop: (session) => call("sessions.stop", { session }, () => undefined),
+    async stopSubagent(session, item) {
+      const params = sessionsStopSubagentParamsSchema.safeParse({ session, item });
+      if (!params.success)
+        return failed("Invalid session or subagent item.", errorCode.invalidParams);
+      const follow = follows.get(session);
+      if (follow && follow.state !== "current")
+        return failed("Wait for the conversation to catch up.", errorCode.sessionBusy);
+      return connectionCall("sessions.stopSubagent", params.data, done);
+    },
+    answer: (session, request, answer) => {
+      if (answer.kind === "secret")
+        return ask("sessions.answer", { session, request, answer }).then(secretAnswerOutcome);
+      const given =
+        answer.kind === "question"
+          ? {
+              kind: answer.kind,
+              answers: answer.answers?.map((one) => ({ ...one, chosen: [...one.chosen] })) ?? null,
+            }
+          : answer;
+      return call("sessions.answer", { session, request, answer: given }, () => undefined);
+    },
+    requestDetails: requestDetailsOf,
+    setMode: (session, mode) => call("sessions.setMode", { session, mode }, () => undefined),
+    setProjectTrust: (project, trust) =>
+      call("projects.setTrust", { project, trust }, () => undefined),
+    setProjectVariables: (project, env) => call("projects.setVariables", { project, env }, done),
+    setProjectSecret: (project, name, value) =>
+      call("projects.setSecret", { project, name, value }, done),
+    projectRemoval: (id) => call("projects.removal", { id }, (result) => result, 60_000),
+    removeProject: (id) => call("projects.remove", { id }, (result) => result.kept, 180_000),
+    listBases: (project) => call("worktrees.bases", { project }, (result) => result, 45_000),
+    moveToWorktree: async (session, branch) => {
+      const machine = state.machine ?? "local";
+      const reply = await ask(
+        "sessions.moveToWorktree",
+        branch ? { session, branch } : { session },
+        { timeoutMs: 600_000 },
+      );
+      if (reply.outcome === "failure") return failed(appFailures[reply.reason], reply.reason);
+      if (reply.outcome === "error") return failed(reply.message, reply.code);
+      const { result } = reply;
+      if (result.session.id !== session) return failed(appFailures.invalid, "invalid");
+      return ok({
+        ...result,
+        session: sessionOf(result.session, nameOf(result.session.data.agent), machine),
+      });
+    },
+    worktreeDetails: (session) => call("sessions.worktree", { session }, (result) => result),
+    cleanupPlan,
+    cleanUp: (selection) => call("worktrees.cleanUp", selection, (result) => result, 600_000),
+    checkWorktree: (session) => call("worktrees.check", { session }, (result) => result, 75_000),
+    removeWorktree: (session, fingerprint, deleteUnpushedBranch) =>
+      call(
+        "worktrees.remove",
+        { session, fingerprint, deleteUnpushedBranch },
+        (result) => result,
+        315_000,
+      ),
+    setWorktreeSettings: async (project, change) => {
+      const error = projectSettingsError(change);
+      return error
+        ? failed(error, "invalid_params")
+        : call("projects.setWorktreeSettings", { project, ...change }, done);
+    },
+    updateSettings: async (change) => {
+      if (
+        "allowPortForwardStreams" in change &&
+        (!live || settings?.allowPortForwardStreams === undefined)
+      )
+        return failed("The port forwarding setting is unavailable.");
+      const error = machineSettingsError(change);
+      return error ? failed(error, "invalid_params") : call("settings.update", change, done);
+    },
+    setAgentSecret: (agent, name, value) => call("agents.setSecret", { agent, name, value }, done),
+    listPages: (session) => call("pages.list", { session }, (result) => result.pages),
+    fetchTimeline: async (session, before) => {
+      const outcome = await ask(
+        "timeline.fetch",
+        before === undefined ? { session } : { session, before },
+      );
+      if (outcome.outcome === "error") throw new Error(outcome.message);
+      if (outcome.outcome === "failure") throw new Error(appFailures[outcome.reason]);
+      return { items: outcome.result.items.map(timelineItem), hasOlder: outcome.result.older };
+    },
+    subscribeTimeline: (session, listener) => {
+      let follow = follows.get(session);
+      const entry = { ...listener };
+      if (follow) follow.listeners.add(entry);
+      else {
+        follow = {
+          listeners: new Set([entry]),
+          cursor: undefined,
+          generation: 0,
+          state: "idle",
+          held: [],
+          retryTimer: undefined,
+          seen: undefined,
+          marked: undefined,
+          marking: undefined,
+        };
+        follows.set(session, follow);
+        followTimeline(session, follow);
+      }
+      const followed = follow;
+      return () => {
+        if (!followed.listeners.delete(entry) || followed.listeners.size > 0) return;
+        follows.delete(session);
+        stopFollowing(followed);
+        if (connection !== undefined) void ask("timeline.unsubscribe", { session });
+      };
+    },
+    listFolder: ({ path, hidden }) => {
+      const invalid = path === undefined ? undefined : checkPath(path);
+      if (invalid) return Promise.resolve({ ok: false, failure: invalid });
+      return call("folders.list", path === undefined ? { hidden } : { path, hidden }, (r) => r);
+    },
+    addProject: (path) => {
+      const invalid = checkPath(path);
+      if (invalid) return Promise.resolve({ ok: false, failure: invalid });
+      return call("projects.add", { path }, (result) => {
+        const { id, name, path: real, trust } = result.project;
+        return { machine: state.machine ?? "local", id, name, path: real, trust: trust ?? null };
+      });
+    },
+    renameProject: (id, name) => {
+      const checked = checkName(name);
+      if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
+      return call("projects.rename", { id, name: checked.name }, () => undefined);
+    },
+    usageReport: (params) => call("usage.report", params, (result) => result),
+    usageLimits: (params) => call("usage.limits", params, (result) => result),
+    spendReset: (params) => call("usage.spendReset", params, (result) => result, 120_000),
+    listAgents,
+    currentMcp,
+    scanMcp: (target) => discover(target, "mcp.scanImports", {}),
+    importMcp: (target, found) => discover(target, "mcp.importServers", { found }),
+    repoMcp: (target, project) => discover(target, "mcp.repoFiles", { project }),
+    canSignInMcp: !!bridge,
+    async watch(params) {
+      const on = connection;
+      if (closed || !live || on === undefined)
+        return failed(appFailures.not_connected, "not_connected");
+      if (!methods["pullRequests.watch"].params.safeParse(params).success)
+        return failed("The request is invalid.", "invalid_params");
+      const reply = await ask("pullRequests.watch", params, { connection: on, timeoutMs: 45000 });
+      if (closed || on !== connection || (reply.outcome === "result" && reply.connection !== on))
+        return failed(appFailures.connection_lost, "uncertain");
+      if (reply.outcome === "failure")
+        return failed(
+          appFailures[reply.reason],
+          reply.reason === "not_connected" ? reply.reason : "uncertain",
+        );
+      return reply.outcome === "result" ? ok(reply.result) : failed(reply.message, reply.code);
+    },
+    reloadDirectory: () => {
+      if (!closed && live && !subscribing) subscribe();
+    },
+    async changeMcp(target, action) {
+      const on = connection;
+      if (!currentMcp(target)) return failed(stale);
+      try {
+        if (action.method === "signIn")
+          return bridge
+            ? await signIn(bridge, owner, action)
+            : failed("Update the desktop app to sign in.");
+        if (!methods[action.method].params.safeParse(action.params).success)
+          return failed("Invalid MCP settings. Check the fields.");
+        const reply = await ask(action.method, action.params, { connection: on });
+        if (connection !== on || closed || (reply.outcome === "result" && reply.connection !== on))
+          return failed(uncertain, "uncertain");
+        return mcpOutcome(action.method, reply);
+      } catch {
+        return failed(uncertain, "uncertain");
+      }
+    },
+    setupProviders: (params) =>
+      connectionCall("agents.setupProviders", params, ({ providers }) => providers),
+    setupStart: (params) => connectionCall("agents.setupStart", params, ({ run }) => run),
+    setupInput: (params) => connectionCall("agents.setupInput", params, done),
+    setupStop: (params) => connectionCall("agents.setupStop", params, done),
+    setupRuns: (receive) => connectionCall("agents.setupRuns", {}, ({ runs }) => runs, receive),
+    subscribeSetup(listener) {
+      setupListeners.add(listener);
+      return () => setupListeners.delete(listener);
+    },
+    startSession,
+  };
+}

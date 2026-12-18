@@ -1,0 +1,119 @@
+import { linux, type Platform } from "../platform";
+import { spawn as nodeSpawn } from "node:child_process";
+import { homedir, tmpdir } from "node:os";
+import { ServerConnection, sshBackoff, type Backoff } from "../server-connection";
+import type { AskpassServer } from "./askpass-server";
+import { noAnswerMessage, sshCarrier } from "./carrier";
+import { endsWithApp, sshEnvironment } from "./command";
+import { checkStep, configTarget } from "./check";
+import { describeMachine } from "./describe";
+import type { MachineEntry } from "./entry";
+import type { RegistryOptions } from "./machines";
+import { OpenSshGate } from "./openssh";
+import {
+  controlPathFor,
+  ensurePrivateFolder,
+  privateFolderPath,
+  type ControlPathResult,
+} from "./private-folder";
+import type { Spawn } from "./run-limited";
+import { tailnetHint } from "./tailnet";
+
+export interface SshLinkOptions {
+  platform?: Platform;
+  app: { name: string; version: string };
+  env: NodeJS.ProcessEnv;
+  instance?: string;
+  prompts?: AskpassServer;
+  log: (line: string) => void;
+  random?: () => number;
+  nextConnection?: () => number;
+  /** Tests only, such as `-F <config>`. */
+  extraArgs?: readonly string[];
+  spawn?: Spawn;
+  home?: string;
+  backoff?: Backoff;
+}
+
+export interface SshLinks {
+  gate: OpenSshGate;
+  folder: string;
+  close(): void;
+  commands: WeakMap<ServerConnection, ReturnType<typeof sshCarrier>["setup"]>;
+  connect: RegistryOptions["connect"];
+  describe: RegistryOptions["describe"];
+  check: RegistryOptions["check"];
+}
+
+export function sshLinks(options: SshLinkOptions): SshLinks {
+  const spawn = options.spawn ?? nodeSpawn;
+  const platform = options.platform ?? linux;
+  const env = sshEnvironment(options.env, undefined, platform);
+  const uid = process.getuid?.() ?? 0;
+  const queries = new AbortController();
+  const gate = new OpenSshGate(env, spawn, platform, queries.signal);
+  const folder = platform.sshMultiplexing
+    ? privateFolderPath({
+        env: options.env,
+        uid,
+        tmpdir: tmpdir(),
+        instance: options.instance ?? "app",
+      })
+    : "";
+  const control = (id: string): ControlPathResult => {
+    const made = ensurePrivateFolder(folder, uid);
+    return made.ok ? controlPathFor(folder, id) : made;
+  };
+  const launcher = platform.sshMultiplexing ? endsWithApp(env, spawn) : Promise.resolve([]);
+  const tailnet = {
+    platform,
+    signal: queries.signal,
+    gate: platform.sshMultiplexing ? undefined : gate,
+    env,
+    extraArgs: options.extraArgs,
+    spawn,
+  };
+  const commands: SshLinks["commands"] = new WeakMap();
+  return {
+    commands,
+    close: () => queries.abort(),
+    gate,
+    folder,
+    connect: ({ id, socket, entry }) => {
+      const openCarrier = sshCarrier({
+        platform,
+        entry,
+        prompts: options.prompts,
+        openssh: () => gate.current(),
+        control,
+        hint: (target: MachineEntry) => tailnetHint(target, tailnet),
+        spawn,
+        launcher: () => launcher,
+        env: options.env,
+        extraArgs: options.extraArgs,
+        home: options.home ?? homedir(),
+        log: options.log,
+      });
+      const connection = new ServerConnection({
+        openCarrier,
+        portForwardStreams: !platform.sshMultiplexing,
+        socket,
+        machine: id,
+        backoff: options.backoff ?? sshBackoff,
+        app: options.app,
+        log: options.log,
+        random: options.random,
+        nextConnection: options.nextConnection,
+        noHelloMessage: () => noAnswerMessage(entry().name),
+      });
+      commands.set(connection, openCarrier.setup);
+      return connection;
+    },
+    describe: (entry) => describeMachine(entry, tailnet),
+    check: (entry, step) =>
+      checkStep(entry, step, {
+        openssh: () => gate.current(),
+        target: configTarget({ ...tailnet, gate }),
+      }),
+  };
+}

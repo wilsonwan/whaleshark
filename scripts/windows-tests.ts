@@ -1,0 +1,16 @@
+export const windowsTests = [
+  "apps/desktop/src/startup.test.ts",
+  "apps/desktop/src/server-connection-machines.test.ts",
+  "apps/web/src/machines/connections.dom.test.tsx",
+  "apps/desktop/src/ssh/entry.test.ts",
+  "apps/desktop/src/ssh/failure.test.ts",
+  "apps/desktop/src/ssh/machines.test.ts",
+  "apps/desktop/src/setup/limits.test.ts",
+  "apps/desktop/src/setup/idle.test.ts",
+  "apps/desktop/src/ssh/windows-native.test.ts",
+  "apps/desktop/src/ssh/windows.test.ts",
+  "apps/desktop/src/ssh/windows-pipe.test.ts",
+  "apps/desktop/src/setup/windows-setup.test.ts",
+  "apps/web/src/machines/fields.test.ts",
+  "apps/web/src/connection/ServerSetup.dom.test.tsx",
+];

@@ -1,0 +1,63 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+data class AgentCommand(val name: String, val hint: String?, val description: String?)
+
+data class SessionCommands(val commands: List<AgentCommand>, val known: Boolean)
+
+data class FoundFiles(val paths: List<String>, val complete: Boolean)
+
+sealed interface FileTarget {
+    data class Session(val id: String) : FileTarget
+
+    data class Project(val id: String) : FileTarget
+}
+
+private val invalidName = Regex("""[\p{Cc}\p{Z}\uFEFF]""")
+
+internal fun readCommands(f: Fields): SessionCommands {
+    val commands =
+        f.list("commands", max = Limits.MAX_COMMANDS) { row ->
+            val name = row.text("name", Limits.MAX_COMMAND_NAME_LENGTH)
+            if (name.startsWith('/') || invalidName.containsMatchIn(name))
+                invalid(row.at("name"), "invalid command name")
+            AgentCommand(
+                name,
+                row.orNull("hint") { value, path ->
+                    readText(value, path, Limits.MAX_COMMAND_HINT_LENGTH)
+                },
+                row.orNull("description") { value, path ->
+                    readText(value, path, Limits.MAX_COMMAND_DESCRIPTION_LENGTH)
+                },
+            )
+        }
+    return SessionCommands(commands, f.boolean("known"))
+}
+
+internal fun readFoundFiles(f: Fields): FoundFiles {
+    val paths = f.array("paths")
+    if (paths.size > Limits.MAX_FIND_PATHS) invalid(f.at("paths"), "too many paths")
+    val files = paths.mapIndexed { index, value ->
+        val at = "${f.at("paths")}[$index]"
+        val path = readText(value, at, Limits.MAX_PATH_LENGTH)
+        if (!validFilePath(path)) invalid(at, "expected a relative path inside the repository")
+        path
+    }
+    return FoundFiles(files, f.boolean("complete"))
+}
+
+fun listCommands(session: String) =
+    SessionCall(SessionMethods.commands, buildJsonObject { put("session", entityId(session)) })
+
+fun findFiles(target: FileTarget, query: String) =
+    SessionCall(
+        SessionMethods.findFiles,
+        buildJsonObject {
+            require(query.codePointCount(0, query.length) <= Limits.MAX_FIND_QUERY_LENGTH)
+            fileTarget(target)
+            put("query", query)
+        },
+    )

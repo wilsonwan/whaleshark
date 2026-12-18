@@ -1,0 +1,205 @@
+import type { Sessions } from "../sessions.ts";
+import { vocabulary } from "./correction.ts";
+import { WordLists } from "./word-lists.ts";
+import { errorCode, maxDictationEndMessageLength } from "@whaleshark/protocol";
+import { randomUUID } from "node:crypto";
+import { MethodError } from "../method-error.ts";
+import type { Call, Handlers, ServerParts } from "../methods.ts";
+import { systemSessionClock, type SessionClock } from "../timeline.ts";
+import type { EngineProgram } from "./child-engine.ts";
+import { Dictation } from "./dictation.ts";
+import type { DownloadSource } from "./download-source.ts";
+import type { ModelList } from "./models.ts";
+import { cutText } from "./piece-text.ts";
+import { Recording } from "./recording.ts";
+
+export interface DictationHandlerOptions {
+  list: ModelList;
+  program: () => EngineProgram;
+  source?: DownloadSource;
+  freeSpace?: (path: string) => Promise<number | undefined>;
+  clock?: SessionClock;
+}
+
+export type DictationHandlers = Pick<
+  Handlers,
+  | "dictation.wordList"
+  | "dictation.addTerm"
+  | "dictation.updateTerm"
+  | "dictation.removeTerm"
+  | "dictation.addHeardAs"
+  | "dictation.subscribe"
+  | "dictation.configure"
+  | "dictation.setKey"
+  | "dictation.removeKey"
+  | "dictation.consent"
+  | "dictation.download"
+  | "dictation.cancelDownload"
+  | "dictation.deleteModel"
+  | "dictation.resetGpu"
+  | "dictation.begin"
+  | "dictation.audio"
+  | "dictation.finish"
+  | "dictation.cancel"
+>;
+
+function decodePcm(pcm: string): Int16Array {
+  const bytes = Buffer.from(pcm, "base64");
+  const samples = new Int16Array(bytes.length / 2);
+  for (let index = 0; index < samples.length; index++)
+    samples[index] = bytes.readInt16LE(index * 2);
+  return samples;
+}
+
+const streamOf = (id: string) => `dictation:${id}`;
+
+export function createDictationHandlers(
+  parts: Pick<ServerParts, "db" | "dataDir" | "log" | "onStop">,
+  options: DictationHandlerOptions,
+): {
+  dictation: Dictation;
+  handlers: DictationHandlers;
+  recording: () => Recording | undefined;
+  useSessions: (source: Pick<Sessions, "dictationWriter">) => void;
+} {
+  let sessions: Pick<Sessions, "dictationWriter"> | undefined;
+  const dictation = new Dictation({ ...options, dataDir: parts.dataDir, log: parts.log });
+  const clock = options.clock ?? systemSessionClock;
+  const lists = new WordLists(parts, clock);
+  let current: Recording | undefined;
+  parts.onStop(async () => {
+    current?.cancel();
+    await dictation.close();
+  });
+  const owned = (id: string, call: Call): Recording => {
+    if (current?.id !== id || !call.subscriptions().includes(streamOf(id))) {
+      throw new MethodError(errorCode.notFound, `No dictation of this connection has the id ${id}`);
+    }
+    return current;
+  };
+  return {
+    dictation,
+    recording: () => current,
+    useSessions: (source) => {
+      sessions = source;
+    },
+    handlers: {
+      "dictation.wordList": ({ project }, call) => lists.read(project, call),
+      "dictation.addTerm": (params) => lists.write(params),
+      "dictation.updateTerm": (params) => lists.write(params),
+      "dictation.addHeardAs": (params) => lists.write(params),
+      "dictation.removeTerm": ({ id }) => lists.remove(id),
+      "dictation.subscribe": (_params, call) => {
+        call.subscribe(
+          "dictation",
+          dictation.subscribe((state) => call.sendEvent("dictation.changed", state)),
+        );
+        return dictation.state();
+      },
+      "dictation.configure": (params) => {
+        const pending = dictation.configure(params);
+        return pending ? pending.then(() => ({})) : {};
+      },
+      "dictation.setKey": ({ provider, key }) => {
+        dictation.setKey(provider, key);
+        return {};
+      },
+      "dictation.removeKey": ({ provider }) => {
+        dictation.removeKey(provider);
+        return {};
+      },
+      "dictation.consent": (params) => {
+        dictation.consent(params);
+        return {};
+      },
+      "dictation.download": async (params) => {
+        await dictation.download(params.model);
+        return {};
+      },
+      "dictation.cancelDownload": (params) => {
+        dictation.cancelDownload(params.model);
+        return {};
+      },
+      "dictation.deleteModel": async (params) => {
+        await dictation.deleteModel(params.model);
+        return {};
+      },
+      "dictation.resetGpu": () => {
+        dictation.resetGpu();
+        return {};
+      },
+      "dictation.begin": ({ project, agent, engine, terms }, call) => {
+        if (current !== undefined) {
+          throw new MethodError(
+            errorCode.dictationBusy,
+            "A dictation is already running on this connection",
+          );
+        }
+        const entries = terms ? lists.withPersonal(terms) : lists.merged(project);
+        const words = vocabulary(entries);
+        const next = dictation.nextModel(engine);
+        if (!next.present) {
+          throw new MethodError(errorCode.modelMissing, `The model ${next.name} is not downloaded`);
+        }
+        const id = randomUUID();
+        const stream = streamOf(id);
+        dictation.setDictating(true);
+        let providerFailure: string | undefined;
+        const recording = new Recording({
+          id,
+          model: next.offer.id,
+          words,
+          ...(dictation.cleanUp && entries.length
+            ? { cleanUp: { entries, writer: sessions?.dictationWriter(agent) } }
+            : {}),
+          hold: dictation.open(
+            {
+              cancel: () => recording.cancel(),
+              failure: (message) => {
+                providerFailure = cutText(message, maxDictationEndMessageLength);
+              },
+              notice: (text) => call.sendEvent("dictation.notice", { dictation: id, text }),
+            },
+            words.wordList,
+            engine,
+          ),
+          clock,
+          models: options.list.models,
+          send: (name, data) => {
+            if (providerFailure && "reason" in data && data.reason === "failed")
+              call.sendEvent(name, { ...data, message: providerFailure });
+            else call.sendEvent(name, data);
+          },
+          onEnd: () => {
+            current = undefined;
+            dictation.setDictating(false);
+            call.unsubscribe(stream);
+          },
+          log: parts.log,
+        });
+        current = recording;
+        call.subscribe(stream, () => recording.cancel());
+        return { dictation: id, model: next.offer.id, liveText: next.offer.liveText };
+      },
+      "dictation.audio": (params, call) => {
+        const recording = owned(params.dictation, call);
+        if (!recording.accepting) {
+          throw new MethodError(
+            errorCode.notFound,
+            `The dictation ${params.dictation} takes no more audio`,
+          );
+        }
+        recording.audio(params.seq, decodePcm(params.pcm));
+        return {};
+      },
+      "dictation.finish": (params, call) => {
+        owned(params.dictation, call).finish();
+        return {};
+      },
+      "dictation.cancel": (params, call) => {
+        owned(params.dictation, call).cancel();
+        return {};
+      },
+    },
+  };
+}

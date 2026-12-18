@@ -1,0 +1,78 @@
+export const serverChannels = {
+  install: "server:install",
+  /** Invoke: the page reads the current connection state. */
+  getState: "server:get-state",
+  /** Invoke: the page sends a request, with a method name, a params object and its options. */
+  request: "server:request",
+  upload: "server:upload",
+  dropUpload: "server:drop-upload",
+  /** Message: the page asks for an attempt now. */
+  retry: "server:retry",
+  /** Message: the preload acknowledges a count of events it has passed to the page. */
+  acknowledge: "server:acknowledge",
+  /** To the page: the connection state changed. */
+  stateChanged: "server:state-changed",
+  /** To the page: an event from the server. */
+  event: "server:event",
+} as const;
+
+export const machinesChannels = {
+  list: "machines:list",
+  changed: "machines:changed",
+  save: "machines:save",
+  remove: "machines:remove",
+  connect: "machines:connect",
+  disconnect: "machines:disconnect",
+  retry: "machines:retry",
+  choose: "machines:choose",
+  chosen: "machines:chosen",
+  describe: "machines:describe",
+  check: "machines:check",
+  storeProblem: "machines:store-problem",
+} as const;
+
+export const microphoneDeniedChannel = "microphone:denied";
+export const openLogsChannel = "logs:open";
+export const releaseNotesChannel = "release-notes:read";
+
+export interface Startup {
+  update?: boolean;
+  platform?: "linux" | "windows";
+  localServer?: boolean;
+  sandboxOff?: boolean;
+  instance: { kind: "default" } | { kind: "other"; label: string };
+  app: { version: string };
+  carriedServer?: { version: string };
+  packaged: boolean;
+  pairing?: boolean;
+  sshMultiplexing?: boolean;
+}
+
+export const startupSwitch = "--whaleshark-startup=";
+
+export const promptChannels = {
+  changed: "prompts:changed",
+  answer: "prompts:answer",
+  cancel: "prompts:cancel",
+  open: "prompts:open",
+} as const;
+
+export const setupChannels = {
+  jobs: "setup:jobs",
+  action: "setup:action",
+  progress: "setup:progress",
+} as const;
+
+export const pairingChannels = { read: "pairing:read", cancel: "pairing:cancel" } as const;
+
+export const mcpSignInChannels = {
+  start: "mcp-sign-in:start",
+  cancel: "mcp-sign-in:cancel",
+  progress: "mcp-sign-in:progress",
+} as const;
+
+export const browserChannels = {
+  request: "browser:request",
+  changed: "browser:changed",
+  view: "browser:view",
+} as const;

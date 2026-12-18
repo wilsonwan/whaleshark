@@ -1,0 +1,1553 @@
+interface SmokeChannel {
+  step: (name: string) => void;
+  setColorScheme(scheme: "light" | "dark"): Promise<void>;
+  projectFolder(): Promise<string>;
+  /** The name the server gave for the machine the app runs on. */
+  machineName(): Promise<string>;
+}
+
+const smokeProjectName = "smoke-project";
+
+const smokeSessionName = "smoke-session";
+
+const smokeAgentName = "Fake agent";
+
+const smokeTitle = "smoke renamed";
+
+const approvalCommand = "pnpm install";
+
+const sessionStates = ["Idle", "Working", "Done", "Stopped", "Error"] as const;
+const sessionRowLabel = new RegExp(
+  `^(.+), ${smokeSessionName}, ${smokeAgentName}, (${sessionStates.join("|")})(?:, working in the background: pnpm build in the background)?(, unread)?(, pinned)?$`,
+);
+
+const expectedCanvas = {
+  light: "rgb(255, 255, 255)",
+  dark: "rgb(16, 18, 22)",
+} as const;
+
+const bundledFonts = ["Geist Variable", "Geist Mono Variable"] as const;
+
+export const sampleRowTitle = "Release checklist v0.0.1";
+
+function until(
+  condition: (remainingMs: number) => boolean,
+  what: string | (() => string),
+  timeoutMs = 10_000,
+) {
+  return new Promise<void>((resolve, reject) => {
+    const deadline = performance.now() + timeoutMs;
+    function poll() {
+      let met: boolean;
+      try {
+        met = condition(deadline - performance.now());
+      } catch (error) {
+        reject(error);
+        return;
+      }
+      if (met) resolve();
+      else if (performance.now() > deadline)
+        reject(new Error(`Timed out: ${typeof what === "string" ? what : what()}`));
+      else setTimeout(poll, 10);
+    }
+    poll();
+  });
+}
+
+export function waitForEmptyDownloads(read: () => string[]) {
+  let entries: string[] = [];
+  const failure = () => `Unexpected downloads: ${entries.join(", ")}`;
+  return until(
+    (remainingMs) => {
+      if (remainingMs < 0) return false;
+      entries = read();
+      if (entries.length === 0) return true;
+      if (
+        remainingMs === 0 ||
+        entries.length !== 1 ||
+        !/^\.org\.chromium\.Chromium\.[A-Za-z0-9]+$/.test(entries[0]!)
+      )
+        throw new Error(failure());
+      return false;
+    },
+    failure,
+    5000,
+  );
+}
+
+function shellRendered(root: ParentNode, client = false) {
+  const named = (label: string) => root.querySelector(`[aria-label="${label}"]`) !== null;
+  return (
+    root.querySelector('aside[aria-label="Sidebar"]') !== null &&
+    (client
+      ? clientRendered(root)
+      : root.querySelector('main[aria-label="Main"] [data-view="new-session"]') !== null) &&
+    named("Minimise") &&
+    (named("Maximise") || named("Restore")) &&
+    named("Close")
+  );
+}
+
+/** The Connections button's state in words, or null while it is missing. */
+function connectionText(root: ParentNode): string | null {
+  const label = root
+    .querySelector('aside[aria-label="Sidebar"] button[aria-label^="Connections: "]')
+    ?.getAttribute("aria-label");
+  return label ? label.slice("Connections: ".length) : null;
+}
+
+function connectedToMachine(root: ParentNode): boolean {
+  return /^Connected to \S/.test(connectionText(root) ?? "");
+}
+
+function newSessionButton(root: ParentNode): HTMLButtonElement | null {
+  return root.querySelector<HTMLButtonElement>(
+    'aside[aria-label="Sidebar"] button[aria-label="New session"]',
+  );
+}
+
+type View = "new-session" | "session";
+
+function viewPicker(root: ParentNode, view: View, label: string): HTMLElement | null {
+  return root.querySelector<HTMLElement>(
+    `main[aria-label="Main"] [data-view="${view}"] [role="combobox"][aria-label="${label}"]`,
+  );
+}
+
+/** What a picker shows, or null while it is missing, busy or disabled. */
+function viewPickerText(root: ParentNode, view: View, label: string): string | null {
+  const picker = viewPicker(root, view, label);
+  const ready =
+    picker !== null &&
+    picker.getAttribute("aria-busy") !== "true" &&
+    !picker.hasAttribute("data-disabled");
+  return ready ? (picker.textContent ?? "") : null;
+}
+
+const agentPickerLabel = "Agent and model";
+
+function agentPicker(root: ParentNode, view: View): HTMLButtonElement | null {
+  return root.querySelector<HTMLButtonElement>(
+    `main[aria-label="Main"] [data-view="${view}"] button[aria-label^="${agentPickerLabel}, "]:enabled`,
+  );
+}
+
+/** The chosen agent, model and level, or null while the picker is missing or disabled. */
+function agentPickerText(root: ParentNode, view: View): string | null {
+  const label = agentPicker(root, view)?.getAttribute("aria-label");
+  return label ? label.slice(agentPickerLabel.length + 2) : null;
+}
+
+function popup(root: ParentNode, label: string): HTMLElement | null {
+  return root.querySelector<HTMLElement>(
+    `[role="dialog"][aria-label="${label}"]:not([data-ending-style])`,
+  );
+}
+
+/** The option of the open list whose name starts with the label, if any. */
+function optionNamed(root: ParentNode, label: string): HTMLElement | null {
+  const options = root.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]');
+  return [...options].find((option) => option.textContent?.startsWith(label)) ?? null;
+}
+
+function panelTitle(root: ParentNode): string | null {
+  for (const section of root.querySelectorAll<HTMLElement>(
+    'main[aria-label="Main"] [data-view="session"] section[aria-labelledby]',
+  )) {
+    const heading = section.ownerDocument.getElementById(section.getAttribute("aria-labelledby")!);
+    if (heading?.tagName === "H2") return heading.textContent;
+  }
+  return null;
+}
+
+/** The button of the approvals panel with exactly this text, once its request is loaded. */
+function panelButton(root: ParentNode, text: string): HTMLButtonElement | null {
+  const buttons = root.querySelectorAll<HTMLButtonElement>(
+    'main[aria-label="Main"] [data-view="session"] section[aria-labelledby] button:enabled:not([aria-disabled="true"])',
+  );
+  return [...buttons].find((button) => button.textContent === text) ?? null;
+}
+
+function ranCount(root: ParentNode, command: string): number {
+  const names = [
+    ...conversationParts(root, "button[aria-label]").map((line) => line.getAttribute("aria-label")),
+    ...conversationParts(root, ".sr-only").map((name) => name.textContent),
+  ];
+  return names.filter((name) => name?.startsWith(`Ran ${command}`)).length;
+}
+
+export function sessionRowCount(root: ParentNode): number {
+  return root.querySelectorAll('aside[aria-label="Sidebar"] ul[aria-label="Sessions"] li').length;
+}
+
+function smokeSessionRow(
+  root: ParentNode,
+  list: "Sessions" | "Archived" = "Sessions",
+): HTMLButtonElement | null {
+  const rows = root.querySelectorAll<HTMLButtonElement>(
+    `aside[aria-label="Sidebar"] ul[aria-label="${list}"] button[aria-label]`,
+  );
+  return [...rows].find((row) => sessionRowLabel.test(row.getAttribute("aria-label")!)) ?? null;
+}
+
+function smokeLabelPart(root: ParentNode, part: number): string | null {
+  const label = smokeSessionRow(root)?.getAttribute("aria-label");
+  return label ? (sessionRowLabel.exec(label)?.[part] ?? null) : null;
+}
+
+export function smokeSessionState(root: ParentNode): string | null {
+  return smokeLabelPart(root, 2);
+}
+
+function smokeSessionTitle(root: ParentNode): string | null {
+  return smokeLabelPart(root, 1);
+}
+
+function smokeSessionPinned(root: ParentNode): boolean {
+  return smokeSessionRow(root)?.querySelector("[data-pinned]") != null;
+}
+
+function drawerButton(root: ParentNode, drawer: "Snoozed" | "Archived") {
+  const buttons = root.querySelectorAll<HTMLButtonElement>('aside[aria-label="Sidebar"] button');
+  return [...buttons].find((button) => button.firstElementChild?.textContent === drawer) ?? null;
+}
+
+function drawerCount(root: ParentNode, drawer: "Snoozed" | "Archived"): string | null {
+  const count = drawerButton(root, drawer)?.children[1];
+  return count?.tagName === "SPAN" ? count.textContent : null;
+}
+
+function menuItem(root: ParentNode, text: string): HTMLElement | null {
+  const items = root.querySelectorAll<HTMLElement>('[role="menuitem"]');
+  return [...items].find((item) => item.textContent === text) ?? null;
+}
+
+function failureNotice(root: ParentNode): string | null {
+  return root.querySelector('aside[aria-label="Sidebar"] [data-notice]')?.textContent ?? null;
+}
+
+function titleField(root: ParentNode): HTMLInputElement | null {
+  return root.querySelector<HTMLInputElement>(
+    'aside[aria-label="Sidebar"] input[aria-label="Session title"]',
+  );
+}
+
+export function onlySmokeSessionShown(root: ParentNode): boolean {
+  return sessionRowCount(root) === 1 && smokeSessionRow(root) !== null;
+}
+
+export function sampleRowShown(root: ParentNode): boolean {
+  const text = root.querySelector('aside[aria-label="Sidebar"]')?.textContent ?? "";
+  return text.includes(sampleRowTitle);
+}
+
+const conversationSelector = 'section[aria-label="Conversation"]';
+
+function conversationParts(root: ParentNode, selector: string): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(`${conversationSelector} ${selector}`)];
+}
+
+function follows(later: Node, earlier: Node): boolean {
+  return (earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+}
+
+/** What the conversation lacks of a finished `default` turn, or null when it shows all of it. */
+export function defaultTurnMissing(root: ParentNode): string | null {
+  const user = conversationParts(root, 'article[aria-label="You"]').find((message) =>
+    message.textContent?.includes("default"),
+  );
+  if (!user) return "the user message `default`";
+  if (conversationParts(root, 'button[aria-label="Reasoning summary"]').length === 0)
+    return "a reasoning summary line";
+  if (
+    !conversationParts(root, "button").some((line) =>
+      line.getAttribute("aria-label")?.startsWith("Ran pnpm test"),
+    )
+  ) {
+    return "a command tool line";
+  }
+  const headings = conversationParts(root, "article > button");
+  const edit = headings.findLast((line) =>
+    [...line.children].some((part) => part.textContent === "Edit"),
+  );
+  if (!edit) return "an edit line";
+  const closing = conversationParts(root, 'article[aria-label="Fake agent"]').at(-1);
+  if (!closing || !follows(closing, edit)) return "the closing agent message after the edit";
+  const changes = headings.find((line) => /^\d+ files? changed/.test(line.textContent ?? ""));
+  if (!changes || !follows(changes, closing)) return "the changed files after the closing message";
+  return null;
+}
+
+function replyStreaming(root: ParentNode): boolean {
+  const slow = conversationParts(root, 'article[aria-label="You"]').findLast((message) =>
+    message.textContent?.includes("slow"),
+  );
+  if (!slow) return false;
+  return conversationParts(root, 'article[aria-label="Fake agent"]').some(
+    (message) => follows(message, slow) && message.textContent?.includes("Working"),
+  );
+}
+
+function stoppedShown(root: ParentNode): boolean {
+  return conversationParts(root, 'article[aria-label="Stopped"]').length > 0;
+}
+
+function messageField(root: ParentNode): HTMLTextAreaElement | null {
+  return root.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]');
+}
+
+function sendButton(root: ParentNode): HTMLButtonElement | null {
+  return root.querySelector<HTMLButtonElement>('button[aria-label="Send"]');
+}
+
+function stopButton(root: ParentNode): HTMLButtonElement | null {
+  return root.querySelector<HTMLButtonElement>('button[aria-label="Stop"]');
+}
+
+const sessionViewSelector = 'main[aria-label="Main"] [data-view="session"]';
+
+const modelReply = "Running the model fake-large at the thinking level high.";
+
+/** The first row of the queue list above the composer whose text starts with the label. */
+function queueRow(root: ParentNode, label: "Steering:" | "Follow-up:"): HTMLElement | null {
+  const rows = root.querySelectorAll<HTMLElement>(
+    `${sessionViewSelector} ul[aria-label="Queued messages"] li`,
+  );
+  return [...rows].find((row) => row.textContent?.startsWith(label)) ?? null;
+}
+
+function queueRowCount(root: ParentNode): number {
+  return root.querySelectorAll(`${sessionViewSelector} ul[aria-label="Queued messages"] li`).length;
+}
+
+function waitingLineShown(root: ParentNode): boolean {
+  const lines = root.querySelectorAll<HTMLElement>(`${sessionViewSelector} p`);
+  return [...lines].some((line) => line.textContent?.startsWith("Queued messages wait."));
+}
+
+function rowButton(row: ParentNode, name: string): HTMLButtonElement | null {
+  return row.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
+}
+
+/** How many of the user's messages in the conversation are exactly this text. */
+function userMessageCount(root: ParentNode, text: string): number {
+  return conversationParts(root, 'article[aria-label="You"] [data-quote-body]').filter(
+    (body) => body.textContent === text,
+  ).length;
+}
+
+function agentReplyShown(root: ParentNode, text: string): boolean {
+  return conversationParts(root, 'article[aria-label="Fake agent"]').some((message) =>
+    message.textContent?.includes(text),
+  );
+}
+
+function contextMeter(root: ParentNode): HTMLButtonElement | null {
+  return root.querySelector<HTMLButtonElement>(
+    `${sessionViewSelector} button[aria-label^="Context: "]`,
+  );
+}
+
+/** The meter's whole percentage, such as "42%", or null while it says the figure is not known. */
+function contextPercentShown(root: ParentNode): string | null {
+  const name = contextMeter(root)?.getAttribute("aria-label");
+  return name ? (/^Context: (\d+%) used$/.exec(name)?.[1] ?? null) : null;
+}
+
+function contextPopover(root: ParentNode): HTMLElement | null {
+  return root.querySelector<HTMLElement>('[role="dialog"][aria-label="Context"]');
+}
+
+function popoverButton(popover: ParentNode, name: string): HTMLButtonElement | null {
+  const buttons = popover.querySelectorAll<HTMLButtonElement>("button");
+  return [...buttons].find((button) => button.textContent === name) ?? null;
+}
+
+function popoverPercentShown(popover: ParentNode): boolean {
+  return [...popover.querySelectorAll("p")].some((line) =>
+    /^\d+% of the context used$/.test(line.textContent ?? ""),
+  );
+}
+
+/** Whether the conversation holds a compaction line with exactly these words. */
+function compactionShown(root: ParentNode, words: string): boolean {
+  return conversationParts(root, "[data-words]").some((line) => line.textContent === words);
+}
+
+function dialogTitled(root: ParentNode, title: string): HTMLElement | null {
+  for (const dialog of root.querySelectorAll<HTMLElement>('[role="dialog"]')) {
+    const label = dialog.getAttribute("aria-labelledby");
+    const heading = label ? dialog.ownerDocument.getElementById(label) : null;
+    if (heading?.textContent === title) return dialog;
+  }
+  return null;
+}
+
+function addProjectButton(root: ParentNode): HTMLButtonElement | null {
+  return root.querySelector<HTMLButtonElement>(
+    'aside[aria-label="Sidebar"] button[aria-label="Add project"]',
+  );
+}
+
+function addButtonIn(dialog: ParentNode): HTMLButtonElement | null {
+  return (
+    [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(
+      (button) => button.textContent === "Add project",
+    ) ?? null
+  );
+}
+
+function projectRowShown(root: ParentNode, name: string): boolean {
+  const page = dialogTitled(root, "Projects");
+  if (!page) return false;
+  for (const group of page.querySelectorAll("section[aria-labelledby]")) {
+    const heading = page.ownerDocument.getElementById(group.getAttribute("aria-labelledby")!);
+    if (heading?.textContent !== "Projects") continue;
+    return [...group.querySelectorAll("span")].some((span) => span.textContent === name);
+  }
+  return false;
+}
+
+function settingsPageButton(root: ParentNode, title: string): HTMLButtonElement | null {
+  const buttons = root.querySelectorAll<HTMLButtonElement>(
+    '[role="dialog"] nav[aria-label="Settings pages"] button',
+  );
+  return [...buttons].find((button) => button.textContent === title) ?? null;
+}
+
+async function checkNotifications(step: SmokeChannel["step"]) {
+  step("Notifications");
+  settingsPageButton(document, "Notifications")!.click();
+  await until(() => {
+    const page = dialogTitled(document, "Notifications");
+    if (!page) return false;
+    const selects = page.querySelectorAll('[role="combobox"][aria-labelledby]');
+    const names = [...selects].map(
+      (select) => document.getElementById(select.getAttribute("aria-labelledby")!)?.textContent,
+    );
+    return ["Approval", "Question", "Finished", "Failed"].every((name) => names.includes(name));
+  }, "the Notifications page to show a choice for each kind");
+}
+
+function dictationModels(root: ParentNode): string[] {
+  const page = dialogTitled(root, "Dictation");
+  if (!page) return [];
+  const radios = page.querySelectorAll('[role="radiogroup"][aria-label="Model"] [role="radio"]');
+  return [...radios].map((radio) => {
+    const name = radio.getAttribute("aria-labelledby");
+    return (name ? page.ownerDocument.getElementById(name)?.textContent : null) ?? "";
+  });
+}
+
+function engineShown(root: ParentNode): boolean {
+  const page = dialogTitled(root, "Dictation");
+  return (
+    !!page &&
+    [...page.querySelectorAll("section h3")].some((heading) =>
+      /^On .+, use$/.test(heading.textContent ?? ""),
+    )
+  );
+}
+
+async function checkDictation() {
+  await until(
+    () => settingsPageButton(document, "Dictation") !== null,
+    "the settings window's Dictation page button",
+  );
+  settingsPageButton(document, "Dictation")!.click();
+  await until(
+    () => engineShown(document) && dictationModels(document).length > 0,
+    "the Dictation page to show how the server turns speech into text, and its models",
+  );
+}
+
+async function checkWordList() {
+  settingsPageButton(document, "Word list")!.click();
+  const page = () => dialogTitled(document, "Word list");
+  const term = "WhalesharkSmoke";
+  const remove = () =>
+    page()?.querySelector<HTMLButtonElement>('[aria-label="Delete ' + term + '"]');
+  await until(() => !!page() && !!buttonWithText(page()!, "Add term"), "the personal word list");
+  buttonWithText(page()!, "Add term")!.click();
+  const input = () =>
+    document.querySelector<HTMLInputElement>('input[aria-label="Term"]') ??
+    fieldLabelled(document, "Term");
+  await until(() => !!input(), "the term field");
+  typeInto(input()!, term);
+  await until(
+    () =>
+      !!dialogTitled(document, "Add term") &&
+      buttonWithText(dialogTitled(document, "Add term")!, "Save")?.disabled === false,
+    "an enabled Save button",
+  );
+  buttonWithText(dialogTitled(document, "Add term")!, "Save")!.click();
+  await until(() => !!remove(), "the saved personal term");
+  remove()!.click();
+  await until(() => !!buttonWithText(document, "Delete"), "the deletion confirmation");
+  buttonWithText(document, "Delete")!.click();
+  await until(
+    () => !!page() && !remove() && !!page()?.textContent?.includes("Personal (0 of "),
+    "the empty personal word list",
+  );
+}
+
+function machineRow(root: ParentNode, name: string): HTMLElement | null {
+  return root.querySelector<HTMLElement>(`[role="group"][aria-label="${name}"]`);
+}
+
+const filterCommand = "Show sessions from ";
+
+function offeredFilters(root: ParentNode): HTMLElement[] {
+  const palette = popup(root, "Command palette");
+  const options = palette?.querySelectorAll<HTMLElement>('[role="option"]') ?? [];
+  return [...options].filter((option) => option.textContent?.startsWith(filterCommand));
+}
+
+/** Shows the sessions of one connection through the palette, which must offer exactly these. */
+async function filterSessions(offered: string[], chosen: string) {
+  document.body.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
+  );
+  const search = () =>
+    popup(document, "Command palette")?.querySelector<HTMLInputElement>('input[role="combobox"]');
+  await until(() => !!search(), "the command palette");
+  typeInto(search()!, filterCommand.trim());
+  const names = () =>
+    offeredFilters(document).map((option) => option.textContent!.slice(filterCommand.length));
+  await until(
+    () => names().join() === offered.join(),
+    () => `the palette to offer the sessions of ${offered.join()}, not "${names().join()}"`,
+  );
+  offeredFilters(document)[names().indexOf(chosen)]!.click();
+  await until(() => !popup(document, "Command palette"), "the command palette to close");
+}
+
+function buttonWithText(root: ParentNode, text: string): HTMLButtonElement | null {
+  const buttons = root.querySelectorAll<HTMLButtonElement>("button");
+  return [...buttons].find((button) => button.textContent === text) ?? null;
+}
+
+function fieldLabelled(root: ParentNode, label: string): HTMLInputElement | null {
+  const fields = root.querySelectorAll<HTMLInputElement>("input");
+  return (
+    [...fields].find((field) =>
+      [...(field.labels ?? [])].some((element) => element.textContent === label),
+    ) ?? null
+  );
+}
+
+const smokeHost = "127.0.0.1";
+
+async function checkCleanup() {
+  settingsPageButton(document, "Worktrees")!.click();
+  const open = () => {
+    const page = dialogTitled(document, "Worktrees");
+    return page && buttonWithText(page, "Clean up worktrees…");
+  };
+  await until(() => open()?.disabled === false, "the worktree cleanup button in Worktrees");
+  open()!.click();
+  const dialog = () => dialogTitled(document, "Clean up worktrees");
+  await until(
+    () => !!dialog()?.textContent?.includes("No worktree is ready to clean up."),
+    "an empty worktree cleanup plan",
+  );
+  buttonWithText(dialog()!, "Close")!.click();
+  await until(() => !dialog(), "the worktree cleanup dialog to close");
+}
+
+async function checkMachines(channel: SmokeChannel, packaged: boolean) {
+  const local = await channel.machineName();
+  if (!local || local === "This computer")
+    throw new Error("The server's machine has no name of its own");
+  const here = `${local} (this computer)`;
+  const overSsh = `${local} (${smokeHost})`;
+  function copies(...names: string[]) {
+    const rows = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        'aside[aria-label="Sidebar"] button[data-row-id]',
+      ),
+    ].filter((row) => sessionRowLabel.test(row.getAttribute("aria-label") ?? ""));
+    if (packaged) return sessionRowCount(document) === 0;
+    return (
+      rows.length === names.length &&
+      new Set(rows.map((row) => row.dataset.rowId)).size === names.length &&
+      names.every((name) =>
+        rows.some((row) =>
+          document
+            .getElementById(row.getAttribute("aria-describedby") ?? "")
+            ?.textContent?.includes("On " + name + ", connected"),
+        ),
+      )
+    );
+  }
+  const directoryShown = () =>
+    connectedToMachine(document) &&
+    (packaged ? sessionRowCount(document) === 0 : onlySmokeSessionShown(document));
+  settingsPageButton(document, "Connections")!.click();
+  const addButton = () => {
+    const page = dialogTitled(document, "Connections");
+    return page && buttonWithText(page, "Add a connection…");
+  };
+  await until(() => addButton() !== null, "the Connections page's Add a connection button");
+  addButton()!.click();
+  const dialog = () => dialogTitled(document, "Add a connection");
+  await until(() => dialog() !== null, "the connection dialog");
+  const host = fieldLabelled(dialog()!, "Host");
+  if (!host) throw new Error("The connection dialog has no Host field");
+  typeInto(host, smokeHost);
+  await until(
+    () => buttonWithText(dialog()!, "Save")?.disabled === false,
+    "the Save button to take the typed connection",
+  );
+  buttonWithText(dialog()!, "Save")!.click();
+  await until(() => dialog() === null, "the connection dialog to close");
+  await until(
+    () => !!machineRow(document, overSsh)?.textContent?.includes("Connected"),
+    `the row of ${overSsh} to say Connected`,
+    turnTimeoutMs,
+  );
+  await until(
+    () => directoryShown() && copies(overSsh),
+    "the directory of the machine reached over SSH",
+  );
+  dialogTitled(document, "Connections")!
+    .querySelector<HTMLButtonElement>('button[aria-label="Close"]')!
+    .click();
+  await until(() => dialogTitled(document, "Connections") === null, "the settings window to close");
+  addProjectButton(document)!.click();
+  const add = () => dialogTitled(document, "Add project");
+  await until(() => {
+    const listing = add()?.querySelector('[role="listbox"]');
+    return (
+      !!listing?.getAttribute("aria-label")?.endsWith(" on " + overSsh) &&
+      !!listing.querySelector('[role="option"][aria-label^="' + smokeProjectName + '"]')
+    );
+  }, "the home folder on the stand-in SSH machine");
+  buttonWithText(add()!, "Cancel")!.click();
+  await until(() => add() === null, "the remote folder browser to close");
+  const everyone = "all connections";
+  await filterSessions([everyone, here], everyone);
+  await until(() => copies(here, overSsh), "both copies under all connections");
+  await filterSessions([here, overSsh], here);
+  await until(() => directoryShown() && copies(here), `the directory of ${here} again`);
+}
+
+/**
+  The check runs in the preload's isolated world, so the page's own handlers see the change as
+  they see typing: an input event on a new value.
+*/
+function typeInto(field: HTMLInputElement | HTMLTextAreaElement, text: string) {
+  field.focus();
+  field.value = text;
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function pressEnter(field: HTMLInputElement | HTMLTextAreaElement, alt: boolean) {
+  field.focus();
+  field.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Enter", altKey: alt, bubbles: true, cancelable: true }),
+  );
+}
+
+async function checkAddProject(channel: SmokeChannel) {
+  const folder = await channel.projectFolder();
+  if (!folder.endsWith(`/${smokeProjectName}`)) {
+    throw new Error(`The smoke check got no ${smokeProjectName} folder, but "${folder}"`);
+  }
+  await until(() => addProjectButton(document) !== null, "the sidebar's Add project button");
+  addProjectButton(document)!.click();
+  await until(() => dialogTitled(document, "Add project") !== null, "the Add project dialog");
+  const dialog = dialogTitled(document, "Add project")!;
+  const field = fieldLabelled(dialog, "Folder");
+  if (!field) throw new Error("The Add project dialog has no folder field");
+  typeInto(field, folder);
+  await until(() => {
+    const button = addButtonIn(dialog);
+    return button !== null && !button.disabled;
+  }, "the Add project button to take the typed folder");
+  addButtonIn(dialog)!.click();
+  try {
+    await until(
+      () => projectRowShown(document, smokeProjectName),
+      `the Projects page to show a row named ${smokeProjectName}`,
+    );
+  } catch (error) {
+    const said = dialog.querySelector('[role="alert"]')?.textContent;
+    if (!said) throw error;
+    throw new Error(`Adding ${folder} failed: ${said}`, { cause: error });
+  }
+}
+
+const turnTimeoutMs = 30_000;
+
+/** Base UI's Select opens on a mouse button going down, and takes an option on a press that began on it. */
+async function choose(picker: HTMLElement, label: string) {
+  picker.focus();
+  picker.dispatchEvent(
+    new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }),
+  );
+  picker.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+  await until(
+    () => picker.getAttribute("aria-expanded") === "true" && optionNamed(document, label) !== null,
+    `the option ${label} to be listed`,
+  );
+  const option = optionNamed(document, label)!;
+  option.dispatchEvent(
+    new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }),
+  );
+  option.click();
+  await until(
+    () => picker.getAttribute("aria-expanded") === "false",
+    `the list to close after choosing ${label}`,
+  );
+}
+
+async function openPopup(trigger: () => HTMLElement | null, label: string) {
+  await until(() => trigger() !== null, `the button that opens ${label}`);
+  trigger()!.click();
+  await until(() => popup(document, label) !== null, `${label} to open`);
+  return popup(document, label)!;
+}
+
+async function closePopup(label: string) {
+  popup(document, label)!.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
+  await until(() => popup(document, label) === null, `${label} to close`);
+}
+
+/** The button of a popup that starts with the label and can be chosen. */
+function choiceIn(popup: ParentNode, label: string): HTMLButtonElement | null {
+  const buttons = popup.querySelectorAll<HTMLButtonElement>("button[aria-pressed]:enabled");
+  return [...buttons].find((button) => button.textContent?.trim().startsWith(label)) ?? null;
+}
+
+async function chooseMode(view: View, label: string) {
+  const picker = await openPopup(() => agentPicker(document, view), agentPickerLabel);
+  const mode = () =>
+    picker.querySelector<HTMLButtonElement>('button[aria-label="Permission mode"]:enabled');
+  const modes = await openPopup(mode, "Permissions");
+  await until(() => choiceIn(modes, label) !== null, `the permission mode ${label}`);
+  choiceIn(modes, label)!.click();
+  await until(
+    () => mode()?.title === label && agentPicker(document, view) !== null,
+    () => `the permission mode to be ${label}, not "${mode()?.title}"`,
+  );
+  await closePopup(agentPickerLabel);
+}
+
+async function chooseModel(view: View, model: string, level: string) {
+  const picker = await openPopup(() => agentPicker(document, view), agentPickerLabel);
+  await until(() => choiceIn(picker, model) !== null, `the model ${model}`);
+  choiceIn(picker, model)!.click();
+  const effort = () => picker.querySelector<HTMLInputElement>('input[aria-label="Effort"]');
+  const chosen = () => effort()?.getAttribute("aria-valuetext") ?? "";
+  await until(() => effort()?.disabled === false, `the effort of ${model}`);
+  for (let before = ""; chosen() !== before && !chosen().startsWith(level);) {
+    before = chosen();
+    const moved = seenOnAnyChange(
+      () => chosen() !== before,
+      `the effort to rise from ${before} to ${level}`,
+      10_000,
+    );
+    pressKey(effort()!, "ArrowRight");
+    await moved;
+  }
+  await until(
+    () => agentPickerText(document, view)?.endsWith(`${model} ${level}`) === true,
+    () => `the picker to show ${model} ${level}, not "${agentPickerText(document, view)}"`,
+  );
+  await closePopup(agentPickerLabel);
+}
+
+async function choosePicker(view: View, picker: string, label: string) {
+  await until(
+    () => viewPickerText(document, view, picker) !== null,
+    `the ${view} view's ${picker} picker to be ready`,
+  );
+  await choose(viewPicker(document, view, picker)!, label);
+  await until(
+    () => viewPickerText(document, view, picker)?.includes(label) === true,
+    () => `the ${picker} picker to show ${label}, not "${viewPickerText(document, view, picker)}"`,
+  );
+}
+
+async function answerInPanel(title: string, button: string) {
+  await until(
+    () => panelTitle(document) === title && panelButton(document, button) !== null,
+    () => `the approvals panel to show "${title}" with ${button}, not "${panelTitle(document)}"`,
+    turnTimeoutMs,
+  );
+  panelButton(document, button)!.click();
+  await until(() => panelTitle(document) === null, `the panel "${title}" to go`, turnTimeoutMs);
+}
+
+async function sendFromComposer(text: string) {
+  await until(() => messageField(document) !== null, "the composer's message field");
+  typeInto(messageField(document)!, text);
+  await until(() => {
+    const send = sendButton(document);
+    return send !== null && !send.disabled;
+  }, `the Send button to take ${text}`);
+  sendButton(document)!.click();
+}
+
+async function untilDone(what: string) {
+  await until(() => smokeSessionState(document) === "Done", what, turnTimeoutMs);
+}
+
+async function checkModelStart() {
+  await chooseModel("new-session", "Fake large", "High");
+  await sendFromComposer("model");
+  await answerInPanel("Trust this folder?", "Trust");
+  await until(() => onlySmokeSessionShown(document), "the sidebar to show only the smoke session");
+  await untilDone("the model reply to end");
+  await until(
+    () => agentReplyShown(document, modelReply),
+    `the reply to name the model and the level: ${modelReply}`,
+    turnTimeoutMs,
+  );
+}
+
+function seenOnAnyChange(condition: () => boolean, what: string, timeoutMs: number) {
+  return new Promise<void>((resolve, reject) => {
+    const check = () => {
+      try {
+        if (condition()) finish();
+      } catch (error) {
+        observer.disconnect();
+        clearTimeout(timer);
+        reject(error);
+      }
+    };
+    const observer = new MutationObserver(check);
+    const timer = setTimeout(() => {
+      observer.disconnect();
+      reject(new Error(`Timed out: ${what}`));
+    }, timeoutMs);
+    const finish = () => {
+      observer.disconnect();
+      clearTimeout(timer);
+      resolve();
+    };
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+    });
+    check();
+  });
+}
+
+async function pickSuggestion(
+  field: HTMLTextAreaElement,
+  typed: string,
+  option: string,
+  expected: string,
+) {
+  const offered = seenOnAnyChange(
+    () => optionNamed(document, option) !== null,
+    `the option ${option}`,
+    turnTimeoutMs,
+  );
+  typeInto(field, typed);
+  await offered;
+  const picked = seenOnAnyChange(
+    () => field.value === expected && !field.hasAttribute("aria-controls"),
+    `the field to hold "${expected}"`,
+    turnTimeoutMs,
+  );
+  optionNamed(document, option)!.click();
+  await picked;
+}
+
+async function sha256(file: Blob) {
+  const bytes = await file.arrayBuffer();
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function sentAttachments(root: ParentNode, hashes: readonly string[]) {
+  const message = conversationParts(root, 'article[aria-label="You"]').findLast((entry) =>
+    entry.textContent?.startsWith("attachments"),
+  );
+  return (
+    !!message &&
+    !!message.querySelector('[role="group"][aria-label^="dot.png, "]') &&
+    !!message.querySelector('[role="group"][aria-label^="hello.txt, "]') &&
+    conversationParts(root, 'article[aria-label="Fake agent"] [data-body]').some(
+      (body) => follows(body, message) && hashes.every((hash) => body.textContent?.includes(hash)),
+    )
+  );
+}
+
+async function checkComposerInputs() {
+  const field = messageField(document)!;
+  await pickSuggestion(field, "/ec", "/echo", "/echo ");
+  const echoed = seenOnAnyChange(
+    () =>
+      userMessageCount(document, "/echo hi") === 1 &&
+      conversationParts(document, 'article[aria-label="Fake agent"] [data-body]').some(
+        (body) => body.textContent === "hi",
+      ) &&
+      smokeSessionState(document) === "Done",
+    "the echo reply hi",
+    turnTimeoutMs,
+  );
+  typeInto(field, field.value + "hi");
+  pressEnter(field, false);
+  await echoed;
+  await pickSuggestion(field, "@not", "notes.txt", "@notes.txt ");
+  typeInto(field, "attachments");
+  const png = Uint8Array.from(
+    atob(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    ),
+    (c) => c.charCodeAt(0),
+  );
+  const files = [
+    new File([png], "dot.png", { type: "image/png" }),
+    new File(["Hello"], "hello.txt", { type: "text/plain" }),
+  ];
+  const hashes = await Promise.all(files.map(sha256));
+  const dataTransfer = new DataTransfer();
+  for (const file of files) dataTransfer.items.add(file);
+  const ready = seenOnAnyChange(
+    () =>
+      files.every((file) =>
+        document.querySelector(
+          `[role="group"][aria-label^="${file.name}, "][aria-label$=", ready"] button[aria-label="Remove ${file.name}"]`,
+        ),
+      ),
+    "both uploads to be ready",
+    turnTimeoutMs,
+  );
+  field.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+  await ready;
+  const received = seenOnAnyChange(
+    () => sentAttachments(document, hashes) && smokeSessionState(document) === "Done",
+    "both attachment chips and their hashes in the reply",
+    turnTimeoutMs,
+  );
+  pressEnter(field, false);
+  await received;
+}
+
+function buildNoticeShown(root: ParentNode) {
+  return conversationParts(root, '[role="note"][aria-label="Session notice"]').some(
+    (note) =>
+      note.textContent === "The build passed." &&
+      note.querySelector("strong")?.textContent === "build",
+  );
+}
+
+export function secretProvided(root: ParentNode, hash: string) {
+  const line = conversationParts(root, 'article[aria-label="Secret requested"] [data-end]').at(-1);
+  const reply = conversationParts(root, 'article[aria-label="Fake agent"] [data-body]').at(-1);
+  return (
+    line?.textContent === "Provided" &&
+    !!reply &&
+    follows(reply, line) &&
+    reply.textContent?.includes(hash) === true
+  );
+}
+
+async function checkSecretAnswer(action: "Provide" | "Decline") {
+  await sendFromComposer("tools-secret");
+  const field = () =>
+    document.querySelector<HTMLInputElement>(
+      'section[aria-labelledby] input[type="password"][aria-label="Package registry token"]',
+    );
+  await until(
+    () => panelTitle(document) === "Secret requested" && field() !== null,
+    `the secret request to ${action}`,
+    turnTimeoutMs,
+  );
+  const value = crypto.randomUUID();
+  const hash = await sha256(new Blob([value]));
+  const input = field()!;
+  input.focus();
+  document.execCommand("insertText", false, value);
+  document.execCommand("undo");
+  if (input.value) throw new Error("Could not undo typing in the secret field");
+  document.execCommand("redo");
+  if (input.value !== value) throw new Error("Could not redo typing in the secret field");
+  await until(() => panelButton(document, action) !== null, action);
+  panelButton(document, action)!.click();
+  await Promise.resolve();
+  const pending = field();
+  if (!pending?.disabled) throw new Error("Expected a pending secret answer");
+  // Chromium only runs editing commands on an enabled field.
+  pending.disabled = false;
+  pending.focus();
+  document.execCommand("undo");
+  const empty = !pending.value;
+  document.execCommand("redo");
+  pending.disabled = true;
+  if (!empty || pending.value) throw new Error(`Expected a fresh secret field after ${action}`);
+  await until(() => panelTitle(document) === null, "the secret panel to go", turnTimeoutMs);
+  if (action === "Provide") {
+    await until(
+      () => smokeSessionState(document) === "Done" && secretProvided(document, hash),
+      "Provided and the hash in the last reply",
+      turnTimeoutMs,
+    );
+  } else await untilDone("the declined secret request to finish");
+}
+
+async function checkAgentTools() {
+  await sendFromComposer("tools-message");
+  await until(
+    () => buildNoticeShown(document) && smokeSessionState(document) === "Done",
+    "the build notice with build in bold",
+    turnTimeoutMs,
+  );
+
+  await checkSecretAnswer("Provide");
+
+  await sendFromComposer("tools-hold");
+  const marked = () =>
+    smokeSessionRow(document)
+      ?.getAttribute("aria-label")
+      ?.includes("working in the background: pnpm build in the background");
+  await until(
+    () =>
+      smokeSessionState(document) === "Working" &&
+      marked() === true &&
+      agentReplyShown(document, "keep_working gave"),
+    "the background mark and the hold reply",
+    turnTimeoutMs,
+  );
+  const composer = messageField(document)!;
+  typeInto(composer, "tools-release");
+  pressEnter(composer, true);
+  await until(
+    () =>
+      smokeSessionState(document) === "Done" &&
+      marked() === false &&
+      userMessageCount(document, "tools-release") === 1,
+    "the background mark to go",
+    turnTimeoutMs,
+  );
+}
+
+async function checkSteering() {
+  await sendFromComposer("steps");
+  await seenOnAnyChange(
+    () => ranCount(document, "pnpm run step-1") === 1,
+    "the first step to run",
+    turnTimeoutMs,
+  );
+  const steeringRow = seenOnAnyChange(
+    () => queueRow(document, "Steering:") !== null,
+    'a "Steering:" row',
+    turnTimeoutMs,
+  );
+  typeInto(messageField(document)!, "left");
+  pressEnter(messageField(document)!, false);
+  await steeringRow;
+  await until(
+    () =>
+      userMessageCount(document, "left") === 1 &&
+      agentReplyShown(document, "Steered: left") &&
+      queueRowCount(document) === 0,
+    'the message "left", the reply "Steered: left" and the row going',
+    turnTimeoutMs,
+  );
+  await untilDone("the steps to end");
+}
+
+async function checkQueue() {
+  const defaults = userMessageCount(document, "default");
+  await sendFromComposer("slow");
+  await until(() => replyStreaming(document), "the slow reply to start streaming", turnTimeoutMs);
+  typeInto(messageField(document)!, "default");
+  pressEnter(messageField(document)!, true);
+  await until(() => queueRow(document, "Follow-up:") !== null, 'a "Follow-up:" row', turnTimeoutMs);
+  await until(() => stopButton(document) !== null, "the Stop button");
+  stopButton(document)!.click();
+  await until(() => stoppedShown(document), 'the conversation to show "Stopped"');
+  await until(() => smokeSessionState(document) === "Stopped", "the smoke session to be stopped");
+  await until(() => waitingLineShown(document), "the line that says queued messages wait");
+  await until(() => {
+    const row = queueRow(document, "Follow-up:");
+    return row !== null && rowButton(row, "Send now") !== null;
+  }, 'the "Send now" button of the follow-up row');
+  rowButton(queueRow(document, "Follow-up:")!, "Send now")!.click();
+  await until(
+    () => userMessageCount(document, "default") === defaults + 1 && queueRowCount(document) === 0,
+    "the queued `default` to run",
+    turnTimeoutMs,
+  );
+  await untilDone("the queued `default` turn to end");
+}
+
+async function checkCompaction() {
+  await until(
+    () => contextPercentShown(document) !== null,
+    () => `the context meter to show a percentage, not "${contextMeter(document)?.ariaLabel}"`,
+    turnTimeoutMs,
+  );
+  contextMeter(document)!.click();
+  await until(() => {
+    const popover = contextPopover(document);
+    return popover !== null && popoverPercentShown(popover);
+  }, "the meter's popover to show a percentage");
+  await until(() => {
+    const compact = popoverButton(contextPopover(document)!, "Compact");
+    return compact !== null && !compact.disabled;
+  }, "the Compact button to be enabled");
+  popoverButton(contextPopover(document)!, "Compact")!.click();
+  await until(
+    () => compactionShown(document, "Compacted the conversation"),
+    'the conversation to show "Compacted the conversation"',
+    turnTimeoutMs,
+  );
+  await untilDone("the compaction to end");
+}
+
+function pressKey(element: HTMLElement, key: string, shiftKey = false) {
+  element.focus();
+  element.dispatchEvent(
+    new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true }),
+  );
+}
+
+function focusEnters(selector: string, what: string) {
+  return new Promise<void>((resolve, reject) => {
+    const entered = () => document.activeElement?.closest(selector) != null;
+    const onFocus = () => {
+      if (!entered()) return;
+      document.removeEventListener("focusin", onFocus);
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      document.removeEventListener("focusin", onFocus);
+      reject(new Error(`Timed out: ${what}`));
+    }, 10_000);
+    document.addEventListener("focusin", onFocus);
+  });
+}
+
+async function chooseFromRowMenu(row: HTMLElement, text: string) {
+  const listed = seenOnAnyChange(
+    () => menuItem(document, text) !== null,
+    `the row menu to offer ${text}`,
+    10_000,
+  );
+  const focused = focusEnters('[role="menu"]', "focus in the row menu");
+  pressKey(row, "F10", true);
+  await listed;
+  await focused;
+  const items = document.querySelectorAll('[role="menuitem"]').length;
+  for (
+    let step = 0;
+    step <= items && !menuItem(document, text)!.hasAttribute("data-highlighted");
+    step++
+  ) {
+    const highlighted = seenOnAnyChange(
+      () => document.querySelector('[role="menuitem"][data-highlighted]') !== null,
+      "a highlighted menu item",
+      10_000,
+    );
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+    );
+    await highlighted;
+  }
+  if (!menuItem(document, text)!.hasAttribute("data-highlighted")) {
+    throw new Error(`The row menu's ${text} could not be highlighted`);
+  }
+  document.activeElement!.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+  );
+}
+
+function rowActionSeen(condition: () => boolean, what: string) {
+  return seenOnAnyChange(
+    () => {
+      const failure = failureNotice(document);
+      if (failure !== null) throw new Error(`Waiting for ${what}, the sidebar said: ${failure}`);
+      return condition();
+    },
+    what,
+    10_000,
+  );
+}
+
+async function checkSessionList() {
+  const editing = seenOnAnyChange(() => titleField(document) !== null, "the title field", 10_000);
+  pressKey(smokeSessionRow(document)!, "F2");
+  await editing;
+  const renamed = rowActionSeen(
+    () => smokeSessionTitle(document) === smokeTitle,
+    `the row's title to become ${smokeTitle}`,
+  );
+  typeInto(titleField(document)!, smokeTitle);
+  pressEnter(titleField(document)!, false);
+  await renamed;
+
+  const pinned = rowActionSeen(() => smokeSessionPinned(document), "the pin icon");
+  await chooseFromRowMenu(smokeSessionRow(document)!, "Pin");
+  await pinned;
+
+  const archived = rowActionSeen(
+    () => smokeSessionRow(document) === null && drawerCount(document, "Archived") === "1",
+    "the session to leave Sessions and the Archived drawer to count 1",
+  );
+  await chooseFromRowMenu(smokeSessionRow(document)!, "Archive");
+  await archived;
+  const inDrawer = seenOnAnyChange(
+    () => smokeSessionRow(document, "Archived") !== null,
+    "the session in the Archived drawer",
+    10_000,
+  );
+  drawerButton(document, "Archived")!.click();
+  await inDrawer;
+
+  const back = rowActionSeen(
+    () => smokeSessionRow(document) !== null,
+    "the session back in Sessions",
+  );
+  await chooseFromRowMenu(smokeSessionRow(document, "Archived")!, "Unarchive");
+  await back;
+}
+
+function worktreeChoice() {
+  return document.querySelector<HTMLElement>(
+    '[data-view="new-session"] [role="checkbox"][aria-label="Worktree"]',
+  );
+}
+
+export function completedWorktreeRow(root: ParentNode) {
+  const rows = root.querySelectorAll<HTMLElement>(
+    'aside[aria-label="Sidebar"] button[data-row-id][aria-current="page"]',
+  );
+  return [...rows].find(
+    (row) => sessionRowLabel.exec(row.getAttribute("aria-label") ?? "")?.[2] === "Done",
+  );
+}
+
+const baseList = "Choose a base branch";
+
+async function checkWorktree() {
+  newSessionButton(document)!.click();
+  await until(
+    () => viewPickerText(document, "new-session", "Project") !== null,
+    "the project picker",
+  );
+  if (!viewPickerText(document, "new-session", "Project")?.includes(smokeSessionName))
+    await choosePicker("new-session", "Project", smokeSessionName);
+  await until(
+    () => agentPickerText(document, "new-session")?.includes(smokeAgentName) === true,
+    "the fake agent",
+  );
+  await until(
+    () => worktreeChoice()?.hasAttribute("data-disabled") === false,
+    "the Worktree choice (Git 2.34.0 or newer is required)",
+  );
+  worktreeChoice()!.click();
+  const base = () => viewPicker(document, "new-session", "Base");
+  await openPopup(base, baseList);
+  await until(
+    () =>
+      !!popup(document, baseList)?.querySelector(
+        '[role="option"][aria-selected="true"][aria-label$=" Current"]',
+      ),
+    "the checked out branch as the base",
+  );
+  await closePopup(baseList);
+  await sendFromComposer("default");
+  await until(
+    () =>
+      sessionRowCount(document) === 2 &&
+      !!document.querySelector('main button[aria-label="Branch ws/default"]') &&
+      !!completedWorktreeRow(document),
+    "a second session on ws/default with its turn done",
+    turnTimeoutMs,
+  );
+  await chooseFromRowMenu(completedWorktreeRow(document)!, "Remove worktree…");
+  const confirm = () => {
+    const dialog = dialogTitled(document, "Remove worktree");
+    return dialog?.textContent?.includes("No changes reported")
+      ? buttonWithText(dialog, "Remove worktree")
+      : null;
+  };
+  await until(() => confirm()?.disabled === false, "the clean worktree check");
+  confirm()!.click();
+  await until(
+    () =>
+      document
+        .querySelector(sessionViewSelector)
+        ?.textContent?.includes(
+          "This session's worktree was removed. Start a new session to keep working.",
+        ) === true,
+    "the removed worktree notice",
+    turnTimeoutMs,
+  );
+}
+
+async function checkTerminal() {
+  const pane = document.querySelector<HTMLElement>('[aria-label="Bottom pane"][data-region]')!;
+  const drawn = (text: string) =>
+    [...pane.querySelectorAll(".xterm-rows > div")].some((row) =>
+      row.textContent?.replaceAll("\u00a0", " ").includes(text),
+    );
+  document.querySelector<HTMLButtonElement>('button[aria-label="Bottom pane"]')!.click();
+  await until(() => drawn("ws$ "), "the terminal prompt");
+  const input = pane.querySelector<HTMLTextAreaElement>("[data-terminal-input]")!;
+  input.focus();
+  input.dispatchEvent(
+    new InputEvent("input", { data: "smoke", inputType: "insertText", bubbles: true }),
+  );
+  input.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "Enter",
+      code: "Enter",
+      keyCode: 13,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+  await until(() => drawn("got smoke"), "the terminal reply");
+  pane.querySelector<HTMLButtonElement>('button[aria-label="Close Terminal 1"]')!.click();
+  await until(
+    () =>
+      !!document.querySelector('[role="dialog"]') &&
+      !!buttonWithText(document.querySelector('[role="dialog"]')!, "Close"),
+    "the terminal close confirmation",
+  );
+  buttonWithText(document.querySelector('[role="dialog"]')!, "Close")!.click();
+  await until(
+    () =>
+      !pane.querySelector('[role="tab"], .xterm') &&
+      !!pane.querySelector('button[aria-label="New terminal"]:enabled'),
+    "the terminal to close and the pane to offer a new one",
+  );
+  pane.querySelector<HTMLButtonElement>('button[aria-label="Close bottom pane"]')!.click();
+}
+
+async function checkSession(step: SmokeChannel["step"]) {
+  step("New session");
+  await until(() => newSessionButton(document) !== null, "the sidebar's New session button");
+  newSessionButton(document)!.click();
+  await until(
+    () => viewPickerText(document, "new-session", "Project")?.includes(smokeSessionName) === true,
+    () =>
+      `the project picker to show ${smokeSessionName}, not "${viewPickerText(document, "new-session", "Project")}"`,
+  );
+  await until(
+    () => agentPickerText(document, "new-session")?.includes("Fake agent") === true,
+    () => `the agent picker to show Fake agent, not "${agentPickerText(document, "new-session")}"`,
+  );
+  await chooseMode("new-session", "Ask for everything");
+  await until(
+    () => worktreeChoice()?.getAttribute("aria-checked") === "false",
+    "Worktree initially unchecked",
+  );
+  step("Model");
+  await checkModelStart();
+  step("Composer");
+  await checkComposerInputs();
+  step("Steering");
+  await checkSteering();
+  step("Default turn");
+  await sendFromComposer("default");
+  await until(
+    () => defaultTurnMissing(document) === null && smokeSessionState(document) === "Done",
+    () => `the conversation to show ${defaultTurnMissing(document) ?? "the session done"}`,
+    turnTimeoutMs,
+  );
+  step("Decline secret");
+  await checkSecretAnswer("Decline");
+  step("Session list");
+  await checkSessionList();
+  step("Allow once");
+  await sendFromComposer("approval");
+  await answerInPanel("Run a command", "Allow once");
+  await until(
+    () => ranCount(document, approvalCommand) === 1 && smokeSessionState(document) === "Done",
+    "the approved command to run and the smoke session to be done",
+    turnTimeoutMs,
+  );
+  step("Full access");
+  await chooseMode("session", "Full access");
+  await sendFromComposer("approval");
+  await until(
+    () => {
+      if (panelTitle(document) !== null) {
+        throw new Error(`In Full access, the panel asked "${panelTitle(document)}"`);
+      }
+      return ranCount(document, approvalCommand) === 2 && smokeSessionState(document) === "Done";
+    },
+    "the command to run without a request and the smoke session to be done",
+    turnTimeoutMs,
+  );
+  step("Queue");
+  await checkQueue();
+  step("Compaction");
+  await checkCompaction();
+  step("Agent tools");
+  await checkAgentTools();
+  step("Terminal");
+  await checkTerminal();
+}
+
+function clientRendered(root: ParentNode) {
+  const main = root.querySelector('main[aria-label="Main"]');
+  return (
+    !!main &&
+    main.querySelector("h1")?.textContent === "Add a connection" &&
+    main.textContent.includes(
+      "Whaleshark on Windows works with servers on your other computers over SSH.",
+    ) &&
+    !!fieldLabelled(main, "Host") &&
+    buttonWithText(main, "Save")?.disabled === true &&
+    !!buttonWithText(main, "Cancel")
+  );
+}
+
+async function checkWindows(version: string) {
+  if (sampleRowShown(document) || document.body.textContent.includes("This computer"))
+    throw Error("Unexpected local or sample connection");
+  document
+    .querySelector<HTMLButtonElement>('aside[aria-label="Sidebar"] button[aria-label="Settings"]')!
+    .click();
+  await until(() => settingsPageButton(document, "About") !== null, "the About page's button");
+  settingsPageButton(document, "About")!.click();
+  await until(() => {
+    return !!dialogTitled(document, "About")?.textContent.includes("Version " + version);
+  }, "About to show the app version");
+  settingsPageButton(document, "Connections")!.click();
+  await until(() => {
+    const page = dialogTitled(document, "Connections");
+    return !!page && !!buttonWithText(page, "Add a connection…");
+  }, "the empty Connections page");
+  const page = dialogTitled(document, "Connections")!;
+  if (page.querySelector('[role="group"]') || /Pair Android|This computer/.test(page.textContent))
+    throw Error("Unexpected local connection controls");
+}
+
+function instanceBadge() {
+  const badge = document.querySelector('[role="note"][aria-label^="Instance "]');
+  return badge?.getAttribute("aria-label") === "Instance " + badge?.textContent
+    ? badge?.textContent
+    : null;
+}
+
+export async function checkShell(channel: SmokeChannel, packaged = false, clientVersion?: string) {
+  await until(
+    () => shellRendered(document, clientVersion !== undefined),
+    "the shell and its window controls to render",
+    clientVersion === undefined ? 10000 : 90000,
+  );
+  const policy = document.querySelector<HTMLMetaElement>(
+    'meta[http-equiv="Content-Security-Policy"]',
+  )?.content;
+  const directives = policy?.split(";").map((rule) => rule.trim()) ?? [];
+  if (
+    !directives.includes("script-src 'self'") ||
+    !directives.includes("style-src 'self' 'unsafe-inline'") ||
+    directives.filter((rule) => rule.includes("'unsafe-inline'")).length !== 1
+  )
+    throw Error("Unexpected built script or style policy");
+  for (const family of bundledFonts) {
+    const faces = await document.fonts.load(`16px "${family}"`, "Whaleshark");
+    if (!faces.some((face) => face.status === "loaded")) {
+      throw new Error(`${family} did not load from the bundle`);
+    }
+  }
+  for (const scheme of ["light", "dark"] as const) {
+    await channel.setColorScheme(scheme);
+    await until(
+      () => matchMedia(`(prefers-color-scheme: ${scheme})`).matches,
+      `the system scheme to become ${scheme}`,
+    );
+    const canvas = getComputedStyle(document.documentElement).backgroundColor;
+    if (canvas !== expectedCanvas[scheme]) {
+      throw new Error(`In ${scheme}, the canvas is ${canvas}, not ${expectedCanvas[scheme]}`);
+    }
+  }
+  if (clientVersion !== undefined) {
+    channel.step("Windows connections");
+    await checkWindows(clientVersion);
+    await checkNotifications(channel.step);
+    return instanceBadge();
+  }
+  await until(
+    () => connectedToMachine(document),
+    `the Connections button to say "Connected to" a server, not "${connectionText(document)}"`,
+  );
+  if (sampleRowShown(document)) throw new Error("A row from the sample set is shown");
+  await until(() => {
+    const capture = document.documentElement.dataset.microphone;
+    if (capture === "failed")
+      throw new Error("The fake microphone did not produce 3,200-sample chunks");
+    return capture === "passed";
+  }, "two 3,200-sample chunks from the fake microphone");
+  if (!packaged) await checkSession(channel.step);
+  channel.step("Add project");
+  await checkAddProject(channel);
+  channel.step("Dictation");
+  await checkDictation();
+  if (!packaged) {
+    channel.step("Word list");
+    await checkWordList();
+  }
+  await checkNotifications(channel.step);
+  if (!packaged) {
+    channel.step("Worktree cleanup");
+    await checkCleanup();
+  }
+  channel.step("Machines");
+  await checkMachines(channel, packaged);
+  if (!packaged) {
+    channel.step("Worktree");
+    await checkWorktree();
+    channel.step("Subagents");
+    newSessionButton(document)!.click();
+    await until(
+      () =>
+        viewPickerText(document, "new-session", "Project")?.includes(smokeSessionName) === true &&
+        agentPickerText(document, "new-session")?.includes(smokeAgentName) === true,
+      "the fake parent project and agent",
+    );
+    await chooseMode("new-session", "Full access");
+    if (worktreeChoice()?.getAttribute("aria-checked") === "true") worktreeChoice()!.click();
+    await until(
+      () => worktreeChoice()?.getAttribute("aria-checked") === "false",
+      "the parent in the project folder",
+    );
+    await sendFromComposer("tools-subagent");
+    await until(
+      () => userMessageCount(document, "tools-subagent") === 1,
+      "the fake parent’s start message",
+      turnTimeoutMs,
+    );
+    const disclosure = () =>
+      document.querySelector<HTMLButtonElement>('aside button[aria-label^="Show subagents of "]');
+    await until(
+      () => !!disclosure(),
+      () =>
+        `the fake parent disclosure (rows ${sessionRowCount(document)}, request ${panelTitle(document) ?? "none"}, state ${document.querySelector('aside button[data-row-id][aria-current="page"]')?.getAttribute("aria-label")?.slice(0, 160)})`,
+      turnTimeoutMs,
+    );
+    disclosure()!.click();
+    const child = () =>
+      document.querySelector<HTMLButtonElement>(
+        'aside button[data-row-id][aria-label^="Check the folder,"]',
+      );
+    await until(() => !!child(), "the nested fake child", turnTimeoutMs);
+    child()!.click();
+    await until(
+      () =>
+        !!child()?.hasAttribute("aria-current") &&
+        !!document.querySelector(sessionViewSelector)?.textContent?.includes("Subagent of"),
+      "the child conversation",
+      turnTimeoutMs,
+    );
+  }
+  return instanceBadge();
+}

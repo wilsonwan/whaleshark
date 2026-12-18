@@ -1,32 +1,367 @@
-import { app, BrowserWindow, ipcMain } from "electron";
-import { join } from "node:path";
-import { windowOptions } from "./window";
+import { logsFolderName } from "@whaleshark/server-release";
+import { browsers } from "./browser/views";
+import { windowsUpdate } from "./update/windows";
+import { installation } from "./update/installation";
+import { releaseFeed } from "./update/feed";
+import { releaseNotes } from "./update/notes";
+import { Updates } from "./update/controller";
+import { UpdateStore } from "./update/store";
+import { updateBridge } from "./update/bridge";
+import { Forwards } from "./browser/forwards";
+import { registerPageScheme } from "./page-view";
+import { installPages } from "./pages";
+import { installNotifications } from "./notifications";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  Notification,
+  ipcMain,
+  net,
+  powerMonitor,
+  screen,
+  shell,
+  systemPreferences,
+} from "electron";
+import { mkdir } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { Setup } from "./setup/actions";
+import { carriedRelease, carriedServer, installer } from "./carried-server";
+import { desktopEntry } from "./desktop-entry";
+import { instanceFor, startInstance } from "./instance";
+import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
+import { windowOpenHandler } from "./links";
+import {
+  installBrowserBridge,
+  installLogsBridge,
+  installReleaseNotesBridge,
+  installMicrophoneBridge,
+  installMcpSignInBridge,
+  installSetupBridge,
+  installPairingBridge,
+  installMachinesBridge,
+  installPromptsBridge,
+  installServerBridge,
+} from "./server-bridge";
+import { ServerConnection, connectionNumbers } from "./server-connection";
+import { installSmokeChecks } from "./smoke";
+import { platformFor } from "./platform";
+import { AskpassServer } from "./ssh/askpass-server";
+import { killRunningSsh } from "./ssh/carrier";
+import { sshLinks } from "./ssh/link";
+import { MachineRegistry } from "./ssh/machines";
+import { plainText } from "./ssh/text";
+import { MachineStore } from "./ssh/store";
+import { socketCarrier } from "./socket-carrier";
+import { installPermissions, windowOptions, guardNavigation } from "./window";
+import { restartDevExitCode } from "./window-channels";
+import { installWindowControls, reportScreenLock } from "./window-controls";
 
+registerPageScheme();
 const smoke = process.argv.includes("--smoke");
+if (smoke) app.commandLine.appendSwitch("use-fake-device-for-media-stream");
+const platform = platformFor(
+  process.platform,
+  smoke ? { localDrives: () => new Set() } : undefined,
+);
+const home = homedir();
+const dataDir = dataDirOrQuit();
+const instance = instanceFor(dataDir, home);
+const log = (line: string) => console.error(line);
+const nextConnection = connectionNumbers();
+function localConnection() {
+  const socketPath = socketPathFor(dataDir);
+  const shownSocket = displayPath(socketPath, home);
+  return new ServerConnection({
+    openCarrier: socketCarrier(socketPath, shownSocket),
+    socket: shownSocket,
+    app: { name: "whaleshark-desktop", version: app.getVersion() },
+    log,
+    nextConnection,
+  });
+}
+const carried = platform.localServer
+  ? carriedServer(app.isPackaged, instance, process.resourcesPath, log)
+  : undefined;
+const icon = join(process.resourcesPath, "icon.png");
+const linuxIcon = app.isPackaged && platform.localServer ? icon : undefined;
+const carriedList = () =>
+  carriedRelease(app.isPackaged, process.resourcesPath, app.getVersion(), carried);
+const release = carriedList();
+const installed = (list: typeof release) =>
+  installation({
+    packaged: app.isPackaged,
+    smoke,
+    instance: instance.kind,
+    os: process.platform,
+    arch: process.arch,
+    version: app.getVersion(),
+    carried: list,
+    resources: process.resourcesPath,
+    executable: process.execPath,
+    env: process.env,
+  });
+const copy = installed(release);
+const windows =
+  copy?.platform === "windows" && platform.name === "windows"
+    ? windowsUpdate(
+        platform,
+        copy,
+        app.getPath("home"),
+        app.commandLine.getSwitchValue("update-token"),
+        (execPath) => {
+          app.relaunch({ execPath, args: [] });
+          process.exit(0);
+        },
+      )
+    : undefined;
+const sandboxOff = startInstance(
+  app,
+  instance,
+  () => BrowserWindow.getAllWindows()[0],
+  (code) => process.exit(code),
+  platform,
+  app.isPackaged,
+);
+if (app.isPackaged && platform.localServer) app.setDesktopName("whaleshark.desktop");
+const connection = platform.localServer ? localConnection() : undefined;
+const store = new UpdateStore(app.getPath("userData"));
+const updater =
+  copy &&
+  new Updates({
+    version: copy.version,
+    feed: releaseFeed(copy.version, copy.key, copy.platform),
+    image: copy.image,
+    windows,
+    store,
+    eligible: () => {
+      const current = installed(carriedList());
+      return (
+        current?.platform === copy.platform &&
+        current.key === copy.key &&
+        current.version === copy.version &&
+        current.image?.path === copy.image?.path
+      );
+    },
+    restart: (execPath, token) => {
+      app.relaunch({ execPath, args: token ? ["--update-token=" + token] : [] });
+      app.quit();
+    },
+  });
+const attachUpdates = updater && updateBridge(ipcMain, updater);
+const refresh = () => desktopEntry("refresh", home, process.env, icon);
+if (platform.localServer && app.isPackaged && !smoke && instance.kind === "default") {
+  refreshIfIdle();
+  function refreshIfIdle() {
+    try {
+      if (!store.read().attempt) refresh();
+    } catch {
+      return;
+    }
+  }
+}
+const install =
+  connection &&
+  carried &&
+  installer(carried, home, process.env, () => {
+    const message = desktopEntry("install", home, process.env, icon);
+    connection.retry();
+    return message;
+  });
+
+const prompts = new AskpassServer();
+const links = sshLinks({
+  platform,
+  prompts,
+  app: { name: "whaleshark-desktop", version: app.getVersion() },
+  env: process.env,
+  log,
+  nextConnection,
+});
+const registry = new MachineRegistry({
+  local: connection,
+  store: new MachineStore(app.getPath("userData"), Date.now, platform),
+  gate: links.gate,
+  connect: links.connect,
+  describe: links.describe,
+  check: links.check,
+  // Electron has no event for a change of this, and `net` works only once the app is ready.
+  online: () => !app.isReady() || net.online,
+  log,
+});
+let browserChanged: ((revision: number) => void) | undefined;
+let panes: ReturnType<typeof browsers> | undefined;
+const forwards = new Forwards({
+  registry,
+  platform,
+  commands: links.commands,
+  log,
+  open: (target, connection, text) => panes?.open(target, connection, text),
+  changed: (revision) => {
+    panes?.sync();
+    browserChanged?.(revision);
+  },
+});
+const setup = new Setup({
+  home,
+  env: process.env,
+  registry,
+  commands: links.commands,
+  release,
+  local: carried && install ? { version: carried.version, install } : undefined,
+});
+const helper = platform.sshMultiplexing
+  ? join(__dirname, "askpass.cjs")
+  : join(app.isPackaged ? process.resourcesPath : __dirname, "whaleshark-askpass.exe");
+const prepared = prompts.listen(links.folder, process.execPath, helper, platform);
+registry.start();
+app.on("will-quit", () => {
+  panes?.close();
+  updater?.stop();
+  forwards.close();
+  registry.close();
+  links.close();
+  prompts.close();
+});
+process.on("exit", killRunningSsh);
+
+function dataDirOrQuit(): string {
+  try {
+    return dataDirFromArgs(process.argv, process.cwd(), home);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    app.exit(2);
+    return process.exit(2);
+  }
+}
+
 function fail(reason: unknown) {
   console.error(reason);
   app.exit(1);
 }
 async function openWindow() {
-  const window = new BrowserWindow(windowOptions(join(__dirname, "preload.cjs"), smoke));
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  window.webContents.on("will-navigate", (event) => event.preventDefault());
+  await prepared;
+  const workArea = screen.getPrimaryDisplay().workAreaSize;
+  const pairing = platform.localServer;
+  const window = new BrowserWindow(
+    windowOptions(
+      join(__dirname, "preload.cjs"),
+      smoke,
+      workArea,
+      {
+        instance:
+          instance.kind === "default" ? instance : { kind: instance.kind, label: instance.label },
+        app: { version: app.getVersion() },
+        carriedServer: carried && { version: carried.version },
+        packaged: app.isPackaged,
+        ...(updater && { update: true }),
+        platform: platform.name,
+        localServer: platform.localServer,
+        sandboxOff,
+        pairing,
+        sshMultiplexing: platform.sshMultiplexing,
+      },
+      linuxIcon,
+    ),
+  );
+  window.on("page-title-updated", (event) => event.preventDefault());
+  attachUpdates?.(window);
+  window.once("closed", reportScreenLock(window, powerMonitor));
+  installWindowControls(ipcMain, window, () => {
+    if (smoke) return;
+    if (!app.isPackaged && app.commandLine.hasSwitch("web-dev-port")) {
+      app.exit(restartDevExitCode);
+      return;
+    }
+    app.relaunch(copy?.image ? { execPath: copy.image.path } : {});
+    app.quit();
+  });
+  installNotifications(ipcMain, window, {
+    supported: () => !smoke && Notification.isSupported(),
+    create: (options) => new Notification(options),
+    flash: (on) => {
+      if (!smoke) window.flashFrame(on);
+    },
+    badge: (count) => !smoke && app.setBadgeCount(count),
+    linux: platform.name === "linux",
+    localServer: platform.localServer,
+    icon: linuxIcon,
+    log,
+  });
+  app.on("will-quit", installPages(ipcMain, window, registry.server, registry.machines));
+  panes = browsers(
+    window,
+    forwards,
+    app.isPackaged || smoke ? 0 : Number(app.commandLine.getSwitchValue("web-dev-port")),
+  );
+  browserChanged = installBrowserBridge(ipcMain, window, panes.request);
+  installServerBridge(ipcMain, window, registry.server, install && (() => setup.localInstall()));
+  installReleaseNotesBridge(ipcMain, window, releaseNotes(app.getVersion(), app.isPackaged));
+  if (platform.localServer)
+    installLogsBridge(ipcMain, window, async () => {
+      const folder = join(dataDir, logsFolderName);
+      await mkdir(folder, { recursive: true });
+      return shell.openPath(folder);
+    });
+  app.on(
+    "before-quit",
+    installMcpSignInBridge(ipcMain, window, registry.machines, registry.server, {
+      open: (address) => shell.openExternal(address),
+      confirm: async (issuer, tokenEndpoint, signal) => {
+        const { response } = await dialog.showMessageBox(window, {
+          type: "question",
+          message: "Send the saved MCP client secret to this provider?",
+          detail: `Issuer\n${plainText(issuer)}\n\nToken endpoint\n${plainText(tokenEndpoint)}`,
+          buttons: ["Cancel", "Continue"],
+          defaultId: 0,
+          cancelId: 0,
+          signal,
+        });
+        return response === 1;
+      },
+    }),
+  );
+  installSetupBridge(ipcMain, window, setup);
+  if (platform.name === "windows")
+    installMicrophoneBridge(
+      ipcMain,
+      window,
+      () => systemPreferences.getMediaAccessStatus("microphone") === "denied",
+    );
+  if (pairing) installPairingBridge(ipcMain, window, log);
+  installMachinesBridge(ipcMain, window, registry.machines);
+  installPromptsBridge(ipcMain, window, prompts, (address) => shell.openExternal(address));
+  window.webContents.setWindowOpenHandler(windowOpenHandler((url) => shell.openExternal(url)));
+
   if (smoke) {
-    ipcMain.on("csp-violation", (_event, directive, uri) =>
-      fail(`CSP violation: ${directive} ${uri}`),
-    );
-    window.webContents.on("preload-error", (_event, path, error) =>
-      fail(`Preload failed: ${path}: ${error.message}`),
-    );
-    window.webContents.on("render-process-gone", (_event, details) => fail(details.reason));
-    window.webContents.on("did-fail-load", (_event, code, description) =>
-      fail(`Load failed: ${code} ${description}`),
-    );
-    ipcMain.once("placeholder-loaded", () => app.exit(0));
+    const project = app.commandLine.getSwitchValue("smoke-project");
+    installSmokeChecks(window, {
+      project,
+      machineName: () => registry.machines.list().find((row) => row.kind === "local")?.name,
+      clientVersion: platform.localServer ? undefined : app.getVersion(),
+      label: basename(dataDir),
+      fail,
+      pass: () => app.exit(0),
+    });
   }
   const port = app.commandLine.getSwitchValue("web-dev-port");
-  if (!smoke && /^\d{1,5}$/.test(port)) await window.loadURL(`http://127.0.0.1:${port}/`);
-  else await window.loadFile(join(__dirname, "../../web/dist/index.html"));
+  if (!app.isPackaged && !smoke && /^\d{1,5}$/.test(port)) {
+    const page = `http://127.0.0.1:${port}/`;
+    guardNavigation(window.webContents, page);
+    installPermissions(window.webContents, page);
+    await window.loadURL(page);
+  } else {
+    const file = join(
+      __dirname,
+      app.isPackaged ? "../web/index.html" : "../../web/dist/index.html",
+    );
+    guardNavigation(window.webContents);
+    installPermissions(window.webContents, pathToFileURL(file).href);
+    await window.loadFile(file);
+    await updater?.loaded(refresh);
+  }
 }
 app.whenReady().then(openWindow).catch(fail);
 app.on("window-all-closed", () => (smoke ? app.exit(1) : app.quit()));

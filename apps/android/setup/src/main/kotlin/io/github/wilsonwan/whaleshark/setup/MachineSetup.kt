@@ -1,0 +1,670 @@
+package io.github.wilsonwan.whaleshark.setup
+
+import io.github.wilsonwan.whaleshark.connection.AttachResult
+import io.github.wilsonwan.whaleshark.connection.MachineConnection
+import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason
+import io.github.wilsonwan.whaleshark.connection.SetupResult
+import io.github.wilsonwan.whaleshark.connection.VerifiedAttach
+import io.github.wilsonwan.whaleshark.connection.VerifiedTarget
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+private const val CHANGED = "The installed server changed. Check again."
+private const val LOST = "The computer changed. Check again."
+private const val REVIEW = "Check the rollback plan again."
+
+private class Stop(val failure: Outcome.Failure, val restart: Boolean = false) : Exception()
+
+private fun refuse(message: String): Nothing = throw Stop(Outcome.Failure(message))
+
+internal class Reading(val target: VerifiedTarget, val facts: Probe)
+
+internal class Plan(val attempt: VerifiedAttach, val preview: Preview)
+
+internal class WaitId
+
+private class Wait(val stage: Stage) {
+    val id = WaitId()
+    val wake = MutableStateFlow<IdleReading?>(null)
+}
+
+class MachineSetup
+internal constructor(
+    private val machine: MachineConnection,
+    owner: CoroutineScope,
+    private val release: ServerRelease?,
+    private val permitted: (VerifiedTarget) -> Boolean = { true },
+) {
+    constructor(
+        machine: MachineConnection,
+        owner: CoroutineScope,
+        permitted: (VerifiedTarget) -> Boolean = { true },
+    ) : this(machine, owner, CarriedServerRelease.release, permitted = permitted)
+
+    private val scope =
+        CoroutineScope(owner.coroutineContext + SupervisorJob(owner.coroutineContext[Job]))
+    private val name
+        get() = machine.name
+
+    private val carried = release?.let { ServerVersion.parse(it.version) }
+    private val idle = IdleChecks(machine)
+    private val lock = Any()
+    private var reading: Reading? = null
+    private var plan: Plan? = null
+    private var reusable: Stage? = null
+    private var active: Run? = null
+    private var pending: CompletableDeferred<Outcome>? = null
+    private val state = MutableStateFlow<SetupState>(SetupState.Unknown)
+    private val running = MutableStateFlow(Progress())
+    val setupState = state.asStateFlow()
+    val progress = running.asStateFlow()
+
+    init {
+        scope.launch {
+            machine.attaches.collect { attempt ->
+                synchronized(lock) {
+                    publish()
+                    if (
+                        attempt != null &&
+                            attempt === machine.currentAttach &&
+                            (attempt.state is MachineState.NotInstalled ||
+                                attempt.state is MachineState.Incompatible)
+                    )
+                        requestProbe()
+                }
+            }
+        }
+        scope.launch { machine.directory.activity.collect { synchronized(lock) { publish() } } }
+    }
+
+    fun cancel() =
+        synchronized(lock) {
+            scope.cancel()
+            reading = null
+            plan = null
+            reusable = null
+            pending?.complete(Outcome.Cancelled)
+            pending = null
+            active = null
+            state.value = SetupState.Unknown
+            running.value = Progress()
+        }
+
+    private fun publish() {
+        val attempt = machine.currentAttach
+        if (plan?.attempt !== attempt) plan = null
+        val observed = reading ?: return
+        if (attempt != null && !observed.target.sameTarget(attempt.target)) {
+            reading = null
+            reusable = null
+            plan = null
+            state.value = SetupState.Unknown
+            return
+        }
+        val facts = observed.facts
+        val status = facts.status(attempt?.state, carried)
+        val exception = carried != null && status == Status.OLDER && attempt?.state.tooOld()
+        state.value =
+            SetupState.Ready(
+                reading = observed,
+                attempt = attempt,
+                reviewed = plan,
+                waitingUpdate = active?.wait?.id,
+                carried = release?.version,
+                status = status,
+                message = facts.message(status, name),
+                idle = idle.status(observed.target),
+                confirmation = if (exception) confirmation(name) else null,
+            )
+    }
+
+    private fun busy() = Outcome.Failure("Setup is already running on $name.")
+
+    private fun requestProbe(): CompletableDeferred<Outcome> {
+        if (active == null) return start(Action.PROBE, false, refreshing = reusable != null)
+        return pending ?: CompletableDeferred<Outcome>().also { pending = it }
+    }
+
+    suspend fun probe(person: Boolean = false): Outcome = submit(Action.PROBE, person)
+
+    suspend fun install(offer: SetupState.Ready? = null): Outcome =
+        submit(Action.INSTALL, shown = offer)
+
+    /** Pass the displayed [offer] when confirming an update that bypasses the idle check. */
+    suspend fun update(
+        now: Boolean,
+        confirmedAnyway: Boolean = false,
+        offer: SetupState.Ready? = null,
+    ): Outcome = submit(Action.UPDATE, now = now, confirmed = confirmedAnyway, shown = offer)
+
+    suspend fun cancelUpdate(offer: SetupState.Ready? = null): Outcome {
+        val job =
+            synchronized(lock) {
+                val run = active
+                if (run?.wait == null) return Outcome.Failure("There is no waiting update.")
+                if (offer != null && offer.waitingUpdate !== run.wait?.id)
+                    return Outcome.Failure(CHANGED)
+                run.wait = null
+                run.job.cancel()
+                run.job
+            }
+        job.join()
+        return Outcome.Cancelled
+    }
+
+    suspend fun rollbackPreview(): Outcome = submit(Action.PREVIEW)
+
+    /** Pass the exact [offer] whose plan the person reviewed. */
+    suspend fun rollback(offer: SetupState.Ready? = null): Outcome =
+        submit(Action.ROLLBACK, shown = offer)
+
+    suspend fun enableLinger(): Outcome = submit(Action.LINGER)
+
+    private suspend fun submit(
+        action: Action,
+        person: Boolean = true,
+        now: Boolean = true,
+        confirmed: Boolean = false,
+        shown: SetupState.Ready? = null,
+    ): Outcome {
+        val result =
+            synchronized(lock) {
+                if (!scope.isActive) return Outcome.Cancelled
+                if (!person) return@synchronized requestProbe()
+                val wait = active?.wait
+                if (shown != null && shown.waitingUpdate !== wait?.id)
+                    return Outcome.Failure(CHANGED)
+                if (action == Action.UPDATE && now && !confirmed && wait != null) {
+                    if (!running.value.waiting || wait.wake.value != null) return busy()
+                    val stamp =
+                        idle.read(wait.stage.target, true) ?: return idleFailure(wait.stage.target)
+                    wait.wake.value = stamp
+                    return Outcome.Waiting
+                }
+                if (active != null) return busy()
+                publish()
+                val offer = state.value as? SetupState.Ready
+                if (action == Action.ROLLBACK && (plan == null || shown?.reviewed !== plan))
+                    return Outcome.Failure(REVIEW)
+                if (shown != null && shown.reading !== offer?.reading)
+                    return Outcome.Failure(CHANGED)
+                if (
+                    confirmed &&
+                        (!now ||
+                            offer?.needsConfirmation != true ||
+                            shown == null ||
+                            shown.attempt !== offer.attempt)
+                )
+                    return Outcome.Failure(CHANGED)
+                start(action, true, now, confirmed, offer)
+            }
+        return result.await()
+    }
+
+    private fun start(
+        action: Action,
+        person: Boolean,
+        now: Boolean = true,
+        confirmed: Boolean = false,
+        offer: SetupState.Ready? = null,
+        answer: CompletableDeferred<Outcome> = CompletableDeferred(),
+        refreshing: Boolean = false,
+    ): CompletableDeferred<Outcome> {
+        val run = Run(action, person, now, confirmed, offer, refreshing)
+        active = run
+        if (confirmed) reading = reading?.let { Reading(it.target, it.facts) }
+        if (action != Action.PROBE && action != Action.LINGER) {
+            plan = null
+            publish()
+        }
+        if (!refreshing) running.value = Progress(action)
+        run.job =
+            scope.launch(start = CoroutineStart.LAZY) {
+                var result: Outcome = Outcome.Cancelled
+                try {
+                    result = run.execute(answer)
+                } catch (stop: Stop) {
+                    result = stop.failure
+                } finally {
+                    synchronized(lock) {
+                        run.finish(if (run.job.isActive) result else Outcome.Cancelled, answer)
+                    }
+                }
+            }
+        run.job.invokeOnCompletion { answer.complete(Outcome.Cancelled) }
+        run.job.start()
+        return answer
+    }
+
+    private fun idleFailure(target: VerifiedTarget) =
+        Outcome.Failure(
+            if (idle.status(target) == Idle.BUSY)
+                "A session is working on $name. Update when it finishes."
+            else "The app cannot tell whether $name is idle."
+        )
+
+    private inner class Run(
+        val action: Action,
+        val person: Boolean,
+        val now: Boolean,
+        val confirmed: Boolean,
+        val offer: SetupState.Ready?,
+        val refreshing: Boolean,
+    ) {
+        lateinit var job: Job
+        var wait: Wait? = null
+        private var launched: VerifiedAttach? = null
+        private var changed = false
+        private var rejection: Stop? = null
+
+        private fun guard(check: () -> Unit): () -> Unit = {
+            try {
+                check()
+            } catch (stop: Stop) {
+                rejection = stop
+                throw stop
+            }
+        }
+
+        fun finish(result: Outcome, answer: CompletableDeferred<Outcome>) {
+            if (active !== this) return
+            active = null
+            if (!scope.isActive) {
+                pending?.complete(Outcome.Cancelled)
+                pending = null
+                answer.complete(Outcome.Cancelled)
+                return
+            }
+            if (state.value == SetupState.Probing) {
+                state.value = SetupState.Unknown
+                plan = null
+            }
+            if (result is Outcome.Failure) {
+                if (result.reason != NeedsPersonReason.SignInNeeded) reusable = null
+                if (
+                    result.reason is NeedsPersonReason.HostKeyChanged ||
+                        result.reason is NeedsPersonReason.HostKeyUnknown ||
+                        result.step?.targetLost == true
+                ) {
+                    reading = null
+                    plan = null
+                    state.value = SetupState.Unknown
+                }
+            }
+            publish()
+            running.update {
+                if (refreshing) it.copy(refreshFailure = result as? Outcome.Failure)
+                else it.copy(waiting = false, canCancel = false, result = result)
+            }
+            pending?.let {
+                pending = null
+                start(
+                    Action.PROBE,
+                    false,
+                    answer = it,
+                    refreshing = refreshing || action != Action.PROBE,
+                )
+            }
+            answer.complete(result)
+        }
+
+        private fun checkTarget(target: VerifiedTarget) {
+            if (!job.isActive || !permitted(target)) refuse(LOST)
+            val attempt = machine.currentAttach
+            if (attempt != null && !target.sameTarget(attempt.target)) refuse(LOST)
+            if (
+                attempt == null &&
+                    machine.state.value.let {
+                        it is MachineState.Connected ||
+                            it is MachineState.Incompatible ||
+                            it is MachineState.NotInstalled
+                    }
+            )
+                refuse(LOST)
+        }
+
+        private suspend fun <T> open(
+            ask: Boolean,
+            required: VerifiedTarget?,
+            block: suspend SetupRunner.() -> T,
+        ): T {
+            val result =
+                machine.withSetup(ask, required) { connection ->
+                    running.update { progress ->
+                        progress.copy(
+                            changedHostKeys =
+                                (progress.changedHostKeys + connection.changedHostKeys).distinct()
+                        )
+                    }
+                    SetupRunner(connection, name, release) { step ->
+                            if (job.isActive && !refreshing) running.update { it.copy(step = step) }
+                        }
+                        .block()
+                }
+            when (result) {
+                is SetupResult.Completed -> return result.value
+                is SetupResult.TargetLost ->
+                    throw Stop(Outcome.Failure(LOST, reason = result.reason))
+                SetupResult.Busy -> throw Stop(busy())
+                is SetupResult.Failed -> {
+                    val failure = result.failure
+                    val reason = (failure as? AttachResult.NeedsPerson)?.reason
+                    val message =
+                        result.unreachableMessage
+                            ?: (failure as? AttachResult.Failed)?.message
+                            ?: "Could not sign in to $name."
+                    throw Stop(Outcome.Failure(message, reason = reason))
+                }
+            }
+        }
+
+        private fun <T> RunResult<T>.value(): T =
+            when (this) {
+                is RunResult.Success -> value
+                is RunResult.Failure -> throw Stop(Outcome.Failure(message, this))
+                is RunResult.Refused -> throw (rejection ?: Stop(Outcome.Failure(CHANGED)))
+            }
+
+        private suspend fun SetupRunner.inspect(check: () -> Unit = {}): Probe {
+            val facts =
+                probe(
+                        guard {
+                            checkTarget(target)
+                            check()
+                        }
+                    )
+                    .value()
+            synchronized(lock) {
+                checkTarget(target)
+                if (reading?.facts?.current?.text != facts.current?.text) plan = null
+                if (reusable?.let { it.cpu != facts.cpu || !target.sameTarget(it.target) } == true)
+                    reusable = null
+                reading = Reading(target, facts)
+                publish()
+            }
+            return facts
+        }
+
+        private suspend fun probeOnly(ask: Boolean, target: VerifiedTarget?): Outcome.Checked {
+            synchronized(lock) {
+                reading = null
+                state.value = SetupState.Probing
+            }
+            return open(ask, target) { Outcome.Checked(inspect()) }
+        }
+
+        private suspend fun refresh(target: VerifiedTarget): Probe? {
+            val result =
+                try {
+                    probeOnly(false, target)
+                } catch (stop: Stop) {
+                    running.update { it.copy(refreshFailure = stop.failure) }
+                    stop.failure
+                }
+            synchronized(lock) {
+                if (result is Outcome.Failure && result.reason != NeedsPersonReason.SignInNeeded)
+                    reusable = null
+                pending?.complete(result)
+                pending = null
+            }
+            return (result as? Outcome.Checked)?.facts
+        }
+
+        suspend fun execute(answer: CompletableDeferred<Outcome>): Outcome {
+            if (action == Action.PROBE) return probeOnly(person, machine.currentAttach?.target)
+            if (action == Action.LINGER) {
+                val target =
+                    open(true, offer?.target ?: machine.currentAttach?.target) {
+                        enableLinger { checkTarget(target) }.value()
+                        target
+                    }
+                refresh(target)
+                return Outcome.Enabled
+            }
+            val installing = action == Action.UPDATE || action == Action.INSTALL
+            if (installing && release == null) refuse(NO_RELEASE)
+            val shown = offer ?: refuse(CHANGED)
+            val target = shown.target
+            val result =
+                try {
+                    if (installing) {
+                        prepare(shown)?.let { stage -> waitForIdle(stage, answer) }
+                        Outcome.Installed(null)
+                    } else rollback(shown)
+                } catch (stop: Stop) {
+                    if (changed || (installing && stop.failure.step != null)) {
+                        if (changed && action == Action.ROLLBACK)
+                            launched?.let(machine::retryAfterChange)
+                        refresh(target)
+                    }
+                    throw stop
+                }
+            if (!changed) return result
+            launched?.let(machine::retryAfterChange)
+            val facts = refresh(target)
+            return if (installing)
+                Outcome.Installed(
+                    facts
+                        ?.current
+                        ?.takeIf {
+                            it.compareTo(checkNotNull(carried)) == 0
+                        }
+                        ?.text
+                )
+            else result
+        }
+
+        private fun validate(shown: SetupState.Ready, facts: Probe, waking: Boolean = false) {
+            checkTarget(shown.target)
+            val attempt = machine.currentAttach
+            val link = attempt?.state
+            val status = facts.status(link, carried)
+            if (confirmed && attempt !== shown.attempt) refuse(CHANGED)
+            if (
+                status != shown.status ||
+                    facts.cpu != shown.facts.cpu ||
+                    facts.current?.text != shown.facts.current?.text ||
+                    link.tooOld() != confirmed
+            )
+                refuse(CHANGED)
+            if (waking && link.running()?.let { it >= checkNotNull(carried) } == true)
+                refuse(CHANGED)
+        }
+
+        private suspend fun prepare(shown: SetupState.Ready): Stage? {
+            val installing = action == Action.INSTALL
+            if (installing && !shown.canInstall || !installing && !shown.canUpdate)
+                refuse(shown.message ?: CHANGED)
+            if (confirmed != shown.needsConfirmation) refuse(shown.confirmation ?: CHANGED)
+            val saved =
+                synchronized(lock) {
+                        reusable.also { reusable = null }
+                    }
+                    ?.takeIf {
+                        !installing && now && !confirmed && it.target.sameTarget(shown.target)
+                    }
+            val target = shown.target
+            validate(shown, shown.facts)
+            val connected =
+                shown.attempt?.state is MachineState.Connected ||
+                    machine.currentAttach?.state is MachineState.Connected
+            val initial =
+                if (now && !confirmed && (!installing || connected))
+                    idle.read(target, false) ?: throw Stop(idleFailure(target))
+                else null
+            return open(true, target) {
+                val facts = inspect { validate(shown, shown.facts) }
+                validate(shown, facts, saved != null)
+                val cpu = facts.cpu ?: refuse(CHANGED)
+                if (saved != null && (saved.cpu != cpu || saved.release !== release))
+                    refuse(CHANGED)
+                var liveBeforeStage = connected
+                val stage =
+                    saved
+                        ?: stage(
+                                cpu,
+                                guard {
+                                    validate(shown, facts)
+                                    if (machine.currentAttach?.state is MachineState.Connected)
+                                        liveBeforeStage = true
+                                    if (initial != null && !idle.current(initial))
+                                        throw Stop(idleFailure(target))
+                                },
+                            )
+                            .value()
+                if (!now) return@open stage
+                validate(shown, facts, saved != null)
+                val needsIdle =
+                    !confirmed &&
+                        (!installing ||
+                            liveBeforeStage ||
+                            machine.currentAttach?.state is MachineState.Connected)
+                val stamp =
+                    if (needsIdle)
+                        initial ?: idle.read(target, false) ?: throw Stop(idleFailure(target))
+                    else null
+                installChecked(stage, stamp, ifStopped = installing && !needsIdle) {
+                    validate(shown, facts, saved != null)
+                }
+                null
+            }
+        }
+
+        private suspend fun fresh(stamp: IdleReading): Long =
+            idle.refresh(stamp)
+                ?: throw Stop(idleFailure(stamp.attempt.target), restart = stamp.foreground != null)
+
+        private suspend fun SetupRunner.installChecked(
+            stage: Stage,
+            stamp: IdleReading?,
+            ifStopped: Boolean,
+            verify: () -> Unit,
+        ) {
+            val subscription = stamp?.let { fresh(it) }
+            install(
+                    stage,
+                    ifStopped,
+                    guard {
+                        synchronized(lock) {
+                            verify()
+                            val attempt = machine.currentAttach
+                            val state = attempt?.state
+                            if (
+                                ifStopped &&
+                                    (state is MachineState.Connected ||
+                                        state is MachineState.Incompatible ||
+                                        state.tooOld())
+                            )
+                                refuse(CHANGED)
+                            if (stamp?.foreground != null && wait == null) refuse(CHANGED)
+                            if (stamp != null && !idle.current(stamp, subscription))
+                                throw Stop(idleFailure(target), restart = stamp.foreground != null)
+                            launched = attempt
+                            changed = true
+                            wait = null
+                            running.update { it.copy(waiting = false, canCancel = false) }
+                        }
+                    },
+                )
+                .value()
+        }
+
+        private suspend fun waitForIdle(stage: Stage, answer: CompletableDeferred<Outcome>) {
+            val waiting = Wait(stage)
+            synchronized(lock) {
+                wait = waiting
+                publish()
+                running.update { it.copy(step = null, waiting = true, canCancel = true) }
+                answer.complete(Outcome.Waiting)
+            }
+            val shown = checkNotNull(offer)
+            while (true) {
+                val start = idle.await(stage.target, waiting.wake) ?: refuse(LOST)
+                synchronized(lock) {
+                    if (wait !== waiting) refuse(CHANGED)
+                    running.update { it.copy(waiting = false) }
+                    waiting.wake.value = null
+                }
+                try {
+                    open(false, stage.target) {
+                        if (!idle.current(start)) throw Stop(idleFailure(target), restart = true)
+                        val facts = inspect()
+                        if (!idle.current(start)) throw Stop(idleFailure(target), restart = true)
+                        validate(shown, facts, waking = true)
+                        installChecked(stage, start, ifStopped = false) {
+                            validate(shown, facts, waking = true)
+                        }
+                    }
+                    return
+                } catch (stop: Stop) {
+                    if (stop.failure.reason == NeedsPersonReason.SignInNeeded) {
+                        synchronized(lock) { if (job.isActive) reusable = stage }
+                        throw Stop(
+                            Outcome.Failure(
+                                "$name needs you to sign in to finish the update.",
+                                reason = stop.failure.reason,
+                            )
+                        )
+                    }
+                    if (!stop.restart || changed) throw stop
+                    running.update { it.copy(step = null, waiting = true) }
+                }
+            }
+        }
+
+        private suspend fun rollback(shown: SetupState.Ready): Outcome {
+            val attempt = shown.attempt ?: refuse(REVIEW)
+            fun live() {
+                checkTarget(shown.target)
+                if (attempt.state !is MachineState.Connected || machine.currentAttach !== attempt)
+                    refuse(REVIEW)
+            }
+            live()
+            val stamp =
+                if (action == Action.ROLLBACK)
+                    idle.read(shown.target, false) ?: throw Stop(idleFailure(shown.target))
+                else null
+            return open(true, shown.target) {
+                val preview = rollbackPreview(::live).value()
+                live()
+                if (stamp == null) {
+                    synchronized(lock) {
+                        live()
+                        plan = Plan(attempt, preview)
+                        publish()
+                    }
+                    return@open Outcome.Reviewed(preview)
+                }
+                if (preview != shown.plan) refuse(REVIEW)
+                val subscription = fresh(stamp)
+                val result =
+                    rollback(
+                        guard {
+                            live()
+                            if (!idle.current(stamp, subscription)) throw Stop(idleFailure(target))
+                            launched = attempt
+                            changed = true
+                        }
+                    )
+                val change = result.value()
+                if (
+                    change.from != preview.from ||
+                        change.to != preview.to ||
+                        change.restoredBackup != preview.restoresBackupFrom
+                )
+                    Outcome.UnexpectedRollback(preview, change)
+                else Outcome.RolledBack(change)
+            }
+        }
+    }
+}

@@ -1,0 +1,280 @@
+package io.github.wilsonwan.whaleshark
+
+import android.Manifest
+import android.content.Intent
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.compose.setContent
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityOptionsCompat
+import androidx.lifecycle.Lifecycle
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+import org.robolectric.Shadows.shadowOf
+
+class DictationControlsTest : ConversationFixture() {
+    private val mic = TestMicrophone()
+    private val button
+        get() = compose.onNodeWithTag("dictate")
+
+    private val permission = Manifest.permission.RECORD_AUDIO
+
+    private suspend fun TestScope.show(
+        granted: Boolean = true
+    ): io.github.wilsonwan.whaleshark.sessions.FakeMachine {
+        val app = shadowOf(compose.activity.application)
+        if (granted) app.grantPermissions(permission) else app.denyPermissions(permission)
+        val fake =
+            open(0) {
+                drop()
+                features = listOf("dictation")
+                connect()
+            }
+        sessions.microphone = mic
+        await(hasTestTag("dictate"))
+        return fake
+    }
+
+    @Test
+    fun noButtonWithoutNegotiation() = runTest {
+        val fake = open(0)
+        await(hasTestTag("message"))
+        button.assertDoesNotExist()
+        fake.drop()
+        settle()
+        button.assertDoesNotExist()
+    }
+
+    @Test
+    fun denialOffersSettingsAndGrantRequiresAnotherPress() = runTest {
+        val fake = show(false)
+        val activity = compose.activity
+        var request: Int? = null
+        val registry =
+            object : ActivityResultRegistryOwner {
+                override val activityResultRegistry =
+                    object : ActivityResultRegistry() {
+                        override fun <I, O> onLaunch(
+                            requestCode: Int,
+                            contract: ActivityResultContract<I, O>,
+                            input: I,
+                            options: ActivityOptionsCompat?,
+                        ) {
+                            assertEquals(permission, input)
+                            assertNull(request)
+                            request = requestCode
+                        }
+                    }
+            }
+        compose.runOnUiThread {
+            activity.setContent {
+                WhalesharkTheme {
+                    CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
+                        val owner = checkNotNull(sessions.composer)
+                        Dictate(owner, checkNotNull(sessions.connection))
+                        if (owner.dictating) CancelDictation(owner)
+                        DictationNotes(owner)
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertNull(request)
+        for (grant in listOf(false, true)) {
+            button.performClick()
+            compose.waitForIdle()
+            button.assertIsNotEnabled().performClick()
+            compose.waitForIdle()
+            if (grant) shadowOf(activity.application).grantPermissions(permission)
+            compose.runOnUiThread {
+                assertTrue(
+                    registry.activityResultRegistry.dispatchResult(checkNotNull(request), grant)
+                )
+                request = null
+            }
+            settle()
+            assertEquals(0, mic.starts)
+            assertTrue(fake.params("dictation.begin").isEmpty())
+            if (!grant) {
+                text("Whaleshark needs the microphone to dictate.").assertExists()
+                compose.onNodeWithTag("microphone-settings").assertIsEnabled()
+                compose.onNodeWithTag("dismiss-microphone").performClick()
+            }
+        }
+        button.performClick()
+        settle()
+        assertEquals(1, mic.starts)
+        compose.onNodeWithTag("cancel-dictation").performClick()
+        settle()
+        assertEquals(1, mic.releases)
+        assertEquals(1, fake.params("dictation.cancel").size)
+    }
+
+    @Test
+    fun tapAndHoldBoundaryAndAccessibleStop() = runTest {
+        val fake = show()
+        button.assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        for (duration in listOf(299L, 300L)) {
+            button.performTouchInput {
+                down(center)
+                advanceEventTime(duration)
+                up()
+            }
+            settle()
+            if (duration == 299L) {
+                assertEquals(1, mic.starts)
+                assertEquals(0, mic.releases)
+                button.assertContentDescriptionEquals("Finish dictation").performClick()
+                settle()
+            }
+            assertEquals(if (duration == 299L) 1 else 2, mic.starts)
+            assertEquals(mic.starts, mic.releases)
+            assertEquals(mic.starts, fake.params("dictation.finish").size)
+            fake.ended()
+            settle()
+        }
+    }
+
+    @Test
+    fun doneLeavesTheTextToCheckAndDismissesOnlyTheCleanupWarning() = runTest {
+        val fake = show()
+        button.performClick()
+        settle()
+        fake.speech("preview") {
+            put("piece", 0)
+            put("committed", "live")
+            put("tentative", "?")
+        }
+        settle()
+        text("Live text live?").assertExists()
+        compose.onNodeWithTag("send").assertDoesNotExist()
+        compose.onNodeWithTag("model").assertDoesNotExist()
+        compose
+            .onNodeWithTag("dictation-status")
+            .assertContentDescriptionContains("Listening… 0:00", substring = true)
+        button.performClick()
+        settle()
+        assertEquals(1, mic.releases)
+        fake.piece("first")
+        fake.piece("revised", revise = true)
+        settle()
+        compose.onNodeWithTag("live-text").assertDoesNotExist()
+        compose.onNodeWithTag("message").assertTextContains("revised")
+        assertTrue(fake.params("sessions.send").isEmpty())
+        fake.ended(failure = "warning")
+        settle()
+        compose.onNodeWithTag("dictation-status").assertDoesNotExist()
+        assertTrue(fake.params("sessions.send").isEmpty())
+        compose.onNodeWithTag("message").assertTextContains("revised")
+        compose.onNodeWithTag("send").assertIsEnabled()
+        text("warning").assertExists()
+        compose.onNodeWithTag("dismiss-clean-up").performClick()
+        text("warning").assertDoesNotExist()
+    }
+
+    @Test
+    fun screenOffNavigationAndActivityStopReleaseWithoutRestart() = runTest {
+        val fake = show()
+        val scenario = compose.activityRule.scenario
+        for (transition in listOf("screen", "navigation", "stop", "rotation")) {
+            button.performClick()
+            settle()
+            assertEquals(mic.releases + 1, mic.starts)
+            when (transition) {
+                "screen" -> {
+                    compose.activity.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+                    compose.waitForIdle()
+                }
+                "navigation" -> compose.runOnIdle { visible.value = false }
+                "stop" -> scenario.moveToState(Lifecycle.State.CREATED)
+                "rotation" -> scenario.recreate()
+            }
+            if (transition == "navigation") compose.waitForIdle()
+            assertEquals(transition, mic.starts, mic.releases)
+            if (transition == "stop") scenario.moveToState(Lifecycle.State.RESUMED)
+            if (transition == "navigation") visible.value = true
+            testScheduler.runCurrent()
+            fake.ended()
+            settle()
+            assertEquals(transition, mic.starts, mic.releases)
+        }
+    }
+
+    @Test fun wholeDiffStopsCapture() = covered(false)
+
+    @Test fun wholeDiffPreventsPendingStart() = covered(true)
+
+    private fun covered(pending: Boolean) = runTest {
+        val fake = show()
+        val gate = if (pending) fake.hold("dictation.subscribe") else null
+        val activity = compose.activity
+        val lines = List(201) { DiffLine(LineKind.ADDED, "line $it") }
+        val file = FileChange(ChangeKind.ADDED, "file", null, false, listOf(Hunk(1, 1, lines)), 0)
+        compose.runOnUiThread {
+            activity.setContent {
+                WhalesharkTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Dictate(checkNotNull(sessions.composer), checkNotNull(sessions.connection))
+                        ConversationDiff(Tool.Edit(listOf(file), 0))
+                    }
+                }
+            }
+        }
+        button.performClick()
+        settle()
+        assertEquals(if (pending) 0 else 1, mic.starts)
+        compose.onNodeWithTag("show-diff").performScrollTo().performClick()
+        await(hasTestTag("full-diff"))
+        assertTrue(activity.covers > 0)
+        gate?.complete(Unit)
+        settle()
+        assertEquals(if (pending) 0 else 1, mic.starts)
+        assertEquals(mic.starts, mic.releases)
+        assertEquals(mic.starts, fake.params("dictation.finish").size)
+    }
+
+    @Test
+    fun localCancelShowsOnlyOneTerminalWarning() = runTest {
+        val fake = show()
+        button.performClick()
+        settle()
+        fake.piece("kept")
+        settle()
+        compose.onNodeWithTag("cancel-dictation").performClick()
+        settle()
+        fake.piece("ignored", 1)
+        fake.piece("ignored", revise = true)
+        fake.ended("cancelled", "warning")
+        settle()
+        compose.onNodeWithTag("message").assertTextContains("kept")
+        text("warning").assertExists()
+        compose.onNodeWithTag("dismiss-clean-up").performClick()
+        fake.ended("cancelled", "warning")
+        settle()
+        text("warning").assertDoesNotExist()
+        assertEquals(1, mic.releases)
+        assertEquals(1, mic.starts)
+    }
+
+    @Test
+    fun theLevelFollowsHowLoudTheVoiceIs() {
+        val levels =
+            ShortArray(400) { if (it < 200) 0 else if (it % 2 == 0) 6000 else -6000 }.levels()
+        assertEquals(4, levels.size)
+        assertEquals(0f, levels.first())
+        assertEquals(1f, levels.last(), 0.01f)
+        assertTrue(ShortArray(400) { 600 }.levels().all { it > 0.2f && it < 0.5f })
+    }
+}
