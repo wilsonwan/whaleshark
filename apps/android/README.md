@@ -4,7 +4,8 @@
 
 The app asks GitHub once a day for a newer release. **Settings → About** turns that off and has
 **Check now**. When there is a newer version, the home list and About offer **Download and install**.
-**Release page** stays as the other way.
+**Release page** stays as the other way. **What's new** in About shows the notes of the version you
+have.
 
 The first time, Android asks you to allow Whaleshark to install apps. The app opens that settings
 page and goes on when you come back. Android may also ask you to confirm the update. Whaleshark
@@ -16,6 +17,13 @@ takes only the APK's line from that list, so a later release may hold other file
 installs the APK only when it matches that list and is a newer build of the same app with the same
 signing certificate. The public key for this is `apps/desktop/release-key.pub`, packed in the APK. A
 build without the key, and every debug build, offers only the release page.
+
+## Report a problem
+
+**Settings → About → Report a problem** fills in a new GitHub issue in your browser, where you check
+it and send it. It can include the app's version, the Android version, and each connection's server
+and agent versions. **Copy details for a bug report** copies the same details. Connections are named
+by number, without their names or addresses. The app sends nothing itself.
 
 ## Check an APK yourself
 

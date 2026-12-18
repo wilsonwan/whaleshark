@@ -9,11 +9,11 @@ import {
   RotateCw,
   Sparkles,
 } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { commands } from "../commands/registry";
 import { shortcutGroups } from "../commands/groups";
 import { useDesktop } from "../connection/ServerSetup";
-import { openSettings } from "../shell/overlays";
+import { openSettings, useOverlays } from "../shell/overlays";
 import { openGettingStarted } from "../start/progress";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -24,17 +24,14 @@ import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { Switch } from "../ui/Switch";
 import { canCheck, check, useUpdate } from "../update/current";
 import { closeHelp, openHelp, useHelpDialog } from "./dialogs";
-import { markNotesRead, useNotesUnread } from "./notes";
-import { detailsText, issueLink, repository, reportText } from "./report";
-import { systemName, useFacts, versionLine } from "./facts";
+import { useNotesUnread } from "./notes";
+import { openPage, releases, repository } from "./links";
+import { detailsText, issueLink, reportText } from "./report";
+import { useFacts, versionLine, versionText } from "./facts";
+import { WhatsNew } from "./WhatsNew";
 import { openLogs } from "./logs";
 
 const documentation = repository + "#readme";
-const releases = repository + "/releases";
-
-function openPage(url: string) {
-  window.open(url, "_blank", "noopener,noreferrer");
-}
 
 export function HelpMenu() {
   const desktop = useDesktop();
@@ -113,12 +110,10 @@ export function HelpMenu() {
           closeOnClick={false}
           aria-label={copied ? "Copied" : versionLine(desktop) + ", copy version and system"}
           onClick={() =>
-            void navigator.clipboard
-              ?.writeText(`${versionLine(desktop)} · ${systemName(desktop)}`)
-              .then(
-                () => setCopied(true),
-                () => undefined,
-              )
+            void navigator.clipboard?.writeText(versionText(desktop)).then(
+              () => setCopied(true),
+              () => undefined,
+            )
           }
         >
           <span className="text-meta text-muted">{copied ? "Copied" : versionLine(desktop)}</span>
@@ -177,28 +172,6 @@ function ShortcutsSheet() {
         >
           All shortcuts in Settings
         </button>
-      </p>
-    </Dialog>
-  );
-}
-
-function WhatsNew() {
-  const { app } = useDesktop();
-  const version = app?.version;
-  useEffect(() => {
-    if (version) markNotesRead(version);
-  }, [version]);
-  return (
-    <Dialog
-      open
-      title={version ? `What's new in ${version}` : "What's new"}
-      onOpenChange={(open) => !open && closeHelp()}
-    >
-      <p>Release notes could not be loaded in the app.</p>
-      <p>
-        <Button onClick={() => openPage(version ? `${releases}/tag/v${version}` : releases)}>
-          Open the release page
-        </Button>
       </p>
     </Dialog>
   );
@@ -321,8 +294,11 @@ function ReportProblem() {
   );
 }
 
-export function HelpDialogs() {
+/** Rendered in the shell and in the settings window; the one the person is in shows the dialog. */
+export function HelpDialogs({ inSettings = false }: { inSettings?: boolean }) {
   const shown = useHelpDialog();
+  const { settings } = useOverlays();
+  if ((settings !== null) !== inSettings) return null;
   return shown === "shortcuts" ? (
     <ShortcutsSheet />
   ) : shown === "notes" ? (

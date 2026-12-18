@@ -1,5 +1,6 @@
 import { callable } from "./callable";
 import { readSignIn, type Bridge } from "../mcp/source";
+import { readReleaseNotes, type DesktopReleaseNotes } from "../help/desktop";
 import { readUpdate, type DesktopUpdate } from "../update/desktop";
 import { readBrowser, type DesktopBrowser } from "../browser/desktop";
 import { readNotifications, type DesktopNotifications } from "../notifications/desktop";
@@ -46,6 +47,7 @@ export interface Desktop {
   prompts?: DesktopPrompts;
   /** The local server's logs folder. `open` gives why it could not open it, or "" once open. */
   logs?: { open(): Promise<string> };
+  releaseNotes?: DesktopReleaseNotes;
 }
 
 const windowMethods = [
@@ -169,6 +171,7 @@ export function readDesktop(source: unknown): Desktop {
   );
   const pairing = localServer === false ? undefined : part(readPairing, "pairing");
   const logs = part(readLogs, "logs");
+  const releaseNotes = part(readReleaseNotes, "releaseNotes");
   return {
     ...(mcpSignIn && { mcpSignIn }),
     ...(platform && { platform }),
@@ -191,6 +194,7 @@ export function readDesktop(source: unknown): Desktop {
     ...(setup ? { setup } : {}),
     ...(pairing ? { pairing } : {}),
     ...(logs ? { logs } : {}),
+    ...(releaseNotes ? { releaseNotes } : {}),
   };
 }
 

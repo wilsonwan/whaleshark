@@ -84,7 +84,7 @@ internal val settingsEntries =
             "About",
             "This phone",
             LineIcons.info,
-            "version server protocol open source licences licenses legal notices",
+            "version copy check for updates now release notes what's new connections server getting started help report a problem bug issue details source code github project licence license mit open source licences licenses legal notices",
         ),
         SettingsEntry(
             "connections",

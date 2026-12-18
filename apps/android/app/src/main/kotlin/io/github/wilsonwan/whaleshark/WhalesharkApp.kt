@@ -60,6 +60,10 @@ open class WhalesharkApp : Application() {
         return Updates(this, scope, running, installer = { createInstall(scope, running) })
     }
 
+    internal val releaseNotes by lazy { createReleaseNotes() }
+
+    internal open fun createReleaseNotes() = ReleaseNotes(BuildConfig.VERSION_NAME)
+
     private fun createInstall(scope: CoroutineScope, running: String): UpdateInstall? {
         val key = releaseKey(assets) ?: return null
         val files = ReleaseFiles(running, key)

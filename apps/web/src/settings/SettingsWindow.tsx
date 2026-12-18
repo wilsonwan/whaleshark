@@ -44,7 +44,8 @@ import { WordListPage } from "./WordListPage";
 import { ReadAloudPage } from "./ReadAloudPage";
 import { ConversationPage } from "./ConversationPage";
 import { AboutPage } from "./AboutPage";
-import { LicencesPage } from "../licences/LicencesPage";
+import { HelpDialogs } from "../help/HelpMenu";
+import { LicencesPage, OwnLicencePage } from "../licences/LicencesPage";
 import { GeneralPage } from "./GeneralPage";
 import { WorktreesPage } from "./MachineWorktrees";
 import { NotificationsPage } from "./NotificationsPage";
@@ -131,6 +132,12 @@ const pages = settingsCategories.flatMap((category) => category.pages);
 /** A page that a row of another page opens. It is not in the side list. */
 const innerPages = [
   {
+    id: "licence",
+    title: "Licence",
+    render: () => <OwnLicencePage />,
+    parent: { id: "about", title: "About" },
+  },
+  {
     id: "licences",
     title: "Open source licences",
     render: () => <LicencesPage />,
@@ -208,6 +215,7 @@ export function SettingsWindow() {
           </div>
         </div>
       </div>
+      <HelpDialogs inSettings />
     </DialogFrame>
   );
 }

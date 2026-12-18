@@ -11,6 +11,7 @@ import {
   machinesChannels,
   microphoneDeniedChannel,
   openLogsChannel,
+  releaseNotesChannel,
   promptChannels,
   serverChannels,
   startupSwitch,
@@ -105,6 +106,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
       },
     },
   }),
+  releaseNotes: { read: () => ipcRenderer.invoke(releaseNotesChannel) },
   sshMultiplexing: startup?.sshMultiplexing,
   instance: startup?.instance,
   ...(startup?.localServer !== false &&

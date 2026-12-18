@@ -237,7 +237,12 @@ describe("About page", () => {
     const open = vi.fn().mockResolvedValueOnce("").mockResolvedValueOnce("No such folder");
     const { user } = renderApp({
       source: createMockSource({ projects: [], sessions: [] }),
-      desktop: { app: { version: "1.2.3" }, sandboxOff: true, logs: { open } },
+      desktop: {
+        app: { version: "1.2.3" },
+        platform: "linux",
+        sandboxOff: true,
+        logs: { open },
+      },
     });
     act(() => openSettings("general"));
     const general = within(await screen.findByRole("dialog", { name: "General" }));
@@ -249,8 +254,12 @@ describe("About page", () => {
     const dialog = within(about);
     expect(
       dialog.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent),
-    ).toEqual(["Whaleshark", "Updates", "Help", "Legal"]);
-    expect(dialog.getByText("App version")).toBeTruthy();
+    ).toEqual(["Whaleshark", "Updates", "Help", "Project"]);
+    expect(dialog.getByText("Version 1.2.3 · Linux")).toBeTruthy();
+    expect(dialog.getByText("Run coding agents on your own computers.")).toBeTruthy();
+    await user.click(dialog.getByRole("button", { name: "Copy version" }));
+    expect(await dialog.findByText("Copied")).toBeTruthy();
+    expect(await navigator.clipboard.readText()).toBe("Whaleshark 1.2.3 · Linux");
     expect(dialog.getByText(/sandbox/i).textContent).toBe(
       "Chromium’s sandbox is off because this system blocks user namespaces.",
     );
@@ -261,7 +270,7 @@ describe("About page", () => {
     await user.click(row.getByRole("button", { name: "Open" }));
     expect((await dialog.findByRole("alert")).textContent).toBe("No such folder");
     await user.click(dialog.getByRole("button", { name: "Copy" }));
-    expect(await dialog.findByText("Copied")).toBeTruthy();
+    await waitFor(() => expect(dialog.getAllByText("Copied")).toHaveLength(2));
     const text = await navigator.clipboard.readText();
     expect(text.split("\n").slice(0, 1)).toEqual(["App: 1.2.3"]);
     expect(text).toContain("System: ");
@@ -276,7 +285,9 @@ describe("About page", () => {
       within(dialog)
         .getAllByRole("heading", { level: 3 })
         .map((heading) => heading.textContent),
-    ).toEqual(["Updates", "Help", "Legal"]);
+    ).toEqual(["Whaleshark", "Updates", "Help", "Project"]);
+    expect(within(dialog).getByText("Browser build")).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: "Copy version" })).toBeNull();
     expect(within(dialog).queryByText("Open logs folder")).toBeNull();
     expect(within(dialog).queryByText(/sandbox/i)).toBeNull();
     expect(within(dialog).getByText("Copy details for a bug report")).toBeTruthy();

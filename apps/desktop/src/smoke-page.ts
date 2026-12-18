@@ -1418,8 +1418,7 @@ async function checkWindows(version: string) {
   await until(() => settingsPageButton(document, "About") !== null, "the About page's button");
   settingsPageButton(document, "About")!.click();
   await until(() => {
-    const text = dialogTitled(document, "About")?.textContent;
-    return !!text?.includes("App version") && text.includes(version);
+    return !!dialogTitled(document, "About")?.textContent.includes("Version " + version);
   }, "About to show the app version");
   settingsPageButton(document, "Connections")!.click();
   await until(() => {

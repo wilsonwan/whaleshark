@@ -25,10 +25,27 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
-private fun Context.copyText(text: String) {
-    getSystemService(ClipboardManager::class.java)
-        .setPrimaryClip(ClipData.newPlainText("Text", text))
-}
+/** False when Android does not take the text, such as one that is too long for it. */
+internal fun Context.copyText(text: String) =
+    try {
+        getSystemService(ClipboardManager::class.java)
+            .setPrimaryClip(ClipData.newPlainText("Text", text))
+        true
+    } catch (_: RuntimeException) {
+        false
+    }
+
+/** Opens [url] in the browser. Says so and gives false when the phone has none. */
+internal fun Context.openPage(url: String) =
+    try {
+        startActivity(
+            Intent(Intent.ACTION_VIEW, url.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
+        )
+        true
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(this, "No browser available.", Toast.LENGTH_SHORT).show()
+        false
+    }
 
 @Composable
 internal fun Copyable(text: String, markdown: Boolean = false, content: @Composable () -> Unit) {
@@ -173,14 +190,7 @@ internal fun LinkDialog(url: String, dismiss: () -> Unit) {
         confirmButton = {
             Action("Open", "open-link", look = Look.FILLED) {
                 dismiss()
-                try {
-                    context.startActivity(
-                        Intent(Intent.ACTION_VIEW, url.toUri())
-                            .addCategory(Intent.CATEGORY_BROWSABLE)
-                    )
-                } catch (_: ActivityNotFoundException) {
-                    Toast.makeText(context, "No browser available.", Toast.LENGTH_SHORT).show()
-                }
+                context.openPage(url)
             }
         },
         dismissButton = { Action("Cancel", "cancel-link", onClick = dismiss) },

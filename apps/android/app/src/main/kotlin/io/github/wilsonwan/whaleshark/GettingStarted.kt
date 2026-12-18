@@ -297,7 +297,6 @@ internal fun StartAgainRow() {
     NavRow(
         "Getting started",
         "about-start",
-        LineIcons.circleHelp,
         if (setting.finished == false) "Shown on Sessions" else null,
     ) {
         setting.reopen()

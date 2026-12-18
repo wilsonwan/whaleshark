@@ -67,6 +67,14 @@ open class ScriptedApp : WhalesharkApp() {
     override fun createUpdates(scope: kotlinx.coroutines.CoroutineScope) =
         Updates(this, scope, "1.0.0", { latestRelease() }, { createInstall(scope) })
 
+    internal var notesAnswer: (String) -> WebAnswer = { throw java.io.IOException("offline") }
+    internal var notesVersion = "1.0.0"
+
+    override fun createReleaseNotes() =
+        ReleaseNotes(notesVersion) { url ->
+            AnswerConnection(url, notesAnswer(url.toString()))
+        }
+
     internal open fun createInstall(scope: kotlinx.coroutines.CoroutineScope): UpdateInstall? = null
 
     var watchWall: Long? = null

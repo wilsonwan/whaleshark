@@ -18,6 +18,7 @@ export type SettingsPage =
   | "projects"
   | "worktrees"
   | "about"
+  | "licence"
   | "licences"
   | "dictation"
   | "read-aloud"

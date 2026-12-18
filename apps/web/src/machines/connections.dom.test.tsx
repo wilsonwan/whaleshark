@@ -557,13 +557,12 @@ describe("a client that keeps its own list of connections", () => {
     const general = within(await screen.findByRole("dialog", { name: "General" }));
     await user.click(general.getByRole("button", { name: "About" }));
     const about = within(await screen.findByRole("dialog", { name: "About" }));
-    expect(about.getByText("App version")).toBeTruthy();
-    expect(about.getByText(appInfo.version + " (development build)")).toBeTruthy();
+    const version = `Version ${appInfo.version} (development build)`;
+    expect(about.getByText(version)).toBeTruthy();
     await user.click(about.getByRole("button", { name: "Connections" }));
     const page = within(await screen.findByRole("dialog", { name: "Connections" }));
     expect(page.queryByText("This computer")).toBeNull();
-    expect(page.queryByText("App version")).toBeNull();
-    expect(page.queryByText(appInfo.version + " (development build)")).toBeNull();
+    expect(page.queryByText(version)).toBeNull();
     expect(page.queryByText(/Pair Android/)).toBeNull();
     await user.click(page.getByRole("button", { name: "Add a connection…" }));
     expect(await screen.findByRole("dialog", { name: "Add a connection" })).toBeTruthy();

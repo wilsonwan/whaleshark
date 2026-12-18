@@ -9,6 +9,7 @@ import {
   pairingChannels,
   machinesChannels,
   promptChannels,
+  releaseNotesChannel,
   serverChannels,
   startupSwitch,
 } from "./server-channels";
@@ -43,6 +44,11 @@ test("a request from the page carries its options and its machine", async () => 
   expect(ipcRenderer.invoke.mock.calls).toEqual([
     [serverChannels.request, "ping", {}, { timeoutMs: 1 }, "local", 2, 4],
   ]);
+});
+
+test("the page reads the release notes without a say in the version", async () => {
+  expect(await exposed.releaseNotes!.read!("9.9.9")).toBe("answer");
+  expect(ipcRenderer.invoke.mock.calls).toEqual([[releaseNotesChannel]]);
 });
 
 describe("the machines part of the desktop interface", () => {

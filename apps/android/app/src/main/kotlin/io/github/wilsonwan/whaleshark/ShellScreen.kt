@@ -1107,7 +1107,9 @@ private fun SettingsPage(
         "new-sessions" -> NewSessionsPage(machine, machines, pick, back)
         "worktrees" -> WorktreesPage(machine, machines, pick, back)
         "mcp" -> McpPage(machine, machines, pick, back)
-        "about" -> AboutPage(machines, back) { open(LICENCES) }
+        "about" -> AboutPage(machines, back, open)
+        NOTES -> WhatsNewPage(leave)
+        REPORT -> ReportPage(machines, leave)
         LICENCES -> LicencesPage(leave, open)
         "lock" -> AppLockScreen(back)
         "dictation" -> DictationPage(machines, back)

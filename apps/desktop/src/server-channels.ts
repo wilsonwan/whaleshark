@@ -33,6 +33,7 @@ export const machinesChannels = {
 
 export const microphoneDeniedChannel = "microphone:denied";
 export const openLogsChannel = "logs:open";
+export const releaseNotesChannel = "release-notes:read";
 
 export interface Startup {
   update?: boolean;

@@ -3,6 +3,7 @@ import { browsers } from "./browser/views";
 import { windowsUpdate } from "./update/windows";
 import { installation } from "./update/installation";
 import { releaseFeed } from "./update/feed";
+import { releaseNotes } from "./update/notes";
 import { Updates } from "./update/controller";
 import { UpdateStore } from "./update/store";
 import { updateBridge } from "./update/bridge";
@@ -35,6 +36,7 @@ import { windowOpenHandler } from "./links";
 import {
   installBrowserBridge,
   installLogsBridge,
+  installReleaseNotesBridge,
   installMicrophoneBridge,
   installMcpSignInBridge,
   installSetupBridge,
@@ -296,6 +298,7 @@ async function openWindow() {
   );
   browserChanged = installBrowserBridge(ipcMain, window, panes.request);
   installServerBridge(ipcMain, window, registry.server, install && (() => setup.localInstall()));
+  installReleaseNotesBridge(ipcMain, window, releaseNotes(app.getVersion(), app.isPackaged));
   if (platform.localServer)
     installLogsBridge(ipcMain, window, async () => {
       const folder = join(dataDir, logsFolderName);
