@@ -916,6 +916,7 @@ describe("the directory's snapshot", () => {
   }
 
   const kinds = ["future mode", "ordinary", "subagent", "scheduled"];
+  // Building and checking the largest allowed data took 5.4 seconds on a busy CI runner.
   test.each(kinds.flatMap((kind) => ['"', "🐋"].map((character) => ({ kind, character }))))(
     "the largest frames fit for $kind sessions with $character",
     ({ kind, character }) => {
@@ -1108,6 +1109,7 @@ describe("the directory's snapshot", () => {
         expect(read.length, label).toBeLessThan(maxFrameLength);
       }
     },
+    30_000,
   );
 });
 

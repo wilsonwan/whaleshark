@@ -8,6 +8,7 @@ import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
@@ -81,13 +82,19 @@ class SshlibClientTest {
                     assertEquals(input.size, channel.exitStatus())
                     channel.release()
                 }
+                val inputFinished = CountDownLatch(1)
                 server.setup = { remote ->
                     check(remote.stdin.read() == -1)
+                    inputFinished.await()
                     remote.disconnect()
                     -1
                 }
                 val lost = checkNotNull(connection.run("sh -s"))
-                lost.finishInput()
+                try {
+                    lost.finishInput()
+                } finally {
+                    inputFinished.countDown()
+                }
                 assertEquals(null, lost.exitStatus())
                 lost.release()
                 assertEquals(1, server.sessionsOpened.get())

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.test.*
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -16,6 +17,22 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = ScriptedApp::class)
 class IncomingTest {
+    private var startedApp: ScriptedApp? = null
+
+    @After
+    fun awaitStartSettingWrite() {
+        val app = startedApp ?: return
+        val stored = app.getSharedPreferences("start", 0)
+        val deadline = System.currentTimeMillis() + 5000
+        while (!stored.contains("finished") && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+        }
+        assertTrue(stored.contains("finished"))
+    }
+
+    private fun application(): ScriptedApp =
+        (RuntimeEnvironment.getApplication() as ScriptedApp).also { startedApp = it }
+
     private fun send(text: String? = null, subject: String? = null, vararg files: Uri) =
         Intent(if (files.size > 1) Intent.ACTION_SEND_MULTIPLE else Intent.ACTION_SEND).apply {
             if (text != null) putExtra(Intent.EXTRA_TEXT, text)
@@ -53,22 +70,21 @@ class IncomingTest {
             "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67 ok",
             visibleText("\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67 ok"),
         )
-        val read = Incoming("a\u202eb", emptyList()).read(RuntimeEnvironment.getApplication())
+        val read = Incoming("a\u202eb", emptyList()).read(application())
         assertEquals("ab", read.text)
         assertEquals(listOf(HIDDEN_LEFT_OUT), read.problems)
     }
 
     @Test
     fun aTextLongerThanAMessageIsLeftOut() {
-        val read =
-            Incoming("x".repeat(100_001), emptyList()).read(RuntimeEnvironment.getApplication())
+        val read = Incoming("x".repeat(100_001), emptyList()).read(application())
         assertEquals("", read.text)
         assertEquals(listOf(SHARED_TOO_LONG), read.problems)
     }
 
     @Test
     fun filesOfThisAppOrOutsideAProviderAreRefused() {
-        val app = RuntimeEnvironment.getApplication()
+        val app = application()
         val own = Uri.parse("content://${app.packageName}.captures/x")
         val read = Incoming("", listOf(own, Uri.parse("file:///etc/hosts"))).read(app)
         assertTrue(read.files.isEmpty())
@@ -77,7 +93,7 @@ class IncomingTest {
 
     @Test
     fun theShareActivityOpensTheAppAndHandsOverWhatCame() {
-        val app = RuntimeEnvironment.getApplication() as ScriptedApp
+        val app = application()
         val controller =
             Robolectric.buildActivity(
                     ShareActivity::class.java,

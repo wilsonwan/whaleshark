@@ -62,6 +62,7 @@ test("a finished APK with a missing, other or unexpected key is refused", () => 
   );
 });
 
+// Starting the JDK's jar tool five times can take more than 5 seconds on a busy runner.
 test("the key is read out of a real archive", () => {
   mkdirSync(assets, { recursive: true });
   writeFileSync(join(assets, "other"), "");
@@ -74,4 +75,4 @@ test("the key is read out of a real archive", () => {
   exportReleaseKey(assets, source);
   pack();
   expect(verifyApkReleaseKey(apk, source)).toBe(true);
-});
+}, 60_000);
