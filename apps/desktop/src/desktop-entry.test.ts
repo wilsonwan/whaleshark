@@ -41,6 +41,16 @@ test("install quotes Exec, writes an icon and refreshes a moved image only after
   run("refresh", image);
   expect(readFileSync(path, "utf8")).toContain('Exec="' + image + '" %U');
 });
+test("refresh replaces an icon that differs from the packaged one", () => {
+  const installed = join(home, "share/icons/hicolor/512x512/apps/whaleshark.png");
+  run("install", image);
+  writeFileSync(icon, "new png");
+  expect(run("refresh", image)).toBeUndefined();
+  expect(readFileSync(installed, "utf8")).toBe("new png");
+  rmSync(installed);
+  run("refresh", image);
+  expect(readFileSync(installed, "utf8")).toBe("new png");
+});
 test("preserves unmarked and oversized entries, including a marker outside the desktop group", () => {
   mkdirSync(join(home, "share/applications"), { recursive: true });
   const marked = "[Desktop Entry]\nX-Whaleshark-Entry=1\n";

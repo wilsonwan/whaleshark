@@ -84,6 +84,7 @@ const carried = platform.localServer
   ? carriedServer(app.isPackaged, instance, process.resourcesPath, log)
   : undefined;
 const icon = join(process.resourcesPath, "icon.png");
+const linuxIcon = app.isPackaged && platform.localServer ? icon : undefined;
 const carriedList = () =>
   carriedRelease(app.isPackaged, process.resourcesPath, app.getVersion(), carried);
 const release = carriedList();
@@ -243,19 +244,25 @@ async function openWindow() {
   const workArea = screen.getPrimaryDisplay().workAreaSize;
   const pairing = platform.localServer;
   const window = new BrowserWindow(
-    windowOptions(join(__dirname, "preload.cjs"), smoke, workArea, {
-      instance:
-        instance.kind === "default" ? instance : { kind: instance.kind, label: instance.label },
-      app: { version: app.getVersion() },
-      carriedServer: carried && { version: carried.version },
-      packaged: app.isPackaged,
-      ...(updater && { update: true }),
-      platform: platform.name,
-      localServer: platform.localServer,
-      sandboxOff,
-      pairing,
-      sshMultiplexing: platform.sshMultiplexing,
-    }),
+    windowOptions(
+      join(__dirname, "preload.cjs"),
+      smoke,
+      workArea,
+      {
+        instance:
+          instance.kind === "default" ? instance : { kind: instance.kind, label: instance.label },
+        app: { version: app.getVersion() },
+        carriedServer: carried && { version: carried.version },
+        packaged: app.isPackaged,
+        ...(updater && { update: true }),
+        platform: platform.name,
+        localServer: platform.localServer,
+        sandboxOff,
+        pairing,
+        sshMultiplexing: platform.sshMultiplexing,
+      },
+      linuxIcon,
+    ),
   );
   window.on("page-title-updated", (event) => event.preventDefault());
   attachUpdates?.(window);
@@ -278,7 +285,7 @@ async function openWindow() {
     badge: (count) => !smoke && app.setBadgeCount(count),
     linux: platform.name === "linux",
     localServer: platform.localServer,
-    ...(app.isPackaged && platform.localServer && { icon }),
+    icon: linuxIcon,
     log,
   });
   app.on("will-quit", installPages(ipcMain, window, registry.server, registry.machines));

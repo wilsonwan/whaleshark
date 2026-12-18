@@ -182,6 +182,14 @@ test("successful installation retries the local connection and returns the menu 
   expect(retry).toHaveBeenCalledOnce();
 });
 
+test("the packaged window carries the icon, for a desktop without a menu entry", async () => {
+  vi.spyOn(app, "whenReady").mockResolvedValue();
+  await startPackaged();
+  expect(openWindow).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ icon: join(process.resourcesPath, "icon.png") }),
+  );
+});
+
 test("the page cannot replace the instance title", async () => {
   vi.spyOn(app, "whenReady").mockResolvedValue();
   await startPackaged();

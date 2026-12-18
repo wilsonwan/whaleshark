@@ -162,7 +162,7 @@ internal class Notices(
 
     private fun builder(channel: String) =
         NotificationCompat.Builder(context, channel)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_whale_shark)
             .setAllowSystemGeneratedContextualActions(false)
             .setContentTitle("Whaleshark")
 

@@ -61,7 +61,10 @@ export function checkArchive(files: string[], windows = false) {
   ]);
   for (const entry of files) {
     const file = windows ? entry.replaceAll("\\", "/") : entry;
-    if (!expected.delete(file) && !/^\/web\/assets\/[^/]+\.(?:css|js|svg|woff2)$/.test(file))
+    if (
+      !expected.delete(file) &&
+      !/^\/web\/assets\/(?:[^/]+\.(?:css|js|svg|woff2)|favicon-[^/]+\.png)$/.test(file)
+    )
       throw new Error(`Unexpected asar entry ${file}`);
   }
   if (expected.size) throw new Error(`Missing asar entries: ${[...expected].join(", ")}`);
