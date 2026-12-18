@@ -22,6 +22,7 @@ import {
   removePartial,
   verifyInventory,
   verifyInventorySync,
+  verifyPackage,
   writeInventory,
 } from "./inventory";
 
@@ -149,6 +150,84 @@ test("only the canonical inventory of the extracted files is accepted", async ()
     writeFileSync(inventory, bad);
     expect(check).toThrow();
   }
+});
+
+type Written = { files: { name: string; size: number; sha256: string }[] };
+
+async function writeLater(change: (inventory: Written) => object = (value) => value) {
+  const later = { "resources/notices.json": "new", "resources/models/a.bin": "b", "tool.exe": "c" };
+  await writeInventory(app, version);
+  const value = JSON.parse(readFileSync(inventory, "utf8")) as Written;
+  mkdirSync(join(app, "resources/models"));
+  for (const [name, data] of Object.entries(later)) {
+    writeFileSync(join(app, name), data);
+    value.files.push({ name, size: data.length, sha256: sha(data) });
+  }
+  value.files.sort((a, b) => (a.name < b.name ? -1 : 1));
+  writeFileSync(inventory, JSON.stringify(change(value)));
+}
+
+test("a later release may add files and fields, which packaging this version refuses", async () => {
+  await writeInventory(app, version);
+  await verifyPackage(app, version);
+  const text = readFileSync(inventory, "utf8");
+  for (const added of [
+    { ...JSON.parse(text), format: 2 },
+    {
+      version,
+      files: (JSON.parse(text) as Written).files.map((file) => ({ ...file, mode: "x" })),
+    },
+  ]) {
+    writeFileSync(inventory, JSON.stringify(added));
+    expect(check()).toBe(sha(JSON.stringify(added)));
+    await expect(verifyPackage(app, version)).rejects.toThrow("Unexpected packaged file");
+  }
+  rmSync(inventory);
+  await writeLater();
+  const digest = check();
+  await expect(verifyPackage(app, version)).rejects.toThrow("Unexpected packaged file");
+  removePayload(app, digest);
+  expect(existsSync(app)).toBe(false);
+});
+
+test("files that a later release adds are still checked", async () => {
+  await writeLater();
+  const path = join(app, "resources/notices.json");
+  for (const damage of [() => writeFileSync(path, "bad"), () => rmSync(path)]) {
+    damage();
+    expect(check).toThrow();
+    writeFileSync(path, "new");
+    expect(check).not.toThrow();
+  }
+  writeFileSync(join(app, "resources/unlisted"), "x");
+  expect(check).toThrow();
+});
+
+test.each(["../outside", "resources/a:b", "resources/CON", "resources/APP.ASAR", "/z"])(
+  "the unknown name %s is refused",
+  async (name) => {
+    await writeLater((value) => {
+      value.files.find((file) => file.name === "resources/notices.json")!.name = name;
+      value.files.sort((a, b) => (a.name < b.name ? -1 : 1));
+      return value;
+    });
+    expect(check).toThrow("Invalid inventory entry");
+  },
+);
+
+test("partial cleanup removes files that a later release added", async () => {
+  await writeLater();
+  rmSync(join(app, "resources/app.asar"));
+  removePartial(app, version);
+  expect(existsSync(app)).toBe(false);
+});
+
+test("a later release's server list may hold more platforms", async () => {
+  const value = JSON.parse(list) as { files: object };
+  const later = { ...value, files: { ...value.files, "darwin-arm64": {} } };
+  writeFileSync(join(app, "resources/server-release.json"), JSON.stringify(later));
+  await writeInventory(app, version);
+  expect(check).not.toThrow();
 });
 
 test("staging and cleanup refuse links, even to identical bytes", async () => {

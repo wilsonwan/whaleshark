@@ -39,6 +39,7 @@ internal object UpdateExamples {
     val key = checkNotNull(ReleaseKey.read(good.text("key")))
     val sums = good.text("sums").toByteArray(Charsets.ISO_8859_1)
     val signature = good.text("signature").encodeToByteArray()
+    val digest = cases("lists").first().text("apk")
 }
 
 internal fun JsonObject.text(name: String) = getValue(name).jsonPrimitive.content
@@ -57,16 +58,29 @@ class ReleaseSignatureTest {
     }
 
     @Test
-    fun itAgreesWithTheReleaseScriptsOnEveryList() {
-        for ((index, case) in UpdateExamples.cases("lists").withIndex()) {
-            val read = readSums(case.text("sums").toByteArray(Charsets.ISO_8859_1))
-            val expected = case.getValue("version").jsonPrimitive.contentOrNull
-            assertEquals("list $index", expected, read?.version)
+    fun itAgreesWithTheDesktopAppOnEveryList() {
+        val cases = UpdateExamples.cases("lists")
+        assertTrue(cases.size > 50)
+        for (case in cases) {
+            val name = case.text("name")
+            val sums = case.text("sums").toByteArray(Charsets.ISO_8859_1)
+            val files =
+                (case.getValue("files") as? JsonObject)?.mapValues {
+                    it.value.jsonPrimitive.content
+                }
+            assertEquals(name, files, readSignedList(sums))
+
+            val key = checkNotNull(ReleaseKey.read(case.text("key")))
+            val web =
+                signed(sums, key, { WebAnswer(case.text("signature").encodeToByteArray()) }) {
+                    error(it)
+                }
+            val digest = case.getValue("apk").jsonPrimitive.contentOrNull
+            fun read() = runBlocking { web.files.digest("1.2.3") }
+            if (digest != null) assertEquals(name, digest, read())
+            else assertThrows(name, Unreadable::class.java) { read() }
         }
-        val apk = UpdateExamples.all.text("apk")
-        val line = String(UpdateExamples.sums).lines().single { it.endsWith("  $apk") }
-        assertEquals(line.take(64), readSums(UpdateExamples.sums)?.apk)
-        assertEquals(apk, apkName("1.2.3"))
+        assertEquals(UpdateExamples.all.text("apk"), apkName("1.2.3"))
     }
 
     @Test
@@ -114,13 +128,16 @@ internal class AnswerConnection(url: URL, private val answer: WebAnswer) : HttpU
     override fun usingProxy() = false
 }
 
-internal class Web(var answer: (String) -> WebAnswer) {
+internal class Web(
+    key: ReleaseKey = UpdateExamples.key,
+    var answer: (String) -> WebAnswer,
+) {
     val connections = mutableListOf<AnswerConnection>()
     val asked
         get() = connections.map { it.url.toString() }
 
     val files =
-        ReleaseFiles("1.0.0", UpdateExamples.key) { url ->
+        ReleaseFiles("1.0.0", key) { url ->
             AnswerConnection(url, answer(url.toString())).also(connections::add)
         }
 }
@@ -132,16 +149,18 @@ internal const val APK = FOLDER + "whaleshark-android-1.2.3.apk"
 /** A web with the signed list of 1.2.3, which sends every file on to the storage host. */
 internal fun signed(
     sums: ByteArray = UpdateExamples.sums,
+    key: ReleaseKey = UpdateExamples.key,
     signature: () -> WebAnswer = { WebAnswer(UpdateExamples.signature) },
     others: (String) -> WebAnswer = { error("Unexpected $it") },
-) = Web { url ->
-    when (url) {
-        FOLDER + "SHA256SUMS" -> redirect(STORED + "sums?sig=a%2Fb")
-        STORED + "sums?sig=a%2Fb" -> WebAnswer(sums)
-        FOLDER + "SHA256SUMS.sig" -> signature()
-        else -> others(url)
+) =
+    Web(key) { url ->
+        when (url) {
+            FOLDER + "SHA256SUMS" -> redirect(STORED + "sums?sig=a%2Fb")
+            STORED + "sums?sig=a%2Fb" -> WebAnswer(sums)
+            FOLDER + "SHA256SUMS.sig" -> signature()
+            else -> others(url)
+        }
     }
-}
 
 class ReleaseFilesTest {
     private class Sink : Download {
@@ -163,7 +182,7 @@ class ReleaseFilesTest {
     }
 
     private fun fails(type: Class<out Throwable>, answer: (String) -> WebAnswer) {
-        val web = Web(answer)
+        val web = Web(answer = answer)
         assertThrows(type) { read(web) }
         assertTrue(web.connections.all { it.closed.await(5, TimeUnit.SECONDS) })
     }
@@ -171,7 +190,7 @@ class ReleaseFilesTest {
     @Test
     fun theDigestComesOnlyFromASignedListOfTheSameVersion() = runBlocking {
         val web = signed()
-        assertEquals(readSums(UpdateExamples.sums)?.apk, web.files.digest("1.2.3"))
+        assertEquals(UpdateExamples.digest, web.files.digest("1.2.3"))
         assertEquals(3, web.asked.size)
         val first = web.connections.first()
         assertFalse(first.instanceFollowRedirects)
@@ -235,7 +254,7 @@ class ReleaseFilesTest {
             hops += it
             if (hops.size <= length) redirect("$STORED${hops.size}") else WebAnswer(ByteArray(1))
         }
-        read(Web(chain(5)))
+        read(Web(answer = chain(5)))
         assertEquals(6, hops.size)
         hops.clear()
         fails(Unreadable::class.java, chain(6))

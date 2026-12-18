@@ -4,6 +4,7 @@ import {
   programDir,
   maxReleaseFileBytes,
   maxReleaseListBytes,
+  parseLaterServerRelease,
   parseServerRelease,
   serverReleaseFileName,
   serverReleaseUrl,
@@ -72,6 +73,28 @@ describe("the release list", () => {
     expect(() => parseServerRelease(text({ ...release(), ...overrides }))).toThrow(
       "not exactly linux-arm64 and linux-x64",
     );
+  });
+
+  test("a later release's list may hold more platforms and fields, which are left out", () => {
+    const { files } = release();
+    const later = {
+      ...release("0.0.1+abc", {
+        "linux-x64": { ...files["linux-x64"], note: 1 },
+        "darwin-arm64": "unknown",
+      }),
+      notes: [],
+    };
+    expect(parseLaterServerRelease(text(later))).toEqual(release());
+    expect(() => parseServerRelease(text(later))).toThrow("not exactly");
+  });
+
+  test.each([
+    ["a missing platform", { "linux-arm64": undefined }, "linux-arm64 is not an object"],
+    ["a bad size", { "linux-x64": { ...release().files["linux-x64"], size: 0 } }, "The size of"],
+    ["a wrong name", { "linux-x64": release().files["linux-arm64"] }, "is not named"],
+  ])("a later release's list is refused for %s", (_, overrides, message) => {
+    const value = text(release("0.0.1+abc", overrides));
+    expect(() => parseLaterServerRelease(value)).toThrow(message);
   });
 
   test.each([

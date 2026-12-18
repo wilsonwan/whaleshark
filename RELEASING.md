@@ -136,6 +136,26 @@ mapping lasts 90 days and stays out of the release.
    on the GitHub website. Without a valid signature neither the desktop app nor
    the Android app updates to the release.
 
+## Change what a release holds
+
+The release scripts require exactly the files in `scripts/release-manifest.ts`, in
+that order. Installed apps read a later release more loosely, so a release can add
+a file, or drop or reorder files that an app does not need:
+
+- The desktop and Android apps check the signature, then that every line of
+  `SHA256SUMS` is well formed and no file is listed twice. They take only the files
+  they need, by exact name, and ignore the rest. Linux needs the AppImage, Windows
+  needs the installer and `server-release.json`, Android needs the APK.
+- File names are up to 128 ASCII letters, digits, dots, underscores and hyphens,
+  and do not start with a dot or hyphen. `SHA256SUMS` is at most 4096 bytes.
+- `server-release.json` may list more platforms. It keeps `linux-x64` and
+  `linux-arm64` in today's form and is at most 4096 bytes.
+- The Windows app's inventory may list more files and hold more fields. It keeps
+  `Whaleshark.exe`, `resources/app.asar`, `resources/whaleshark-askpass.exe`,
+  `resources/release-key.pub` and `resources/server-release.json`.
+
+A release that breaks one of these rules cannot be installed from inside an older app.
+
 ## Verify a published release
 
 On another computer download all nine assets to an empty folder. Exclude the

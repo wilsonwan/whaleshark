@@ -88,8 +88,20 @@ export function serverReleaseUrl(version: string, arch: BundleArch): string {
   return `https://github.com/wilsonwan/whaleshark/releases/download/${tag}/${name}`;
 }
 
-/** Throws an Error that names the first problem, holding no text from `text`. */
+/**
+ * Reads the list of exactly this version's platforms. Throws an Error that names the first
+ * problem, holding no text from `text`.
+ */
 export function parseServerRelease(text: string): ServerRelease {
+  return parseRelease(text, true);
+}
+
+/** As `parseServerRelease`, for the list of a later release, which may hold more platforms. */
+export function parseLaterServerRelease(text: string): ServerRelease {
+  return parseRelease(text, false);
+}
+
+function parseRelease(text: string, exact: boolean): ServerRelease {
   if (Buffer.byteLength(text) > maxReleaseListBytes) {
     throw new Error(`The release list is larger than ${maxReleaseListBytes} bytes`);
   }
@@ -104,7 +116,10 @@ export function parseServerRelease(text: string): ServerRelease {
   const files = asRecord(record.files, "The release list's files");
   const keys = Object.keys(files).sort();
   const expected = [...serverPlatforms].sort();
-  if (keys.length !== expected.length || keys.some((key, index) => key !== expected[index])) {
+  if (
+    exact &&
+    (keys.length !== expected.length || keys.some((key, index) => key !== expected[index]))
+  ) {
     throw new Error(`The release list's files are not exactly ${expected.join(" and ")}`);
   }
   const entries = bundleArchs.map((arch): [ServerPlatform, ServerReleaseFile] => {

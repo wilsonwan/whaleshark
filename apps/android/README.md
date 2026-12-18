@@ -12,6 +12,7 @@ closes to install it. Your connections and settings stay, and sessions keep runn
 An update waits for dictation, a voice conversation or an upload to finish.
 
 The app downloads the APK only when the owner's signature on the release's `SHA256SUMS` is good. It
+takes only the APK's line from that list, so a later release may hold other files. It
 installs the APK only when it matches that list and is a newer build of the same app with the same
 signing certificate. The public key for this is `apps/desktop/release-key.pub`, packed in the APK. A
 build without the key, and every debug build, offers only the release page.

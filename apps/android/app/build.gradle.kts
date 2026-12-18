@@ -313,6 +313,7 @@ val releaseFileScripts =
     repository.files(
         "apps/desktop/release-key.pub",
         "apps/desktop/src/update/signature.ts",
+        "apps/desktop/src/update/signed-list.ts",
         "scripts/android-release-key-export.ts",
         "scripts/android-update-export.ts",
         "scripts/release-files.ts",

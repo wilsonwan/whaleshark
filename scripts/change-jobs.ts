@@ -101,6 +101,7 @@ const androidInputs = new Set([
   "scripts/gradle-wrapper-check.test.ts",
   "apps/desktop/release-key.pub",
   "apps/desktop/src/update/signature.ts",
+  "apps/desktop/src/update/signed-list.ts",
 ]);
 
 function affectsAndroid(path: string) {

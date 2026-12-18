@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { request } from "node:http";
 import { Agent } from "node:https";
 import { createServer, type Socket } from "node:net";
-import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { payload } from "../../../../scripts/release-manifest";
 import { testSignature } from "../../../../scripts/test-release-signature";
 import { release, releaseFeed, Unsigned } from "./feed";
@@ -19,7 +19,8 @@ const latest = redirect(tags + version);
 const asset = "https://release-assets.githubusercontent.com/delivery?token=123";
 const origin = releases + "/download/v" + version + "/";
 const hash = (name: string) => createHash("sha256").update(name).digest("hex");
-const lines = payload(version).map(({ name }) => hash(name) + "  " + name + "\n");
+const entry = (name: string) => hash(name) + "  " + name + "\n";
+const lines = payload(version).map(({ name }) => entry(name));
 const sums = lines.join("");
 const { keyText, armour } = testSignature(Buffer.from(sums));
 const signed = [latest, text(sums), text(armour())];
@@ -158,35 +159,83 @@ test("versions, discovery boundaries and exact redirect locations", async () => 
   expect(new Set(calls)).toEqual(new Set([releases + "/latest"]));
 });
 
-test("even authentic signatures cannot authorise a malformed or different file set", async () => {
-  const malformed = [
-    ...lines.flatMap((line) => [
-      sums.replace(line, ""),
-      sums.replace(line, line.replace("  ", "  x")),
-      sums.replace(line, line + line),
-    ]),
-    sums + lines[0],
-    lines.toReversed().join(""),
-    sums.trimEnd(),
-    sums + "\n",
-    sums.replaceAll("\n", "\r\n"),
-    "\ufeff" + sums,
-    sums.replace("  ", " "),
-    sums.replace("  ", "   "),
-    sums.replace("  ", "  ../"),
-    sums.replace(linux, linux.toLowerCase()),
-    sums.replace(version, "1.2.4"),
-    sums.replaceAll(version, "1.2.4"),
-    sums.replace("android-" + version, "android-2.0.0"),
-    sums.replace(/[a-f]/, "A"),
-    sums.replace(/./, ""),
-  ];
-  for (const body of malformed) {
-    const signature = testSignature(Buffer.from(body));
-    replies.push(latest, text(body), text(signature.armour()));
-    await expect(feed(signature.keyText).check(signal)).rejects.toThrow();
-  }
-  expect(calls).toHaveLength(malformed.length * 3);
+function serve(body: string) {
+  const signature = testSignature(Buffer.from(body));
+  replies.push(latest, text(body), text(signature.armour()));
+  return signature.keyText;
+}
+
+describe.each(["linux", "windows"] as const)("a signed list on %s", (platform) => {
+  const needed = payload(version)
+    .filter(({ group }) => group === platform || (platform === "windows" && group === "list"))
+    .map(({ name }) => name);
+  const mac = entry("Whaleshark-" + version + "-arm64.dmg");
+  const spaces = " ".repeat(2);
+
+  test.each([
+    ["an extra file first", mac + sums],
+    ["an extra file in the middle", lines.toSpliced(3, 0, mac).join("")],
+    ["an extra file last", sums + mac],
+    ["another order", lines.toReversed().join("")],
+    ["only the needed files", needed.map(entry).join("")],
+    ...payload(version)
+      .filter(({ name }) => !needed.includes(name))
+      .map(({ name }) => ["no " + name, sums.replace(entry(name), "")]),
+  ])("with %s is accepted", async (_, body) => {
+    const key = serve(body);
+    expect(await feed(key, platform).check(signal)).toEqual({
+      version,
+      digest: hash(needed[0]),
+      ...(platform === "windows" && { serverDigest: hash(needed[1]) }),
+    });
+  });
+
+  test.each([
+    ...needed.map((name) => ["no " + name, sums.replace(entry(name), "")]),
+    ...needed.map((name) => [name + " twice", sums + entry(name)]),
+    ["an unknown file twice", mac + sums + mac],
+    ["no files", "\n"],
+    ["no final newline", sums.trimEnd()],
+    ["a blank line last", sums + "\n"],
+    ["a blank line in the middle", lines.toSpliced(3, 0, "\n").join("")],
+    ["carriage returns", sums.replaceAll("\n", "\r\n")],
+    ["a byte order mark", "\ufeff" + sums],
+    ["an unknown file after one space", sums + mac.replace(spaces, " ")],
+    ["an unknown file after three spaces", sums + mac.replace(spaces, spaces + " ")],
+    ["an unknown file with an uppercase digest", sums + "A" + mac.slice(1)],
+    ["an unknown file with a short digest", sums + mac.slice(1)],
+    ...[
+      "",
+      "folder/file",
+      "../file",
+      "folder\\file",
+      ".file",
+      "-file",
+      "two words",
+      "file+1",
+      "caf\u00e9",
+      "a".repeat(129),
+    ].map((name) => ["the name " + JSON.stringify(name), sums + entry(name)]),
+    ["the files of another version", sums.replaceAll(version, "1.2.4")],
+    ["the files of an older version", sums.replaceAll(version, "1.2.2")],
+    ["a needed name in lowercase", sums.replace(needed[0], needed[0].toLowerCase())],
+  ])("with %s is refused as unreadable", async (_, body) => {
+    const key = serve(body);
+    await expect(feed(key, platform).check(signal)).rejects.toBeInstanceOf(Unreadable);
+    expect(calls).toHaveLength(3);
+  });
+
+  test("over the size limit is refused before its signature is read", async () => {
+    const extra = Array.from({ length: 30 }, (_, index) => entry("a".repeat(99) + index));
+    const key = serve(sums + extra.join(""));
+    await expect(feed(key, platform).check(signal)).rejects.toThrow();
+    expect(calls).toHaveLength(2);
+  });
+
+  test("is refused as unsigned when a file is added after signing", async () => {
+    replies.push(latest, text(sums + mac), text(armour()));
+    await expect(feed(keyText, platform).check(signal)).rejects.toBeInstanceOf(Unsigned);
+  });
 });
 
 test("unavailable, substituted or damaged signatures and oversized metadata withdraw the offer", async () => {
