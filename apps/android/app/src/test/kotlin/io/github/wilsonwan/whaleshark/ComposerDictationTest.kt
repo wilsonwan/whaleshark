@@ -129,6 +129,26 @@ class ComposerDictationTest {
     }
 
     @Test
+    fun dictationKeepsTheAppOpenAndDoesNotStartWhileItCloses() = runTest {
+        with(Rig(this)) {
+            open()
+            machine.closing = { true }
+            press()
+            assertEquals(CLOSING, owner.failure)
+            assertEquals(0, mic.starts)
+            assertFalse(machine.occupied)
+            machine.closing = { false }
+            press()
+            assertNull(owner.failure)
+            assertTrue(machine.occupied)
+            press()
+            fake.ended()
+            run()
+            assertFalse(machine.occupied)
+        }
+    }
+
+    @Test
     fun oneSubscriptionEvenIfTheFirstPressEndsBeforeTheReply() = runTest {
         with(Rig(this)) {
             open()

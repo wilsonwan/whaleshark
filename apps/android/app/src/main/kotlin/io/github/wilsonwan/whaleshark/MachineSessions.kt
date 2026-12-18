@@ -43,6 +43,15 @@ internal class MachineSessions(
     /** Whether a new worktree from a remote branch fetches it first, as this phone is set. */
     var fetchFirst: () -> Boolean = { true }
 
+    /** Whether the app may close at any moment, so that no dictation or upload should start. */
+    var closing: () -> Boolean = { false }
+
+    var uploads by mutableIntStateOf(0)
+
+    /** Whether the end of the app would lose what the person is saying or attaching. */
+    val occupied
+        get() = dictation.busy || uploads > 0 || composer?.conversation != null
+
     /** The engine the person chose for dictation on this connection. */
     var dictationEngine: () -> String = { LOCAL_ENGINE }
     val selected = MutableStateFlow<String?>(null)

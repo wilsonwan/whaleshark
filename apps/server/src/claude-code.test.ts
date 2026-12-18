@@ -319,7 +319,7 @@ describe("prompts", () => {
     await run.session.startTurn("ask-duplicate", []);
     const [first] = await request(run);
     await vi.waitFor(
-      () => expect(run.events.filter((e) => e.type === "request")).toHaveLength(1),
+      () => expect(run.raw).toContain("stderr: The second prompt was answered: deny"),
       wait,
     );
     run.session.answer(first?.key as string, { kind: "approval", choice: "allow-once" });

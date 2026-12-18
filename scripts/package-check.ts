@@ -27,8 +27,6 @@ import { sandboxMessage } from "../apps/desktop/src/instance.ts";
 import { readManifest, verifyBundle } from "../apps/server/src/bundle/manifest.ts";
 import {
   builtHelper,
-  keyName,
-  trustedKey,
   helperName,
   installerName,
   checkInstaller,
@@ -38,6 +36,7 @@ import {
   fromDesktop,
   packageDir,
 } from "./desktop-package.ts";
+import { keyName, trustedKey } from "./release-key.ts";
 import { bundleEnvironment } from "./server-bundle-check.ts";
 
 export function newestImage(folder: string) {

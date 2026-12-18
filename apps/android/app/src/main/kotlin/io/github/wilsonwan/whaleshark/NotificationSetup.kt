@@ -37,6 +37,7 @@ private fun batteryRequest(uri: Uri) =
 internal enum class SettingsPage {
     Notifications,
     Battery,
+    Installs,
     App;
 
     fun open(app: String, launch: (Intent) -> Unit): Boolean {
@@ -56,6 +57,7 @@ internal enum class SettingsPage {
                         Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
                         details,
                     )
+                Installs -> listOf(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, uri), details)
                 App -> listOf(details)
             }
         return choices.any {

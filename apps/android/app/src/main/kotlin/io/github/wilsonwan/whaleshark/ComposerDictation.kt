@@ -180,6 +180,10 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         if (busy || !eligible(owner, connection) || !visible()) return
         owner.failure = null
         offered = null
+        if (machine.closing()) {
+            owner.failure = CLOSING
+            return
+        }
         val token = ++press
         waiting = owner
         owner.input.dismiss()

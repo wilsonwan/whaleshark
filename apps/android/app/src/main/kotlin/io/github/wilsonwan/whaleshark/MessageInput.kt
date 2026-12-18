@@ -145,6 +145,11 @@ internal class MessageInput(
             return
         }
         invalidatePicker()
+        if (machine.closing()) {
+            files.forEach { it.release() }
+            attachmentErrors = listOf(CLOSING)
+            return
+        }
         val accepted = draft.chips.toMutableList()
         val messages = errors.toMutableList()
         for (file in files) {
@@ -173,6 +178,10 @@ internal class MessageInput(
 
     fun retry(shown: AttachmentTarget, chip: UploadChip) {
         if (!current(shown) || chip !in draft.chips || chip.state !is ChipState.Failed) return
+        if (machine.closing()) {
+            attachmentErrors = listOf(CLOSING)
+            return
+        }
         val problem = chip.rejection(draft.chips - chip, shown.agent)
         attachmentErrors =
             if (problem == null) emptyList() else listOf(cutMessage("$problem ${chip.name}"))

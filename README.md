@@ -91,6 +91,12 @@ Uninstall from **Settings → Apps → Installed apps**. To erase saved connecti
 preferences afterwards, delete `%APPDATA%\whaleshark`. A separate `--data-dir=<path>`
 identifies another instance with its own profile under `%APPDATA%\whaleshark-instances\<id>`.
 
+## Android app
+
+On Android 14 or later, install the verified `whaleshark-android-<version>.apk`. After that the app
+updates itself: **Download and install** appears on the home list and in **Settings → About**.
+[The Android guide](apps/android/README.md) explains what it checks.
+
 ## Requirements
 
 Use the Node.js LTS version in `.node-version` and the pnpm version in the root

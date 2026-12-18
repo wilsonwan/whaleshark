@@ -1626,6 +1626,7 @@ export const standInScripts: Record<string, StandInScript> = {
     const first = await player.ask({ tool: askCall.name, input: askCall.input, toolUseId: id });
     const second = await player.ask({ tool: askCall.name, input: askCall.input, toolUseId: id });
     const refused = await second.answer;
+    process.stderr.write(`The second prompt was answered: ${refused.behavior}\n`);
     const response = await first.answer;
     if (response.behavior === "allow") await toolResult(player, id, askCall);
     else await toolResult(player, id, { text: response.message, isError: true });

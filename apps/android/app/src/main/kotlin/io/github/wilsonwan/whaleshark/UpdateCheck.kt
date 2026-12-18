@@ -17,7 +17,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import androidx.core.net.toUri
-import io.github.wilsonwan.whaleshark.theme.LineIcons
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -25,6 +24,8 @@ import java.util.Date
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Where the project publishes its releases; the desktop app reads the same place. */
@@ -45,7 +46,7 @@ internal fun newer(version: String, running: String): Boolean {
     return false
 }
 
-internal class Unreadable : IOException("The release page could not be read.")
+internal open class Unreadable : IOException("The release page could not be read.")
 
 /** The version the latest release redirect names, from its status and Location headers. */
 internal fun latestFrom(status: Int, locations: List<String>): String {
@@ -109,12 +110,18 @@ internal class Updates(
     private val scope: CoroutineScope,
     val running: String,
     private val latest: () -> String = ReleaseFeed(running)::latest,
+    private val installer: () -> UpdateInstall? = { null },
     private val wall: () -> Long = System::currentTimeMillis,
 ) {
     var state by mutableStateOf(UpdateState())
         private set
 
+    /** Null until it is loaded, and in a build that can only open the release page. */
+    var install by mutableStateOf<UpdateInstall?>(null)
+        private set
+
     private var loaded = false
+    private val loading = Mutex()
     private val io = Dispatchers.IO.limitedParallelism(1)
 
     private fun store() = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
@@ -128,20 +135,29 @@ internal class Updates(
             return version.takeIf { dismissed == null || newer(it, dismissed) }
         }
 
-    /** Reads what was stored, then looks for a newer version if a day has passed. */
+    private suspend fun load() = loading.withLock {
+        if (loaded) return@withLock
+        val prefs = withContext(io) { store() }
+        val known = prefs.getString(VERSION, null)?.takeIf { newer(it, running) }
+        state =
+            state.copy(
+                automatic = prefs.getBoolean(AUTOMATIC, true),
+                version = known,
+                dismissed = prefs.getString(DISMISSED, null)?.takeIf(::release),
+                result = known?.let { UpdateResult.AVAILABLE },
+            )
+        install = withContext(io) { installer() }?.also { it.recover(known != null) }
+        loaded = true
+    }
+
+    /**
+     * Comes each time the app is opened. Reads what was stored, goes on with an update that waited
+     * for Android's settings, and looks for a newer version if a day has passed.
+     */
     suspend fun start() {
-        if (!loaded) {
-            val prefs = withContext(io) { store() }
-            val known = prefs.getString(VERSION, null)?.takeIf { newer(it, running) }
-            state =
-                state.copy(
-                    automatic = prefs.getBoolean(AUTOMATIC, true),
-                    version = known,
-                    dismissed = prefs.getString(DISMISSED, null)?.takeIf(::release),
-                    result = known?.let { UpdateResult.AVAILABLE },
-                )
-            loaded = true
-        }
+        load()
+        install?.returned { newer(it, running) }
+        if (install?.active == true) return
         if (!state.automatic) return
         val now = wall()
         val started = withContext(io) { store().getLong(STARTED, 0) }
@@ -156,7 +172,8 @@ internal class Updates(
     }
 
     suspend fun check() {
-        if (state.checking || !release(running)) return
+        if (state.checking || install?.active == true || !release(running)) return
+        install?.cancel()
         state = state.copy(checking = true)
         val found =
             try {
@@ -166,6 +183,7 @@ internal class Updates(
             }
         val version = found.getOrNull()
         val available = version != null && newer(version, running)
+        val kept = found.isFailure || install?.active == true
         state =
             state.copy(
                 checking = false,
@@ -177,12 +195,18 @@ internal class Updates(
                         available -> UpdateResult.AVAILABLE
                         else -> UpdateResult.CURRENT
                     },
-                version = if (found.isFailure) state.version else version?.takeIf { available },
+                version = if (kept) state.version else version?.takeIf { available },
             )
         if (found.isSuccess) save { putString(VERSION, state.version) }
     }
 
+    fun download() {
+        val version = state.version?.takeIf { newer(it, running) } ?: return
+        install?.start(version)
+    }
+
     fun later() {
+        install?.cancel()
         val version = offer ?: return
         state = state.copy(dismissed = version)
         save { putString(DISMISSED, version) }
@@ -221,23 +245,6 @@ internal fun UpdateSection() {
     UpdateSection(app.updates)
 }
 
-/** Says on the list that a newer version is out. */
-@Composable
-internal fun UpdateLine(updates: Updates) {
-    val version = updates.offer ?: return
-    val context = LocalContext.current
-    SlimLine(
-        "Version $version is available.",
-        "Release page",
-        "update-open",
-        LineIcons.circleArrowUp,
-        dismiss = updates::later,
-        dismissTag = "update-later",
-    ) {
-        context.openRelease(version)
-    }
-}
-
 @Composable
 internal fun UpdateSection(updates: Updates) {
     val context = LocalContext.current
@@ -255,7 +262,7 @@ internal fun UpdateSection(updates: Updates) {
         Column(Modifier.weight(1f)) {
             Text("Check for updates", style = MaterialTheme.typography.bodyLarge)
             Text(
-                "Once a day. The app opens the release page and installs nothing.",
+                "Asks the project's releases on GitHub once a day. GitHub sees this phone's address and the app's version.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -266,8 +273,6 @@ internal fun UpdateSection(updates: Updates) {
     val words =
         when {
             state.checking -> "Checking for updates."
-            state.result == UpdateResult.AVAILABLE && state.version != null ->
-                "Version ${state.version} is available."
             state.result == UpdateResult.CURRENT -> "This is the newest version.$checked"
             state.result == UpdateResult.OFFLINE -> "Could not check: no connection.$checked"
             state.result == UpdateResult.UNREADABLE ->
@@ -283,16 +288,9 @@ internal fun UpdateSection(updates: Updates) {
             style = MaterialTheme.typography.bodyMedium,
         )
     }
-    Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
-        Action("Check now", "update-check", enabled = !state.checking && release(updates.running)) {
-            updates.checkNow()
-        }
-        state.version
-            ?.takeIf { newer(it, updates.running) }
-            ?.let { version ->
-                Action("Release page", "update-release", look = Look.FILLED) {
-                    context.openRelease(version)
-                }
-            }
+    Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+        val enabled = !state.checking && updates.install?.active != true && release(updates.running)
+        Action("Check now", "update-check", enabled = enabled) { updates.checkNow() }
     }
+    UpdateOffer(updates)
 }
