@@ -410,26 +410,26 @@ test.each(["delivered", "interrupted"])(
   },
 );
 
-test("an exit after failed reconnects fails the turn with the exit instead of lost touch", async () => {
-  let finishClose = () => {};
+test("an exit during the lost-touch wait is reported without a lost-touch turn end", async () => {
   const f = transport({
     route: (path) =>
       path === "/event" ? Promise.reject(new TypeError("fetch failed")) : undefined,
-    close: () => new Promise<void>((resolve) => (finishClose = resolve)),
+    close: async () => {},
   });
   await f.session.startTurn("test");
   f.begin();
   f.disconnect();
-  await waitFor(() => expect(f.close).toHaveBeenCalledOnce());
+  await waitFor(() => expect(f.clock.pending).toBe(1));
+  expect(f.close).not.toHaveBeenCalled();
   f.session.exited({ code: 1, signal: null });
-  finishClose();
   await waitFor(() =>
     expect(f.events.at(-1)).toMatchObject({ type: "exited", code: 1, signal: null }),
   );
   expect(f.events.filter((event) => event.type === "turn-ended")).toEqual([]);
+  await waitFor(() => expect(f.close).toHaveBeenCalledOnce());
 });
 
-test("the exit after Whaleshark closes a lost server keeps the lost-touch failure", async () => {
+test("after the lost-touch wait the server closes and its own exit keeps lost touch", async () => {
   const f = transport({
     route: (path) =>
       path === "/event" ? Promise.reject(new TypeError("fetch failed")) : undefined,
@@ -440,6 +440,11 @@ test("the exit after Whaleshark closes a lost server keeps the lost-touch failur
   await f.session.startTurn("test");
   f.begin();
   f.disconnect();
+  await waitFor(() => expect(f.clock.pending).toBe(1));
+  f.clock.advance(999);
+  expect(f.close).not.toHaveBeenCalled();
+  f.clock.advance(1);
+  await waitFor(() => expect(f.close).toHaveBeenCalledOnce());
   await waitFor(() =>
     expect(f.events.at(-1)).toMatchObject({ type: "exited", code: 0, signal: null }),
   );
@@ -448,12 +453,44 @@ test("the exit after Whaleshark closes a lost server keeps the lost-touch failur
   ]);
 });
 
-test("an exit during a stopped turn still ends it as interrupted", async () => {
-  const f = transport();
+test("a wrong password closes the server without waiting for an exit", async () => {
+  const f = transport({
+    route: (path) => (path.endsWith("/prompt") ? Response.json({}, { status: 401 }) : undefined),
+  });
+  await f.session.startTurn("test");
+  expect(f.close).toHaveBeenCalledOnce();
+  expect(f.clock.pending).toBe(0);
+  await waitFor(() =>
+    expect(f.events.at(-1)).toMatchObject({ type: "turn-ended", outcome: "failed" }),
+  );
+  expect(f.events.filter((event) => event.type === "turn-ended")).toEqual([
+    {
+      type: "turn-ended",
+      outcome: "failed",
+      error: "OpenCode's server refused Whaleshark's password.",
+    },
+  ]);
+});
+
+test("a stopped turn ends as interrupted when the server closes after lost touch", async () => {
+  const f = transport({
+    route: (path) =>
+      path === "/event" ? Promise.reject(new TypeError("fetch failed")) : undefined,
+    close: async (session) => {
+      session.exited({ code: 0, signal: null });
+    },
+  });
   await f.session.startTurn("test");
   f.begin();
   f.session.interrupt();
-  f.session.exited({ code: 1, signal: null });
+  await waitFor(() => expect(f.clock.pending).toBe(0));
+  f.disconnect();
+  await waitFor(() => expect(f.clock.pending).toBe(1));
+  f.clock.advance(1000);
+  await waitFor(() => expect(f.close).toHaveBeenCalledOnce());
+  await waitFor(() =>
+    expect(f.events.at(-1)).toMatchObject({ type: "exited", code: 0, signal: null }),
+  );
   expect(f.events.filter((event) => event.type === "turn-ended")).toEqual([
     { type: "turn-ended", outcome: "interrupted" },
   ]);

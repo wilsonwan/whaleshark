@@ -15,7 +15,7 @@ export interface OpenCodeProgram {
 }
 
 export interface PrivateServer {
-  process: Pick<AgentProcess, "close"> & Partial<Pick<AgentProcess, "closedProcess">>;
+  process: Pick<AgentProcess, "close">;
   http: OpenCodeHttp;
   events: ReadableStream<Uint8Array>;
 }

@@ -229,7 +229,8 @@ export class OpenCodeSession {
   #failure?: string;
   #closing: Promise<void> | undefined;
   #settled: (() => void) | undefined;
-  #invokingClose = false;
+  #exited = false;
+  #processClosing = false;
 
   #capabilities: AgentCapabilities;
   #models: OpenCodeModels;
@@ -1049,21 +1050,12 @@ export class OpenCodeSession {
     );
   }
 
-  #exitFromOurClose(exit: ProcessExit): boolean {
-    const closed = this.#server.process.closedProcess?.(exit);
-    if (closed !== undefined) return closed;
-    if (this.#invokingClose) return true;
-    return this.#closing !== undefined && (exit.signal === "SIGTERM" || exit.signal === "SIGKILL");
-  }
-
   exited(exit: ProcessExit): void {
     this.#models.updated();
     this.#closed = true;
-    const stop = this.#turn?.stopping ?? false;
-    const crash = this.#failure === lostTouch && !stop && !this.#exitFromOurClose(exit);
-    if (crash) this.#failure = undefined;
-    if (stop && !this.#failure) this.#failure = lostTouch;
-    if (this.#turn?.manual && !this.#failure && !crash) this.#failure = lostTouch;
+    this.#exited = true;
+    if (this.#failure === lostTouch && !this.#processClosing) this.#failure = undefined;
+    if (this.#turn?.manual && !this.#failure) this.#failure = lostTouch;
     this.#settled?.();
     this.#finishFailure();
     this.#turn?.mapping.usage.report();
@@ -1076,28 +1068,28 @@ export class OpenCodeSession {
     return this.#closing;
   }
 
+  #waitSettled(): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const timer = this.#clock.setTimeout(resolve, 1000);
+      this.#settled = () => {
+        this.#clock.clearTimeout(timer);
+        resolve();
+      };
+    });
+  }
+
   async #close(): Promise<void> {
     if (this.#turn && !this.#closed && !this.#turn.stopping) {
-      await new Promise<void>((resolve) => {
-        const timer = this.#clock.setTimeout(resolve, 1000);
-        this.#settled = () => {
-          this.#clock.clearTimeout(timer);
-          resolve();
-        };
-        this.interrupt();
-      });
+      const waiting = this.#waitSettled();
+      this.interrupt();
+      await waiting;
     }
+    if (this.#failure === lostTouch && !this.#exited) await this.#waitSettled();
     this.#models.updated();
     this.#closed = true;
     this.#server.http.close();
-    let closing: Promise<void>;
-    this.#invokingClose = true;
-    try {
-      closing = this.#server.process.close();
-    } finally {
-      this.#invokingClose = false;
-    }
-    await closing;
+    this.#processClosing = true;
+    await this.#server.process.close();
     this.#finishFailure();
   }
 
