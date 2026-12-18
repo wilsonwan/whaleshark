@@ -307,6 +307,11 @@ internal fun ShellScreen(shell: Shell) {
     }
     val dialogs = retain { ServerDialogs() }
     val usage = retain { UsageState() }
+    LaunchedEffect(machines) {
+        machines?.let { all ->
+            usage.keepOnly(all.mapNotNull { m -> m.sessions?.let { m.entry.id to it } }.toMap())
+        }
+    }
     var identified by rememberSaveable { mutableStateOf<String?>(null) }
     val all = machines
     val app = activity?.application as? WhalesharkApp
@@ -322,6 +327,7 @@ internal fun ShellScreen(shell: Shell) {
             if (all != null)
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val wide by rememberUpdatedState(maxWidth >= NARROW_WINDOW.dp)
+                    val everyMachine by rememberUpdatedState(all)
                     val machine by rememberUpdatedState(all.find { it.entry.id == selected })
                     val about by rememberUpdatedState(subjectMachine)
                     val sessions = machine?.sessions
@@ -837,8 +843,8 @@ internal fun ShellScreen(shell: Shell) {
                                                         pageOf(route.removePrefix(IN_SETTINGS))
                                                     route == "${Place.USAGE}" -> {
                                                         val sources =
-                                                            remember(all) {
-                                                                all.mapNotNull { m ->
+                                                            remember(everyMachine) {
+                                                                everyMachine.mapNotNull { m ->
                                                                     m.sessions?.let {
                                                                         UsageSource(
                                                                             m.entry.id,

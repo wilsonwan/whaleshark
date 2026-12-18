@@ -116,12 +116,14 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
             if (view.form != null) view.errors[if (view.item == null) Part.LIST else Part.DETAIL]
             else null
         if (failure != null)
-            Announcement(listOfNotNull(failure.code, failure.message).joinToString(" · "))
+            Announcement(
+                listOfNotNull(failure.code, failure.message.shortenPulls()).joinToString(" · ")
+            )
         if (place != null && place.machine in cooling)
             Announcement("Rate limited. Wait before trying again.")
         view.notice?.let {
             Box(Modifier.heightIn(max = 120.dp).verticalScroll(rememberScrollState())) {
-                Announcement(it)
+                Announcement(it.shortenPulls())
             }
         }
         if (
@@ -252,7 +254,7 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                 ForgeOperation.MERGE ->
                     buildString {
                         val pull = checkNotNull(view.selection.pull)
-                        appendLine("Merge pull request #${form.number}?")
+                        appendLine("Merge PR #${form.number}?")
                         appendLine("Base · ${pull.summary.base}")
                         appendLine("Method · ${form.method}")
                         appendLine("Head · ${form.commit}")
@@ -265,7 +267,7 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                     }
                 ForgeOperation.CLOSE ->
                     if (form.place.tab == ForgeTab.PULLS)
-                        "Close pull request #${form.number}? It will be closed without merging."
+                        "Close PR #${form.number}? It will be closed without merging."
                     else
                         buildString {
                             appendLine("Close issue #${form.number}?")
@@ -433,7 +435,7 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
             }
         }
         if (merge || action == ForgeOperation.ENABLE) {
-            if (!merge) Text("GitHub may merge this pull request when its rules allow.")
+            if (!merge) Text("GitHub may merge this PR when its rules allow.")
             for (method in pull.mergeMethods.distinct()) Action(
                 (if (form.method == method) "✓ " else "") +
                     method.replaceFirstChar(Char::uppercase),

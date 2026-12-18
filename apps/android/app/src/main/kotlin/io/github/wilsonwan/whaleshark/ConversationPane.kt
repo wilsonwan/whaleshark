@@ -101,6 +101,8 @@ private fun ConversationBody(
                 row.session.section(System.currentTimeMillis()),
             )
         else null
+    val controls = sessions?.composer?.takeIf { it.id == id && it.epoch == epoch }
+    val agent = target?.let { it.machine.agents.agent(it.connection, it.row.session.agent) }
     Page(
         row?.title ?: "Session",
         back?.let {
@@ -123,6 +125,8 @@ private fun ConversationBody(
                         }
                     )
                 }
+            if (target != null && agent != null && controls != null)
+                contextEntry(controls, agent, target.row.session, none { it.divided })?.let(::add)
             if (row != null)
                 add(MenuEntry("Details", LineIcons.info, none { it.divided }) { details = true })
         },
@@ -171,11 +175,11 @@ private fun ConversationBody(
                 }
             }
         }
+        if (target != null && agent != null && controls != null)
+            ContextSheet(controls, target.connection, agent, target.row.session)
         if (details && row != null)
             DetailsSheet(row, machine, row.agentName(sessions?.agents)) { details = false }
         BoxWithConstraints(Modifier.weight(1f)) {
-            val controls =
-                sessions?.composer?.takeIf { it.id == id && it.epoch == directory.cursor?.epoch }
             val connection =
                 (sessions?.link?.state?.collectAsState()?.value as? MachineState.Connected)
                     ?.takeIf { connected }

@@ -87,7 +87,6 @@ internal data class ForgePlace(
 
 /** A sheet that opens over the Forge list. */
 internal enum class ForgeSheet {
-    CHOOSE,
     CREATE,
     FILTER,
 }

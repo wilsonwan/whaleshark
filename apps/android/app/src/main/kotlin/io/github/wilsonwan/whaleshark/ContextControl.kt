@@ -7,7 +7,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
@@ -20,54 +19,45 @@ internal fun Long.grouped() = String.format(Locale.US, "%,d", this)
 internal val SessionContext.percent
     get() = (used * 100 + limit / 2) / limit
 
+/**
+ * The session menu's entry for the context, or null when [agent] neither reports nor compacts it.
+ */
+internal fun contextEntry(
+    controls: ComposerState,
+    agent: Agent,
+    session: EntityData.Session,
+    divided: Boolean,
+): MenuEntry? {
+    if (!agent.contextUsage && !agent.compact) return null
+    val usage = session.context.takeIf { agent.contextUsage }
+    return MenuEntry(
+        when {
+            !agent.contextUsage -> "Compact"
+            usage == null -> "Context"
+            else -> "Context · ${usage.percent}%"
+        },
+        if (agent.contextUsage) LineIcons.gauge else LineIcons.shrink,
+        divided,
+        enabled = agent.contextUsage || controls.canCompact(session),
+        alert = usage.share >= NEARLY_FULL,
+        tag = "context",
+    ) {
+        controls.showContext(agent.id)
+    }
+}
+
+private fun ComposerState.canCompact(session: EntityData.Session) =
+    !busy(Operation.COMPACT) && session.canCompact
+
 @Composable
-internal fun ContextControl(
+internal fun ContextSheet(
     controls: ComposerState,
     connection: Connected,
     agent: Agent,
     session: EntityData.Session,
 ) {
-    if (!agent.contextUsage && !agent.compact) return
+    if (controls.contextFor != agent.id || !agent.contextUsage && !agent.compact) return
     val usage = session.context.takeIf { agent.contextUsage }
-    val busy = controls.busy(Operation.COMPACT)
-    val enabled = !busy && session.canCompact
-    val label =
-        when {
-            !agent.contextUsage -> "Compact"
-            usage == null -> "Context: not known yet"
-            else -> "Context: ${usage.percent}% used"
-        }
-    IconButton(
-        onClick = { controls.showContext(agent.id) },
-        enabled = agent.contextUsage || enabled,
-        modifier =
-            Modifier.size(touchTarget).testTag("context").semantics {
-                contentDescription = label
-                if (busy) stateDescription = "Compacting"
-            },
-    ) {
-        when {
-            busy -> RunningMark(Modifier.clearAndSetSemantics {}, ringSize)
-            agent.contextUsage ->
-                CircularProgressIndicator(
-                    progress = { usage.share },
-                    Modifier.size(ringSize).clearAndSetSemantics {},
-                    color =
-                        if (usage.share < NEARLY_FULL) MaterialTheme.colorScheme.onSurfaceVariant
-                        else MaterialTheme.colorScheme.error,
-                    strokeWidth = ringStroke,
-                    trackColor = MaterialTheme.colorScheme.outlineVariant,
-                )
-            else ->
-                Icon(
-                    LineIcons.shrink,
-                    contentDescription = null,
-                    Modifier.size(iconSize),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-        }
-    }
-    if (controls.contextFor != agent.id) return
     Sheet(if (agent.contextUsage) "Context" else "Compact", { controls.showContext(null) }) {
         Column(
             Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(16.dp),
@@ -86,12 +76,13 @@ internal fun ContextControl(
                     "Compacting summarises the conversation to free context.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (controls.busy(Operation.COMPACT))
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
                 controls.compactFailure?.let { MessageLine(it) }
                 Action(
                     "Compact",
                     "compact",
-                    enabled = enabled,
+                    enabled = controls.canCompact(session),
                     look = Look.FILLED,
                     icon = LineIcons.shrink,
                 ) {
@@ -102,8 +93,6 @@ internal fun ContextControl(
     }
 }
 
-private val ringSize = 20.dp
-private val ringStroke = 2.5.dp
 private const val NEARLY_FULL = 0.9f
 
 private val SessionContext?.share

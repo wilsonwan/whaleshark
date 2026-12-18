@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -122,10 +123,119 @@ class ForgeScreenTest : ShellFixture() {
         loaded("forge-title")
         tap("back")
         tag("forge-row-1001").assertIsFocused()
-        tap("forge-choose")
-        tag("forge-project-a/b").assertIsSelected()
+        tag("forge-chosen").assertTextEquals("Other")
         systemBack()
         tag("home").assertExists()
+    }
+
+    private fun filterColour() =
+        tag("forge-filters").captureToImage().toPixelMap().let { it[it.width / 2, 8] }
+
+    @Test
+    fun theProjectIsAFilterOnEveryTab() = runTest {
+        val fake = browser()
+        for (tab in listOf("PULLS", "ISSUES", "RUNS")) {
+            tap("forge-$tab")
+            flush()
+            tag("forge-chosen").assertTextEquals("Other")
+            tap("forge-filters")
+            tag("filter-project").assertTextContains("Other")
+            tap("cancel-filters")
+        }
+        tap("forge-PULLS")
+        flush()
+        val chosen = filterColour()
+
+        tap("forge-filters")
+        tap("filter-project")
+        tag("forge-project-a/b").assertIsSelected()
+        tap("forge-project-p")
+        tag("filter-project").assertTextContains("Demo")
+        tap("cancel-filters")
+        flush()
+        tag("forge-chosen").assertTextEquals("Other")
+
+        val before = fake.params("forge.pullRequests").size
+        tap("forge-filters")
+        tap("filter-project")
+        tap("forge-project-p")
+        tap("author-me")
+        tap("apply-filters")
+        flush()
+        tag("forge-chosen").assertTextEquals("Demo")
+        for (call in fake.params("forge.pullRequests").drop(before)) {
+            assertEquals("p", call.getValue("target").jsonObject["project"]?.jsonPrimitive?.content)
+            assertEquals(JsonPrimitive("@me"), call.getValue("filter").jsonObject["author"])
+        }
+
+        tap("forge-filters")
+        tap("clear-filters")
+        tag("filter-project").assertTextContains("All projects")
+        tap("apply-filters")
+        flush()
+        tag("forge-chosen").assertDoesNotExist()
+        assertNotEquals(chosen, filterColour())
+    }
+
+    @Test
+    fun suggestionsFollowTheProjectChosenInTheSheet() = runTest {
+        val fake = browser()
+        fun labelled(name: String): JsonObject {
+            val choices = fake.forge.example("choices")
+            val labels = choices.getValue("labels").jsonObject
+            val entry =
+                labels.getValue("items").jsonArray.first().jsonObject.changed { put("name", name) }
+            return choices.changed {
+                put("labels", labels.changed { put("items", JsonArray(listOf(entry))) })
+            }
+        }
+        val before = fake.params("forge.choices").size
+        fake.forge.enqueue("choices", labelled("of-other"), labelled("of-demo"))
+        tap("forge-filters")
+        flush()
+        tag("suggest-Label 1-0").performScrollTo().assertContentDescriptionEquals("of-other")
+        val held = fake.hold("forge.choices")
+        tag("filter-project").performScrollTo().performClick()
+        tap("forge-project-p")
+        flush()
+        tag("suggest-Label 1-0").assertDoesNotExist()
+        held.complete(Unit)
+        flush()
+        tag("suggest-Label 1-0").performScrollTo().assertContentDescriptionEquals("of-demo")
+        tag("filter-project").performScrollTo().performClick()
+        tap("forge-project-all")
+        flush()
+        tag("suggest-Label 1-0").assertDoesNotExist()
+        assertEquals(
+            listOf("a/b", "p"),
+            fake.params("forge.choices").drop(before).map {
+                it.getValue("target").jsonObject["project"]?.jsonPrimitive?.content
+            },
+        )
+    }
+
+    @Test
+    fun thePagesSayPrForShort() = runTest {
+        val fake = browser()
+        tag("forge-PULLS").assertTextEquals("PRs")
+        fake.failNext("forge.pullRequests", "not_found", "GitHub has no such pull request.")
+        op("forge-refresh")
+        flush()
+        compose.onNodeWithText("GitHub has no such PR.").assertExists()
+        repeat(2) {
+            fake.forge.enqueue(
+                "pullRequests",
+                fake.forge.example("pullRequests").changed {
+                    put("items", JsonArray(emptyList()))
+                    put("next", JsonNull)
+                },
+            )
+        }
+        tap("retry-a/b")
+        flush()
+        compose.onNodeWithText("No PRs here.").assertExists()
+        tap("forge-search-open")
+        tag("forge-search").assertContentDescriptionEquals("Search PRs")
     }
 
     @Test
@@ -222,7 +332,7 @@ class ForgeScreenTest : ShellFixture() {
         flush()
         tap("forge-filters")
         tag("field-Branch").performTextReplacement("release/v1")
-        tag("field-Pull request number").performTextReplacement("41")
+        tag("field-PR number").performTextReplacement("41")
         tag("apply-filters").assertIsNotEnabled()
         tag("field-Branch").performTextClearance()
         tag("field-Event").performTextReplacement("push")
@@ -759,9 +869,7 @@ class ForgeScreenTest : ShellFixture() {
     fun allProjectsOffersMoreForEachProjectThatHasMore() = runTest {
         val fake = browser()
         val page = fake.forge.example("pullRequests")
-        tap("forge-choose")
-        awaitTag("forge-project-all")
-        tap("forge-project-all")
+        chooseForgeProject("all")
         flush()
         repeat(4) { fake.forge.enqueue("pullRequests", page.changed { put("next", "later") }) }
         op("forge-refresh")
@@ -1656,7 +1764,7 @@ class ForgeScreenTest : ShellFixture() {
         fill("title", "  Title  ")
         fill("body", "Details")
         tap("write-submit")
-        val question = compose.onNodeWithText("Merge pull request #42?", substring = true)
+        val question = compose.onNodeWithText("Merge PR #42?", substring = true)
         for (text in
             listOf(
                 "Base · main",
@@ -1697,9 +1805,7 @@ class ForgeScreenTest : ShellFixture() {
         op("write-READY")
         flush()
         op("write-CLOSE")
-        compose
-            .onNodeWithText("Close pull request #42? It will be closed without merging.")
-            .assertExists()
+        compose.onNodeWithText("Close PR #42? It will be closed without merging.").assertExists()
         tap("cancel")
         assertTrue(fake.params("forge.setPullRequestState").isEmpty())
         op("write-CLOSE")
@@ -2058,20 +2164,16 @@ class ForgeScreenTest : ShellFixture() {
         tap("method-rebase")
         tap("write-submit")
         compose
-            .onNodeWithText("Merge pull request #42?", substring = true)
-            .assertTextEquals(
-                "Merge pull request #42?\nBase · main\nMethod · rebase\nHead · $next\n"
-            )
+            .onNodeWithText("Merge PR #42?", substring = true)
+            .assertTextEquals("Merge PR #42?\nBase · main\nMethod · rebase\nHead · $next\n")
         tap("cancel")
         tap("method-merge")
         fill("title", "")
         fill("body", "")
         tap("write-submit")
         compose
-            .onNodeWithText("Merge pull request #42?", substring = true)
-            .assertTextEquals(
-                "Merge pull request #42?\nBase · main\nMethod · merge\nHead · $next\n"
-            )
+            .onNodeWithText("Merge PR #42?", substring = true)
+            .assertTextEquals("Merge PR #42?\nBase · main\nMethod · merge\nHead · $next\n")
         tap("confirm")
         flush()
         val sent = fake.params("forge.merge").single()

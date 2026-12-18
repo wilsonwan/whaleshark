@@ -820,7 +820,7 @@ class ForgeStore(
                     if (form.action == ForgeOperation.CANCEL) "Cancellation request accepted."
                     else "Rerun request accepted."
                 is Updating -> "Updating the branch on GitHub."
-                is Merged -> "Pull request merged." + (change.commit?.let { " $it" } ?: "")
+                is Merged -> "PR merged." + (change.commit?.let { " $it" } ?: "")
                 is Automatic ->
                     change.autoMerge.method?.let { "Automatic merging enabled · $it" }
                         ?: "Automatic merging disabled."
@@ -1346,7 +1346,7 @@ class ForgeStore(
                     }
                     val pull = result.pull
                     if (pull.summary.key != id) {
-                        problem(Part.DETAIL, "The pull request number changed.") { loadItem(true) }
+                        problem(Part.DETAIL, "The PR number changed.") { loadItem(true) }
                         return@read
                     }
                     val old = selected

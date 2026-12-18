@@ -460,7 +460,7 @@ class PullWatchActionsTest {
         check(watch("paused", "signed-out"), "Paused: gh is not signed in on Studio.")
         check(
             watch("paused", "unavailable"),
-            "Paused: the pull request could not be checked. Trying again.",
+            "Paused: the PR could not be checked. Trying again.",
         )
         check(
             watch("stopped", "five-wakes"),

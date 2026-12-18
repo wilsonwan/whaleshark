@@ -110,7 +110,7 @@ class SessionActions(
                         getPullRequest(id),
                         writeOn = connection,
                     )
-                } ?: Failure("The pull request reading timed out.")
+                } ?: Failure("The PR reading timed out.")
         }
 
     suspend fun <T> forge(connection: Connected, call: SessionCall<T>, eligible: () -> Boolean) =

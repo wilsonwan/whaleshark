@@ -114,7 +114,7 @@ internal fun Composer(
             room,
             enabled = !reserved,
             attachable = known?.files == true || known?.images == true,
-            open = controls.input.focused || choosing.value || controls.contextFor != null,
+            open = controls.input.focused || choosing.value,
             dictate =
                 connection?.takeIf {
                     "dictation" in it.features &&
@@ -168,8 +168,6 @@ internal fun Composer(
                     Modifier.weight(1f, fill = false),
                     choosing,
                 )
-                if (connection != null && agent != null)
-                    ContextControl(controls, connection, agent, session)
             },
         ) {
             if (

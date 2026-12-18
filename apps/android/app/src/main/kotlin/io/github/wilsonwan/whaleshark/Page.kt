@@ -183,12 +183,13 @@ internal fun Header(
     }
 }
 
-/** One entry of a page's menu; [divided] draws a line above it. */
+/** One entry of a page's menu; [divided] draws a line above it, [alert] the error colour. */
 internal class MenuEntry(
     val label: String,
     val icon: ImageVector,
     val divided: Boolean = false,
     val enabled: Boolean = true,
+    val alert: Boolean = false,
     val tag: String = "menu-$label",
     val act: () -> Unit,
 )
@@ -212,6 +213,7 @@ internal fun MenuItem(
     tag: String,
     detail: String? = null,
     enabled: Boolean = true,
+    alert: Boolean = false,
     choose: () -> Unit,
 ) =
     DropdownMenuItem(
@@ -229,6 +231,12 @@ internal fun MenuItem(
         },
         leadingIcon = icon?.let { { Icon(it, contentDescription = null, Modifier.size(20.dp)) } },
         enabled = enabled,
+        colors =
+            if (alert)
+                MaterialTheme.colorScheme.error.let {
+                    MenuDefaults.itemColors(textColor = it, leadingIconColor = it)
+                }
+            else MenuDefaults.itemColors(),
         modifier = Modifier.heightIn(min = touchTarget).testTag(tag),
         onClick = choose,
     )
@@ -254,7 +262,13 @@ private fun HeaderMenu(
         RoundMenu(open, { open = false }) {
             for (entry in menu) {
                 if (entry.divided) HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                MenuItem(entry.label, entry.icon, entry.tag, enabled = entry.enabled) {
+                MenuItem(
+                    entry.label,
+                    entry.icon,
+                    entry.tag,
+                    enabled = entry.enabled,
+                    alert = entry.alert,
+                ) {
                     open = false
                     entry.act()
                 }

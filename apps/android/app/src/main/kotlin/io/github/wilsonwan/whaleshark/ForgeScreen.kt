@@ -288,10 +288,17 @@ private enum class MenuReturn {
 internal val ForgeTab.label
     get() =
         when (this) {
-            ForgeTab.PULLS -> "Pull requests"
+            ForgeTab.PULLS -> "PRs"
             ForgeTab.ISSUES -> "Issues"
             ForgeTab.RUNS -> "Runs"
         }
+
+/** The tab's items as they read inside a sentence. */
+internal val ForgeTab.items
+    get() = if (this == ForgeTab.PULLS) label else label.lowercase()
+
+/** A message of the server or GitHub with the app's short word for a pull request. */
+internal fun String.shortenPulls() = replace("pull request", "PR").replace("Pull request", "PR")
 
 internal fun Browser.heading(): String {
     val shown = shown()
@@ -301,7 +308,7 @@ internal fun Browser.heading(): String {
         item == null -> "New issue"
         selection.runId != null || tab == ForgeTab.RUNS ->
             (shown as? ForgeRun)?.let { "Run #${it.number}" } ?: "Run"
-        tab == ForgeTab.PULLS -> "Pull request #${(shown as? ForgePull)?.number ?: item}"
+        tab == ForgeTab.PULLS -> "PR #${(shown as? ForgePull)?.number ?: item}"
         else -> "Issue #$item"
     }
 }
@@ -322,7 +329,7 @@ internal fun ForgeStatus(store: ForgeStore, view: Browser, part: Part, enabled: 
     if (part in view.busy) Text("Loading…", Modifier.testTag("loading-$part"))
     view.errors[part]?.let { failure ->
         val update = if (failure.code == "unknown_method") " Update the server." else ""
-        Text(fileLabel(failure.message + update), inlineContent = marks)
+        Text(fileLabel(failure.message.shortenPulls() + update), inlineContent = marks)
         Action("Try again", "retry-$part", enabled = enabled) { store.retry(part) }
     }
 }
@@ -398,7 +405,7 @@ internal fun ForgeRow.description(): String = buildString {
             }
         is ForgePull ->
             with(row) {
-                appendLine("Pull request #$number $title · $state")
+                appendLine("PR #$number $title · $state")
                 appendLine("$head into $base · By ${author?.login?:"ghost"}")
                 appendLine("Labels ${labels(labels,labelsMore)}")
                 appendLine("Assignees ${people(assignees,assigneesMore)}")

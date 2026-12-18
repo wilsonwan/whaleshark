@@ -40,7 +40,7 @@ internal fun WatchSummary.description(machine: String, time: (Long) -> String): 
                     until?.let { "Paused: GitHub's rate limit is used up until ${time(it)}." }
                         ?: UNKNOWN
                 "signed-out" -> "Paused: gh is not signed in on $machine."
-                "unavailable" -> "Paused: the pull request could not be checked. Trying again."
+                "unavailable" -> "Paused: the PR could not be checked. Trying again."
                 else -> UNKNOWN
             }
         "stopped" ->
@@ -102,7 +102,7 @@ private fun WatchControl(
             )
         Column(Modifier.weight(1f).clearAndSetSemantics {}) {
             if (card) {
-                Text("Watch this pull request", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text("Watch this PR", fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 Text(
                     note ?: "Tells you here when its checks or reviews change",
                     Modifier.padding(top = 2.dp),
@@ -123,7 +123,7 @@ internal fun WatchFailure(actions: PullWatchActions) {
     actions.failure?.let { failure ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f).heightIn(max = 88.dp).verticalScroll(rememberScrollState())) {
-                Announcement(failure)
+                Announcement(failure.shortenPulls())
             }
             IconAction(LineIcons.x, "Dismiss", "dismiss-watch", onClick = actions::dismiss)
         }
@@ -167,13 +167,13 @@ internal fun MenuWatch(row: SessionRow, name: String, target: RowTarget?, enable
     if (value?.supportsWatch == false) return
     val matches = value != null && link?.matches(value) == true
     if (repository != null) Revealed("${repository.owner}/${repository.name}".forgePlain())
-    if (result is SessionResult.Failure) Announcement(result.watchMessage())
-    else if (value != null && !matches) Text("The linked pull request changed.")
+    if (result is SessionResult.Failure) Announcement(result.watchMessage().shortenPulls())
+    else if (value != null && !matches) Text("The linked PR changed.")
     val watch = if (actions != null) actions.position(row, repository) else pull.watch
     val check = foreground
     WatchControl(
         name,
-        "Watch pull request #${pull.number}",
+        "Watch PR #${pull.number}",
         "menu-watch",
         watch,
         enabled &&
@@ -251,7 +251,7 @@ internal fun PullWatchRows(
             val matches = confirmed && actions.matchesRepository(row, repository)
             WatchControl(
                 machine.name,
-                "Watch pull request #${pull.number} for $title",
+                "Watch PR #${pull.number} for $title",
                 "watch-$id",
                 watch,
                 interactive && store.ready(view) && matches && target != null && !actions.busy(id),
