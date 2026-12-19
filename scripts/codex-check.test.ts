@@ -1689,10 +1689,14 @@ describe("whole runs against a scripted codex and the stand-in", { concurrent: t
     expect(readFileSync(run.config, "utf8")).toBe("model = 'x'\n");
     expect(readdirSync(run.base)).toEqual([]);
     const starts = readFileSync(join(run.home, "starts"), "utf8").split("\n").filter(Boolean);
-    expect(starts.map((entry) => (JSON.parse(entry) as { args: string[] }).args)).toEqual(
-      Array(starts.length).fill(["app-server", "--listen", "stdio://"]),
+    const args = starts.map((entry) => (JSON.parse(entry) as { args: string[] }).args);
+    const writer = args.filter((command) => command.includes('history.persistence="none"'));
+    expect(writer).toEqual([
+      expect.arrayContaining(['model_provider="openai"', "features.plugins=false"]),
+    ]);
+    expect(args.filter((command) => !writer.includes(command))).toEqual(
+      Array(4).fill(["app-server", "--listen", "stdio://"]),
     );
-    expect(starts).toHaveLength(4);
     const heads = starts.map((entry) => (JSON.parse(entry) as { head: string | null }).head);
     expect(heads.filter((head) => head !== null)).toHaveLength(3);
     expect(heads.join("")).not.toContain("planted");
@@ -1769,7 +1773,7 @@ describe("whole runs against a scripted codex and the stand-in", { concurrent: t
       expect(report).toContain("Pass show_message");
       expect(report).toContain("Pass resume after restart");
       expect(report).toContain("Pass one-minute hold and release");
-      expect(report).toContain("Unverified title isolation");
+      expect(report).toContain("Automatic titles may spend additional Codex usage");
       expect(report).toContain("Unverified coexistence");
       expect(report).toContain("FAIL discovery, session_list did not complete");
       expect(report).toContain("Pass secret request and reply length");

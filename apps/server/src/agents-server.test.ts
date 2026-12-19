@@ -30,7 +30,7 @@ const codexRow = {
   name: "Codex",
   setup: expect.objectContaining({ install: expect.any(Object) }),
   tools: true,
-  canWriteTitles: false,
+  canWriteTitles: true,
   permissionModes: ["ask", "accept-edits", "auto", "full-access"].map((mode) => ({
     mode,
     enforcedBy: "agent",

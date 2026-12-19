@@ -39,6 +39,28 @@ function changes(client: ProtocolClient, session: string) {
   );
 }
 
+test.each(["normal", "failed"])("Codex as the machine title writer: %s", async (mode) => {
+  const server = await start("codex", { WRITER_MODE: mode });
+  const client = await connect();
+  const { agents } = await client.client.call("agents.list", {});
+  expect(agents).toMatchObject([{ id: "codex", canWriteTitles: true }]);
+  await client.client.call("settings.update", {
+    titleWriter: { agent: "codex", model: null, thinkingLevel: null },
+  });
+  const session = await startSession(client, "codex");
+  expect(await turn(client, session, "default")).toBe("done");
+  if (mode === "failed") {
+    await server.waitForLog(new RegExp("could not write the title of session " + session));
+    expect(changes(client, session).at(-1)?.title).toBe("default");
+  } else {
+    await expect
+      .poll(() => changes(client, session).at(-1)?.title, { timeout: 10_000 })
+      .toBe("Task default");
+  }
+  await stop(server);
+  expect(server.stderr()).not.toMatch(/private failure|Task default/u);
+});
+
 describe("Claude Code titles", () => {
   const agent = "claudecode";
 

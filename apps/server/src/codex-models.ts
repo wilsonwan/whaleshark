@@ -49,6 +49,12 @@ const names = new Map([
   ["persistent", "Persistent"],
 ]);
 
+export function lowestCodexEffort(model: AgentModel) {
+  for (const effort of names.keys()) {
+    if (model.thinkingLevels.some(({ id }) => id === effort)) return effort;
+  }
+}
+
 export interface CodexModel {
   listed: AgentModel;
   fastTier?: string;
