@@ -65,7 +65,7 @@ internal fun MachineForm(
     back: (() -> Unit)?,
     open: (MachineEntry) -> Unit,
     scan: Boolean = false,
-    onEdited: (removed: Boolean) -> Unit,
+    onEdited: () -> Unit,
 ) {
     val old = machine?.entry
     val adding = old == null
@@ -134,8 +134,9 @@ internal fun MachineForm(
         val edited = if (remove) null else form
         change {
             val confirmation = shell.edit(old, edited, confirmed)
-            if (confirmation == null) onEdited(remove)
-            else {
+            if (confirmation == null) {
+                if (!remove) onEdited()
+            } else {
                 known = confirmation.pins
                 dialog = "addresses"
             }

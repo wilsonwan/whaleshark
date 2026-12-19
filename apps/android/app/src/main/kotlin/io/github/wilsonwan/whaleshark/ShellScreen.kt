@@ -124,6 +124,9 @@ private const val SETTINGS = "page/settings"
 private const val IN_SETTINGS = "settings/"
 private const val NOTIFICATION_SETUP = "notification-setup"
 
+/** The pages about one connection, which close when it is gone. */
+private val connectionPages = setOf("connection", "edit", "server", "help")
+
 @Composable
 internal fun ShellScreen(shell: Shell) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle.currentStateFlow
@@ -208,6 +211,16 @@ internal fun ShellScreen(shell: Shell) {
         if (connection != null) subject = connection
         composing = false
         pages = next.toList()
+    }
+    LaunchedEffect(machines, subject, pages) {
+        val saved = machines?.map { it.entry.id } ?: return@LaunchedEffect
+        if (subject !in saved) pages = pages.takeWhile { it !in connectionPages }
+        if (selected != null && selected !in saved) {
+            selected = null
+            session = null
+            over = null
+            pending = null
+        }
     }
     if (watch != null) {
         NotificationPermission(activity)
@@ -330,6 +343,7 @@ internal fun ShellScreen(shell: Shell) {
                     val everyMachine by rememberUpdatedState(all)
                     val machine by rememberUpdatedState(all.find { it.entry.id == selected })
                     val about by rememberUpdatedState(subjectMachine)
+                    val chosen by rememberUpdatedState(all.find { it.entry.id == subject })
                     val sessions = machine?.sessions
                     val opened = if (machine != null) session else null
                     val sessionPages = remember { mutableStateListOf<String>() }
@@ -363,10 +377,10 @@ internal fun ShellScreen(shell: Shell) {
                             composing = true
                         }
                     }
-                    val panel = about?.server
+                    val panel = chosen?.server
                     val probes =
                         page == "server" ||
-                            page == "connection" && key(panel) { about?.state() }.needsServerCard()
+                            page == "connection" && key(panel) { chosen?.state() }.needsServerCard()
                     if (panel != null && probes) {
                         RetainedEffect(panel) {
                             panel.send(ServerCommand.OPEN, panel.current())
@@ -374,7 +388,8 @@ internal fun ShellScreen(shell: Shell) {
                         }
                     }
                     LaunchedEffect(panel, page) {
-                        if (page == "server" && panel == null) pages = pages.dropLast(1)
+                        if (page == "server" && chosen != null && panel == null)
+                            pages = pages.dropLast(1)
                     }
                     val drafting = all.find {
                         it.entry.id == composingOn &&
@@ -427,12 +442,24 @@ internal fun ShellScreen(shell: Shell) {
                         )
                     val frame = frameAt(place)
                     val latestFrame = rememberUpdatedState(frame)
-                    fun fix(id: String, trouble: Trouble) {
-                        if (trouble.connects)
-                            all.find { it.entry.id == id }?.let { connect(it.entry) }
-                        else {
-                            sheet.open = false
-                            show("connection", connection = id)
+                    fun connectionActions(
+                        vararg under: String,
+                        opening: () -> Unit = {},
+                    ): ConnectionActions {
+                        fun open(id: String) {
+                            opening()
+                            show(*under, "connection", connection = id)
+                        }
+                        return ConnectionActions(
+                            ::open,
+                            {
+                                opening()
+                                show(*under, "add")
+                            },
+                        ) { id, trouble ->
+                            if (trouble.connects)
+                                all.find { it.entry.id == id }?.let { connect(it.entry) }
+                            else open(id)
                         }
                     }
                     val gettingStarted = showsGettingStarted(all)
@@ -582,10 +609,14 @@ internal fun ShellScreen(shell: Shell) {
                             ?.open()
                     }
                     val settingsList: @Composable () -> Unit = {
-                        SettingsScreen(page, about, { pages = emptyList() }) { next ->
+                        SettingsScreen(
+                            pages.getOrNull(1),
+                            about,
+                            all.size,
+                            { pages = emptyList() },
+                        ) { next ->
                             refusal = null
                             when (next) {
-                                "connections" -> sheet.open = true
                                 "projects",
                                 "agents" -> show(next)
                                 "archived" -> {
@@ -643,7 +674,7 @@ internal fun ShellScreen(shell: Shell) {
                             still
                         else slide(forward)
                     val pageOf: @Composable (String) -> Unit = { route ->
-                        val subjected = about
+                        val subjected = if (route in connectionPages) chosen else about
                         val choose: @Composable () -> Unit = {
                             if (subjected != null)
                                 ConnectionChip(
@@ -665,20 +696,26 @@ internal fun ShellScreen(shell: Shell) {
                                 all,
                                 subjected,
                                 dialogs,
-                                back.takeIf { !wide || !inSettings },
+                                back.takeIf { !wide || !inSettings || pages.size > 2 },
                                 back,
                                 choose,
                                 { subject = it },
                                 connect,
                                 { identified = it },
                                 { pages = pages + it },
-                                { show("connection", connection = it) },
-                                { removed ->
-                                    pages = if (removed) emptyList() else pages.dropLast(1)
-                                    if (removed && selected == about?.entry?.id) {
-                                        selected = null
-                                        session = null
-                                    }
+                                {
+                                    subject = it
+                                    pages = pages.dropLast(1) + "connection"
+                                },
+                                { pages = pages.dropLast(1) },
+                                { leaveConnections ->
+                                    ConnectionsPage(
+                                        sources,
+                                        all,
+                                        dialogs,
+                                        leaveConnections,
+                                        connectionActions("settings", "connections"),
+                                    )
                                 },
                                 {
                                     NotificationScreen(
@@ -699,15 +736,15 @@ internal fun ShellScreen(shell: Shell) {
                                 all,
                                 dialogs,
                                 SideMenuActions(
-                                    { next, connection ->
+                                    {
                                         sheet.open = false
-                                        show(next, connection = connection)
+                                        show(it)
                                     },
                                     {
                                         sheet.open = false
                                         openArchive()
                                     },
-                                    ::fix,
+                                    connectionActions { sheet.open = false },
                                 ),
                             )
                         },
@@ -1103,11 +1140,13 @@ private fun SettingsPage(
     identify: (String) -> Unit,
     open: (String) -> Unit,
     show: (String) -> Unit,
-    edited: (removed: Boolean) -> Unit,
+    edited: () -> Unit,
+    connections: @Composable (back: (() -> Unit)?) -> Unit,
     notifications: @Composable () -> Unit,
 ) {
     when (page) {
         "notifications" -> notifications()
+        "connections" -> connections(back)
         "key" -> PhoneKeyScreen(shell.keys, back)
         "appearance" -> AppearancePage(back)
         "new-sessions" -> NewSessionsPage(machine, machines, pick, back)
