@@ -118,6 +118,8 @@ describe("command palette", () => {
       "Colour mode…",
       "Colour mode",
       "Agent and model",
+      "Title writer",
+      "Model API",
       "Default permission mode",
     ]);
     await user.clear(search);

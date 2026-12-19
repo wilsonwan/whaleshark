@@ -253,6 +253,7 @@ export const sampleSettings: MachineSettings = {
   defaultProjectTrust: "ask",
   newSessionAgent: null,
   titleWriter: null,
+  titleApi: null,
   worktreeFolder: null,
   branchPrefix: "ws/",
   branchNaming: "prefix",
@@ -1556,6 +1557,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return Promise.resolve(ok({ count: 0, listed: [] }));
   }
 
+  let titleKeySet = false;
+
   function updateSettings(change: SettingsChange): Promise<Outcome<void>> {
     if (
       !state.settings ||
@@ -1565,6 +1568,13 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     }
     const error = machineSettingsError(change);
     if (error) return Promise.resolve(failed(error, "invalid_params"));
+    if (
+      "titleApi" in change &&
+      (!change.titleApi ||
+        change.titleApi.kind !== state.settings.titleApi?.kind ||
+        change.titleApi.address !== state.settings.titleApi.address)
+    )
+      titleKeySet = false;
     publish({ settings: { ...state.settings, ...change } });
     return done;
   }
@@ -1794,6 +1804,37 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     removeProject,
     ...trees.actions,
     updateSettings,
+    titleApiState: async () => ({
+      ok: true,
+      value: {
+        keySet: titleKeySet,
+        canWriteTitles:
+          !!state.settings?.titleApi && (state.settings.titleApi.kind === "openai" || titleKeySet),
+      },
+    }),
+    checkTitleApi: async ({ endpoint, key }) => {
+      const saved = state.settings?.titleApi;
+      const api = endpoint ?? saved;
+      if (!api) return failed("Set a model API connection first.");
+      const stored =
+        key === undefined &&
+        api.kind === saved?.kind &&
+        api.address === saved.address &&
+        titleKeySet;
+      if (api.kind === "anthropic" && !key && !stored) return failed("Anthropic needs a key.");
+      return ok({ models: ["sample-small", "sample-large"] });
+    },
+    setTitleKey: ({ kind, address }) => {
+      const saved = state.settings?.titleApi;
+      if (saved?.kind !== kind || saved.address !== address)
+        return Promise.resolve(failed("The connection changed."));
+      titleKeySet = true;
+      return done;
+    },
+    removeTitleKey: () => {
+      titleKeySet = false;
+      return done;
+    },
     setAgentSecret,
     ...mockUsage(agents),
     usageReport: sampleReport(sample, () => state.settings?.priceOverrides ?? []),

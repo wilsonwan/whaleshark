@@ -497,6 +497,7 @@ export function createServerSource(
           defaultProjectTrust,
           newSessionAgent,
           titleWriter,
+          titleApi,
           worktreeFolder,
           branchPrefix,
           branchNaming,
@@ -522,6 +523,7 @@ export function createServerSource(
           defaultProjectTrust,
           ...(newSessionAgent !== undefined && { newSessionAgent }),
           ...(titleWriter !== undefined && { titleWriter }),
+          ...(titleApi !== undefined && { titleApi }),
           ...(worktreeFolder !== undefined && { worktreeFolder }),
           ...(branchPrefix !== undefined && { branchPrefix }),
           ...(branchNaming !== undefined && { branchNaming }),
@@ -1671,6 +1673,24 @@ export function createServerSource(
         ? failed(error, "invalid_params")
         : call("projects.setWorktreeSettings", { project, ...change }, done);
     },
+    titleApiState: () => call("titleApi.state", {}, (result) => result),
+    checkTitleApi: async (params) => {
+      const reply = await ask("titleApi.check", params, { timeoutMs: 15_000 });
+      if (reply.outcome === "result") return ok(reply.result);
+      if (reply.outcome === "failure") return failed(appFailures[reply.reason]);
+      return failed(
+        reply.code === errorCode.failed && !(params.key && reply.message.includes(params.key))
+          ? reply.message
+          : "Could not check the model API.",
+      );
+    },
+    setTitleKey: async (params) => {
+      const reply = await ask("titleApi.setKey", params);
+      return reply.outcome === "result"
+        ? ok(undefined)
+        : failed("Could not save the model API key.");
+    },
+    removeTitleKey: () => call("titleApi.removeKey", {}, done),
     updateSettings: async (change) => {
       if (
         "allowPortForwardStreams" in change &&

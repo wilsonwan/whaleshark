@@ -7,6 +7,7 @@ import type {
   KnownEvent,
   MachineIcon,
   NewSessionAgent,
+  TitleApi,
   TitleWriter,
   AgentPreferences,
   AgentVariable,
@@ -49,6 +50,7 @@ export interface MachineSettings {
   defaultProjectTrust: ProjectTrust;
   newSessionAgent?: NewSessionAgent | null;
   titleWriter?: TitleWriter | null;
+  titleApi?: TitleApi | null;
   worktreeFolder?: string | null;
   branchPrefix?: string;
   branchNaming?: BranchNamingChoice;
@@ -93,6 +95,7 @@ export type SettingsChange =
   | { worktreeSweep: boolean }
   | { newSessionAgent: NewSessionAgent | null }
   | { titleWriter: TitleWriter | null }
+  | { titleApi: TitleApi | null }
   | { agentPreferences: AgentPreferences }
   | { worktreeFolder: string | null }
   | { branchPrefix: string }
@@ -542,6 +545,12 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
 
   /** The new values reach the UI through a change. */
   updateSettings: (...args: [...T, change: SettingsChange]) => Promise<Outcome<void>>;
+  titleApiState: (...args: T) => Promise<Outcome<Result<"titleApi.state">>>;
+  checkTitleApi: (
+    ...args: [...T, params: Params<"titleApi.check">]
+  ) => Promise<Outcome<Result<"titleApi.check">>>;
+  setTitleKey: (...args: [...T, params: Params<"titleApi.setKey">]) => Promise<Outcome<void>>;
+  removeTitleKey: (...args: T) => Promise<Outcome<void>>;
   /**
     Saves the value of a secret environment variable of an agent, or deletes it with a null value.
     The value is never sent back; the listing reaches the UI through a change.

@@ -129,6 +129,15 @@ describe("settings window", () => {
     );
   });
 
+  test.each(["model API", "OpenRouter", "Anthropic", "address", "key", "check"])(
+    "%s finds the model API connection",
+    (query) => {
+      expect(findSettings(query)).toContainEqual(
+        expect.objectContaining({ page: "agents", name: "Model API" }),
+      );
+    },
+  );
+
   test.each(["title", "title writer", "branch name", "pull request"])(
     "%s finds the title writer",
     (query) => {
