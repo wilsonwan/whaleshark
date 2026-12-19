@@ -144,6 +144,25 @@ class UsageScreenTest : ShellFixture() {
     private fun total(value: String) = tag("usage-total").assertTextEquals(value)
 
     @Test
+    fun pullingDownRefreshesReportsAndPlanLimits() = runTest {
+        val fake = usage()
+        awaitTag("usage-total")
+        fake.usage.costs(9_000_000)
+        tag("usage-main").performTouchInput { swipeDown() }
+        settle()
+        total("$9.00")
+
+        tap("usage-limits")
+        settle()
+        val before = fake.params("usage.limits").size
+        tag("usage-plans").performTouchInput { swipeDown() }
+        settle()
+        val requests = fake.params("usage.limits")
+        assertEquals(before + 1, requests.size)
+        assertEquals(JsonPrimitive(true), requests.last()["refresh"])
+    }
+
+    @Test
     fun theNumbersStayWhileTheyAreReadAgain() = runTest {
         val fake = usage()
         awaitTag("usage-total")

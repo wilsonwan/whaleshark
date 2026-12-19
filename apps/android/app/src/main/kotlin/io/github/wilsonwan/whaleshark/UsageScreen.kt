@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,6 +98,9 @@ internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSou
         onPauseOrDispose {}
     }
     val shown = state.shown(sources)
+    val refresh = { state.observe(sources, refresh = true) }
+    var pulled by remember { mutableStateOf(false) }
+    LaunchedEffect(pulled, state.loading) { if (!state.loading) pulled = false }
     TabPage(
         frame,
         actions =
@@ -109,9 +113,12 @@ internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSou
                 ) {
                     state.filtering = true
                 },
-                HeaderAction(LineIcons.refreshCw, "Refresh usage", "usage-refresh") {
-                    state.observe(sources, refresh = true)
-                },
+                HeaderAction(
+                    LineIcons.refreshCw,
+                    "Refresh usage",
+                    "usage-refresh",
+                    onClick = refresh,
+                ),
             ),
     ) {
         Segments(
@@ -123,18 +130,27 @@ internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSou
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val split = maxWidth >= 640.dp
-            if (state.metric == UsageMetric.LIMITS) Limits(state, shown, split)
-            else if (split)
-                Row(Modifier.fillMaxSize()) {
-                    UsageList(Modifier.weight(1f), "usage-main") { overview(state, shown) }
-                    UsageList(Modifier.weight(1f), "usage-details") { details(state, shown) }
-                }
-            else
-                UsageList(Modifier.fillMaxSize(), "usage-main") {
-                    overview(state, shown)
-                    details(state, shown)
-                }
-            if (state.loading)
+            PullToRefreshBox(
+                isRefreshing = pulled && state.loading,
+                onRefresh = {
+                    pulled = true
+                    refresh()
+                },
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                if (state.metric == UsageMetric.LIMITS) Limits(state, shown, split)
+                else if (split)
+                    Row(Modifier.fillMaxSize()) {
+                        UsageList(Modifier.weight(1f), "usage-main") { overview(state, shown) }
+                        UsageList(Modifier.weight(1f), "usage-details") { details(state, shown) }
+                    }
+                else
+                    UsageList(Modifier.fillMaxSize(), "usage-main") {
+                        overview(state, shown)
+                        details(state, shown)
+                    }
+            }
+            if (state.loading && !pulled)
                 LinearProgressIndicator(
                     Modifier.align(Alignment.TopCenter)
                         .fillMaxWidth()
