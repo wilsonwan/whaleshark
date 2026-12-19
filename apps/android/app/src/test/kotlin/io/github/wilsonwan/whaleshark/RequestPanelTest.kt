@@ -430,6 +430,7 @@ class RequestPanelTest : ConversationFixture() {
             machine.showRequest(
                 index + 1,
                 details(seq).changed {
+                    put("reason", "Check the input")
                     putJsonObject("subject") {
                         if (seq == 32) {
                             put("kind", "command")
@@ -443,7 +444,11 @@ class RequestPanelTest : ConversationFixture() {
                 },
             )
             settle()
-            if (seq == 39) panelText("tool$spoken").assertExists()
+            if (seq == 39) {
+                val reason = panelText("Check the input").getUnclippedBoundsInRoot()
+                val tool = panelText("tool$spoken").getUnclippedBoundsInRoot()
+                assertTrue(reason.bottom <= tool.top)
+            }
             compose.onNodeWithText("start$spoken", substring = true).assertExists()
             compose.onNodeWithText("…!", substring = true).performScrollTo().assertIsDisplayed()
             tag("choice-0").assertIsDisplayed()
@@ -484,9 +489,10 @@ class RequestPanelTest : ConversationFixture() {
 
     @Test
     @org.robolectric.annotation.Config(qualifiers = "w904dp-h612dp-land-mdpi")
-    fun aShortSplitPaneShowsTheCommandAndBothChoicesTogether() = runTest {
+    fun aLongExplanationLeavesTheCommandAndBothChoicesVisibleInAShortSplitPane() = runTest {
         val machine = open(0)
-        machine.showRequest(1, twoChoices())
+        val reason = "The tests start a local test server. ".repeat(20).trim()
+        machine.showRequest(1, twoChoices().changed { put("reason", reason) })
         settle()
         val activity = compose.activity
         compose.runOnUiThread {
@@ -502,7 +508,12 @@ class RequestPanelTest : ConversationFixture() {
         val command =
             panelText("pnpm test:integration").assertIsDisplayed().getUnclippedBoundsInRoot()
         val body = tag("request-body").getUnclippedBoundsInRoot()
+        val title =
+            panelText("Run the integration tests").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val explanation = panelText(reason).getUnclippedBoundsInRoot()
+        assertTrue(title.bottom <= command.top && command.bottom <= explanation.top)
         assertTrue(command.top >= body.top && command.bottom <= body.bottom)
+        assertTrue(explanation.bottom > body.bottom)
         fun choice(index: Int, label: String) =
             tag("choice-$index")
                 .assertContentDescriptionEquals(label)

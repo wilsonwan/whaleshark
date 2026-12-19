@@ -217,8 +217,10 @@ private fun RequestBody(details: RequestDetails, request: PendingRequest) {
         }
         is RequestDetails.Approval -> {
             Asked(details.heading())
+            val commandFirst = details.subject is ApprovalSubject.Command
+            if (commandFirst) RequestSubject(details.subject)
             details.reason?.let { Explained(it) }
-            RequestSubject(details.subject)
+            if (!commandFirst) RequestSubject(details.subject)
         }
         is RequestDetails.Trust -> {
             Asked("Trust this folder?")
