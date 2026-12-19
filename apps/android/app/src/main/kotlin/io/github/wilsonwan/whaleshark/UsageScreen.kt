@@ -113,7 +113,12 @@ internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSou
                 ) {
                     state.filtering = true
                 },
-                HeaderAction(LineIcons.refreshCw, "Refresh usage", "usage-refresh", onClick = refresh),
+                HeaderAction(
+                    LineIcons.refreshCw,
+                    "Refresh usage",
+                    "usage-refresh",
+                    onClick = refresh,
+                ),
             ),
     ) {
         Segments(
