@@ -37,7 +37,7 @@ for (const [name, args, status, message] of [
     "opencode",
     ["invalid"],
     1,
-    "Error: Use --approvals, --conversation, --usage or omit the selection.",
+    "Error: Use --approvals, --conversation, --usage, --tools or omit the selection.",
   ],
   [
     "server-bundle",

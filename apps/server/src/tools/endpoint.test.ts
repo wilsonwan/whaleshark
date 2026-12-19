@@ -86,6 +86,66 @@ describe("refused requests", () => {
 });
 
 describe("the listener", () => {
+  test("neither MCP path redirects a client, including unauthorised and unsupported requests", async () => {
+    const endpoint = await ToolsEndpoint.open({ version: "1", log: () => {} });
+    const { tools } = endpoint
+      .serve({
+        catalogue: catalogueOf(firstTools()),
+        clock: new TestClock(),
+        sessions: () => {
+          throw new Error();
+        },
+        conversation: () => {
+          throw new Error();
+        },
+        forge: () => {
+          throw new Error();
+        },
+      })
+      .grant("redirect");
+    try {
+      for (const suffix of ["", "?query=1", "/s/dummy", "/missing"]) {
+        let session: string | null = null;
+        for (const method of ["POST", "GET", "DELETE", "PUT", "OPTIONS", "HEAD"])
+          for (const auth of [true, false]) {
+            const response: Response = await fetch(tools.url + suffix, {
+              method,
+              redirect: "manual",
+              headers: {
+                ...(auth && { Authorization: `Bearer ${tools.token}` }),
+                ...(session && { "Mcp-Session-Id": session }),
+                "Content-Type": "application/json",
+                Accept: "application/json, text/event-stream",
+              },
+              body:
+                method === "POST"
+                  ? JSON.stringify({
+                      jsonrpc: "2.0",
+                      method: "initialize",
+                      id: 1,
+                      params: {
+                        protocolVersion: "2025-03-26",
+                        capabilities: {},
+                        clientInfo: { name: "check", version: "1" },
+                      },
+                    })
+                  : undefined,
+            });
+            expect(response.status < 300 || response.status >= 400).toBe(true);
+            expect(response.headers.has("location")).toBe(false);
+            if (auth && method === "POST") session = response.headers.get("mcp-session-id");
+            if (auth && !suffix && ["POST", "GET", "DELETE"].includes(method)) {
+              expect(session).toBeTruthy();
+              expect(response.ok).toBe(true);
+            }
+            if (method === "POST") await response.text();
+            else await response.body?.cancel();
+          }
+      }
+    } finally {
+      await endpoint.stop();
+    }
+  });
   test("the live listener uses 16 KiB headers and a 60 second keep-alive", async () => {
     const listen = vi.spyOn(Server.prototype, "listen");
     const endpoint = await ToolsEndpoint.open({ version: "1", log: () => {} });

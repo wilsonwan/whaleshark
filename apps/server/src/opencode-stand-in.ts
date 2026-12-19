@@ -131,6 +131,7 @@ async function serve() {
   let events: ServerResponse | undefined;
   let scripts: OpenCodeScripts | undefined;
   let origin = "";
+  let tools: import("./fake-tool-scripts.ts").FakeTools | undefined;
 
   const models = [
     {
@@ -203,6 +204,16 @@ async function serve() {
           window: { measured: 321, limit: 4096 },
         },
       });
+    if (req.method === "GET" && pathname === "/api/mcp") {
+      if (scenario === "mcp-unreadable") return json({ data: null });
+      if (scenario === "mcp-unsupported") return json({}, 404);
+      const data = [];
+      if (tools && !(scripts && scenario === "mcp-missing"))
+        data.push({ name: "whaleshark", status: { status: "connected" } });
+      if (scenario === "mcp-clash" || (scripts && scenario === "mcp-late-clash"))
+        data.push({ name: "whaleshark.extra", status: { status: "disabled" } });
+      return json({ location: { directory: process.cwd() }, data });
+    }
     if (req.method === "GET" && pathname === "/api/config") {
       const config = [];
       for (const file of [
@@ -231,6 +242,36 @@ async function serve() {
       resume: boolean;
       files?: { uri: string; name: string }[];
     };
+    if (req.method === "PUT" && pathname === "/api/experimental/mcp/whaleshark") {
+      const { config } = body as unknown as {
+        config: {
+          type: string;
+          url: string;
+          oauth: boolean;
+          protocol: string;
+          headers: Record<string, string>;
+        };
+      };
+      const token = /^Bearer ([\w-]{43})$/.exec(config.headers.Authorization)?.[1];
+      if (
+        tools ||
+        !token ||
+        token === password ||
+        config.type !== "remote" ||
+        config.oauth !== false ||
+        config.protocol !== "legacy" ||
+        !/^http:\/\/127\.0\.0\.1:\d+\/mcp$/.test(config.url) ||
+        Object.keys(config.headers).length !== 1
+      )
+        return json({}, 400);
+      const { FakeTools } = await import("./fake-tool-scripts.ts");
+      tools = await FakeTools.received({ url: config.url, token });
+      if (scenario === "mcp-refused") return json({ message: token }, 403);
+      if (scenario === "mcp-lost") return res.destroy();
+      if (scenario === "mcp-hang") return;
+      res.writeHead(204).end();
+      return;
+    }
     if (req.method === "POST" && pathname === "/api/session") {
       if (scenario === "refuse") return json({}, 400);
       mkdirSync(store, { recursive: true });
@@ -357,6 +398,11 @@ async function serve() {
         ? readFileSync(trustFile, "utf8") === process.cwd()
         : undefined;
       if (script === "commands") commands = [{ name: "check", description: "Check changes" }];
+      scripts.tools = tools;
+      if (scenario === "mcp-shutdown" && tools) {
+        events?.write('data: {"type":"location.shutdown","data":{}}\n\n');
+        tools = undefined;
+      }
       await scripts.play(
         item,
         {

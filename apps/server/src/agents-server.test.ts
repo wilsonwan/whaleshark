@@ -243,7 +243,7 @@ describe("the production server on a machine with Codex and without Claude Code"
         id: "opencode",
         name: "OpenCode",
         setup: expect.objectContaining({ install: expect.any(Object) }),
-        tools: false,
+        tools: true,
         permissionModes: [
           { mode: "ask", enforcedBy: "agent" },
           { mode: "accept-edits", enforcedBy: "agent" },

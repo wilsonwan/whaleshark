@@ -5,7 +5,8 @@ if (
   selection !== undefined &&
   selection !== "--approvals" &&
   selection !== "--conversation" &&
+  selection !== "--tools" &&
   selection !== "--usage"
 )
-  throw new Error("Use --approvals, --conversation, --usage or omit the selection.");
+  throw new Error("Use --approvals, --conversation, --usage, --tools or omit the selection.");
 process.exitCode = await runOpenCodeCheck(selection);

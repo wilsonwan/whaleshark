@@ -6,6 +6,7 @@ import { temporaryFolder } from "../apps/server/src/test-support.ts";
 import type { Result, TimelineItem } from "../packages/protocol/src/index.ts";
 import {
   approvalResult,
+  cleanToolsStorage,
   checkTurn,
   unverified,
   privateListeners,
@@ -24,6 +25,21 @@ import {
   passed,
   services,
 } from "./opencode-check.ts";
+
+test("the isolated tools check rejects a written configuration or a dummy in a journal", async () => {
+  const root = await temporaryFolder();
+  try {
+    const journal = join(root.path, "test.db-wal");
+    await writeFile(journal, "dummy");
+    expect(await cleanToolsStorage(root.path, "dummy")).toBe(false);
+    await writeFile(journal, "normal");
+    expect(await cleanToolsStorage(root.path, "dummy")).toBe(true);
+    await writeFile(join(root.path, "opencode.jsonc"), "{}");
+    expect(await cleanToolsStorage(root.path, "dummy")).toBe(false);
+  } finally {
+    await root.remove();
+  }
+});
 
 test("a change in either global configuration changes the check, unrelated files do not", async () => {
   const root = await temporaryFolder();
