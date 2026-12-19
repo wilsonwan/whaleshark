@@ -35,9 +35,13 @@ internal data class MarkdownSource(
     val plain = if (streaming || reveal) null else plainParagraphs(text)
 }
 
+private const val MAX_PLAIN_PARAGRAPHS = 8
+
 private fun plainParagraphs(text: String): List<MarkdownBlock>? {
     if (text.length !in 1..1024) return null
-    return text.split("\n\n").map { paragraph ->
+    val paragraphs = text.split("\n\n", limit = MAX_PLAIN_PARAGRAPHS + 1)
+    if (paragraphs.size > MAX_PLAIN_PARAGRAPHS) return null
+    return paragraphs.map { paragraph ->
         if (
             paragraph.firstOrNull()?.isLetter() != true ||
                 paragraph.endsWith(' ') ||

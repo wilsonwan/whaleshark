@@ -95,6 +95,7 @@ class ConversationRulesTest {
                 "It’s done (2 tests).\n\nThe next step is a re-check.",
                 "Café: number 42, ready!",
                 "A".repeat(1024),
+                List(8) { "Short." }.joinToString("\n\n"),
             )) assertEquals(parseMarkdown(body), finished.copy(text = body).plain)
         assertNull(source(1).plain)
         assertNull(finished.copy(reveal = true).plain)
@@ -102,6 +103,7 @@ class ConversationRulesTest {
             listOf(
                 "",
                 "A".repeat(1025),
+                List(9) { "Short." }.joinToString("\n\n"),
                 "    code",
                 "A line  \nbreak",
                 "Heading\n---",
