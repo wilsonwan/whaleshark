@@ -2,21 +2,24 @@ import { plainText } from "../git/paths";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import { ComposerPicker, sessionAgentLabel } from "../new-session/ComposerPicker";
 import { useModelList } from "../new-session/models";
-import { useSource } from "../sessions/data";
+import { SourceProvider, useSource } from "../sessions/data";
 import { titleWriter } from "./machine-settings";
 import type { SettingsTarget } from "./scope";
 import { useSetting } from "./setting";
 import { SettingRow } from "./SettingRows";
 
-function WriterLine({
-  target,
-  mixed,
-  many,
-}: {
+interface LineProps {
   target: SettingsTarget;
   mixed: boolean;
   many: boolean;
-}) {
+}
+
+function OtherWriterLine(props: LineProps) {
+  useListAgentsWhenShown(useSource(), "settings");
+  return <WriterLine {...props} />;
+}
+
+function WriterLine({ target, mixed, many }: LineProps) {
   const { list } = useAgentList(target.source);
   const writer = target.settings?.titleWriter;
   const agent =
@@ -25,7 +28,7 @@ function WriterLine({
   if (!mixed && !unavailable) return null;
   const name = agent ? plainText(agent.name) : (writer?.agent ?? sessionAgentLabel);
   return (
-    <span role="status" className="block wrap-anywhere">
+    <span role={unavailable ? "status" : undefined} className="block wrap-anywhere">
       {many && `${target.name}: `}
       {[name, writer?.model, writer?.thinkingLevel].filter(Boolean).join(" · ")}
       {unavailable && " — cannot write titles."}
@@ -39,6 +42,8 @@ export function TitleWriterSetting() {
   useListAgentsWhenShown(source, "settings");
   const { list, reload } = useAgentList(source);
   const writer = state.value;
+  const many = state.targets.length > 1;
+  const here = state.targets.find((target) => target.source === source);
   const stored =
     list.status === "listed" ? list.agents.find((item) => item.id === writer?.agent) : undefined;
   const agent = stored?.canWriteTitles ? stored : undefined;
@@ -51,14 +56,16 @@ export function TitleWriterSetting() {
         <>
           Writes session titles, branch names, pull request text and dictation clean-up. The text is
           sent to this agent's provider.
-          {state.targets.map((target) => (
-            <WriterLine
-              key={target.machine}
-              target={target}
-              mixed={state.mixed}
-              many={state.targets.length > 1}
-            />
-          ))}
+          {many && here && ` Shown for ${here.name}.`}
+          {state.targets.map((target) =>
+            target.source === source ? (
+              <WriterLine key={target.machine} target={target} mixed={state.mixed} many={many} />
+            ) : (
+              <SourceProvider key={target.machine} source={target.source}>
+                <OtherWriterLine target={target} mixed={state.mixed} many={many} />
+              </SourceProvider>
+            ),
+          )}
         </>
       }
       control={() =>

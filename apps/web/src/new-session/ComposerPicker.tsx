@@ -185,6 +185,7 @@ export function ComposerPicker({
           : list.status === "loading"
             ? "Loading agents"
             : "No agent available");
+  const displayTitle = writer && agent && model !== null ? `${agentName(agent)} ${title}` : title;
   const providers = modelProviders(models);
   const provider = current && providers.get(current.id);
   const items: ModelRow[] = stars
@@ -326,18 +327,18 @@ export function ComposerPicker({
         disabled={disabled}
         aria-label={[
           `${pickerName},`,
-          agent && (!writer || title !== agentName(agent)) ? agentName(agent) : "",
-          title + (provider ? `, ${provider}` : ""),
+          agent && !writer ? agentName(agent) : "",
+          displayTitle + (provider ? `, ${provider}` : ""),
           effort?.name ?? "",
         ]
           .filter(Boolean)
           .join(" ")}
-        title={provider ? `${title} · ${provider}` : undefined}
+        title={provider ? `${displayTitle} · ${provider}` : undefined}
         className="ml-auto flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-small hover:bg-hover data-popup-open:bg-hover"
       >
         {agent && <AgentMark agent={agent.id} size="size-3.5" />}
         <span className="truncate">
-          <Revealed text={title} />
+          <Revealed text={displayTitle} />
         </span>
         {effort && <span className="shrink-0 text-muted">{effort.name}</span>}
         {fast && (
@@ -420,7 +421,7 @@ export function ComposerPicker({
                       )}
                     </span>
                     {writer && (
-                      <span className="truncate">
+                      <span className="min-w-0 wrap-anywhere">
                         <Revealed text={agentName(item)} />
                       </span>
                     )}
@@ -433,25 +434,27 @@ export function ComposerPicker({
               </div>
               {(!writer || agent) && (
                 <div className="flex min-w-0 flex-1 flex-col">
-                  <label className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-3 text-muted focus-within:border-accent">
-                    <Search className="size-4" />
-                    <input
-                      ref={search}
-                      type="search"
-                      aria-label="Search models"
-                      placeholder="Search models…"
-                      className="min-w-0 flex-1 bg-transparent text-primary outline-none"
-                      value={query}
-                      onChange={(event) => setQuery(event.target.value)}
-                      onKeyDown={(event) => {
-                        const first = rows.current?.querySelector<HTMLButtonElement>(navigable);
-                        if (event.key === "ArrowDown") first?.focus();
-                        else if (event.key === "Enter" && searching) first?.click();
-                        else return;
-                        event.preventDefault();
-                      }}
-                    />
-                  </label>
+                  {(!writer || items.length > 0) && (
+                    <label className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-3 text-muted focus-within:border-accent">
+                      <Search className="size-4" />
+                      <input
+                        ref={search}
+                        type="search"
+                        aria-label="Search models"
+                        placeholder="Search models…"
+                        className="min-w-0 flex-1 bg-transparent text-primary outline-none"
+                        value={query}
+                        onChange={(event) => setQuery(event.target.value)}
+                        onKeyDown={(event) => {
+                          const first = rows.current?.querySelector<HTMLButtonElement>(navigable);
+                          if (event.key === "ArrowDown") first?.focus();
+                          else if (event.key === "Enter" && searching) first?.click();
+                          else return;
+                          event.preventDefault();
+                        }}
+                      />
+                    </label>
+                  )}
                   {agent && !canRun(agent) && (
                     <AgentProblem
                       agent={agent}
@@ -550,7 +553,12 @@ export function ComposerPicker({
                 {refused}
               </p>
             )}
-            <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-line p-2 empty:hidden">
+            <div
+              className={cx(
+                "flex shrink-0 flex-wrap items-center gap-1 border-t border-line p-2",
+                writer && "empty:hidden",
+              )}
+            >
               {current && current.levels.length > 0 && (
                 <EffortSlider
                   key={current.id}

@@ -1,9 +1,15 @@
 import type { NewSessionAgent, TitleWriter } from "@whaleshark/protocol";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
 import { showView } from "../history/history";
-import { noCapabilities, type Agent, type Model } from "../sessions/data";
+import {
+  noCapabilities,
+  SourceProvider,
+  type Agent,
+  type Model,
+  type SourceState,
+} from "../sessions/data";
 import { createMockSource, sampleSettings, type MockSource } from "../sessions/mock";
 import { failed, type Outcome } from "../sessions/project-actions";
 import { openSettings } from "../shell/overlays";
@@ -11,6 +17,7 @@ import { renderApp } from "../test/app";
 import { liveSource, onLocal, result } from "../test/server";
 import { project, session } from "../test/sessions";
 import { deferred } from "../test/agents";
+import { TitleWriterSetting } from "./TitleWriter";
 
 describe("Agents and agent tools", () => {
   describe("Agent tools", () => {
@@ -183,10 +190,69 @@ describe("Agents and agent tools", () => {
     const writerPopup = () => within(screen.getByRole("dialog", { name: "Title writer" }));
     const each = "Each session's agent";
 
+    test("the writer alone loads each connection and announces only the connection with a problem", async () => {
+      const local = createMockSource({ projects: [], sessions: [] }, { agents: writers });
+      const remote = createMockSource(
+        { projects: [], sessions: [] },
+        { agents: [agent("claudecode", "Harbor agent", { canWriteTitles: false })] },
+      );
+      const state: SourceState = {
+        ...local.getState()!,
+        machines: [
+          {
+            id: "local",
+            name: "desk",
+            kind: "local",
+            active: true,
+            connection: local.getConnection(),
+            settings: sampleSettings,
+            archivedCount: 0,
+          },
+          {
+            id: "remote",
+            name: "harbor",
+            kind: "ssh",
+            active: true,
+            connection: remote.getConnection(),
+            settings: {
+              ...sampleSettings,
+              titleWriter: { agent: "claudecode", model: null, thinkingLevel: null },
+            },
+            archivedCount: 0,
+          },
+        ],
+      };
+      local.getState = () => state;
+      local.forMachine = (id) => (id === "local" ? local : remote);
+      render(
+        <SourceProvider source={local}>
+          <TitleWriterSetting />
+        </SourceProvider>,
+      );
+      expect(screen.getByText(/Shown for desk\./)).toBeTruthy();
+      expect(screen.getByText(`desk: ${each}`)).toBeTruthy();
+      const problem = await screen.findByText("harbor: Harbor agent — cannot write titles.");
+      expect(screen.getAllByRole("status")).toEqual([problem]);
+    });
+
+    test("a writer without models has no model search", async () => {
+      const { user } = app(
+        null,
+        writers,
+        {},
+        { agent: "offline", model: null, thinkingLevel: null },
+      );
+      const page = await settingsPage();
+      await user.click(await page.findByRole("button", { name: "Title writer, Offline" }));
+      expect(writerPopup().queryByRole("searchbox")).toBeNull();
+    });
+
     test("the title writer offers only capable agents and saves explicit choices without fast mode", async () => {
       const { user, update } = app(null, writers, { codex: { startWith: "large" } });
       const page = await settingsPage();
-      await user.click(await page.findByRole("button", { name: `Title writer, ${each}` }));
+      const trigger = await page.findByRole("button", { name: `Title writer, ${each}` });
+      expect(page.queryByText(/Shown for /)).toBeNull();
+      await user.click(trigger);
       const dialog = writerPopup();
       await dialog.findByRole("button", { name: "Codex" });
       expect(dialog.getAllByRole("button").map((button) => button.textContent)).toEqual([
@@ -199,6 +265,8 @@ describe("Agents and agent tools", () => {
       const own = { agent: "codex", model: null, thinkingLevel: null };
       expect(update).toHaveBeenLastCalledWith({ titleWriter: own });
       const model = await dialog.findByRole("button", { name: "Large Default" });
+      expect(trigger.textContent).toBe("Codex");
+      expect(trigger.getAttribute("aria-label")).toBe("Title writer, Codex");
       expect(dialog.queryByRole("slider")).toBeNull();
       await user.click(model);
       expect(update).toHaveBeenLastCalledWith({ titleWriter: { ...own, model: "large" } });
@@ -208,6 +276,8 @@ describe("Agents and agent tools", () => {
       expect(update).toHaveBeenLastCalledWith({
         titleWriter: { agent: "codex", model: "large", thinkingLevel: "high" },
       });
+      expect(trigger.textContent).toMatch(/^Codex Large\s*High$/);
+      expect(trigger.getAttribute("aria-label")).toBe("Title writer, Codex Large High");
       await user.click(dialog.getByRole("button", { name: "Agent's own choice" }));
       expect(update).toHaveBeenLastCalledWith({ titleWriter: own });
       await user.click(dialog.getByRole("button", { name: each }));

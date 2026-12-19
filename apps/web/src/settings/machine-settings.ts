@@ -65,7 +65,7 @@ export const defaultPermissionMode: Setting<string> = {
   show: modeName,
 };
 
-function sameWriter(a: TitleWriter | null, b: TitleWriter | null) {
+function sameAgentModelAndLevel(a: TitleWriter | null, b: TitleWriter | null) {
   return a?.agent === b?.agent && a?.model === b?.model && a?.thinkingLevel === b?.thinkingLevel;
 }
 
@@ -73,14 +73,14 @@ export const titleWriter: Setting<TitleWriter | null> = {
   id: "titleWriter",
   read: (settings) => settings.titleWriter,
   change: (value) => ({ titleWriter: value }),
-  same: sameWriter,
+  same: sameAgentModelAndLevel,
 };
 
 export const newSessionAgent: Setting<NewSessionAgent | null> = {
   id: "newSessionAgent",
   read: (settings) => settings.newSessionAgent,
   change: (value) => ({ newSessionAgent: value }),
-  same: (a, b) => sameWriter(a, b) && a?.fast === b?.fast,
+  same: (a, b) => sameAgentModelAndLevel(a, b) && a?.fast === b?.fast,
 };
 
 export const agentPreferences: Setting<AgentPreferences> = {
