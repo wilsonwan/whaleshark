@@ -1,0 +1,271 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import io.github.wilsonwan.whaleshark.sessions.Turn
+import io.github.wilsonwan.whaleshark.watch.sessionData
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.robolectric.annotation.Config
+
+class NextRequestTest : ShellFixture() {
+    private val next
+        get() = tag("next-request")
+
+    private val selected
+        get() = shell.machines.value!!.single().sessions!!.selected.value
+
+    @Test
+    @Config(qualifiers = "w736dp-h900dp")
+    fun wideHintFollowsNewConnectionsAndOpensTheOldestWaitingSession() = runTest {
+        val empty = compose.onNodeWithText("Your sessions appear here once a connection works.")
+        val choose = compose.onNodeWithText("Choose a session to read it here.")
+        empty.assertIsDisplayed()
+        next.assertDoesNotExist()
+        val fake = openList()
+        flush()
+        empty.assertDoesNotExist()
+        choose.assertIsDisplayed()
+        next.assertDoesNotExist()
+        fake.play("s1", Turn.TOOL)
+        fake.play("s1", Turn.TRUST)
+        fake.play("s2", Turn.APPROVAL)
+        flush()
+        next
+            .assertTextEquals("Next request")
+            .assert(hasStateDescription("2 sessions waiting"))
+            .assertIsDisplayed()
+            .performClick()
+        flush()
+        tag("session-s2").assertIsSelected()
+        assertEquals("s2", selected)
+        next.assert(hasStateDescription("1 other session waiting"))
+        systemBack()
+        flush()
+        choose.assertIsDisplayed()
+        next.assertTextEquals("Next request")
+        fake.drop()
+        flush()
+        next.assertDoesNotExist()
+        assertTrue(fake.params("sessions.answer").isEmpty())
+    }
+
+    @Test
+    fun nextVisitsEveryWaitingSessionInOrderAndWrapsWithoutAnswering() = runTest {
+        val fake = openList(4)
+        fake.play("s2", Turn.TOOL)
+        fake.play("s2", Turn.TRUST)
+        fake.play("s3", Turn.QUESTION)
+        fake.play("s1", Turn.APPROVAL)
+        flush()
+        next.assertDoesNotExist()
+        tap("session-s4")
+        flush()
+        next.assert(hasStateDescription("3 other sessions waiting"))
+        for (id in listOf("s1", "s3", "s2", "s1")) {
+            next.performClick()
+            flush()
+            assertEquals(id, selected)
+            next.assert(hasStateDescription("2 other sessions waiting"))
+        }
+        assertTrue(fake.params("sessions.answer").isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h700dp")
+    fun afterAnsweringNextStartsAtTheOldestRequestAndPreservesDrafts() = runTest {
+        val fake = openList(3)
+        tap("session-s1")
+        testScheduler.runCurrent()
+        flush()
+        tag("message").performTextReplacement("Unsent")
+        fake.play("s1", Turn.QUESTION)
+        flush()
+        next.assertDoesNotExist()
+        tag("written-0").performTextReplacement("Half written")
+        fake.play("s2", Turn.TOOL)
+        fake.play("s2", Turn.TRUST)
+        fake.play("s3", Turn.APPROVAL)
+        flush()
+        next
+            .assertContentDescriptionEquals("Next request")
+            .assertHasClickAction()
+            .assert(hasStateDescription("2 other sessions waiting"))
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+        tag("session-files").assertDoesNotExist()
+        compose
+            .onNodeWithContentDescription("Menu")
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .performClick()
+        compose.onAllNodes(hasContentDescription("Files") or hasText("Files")).assertCountEquals(1)
+        tag("menu-Files").assertTextEquals("Files").performClick()
+        flush()
+        tag("files").assertIsDisplayed()
+        tap("back")
+        flush()
+        next.performClick()
+        flush()
+        assertEquals("s3", selected)
+        tag("choice-0").assertIsDisplayed()
+        assertTrue(fake.params("sessions.answer").isEmpty())
+        tap("choice-0")
+        flush()
+        assertEquals("s3", selected)
+        tag("request").assertDoesNotExist()
+        next.performClick()
+        flush()
+        assertEquals("s1", selected)
+        tag("message").assertTextContains("Unsent")
+        tag("written-0").assertTextContains("Half written")
+        next.assert(hasStateDescription("1 other session waiting"))
+        assertEquals(1, fake.params("sessions.answer").size)
+        tap("back")
+        tag("home").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w600dp-h900dp")
+    fun sameIdOnAnotherConnectionOpensBesideTheUnchangedFilteredList() = runTest {
+        val office = FakeMachine(backgroundScope)
+        val studio = FakeMachine(backgroundScope)
+        office.connect()
+        studio.connect()
+        studio.play("s", Turn.APPROVAL)
+        app.sessions = { connection, project ->
+            MachineSessions(
+                if (connection.entry.id == "m") office else studio,
+                connection.entry.name,
+                backgroundScope,
+                project,
+                StandardTestDispatcher(testScheduler),
+            )
+        }
+        val entry = MachineEntry("m", "office", "sam", listOf(Address("work.example", 22)))
+        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts)
+            .write(listOf(entry, entry.copy(id = "n", name = "studio")))
+        shell.load()
+        tap("filter")
+        tap("filter-m")
+        tap("filter")
+        tap("project-p")
+        tap("session-s")
+        flush()
+        tag("session-s").assertIsSelected()
+        next.assert(hasStateDescription("1 other session waiting")).performClick()
+        flush()
+        tag("choice-0").assertIsDisplayed()
+        compose.onNodeWithText("studio · Demo").assertIsDisplayed()
+        next.assertDoesNotExist()
+        tag("chip-connection").assertContentDescriptionEquals("Remove filter: office")
+        tag("chip-project").assertContentDescriptionEquals("Remove filter: Demo")
+        tag("session-s").assertIsNotSelected()
+        tag("session-files").assertIsDisplayed()
+        compose.openDetails()
+        tag("details").assertExists()
+        dismissSheet("Details")
+        systemBack()
+        tag("conversation").assertDoesNotExist()
+        tag("session-s").assertIsDisplayed()
+        assertTrue(studio.params("sessions.answer").isEmpty())
+    }
+
+    @Test
+    fun filesStaysOnTheBarAndAClosedRequestDoesNotReturnWhileTheDirectoryCatchesUp() = runTest {
+        val fake = openList()
+        fake.play("s1", Turn.QUESTION)
+        fake.play("s2", Turn.APPROVAL)
+        tap("session-s1")
+        flush()
+        tag("session-files").assertContentDescriptionEquals("Files").assertWidthIsAtLeast(48.dp)
+        compose.onNodeWithContentDescription("Menu").performClick()
+        tag("menu-Files").assertDoesNotExist()
+        tap("menu-Details")
+        dismissSheet("Details")
+        val answer = fake.hold("sessions.answer")
+        fake.failNext("sessions.answer", "request_closed", "Already answered")
+        tap("dismiss-request")
+        flush()
+        next.assertIsNotEnabled()
+        answer.complete(Unit)
+        flush()
+        next.assertIsEnabled().performClick()
+        flush()
+        assertEquals("s2", selected)
+        next.assertDoesNotExist()
+        assertEquals(1, fake.params("sessions.answer").size)
+    }
+
+    @Test
+    fun requestsAnsweredOutsideTheConversationLeaveTheCountImmediately() = runTest {
+        val fake = openList(3)
+        tap("session-s1")
+        flush()
+        fake.play("s2", Turn.APPROVAL)
+        fake.play("s3", Turn.QUESTION)
+        flush()
+        next.assert(hasStateDescription("2 other sessions waiting"))
+        val machine = checkNotNull(shell.machines.value!!.single().sessions)
+        val directory = fake.directory.snapshot.value
+        val summary = checkNotNull(directory.sessionData("s2")?.request)
+        val composer = machine.composerFor("s2", checkNotNull(directory.cursor).epoch)
+        val request = PendingRequest(composer, summary).also { composer.request = it }
+        val connection = checkNotNull(machine.connection)
+        assertTrue(request.reserve(connection))
+        flush()
+        next.assert(hasStateDescription("1 other session waiting"))
+        request.finish(connection, SessionResult.Success(Unit))
+        flush()
+        next.assert(hasStateDescription("1 other session waiting")).performClick()
+        flush()
+        assertEquals("s3", selected)
+        next.assertDoesNotExist()
+    }
+
+    @Test
+    fun aStaleTapCannotFollowAReplacementRequestOrAnOfflineSession() = runTest {
+        val fake = openList()
+        tap("session-s1")
+        testScheduler.runCurrent()
+        flush()
+        fake.play("s2", Turn.QUESTION)
+        flush()
+        val oldTap = checkNotNull(next.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        fake.change(
+            FakeMachine.session("s2").sessionData {
+                put("state", "needs-you")
+                putJsonObject("request") {
+                    put("kind", "trust")
+                    put("id", "r-2")
+                    put("seq", 2)
+                    put("at", 2)
+                }
+            }
+        )
+        compose.runOnUiThread { oldTap() }
+        flush()
+        assertEquals("s1", selected)
+        val tap = checkNotNull(next.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        fake.drop()
+        compose.runOnUiThread { tap() }
+        flush()
+        next.assertDoesNotExist()
+        assertEquals("s1", selected)
+        fake.connect()
+        flush()
+        next.assertIsDisplayed()
+        fake.change(FakeMachine.session("s2").sessionData { put("state", "needs-you") })
+        flush()
+        next.assertDoesNotExist()
+    }
+}

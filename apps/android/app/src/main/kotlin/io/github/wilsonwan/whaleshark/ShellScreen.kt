@@ -10,6 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -418,6 +419,25 @@ internal fun ShellScreen(shell: Shell) {
                             ::compose,
                         )
                     val sources = all.map { key(it.entry.id) { it.source() } }
+                    val nextRequest by
+                        rememberUpdatedState(
+                            if (opened == null && (!wide || !bare() || pending != null)) null
+                            else
+                                nextRequestAction(
+                                    sources,
+                                    currentMachine,
+                                    opened,
+                                    shell,
+                                ) { target, id ->
+                                    if (
+                                        bare() &&
+                                            pending == null &&
+                                            selected == currentMachine?.entry?.id &&
+                                            session == opened
+                                    )
+                                        openSession(target, id)
+                                }
+                        )
                     val half = this.maxWidth / 2 - railWidth()
                     fun tab(next: Place) {
                         if (!wide)
@@ -872,7 +892,13 @@ internal fun ShellScreen(shell: Shell) {
                                                 when {
                                                     route == "home" ||
                                                         route.startsWith("archive/") ->
-                                                        if (wide) HomeHint(all.isEmpty())
+                                                        if (wide)
+                                                            HomeHint(
+                                                                everyMachine.isEmpty(),
+                                                                nextRequest.takeIf {
+                                                                    session == null
+                                                                },
+                                                            )
                                                         else home(routeFrame)
                                                     route.startsWith("page/") ->
                                                         pageOf(route.removePrefix("page/"))
@@ -1000,6 +1026,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                 current,
                                                                 conversation,
                                                                 back.takeIf { !wide },
+                                                                nextRequest,
                                                             ) {
                                                                 over = "files"
                                                             }
@@ -1028,6 +1055,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                         current,
                                                                         conversation,
                                                                         back.takeIf { !wide },
+                                                                        nextRequest,
                                                                     ) {
                                                                         over = "files"
                                                                     }
@@ -1114,14 +1142,22 @@ internal fun ShellScreen(shell: Shell) {
 }
 
 @Composable
-private fun HomeHint(empty: Boolean) {
+private fun HomeHint(empty: Boolean, next: HeaderAction?) {
     Page(null, null) {
-        Quiet(
-            LineIcons.messagesSquare,
-            if (empty) "Your sessions appear here once a connection works."
-            else "Choose a session to read it here.",
-            Modifier.fillMaxHeight(),
-        )
+        Column(
+            Modifier.fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Quiet(
+                LineIcons.messagesSquare,
+                if (empty) "Your sessions appear here once a connection works."
+                else "Choose a session to read it here.",
+            )
+            if (next != null) key(next.key) { next.button(CircleShape) }
+        }
     }
 }
 

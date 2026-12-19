@@ -13,6 +13,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -41,6 +42,7 @@ internal fun ConversationPane(
     machine: Machine,
     id: String,
     back: (() -> Unit)?,
+    nextRequest: HeaderAction?,
     files: () -> Unit,
 ) {
     ConversationDetails(
@@ -51,6 +53,7 @@ internal fun ConversationPane(
         back,
         machine.sessions,
         files,
+        nextRequest,
     )
 }
 
@@ -63,6 +66,7 @@ internal fun ConversationDetails(
     back: (() -> Unit)?,
     sessions: MachineSessions? = null,
     files: (() -> Unit)? = null,
+    nextRequest: HeaderAction? = null,
 ) {
     val holder = rememberSaveableStateHolder()
     val viewer = sessions?.page
@@ -72,7 +76,25 @@ internal fun ConversationDetails(
         return
     }
     holder.SaveableStateProvider(id) {
-        ConversationBody(directory, id, machine, connected, back, sessions, files)
+        BoxWithConstraints {
+            val headerWidth = maxWidth - if (back == null) 0.dp else touchTarget + 8.dp
+            val titleWidth =
+                with(LocalDensity.current) {
+                    MaterialTheme.typography.titleMedium.fontSize.toDp() * 6
+                }
+            val compact = headerWidth < touchTarget * 3 + 44.dp + titleWidth
+            ConversationBody(
+                directory,
+                id,
+                machine,
+                connected,
+                back,
+                sessions,
+                files,
+                nextRequest,
+                compact,
+            )
+        }
     }
 }
 
@@ -85,6 +107,8 @@ private fun ConversationBody(
     back: (() -> Unit)?,
     sessions: MachineSessions?,
     files: (() -> Unit)?,
+    nextRequest: HeaderAction?,
+    compact: Boolean,
 ) {
     val row = directory.session(id)?.let(directory::sessionRow)
     var details by rememberSaveable { mutableStateOf(false) }
@@ -103,6 +127,8 @@ private fun ConversationBody(
         else null
     val controls = sessions?.composer?.takeIf { it.id == id && it.epoch == epoch }
     val agent = target?.let { it.machine.agents.agent(it.connection, it.row.session.agent) }
+    val openFiles = files?.takeIf { sessions != null }
+    val filesInMenu = compact && nextRequest != null
     Page(
         row?.title ?: "Session",
         back?.let {
@@ -113,6 +139,8 @@ private fun ConversationBody(
         },
         Modifier.testTag("conversation"),
         buildList {
+            if (filesInMenu && openFiles != null)
+                add(MenuEntry("Files", LineIcons.folder, act = openFiles))
             if (target != null)
                 for (action in target.row.session.choices(target.section)) {
                     if (action == RowAction.ARCHIVE && target.row.session.running) continue
@@ -132,9 +160,10 @@ private fun ConversationBody(
         },
         actions =
             listOfNotNull(
-                if (files != null && sessions != null)
-                    HeaderAction(LineIcons.folder, "Files", "session-files", onClick = files)
-                else null
+                nextRequest,
+                if (!filesInMenu && openFiles != null)
+                    HeaderAction(LineIcons.folder, "Files", "session-files", onClick = openFiles)
+                else null,
             ),
         detail = row?.let { { Place(row, machine, connected) } },
     ) {

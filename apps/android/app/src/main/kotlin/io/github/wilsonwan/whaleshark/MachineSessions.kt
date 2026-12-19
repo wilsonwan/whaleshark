@@ -76,7 +76,7 @@ internal class MachineSessions(
     val icons = ProjectIcons(this)
     val queue = OpenQueue(this)
     val newSession = NewSessionState(this)
-    private val composers = mutableMapOf<String, ComposerState>()
+    private val composers = mutableStateMapOf<String, ComposerState>()
 
     /** Each session's dismissed prediction, by the turn it came with. */
     val dismissedPredictions = mutableStateMapOf<String, String>()
@@ -108,6 +108,9 @@ internal class MachineSessions(
         page = null
     }
 
+    fun pendingRequest(id: String, epoch: String) =
+        composers[id]?.takeIf { it.epoch == epoch }?.request
+
     fun composerFor(id: String, epoch: String): ComposerState {
         val previous = composers[id]
         if (previous?.epoch == epoch) return previous
@@ -131,6 +134,7 @@ internal class MachineSessions(
                 val epoch = snapshot.cursor?.epoch
                 fun session(key: String) = snapshot.session(key)?.data as? EntityData.Session
                 composers.entries.removeAll { (key, controls) ->
+                    controls.request?.discardIfDisconnected(state as? Connected)
                     val row = session(key)
                     val summary = row?.request?.takeIf { row.state == SessionState.NEEDS_YOU }
                     val removed = controls.epoch != epoch || row == null && key != id
@@ -159,7 +163,7 @@ internal class MachineSessions(
                 val controls =
                     if (id != null && row != null && epoch != null) composerFor(id, epoch) else null
                 if (composer !== controls) {
-                    composer?.request?.leave()
+                    composer?.request?.pause(state as? Connected)
                     composer?.input?.focus(false)
                 }
                 if (controls != null && controls.contextFor != row?.agent)
@@ -214,6 +218,7 @@ internal class MachineSessions(
     }
 
     fun cancel() {
+        for (controls in composers.values) controls.request?.leave()
         forge.close()
         drafts.forge.retire(link, removed = true)
         dictation.shutdown()

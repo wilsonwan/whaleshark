@@ -60,6 +60,7 @@ internal data class Response(val selected: Set<String> = emptySet(), val written
 internal class PendingRequest(private val composer: ComposerState, val summary: SessionRequest) {
     private val machine = composer.machine
     private var read: Job? = null
+    private var paused: Pair<Connected, RequestDetails.Questions>? = null
     private var source by mutableStateOf<Connected?>(null)
     private var result by mutableStateOf<SessionResult<RequestDetails>?>(null)
     private var uncertain by mutableStateOf<Connected?>(null)
@@ -116,7 +117,24 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         !closed && source === connection && uncertain !== connection
     }
 
+    fun pause(connection: Connected?) {
+        val questions =
+            (result as? SessionResult.Success)?.value as? RequestDetails.Questions ?: paused?.second
+        val edited = responses.any { it.selected.isNotEmpty() || !it.written.empty }
+        if (connection == null || source !== connection || questions == null || !edited) {
+            leave()
+            return
+        }
+        paused = connection to questions
+        connect(null)
+    }
+
+    fun discardIfDisconnected(connection: Connected?) {
+        if (paused != null && paused?.first !== connection) leave()
+    }
+
     fun leave(ended: Boolean = false) {
+        paused = null
         if (ended && !busy && (sheet != null || failure == ENDED_REQUEST))
             composer.failure = ENDED_REQUEST
         dismiss()
@@ -174,6 +192,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
 
     private fun close(notify: Boolean = true) {
         dismiss()
+        paused = null
         closed = true
         if (notify) onClosed?.invoke()
         read?.cancel()
@@ -206,9 +225,12 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
             machine.scope.launch {
                 val next = machine.actions.requestDetails(composer.id, summary)
                 if (!current(connection)) return@launch
-                if (next is SessionResult.Success && responses.isEmpty()) {
+                if (next is SessionResult.Success) {
                     val questions = next.value as? RequestDetails.Questions
-                    if (questions != null) responses = List(questions.questions.size) { Response() }
+                    if (paused != null && paused?.second != questions) responses = emptyList()
+                    paused = null
+                    if (questions != null && responses.isEmpty())
+                        responses = List(questions.questions.size) { Response() }
                 }
                 if (sheet != null && (next as? SessionResult.Success)?.value != sheet) dismiss()
                 result = next

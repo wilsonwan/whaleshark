@@ -39,14 +39,29 @@ internal val headerHeight = 68.dp
 private val panelCorner = 28.dp
 private val innerCorner = CornerSize(10.dp)
 
-internal class HeaderAction(
-    val icon: ImageVector,
-    val label: String,
-    val tag: String,
-    val enabled: Boolean = true,
-    val active: Boolean = false,
-    val onClick: () -> Unit,
-)
+internal class HeaderAction(val key: Any, val button: @Composable (Shape) -> Unit) {
+    constructor(
+        icon: ImageVector,
+        label: String,
+        tag: String,
+        enabled: Boolean = true,
+        active: Boolean = false,
+        onClick: () -> Unit,
+    ) : this(
+        tag,
+        { shape ->
+            RoundAction(
+                icon,
+                label,
+                tag,
+                enabled = enabled,
+                active = active,
+                shape = shape,
+                onClick = onClick,
+            )
+        },
+    )
+}
 
 /** A search that takes the place of the title. The [text] is only what it starts with. */
 internal class HeaderSearch(
@@ -121,15 +136,7 @@ private fun HeaderActions(actions: List<HeaderAction>, menu: (@Composable (Shape
             bottomEnd = if (index == last) CircleShape.bottomEnd else innerCorner,
         )
     Row(Modifier, Arrangement.spacedBy(2.dp)) {
-        for ((index, action) in actions.withIndex()) RoundAction(
-            action.icon,
-            action.label,
-            action.tag,
-            enabled = action.enabled,
-            active = action.active,
-            shape = shape(index),
-            onClick = action.onClick,
-        )
+        for ((index, action) in actions.withIndex()) key(action.key) { action.button(shape(index)) }
         menu?.invoke(shape(last))
     }
 }
@@ -260,7 +267,7 @@ private fun HeaderMenu(
             open = true
         }
         RoundMenu(open, { open = false }) {
-            for (entry in menu) {
+            for (entry in menu) key(entry.tag) {
                 if (entry.divided) HorizontalDivider(Modifier.padding(vertical = 4.dp))
                 MenuItem(
                     entry.label,

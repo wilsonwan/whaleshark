@@ -1,0 +1,149 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+
+private val DirectoryActivity.ready
+    get() = current && !pending
+
+private val EntityData.Session.waiting
+    get() = request?.takeIf { archivedAt == null && state == SessionState.NEEDS_YOU }
+
+private data class Waiting(
+    val machine: String,
+    val sessions: MachineSessions,
+    val connection: Connected,
+    val epoch: String,
+    val id: String,
+    val request: SessionRequest,
+) {
+    fun available(): Boolean {
+        val pending = sessions.pendingRequest(id, epoch)
+        return pending?.summary != request ||
+            !pending.closed && !pending.busy && !pending.uncertainOn(connection)
+    }
+
+    fun resolve(shell: Shell): Machine? {
+        val current = shell.machines.value?.find { it.entry.id == machine } ?: return null
+        if (current.sessions !== sessions || sessions.connection !== connection) return null
+        val directory = sessions.link.directory
+        val snapshot = directory.snapshot.value
+        if (!directory.activity.value.ready || snapshot.cursor?.epoch != epoch) return null
+        val row = snapshot.session(id)?.data as? EntityData.Session
+        return current.takeIf { row?.waiting == request && available() }
+    }
+}
+
+private val requestOrder = compareBy<Waiting>({ it.request.at }, { it.id }, { it.machine })
+
+@Composable
+private fun HomeSource.waitingSessions(): List<Waiting> {
+    val owner = sessions ?: return emptyList()
+    val connection = connected ?: return emptyList()
+    val epoch = directory.cursor?.epoch ?: return emptyList()
+    val activity by owner.link.directory.activity.collectAsState()
+    if (!activity.ready) return emptyList()
+    return remember(owner, connection, directory) {
+        directory.entities.values.mapNotNull { entity ->
+            val row = entity.data as? EntityData.Session ?: return@mapNotNull null
+            val request = row.waiting ?: return@mapNotNull null
+            Waiting(id, owner, connection, epoch, entity.id, request)
+        }
+    }
+}
+
+@Composable
+internal fun nextRequestAction(
+    sources: List<HomeSource>,
+    current: Machine?,
+    session: String?,
+    shell: Shell,
+    open: (Machine, String) -> Unit,
+): HeaderAction? {
+    val waiting = mutableListOf<Waiting>()
+    for (source in sources) {
+        val requests = key(source.id) { source.waitingSessions() }
+        requests.filterTo(waiting) { it.available() }
+    }
+    waiting.sortWith(requestOrder)
+    val index = waiting.indexOfFirst { it.machine == current?.entry?.id && it.id == session }
+    val here = waiting.getOrNull(index)
+    val others = if (here == null) waiting.size else waiting.size - 1
+    if (others == 0) return null
+    val next = waiting[(index + 1) % waiting.size]
+    fun answering() =
+        current?.sessions?.composer?.takeIf { it.id == session }?.request?.busy == true
+    return HeaderAction(next) { shape ->
+        NextRequestButton(shape, others, labelled = session == null, enabled = !answering()) {
+            if (!answering() && (here == null || here.resolve(shell) != null))
+                next.resolve(shell)?.let { open(it, next.id) }
+        }
+    }
+}
+
+@Composable
+private fun NextRequestButton(
+    shape: Shape,
+    count: Int,
+    labelled: Boolean,
+    enabled: Boolean,
+    open: () -> Unit,
+) {
+    val colors = LocalWhalesharkColors.current
+    Surface(
+        open,
+        Modifier.sizeIn(minHeight = touchTarget, minWidth = touchTarget)
+            .testTag("next-request")
+            .semantics {
+                role = Role.Button
+                if (!labelled) contentDescription = "Next request"
+                val noun = if (count == 1) "session" else "sessions"
+                stateDescription =
+                    if (labelled) "$count $noun waiting" else "$count other $noun waiting"
+            },
+        enabled = enabled,
+        shape = shape,
+        color =
+            if (enabled) colors[ColorTokens.statusApprBadgeBg]
+            else MaterialTheme.colorScheme.surfaceContainerHighest,
+        contentColor =
+            if (enabled) colors[ColorTokens.statusApprBadgeFg]
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+    ) {
+        Row(
+            Modifier.padding(
+                horizontal = if (labelled) 16.dp else 9.dp,
+                vertical = if (labelled) 8.dp else 0.dp,
+            ),
+            horizontalArrangement =
+                Arrangement.spacedBy(if (labelled) 8.dp else 4.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(LineIcons.needsYou, contentDescription = null, Modifier.size(20.dp))
+            if (labelled)
+                Text(
+                    "Next request",
+                    Modifier.weight(1f, fill = false),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            Text(
+                if (count > 99) "99+" else "$count",
+                Modifier.clearAndSetSemantics {},
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+            )
+        }
+    }
+}
