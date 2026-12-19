@@ -10,6 +10,13 @@ import { firstTools } from "./first-tools.ts";
 import { testOnlyTools, lookupResult } from "./test-catalogue.ts";
 import { needsTurnText, tooLargeText } from "./calls.ts";
 import { Server } from "node:http";
+import { fileURLToPath } from "node:url";
+import { dirname } from "node:path";
+import { temporaryFolder } from "../test-support.ts";
+import { Directory } from "../directory.ts";
+import { memoryDatabase } from "../test-connection.ts";
+import { McpList } from "../mcp/list.ts";
+import { GivenSecrets } from "../given-secrets.ts";
 import { Readable } from "node:stream";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { ExitError } from "../exit.ts";
@@ -86,6 +93,129 @@ describe("refused requests", () => {
 });
 
 describe("the listener", () => {
+  test("neither MCP path redirects a client, including unauthorised and unsupported requests", async () => {
+    const endpoint = await ToolsEndpoint.open({ version: "1", log: () => {} });
+    const root = await temporaryFolder();
+    const clock = new TestClock();
+    const service = endpoint.serve({
+      catalogue: catalogueOf(firstTools()),
+      clock,
+      sessions: () => {
+        throw new Error();
+      },
+      conversation: () => {
+        throw new Error();
+      },
+      forge: () => {
+        throw new Error();
+      },
+    });
+    try {
+      const list = new McpList({
+        db: memoryDatabase(),
+        directory: new Directory(),
+        dataDir: root.path,
+        uid: process.getuid!(),
+      });
+      list.add({
+        name: "notes",
+        enabled: true,
+        transport: {
+          kind: "command",
+          command: "node",
+          args: [fileURLToPath(new URL("../mcp/stdio-notes.ts", import.meta.url))],
+          env: {},
+          secretEnv: [],
+        },
+      });
+      service.relay!({
+        clock,
+        list,
+        log: () => {},
+        notice: () => {},
+        folder: async () => ({ path: root.path }),
+        trusted: () => true,
+        processes: { add: () => {}, remove: () => {} },
+      });
+      const { tools } = service.grant("redirect", {
+        agent: "fake",
+        project: "project",
+        env: { HOME: root.path, PATH: dirname(process.execPath) },
+        secrets: new GivenSecrets(),
+      });
+      tools.confirmServers!(["notes"]);
+      const relay = tools.servers[0]!.url;
+      expect(relay.startsWith(tools.url + "/s/")).toBe(true);
+      for (const url of [
+        tools.url,
+        relay,
+        tools.url + "?query=1",
+        tools.url + "/s/dummy",
+        tools.url + "/missing",
+      ]) {
+        let session: string | null = null;
+        for (const method of ["POST", "GET", "DELETE", "PUT", "OPTIONS", "HEAD"])
+          for (const auth of [true, false]) {
+            const response: Response = await fetch(url, {
+              method,
+              redirect: "manual",
+              headers: {
+                ...(auth && { Authorization: `Bearer ${tools.token}` }),
+                ...(session && { "Mcp-Session-Id": session }),
+                "Content-Type": "application/json",
+                Accept: "application/json, text/event-stream",
+              },
+              body:
+                method === "POST"
+                  ? JSON.stringify({
+                      jsonrpc: "2.0",
+                      method: "initialize",
+                      id: 1,
+                      params: {
+                        protocolVersion: "2025-03-26",
+                        capabilities: {},
+                        clientInfo: { name: "check", version: "1" },
+                      },
+                    })
+                  : undefined,
+            });
+            expect(response.status < 300 || response.status >= 400).toBe(true);
+            expect(response.headers.has("location")).toBe(false);
+            if (auth && method === "POST") session = response.headers.get("mcp-session-id");
+            if (
+              auth &&
+              (url === tools.url || url === relay) &&
+              ["POST", "GET", "DELETE"].includes(method)
+            ) {
+              expect(session).toBeTruthy();
+              expect(response.ok).toBe(true);
+            }
+            if (method === "POST") {
+              const body = await response.text();
+              if (auth && url === relay) {
+                expect(body).toContain('"name":"notes"');
+                const ready = await fetch(url, {
+                  method: "POST",
+                  redirect: "manual",
+                  headers: {
+                    Authorization: `Bearer ${tools.token}`,
+                    "Mcp-Session-Id": session!,
+                    "Content-Type": "application/json",
+                    Accept: "application/json, text/event-stream",
+                  },
+                  body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+                });
+                expect(ready.status).toBe(202);
+                expect(ready.headers.has("location")).toBe(false);
+              }
+            } else await response.body?.cancel();
+          }
+      }
+    } finally {
+      await endpoint.stop();
+      await root.remove();
+    }
+  });
   test("the live listener uses 16 KiB headers and a 60 second keep-alive", async () => {
     const listen = vi.spyOn(Server.prototype, "listen");
     const endpoint = await ToolsEndpoint.open({ version: "1", log: () => {} });

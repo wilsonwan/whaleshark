@@ -13,11 +13,15 @@ import { systemSessionClock } from "../apps/server/src/timeline.ts";
 import { createInterface } from "node:readline/promises";
 import { answerSchema } from "../packages/protocol/src/index.ts";
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
+import { configured, OpenCodeMcp, registration } from "../apps/server/src/opencode-mcp.ts";
+import { readBody } from "../apps/server/src/tools/endpoint.ts";
 import { once } from "node:events";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { homedir, networkInterfaces } from "node:os";
+import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { LineSplitter } from "../apps/server/src/agent-process.ts";
 import { serverArgs, socketPathFor } from "../apps/server/src/paths.ts";
@@ -893,9 +897,262 @@ async function checkLimits(folder: string, result: CheckResult) {
   }
 }
 
+export async function cleanToolsStorage(root: string, token: string) {
+  for (const file of await readdir(root, { recursive: true, withFileTypes: true })) {
+    if (file.isDirectory()) continue;
+    const path = join(file.parentPath, file.name);
+    const name = relative(root, path);
+    const runtimeFile =
+      /^XDG_DATA_HOME\/opencode\/(?:opencode\.db(?:-wal|-shm|-journal)?|log\/[^/]+\.log)$/.test(
+        name,
+      ) || /^TMPDIR\/\.bun-\d+-[a-f0-9]+\.(?:node|so)$/.test(name);
+    if (
+      !file.isFile() ||
+      !runtimeFile ||
+      name.includes(token) ||
+      (await readFile(path)).includes(token)
+    )
+      return false;
+  }
+  return true;
+}
+
+async function toolsCheck() {
+  const command = process.env.WHALESHARK_ISOLATED_OPENCODE;
+  if (!command) {
+    const program = installedOpenCode({ HOME: homedir(), PATH: process.env.PATH ?? "" });
+    if (!program) {
+      console.log("SKIP OpenCode is missing.");
+      return 0;
+    }
+    const child = spawn(
+      "unshare",
+      [
+        "-Urn",
+        "sh",
+        "-c",
+        'ip link set lo up && exec "$@"',
+        "check",
+        process.execPath,
+        fileURLToPath(new URL("./check-opencode.ts", import.meta.url)),
+        "--tools",
+      ],
+      {
+        env: { PATH: "/usr/bin:/bin", WHALESHARK_ISOLATED_OPENCODE: program.command },
+        stdio: ["ignore", "inherit", "ignore"],
+      },
+    );
+    const [code] = await once(child, "exit").catch((error: unknown) => [
+      (error as NodeJS.ErrnoException).code === "ENOENT" ? 127 : 1,
+    ]);
+    if (code !== 0 && code !== 2)
+      console.log(
+        "FAIL starting the isolated OpenCode check (requires Linux user and network namespaces and ip).",
+      );
+    return code === 0 ? 0 : 1;
+  }
+  return runToolsSteps(
+    async (step) => {
+      step("checking loopback isolation");
+      if (Object.keys(networkInterfaces()).some((name) => name !== "lo")) throw new Error();
+      step("creating temporary folders");
+      return temporaryFolder();
+    },
+    (path, step) => isolatedToolsCheck(command, path, step),
+    console.log,
+  );
+}
+
+type ToolsStep = (name: string) => void;
+
+export async function runToolsSteps(
+  prepare: (step: ToolsStep) => ReturnType<typeof temporaryFolder>,
+  check: (path: string, step: ToolsStep) => Promise<number>,
+  log: (message: string) => void,
+) {
+  let current = "preparing the isolated OpenCode check";
+  const step: ToolsStep = (name) => {
+    current = name;
+  };
+  let root: Awaited<ReturnType<typeof temporaryFolder>> | undefined;
+  let result = 2;
+  const failure = (error: unknown) =>
+    log(`FAIL ${current}${error instanceof SyntaxError ? ": invalid JSON" : ""}.`);
+  try {
+    root = await prepare(step);
+    result = await check(root.path, step);
+  } catch (error) {
+    failure(error);
+  } finally {
+    step("removing temporary folders");
+    try {
+      await root?.remove();
+    } catch (error) {
+      failure(error);
+      result = 2;
+    }
+  }
+  return result;
+}
+
+async function isolatedToolsCheck(command: string, root: string, step: ToolsStep) {
+  const token = randomBytes(32).toString("base64url");
+  const clock = systemSessionClock;
+  const folder = join(root, "project");
+  const env: Record<string, string> = {
+    PATH: "/usr/bin:/bin",
+    OPENCODE_DISABLE_MODELS_FETCH: "true",
+    OPENCODE_DISABLE_AUTOUPDATE: "true",
+  };
+  const controller = new AbortController();
+  const program = { command, args: [] };
+  const start = () =>
+    startOpenCode(
+      program,
+      {
+        folder,
+        env,
+        sessionId: "check",
+        processes: { add: () => {}, remove: () => {} },
+        log: () => {},
+        rawLog: () => {},
+        drop: () => {},
+        report: () => {},
+      },
+      clock,
+      () => {},
+      controller.signal,
+      true,
+    );
+  const received = new Set<string>();
+  const endpoint = createServer((req, res) => {
+    if (
+      req.url !== "/mcp" ||
+      req.headers.authorization !== `Bearer ${token}` ||
+      req.method !== "POST"
+    )
+      return res.writeHead(405).end();
+    void readBody(req, 65536, 10000, clock)
+      .then((read) => {
+        if (read.kind !== "read") throw new Error();
+        const message: unknown = JSON.parse(read.bytes.toString());
+        if (!fields(message) || typeof message.method !== "string") throw new Error();
+        received.add(message.method);
+        if (message.id === undefined) return res.writeHead(202).end();
+        const result =
+          message.method === "initialize"
+            ? {
+                protocolVersion: "2025-03-26",
+                capabilities: { tools: { listChanged: true } },
+                serverInfo: { name: "dummy", version: "1" },
+              }
+            : { tools: [] };
+        res
+          .writeHead(200, { "Content-Type": "application/json" })
+          .end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+      })
+      .catch((error: unknown) => res.destroy(error instanceof Error ? error : undefined));
+  });
+  try {
+    for (const key of [
+      "HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_CACHE_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME",
+      "XDG_RUNTIME_DIR",
+      "TMPDIR",
+    ]) {
+      env[key] = join(root, key);
+      await mkdir(env[key], { mode: 0o700 });
+    }
+    await mkdir(folder);
+    step("checking the OpenCode version");
+    const adapter = openCodeAdapter({ locate: () => program });
+    const check = await adapter.check({ env, signal: controller.signal });
+    if (check.state !== "ready") {
+      console.log("SKIP OpenCode version missing, unreadable or unsupported.");
+      return 0;
+    }
+    step("starting the dummy MCP endpoint");
+    endpoint.listen(0, "127.0.0.1");
+    await once(endpoint, "listening");
+    const address = endpoint.address();
+    if (!address || typeof address === "string") throw new Error();
+    const isolated = async (phase: "second process" | "restart") => {
+      step(`starting OpenCode for ${phase}`);
+      const other = await start();
+      try {
+        step(`checking registration isolation on ${phase}`);
+        if (registration(await other.http.mcpList(controller.signal), false) !== "absent")
+          throw new Error();
+      } finally {
+        other.http.close();
+        await other.process.close();
+      }
+    };
+    step("starting the private OpenCode server");
+    const server = await start();
+    try {
+      step("checking that idle eviction is disabled");
+      const config = await server.http.get("/config");
+      if (
+        !Array.isArray(config) ||
+        !config.some(
+          (entry: unknown) =>
+            fields(entry) &&
+            fields(entry.info) &&
+            fields(entry.info.experimental) &&
+            entry.info.experimental.location_idle_timeout === false,
+        )
+      )
+        throw new Error();
+      const mcp = new OpenCodeMcp(
+        { token, url: `http://127.0.0.1:${address.port}/mcp`, servers: [], preAllowed: ["dummy"] },
+        { log: () => {}, report: () => {} },
+        clock,
+      );
+      step("registering and confirming the private MCP server");
+      await mcp.check(server.http);
+      if (!mcp.actions.length) throw new Error();
+      step("checking that runtime registration stays out of configuration");
+      if (configured(await server.http.get("/config"))) throw new Error();
+      step("checking the authenticated initialise handshake");
+      if (!received.has("initialize")) throw new Error();
+      step("checking the authenticated tool list");
+      if (!received.has("tools/list")) throw new Error();
+      await isolated("second process");
+      step("checking the original registration after starting a second process");
+      if (registration(await server.http.mcpList(controller.signal), true) !== "connected")
+        throw new Error();
+      step("checking for configuration writes and dummy credentials while running");
+      if (!(await cleanToolsStorage(root, token))) throw new Error();
+      step("closing the private OpenCode server");
+    } finally {
+      server.http.close();
+      await server.process.close();
+    }
+    await isolated("restart");
+    step("checking for configuration writes and dummy credentials after restart");
+    if (!(await cleanToolsStorage(root, token))) throw new Error();
+    console.log(
+      "PASS private registration outside configuration, bearer handshake and list, idle eviction disabled, second process, restart, configuration and dummy storage scan.",
+    );
+    console.log(
+      "SKIP live model and tool use, discovery during a turn, approvals and long idle observation.",
+    );
+    return 0;
+  } finally {
+    controller.abort();
+    endpoint.close();
+    endpoint.closeAllConnections();
+  }
+}
+
 export async function runOpenCodeCheck(
-  selection?: "--approvals" | "--conversation" | "--usage",
+  selection?: "--approvals" | "--conversation" | "--usage" | "--tools",
 ): Promise<number> {
+  if (selection === "--tools") return toolsCheck();
   const model = checkModel(process.env);
   if (model === false) return 1;
   const manual = selection === "--approvals";

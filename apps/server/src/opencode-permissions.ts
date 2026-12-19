@@ -6,7 +6,12 @@ export type Rule = { action: string; resource: string; effect: "ask" | "allow" |
 
 const unreadable = "Whaleshark could not read OpenCode's permission settings.";
 
-export function permissions(mode: PermissionMode, config: unknown, home: string): Rule[] {
+export function permissions(
+  mode: PermissionMode,
+  config: unknown,
+  home: string,
+  actions: readonly string[] = [],
+): Rule[] {
   if (mode === "full-access") return [{ action: "*", resource: "*", effect: "allow" }];
   const rules: Rule[] = [{ action: "*", resource: "*", effect: "ask" }];
   if (mode === "accept-edits") {
@@ -15,6 +20,8 @@ export function permissions(mode: PermissionMode, config: unknown, home: string)
     for (const resource of ["/*", "..", "../*", "*/../*", "*/..", "*:*", "~*", ".", ""])
       rules.push({ action: "edit", resource, effect: "ask" });
   }
+
+  for (const action of actions) rules.push({ action, resource: "*", effect: "allow" });
 
   function append(value: unknown) {
     if (value === undefined) return;

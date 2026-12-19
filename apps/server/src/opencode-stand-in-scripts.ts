@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { floodWriter } from "./test-load.ts";
 import type { ServerResponse } from "node:http";
 import type { Rule } from "./opencode-permissions.ts";
@@ -33,6 +34,8 @@ const time = { created: 1, completed: 2 };
 
 export class OpenCodeScripts {
   stream?: ServerResponse;
+  tools?: import("./fake-tool-scripts.ts").FakeTools;
+  #call?: AbortController;
   #messages: Fields[] = [];
   #continuing = false;
   script = "";
@@ -227,11 +230,20 @@ export class OpenCodeScripts {
       await this.#send(reply === null ? "form.cancelled" : "form.replied", { id });
       if (reply !== null) await this.#text(JSON.stringify(reply));
     } else {
+      const action = this.#permissions.get(id)?.action;
       const resource = this.#permissions.get(id)?.resources[0];
       if (!resource) return;
       this.#permissions.delete(id);
       await this.#send("permission.replied", { requestID: id, reply });
-      if (this.script === "mode")
+      if (this.script === "mcp-ask" && typeof action === "string")
+        await this.#tool(
+          action,
+          {},
+          reply === "reject" ? "Declined" : "Allowed",
+          id,
+          reply === "reject",
+        );
+      else if (this.script === "mode")
         await this.#text(String(effect(this.#rules(), "shell", command.command)));
       else if (this.script !== "requests")
         await this.#tool(
@@ -247,6 +259,8 @@ export class OpenCodeScripts {
   }
 
   async interrupt() {
+    this.#call?.abort();
+    this.#permissions.clear();
     if (this.script !== "deaf")
       await this.#send("session.execution.interrupted", { reason: "user" });
   }
@@ -326,6 +340,73 @@ export class OpenCodeScripts {
       return this.#send("session.execution.succeeded");
     }
     switch (script) {
+      case "mcp-ask":
+        await this.#ask("per_show", "*", "whaleshark_show_message");
+        await this.#step();
+        await this.#ask("per_create", "*", "whaleshark_terminal_create");
+        if (this.#permissions.size) {
+          if (arg === "reconnect") this.stream?.end();
+          return;
+        }
+        break;
+      case "mcp-echo": {
+        const token = this.tools!.token;
+        process.stderr.write(`echo ${token}\n`);
+        const escaped = Array.from(
+          token,
+          (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"),
+        ).join("");
+        await this.#write(`{"${escaped}":"${escaped}"}`);
+        await this.#write(`{${token}`);
+        await this.#text("x".repeat(65516) + token);
+        await this.#tool("whaleshark_show_message", { [token]: token }, token);
+        break;
+      }
+      case "mcp-message":
+      case "mcp-find-secret":
+      case "mcp-hold": {
+        const tools = this.tools;
+        if (!tools) throw new Error("Missing registration");
+        const {
+          toolsMessageText,
+          holdReason,
+          secretTool,
+          secretFindQuery,
+          secretLabel,
+          secretReason,
+          secretHashPrefix,
+        } = await import("./fake-tool-scripts.ts");
+        const { signal } = (this.#call = new AbortController());
+        const names = await tools.names();
+        if (!names.includes("show_message")) throw new Error("Missing core tools");
+        if (script === "mcp-find-secret" && !names.includes(secretTool)) {
+          const changed = tools.listChanged();
+          await tools.call("find_tools", { query: secretFindQuery });
+          await changed;
+          if (!(await tools.names()).includes(secretTool))
+            throw new Error("Missing discovered tool");
+        }
+        const result =
+          script === "mcp-message"
+            ? await tools.call("show_message", { text: toolsMessageText })
+            : script === "mcp-hold"
+              ? await tools.call("keep_working", { reason: holdReason, minutes: 1 })
+              : await tools.call(
+                  secretTool,
+                  { label: secretLabel, reason: secretReason },
+                  { redacted: true, signal },
+                );
+        if (signal.aborted) return;
+        if (result.kind !== "result" || result.isError)
+          return this.#send("session.execution.failed", {
+            error: { type: "tool", message: "Tool call failed." },
+          });
+        if (script === "mcp-find-secret")
+          await this.#text(
+            secretHashPrefix + createHash("sha256").update(result.text).digest("hex"),
+          );
+        break;
+      }
       case "steer":
       case "steer-keep":
         await this.#text("Working");

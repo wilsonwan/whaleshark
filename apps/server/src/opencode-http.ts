@@ -23,10 +23,12 @@ export class OpenCodeError extends Error {
   }
 }
 
-export function passwordFilter(password: string) {
+export function passwordFilter(password: string, token?: string) {
   const credential = Buffer.from("opencode:" + password).toString("base64");
   const replace = (value: string) =>
-    value.replaceAll(credential, "[hidden]").replaceAll(password, "[hidden]");
+    (token ? value.replaceAll(token, "[hidden]") : value)
+      .replaceAll(credential, "[hidden]")
+      .replaceAll(password, "[hidden]");
   return (value: string) => {
     const clean = replace(value);
     if (!clean.includes("\\")) return clean;
@@ -34,7 +36,11 @@ export function passwordFilter(password: string) {
       const char = hex ? String.fromCharCode(Number.parseInt(hex, 16)) : "/";
       return /^[a-z0-9+/=_-]$/i.test(char) ? char : match;
     });
-    return decoded.includes(password) || decoded.includes(credential) ? replace(decoded) : clean;
+    return decoded.includes(password) ||
+      decoded.includes(credential) ||
+      (token && decoded.includes(token))
+      ? replace(decoded)
+      : clean;
   };
 }
 
@@ -44,7 +50,45 @@ export class OpenCodeHttp {
   readonly #clock: SessionClock;
   readonly #open: Pick<AdapterOpenOptions, "rawLog" | "drop" | "report">;
   readonly #closed = new AbortController();
-  readonly scrub: (value: string) => string;
+  readonly #password: string;
+  #token?: string;
+  #drained = false;
+  #filter: (value: string) => string;
+
+  scrub(value: string) {
+    return this.#filter(value);
+  }
+
+  protect(token: string) {
+    if (this.#token === token) return;
+    if (this.#token) throw new OpenCodeError("OpenCode already received a tools grant.");
+    this.#token = token;
+    this.#secrets.add(1, token);
+    this.#filter = passwordFilter(this.#password, token);
+  }
+
+  #stderrTail = "";
+
+  stderr(line: string) {
+    const clean = this.scrub(line);
+    const joined = this.#stderrTail + clean.replace(/^stderr: /, "");
+    const continued = this.#stderrTail && this.scrub(joined) !== joined;
+    const held = this.#token ? this.#secrets.heldTail(joined) : 0;
+    this.#stderrTail = held ? joined.slice(-held) : "";
+    if (continued || held || (this.#token && clean.includes("\\u"))) {
+      this.#open.rawLog("stderr: (a line was withheld to protect credentials)");
+      return;
+    }
+    this.#open.rawLog(clean);
+  }
+
+  #forget() {
+    if (!this.#token || this.#pending || !this.#drained) return;
+    this.#stderrTail = "";
+    this.#secrets.forget(1);
+    this.#token = undefined;
+    this.#filter = passwordFilter(this.#password);
+  }
   #pending = 0;
   #session = false;
   #waiting = new Set<() => void>();
@@ -94,7 +138,8 @@ export class OpenCodeHttp {
     this.#authorization = "Basic " + credential;
     this.#secrets.add(0, password);
     this.#secrets.add(0, credential);
-    this.scrub = passwordFilter(password);
+    this.#password = password;
+    this.#filter = passwordFilter(password);
   }
 
   #withhold(key: string, value: string): string {
@@ -127,6 +172,10 @@ export class OpenCodeHttp {
       this.#tails.clear();
     }
     this.#open.report(event);
+    if (event.type === "exited") {
+      this.#drained = true;
+      this.#forget();
+    }
   }
 
   close(): void {
@@ -167,8 +216,27 @@ export class OpenCodeHttp {
     return body;
   }
 
-  get(path: string, budget?: { remaining: number }): Promise<unknown> {
-    return this.#request(path, "GET", undefined, 200, budget);
+  get(path: string, budget?: { remaining: number }, signal?: AbortSignal): Promise<unknown> {
+    return this.#request(path, "GET", undefined, 200, budget, signal);
+  }
+
+  mcpList(signal: AbortSignal) {
+    return this.get("/mcp", undefined, signal);
+  }
+
+  async register(url: string, token: string, signal: AbortSignal) {
+    const port = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/mcp$/.exec(url)?.[1];
+    if (!port || Number(port) > 65535 || !/^[\w-]{43}$/.test(token) || token === this.#password)
+      throw new OpenCodeError("Invalid OpenCode tools grant.");
+    this.protect(token);
+    const config = {
+      type: "remote",
+      url,
+      oauth: false,
+      protocol: "legacy",
+      headers: { Authorization: `Bearer ${token}` },
+    };
+    await this.#request("/experimental/mcp/whaleshark", "PUT", { config }, 204, undefined, signal);
   }
 
   post(path: string, body: unknown): Promise<unknown> {
@@ -185,10 +253,11 @@ export class OpenCodeHttp {
 
   async #request(
     path: string,
-    kind: "GET" | "POST" | "PATCH" | "DELETE" | "probe" | "stream",
+    kind: "GET" | "POST" | "PATCH" | "DELETE" | "PUT" | "probe" | "stream",
     body?: unknown,
     expected = 200,
     budget?: { remaining: number },
+    cancel?: AbortSignal,
   ): Promise<unknown> {
     const limit = this.#limit(path, kind);
     if (this.#pending >= limit && (limit === 16 || this.#waiting.size >= 16))
@@ -197,10 +266,22 @@ export class OpenCodeHttp {
     let acquired = false;
     const method = kind === "stream" || kind === "probe" ? "GET" : kind;
     const payload = JSON.stringify(body);
+    if (
+      fields(body) &&
+      Array.isArray(body.permissions) &&
+      Buffer.byteLength(payload) > maxEventBytes
+    )
+      throw new OpenCodeError("OpenCode's permission settings exceed 16 MiB.");
     const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, this.#closed.signal]);
+    const signal = AbortSignal.any([
+      controller.signal,
+      this.#closed.signal,
+      ...(cancel ? [cancel] : []),
+    ]);
     const timer = this.#clock.setTimeout(() => controller.abort(), requestMs);
     const privateBody =
+      kind === "PUT" ||
+      path === "/mcp" ||
       path.startsWith("/model") ||
       path.endsWith("/model") ||
       path.includes("/context/usage") ||
@@ -282,10 +363,12 @@ export class OpenCodeHttp {
           throw new OpenCodeError("Whaleshark could not read OpenCode's permission settings.");
         }
       }
+      if (kind === "PUT")
+        throw new OpenCodeError("OpenCode did not confirm the registration.", response.status);
       const value = this.parse(text);
       if (path.includes("/message?"))
         this.#open.rawLog("OpenCode history reply " + response.status);
-      else if (!privateBody)
+      else if (!privateBody && (value !== undefined || !this.#token))
         this.#open.rawLog(
           `OpenCode replied ${response.status} ${value === undefined ? this.scrub(text) : JSON.stringify(value)}`,
         );
@@ -315,6 +398,7 @@ export class OpenCodeHttp {
     } finally {
       if (acquired) {
         this.#pending--;
+        this.#forget();
         for (const ready of this.#waiting) ready();
       }
       this.#clock.clearTimeout(timer);

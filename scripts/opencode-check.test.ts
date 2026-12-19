@@ -6,6 +6,8 @@ import { temporaryFolder } from "../apps/server/src/test-support.ts";
 import type { Result, TimelineItem } from "../packages/protocol/src/index.ts";
 import {
   approvalResult,
+  cleanToolsStorage,
+  runToolsSteps,
   checkTurn,
   unverified,
   privateListeners,
@@ -24,6 +26,71 @@ import {
   passed,
   services,
 } from "./opencode-check.ts";
+
+test.each([true, false])(
+  "a cleanup failure retains any earlier tools check failure (failed step: %s)",
+  async (failed) => {
+    const logs: string[] = [];
+    const result = await runToolsSteps(
+      async () => ({
+        path: "unused",
+        remove: async () => {
+          throw new Error("private path");
+        },
+      }),
+      async (_, step) => {
+        step("checking registration");
+        if (failed) throw new Error("private reply");
+        return 0;
+      },
+      (message) => logs.push(message),
+    );
+    expect(result).toBe(2);
+    expect(logs).toEqual([
+      ...(failed ? ["FAIL checking registration."] : []),
+      "FAIL removing temporary folders.",
+    ]);
+  },
+);
+
+test("the isolated tools check rejects a written configuration or a dummy in a journal", async () => {
+  const root = await temporaryFolder();
+  try {
+    const data = join(root.path, "XDG_DATA_HOME", "opencode");
+    await mkdir(join(data, "log"), { recursive: true });
+    await writeFile(join(data, "log", "opencode.log"), "normal");
+    await mkdir(join(root.path, "TMPDIR"));
+    await writeFile(join(root.path, "TMPDIR", ".bun-0-abc123.node"), "runtime");
+    const journal = join(data, "opencode.db-wal");
+    await writeFile(journal, "dummy");
+    expect(await cleanToolsStorage(root.path, "dummy")).toBe(false);
+    await writeFile(journal, "normal");
+    expect(await cleanToolsStorage(root.path, "dummy")).toBe(true);
+    await writeFile(join(root.path, "opencode.jsonc"), "{}");
+    expect(await cleanToolsStorage(root.path, "dummy")).toBe(false);
+  } finally {
+    await root.remove();
+  }
+});
+
+test.each([
+  "project/.opencode/settings",
+  "HOME/.config/opencode/custom.toml",
+  "XDG_CONFIG_HOME/opencode/extra.json",
+  "XDG_DATA_HOME/opencode/preferences",
+  "TMPDIR/config.yaml",
+])("the isolated tools check flags a new configuration file at %s", async (path) => {
+  const root = await temporaryFolder();
+  try {
+    const file = join(root.path, path);
+    await mkdir(join(file, ".."), { recursive: true });
+    expect(await cleanToolsStorage(root.path, "dummy")).toBe(true);
+    await writeFile(file, "{}");
+    expect(await cleanToolsStorage(root.path, "dummy")).toBe(false);
+  } finally {
+    await root.remove();
+  }
+});
 
 test("a change in either global configuration changes the check, unrelated files do not", async () => {
   const root = await temporaryFolder();

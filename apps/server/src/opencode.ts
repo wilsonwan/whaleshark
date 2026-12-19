@@ -12,6 +12,7 @@ import {
 import { clearOpenCodeInbox, OpenCodeSteering } from "./opencode-steering.ts";
 import type { AgentCapabilities, AgentCommand, Answer, PermissionMode } from "@whaleshark/protocol";
 import { maxTurnRequests, OpenCodeRequests } from "./opencode-requests.ts";
+import { OpenCodeMcp } from "./opencode-mcp.ts";
 import { permissions } from "./opencode-permissions.ts";
 import type {
   AdapterAttachment,
@@ -99,6 +100,7 @@ export function openCodeAdapter({
       { mode: "full-access", enforcedBy: "agent" },
     ],
     capabilities,
+    tools: "http",
     async readLimits(options) {
       return readOpenCodeLimits(locate(options.env), options);
     },
@@ -128,7 +130,7 @@ export function openCodeAdapter({
         return { state: "outdated", version, message: outdated(version) + "check again." };
       return { state: "ready", version };
     },
-    async open(open) {
+    async open({ tools, ...open }) {
       if (!open.trusted)
         throw new Error(
           "OpenCode cannot run in a project that is not trusted yet. Trust the project, then send the message again.",
@@ -139,7 +141,8 @@ export function openCodeAdapter({
           "OpenCode is not installed on this connection. Install it, then send the message again.",
         );
       checkFolder(open.folder);
-      return new OpenCodeAdapterSession(open, async (signal, onExit) => {
+      const mcp = new OpenCodeMcp(tools, open, clock);
+      return new OpenCodeAdapterSession(open, mcp, async (signal, onExit) => {
         const version = await readProgramVersion({
           ...program,
           cwd: open.folder,
@@ -156,8 +159,8 @@ export function openCodeAdapter({
         open.log(
           `Starting OpenCode ${formatVersion(version)} at ${program.command} for session ${open.sessionId}`,
         );
-        const server = await startOpenCode(program, open, clock, onExit, signal);
-        return new OpenCodeSession(open, server, clock, capabilities);
+        const server = await startOpenCode(program, open, clock, onExit, signal, !!mcp.token);
+        return new OpenCodeSession(open, server, clock, capabilities, mcp);
       });
     },
   };
@@ -241,13 +244,18 @@ export class OpenCodeSession {
   #reading?: Promise<void>;
   #dirty = false;
   #contextSeq = -1;
+  readonly #mcp: OpenCodeMcp;
+  #applied: readonly string[] = [];
 
   constructor(
-    open: AdapterOpenOptions,
+    { tools, ...open }: AdapterOpenOptions,
     server: PrivateServer,
     clock: SessionClock,
     capabilities = supported,
+    mcp = new OpenCodeMcp(tools, open, clock),
   ) {
+    this.#mcp = mcp;
+    if (mcp.token) server.http.protect(mcp.token);
     this.#capabilities = capabilities;
     server.http.reserveSessionCalls();
     this.#models = new OpenCodeModels(server.http, clock);
@@ -260,7 +268,13 @@ export class OpenCodeSession {
 
   async #rules(mode: PermissionMode) {
     const config = mode === "full-access" ? undefined : await this.#server.http.get("/config");
-    return permissions(mode, config, home(this.#open.env));
+    if (mode !== "full-access") {
+      this.#mcp.checkConfiguration(config);
+      if (this.#turn && !this.#turn.stopping && !this.#turn.settling) this.#mcp.notify();
+    }
+    const actions = this.#mcp.actions;
+    this.#applied = actions;
+    return permissions(mode, config, home(this.#open.env), actions);
   }
 
   async #replace(mode: PermissionMode) {
@@ -466,6 +480,10 @@ export class OpenCodeSession {
   }
 
   async #prepare(): Promise<void> {
+    if (this.closed || this.#turn?.stopping) return;
+    await this.#mcp.check(this.#server.http);
+    if (this.closed || this.#turn?.stopping) return;
+    this.#mcp.notify();
     if (this.#id) return this.#replace(this.#mode);
     const { http } = this.#server;
     const { reference, folder } = this.#open;
@@ -599,6 +617,10 @@ export class OpenCodeSession {
         text === undefined ? { id: turn.id } : openCodeInput(turn.id, text, attachments, command);
       if (this.#closed || this.#turn !== turn) return;
       if (turn.stopping) return turn.mapping.end({ outcome: "interrupted" });
+      if (this.#applied.length && !this.#mcp.actions.length) {
+        await this.#replace(this.#mode);
+        if (this.closed || turn.stopping) return turn.mapping.end({ outcome: "interrupted" });
+      }
       turn.phase = "submitted";
       turn.submittedAt = this.#clock.now();
       if (command) {
@@ -670,6 +692,7 @@ export class OpenCodeSession {
     const turn = this.#turn;
     if (!turn || turn.stopping || this.#closed) return;
     turn.stopping = true;
+    this.#mcp.interrupt();
     void turn.requests?.release();
     if (turn.acknowledged || turn.phase === "running" || turn.phase === "enqueued")
       this.#sendInterrupt(turn);
@@ -870,6 +893,11 @@ export class OpenCodeSession {
     if (this.#closed) return;
     const { http } = this.#server;
     const value = http.parse(text);
+    if (fields(value) && value.type === "location.shutdown") {
+      this.#mcp.shutdown();
+      if (this.#turn && !this.#turn.settling && !this.#turn.stopping) this.#mcp.notify();
+      return;
+    }
     if (!replay) {
       if (
         fields(value) &&
@@ -913,7 +941,7 @@ export class OpenCodeSession {
         this.#open.rawLog(
           JSON.stringify({ ...value, data: { ...value.data, delta: "[streamed]" } }),
         );
-      else this.#open.rawLog(value === undefined ? http.scrub(text) : JSON.stringify(value));
+      else if (value !== undefined) this.#open.rawLog(JSON.stringify(value));
     }
     if (value === undefined) return;
     if (fields(value) && (value.type === "command.updated" || value.type === "model.updated")) {
@@ -1051,6 +1079,7 @@ export class OpenCodeSession {
   }
 
   exited(exit: ProcessExit): void {
+    this.#mcp.close();
     this.#models.updated();
     this.#closed = true;
     this.#exited = true;
@@ -1079,6 +1108,7 @@ export class OpenCodeSession {
   }
 
   async #close(): Promise<void> {
+    this.#mcp.close();
     if (this.#turn && !this.#closed && !this.#turn.stopping) {
       const waiting = this.#waitSettled();
       this.interrupt();
@@ -1111,7 +1141,9 @@ class OpenCodeAdapterSession implements AdapterSession {
   #starting?: { abort: AbortController; ready: Promise<OpenCodeSession> };
   #closing?: Promise<void>;
 
-  constructor(open: AdapterOpenOptions, connect: Connect) {
+  readonly #mcp: OpenCodeMcp;
+  constructor(open: AdapterOpenOptions, mcp: OpenCodeMcp, connect: Connect) {
+    this.#mcp = mcp;
     this.#open = open;
     this.#connect = connect;
     this.#mode = open.mode;
@@ -1140,6 +1172,8 @@ class OpenCodeAdapterSession implements AdapterSession {
         this.#starting = undefined;
       }
       if (this.#closing) return;
+      if (abort.signal.aborted)
+        return this.#open.report({ type: "turn-ended", outcome: "interrupted" });
     }
     return this.#connection.startTurn(text, attachments);
   }
@@ -1155,6 +1189,7 @@ class OpenCodeAdapterSession implements AdapterSession {
   }
 
   async #close(): Promise<void> {
+    this.#mcp.close();
     if (this.#starting) {
       this.#starting.abort.abort();
       await this.#starting.ready.catch(() => {});

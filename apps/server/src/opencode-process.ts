@@ -6,7 +6,7 @@ import {
   type AgentProcess,
   type ProcessExit,
 } from "./agent-process.ts";
-import { OpenCodeHttp, passwordFilter } from "./opencode-http.ts";
+import { fields, OpenCodeHttp, passwordFilter } from "./opencode-http.ts";
 import type { SessionClock } from "./timeline.ts";
 
 export interface OpenCodeProgram {
@@ -22,6 +22,20 @@ export interface PrivateServer {
 
 const failed = "OpenCode's server could not start.";
 
+export function idleConfig(content?: string): string | undefined {
+  try {
+    const config: unknown = JSON.parse(content ?? "{}");
+    if (!fields(config) || (config.experimental !== undefined && !fields(config.experimental)))
+      return;
+    return JSON.stringify({
+      ...config,
+      experimental: { ...config.experimental, location_idle_timeout: false },
+    });
+  } catch {
+    return;
+  }
+}
+
 export async function startOpenCode(
   program: OpenCodeProgram,
   open: Pick<
@@ -31,7 +45,13 @@ export async function startOpenCode(
   clock: SessionClock,
   onExit: (exit: ProcessExit) => void,
   signal: AbortSignal,
+  tools = false,
 ): Promise<PrivateServer> {
+  const config = tools && idleConfig(open.env.OPENCODE_CONFIG_CONTENT);
+  if (tools && !config)
+    open.log(
+      "OpenCode's inline settings could not be read. Whaleshark could not disable idle eviction.",
+    );
   for (let attempt = 1; ; attempt++) {
     const password = randomBytes(32).toString("base64url");
     const scrub = passwordFilter(password);
@@ -61,7 +81,11 @@ export async function startOpenCode(
       clock,
       command: program.command,
       args: [...program.args, "serve", "--hostname", "127.0.0.1", "--port", "0"],
-      env: { ...open.env, OPENCODE_PASSWORD: password },
+      env: {
+        ...open.env,
+        ...(config && { OPENCODE_CONFIG_CONTENT: config }),
+        OPENCODE_PASSWORD: password,
+      },
       onOutput(text) {
         if (!listening) lines.push(Buffer.from(text).toString("latin1"));
       },
@@ -69,7 +93,8 @@ export async function startOpenCode(
         if (line.includes("EADDRINUSE")) taken = true;
       },
       rawLog(line) {
-        open.rawLog(scrub(line));
+        if (http) http.stderr(line);
+        else open.rawLog(scrub(line));
       },
       onExit(exit) {
         http?.close();

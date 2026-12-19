@@ -6,6 +6,10 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, AdapterOpenOptions } from "./adapter.ts";
 import { lostTouch, maxEventBytes, OpenCodeHttp, readEvents } from "./opencode-http.ts";
 import { OpenCodeSession } from "./opencode.ts";
+import { OpenCodeMcp, configured, registration, toolActions } from "./opencode-mcp.ts";
+import { idleConfig } from "./opencode-process.ts";
+import { effect } from "./opencode-stand-in-scripts.ts";
+import type { Rule } from "./opencode-permissions.ts";
 import { MemoryProcesses, TestClock } from "./test-sessions.ts";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -276,6 +280,7 @@ function channel() {
 function transport(
   options: {
     reference?: string;
+    tools?: AdapterOpenOptions["tools"];
     route?: (path: string, init: RequestInit) => Response | Promise<Response> | undefined;
     prompt?: () => Response | Promise<Response>;
     request?: () => Response | Promise<Response>;
@@ -296,7 +301,7 @@ function transport(
     else active.disconnect();
   });
   session = new OpenCodeSession(
-    { ...open, reference: options.reference },
+    { ...open, reference: options.reference, tools: options.tools },
     { http, events: active.input, process: { close } },
     clock,
   );
@@ -354,6 +359,511 @@ function transport(
 }
 
 const livePart = { assistantMessageID: "msg_current", ordinal: 0 };
+
+function grant() {
+  return {
+    url: "http://127.0.0.1:40102/mcp",
+    token: randomBytes(32).toString("base64url"),
+    preAllowed: ["show_message", "terminal_read"],
+    servers: [],
+    release: vi.fn(),
+  };
+}
+
+function preparingTools() {
+  const tools = grant();
+  const requests: (Rule[] | "prompt")[] = [];
+  const state = {
+    puts: 0,
+    config: [] as unknown[],
+    hold: undefined as ReturnType<typeof pendingReply> | undefined,
+  };
+  const connection = transport({
+    tools,
+    route(path, init) {
+      if (path === "/mcp")
+        return Response.json({
+          data: state.puts ? [{ name: "whaleshark", status: { status: "connected" } }] : [],
+        });
+      if (path === "/config") return Response.json(state.config);
+      if (init.method === "PUT") {
+        state.puts++;
+        return new Response(null, { status: 204 });
+      }
+      if (path === "/session" || init.method === "PATCH") {
+        requests.push((JSON.parse(init.body as string) as { permissions: Rule[] }).permissions);
+        if (state.hold) return state.hold.promise;
+      }
+      if (path.endsWith("/prompt")) requests.push("prompt");
+      return;
+    },
+  });
+  const finish = async () => {
+    connection.begin();
+    connection.send("session.execution.succeeded");
+    await waitFor(() => expect(connection.events.at(-1)?.type).toBe("turn-ended"));
+  };
+  return { ...connection, tools, state, requests, finish };
+}
+
+const askAll = [{ action: "*", resource: "*", effect: "ask" }];
+const withTools = [
+  ...askAll,
+  ...["whaleshark_show_message", "whaleshark_terminal_read"].map((action) => ({
+    action,
+    resource: "*",
+    effect: "allow",
+  })),
+];
+
+test.each([
+  ["whaleshark.other", false],
+  ["whaleshark", true],
+] as const)("an empty runtime list does not hide configured %s", async (name, disabled) => {
+  const { session, state, requests, tools, events, finish } = preparingTools();
+  state.config = [{ type: "document", info: { mcp: { servers: { [name]: { disabled } } } } }];
+  await session.setMode("ask");
+  for (const text of ["first", "next"]) {
+    await session.startTurn(text);
+    await finish();
+  }
+  expect(state.puts).toBe(0);
+  expect(tools.release).toHaveBeenCalledOnce();
+  expect(requests).toEqual([askAll, "prompt", askAll, "prompt"]);
+  expect(events.filter((event) => event.type === "item-added")).toMatchObject([
+    {
+      content: {
+        kind: "notice",
+        text: "OpenCode did not take Whaleshark's tools in this session. A server named whaleshark is already configured.",
+      },
+    },
+  ]);
+  await session.close();
+});
+
+test("a configured clash discovered only in the next rules document ends the grant", async () => {
+  const { session, state, requests, tools, events, finish } = preparingTools();
+  await session.setMode("ask");
+  await session.startTurn("first");
+  await finish();
+  state.config = [
+    { type: "document", info: { mcp: { servers: { "whaleshark.other": { disabled: true } } } } },
+  ];
+  await session.startTurn("next");
+  await finish();
+  expect(state.puts).toBe(1);
+  expect(tools.release).toHaveBeenCalledOnce();
+  expect(requests).toEqual([withTools, "prompt", askAll, "prompt"]);
+  expect(events.filter((event) => event.type === "item-added")).toMatchObject([
+    { content: { kind: "notice", text: "OpenCode dropped Whaleshark's tools in this session." } },
+  ]);
+  await session.close();
+});
+
+test("shutdown during a held permissions patch removes the allows before the prompt", async () => {
+  const { session, state, requests, tools, send, finish } = preparingTools();
+  await session.setMode("ask");
+  await session.startTurn("first");
+  await finish();
+  requests.length = 0;
+  const held = (state.hold = pendingReply());
+  const next = session.startTurn("next");
+  await waitFor(() => expect(requests).toEqual([withTools]));
+  send("location.shutdown", {});
+  await waitFor(() => expect(tools.release).toHaveBeenCalledOnce());
+  state.hold = undefined;
+  held.resolve(new Response(null, { status: 204 }));
+  await next;
+  expect(requests).toEqual([withTools, askAll, "prompt"]);
+  await finish();
+  await session.close();
+});
+
+test("an interrupt before preparation keeps the grant for the next turn", async () => {
+  const { session, state, requests, tools, finish } = preparingTools();
+  await session.setMode("ask");
+  const first = session.startTurn("stopped");
+  session.interrupt();
+  await first;
+  expect(state.puts).toBe(0);
+  expect(requests).toEqual([]);
+  expect(tools.release).not.toHaveBeenCalled();
+  await session.startTurn("next");
+  await finish();
+  expect(state.puts).toBe(1);
+  expect(requests).toEqual([withTools, "prompt"]);
+  await session.close();
+});
+
+test("stderr marks withheld lines and does not print either piece of a split token", () => {
+  const { http, raw } = setup();
+  const { token } = grant();
+  http.protect(token);
+  http.stderr("stderr: first " + token.slice(0, 19));
+  http.stderr("stderr: " + token.slice(19) + "!");
+  http.stderr("stderr: \\u0041");
+  http.stderr("stderr: ordinary.");
+  expect(raw).toEqual([
+    ...Array(3).fill("stderr: (a line was withheld to protect credentials)"),
+    "stderr: ordinary.",
+  ]);
+});
+
+test("the private PUT is authenticated separately and a pending registration shares one 30 second deadline", async () => {
+  const { http, raw, logs, clock, open, credential, events } = setup();
+  const tools = grant();
+
+  const mcp = new OpenCodeMcp(tools, open, clock);
+  let sent = false;
+  let polls = 0;
+  const reply = pendingReply();
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+    if (url.endsWith("/config")) return Response.json([]);
+    if (url.endsWith("/mcp")) {
+      if (!sent) return Response.json({ data: [] });
+      polls++;
+      return polls === 1
+        ? Response.json({ data: [{ name: "whaleshark", status: { status: "pending" } }] })
+        : reply.promise;
+    }
+    sent =
+      url === origin + "/api/experimental/mcp/whaleshark" &&
+      init.method === "PUT" &&
+      init.redirect === "manual" &&
+      new Headers(init.headers).get("Authorization") === "Basic " + credential &&
+      JSON.stringify(JSON.parse(init.body as string)) ===
+        JSON.stringify({
+          config: {
+            type: "remote",
+            url: tools.url,
+            oauth: false,
+            protocol: "legacy",
+            headers: { Authorization: `Bearer ${tools.token}` },
+          },
+        });
+    return new Response(null, { status: 204 });
+  });
+  const pending = mcp.check(http);
+  await waitFor(() => expect(polls).toBe(1));
+  clock.advance(100);
+  await waitFor(() => expect(polls).toBe(2));
+  clock.advance(29899);
+  expect(tools.release).not.toHaveBeenCalled();
+  clock.advance(1);
+  expect(tools.release).toHaveBeenCalledTimes(1);
+  reply.resolve(Response.json({ data: [{ name: "whaleshark", status: { status: "connected" } }] }));
+  await pending;
+  await mcp.check(http);
+  mcp.notify();
+  mcp.notify();
+  mcp.close();
+  expect(mcp.actions).toEqual([]);
+  expect(events).toHaveLength(1);
+  expect(logs).toHaveLength(1);
+  expect(tools.release).toHaveBeenCalledTimes(1);
+  expect(raw.filter((line) => line.includes("PUT"))).toEqual([
+    "OpenCode PUT /api/experimental/mcp/whaleshark ",
+  ]);
+  expect(JSON.stringify([raw, logs, events]).includes(tools.token)).toBe(false);
+  expect(clock.pending).toBe(0);
+});
+
+test("only a distinct token and the supplied loopback MCP path can reach the registration route", async () => {
+  const { http, password, raw } = setup();
+  const { token, url } = grant();
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  for (const address of [
+    "http://localhost:42/mcp",
+    "http://127.0.0.1:65536/mcp",
+    url + "/extra",
+    url + "?other",
+    url.replace("http:", "https:"),
+  ])
+    await expect(http.register(address, token, new AbortController().signal)).rejects.toThrow(
+      "Invalid",
+    );
+  for (const bearer of ["invalid", password, token + "x"])
+    await expect(http.register(url, bearer, new AbortController().signal)).rejects.toThrow(
+      "Invalid",
+    );
+  expect(fetch).not.toHaveBeenCalled();
+  expect(raw).toEqual([]);
+});
+
+test.each(["close", "exit"])(
+  "%s releases a pending handover and ignores a late 204",
+  async (ending) => {
+    const tools = grant();
+    const reply = pendingReply();
+    let started = false;
+    const { session, paths, events } = transport({
+      tools,
+      route: (path, init) => {
+        if (path === "/config") return Response.json([]);
+        if (path === "/mcp") return Response.json({ data: [] });
+        if (init.method === "PUT") {
+          started = true;
+          return reply.promise;
+        }
+        return;
+      },
+    });
+    const turn = session.startTurn("not submitted");
+    await waitFor(() => expect(started).toBe(true));
+    const closed = ending === "close" ? session.close() : session.exited({ code: 1, signal: null });
+    expect(tools.release).toHaveBeenCalledOnce();
+    reply.resolve(new Response(null, { status: 204 }));
+    await turn;
+    await closed;
+    expect(paths).not.toContain("/session");
+    expect(paths.some((p) => p.endsWith("/prompt"))).toBe(false);
+    expect(events.some((e) => e.type === "item-added")).toBe(false);
+  },
+);
+
+test.each([200, 302, 307, 308, 403, 503])(
+  "a registration status of %i never forwards the grant or exposes peer text",
+  async (status) => {
+    const { http, open, clock, logs, raw, drops, events } = setup();
+    const tools = grant();
+    let puts = 0;
+    const mcp = new OpenCodeMcp(tools, open, clock);
+    vi.stubGlobal("fetch", (url: string) => {
+      if (url.endsWith("/mcp")) return Response.json({ data: [] });
+      if (url.endsWith("/config")) return Response.json([]);
+      puts++;
+      return Response.json(
+        { message: "peer " + tools.token },
+        { status, headers: { location: tools.url + "/elsewhere" } },
+      );
+    });
+    await mcp.check(http);
+    mcp.notify();
+    await mcp.check(http);
+    expect(puts).toBe(1);
+    expect(tools.release).toHaveBeenCalledOnce();
+    expect(mcp.actions).toEqual([]);
+    for (const value of ["peer", tools.token, tools.url])
+      expect(JSON.stringify([logs, raw, drops, events]).includes(value)).toBe(false);
+  },
+);
+
+test("cold config, normalised server names, malformed status and ambiguous confirmations", () => {
+  const server = (name: string) => ({ name, status: { status: "disabled" } });
+  for (const name of [
+    "whaleshark",
+    "whaleshark_",
+    "whaleshark_extra",
+    "whaleshark.extra",
+    "whaleshark/other",
+    "whaleshark😄",
+  ]) {
+    expect(
+      configured([
+        { type: "document", info: { mcp: { servers: { [name]: { disabled: true } } } } },
+      ]),
+    ).toBe(true);
+    expect(registration({ data: [server(name)] }, false)).toBe("clash");
+  }
+  expect(registration({ data: [server("whaleshark-alt"), server("other")] }, false)).toBe("absent");
+  const row = { name: "whaleshark", status: { status: "connected" } };
+  expect(registration({ data: [row, row] }, true)).toBe("clash");
+  expect(registration({ data: [{ ...row, integrationID: "configured" }] }, true)).toBe("clash");
+  for (const data of [null, {}, [{}], [server("x".repeat(1025))], [{ name: "other" }]])
+    expect(() => registration({ data }, false)).toThrow();
+  for (const config of [null, [{}], [{ type: "document", info: { mcp: { servers: [] } } }]])
+    expect(() => configured(config)).toThrow();
+  const existing = {
+    mcp: { servers: { personal: { disabled: true } } },
+    experimental: { other: true },
+  };
+  expect(JSON.parse(idleConfig(JSON.stringify(existing))!)).toEqual({
+    ...existing,
+    experimental: { other: true, location_idle_timeout: false },
+  });
+  expect(idleConfig("not JSON")).toBeUndefined();
+});
+
+test("only entire distinct catalogue names can produce an action", () => {
+  const longest = "a".repeat(40);
+  expect(toolActions([longest])).toEqual(["whaleshark_" + longest]);
+  for (const names of [[""], ["a.b"], ["a*"], [longest + "x"], ["a", "a"], ["1x"], ["a-"], ["a\n"]])
+    expect(() => toolActions(names)).toThrow();
+});
+
+test.each(["create", "resume", "no tools", "empty", "refused"])(
+  "%s rebuilds ordered permissions at every mode switch and turn",
+  async (kind) => {
+    const tools =
+      kind === "no tools"
+        ? undefined
+        : {
+            ...grant(),
+            preAllowed: kind === "empty" ? [] : ["show_message", "terminal_read", "ask_for_secret"],
+          };
+    const allows =
+      kind === "refused"
+        ? []
+        : (tools?.preAllowed ?? []).map((name) => ({
+            action: "whaleshark_" + name,
+            resource: "*",
+            effect: "allow",
+          }));
+    const deny = { action: "whaleshark_terminal_read", resource: "*", effect: "deny" };
+    const other = { action: "other_show_message", resource: "*", effect: "deny" };
+    const configs = [
+      { type: "document", info: { permissions: [deny] } },
+      { type: "document", info: { agents: { build: { permissions: [other] } } } },
+    ];
+    const writes: Rule[][] = [];
+    let puts = 0;
+    let lists = 0;
+    const { session, begin, send, events } = transport({
+      tools,
+      reference: kind === "create" ? undefined : "ses_a",
+      route: (path, init) => {
+        if (path === "/config") return Response.json(configs);
+        if (path === "/mcp") {
+          lists++;
+          return Response.json({
+            data: puts ? [{ name: "whaleshark", status: { status: "connected" } }] : [],
+          });
+        }
+        if (init.method === "PUT") {
+          puts++;
+          return new Response(null, { status: kind === "refused" ? 400 : 204 });
+        }
+        if (path === "/session/ses_a" && init.method === "GET")
+          return Response.json({
+            data: {
+              id: "ses_a",
+              location: { directory: "/project" },
+              permissions: [{ action: "stale", resource: "*", effect: "allow" }],
+            },
+          });
+        if (path.endsWith("/inbox")) return Response.json({ data: [] });
+        if (init.method === "PATCH" || path === "/session")
+          writes.push((JSON.parse(init.body as string) as { permissions: Rule[] }).permissions);
+        return;
+      },
+    });
+    for (const mode of ["ask", "accept-edits", "full-access", "ask"] as const) {
+      const initial = writes.length;
+      await session.setMode(mode);
+      await session.startTurn("test");
+      begin();
+      send("session.execution.succeeded");
+      await waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"));
+      events.length = 0;
+      const edit =
+        mode !== "accept-edits"
+          ? []
+          : [
+              { action: "edit", resource: "*", effect: "allow" },
+              ...["/*", "..", "../*", "*/../*", "*/..", "*:*", "~*", ".", ""].map((resource) => ({
+                action: "edit",
+                resource,
+                effect: "ask",
+              })),
+            ];
+      const expected =
+        mode === "full-access"
+          ? [{ action: "*", resource: "*", effect: "allow" }]
+          : [{ action: "*", resource: "*", effect: "ask" }, ...edit, ...allows, deny, other];
+      expect(writes.slice(initial)).toEqual(initial ? [expected, expected] : [expected]);
+      if (mode !== "full-access") {
+        const rules = writes.at(-1)!;
+        for (const name of ["show_message", "ask_for_secret"])
+          expect(effect(rules, "whaleshark_" + name, "*")).toBe(allows.length ? "allow" : "ask");
+        for (const name of [
+          "whaleshark_terminal_create",
+          "whaleshark_terminal_send",
+          "whaleshark_show_message_more",
+          "another_show_message",
+        ])
+          expect(effect(rules, name, "*")).toBe("ask");
+        expect(effect(rules, "whaleshark_terminal_read", "*")).toBe("deny");
+      }
+    }
+    expect(puts).toBe(tools ? 1 : 0);
+    expect(lists).toBe(!tools ? 0 : kind === "refused" ? 1 : 5);
+    await session.close();
+    if (tools) expect(tools.release).toHaveBeenCalledOnce();
+  },
+);
+
+test("a revoked grant stays filtered through reconnect, history, errors and the last stderr line", async () => {
+  const tools = grant();
+  const { token } = tools;
+  let puts = 0;
+  const { session, http, begin, send, reconnect, events, raw, logs, drops } = transport({
+    tools,
+    route: (path, init) => {
+      if (path === "/config") return Response.json([]);
+      if (path === "/mcp")
+        return Response.json({
+          data: puts ? [{ name: "whaleshark", status: { status: "connected" } }] : [],
+        });
+      if (init.method === "PUT") {
+        puts++;
+        return new Response(null, { status: 204 });
+      }
+      if (path === "/failure")
+        return Response.json({ message: "x".repeat(1990) + token }, { status: 400 });
+      return;
+    },
+    page: (id) =>
+      Response.json({
+        data: [
+          {
+            type: "assistant",
+            id: livePart.assistantMessageID,
+            model: { id: "test", providerID: "test" },
+            time: { created: 1 },
+            content: [{ type: "text", text: token }],
+          },
+          { type: "user", id },
+        ],
+      }),
+  });
+  await session.startTurn("test");
+  begin();
+  send("location.shutdown", {});
+  await waitFor(() => expect(tools.release).toHaveBeenCalledOnce());
+  await reconnect();
+  await waitFor(() => expect(events.at(-1)).toMatchObject({ content: { text: "[hidden]" } }));
+  const escaped = Array.from(
+    token,
+    (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"),
+  ).join("");
+  http.stderr("stderr: " + escaped);
+  http.stderr("stderr: " + token);
+  expect(http.parse(`{"${escaped}":"${escaped}"}`)).toEqual({ "[hidden]": "[hidden]" });
+  await expect(http.get("/failure")).rejects.toThrow("x".repeat(1990) + "[hidden]");
+  send("session.execution.failed", { error: { type: "tool", message: token } });
+  await waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"));
+  await session.close();
+  expect(puts).toBe(1);
+  for (const part of [token.slice(0, 10), token.slice(10), escaped])
+    expect(JSON.stringify([events, raw, logs, drops]).includes(part)).toBe(false);
+});
+
+test("a permission request is bounded as a whole and /config denials are not scrubbed", async () => {
+  const { http, raw } = setup();
+  const { token } = grant();
+  http.protect(token);
+  const deny = { effect: "deny", action: token, resource: "*" };
+  const config = [{ type: "document", info: { permissions: [deny] } }];
+  const fetch = vi.fn(() => Response.json(config));
+  vi.stubGlobal("fetch", fetch);
+  expect(await http.get("/config")).toEqual(config);
+  const body = { permissions: [deny, { ...deny, resource: "é".repeat(maxEventBytes / 2) }] };
+  await expect(http.post("/session", body)).rejects.toThrow("16 MiB");
+  await expect(http.patch("/session/ses_a", body)).rejects.toThrow("16 MiB");
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(raw.join("").includes(token)).toBe(false);
+});
 
 test.each(["session.idle", "session.execution.failed"])(
   "only the current enqueue admits events after the acknowledgement (%s)",
