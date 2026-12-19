@@ -750,24 +750,29 @@ A project's **trust** says whether its folder may run its own agent settings, ho
 
 The machine's default settings are one entity of the kind `settings`, with the id `machine`. The server puts it in the directory after the machine and before the projects when it starts.
 
-| Setting                 | Meaning                                                   |
-| ----------------------- | --------------------------------------------------------- |
-| `defaultPermissionMode` | The mode a new session starts in. `full-access` at first. |
-| `defaultProjectTrust`   | The trust a new project starts with. `ask` at first.      |
-| `titleWriter`           | Who writes short text. `null` at first.                   |
-| `newSessionAgent`       | What new sessions start with. `null` at first.            |
-| `worktreeFolder`        | Where new worktrees go. `null` at first.                  |
-| `branchPrefix`          | The prefix of formed branch names. `ws/` at first.        |
-| `branchNaming`          | How branch names are formed. `prefix` at first.           |
-| `branchInstructions`    | What `custom` branch names follow. Empty at first.        |
-| `displayName`           | The name people see for the machine. Not set at first.    |
-| `displayIcon`           | The icon people see for the machine. Not set at first.    |
+| Setting                 | Meaning                                                     |
+| ----------------------- | ----------------------------------------------------------- |
+| `defaultPermissionMode` | The mode a new session starts in. `full-access` at first.   |
+| `defaultProjectTrust`   | The trust a new project starts with. `ask` at first.        |
+| `titleWriter`           | Who writes short text. `null` at first.                     |
+| `titleApi`              | Direct model connection. Absent or `null` until configured. |
+| `newSessionAgent`       | What new sessions start with. `null` at first.              |
+| `worktreeFolder`        | Where new worktrees go. `null` at first.                    |
+| `branchPrefix`          | The prefix of formed branch names. `ws/` at first.          |
+| `branchNaming`          | How branch names are formed. `prefix` at first.             |
+| `branchInstructions`    | What `custom` branch names follow. Empty at first.          |
+| `displayName`           | The name people see for the machine. Not set at first.      |
+| `displayIcon`           | The icon people see for the machine. Not set at first.      |
 
 - `allowPortForwardStreams` is an optional boolean for [session port forward streams](#session-port-forward-streams). It defaults to true. An invalid stored value disables forwarding. Setting it to false cancels pending and live streams on all connections at commit. A client displays “Port forwarding is turned off on this connection.” for `forwarding_disabled`.
 - `settings.update` takes one or more settings by name and replies with an empty object. A name this version does not know, a value that is not allowed, and an empty object each fail with `invalid_params` and change nothing. It is one directory change, made before the reply.
 - The `data` of the entity takes at most 64 KiB encoded, `maxSettingsBytes`, and later settings keep to it.
 - A client reads `defaultPermissionMode` as an open string, and a `defaultProjectTrust` it does not know as `ask`.
-- `titleWriter` chooses one agent for session titles, branch names, pull request text and dictation clean-up on this machine. Only a person can set it. `null` (or absent on older servers) uses the session's agent. Otherwise supply `agent` with `canWriteTitles` in `agents.list`, `model` and `thinkingLevel`. Either of the last two can be `null` for the adapter's choice; a level needs a model. Each job uses the choice when queued, without falling back if the operation is unavailable or fails. Text containing a session secret is not sent to a different writer.
+- `titleApi` is independent of the writer selection. Only a person can read or change it through settings or use the `titleApi.*` methods. Supply `kind` (`openai` for chat completions or `anthropic` for messages), `address` (base including the version, e.g. `https://api.openai.com/v1`) and `model` (1–256 characters without whitespace or controls). The address is at most 2,048 characters, HTTPS only except HTTP on localhost, 127.0.0.0/8 or `[::1]`. No credentials, query or fragment. Clearing the connection or changing kind or address deletes its private key; changing just the model keeps it.
+  - `titleApi.state {}` returns `{keySet, canWriteTitles}`. A connection is required, and Anthropic also needs a key. This does not test reachability.
+  - `titleApi.setKey {kind, address, key}` requires the exact saved kind and address and 1–1,024 printable ASCII characters without spaces. `titleApi.removeKey {}` clears the key. Both return `{}`.
+  - `titleApi.check` returns `{models: string[]}` from `GET /models`, or fails without saving anything. Omit `endpoint` to use the saved connection or pass `{kind, address}`. Pass `key` to try another key, `null` to try without one, or omit it to use the stored key only for an exact kind and address match. The check allows 10 seconds, 50 pages and 10,000 ids. Requests reject redirects and replies over 1 MiB per page or job.
+- `titleWriter` chooses a writer for session titles, branch names, pull request text and dictation clean-up on this machine. Only a person can set it. `null` (or absent on older servers) uses the session's agent. `"api"` sends one request directly to `titleApi` without running an agent. Otherwise supply `agent` with `canWriteTitles` in `agents.list`, `model` and `thinkingLevel`. Either of the last two can be `null` for the adapter's choice; a level needs a model. Each job uses the choice when queued, without falling back if the operation is unavailable or fails. Text containing a session secret is not sent to a different writer.
 - `newSessionAgent` is the agent and model that new sessions start with: `agent`, `model` or `null` for the agent's default, `thinkingLevel` or `null` for the model's default, and `fast`. A level or fast mode needs a model. `null` means that none is set. The server only keeps it: a client applies it when a person prepares a session or a schedule, and `sessions.start` still names its agent. The server does not check that the agent can run or lists the model, so a client does, and leaves the value as it is when they do not. An agent's change to it always requires confirmation.
 - `worktreeFolder` is an absolute path of at most 4,096 bytes with no control character, or `null` for `worktrees` in the data folder. A change applies to new worktrees only.
 - `branchPrefix` is at most 50 bytes that form a valid branch name with a slug after them, and may be empty.
@@ -1427,7 +1432,7 @@ Only the files Git ignores in the project's repository are copied into a new wor
 
 `sessions.start` with `worktree` makes a new worktree first and starts the session in it. `worktree` has `base`, a base as above, and optionally `branch`, a branch name used as it is, or `hint`, words the branch name is formed from, each at most 500 characters. The session then works in the worktree: its agent, its Git and file methods and its terminals run in `sessionFolder`, the worktree's folder for the project. The result adds `copied`: the `files` and `bytes` copied of the project's `copyIgnored` files, up to 20 `skipped` files each with a `reason`, `skippedCount`, and `limit`, the limit that stopped the copy, or `null`.
 
-- The agent chosen by `titleWriter` writes a name from `hint` if it can name branches. With no writer set, the session's agent does this. The worktree is made on a name from the first words of `hint`, and its branch is renamed before the session starts. The folder keeps the first name. The start waits at most 10 seconds for the model after the worktree is made. Without an answer in time, or with one Git refuses as a branch name, the first name stays. A name already taken gets `-2` to `-99`.
+- The writer chosen by `titleWriter` writes a name from `hint` if it can name branches. With no writer set, the session's agent does this. The worktree is made on a name from the first words of `hint`, and its branch is renamed before the session starts. The folder keeps the first name. The start waits at most 10 seconds for the model after the worktree is made. Without an answer in time, or with one Git refuses as a branch name, the first name stays. A name already taken gets `-2` to `-99`.
 - The checks of a plain start run first. A failed creation fails with its own error, such as `not_a_repository`, `branch_exists`, `invalid_branch` or `fetch_failed`, and leaves no session, worktree, folder or branch behind.
 - A worktree belongs to one session. Its folder and its branch are not given to another until it is `removed`, also while it is `missing`: a formed name gets the next suffix, and a given one fails with `branch_exists`, "The branch <name> belongs to another session's worktree."
 - A base that does not have the project's folder fails with `not_found`, "The chosen base does not have the project's folder, so a session cannot start there."

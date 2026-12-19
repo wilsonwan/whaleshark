@@ -87,17 +87,19 @@ function writePrivate(path: string, content: string): void {
   }
 }
 
+type KeySlot = CloudProvider | "title-api";
+
 export class CloudAccess {
   readonly #folder: string;
   readonly #log: (line: string) => void;
-  readonly #reported = new Set<CloudProvider>();
+  readonly #reported = new Set<KeySlot>();
 
   constructor(folder: string, log: (line: string) => void) {
     this.#folder = folder;
     this.#log = log;
   }
 
-  #keyFile<T>(provider: CloudProvider, create: boolean, use: (path: string) => T): T {
+  #keyFile<T>(provider: KeySlot, create: boolean, use: (path: string) => T): T {
     return inFolder(this.#folder, create, (folder) =>
       inFolder(join(folder, "keys"), create, (keys, stats) => {
         if (stats.uid !== process.getuid?.() || (stats.mode & 0o7777) !== 0o700) {
@@ -108,7 +110,7 @@ export class CloudAccess {
     );
   }
 
-  readKey(provider: CloudProvider): string | undefined {
+  readKey(provider: KeySlot): string | undefined {
     try {
       const key = this.#keyFile(provider, false, (path) => readPrivate(path, 4096));
       if (!cloudKeySchema.safeParse(key).success) throw new Error("Invalid key file");
@@ -119,13 +121,17 @@ export class CloudAccess {
         this.#reported.delete(provider);
       } else if (!this.#reported.has(provider)) {
         this.#reported.add(provider);
-        this.#log(`Ignoring the invalid or inaccessible dictation key for ${provider}`);
+        this.#log(
+          provider === "title-api"
+            ? "Ignoring the invalid or inaccessible title API key"
+            : `Ignoring the invalid or inaccessible dictation key for ${provider}`,
+        );
       }
       return undefined;
     }
   }
 
-  setKey(provider: CloudProvider, key: string): void {
+  setKey(provider: KeySlot, key: string): void {
     if (!cloudKeySchema.safeParse(key).success) {
       throw new MethodError(errorCode.invalidParams, "Invalid dictation key");
     }
@@ -133,7 +139,7 @@ export class CloudAccess {
     this.#reported.delete(provider);
   }
 
-  removeKey(provider: CloudProvider): void {
+  removeKey(provider: KeySlot): void {
     try {
       this.#keyFile(provider, false, (path) => rmSync(path, { force: true }));
     } catch (error) {

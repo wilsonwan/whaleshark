@@ -102,7 +102,11 @@ const values = z
     displayName: displayNameSchema.meta({ maxLength: maxDisplayNameLength }).optional(),
     displayIcon: displayIconSchema.meta({ maxLength: maxMachineIconLength }).optional(),
     newSessionAgent: toolAgent.nullable().optional(),
-    titleWriter: toolAgent.omit({ fast: true }).nullable().optional(),
+    titleWriter: toolAgent
+      .omit({ fast: true })
+      .or(z.literal("api").meta({ maxLength: 3 }))
+      .nullable()
+      .optional(),
     worktreeFolder: worktreeFolderSchema.meta({ maxLength: maxPathLength }).nullable().optional(),
     priceOverrides: z
       .array(
@@ -143,6 +147,7 @@ const values = z
       .meta({ maxLength: 7 })
       .optional(),
   })
+  .omit({ titleApi: true })
   .refine((input) => Object.keys(input).length <= 8)
   .meta({ minProperties: 1, maxProperties: 8 })
   .pipe(settingsUpdateParamsSchema);

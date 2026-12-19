@@ -33,6 +33,7 @@ export * from "./sessions.ts";
 export * from "./schedules.ts";
 export * from "./schedule-time.ts";
 export * from "./settings.ts";
+export * from "./title-api.ts";
 export * from "./terminals.ts";
 export * from "./timeline.ts";
 export * from "./timeline-sync.ts";

@@ -115,6 +115,7 @@ import {
 import { firstTitle, prefix } from "./session-title.ts";
 import type { CleanUpResult } from "./title-queue.ts";
 import { TitleQueue } from "./title-queue.ts";
+import type { TitleService } from "./title-api.ts";
 import { TimelineFeed, type TimelineListener } from "./timeline-feed.ts";
 import type { SessionTools } from "./tools/endpoint.ts";
 import {
@@ -237,6 +238,7 @@ export interface SessionsOptions {
   limitSettings?: () => LimitSettings;
   titleWriter?: () => TitleWriter | null | undefined;
   writerChecks?: Pick<AgentChecks, "get">;
+  titleApi?: TitleService;
   answerScope?: () => "started" | "any" | undefined;
   subagentSettings?: () => Partial<typeof defaultSubagentSettings>;
   promptSuggestions?: () => boolean;
@@ -1385,8 +1387,11 @@ export class Sessions implements ToolSessions {
       if (automatic) {
         const writer = this.#writer(adapter.id, live.record.project, "title");
         if (writer && writer.safe(text)) this.#titles.add(params.session, text, now, writer);
-        else if (!this.#adapters.has(this.#options.titleWriter?.()?.agent ?? adapter.id))
-          this.#options.log(`The agent could not write the title of session ${params.session}`);
+        else {
+          const choice = this.#options.titleWriter?.();
+          if (choice && choice !== "api" && !this.#adapters.has(choice.agent))
+            this.#options.log(`The agent could not write the title of session ${params.session}`);
+        }
       }
       if (archived) this.#unarchived(live);
       return {};
@@ -4265,6 +4270,21 @@ export class Sessions implements ToolSessions {
     instructions = "",
   ) {
     const choice = this.#options.titleWriter?.();
+    if (choice === "api") {
+      const write = this.#options.titleApi?.writer(operation, instructions);
+      const safe = (text: string) => this.#safeText(text, agent, project);
+      const title = async ({ text, signal }: TitleOptions) => {
+        signal.throwIfAborted();
+        if (!write || !safe(text) || (instructions && !safe(instructions))) throw new Error();
+        try {
+          return await write(text, signal);
+        } catch (error) {
+          if (error instanceof MethodError && !signal.aborted) this.#options.log(error.message);
+          throw error;
+        }
+      };
+      return { id: undefined, title, safe, different: true };
+    }
     const id = choice?.agent ?? agent;
     if (!id) return;
     const adapter = this.#adapters.get(id);

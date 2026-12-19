@@ -24,6 +24,7 @@ import {
 } from "./attachments.ts";
 import { sessionsCommandsParamsSchema, sessionsCommandsResultSchema } from "./commands.ts";
 import {
+  cloudKeySchema,
   dictationAudioParamsSchema,
   dictationAudioResultSchema,
   dictationBeginParamsSchema,
@@ -149,6 +150,7 @@ import {
   timelineFetchResultSchema,
 } from "./sessions.ts";
 import { settingsUpdateParamsSchema, settingsUpdateResultSchema } from "./settings.ts";
+import { titleEndpointSchema, titleModelSchema } from "./title-api.ts";
 import {
   agentLimitsSchema,
   usageLimitsParamsSchema,
@@ -358,6 +360,22 @@ export const methods = {
   "dictation.configure": {
     params: dictationConfigureParamsSchema,
     result: dictationConfigureResultSchema,
+  },
+  "titleApi.state": {
+    params: z.strictObject({}),
+    result: z.object({ keySet: z.boolean(), canWriteTitles: z.boolean() }),
+  },
+  "titleApi.setKey": {
+    params: titleEndpointSchema.extend({ key: cloudKeySchema }),
+    result: z.object({}),
+  },
+  "titleApi.removeKey": { params: z.strictObject({}), result: z.object({}) },
+  "titleApi.check": {
+    params: z.strictObject({
+      endpoint: titleEndpointSchema.optional(),
+      key: cloudKeySchema.nullable().optional(),
+    }),
+    result: z.object({ models: z.array(titleModelSchema) }),
   },
   "dictation.setKey": { params: dictationSetKeyParamsSchema, result: z.object({}) },
   "dictation.removeKey": { params: dictationRemoveKeyParamsSchema, result: z.object({}) },
