@@ -211,12 +211,14 @@ internal fun HomePane(
                                     actions.open(source.id, it)
                                 }
                             }
-                            fun group(title: String, rows: List<HomeRow>) {
+                            fun group(title: String, rows: List<HomeRow>, count: Int? = null) {
                                 if (rows.isEmpty()) return
-                                item(contentType = "section") { SectionHeading(title) }
+                                item(contentType = "section") {
+                                    SectionHeading(title, count = count)
+                                }
                                 items(rows, { it.key }, { "session" }) { item(it) }
                             }
-                            group("Needs you", list.waiting)
+                            group("Needs you", list.waiting, list.waiting.size)
                             group("Recent", list.recent)
                             if (list.snoozed.isNotEmpty() && !search.isNullOrBlank())
                                 group("Snoozed", list.snoozed)

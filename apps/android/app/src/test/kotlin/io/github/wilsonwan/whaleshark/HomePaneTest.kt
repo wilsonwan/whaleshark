@@ -106,6 +106,33 @@ class HomePaneTest : ShellFixture() {
     }
 
     @Test
+    fun needsYouCountsTheVisibleRowsAndKeepsStaleRequestsDistinct() {
+        val here =
+            source(
+                "studio",
+                project,
+                "s" to session(SessionState.NEEDS_YOU, 10, "question", "Publish"),
+            )
+        val away =
+            source(
+                "attic",
+                project,
+                "s" to session(SessionState.NEEDS_YOU, 20, "approval", "Deploy"),
+                state = MachineState.Idle,
+            )
+        show(here, away)
+        val count = compose.onNodeWithTag("waiting-count", useUnmergedTree = true)
+        count.assertTextEquals("2")
+        compose.onNodeWithText("Question", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Was: Approval", useUnmergedTree = true).assertIsDisplayed()
+        tap("search")
+        tag("session-search").performTextInput("publish")
+        count.assertTextEquals("1")
+        tag("session-search").performTextReplacement("missing")
+        count.assertDoesNotExist()
+    }
+
+    @Test
     fun theSearchLooksAtEveryConnectionAndSaysWhenNothingMatches() {
         show(
             source(

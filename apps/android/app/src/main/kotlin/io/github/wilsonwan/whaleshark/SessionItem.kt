@@ -1,5 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -93,13 +95,12 @@ internal fun SessionItem(
     val colors = MaterialTheme.colorScheme
     val section = row.session.section(now)
     val agent = row.agentName(machine?.agents)
-    Surface(
-        color =
-            when {
-                selected -> colors.secondaryContainer
-                else -> Color.Transparent
-            }
-    ) {
+    val background by
+        animateColorAsState(
+            if (selected) colors.secondaryContainer else colors.secondaryContainer.copy(alpha = 0f),
+            tween(150),
+        )
+    Surface(color = background) {
         var expanded by remember(machine, epoch, section, connection) { mutableStateOf(false) }
         val busy = machine?.rowActions?.busy(row.id) == true
         val watch =
@@ -234,11 +235,25 @@ private fun Facts(row: SessionRow, source: HomeSource, showConnection: Boolean, 
                     Fact(row.project, Modifier.weight(1f, fill = false))
                 }
             }
-            Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+            val waiting = !stale && row.session.state == SessionState.NEEDS_YOU
+            Row(
+                if (waiting)
+                    Modifier.background(
+                            LocalWhalesharkColors.current[ColorTokens.statusApprBadgeBg],
+                            CircleShape,
+                        )
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                else Modifier,
+                Arrangement.spacedBy(5.dp),
+                Alignment.CenterVertically,
+            ) {
                 if (!stale) StateMark(row.session.state, color)
                 Text(
                     if (stale) "Was: ${row.status.short}" else row.status.short,
                     color = color,
+                    style =
+                        if (waiting) MaterialTheme.typography.labelMedium
+                        else LocalTextStyle.current,
                     maxLines = 1,
                 )
             }

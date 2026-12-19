@@ -1,11 +1,14 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
@@ -13,21 +16,46 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
 internal fun DirectorySnapshot.archivedCount() =
     entities.values.firstNotNullOfOrNull { (it.data as? EntityData.Machine)?.archivedSessions }
 
 @Composable
-internal fun SectionHeading(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text,
-        modifier.padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 6.dp).semantics {
+internal fun SectionHeading(text: String, modifier: Modifier = Modifier, count: Int? = null) {
+    Row(
+        modifier.padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 6.dp).semantics(
+            mergeDescendants = true
+        ) {
             heading()
         },
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.titleSmall,
-    )
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.titleSmall,
+        )
+        if (count != null) {
+            val colors = LocalWhalesharkColors.current
+            Box(
+                Modifier.background(colors[ColorTokens.statusApprBadgeBg], CircleShape)
+                    .sizeIn(minWidth = 20.dp, minHeight = 20.dp)
+                    .padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "$count",
+                    Modifier.testTag("waiting-count"),
+                    color = colors[ColorTokens.statusApprBadgeFg],
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
+    }
 }
 
 @Composable
