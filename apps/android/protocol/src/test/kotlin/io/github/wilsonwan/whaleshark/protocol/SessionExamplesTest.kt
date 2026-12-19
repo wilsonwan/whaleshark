@@ -319,6 +319,7 @@ class SessionExamplesTest {
                         p.getValue("enabled").jsonPrimitive.boolean,
                     )
             "notifications.subscribe" -> subscribeNotifications()
+            "titleApi.state" -> titleApiState()
             "agents.list" -> listAgents()
             "agents.setupStart" ->
                 setupStart(
@@ -592,6 +593,7 @@ class SessionExamplesTest {
                 "projects.removal",
                 "projects.remove",
                 "settings.update",
+                "titleApi.state",
                 "mcp.update",
                 "sessions.setModel",
                 "sessions.compact",
@@ -653,6 +655,7 @@ class SessionExamplesTest {
                     is LogMatches,
                     is ForgeStartText,
                     is GitStatus -> compareFields(raw, result)
+                    is TitleApiState -> compareFields(raw, result)
                     is DictationBegin -> compareFields(raw, result)
                     is DictationState -> {
                         assertEquals(raw.str("model"), result.model)
@@ -810,7 +813,13 @@ class SessionExamplesTest {
                                             capabilities?.get(key) ?: JsonPrimitive(false),
                                         )
                                     }
-                            compareFields(fields, entry)
+                            compareFields(
+                                fields.with(
+                                    "canWriteTitles",
+                                    agent["canWriteTitles"] ?: JsonPrimitive(false),
+                                ),
+                                entry,
+                            )
                         }
                     }
                     else -> assertEquals(Unit, result)
@@ -1068,6 +1077,7 @@ private val changeKeys =
         "defaultPermissionMode",
         "defaultProjectTrust",
         "newSessionAgent",
+        "titleWriter",
         "branchPrefix",
         "branchNaming",
         "branchInstructions",
@@ -1092,6 +1102,7 @@ private fun settingsChange(p: JsonObject): SettingsChange? {
             text("defaultProjectTrust")?.let { wire ->
                 ProjectTrust.entries.first { it.wire == wire }
             },
+        titleWriter = p["titleWriter"]?.let { readTitleWriter(it, "titleWriter") },
         newSessionAgent =
             (agent as? JsonObject)?.let {
                 NewSessionAgent(

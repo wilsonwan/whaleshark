@@ -45,6 +45,7 @@ data class Agent(
     val files: Boolean = false,
     val commands: Boolean = false,
     val setup: AgentSetup? = null,
+    val canWriteTitles: Boolean = false,
 )
 
 data class StartedSession(val id: String, val data: EntityData.Session)
@@ -90,6 +91,7 @@ private fun readAgent(f: Fields): Agent {
         offers("files"),
         offers("commands"),
         f.optional("setup", ::readAgentSetup),
+        f.json["canWriteTitles"] == JsonPrimitive(true),
     )
 }
 
@@ -116,6 +118,10 @@ object SessionMethods {
     val folders = SessionMethod("folders.list", ::readFolders)
     val addProject = SessionMethod("projects.add", ::readProjectResult)
     val renameProject = SessionMethod("projects.rename", ::readProjectResult)
+    val titleApiState =
+        SessionMethod("titleApi.state") {
+            TitleApiState(it.boolean("keySet"), it.boolean("canWriteTitles"))
+        }
     val updateSettings = SessionMethod("settings.update") { Unit }
     val updateMcpServer = SessionMethod("mcp.update") { Unit }
     val setTrust = SessionMethod("projects.setTrust") { Unit }
@@ -244,6 +250,7 @@ object SessionMethods {
                 setTrust,
                 setProjectSecret,
                 updateSettings,
+                titleApiState,
                 updateMcpServer,
                 projectIcon,
                 projectRemoval,

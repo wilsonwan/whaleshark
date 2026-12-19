@@ -16,6 +16,52 @@ data class NewSessionAgent(
     val fast: Boolean = false,
 )
 
+sealed interface TitleWriter {
+    data object Session : TitleWriter
+
+    data object Api : TitleWriter
+
+    data object Unknown : TitleWriter
+
+    data class Chosen(val agent: String, val model: String?, val thinkingLevel: String?) :
+        TitleWriter
+}
+
+data class TitleApi(val kind: String, val address: String, val model: String)
+
+data class TitleApiState(val keySet: Boolean, val canWriteTitles: Boolean)
+
+fun titleApiState() = SessionCall(SessionMethods.titleApiState, JsonObject(emptyMap()))
+
+internal fun readTitleWriter(value: JsonElement, path: String): TitleWriter =
+    when (value) {
+        JsonNull -> TitleWriter.Session
+        JsonPrimitive("api") -> TitleWriter.Api
+        is JsonObject ->
+            try {
+                val data = Fields(value, path)
+                val id = data.text("agent", Limits.MAX_AGENT_ID_LENGTH)
+                if (!agentId.matches(id)) TitleWriter.Unknown
+                else
+                    TitleWriter.Chosen(
+                        id,
+                        data.nullable("model", ::readModelId),
+                        data.nullable("thinkingLevel", ::readLevelId),
+                    )
+            } catch (_: JsonReadException) {
+                TitleWriter.Unknown
+            }
+        else -> TitleWriter.Unknown
+    }
+
+internal fun readTitleApi(value: JsonElement, path: String): TitleApi? =
+    try {
+        val data = Fields(readObject(value, path), path)
+        TitleApi(data.text("kind", 64), data.text("address", 2048), data.text("model", 256))
+    } catch (_: JsonReadException) {
+        null
+    }
+
 enum class BranchNaming(val wire: String) {
     PREFIX("prefix"),
     SEMANTIC("semantic"),
@@ -47,6 +93,7 @@ data class SettingsChange(
     val defaultProjectTrust: ProjectTrust? = null,
     val newSessionAgent: NewSessionAgent? = null,
     val clearNewSessionAgent: Boolean = false,
+    val titleWriter: TitleWriter? = null,
     val branchPrefix: String? = null,
     val branchNaming: BranchNaming? = null,
     val branchInstructions: String? = null,
@@ -72,6 +119,22 @@ data class SettingsChange(
                     put("fast", it.model != null && it.fast)
                 },
             )
+        }
+        when (val writer = titleWriter) {
+            null -> Unit
+            TitleWriter.Unknown -> error("Unknown title writer")
+            TitleWriter.Session -> put("titleWriter", JsonNull)
+            TitleWriter.Api -> put("titleWriter", "api")
+            is TitleWriter.Chosen ->
+                put(
+                    "titleWriter",
+                    buildJsonObject {
+                        require(agentId.matches(writer.agent))
+                        put("agent", writer.agent)
+                        put("model", writer.model)
+                        put("thinkingLevel", writer.thinkingLevel.takeIf { writer.model != null })
+                    },
+                )
         }
         branchPrefix?.let { put("branchPrefix", it) }
         branchNaming?.let { put("branchNaming", it.wire) }

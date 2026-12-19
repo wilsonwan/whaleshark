@@ -1,7 +1,9 @@
 package io.github.wilsonwan.whaleshark
 
 import android.content.Context
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
@@ -166,6 +168,202 @@ class SettingsScreenTest : ShellFixture() {
         settle()
         tag("default-mode").assertExists()
         tag("prompt-suggestions").assertDoesNotExist()
+    }
+
+    private fun api(kind: String) = buildJsonObject {
+        put("kind", kind)
+        put("address", "https://models.example.com/v1")
+        put("model", "swift")
+    }
+
+    @Test
+    fun titleWritersUseOnlyCapableAgentsAndSaveOnlyTheWriter() = runTest {
+        val fake =
+            connected(
+                FakeMachine.settings("titleWriter" to JsonNull, "titleApi" to api("openai"))
+            ) {
+                agents =
+                    catalogue(
+                        capable("fake"),
+                        capable("other", "models").changed { put("canWriteTitles", true) },
+                    )
+                models["other"] =
+                    listing(startsAt(model("o", "low", "max", default = true), "low"), model("p"))
+                titleKeySet = true
+            }
+        openSettings("new-sessions")
+        settle()
+        text("OpenAI · swift · Key set")
+            .assertTextContains("https://models.example.com/v1", substring = true)
+        tag("title-writer").assertTextContains("Each session’s agent").performClick()
+        settle()
+        tag("writer-session").assertIsSelected()
+        tag("agent-fake").assertDoesNotExist()
+        tap("agent-other")
+        settle()
+        assertEquals(
+            Json.parseToJsonElement(
+                """{"titleWriter":{"agent":"other","model":"o","thinkingLevel":"low"}}"""
+            ),
+            fake.lastChange(),
+        )
+        tag("thinking").assertExists()
+        tag("thinking").performSemanticsAction(SemanticsActions.SetProgress) { check(it(1f)) }
+        settle()
+        assertEquals(
+            JsonPrimitive("max"),
+            fake.lastChange().getValue("titleWriter").jsonObject["thinkingLevel"],
+        )
+        tap("model-id-p")
+        settle()
+        assertEquals(
+            Json.parseToJsonElement(
+                """{"titleWriter":{"agent":"other","model":"p","thinkingLevel":null}}"""
+            ),
+            fake.lastChange(),
+        )
+        tap("model-id-o")
+        settle()
+        dismissSheet("Title writer")
+        settle()
+        tag("title-writer").assertTextContains("Agent other · Name o · Think low")
+        tap("title-writer")
+        settle()
+        tap("writer-api")
+        settle()
+        assertEquals(buildJsonObject { put("titleWriter", "api") }, fake.lastChange())
+        dismissSheet("Title writer")
+        settle()
+        tag("title-writer").assertTextContains("Model API · swift")
+        tap("title-writer")
+        settle()
+        tap("writer-session")
+        settle()
+        assertEquals(buildJsonObject { put("titleWriter", JsonNull) }, fake.lastChange())
+    }
+
+    @Test
+    fun choosingTheApiCancelsAnAgentWaitingForItsModels() = runTest {
+        val fake =
+            connected(
+                FakeMachine.settings("titleWriter" to JsonNull, "titleApi" to api("openai"))
+            ) {
+                agents =
+                    catalogue(capable("other", "models").changed { put("canWriteTitles", true) })
+                models["other"] = listing(model("o", default = true))
+            }
+        val held = fake.hold("agents.models")
+        openSettings("new-sessions")
+        settle()
+        tap("title-writer")
+        settle()
+        tap("agent-other")
+        settle()
+        tap("writer-api")
+        settle()
+        held.complete(Unit)
+        settle()
+        assertEquals(
+            buildJsonObject { put("titleWriter", "api") },
+            fake.params("settings.update").single(),
+        )
+    }
+
+    @Test
+    fun aMissingConnectionIsNotOfferedAndARefusalKeepsTheStoredWriter() = runTest {
+        val fake = connected(FakeMachine.settings("titleWriter" to JsonPrimitive("api")))
+        openSettings("new-sessions")
+        settle()
+        text("Set up a model API connection in the desktop app.").assertExists()
+        tap("title-writer")
+        settle()
+        tag("writer-api").assertDoesNotExist()
+        fake.failNext("settings.update", "unsupported", "Writer refused.")
+        tap("writer-session")
+        settle()
+        dismissSheet("Title writer")
+        settle()
+        text("Writer refused.").assertExists()
+        tag("title-writer").assertTextContains("Model API")
+    }
+
+    @Test
+    fun anthropicWithoutAKeyNeedsAttention() = runTest {
+        connected(
+            FakeMachine.settings(
+                "titleWriter" to JsonPrimitive("api"),
+                "titleApi" to api("anthropic"),
+            )
+        )
+        openSettings("new-sessions")
+        settle()
+        text("Anthropic · swift · No key set").assertExists()
+        text("Anthropic needs a key.").assertExists()
+    }
+
+    @Test
+    fun anUnknownWriterIsNotResetWhenChangingPermissions() = runTest {
+        val fake =
+            connected(
+                FakeMachine.settings(
+                    "titleWriter" to JsonPrimitive("later"),
+                    "titleApi" to api("openai"),
+                )
+            )
+        openSettings("new-sessions")
+        settle()
+        tag("title-writer").assertTextContains("Unknown title writer")
+        tap("default-mode")
+        tap("mode-full-access")
+        settle()
+        assertEquals(setOf("defaultPermissionMode"), fake.lastChange().keys)
+        tag("title-writer").assertTextContains("Unknown title writer")
+        text("OpenAI · swift · No key set").assertExists()
+    }
+
+    @Test
+    fun aSavedAgentThatCannotRunShowsItsMessage() = runTest {
+        val chosen = buildJsonObject {
+            put("agent", "other")
+            put("model", JsonNull)
+            put("thinkingLevel", JsonNull)
+        }
+        connected(FakeMachine.settings("titleWriter" to chosen)) {
+            agents =
+                catalogue(
+                    agentEntry("other", "signed-out", "Sign in first.").changed {
+                        put("canWriteTitles", true)
+                    }
+                )
+        }
+        openSettings("new-sessions")
+        settle()
+        tag("title-writer").assertTextContains("Agent other")
+        text("Agent other cannot run: Signed out. Sign in first.").assertExists()
+        text("desktop app").assertDoesNotExist()
+    }
+
+    @Test
+    fun titleAgentProblemsIncludeTheStateAndServerMessage() {
+        fun problem(state: String, capable: Boolean = true): String? {
+            val entry =
+                agentEntry("other", state, "Check the installation.").changed {
+                    put("canWriteTitles", capable)
+                }
+            return titleAgentProblem(SessionMethods.agents.result(catalogue(entry)).single())
+        }
+        assertNull(problem("ready"))
+        assertEquals("Agent other cannot write titles.", problem("ready", false))
+        assertEquals("Unknown agent. Choose another title writer.", titleAgentProblem(null))
+        for ((state, words) in
+            mapOf(
+                "missing" to "Not installed",
+                "outdated" to "Needs an update",
+                "signed-out" to "Signed out",
+                "future" to "Unknown",
+            )) {
+            assertEquals("Agent other cannot run: $words. Check the installation.", problem(state))
+        }
     }
 
     private fun startsAt(model: JsonObject, level: String) =

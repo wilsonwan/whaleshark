@@ -1,0 +1,130 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
+
+private const val SESSION_AGENT = "Each session’s agent"
+
+internal fun titleAgentProblem(agent: Agent?): String? =
+    when {
+        agent == null -> "Unknown agent. Choose another title writer."
+        !agent.canWriteTitles -> "${agent.displayName} cannot write titles."
+        agent.state != AgentState.READY ->
+            listOfNotNull(
+                    "${agent.displayName} cannot run: ${agent.state.status().words}.",
+                    agent.message?.oneLine()?.takeIf { it.isNotBlank() },
+                )
+                .joinToString(" ")
+        else -> null
+    }
+
+@Composable
+internal fun TitleWriterRow(
+    sessions: MachineSessions,
+    writer: TitleWriter,
+    api: TitleApi?,
+    enabled: Boolean,
+) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val connection = sessions.connection
+    var state by remember(connection, api) { mutableStateOf<SessionResult<TitleApiState>?>(null) }
+    LaunchedEffect(connection, api, open) {
+        if (connection != null && api != null) state = sessions.actions.titleApi(connection)
+    }
+    val status = (state as? SessionResult.Success)?.value
+    val preset =
+        (writer as? TitleWriter.Chosen)?.let {
+            NewSessionAgent(it.agent, it.model, it.thinkingLevel)
+        }
+    val value =
+        when (writer) {
+            TitleWriter.Session -> SESSION_AGENT
+            TitleWriter.Api -> listOfNotNull("Model API", api?.model?.oneLine()).joinToString(" · ")
+            TitleWriter.Unknown -> "Unknown title writer"
+            is TitleWriter.Chosen -> presetText(sessions, preset)
+        }
+    NavRow("Title writer", "title-writer", value, enabled = enabled) { open = true }
+    val destination =
+        when (writer) {
+            TitleWriter.Api -> "the API address"
+            TitleWriter.Unknown -> "the selected writer"
+            else -> "the agent’s provider"
+        }
+    Caption(
+        "Session text for titles, branch names, pull request text and dictation clean-up is sent to $destination.",
+        Modifier.padding(horizontal = 20.dp),
+    )
+    val problem =
+        when (writer) {
+            is TitleWriter.Chosen -> {
+                LaunchedEffect(connection) { connection?.let { sessions.agents.refresh(it) } }
+                when (val result = sessions.agents.current(connection)) {
+                    is SessionResult.Success ->
+                        titleAgentProblem(result.value.find { it.id == writer.agent })
+                    is SessionResult.Failure -> result.displayMessage()
+                    null -> null
+                }
+            }
+            TitleWriter.Api ->
+                when {
+                    api == null -> "Set up a model API connection in the desktop app."
+                    api.kind == "anthropic" && status?.keySet == false -> "Anthropic needs a key."
+                    status?.canWriteTitles == false -> "This connection cannot write titles."
+                    else -> null
+                }
+            else -> null
+        }
+    if (problem != null)
+        Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) { MessageLine(problem) }
+    if (api != null) {
+        val kind =
+            when (api.kind) {
+                "openai" -> "OpenAI"
+                "anthropic" -> "Anthropic"
+                else -> api.kind.oneLine()
+            }
+        val key =
+            when {
+                state is SessionResult.Failure -> "Could not check the key."
+                status == null -> "Key status unknown"
+                status.keySet -> "Key set"
+                else -> "No key set"
+            }
+        InfoRow(
+            "Model API",
+            "$kind · ${api.model.oneLine()} · $key\n${api.address.oneLine()}\nSet up in the desktop app.",
+            "title-api",
+        )
+    }
+    if (open) PresetSheet(sessions, preset, { open = false }, writer, api)
+}
+
+@Composable
+internal fun TitleOptions(
+    writer: TitleWriter,
+    api: TitleApi?,
+    busy: Boolean,
+    failure: String?,
+    save: (TitleWriter) -> Unit,
+) {
+    failure?.let { Box(Modifier.padding(horizontal = 20.dp)) { MessageLine(it) } }
+    Option(SESSION_AGENT, "writer-session", writer == TitleWriter.Session, enabled = !busy) {
+        save(TitleWriter.Session)
+    }
+    if (api != null)
+        Option(
+            "Model API",
+            "writer-api",
+            writer == TitleWriter.Api,
+            enabled = !busy,
+            detail = api.model.oneLine(),
+        ) {
+            save(TitleWriter.Api)
+        }
+}

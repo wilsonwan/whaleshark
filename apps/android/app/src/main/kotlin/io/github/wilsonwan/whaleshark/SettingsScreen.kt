@@ -68,7 +68,7 @@ internal val settingsEntries =
             "New sessions",
             "Work",
             LineIcons.squarePen,
-            "agent model thinking level permission mode trust project limit reset continue snooze composer suggest next prompt prediction",
+            "agent model thinking level title writer model api permission mode trust project limit reset continue snooze composer suggest next prompt prediction",
         ),
         SettingsEntry(
             "worktrees",

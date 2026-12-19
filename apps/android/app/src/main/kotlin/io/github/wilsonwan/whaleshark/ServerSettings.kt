@@ -42,7 +42,14 @@ internal class ServerSettings(private val machine: MachineSessions) {
         saves++
         machine.scope.launch {
             try {
-                report(machine.actions.write(connection) { changeSettings(change) })
+                val result = machine.actions.write(connection) { changeSettings(change) }
+                if (
+                    change.titleWriter != null &&
+                        result is SessionResult.Failure &&
+                        !result.replyLost
+                )
+                    failure = result.message
+                else report(result)
             } finally {
                 saves--
             }
