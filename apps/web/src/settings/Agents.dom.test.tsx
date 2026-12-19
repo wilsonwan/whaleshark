@@ -190,11 +190,20 @@ describe("Agents and agent tools", () => {
     const writerPopup = () => within(screen.getByRole("dialog", { name: "Title writer" }));
     const each = "Each session's agent";
 
-    test("the writer alone loads each connection and announces only the connection with a problem", async () => {
+    function renderWriters(remoteWriter: TitleWriter | null) {
       const local = createMockSource({ projects: [], sessions: [] }, { agents: writers });
       const remote = createMockSource(
         { projects: [], sessions: [] },
-        { agents: [agent("claudecode", "Harbor agent", { canWriteTitles: false })] },
+        {
+          agents: [
+            agent("claudecode", "Harbor agent", { canWriteTitles: false }),
+            agent("remote", "Remote writer", {
+              canWriteTitles: true,
+              state: "signed-out",
+              message: "Sign in again.",
+            }),
+          ],
+        },
       );
       const state: SourceState = {
         ...local.getState()!,
@@ -216,7 +225,7 @@ describe("Agents and agent tools", () => {
             connection: remote.getConnection(),
             settings: {
               ...sampleSettings,
-              titleWriter: { agent: "claudecode", model: null, thinkingLevel: null },
+              titleWriter: remoteWriter,
             },
             archivedCount: 0,
           },
@@ -229,11 +238,65 @@ describe("Agents and agent tools", () => {
           <TitleWriterSetting />
         </SourceProvider>,
       );
-      expect(screen.getByText(/Shown for desk\./)).toBeTruthy();
+    }
+
+    test("matching writers identify the machine shown", async () => {
+      renderWriters(null);
+      expect(await screen.findByText(/Shown for desk\./)).toBeTruthy();
+    });
+
+    test("mixed writers offer the displayed machine's agents and announce only the connection with a problem", async () => {
+      renderWriters({ agent: "claudecode", model: null, thinkingLevel: null });
+      expect(screen.queryByText(/Shown for /)).toBeNull();
       expect(screen.getByText(`desk: ${each}`)).toBeTruthy();
       const problem = await screen.findByText("harbor: Harbor agent — cannot write titles.");
       expect(screen.getAllByRole("status")).toEqual([problem]);
+      fireEvent.click(screen.getByRole("button", { name: "Title writer, Mixed" }));
+      expect(await writerPopup().findByRole("button", { name: "Codex" })).toBeTruthy();
+      expect(writerPopup().queryByRole("button", { name: "Remote writer" })).toBeNull();
     });
+
+    test("a mixed writer keeps the saved value and reports the affected machine's message", async () => {
+      renderWriters({ agent: "remote", model: "large", thinkingLevel: null });
+      expect(await screen.findByText("harbor: Remote writer · large")).toBeTruthy();
+      expect(screen.getByRole("status").textContent).toBe(
+        "Remote writer cannot run on harbor: Sign in again.",
+      );
+    });
+
+    test.each([
+      ["missing", "Not installed"],
+      ["outdated", "Needs an update"],
+      ["signed-out", "Signed out"],
+      ["unknown", "Unknown"],
+      ["ready", null],
+    ] as const)(
+      "the title writer status reflects whether a %s agent can run",
+      async (state, reason) => {
+        const source = createMockSource(
+          {
+            projects: [],
+            sessions: [],
+            settings: {
+              ...sampleSettings,
+              titleWriter: { agent: "codex", model: null, thinkingLevel: null },
+            },
+          },
+          { agents: [agent("codex", "Codex", { canWriteTitles: true, state })], models },
+        );
+        render(
+          <SourceProvider source={source}>
+            <TitleWriterSetting />
+          </SourceProvider>,
+        );
+        await screen.findByRole("button", { name: "Title writer, Codex" });
+        if (reason)
+          expect(screen.getByRole("status").textContent).toBe(
+            `Codex cannot run on this server: ${reason}`,
+          );
+        else expect(screen.queryByRole("status")).toBeNull();
+      },
+    );
 
     test("a writer without models has no model search", async () => {
       const { user } = app(
@@ -276,8 +339,8 @@ describe("Agents and agent tools", () => {
       expect(update).toHaveBeenLastCalledWith({
         titleWriter: { agent: "codex", model: "large", thinkingLevel: "high" },
       });
-      expect(trigger.textContent).toMatch(/^Codex Large\s*High$/);
-      expect(trigger.getAttribute("aria-label")).toBe("Title writer, Codex Large High");
+      expect(trigger.textContent).toMatch(/^Codex · Large\s*High$/);
+      expect(trigger.getAttribute("aria-label")).toBe("Title writer, Codex · Large High");
       await user.click(dialog.getByRole("button", { name: "Agent's own choice" }));
       expect(update).toHaveBeenLastCalledWith({ titleWriter: own });
       await user.click(dialog.getByRole("button", { name: each }));

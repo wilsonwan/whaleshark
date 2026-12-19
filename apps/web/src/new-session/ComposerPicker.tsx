@@ -185,7 +185,7 @@ export function ComposerPicker({
           : list.status === "loading"
             ? "Loading agents"
             : "No agent available");
-  const displayTitle = writer && agent && model !== null ? `${agentName(agent)} ${title}` : title;
+  const displayTitle = writer && agent && model !== null ? `${agentName(agent)} · ${title}` : title;
   const providers = modelProviders(models);
   const provider = current && providers.get(current.id);
   const items: ModelRow[] = stars
@@ -421,7 +421,7 @@ export function ComposerPicker({
                       )}
                     </span>
                     {writer && (
-                      <span className="min-w-0 wrap-anywhere">
+                      <span className={cx("min-w-0 wrap-anywhere", !canRun(item) && "ml-1.5")}>
                         <Revealed text={agentName(item)} />
                       </span>
                     )}

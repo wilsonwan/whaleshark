@@ -1,5 +1,7 @@
+import { states } from "../agents/setup";
 import { plainText } from "../git/paths";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
+import { canRun } from "../new-session/choose";
 import { ComposerPicker, sessionAgentLabel } from "../new-session/ComposerPicker";
 import { useModelList } from "../new-session/models";
 import { SourceProvider, useSource } from "../sessions/data";
@@ -25,14 +27,24 @@ function WriterLine({ target, mixed, many }: LineProps) {
   const agent =
     list.status === "listed" ? list.agents.find((item) => item.id === writer?.agent) : undefined;
   const unavailable = writer && list.status === "listed" && !agent?.canWriteTitles;
-  if (!mixed && !unavailable) return null;
+  const cannotRun = agent?.canWriteTitles && !canRun(agent);
+  if (!mixed && !unavailable && !cannotRun) return null;
   const name = agent ? plainText(agent.name) : (writer?.agent ?? sessionAgentLabel);
   return (
-    <span role={unavailable ? "status" : undefined} className="block wrap-anywhere">
-      {many && `${target.name}: `}
-      {[name, writer?.model, writer?.thinkingLevel].filter(Boolean).join(" · ")}
-      {unavailable && " — cannot write titles."}
-    </span>
+    <>
+      {(mixed || unavailable) && (
+        <span role={unavailable ? "status" : undefined} className="block wrap-anywhere">
+          {many && `${target.name}: `}
+          {[name, writer?.model, writer?.thinkingLevel].filter(Boolean).join(" · ")}
+          {unavailable && " — cannot write titles."}
+        </span>
+      )}
+      {cannotRun && (
+        <span role="status" className="block wrap-anywhere">
+          {`${name} cannot run on ${target.name}: ${plainText(agent.message || states[agent.state])}`}
+        </span>
+      )}
+    </>
   );
 }
 
@@ -56,7 +68,7 @@ export function TitleWriterSetting() {
         <>
           Writes session titles, branch names, pull request text and dictation clean-up. The text is
           sent to this agent's provider.
-          {many && here && ` Shown for ${here.name}.`}
+          {many && here && state.known && !state.mixed && ` Shown for ${here.name}.`}
           {state.targets.map((target) =>
             target.source === source ? (
               <WriterLine key={target.machine} target={target} mixed={state.mixed} many={many} />
