@@ -482,12 +482,14 @@ private fun ToolRecord(run: ItemContent.ToolRun, onParsed: () -> Unit) {
 @Composable
 private fun Output(output: ToolOutput, onParsed: () -> Unit) {
     val afterParsing by rememberUpdatedState(onParsed)
+    val hadOutputOnOpen = remember { !output.output.isNullOrEmpty() }
     if (output.outputTruncated) Text("Output cut by the server")
     val raw = output.output?.takeIf { it.isNotEmpty() } ?: return
     val lines by
         produceState<OutputLines?>(null, raw) {
+            val update = !hadOutputOnOpen || value != null
             value = withContext(Dispatchers.Default) { cleanOutput(raw) }
-            afterParsing()
+            if (update) afterParsing()
         }
     lines?.let {
         if (it.hidden > 0) Text("${it.hidden} earlier lines not shown")

@@ -5,16 +5,15 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -120,6 +119,7 @@ internal fun Conversation(
     openPage: (ItemContent.Page) -> Unit,
     machine: MachineSessions,
     showLoading: Boolean,
+    jump: MutableState<HeaderAction?>,
     reopen: () -> Unit,
 ) {
     val list = rememberLazyListState()
@@ -310,16 +310,32 @@ internal fun Conversation(
             }
         }
         if (state.detached || !near && !returning) {
-            val fresh = if (state.detached) 0 else (state.appended - seen).coerceAtLeast(0)
-            JumpButton(
-                fresh,
-                !state.detached || connected,
-                Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 12.dp),
-            ) {
-                if (state.detached) {
-                    returning = true
-                    scope.launch { store.returnToLatest() }
-                } else list.requestScrollToItem(page.end(open))
+            val fresh by
+                rememberUpdatedState(
+                    if (state.detached) 0L else (state.appended - seen).coerceAtLeast(0)
+                )
+            val enabled by rememberUpdatedState(!state.detached || connected)
+            val activate by
+                rememberUpdatedState<() -> Unit> {
+                    if (
+                        enabled &&
+                            jump.value?.key === store &&
+                            machine.selected.value == store.session &&
+                            machine.timeline.value === store
+                    ) {
+                        if (state.detached) {
+                            returning = true
+                            scope.launch { store.returnToLatest() }
+                        } else list.requestScrollToItem(page.end(open))
+                    }
+                }
+            DisposableEffect(store, jump) {
+                val action =
+                    HeaderAction(store) { shape ->
+                        JumpButton(fresh, enabled, shape) { activate() }
+                    }
+                jump.value = action
+                onDispose { if (jump.value === action) jump.value = null }
             }
         }
     }
@@ -333,55 +349,65 @@ private fun rememberJumpArrival(): State<Float> {
 }
 
 @Composable
-private fun JumpButton(fresh: Long, enabled: Boolean, modifier: Modifier, jump: () -> Unit) {
+private fun JumpButton(fresh: Long, enabled: Boolean, shape: Shape, jump: () -> Unit) {
     val name = if (fresh > 0) "Jump to latest, $fresh new" else "Jump to latest"
+    val colors = MaterialTheme.colorScheme
     val arrival by rememberJumpArrival()
-    BadgedBox(
-        badge = {
-            if (fresh > 0) {
-                val badge by rememberJumpArrival()
-                Badge(
-                    Modifier.clearAndSetSemantics {}
-                        .graphicsLayer {
-                            alpha = 0.25f + 0.75f * badge
-                            scaleX = 0.5f + 0.5f * badge
-                            scaleY = scaleX
-                        },
-                    MaterialTheme.colorScheme.primary,
-                    MaterialTheme.colorScheme.onPrimary,
-                ) {
-                    Text(if (fresh > 99) "99+" else "$fresh")
-                }
-            }
-        },
-        modifier.graphicsLayer {
+    Box(
+        Modifier.size(touchTarget).graphicsLayer {
             compositingStrategy = CompositingStrategy.ModulateAlpha
             alpha = 0.25f + 0.75f * arrival
-            translationY = 6.dp.toPx() * (1f - arrival)
-        },
+        }
     ) {
-        Surface(
+        HeaderSurface(
             jump,
-            Modifier.size(48.dp).testTag("jump-latest").semantics {
+            Modifier.fillMaxSize(),
+            Modifier.testTag("jump-latest").semantics {
                 contentDescription = name
                 role = Role.Button
             },
             enabled,
-            CircleShape,
-            MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shadowElevation = 3.dp,
+            shape,
+            if (fresh > 0) colors.primaryContainer else colors.surfaceContainerHighest,
+            when {
+                !enabled -> colors.onSurfaceVariant
+                fresh > 0 -> colors.onPrimaryContainer
+                else -> colors.onSurface
+            },
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     LineIcons.arrowDown,
                     contentDescription = null,
-                    Modifier.size(22.dp),
-                    tint =
-                        if (fresh > 0) MaterialTheme.colorScheme.primary
-                        else LocalContentColor.current,
+                    Modifier.size(iconSize).graphicsLayer {
+                        translationY = 3.dp.toPx() * (1f - arrival)
+                    },
                 )
             }
+        }
+        if (fresh > 0) {
+            val badge by rememberJumpArrival()
+            val label = MaterialTheme.typography.labelSmall
+            val room = (touchTarget - iconSize) / 2 + 4.dp
+            val fits = with(LocalDensity.current) { label.lineHeight.toDp() <= room }
+            val position =
+                Modifier.align(Alignment.TopEnd)
+                    .then(
+                        if (fits) Modifier.offset(y = (-4).dp)
+                        else Modifier.offset(x = (-5).dp, y = 3.dp).size(9.dp)
+                    )
+                    .testTag("jump-badge")
+                    .clearAndSetSemantics {}
+                    .graphicsLayer {
+                        alpha = 0.25f + 0.75f * badge
+                        scaleX = 0.5f + 0.5f * badge
+                        scaleY = scaleX
+                    }
+            if (fits)
+                Badge(position, colors.primary, colors.onPrimary) {
+                    Text(if (fresh > 99) "99+" else "$fresh", maxLines = 1, style = label)
+                }
+            else Badge(position, colors.primary)
         }
     }
 }

@@ -16,6 +16,7 @@ import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import io.github.wilsonwan.whaleshark.watch.sessionData
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.*
@@ -130,6 +131,96 @@ class NextRequestTest : ShellFixture() {
         tag("back").assertIsDisplayed()
         if (compact) tag("session-files").assertDoesNotExist()
         else tag("session-files").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h900dp")
+    fun jumpLeavesTheOtherHeaderActionsInPlaceAndExpiresWhenSwitching() = jumpHeader(false)
+
+    @Test
+    @Config(qualifiers = "w320dp-h700dp")
+    fun theCompactHeaderKeepsTheTitleAndActionsReachableWhileReading() = jumpHeader(true)
+
+    private fun jumpHeader(compact: Boolean) = runTest {
+        val fake = openList()
+        val title = "Review folder permissions and run all of the tests on each platform"
+        fake.change(FakeMachine.session("s1").sessionData { put("title", title) })
+        fake.publish(
+            "s1",
+            *Array(36) { index ->
+                val seq = index + 1
+                buildJsonObject {
+                    put("id", "line-$seq")
+                    put("seq", seq)
+                    put("rev", seq)
+                    put("kind", "user")
+                    put("time", seq)
+                    put("text", "line $seq")
+                }
+            },
+        )
+        fake.play("s2", Turn.APPROVAL)
+        flush()
+        tap("session-s1")
+        flush()
+        awaitTag("item-line-36")
+        val menu = compose.onNodeWithContentDescription("Menu")
+        val nextBounds = next.getUnclippedBoundsInRoot()
+        val menuBounds = menu.getUnclippedBoundsInRoot()
+        val files = tag("session-files")
+        val filesBounds = if (compact) null else files.getUnclippedBoundsInRoot()
+        val list = tag("timeline")
+        val history = list.getUnclippedBoundsInRoot()
+        val composer = tag("message").getUnclippedBoundsInRoot()
+        val control = tag("jump-latest")
+        control.assertDoesNotExist()
+        compose.mainClock.autoAdvance = false
+        val first =
+            try {
+                list.performScrollToKey("line-10")
+                compose.mainClock.advanceTimeUntil(1500) {
+                    compose.onAllNodesWithTag("jump-latest").fetchSemanticsNodes().isNotEmpty()
+                }
+                control.getBoundsInRoot()
+            } finally {
+                compose.mainClock.autoAdvance = true
+            }
+        flush()
+        val jump = control.assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertEquals(first, jump)
+        assertEquals(48.dp, jump.bottom - jump.top)
+        val heading = compose.onNodeWithText(title).getUnclippedBoundsInRoot()
+        assertTrue(heading.right - heading.left >= 92.dp)
+        assertTrue(heading.right <= jump.left)
+        assertTrue(jump.right <= next.getUnclippedBoundsInRoot().left)
+        assertTrue(jump.bottom <= history.top)
+        assertEquals(history, list.getUnclippedBoundsInRoot())
+        assertEquals(composer, tag("message").getUnclippedBoundsInRoot())
+        tag("back").assertIsDisplayed()
+        menu.assertIsDisplayed()
+        if (compact) {
+            files.assertDoesNotExist()
+            menu.performClick()
+            tag("menu-Files").assertIsDisplayed()
+            tap("menu-Details")
+            dismissSheet("Details")
+        } else {
+            assertEquals(nextBounds, next.getUnclippedBoundsInRoot())
+            assertEquals(menuBounds, menu.getUnclippedBoundsInRoot())
+            assertEquals(filesBounds, files.getUnclippedBoundsInRoot())
+        }
+        val stale =
+            checkNotNull(control.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        val switch = checkNotNull(next.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        compose.runOnUiThread {
+            assertTrue(switch())
+            assertTrue(stale())
+        }
+        flush()
+        assertEquals("s2", selected)
+        assertEquals(1, fake.timelineCalls().count { it == "timeline.subscribe s2" })
+        tag("choice-0").assertIsDisplayed()
+        control.assertDoesNotExist()
     }
 
     @Test

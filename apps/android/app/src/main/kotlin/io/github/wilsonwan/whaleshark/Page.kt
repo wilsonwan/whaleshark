@@ -181,12 +181,13 @@ internal fun Header(
     leading: (@Composable () -> Unit)? = null,
     detail: (@Composable () -> Unit)? = null,
     menuFocus: FocusRequester? = null,
+    compactActions: Boolean = false,
 ) {
     Row(
         Modifier.fillMaxWidth()
             .heightIn(min = headerHeight)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        Arrangement.spacedBy(8.dp),
+            .padding(horizontal = if (compactActions) 6.dp else 12.dp, vertical = 8.dp),
+        Arrangement.spacedBy(if (compactActions) 4.dp else 8.dp),
         Alignment.CenterVertically,
     ) {
         if (search != null) SearchField(search, Modifier.weight(1f))
@@ -197,7 +198,7 @@ internal fun Header(
                 ProvideTextStyle(MaterialTheme.typography.titleLarge) {
                     ConnectionIcon(icon, Modifier.padding(start = 4.dp))
                 }
-            Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+            Column(Modifier.weight(1f).padding(horizontal = if (compactActions) 2.dp else 4.dp)) {
                 Text(
                     title.orEmpty(),
                     if (title == null) Modifier else Modifier.semantics { heading() },
@@ -401,10 +402,21 @@ internal fun Page(
     search: HeaderSearch? = null,
     detail: (@Composable () -> Unit)? = null,
     menuFocus: FocusRequester? = null,
+    compactActions: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier.fillMaxSize()) {
-        Header(title, back, menu, icon, actions, search, detail = detail, menuFocus = menuFocus)
+        Header(
+            title,
+            back,
+            menu,
+            icon,
+            actions,
+            search,
+            detail = detail,
+            menuFocus = menuFocus,
+            compactActions = compactActions,
+        )
         Panel(content = content)
     }
 }

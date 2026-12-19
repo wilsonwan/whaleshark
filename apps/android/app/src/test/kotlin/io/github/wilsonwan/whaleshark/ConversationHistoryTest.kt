@@ -21,6 +21,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -202,8 +203,18 @@ class ConversationHistoryTest : ConversationFixture() {
         assertEquals(2, machine.calls.count { it.method == "timeline.subscribe" })
     }
 
+    @Test fun followingThresholdCountsAppendsButNotRevisions() = checkJumpBadge(large = false)
+
     @Test
-    fun followingThresholdCountsAppendsButNotRevisions() = runTest {
+    @Config(qualifiers = "w320dp-h700dp-420dpi")
+    fun largeTextKeepsTheExactCountAccessibleWithoutCoveringTheArrow() =
+        checkJumpBadge(large = true)
+
+    private fun checkJumpBadge(large: Boolean) = runTest {
+        if (large) {
+            RuntimeEnvironment.setFontScale(2f)
+            compose.activityRule.scenario.recreate()
+        }
         val machine = open(40)
         await(hasText("message 40"))
         fun up(dp: Int) {
@@ -222,19 +233,38 @@ class ConversationHistoryTest : ConversationFixture() {
         val control =
             jump()
                 .assertIsDisplayed()
+                .assertWidthIsEqualTo(48.dp)
+                .assertHeightIsEqualTo(48.dp)
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
                 .getUnclippedBoundsInRoot()
         val list = timeline.getUnclippedBoundsInRoot()
-        assertTrue(control.left > (list.left + list.right) / 2)
-        assertTrue(control.right <= list.right)
+        assertTrue(control.bottom <= list.top)
+        fun checkBadge(label: String) {
+            val badge = compose.onNodeWithTag("jump-badge", useUnmergedTree = true)
+            val bounds = badge.getUnclippedBoundsInRoot()
+            assertTrue(bounds.bottom <= control.top + (touchTarget - iconSize) / 2)
+            assertTrue(bounds.top >= 0.dp && bounds.right <= control.right)
+            val count = compose.onNodeWithText(label, useUnmergedTree = true)
+            if (large) {
+                count.assertDoesNotExist()
+                badge.assertWidthIsEqualTo(9.dp).assertHeightIsEqualTo(9.dp)
+            } else count.assertIsDisplayed()
+        }
         val before = text("message 39").getUnclippedBoundsInRoot().top
         machine.publish("s", row(41, 42), row(43))
         settle()
         await(hasContentDescription("Jump to latest, 1 new"))
         assertEquals(control, jump(1).getUnclippedBoundsInRoot())
+        checkBadge("1")
         assertEquals(before, text("message 39").getUnclippedBoundsInRoot().top)
-        jump(1).performClick()
-        text("message 43").assertIsDisplayed()
+        machine.publish("s", *(44..143).map { row(it) }.toTypedArray())
+        settle()
+        await(hasContentDescription("Jump to latest, 101 new"))
+        assertEquals(control, jump(101).getUnclippedBoundsInRoot())
+        checkBadge("99+")
+        assertEquals(control, jump(101).assertHasClickAction().getBoundsInRoot())
+        jump(101).performTouchInput { click(center.copy(y = height - 3f)) }
+        text("message 143").assertIsDisplayed()
         compose.onNodeWithTag("jump-latest").assertDoesNotExist()
     }
 
@@ -275,8 +305,11 @@ class ConversationHistoryTest : ConversationFixture() {
         assertTrue(store.snapshot.value.detached)
         await(hasContentDescription("Jump to latest"))
         machine.drop()
+        settle()
+        jump().assertIsDisplayed().assertIsNotEnabled()
         machine.connect()
         settle()
+        jump().assertIsEnabled()
         text("Not up to date").assertDoesNotExist()
         timeline.performScrollToKey("u1000")
         jump().performClick()
@@ -362,8 +395,12 @@ class ConversationHistoryTest : ConversationFixture() {
         jump().assertIsDisplayed()
     }
 
+    @Test fun followsAnOpenCommandsOutputOnlyAtTheBottom() = checkStreamingOutput("first")
+
     @Test
-    fun followsAnOpenCommandsOutputOnlyAtTheBottom() = runTest {
+    fun followsTheFirstOutputThatArrivesAfterOpeningAnEmptyCommand() = checkStreamingOutput("")
+
+    private fun checkStreamingOutput(initial: String) = runTest {
         val machine = open(0)
         fun command(rev: Int, output: String) = buildJsonObject {
             put("id", "cmd")
@@ -382,11 +419,11 @@ class ConversationHistoryTest : ConversationFixture() {
             }
         }
         await(hasText("No messages yet."))
-        machine.publish("s", command(1, "first"))
+        machine.publish("s", command(1, initial))
         settle()
         await(hasTestTag("disclosure"))
         compose.onNodeWithTag("disclosure").performClick()
-        await(hasText("first"))
+        await(hasText(initial.ifEmpty { "test" }))
         val output = (1..100).joinToString("\n")
         machine.publish("s", command(2, output))
         settle()
@@ -446,21 +483,44 @@ class ConversationHistoryTest : ConversationFixture() {
         assertEquals(1, machine.calls.count { it.method == "timeline.subscribe" })
     }
 
-    private fun command(index: Int, status: String = "done") = buildJsonObject {
-        put("id", "c$index")
-        put("seq", index)
-        put("rev", index)
-        put("time", 1)
-        put("kind", "tool")
-        put("status", status)
-        put("duration", JsonNull)
-        putJsonObject("tool") {
-            put("kind", "command")
-            put("command", "step $index")
-            put("output", "")
-            put("outputTruncated", false)
-            put("exitCode", JsonNull)
+    private fun command(index: Int, status: String = "done", output: String = "") =
+        buildJsonObject {
+            put("id", "c$index")
+            put("seq", index)
+            put("rev", index)
+            put("time", 1)
+            put("kind", "tool")
+            put("status", status)
+            put("duration", JsonNull)
+            putJsonObject("tool") {
+                put("kind", "command")
+                put("command", "step $index")
+                put("output", output)
+                put("outputTruncated", false)
+                put("exitCode", JsonNull)
+            }
         }
+
+    @Test
+    fun openingLongOutputKeepsThePressedRowAndReadingAreaInPlace() = runTest {
+        val output = (1..20).joinToString("\n") { "Long output line $it " + "x".repeat(75) }
+        open(38, rowAt = { if (it == 34) command(it, output = output) else row(it) })
+        await(hasText("message 38"))
+        val button = compose.onNodeWithTag("disclosure")
+        val row = button.assertIsDisplayed().getUnclippedBoundsInRoot()
+        val history = timeline.getUnclippedBoundsInRoot()
+        val composer = compose.onNodeWithTag("message").getUnclippedBoundsInRoot()
+        compose.onNodeWithTag("jump-latest").assertDoesNotExist()
+        button.performClick()
+        await(hasText(output))
+        assertEquals(row, button.getUnclippedBoundsInRoot())
+        jump().assertIsDisplayed()
+        assertTrue(jump().getUnclippedBoundsInRoot().bottom <= history.top)
+        assertEquals(history, timeline.getUnclippedBoundsInRoot())
+        assertEquals(composer, compose.onNodeWithTag("message").getUnclippedBoundsInRoot())
+        button.performClick()
+        compose.onNodeWithTag("jump-latest").assertDoesNotExist()
+        assertEquals(row, button.getUnclippedBoundsInRoot())
     }
 
     @Test
