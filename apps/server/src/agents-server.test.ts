@@ -30,6 +30,7 @@ const codexRow = {
   name: "Codex",
   setup: expect.objectContaining({ install: expect.any(Object) }),
   tools: true,
+  canWriteTitles: false,
   permissionModes: ["ask", "accept-edits", "auto", "full-access"].map((mode) => ({
     mode,
     enforcedBy: "agent",
@@ -72,6 +73,7 @@ describe("agents.list on one server", () => {
         id: "fake",
         name: expect.any(String),
         tools: true,
+        canWriteTitles: true,
         permissionModes: [
           { mode: "ask", enforcedBy: "agent" },
           { mode: "accept-edits", enforcedBy: "agent" },
@@ -119,6 +121,7 @@ describe("agents.list on one server", () => {
           audio: false,
           commands: true,
         },
+        canWriteTitles: true,
         state: "ready",
         version: standInVersion,
         message: null,
@@ -147,6 +150,7 @@ describe("Claude Code signed out", () => {
       expect.objectContaining({
         id: "claudecode",
         permissionModes: claudeCodeModes,
+        canWriteTitles: true,
         state: "signed-out",
         version: standInVersion,
         message: signedOutMessage,
@@ -233,6 +237,7 @@ describe("the production server on a machine with Codex and without Claude Code"
           audio: false,
           commands: true,
         },
+        canWriteTitles: true,
         state: "missing",
         version: null,
         message: expect.stringContaining("not installed"),
@@ -244,6 +249,7 @@ describe("the production server on a machine with Codex and without Claude Code"
         name: "OpenCode",
         setup: expect.objectContaining({ install: expect.any(Object) }),
         tools: false,
+        canWriteTitles: false,
         permissionModes: [
           { mode: "ask", enforcedBy: "agent" },
           { mode: "accept-edits", enforcedBy: "agent" },

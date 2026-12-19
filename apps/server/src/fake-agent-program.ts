@@ -20,7 +20,12 @@ if (sessionId === "--title" || sessionId === "--pull-request" || sessionId === "
   if (typeof line !== "string") process.exit(1);
   const text: unknown = JSON.parse(line);
   if (typeof text !== "string") process.exit(1);
-  const title = await testTitle(process.argv[3], text, { model: process.argv[4] }, sessionId);
+  const title = await testTitle(
+    process.argv[3],
+    text,
+    { model: process.argv[4], thinkingLevel: process.argv[5] || undefined },
+    sessionId,
+  );
   await new Promise<void>((resolve) => process.stdout.write(title, () => resolve()));
   process.exit(0);
 }

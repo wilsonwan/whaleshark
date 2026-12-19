@@ -494,6 +494,7 @@ async function answerTitle(prompt: string): Promise<void> {
     {
       ...(knownTitle ? { instructions: titleInstructions } : { isolated }),
       model: currentModel,
+      effort: currentEffort,
       tools: argumentValue("--tools"),
       maxTurns: argumentValue("--max-turns"),
       safeMode: writingTitle,

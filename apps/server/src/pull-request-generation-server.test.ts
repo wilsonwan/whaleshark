@@ -53,6 +53,36 @@ const plain = {
   generated: false,
 };
 
+test.each(["running", "stopped"])(
+  "a %s session gets a plain suggestion when the comparison contains a stored variable",
+  async (state) => {
+    const { env } = branch();
+    const server = await start("titles-normal", env);
+    const client = await connect();
+    const project = await addProject(client);
+    await client.client.call("agents.setSecret", {
+      agent: "fake",
+      name: "TEST_VARIABLE",
+      value: "private-diff-marker",
+    });
+    const session = await startSession(client, "fake", project);
+    await client.client.call("sessions.rename", { session, title: "Working" });
+    expect(await turn(client, session, "First message")).toBe("done");
+    if (state === "stopped") {
+      await client.client.call("sessions.archive", { session, archived: true });
+      await client.client.call("sessions.archive", { session, archived: false });
+    }
+    await client.client.call("settings.update", {
+      titleWriter: { agent: "claudecode", model: null, thinkingLevel: null },
+    });
+    expect(await client.client.call("pullRequests.generate", { session, ...params })).toEqual(
+      plain,
+    );
+    await stop(server);
+    expect(calls()).toHaveLength(0);
+  },
+);
+
 test("the isolated agents give an answer without publishing or logging input", async () => {
   const { env, gh } = branch();
   const server = await start("titles-normal", env);

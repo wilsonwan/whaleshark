@@ -121,6 +121,18 @@ test("fixed arguments and setup are bounded by their UTF-8 JSON and cannot conta
   }
 });
 
+test("a title can select a listed model and level for one call", async () => {
+  const adapter = agent();
+  const write = adapter.title!.bind(adapter);
+  const job = options();
+  await expect(write({ ...job, model: "missing" })).rejects.toThrow();
+  await expect(write({ ...job, model: "one", thinkingLevel: "missing" })).rejects.toThrow();
+  expect(await write({ ...job, model: "one", thinkingLevel: "low" })).toBe("Repair the pipeline");
+  expect(reports().filter((row) => row.event === "prompt")).toEqual([
+    expect.objectContaining({ model: "one", level: "low" }),
+  ]);
+});
+
 test("only the private process receives the verified setup and a single quoted, bounded prompt", async () => {
   const titleModel = { model: "two", level: "medium" };
   const titleSetup = { args: ["--isolated-title"], settings: { _meta: { isolate: true } } };

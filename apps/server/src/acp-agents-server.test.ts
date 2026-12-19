@@ -86,6 +86,7 @@ function listing(
       },
     }),
     tools: false,
+    canWriteTitles: false,
     permissionModes: [
       ...(hooks === antigravity
         ? [

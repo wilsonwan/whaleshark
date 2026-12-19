@@ -76,6 +76,7 @@ export function useWorktreeScene(): void {
 
 export interface SceneOptions {
   branchName?: AgentAdapter["branchName"];
+  writer?: AgentAdapter;
   grant?: boolean;
   db?: DatabaseSync;
   environment?: GitEnvironment;
@@ -107,6 +108,7 @@ export async function open(options: SceneOptions = {}) {
         ...(options.grant && { tools: "http" }),
         ...(options.branchName && { branchName: options.branchName }),
       },
+      ...(options.writer ? [options.writer] : []),
     ],
     grant: options.grant
       ? () => ({

@@ -88,6 +88,7 @@ const defaultSettings = {
   defaultPermissionMode: "full-access",
   defaultProjectTrust: "ask",
   newSessionAgent: null,
+  titleWriter: null,
   worktreeFolder: null,
   branchPrefix: "ws/",
   branchNaming: "prefix",

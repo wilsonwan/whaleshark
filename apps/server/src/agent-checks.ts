@@ -84,6 +84,7 @@ export class AgentChecks {
           version: check.version,
           message: "message" in check ? check.message : null,
           tools: adapter.tools !== undefined,
+          canWriteTitles: adapter.title !== undefined,
           ...(adapter.setup && {
             setup: setupOffer(adapter.setup, await this.#options.environment()),
           }),

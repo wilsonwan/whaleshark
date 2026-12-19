@@ -83,6 +83,12 @@ const readInput = z.preprocess(
 
 const toolModelId = modelIdSchema.meta({ maxLength: maxModelIdLength });
 
+const toolAgent = z.strictObject({
+  ...newSessionAgentSchema.shape,
+  model: toolModelId.nullable(),
+  thinkingLevel: thinkingLevelIdSchema.meta({ maxLength: maxThinkingLevelIdLength }).nullable(),
+});
+
 const values = z
   .strictObject({
     ...settingsUpdateParamsSchema.shape,
@@ -95,16 +101,8 @@ const values = z
       .optional(),
     displayName: displayNameSchema.meta({ maxLength: maxDisplayNameLength }).optional(),
     displayIcon: displayIconSchema.meta({ maxLength: maxMachineIconLength }).optional(),
-    newSessionAgent: z
-      .strictObject({
-        ...newSessionAgentSchema.shape,
-        model: modelIdSchema.meta({ maxLength: maxModelIdLength }).nullable(),
-        thinkingLevel: thinkingLevelIdSchema
-          .meta({ maxLength: maxThinkingLevelIdLength })
-          .nullable(),
-      })
-      .nullable()
-      .optional(),
+    newSessionAgent: toolAgent.nullable().optional(),
+    titleWriter: toolAgent.omit({ fast: true }).nullable().optional(),
     worktreeFolder: worktreeFolderSchema.meta({ maxLength: maxPathLength }).nullable().optional(),
     priceOverrides: z
       .array(

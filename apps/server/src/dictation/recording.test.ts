@@ -675,7 +675,7 @@ function withCleanUp(safe = () => true) {
     liveText: true,
     cleanUp: {
       entries: [{ term: "Vite" }],
-      writer: {
+      writer: () => ({
         safe,
         submit: (text, sent, signal, complete) => {
           const skip = () => complete("skipped");
@@ -690,7 +690,7 @@ function withCleanUp(safe = () => true) {
             },
           });
         },
-      },
+      }),
     },
   });
   world.hold.text = () => "vight";
