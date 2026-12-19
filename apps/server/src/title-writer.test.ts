@@ -234,6 +234,73 @@ test.each(["agent", "project"])(
   },
 );
 
+function heldCheck() {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const check = vi.fn(async () => {
+    await gate;
+    return { state: "ready" as const, version: null };
+  });
+  return { check, release };
+}
+
+test("a different writer never receives text made secret after the title was queued", async () => {
+  const { check, release } = heldCheck();
+  const title = vi.fn(async () => "Other answer");
+  const h = await setup({ ...testAdapter("fake").adapter, check, title });
+  await h.set(defaults);
+  const session = await h.start();
+  const value = "new-synthetic-value";
+  h.sessions.send({ session, text: value });
+  try {
+    await expect.poll(() => check.mock.calls.length).toBe(1);
+    await h.handlers["projects.setSecret"](
+      { project: h.project, name: "TEST_VARIABLE", value },
+      h.call,
+    );
+  } finally {
+    release();
+  }
+  await expect
+    .poll(() =>
+      h.logs.some((line) => line.includes(`could not write the title of session ${session}`)),
+    )
+    .toBe(true);
+  expect(title).not.toHaveBeenCalled();
+  expect(h.title(session)).toBe(value);
+});
+
+test("cancelling a piece frees the clean-up slot while its writer check is pending", async () => {
+  const { check, release } = heldCheck();
+  const cleanUp = vi.fn(async () => "Other answer");
+  const h = await setup(
+    { ...testAdapter("fake").adapter, check, title: cleanUp, cleanUp },
+    {
+      cleanUp: async () => "Own answer",
+    },
+  );
+  await h.set(defaults);
+  const controller = new AbortController();
+  const first = vi.fn();
+  h.sessions.dictationWriter("test")!.submit("First", h.clock.now(), controller.signal, first);
+  try {
+    await expect.poll(() => check.mock.calls.length).toBe(1);
+    await h.set(null);
+    const next = vi.fn();
+    h.sessions
+      .dictationWriter("test")!
+      .submit("Next", h.clock.now(), new AbortController().signal, next);
+    controller.abort();
+    expect(first).toHaveBeenCalledWith("skipped");
+    await expect.poll(() => next.mock.calls).toEqual([[{ answer: "Own answer" }]]);
+    expect(cleanUp).not.toHaveBeenCalled();
+  } finally {
+    release();
+  }
+});
+
 test("only a known title adapter is selectable and missing operations never fall back", async () => {
   const own = vi.fn(async () => "Fallback");
   const h = await setup(

@@ -473,6 +473,7 @@ export const entityKinds = {
       defaultProjectTrust: projectTrustReadSchema,
       /** Null while none is set. Absent from older servers. */
       newSessionAgent: newSessionAgentSchema.nullable().optional(),
+      /** Null while none is set. Absent from older servers. */
       titleWriter: titleWriterSchema.nullable().optional(),
       /** The folder new worktrees go into, or null for the default. Absent from older servers. */
       worktreeFolder: boundedText(maxPathLength).nullable().optional(),

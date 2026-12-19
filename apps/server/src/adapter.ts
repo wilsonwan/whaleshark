@@ -170,7 +170,9 @@ export interface AdapterOpenOptions {
    * adapter resumes that conversation; without, it starts a new one.
    */
   reference: string | undefined;
+  /** Set at creation to suppress the agent's own title generation. */
   initialTitle?: string;
+  /** Report only the first written title, even if it arrives after the first turn. */
   acceptTitle?: (title: string) => void;
   /** Present only for an adapter that declares `tools`. */
   tools?: AdapterTools;
