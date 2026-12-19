@@ -43,7 +43,7 @@ All changes in this repository are made by AI coding agents. This file is the ro
 - Keep each pull request to one change that is complete by itself. If it has an issue, link it with `Closes #<number>`.
 - Write commit and pull request titles as a plain sentence in the imperative.
 - Add no attribution or co-author lines to commits or pull requests.
-- The description says what was asked for and why, what changed, which open details you decided and why, what you ran to verify the change, and anything left undone.
+- The description follows `.github/pull_request_template.md`. Fill in every section. Write `N/A` or `None` where a section does not apply. Tick only the checklist items that are true.
 
 ## Conventions
 
