@@ -44,6 +44,7 @@ All changes in this repository are made by AI coding agents. This file is the ro
 - Write commit and pull request titles as a plain sentence in the imperative.
 - Add no attribution or co-author lines to commits or pull requests.
 - The description follows `.github/pull_request_template.md`. Fill in every section. Write `N/A` or `None` where a section does not apply. Tick only the checklist items that are true.
+- Attach images and recordings with `--attach` on `gh pr create` or `gh pr edit`. In the description, use each file's local path, for example `![before](./before.png)` in the Before and After table. `gh` replaces the path with the uploaded address. Never commit these files.
 
 ## Conventions
 
