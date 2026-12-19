@@ -320,6 +320,17 @@ class SessionExamplesTest {
                     )
             "notifications.subscribe" -> subscribeNotifications()
             "titleApi.state" -> titleApiState()
+            "titleApi.setKey" ->
+                setTitleKey(TitleEndpoint(p.str("kind"), p.str("address")), p.str("key"))
+            "titleApi.removeKey" -> removeTitleKey()
+            "titleApi.check" ->
+                checkTitleApi(
+                    p["endpoint"]?.jsonObject?.let {
+                        TitleEndpoint(it.str("kind"), it.str("address"))
+                    },
+                    p["key"]?.jsonPrimitive?.contentOrNull,
+                    p["key"] == JsonNull,
+                )
             "agents.list" -> listAgents()
             "agents.setupStart" ->
                 setupStart(
@@ -594,6 +605,9 @@ class SessionExamplesTest {
                 "projects.remove",
                 "settings.update",
                 "titleApi.state",
+                "titleApi.setKey",
+                "titleApi.removeKey",
+                "titleApi.check",
                 "mcp.update",
                 "sessions.setModel",
                 "sessions.compact",
@@ -787,7 +801,10 @@ class SessionExamplesTest {
                             compareFields(raw["pages"], result)
                             continue
                         }
-                        if (method == SessionMethods.models) {
+                        if (
+                            method == SessionMethods.models ||
+                                method == SessionMethods.checkTitleApi
+                        ) {
                             compareFields(raw["models"], result)
                             continue
                         }
@@ -1078,6 +1095,7 @@ private val changeKeys =
         "defaultProjectTrust",
         "newSessionAgent",
         "titleWriter",
+        "titleApi",
         "branchPrefix",
         "branchNaming",
         "branchInstructions",
@@ -1103,6 +1121,8 @@ private fun settingsChange(p: JsonObject): SettingsChange? {
                 ProjectTrust.entries.first { it.wire == wire }
             },
         titleWriter = p["titleWriter"]?.let { readTitleWriter(it, "titleWriter") },
+        titleApi = p["titleApi"]?.let { readTitleApi(it, "titleApi") },
+        clearTitleApi = p["titleApi"] == JsonNull,
         newSessionAgent =
             (agent as? JsonObject)?.let {
                 NewSessionAgent(

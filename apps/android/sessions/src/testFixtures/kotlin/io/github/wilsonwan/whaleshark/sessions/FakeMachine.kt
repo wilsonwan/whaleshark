@@ -202,6 +202,7 @@ class FakeMachine(
     }
 
     var titleKeySet = false
+    var titleModels = listOf("swift", "swift-mini", "swift-large")
 
     private val mutableState = MutableStateFlow<MachineState>(MachineState.Idle)
     override val state = mutableState.asStateFlow()
@@ -235,6 +236,13 @@ class FakeMachine(
     var inspectSecret: (JsonElement) -> Unit = {}
 
     private fun record(message: Request): Request {
+        if (message.method == "titleApi.check" || message.method == "titleApi.setKey") {
+            val params = message.params.jsonObject
+            val key = params["key"] ?: return message
+            if (key == JsonNull) return message
+            inspectSecret(key)
+            return message.copy(params = params.updated { put("key", "[redacted]") })
+        }
         if (message.method != "sessions.answer") return message
         val params = message.params.jsonObject
         val answer = params.getValue("answer").jsonObject
@@ -653,6 +661,17 @@ class FakeMachine(
                     }
                 )
             }
+            "titleApi.check" ->
+                return ok(
+                    buildJsonObject {
+                        put("models", JsonArray(titleModels.map { JsonPrimitive(it) }))
+                    }
+                )
+            "titleApi.setKey",
+            "titleApi.removeKey" -> {
+                titleKeySet = call.method == "titleApi.setKey"
+                return ok()
+            }
             "titleApi.state" -> {
                 val settings = entries[EntityKey("settings", "machine")]?.get("data") as? JsonObject
                 val api = settings?.get("titleApi") as? JsonObject
@@ -670,6 +689,16 @@ class FakeMachine(
                 val key = EntityKey("settings", "machine")
                 val stored = entries[key] ?: return ok()
                 val data = stored.getValue("data").jsonObject
+                if ("titleApi" in params) {
+                    val before = data["titleApi"] as? JsonObject
+                    val after = params["titleApi"] as? JsonObject
+                    if (
+                        after == null ||
+                            before?.get("kind") != after["kind"] ||
+                            before?.get("address") != after["address"]
+                    )
+                        titleKeySet = false
+                }
                 change(stored.updated { put("data", JsonObject(data + params)) })
                 return ok()
             }

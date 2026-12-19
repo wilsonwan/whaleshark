@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
+import io.github.wilsonwan.whaleshark.protocol.TitleEndpoint
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.launch
 
@@ -15,6 +16,8 @@ import kotlinx.coroutines.launch
 internal class ServerSettings(private val machine: MachineSessions) {
     /** The MCP servers being turned on or off. */
     val switching = mutableStateSetOf<String>()
+
+    var removedTitleKey by mutableStateOf<TitleEndpoint?>(null)
 
     private var saves by mutableIntStateOf(0)
     val saving: Boolean

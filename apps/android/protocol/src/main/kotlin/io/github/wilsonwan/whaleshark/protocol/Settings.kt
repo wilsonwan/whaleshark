@@ -27,7 +27,38 @@ sealed interface TitleWriter {
         TitleWriter
 }
 
-data class TitleApi(val kind: String, val address: String, val model: String)
+data class TitleEndpoint(val kind: String, val address: String) {
+    internal fun json() = buildJsonObject {
+        put("kind", kind)
+        put("address", address)
+    }
+}
+
+data class TitleApi(val kind: String, val address: String, val model: String) {
+    val endpoint
+        get() = TitleEndpoint(kind, address)
+}
+
+fun setTitleKey(endpoint: TitleEndpoint, key: String) =
+    SessionCall(
+        SessionMethods.setTitleKey,
+        buildJsonObject {
+            put("kind", endpoint.kind)
+            put("address", endpoint.address)
+            put("key", key)
+        },
+    )
+
+fun removeTitleKey() = SessionCall(SessionMethods.removeTitleKey, JsonObject(emptyMap()))
+
+fun checkTitleApi(endpoint: TitleEndpoint?, key: String?, withoutKey: Boolean) =
+    SessionCall(
+        SessionMethods.checkTitleApi,
+        buildJsonObject {
+            endpoint?.let { put("endpoint", it.json()) }
+            if (withoutKey) put("key", JsonNull) else key?.let { put("key", it) }
+        },
+    )
 
 data class TitleApiState(val keySet: Boolean, val canWriteTitles: Boolean)
 
@@ -94,6 +125,8 @@ data class SettingsChange(
     val newSessionAgent: NewSessionAgent? = null,
     val clearNewSessionAgent: Boolean = false,
     val titleWriter: TitleWriter? = null,
+    val titleApi: TitleApi? = null,
+    val clearTitleApi: Boolean = false,
     val branchPrefix: String? = null,
     val branchNaming: BranchNaming? = null,
     val branchInstructions: String? = null,
@@ -117,6 +150,17 @@ data class SettingsChange(
                     put("model", it.model)
                     put("thinkingLevel", it.model?.let { _ -> it.thinkingLevel })
                     put("fast", it.model != null && it.fast)
+                },
+            )
+        }
+        if (clearTitleApi) put("titleApi", JsonNull)
+        titleApi?.let {
+            put(
+                "titleApi",
+                buildJsonObject {
+                    put("kind", it.kind)
+                    put("address", it.address)
+                    put("model", it.model)
                 },
             )
         }
@@ -151,6 +195,7 @@ data class SettingsChange(
 /** Fails when [change] changes nothing or holds a value the server would refuse. */
 fun changeSettings(change: SettingsChange): SessionCall<Unit> {
     val params = change.json()
+    require(!(change.clearTitleApi && change.titleApi != null))
     require(params.isNotEmpty()) { "expected at least one setting" }
     require(!(change.clearNewSessionAgent && change.newSessionAgent != null))
     change.worktreeIdleDays?.let { require(it in 1..365) }
