@@ -116,7 +116,16 @@ export class OpenCodeMcp {
   }
 
   interrupt() {
-    if (this.#grant) this.#fail();
+    if (this.#pending && this.#grant) this.#fail();
+  }
+
+  checkConfiguration(config: unknown) {
+    if (!this.#actions.length) return;
+    try {
+      if (configured(config)) this.#fail();
+    } catch {
+      this.#fail();
+    }
   }
 
   shutdown() {

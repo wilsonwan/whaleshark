@@ -370,6 +370,145 @@ function grant() {
   };
 }
 
+function preparingTools() {
+  const tools = grant();
+  const requests: (Rule[] | "prompt")[] = [];
+  const state = {
+    puts: 0,
+    config: [] as unknown[],
+    hold: undefined as ReturnType<typeof pendingReply> | undefined,
+  };
+  const connection = transport({
+    tools,
+    route(path, init) {
+      if (path === "/mcp")
+        return Response.json({
+          data: state.puts ? [{ name: "whaleshark", status: { status: "connected" } }] : [],
+        });
+      if (path === "/config") return Response.json(state.config);
+      if (init.method === "PUT") {
+        state.puts++;
+        return new Response(null, { status: 204 });
+      }
+      if (path === "/session" || init.method === "PATCH") {
+        requests.push((JSON.parse(init.body as string) as { permissions: Rule[] }).permissions);
+        if (state.hold) return state.hold.promise;
+      }
+      if (path.endsWith("/prompt")) requests.push("prompt");
+      return;
+    },
+  });
+  const finish = async () => {
+    connection.begin();
+    connection.send("session.execution.succeeded");
+    await waitFor(() => expect(connection.events.at(-1)?.type).toBe("turn-ended"));
+  };
+  return { ...connection, tools, state, requests, finish };
+}
+
+const askAll = [{ action: "*", resource: "*", effect: "ask" }];
+const withTools = [
+  ...askAll,
+  ...["whaleshark_show_message", "whaleshark_terminal_read"].map((action) => ({
+    action,
+    resource: "*",
+    effect: "allow",
+  })),
+];
+
+test.each([
+  ["whaleshark.other", false],
+  ["whaleshark", true],
+] as const)("an empty runtime list does not hide configured %s", async (name, disabled) => {
+  const { session, state, requests, tools, events, finish } = preparingTools();
+  state.config = [{ type: "document", info: { mcp: { servers: { [name]: { disabled } } } } }];
+  await session.setMode("ask");
+  for (const text of ["first", "next"]) {
+    await session.startTurn(text);
+    await finish();
+  }
+  expect(state.puts).toBe(0);
+  expect(tools.release).toHaveBeenCalledOnce();
+  expect(requests).toEqual([askAll, "prompt", askAll, "prompt"]);
+  expect(events.filter((event) => event.type === "item-added")).toMatchObject([
+    {
+      content: {
+        kind: "notice",
+        text: "OpenCode did not take Whaleshark's tools in this session. A server named whaleshark is already configured.",
+      },
+    },
+  ]);
+  await session.close();
+});
+
+test("a configured clash discovered only in the next rules document ends the grant", async () => {
+  const { session, state, requests, tools, events, finish } = preparingTools();
+  await session.setMode("ask");
+  await session.startTurn("first");
+  await finish();
+  state.config = [
+    { type: "document", info: { mcp: { servers: { "whaleshark.other": { disabled: true } } } } },
+  ];
+  await session.startTurn("next");
+  await finish();
+  expect(state.puts).toBe(1);
+  expect(tools.release).toHaveBeenCalledOnce();
+  expect(requests).toEqual([withTools, "prompt", askAll, "prompt"]);
+  expect(events.filter((event) => event.type === "item-added")).toMatchObject([
+    { content: { kind: "notice", text: "OpenCode dropped Whaleshark's tools in this session." } },
+  ]);
+  await session.close();
+});
+
+test("shutdown during a held permissions patch removes the allows before the prompt", async () => {
+  const { session, state, requests, tools, send, finish } = preparingTools();
+  await session.setMode("ask");
+  await session.startTurn("first");
+  await finish();
+  requests.length = 0;
+  const held = (state.hold = pendingReply());
+  const next = session.startTurn("next");
+  await waitFor(() => expect(requests).toEqual([withTools]));
+  send("location.shutdown", {});
+  await waitFor(() => expect(tools.release).toHaveBeenCalledOnce());
+  state.hold = undefined;
+  held.resolve(new Response(null, { status: 204 }));
+  await next;
+  expect(requests).toEqual([withTools, askAll, "prompt"]);
+  await finish();
+  await session.close();
+});
+
+test("an interrupt before preparation keeps the grant for the next turn", async () => {
+  const { session, state, requests, tools, finish } = preparingTools();
+  await session.setMode("ask");
+  const first = session.startTurn("stopped");
+  session.interrupt();
+  await first;
+  expect(state.puts).toBe(0);
+  expect(requests).toEqual([]);
+  expect(tools.release).not.toHaveBeenCalled();
+  await session.startTurn("next");
+  await finish();
+  expect(state.puts).toBe(1);
+  expect(requests).toEqual([withTools, "prompt"]);
+  await session.close();
+});
+
+test("stderr marks withheld lines and does not print either piece of a split token", () => {
+  const { http, raw } = setup();
+  const { token } = grant();
+  http.protect(token);
+  http.stderr("stderr: first " + token.slice(0, 19));
+  http.stderr("stderr: " + token.slice(19) + "!");
+  http.stderr("stderr: \\u0041");
+  http.stderr("stderr: ordinary.");
+  expect(raw).toEqual([
+    ...Array(3).fill("stderr: (a line was withheld to protect credentials)"),
+    "stderr: ordinary.",
+  ]);
+});
+
 test("the private PUT is authenticated separately and a pending registration shares one 30 second deadline", async () => {
   const { http, raw, logs, clock, open, credential, events } = setup();
   const tools = grant();

@@ -47,10 +47,14 @@ export async function startOpenCode(
   signal: AbortSignal,
   tools = false,
 ): Promise<PrivateServer> {
+  const config = tools && idleConfig(open.env.OPENCODE_CONFIG_CONTENT);
+  if (tools && !config)
+    open.log(
+      "OpenCode's inline settings could not be read. Whaleshark could not disable idle eviction.",
+    );
   for (let attempt = 1; ; attempt++) {
     const password = randomBytes(32).toString("base64url");
     const scrub = passwordFilter(password);
-    const config = tools && idleConfig(open.env.OPENCODE_CONFIG_CONTENT);
     let resolve!: (address: string) => void;
     let reject!: (error: Error) => void;
     const address = new Promise<string>((accept, fail) => {

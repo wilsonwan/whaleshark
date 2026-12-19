@@ -268,6 +268,10 @@ export class OpenCodeSession {
 
   async #rules(mode: PermissionMode) {
     const config = mode === "full-access" ? undefined : await this.#server.http.get("/config");
+    if (mode !== "full-access") {
+      this.#mcp.checkConfiguration(config);
+      if (this.#turn && !this.#turn.stopping && !this.#turn.settling) this.#mcp.notify();
+    }
     const actions = this.#mcp.actions;
     this.#applied = actions;
     return permissions(mode, config, home(this.#open.env), actions);
@@ -476,6 +480,7 @@ export class OpenCodeSession {
   }
 
   async #prepare(): Promise<void> {
+    if (this.closed || this.#turn?.stopping) return;
     await this.#mcp.check(this.#server.http);
     if (this.closed || this.#turn?.stopping) return;
     this.#mcp.notify();
@@ -1160,20 +1165,23 @@ class OpenCodeAdapterSession implements AdapterSession {
         this.#connection = await ready;
         void this.#connection.setMode(this.#mode);
       } catch (error) {
-        this.#mcp.interrupt();
-        if (!abort.signal.aborted) throw error;
+        if (!abort.signal.aborted) {
+          this.#mcp.close();
+          throw error;
+        }
         if (!this.#closing) this.#open.report({ type: "turn-ended", outcome: "interrupted" });
         return;
       } finally {
         this.#starting = undefined;
       }
       if (this.#closing) return;
+      if (abort.signal.aborted)
+        return this.#open.report({ type: "turn-ended", outcome: "interrupted" });
     }
     return this.#connection.startTurn(text, attachments);
   }
 
   interrupt(): void {
-    if (this.#starting) this.#mcp.interrupt();
     this.#starting?.abort.abort();
     this.#connection?.interrupt();
   }

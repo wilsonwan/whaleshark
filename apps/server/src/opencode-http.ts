@@ -67,14 +67,24 @@ export class OpenCodeHttp {
     this.#filter = passwordFilter(this.#password, token);
   }
 
+  #stderrTail = "";
+
   stderr(line: string) {
     const clean = this.scrub(line);
-    if (this.#token && (clean.includes("\\u") || this.#secrets.heldTail(clean))) return;
+    const joined = this.#stderrTail + clean.replace(/^stderr: /, "");
+    const continued = this.#stderrTail && this.scrub(joined) !== joined;
+    const held = this.#token ? this.#secrets.heldTail(joined) : 0;
+    this.#stderrTail = held ? joined.slice(-held) : "";
+    if (continued || held || (this.#token && clean.includes("\\u"))) {
+      this.#open.rawLog("stderr: (a line was withheld to protect credentials)");
+      return;
+    }
     this.#open.rawLog(clean);
   }
 
   #forget() {
     if (!this.#token || this.#pending || !this.#drained) return;
+    this.#stderrTail = "";
     this.#secrets.forget(1);
     this.#token = undefined;
     this.#filter = passwordFilter(this.#password);
