@@ -16,7 +16,7 @@ import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
-import { OpenCodeMcp, registration } from "../apps/server/src/opencode-mcp.ts";
+import { configured, OpenCodeMcp, registration } from "../apps/server/src/opencode-mcp.ts";
 import { readBody } from "../apps/server/src/tools/endpoint.ts";
 import { once } from "node:events";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
@@ -951,28 +951,51 @@ async function toolsCheck() {
       );
     return code === 0 ? 0 : 1;
   }
-  let step = "checking loopback isolation";
-  try {
-    if (Object.keys(networkInterfaces()).some((name) => name !== "lo")) throw new Error();
-    step = "creating temporary folders";
-    const root = await temporaryFolder();
-    try {
-      return await isolatedToolsCheck(command, root.path, (name) => {
-        step = name;
-      });
-    } finally {
-      await root.remove().catch((error: unknown) => {
-        step = "removing temporary folders";
-        throw error;
-      });
-    }
-  } catch (error) {
-    console.log(`FAIL ${step}${error instanceof SyntaxError ? ": invalid JSON" : ""}.`);
-    return 2;
-  }
+  return runToolsSteps(
+    async (step) => {
+      step("checking loopback isolation");
+      if (Object.keys(networkInterfaces()).some((name) => name !== "lo")) throw new Error();
+      step("creating temporary folders");
+      return temporaryFolder();
+    },
+    (path, step) => isolatedToolsCheck(command, path, step),
+    console.log,
+  );
 }
 
-async function isolatedToolsCheck(command: string, root: string, step: (name: string) => void) {
+type ToolsStep = (name: string) => void;
+
+export async function runToolsSteps(
+  prepare: (step: ToolsStep) => ReturnType<typeof temporaryFolder>,
+  check: (path: string, step: ToolsStep) => Promise<number>,
+  log: (message: string) => void,
+) {
+  let current = "preparing the isolated OpenCode check";
+  const step: ToolsStep = (name) => {
+    current = name;
+  };
+  let root: Awaited<ReturnType<typeof temporaryFolder>> | undefined;
+  let result = 2;
+  const failure = (error: unknown) =>
+    log(`FAIL ${current}${error instanceof SyntaxError ? ": invalid JSON" : ""}.`);
+  try {
+    root = await prepare(step);
+    result = await check(root.path, step);
+  } catch (error) {
+    failure(error);
+  } finally {
+    step("removing temporary folders");
+    try {
+      await root?.remove();
+    } catch (error) {
+      failure(error);
+      result = 2;
+    }
+  }
+  return result;
+}
+
+async function isolatedToolsCheck(command: string, root: string, step: ToolsStep) {
   const token = randomBytes(32).toString("base64url");
   const clock = systemSessionClock;
   const folder = join(root, "project");
@@ -1092,6 +1115,8 @@ async function isolatedToolsCheck(command: string, root: string, step: (name: st
       step("registering and confirming the private MCP server");
       await mcp.check(server.http);
       if (!mcp.actions.length) throw new Error();
+      step("checking that runtime registration stays out of configuration");
+      if (configured(await server.http.get("/config"))) throw new Error();
       step("checking the authenticated initialise handshake");
       if (!received.has("initialize")) throw new Error();
       step("checking the authenticated tool list");
@@ -1111,7 +1136,7 @@ async function isolatedToolsCheck(command: string, root: string, step: (name: st
     step("checking for configuration writes and dummy credentials after restart");
     if (!(await cleanToolsStorage(root, token))) throw new Error();
     console.log(
-      "PASS private registration, bearer handshake and list, idle eviction disabled, second process, restart, configuration and dummy storage scan.",
+      "PASS private registration outside configuration, bearer handshake and list, idle eviction disabled, second process, restart, configuration and dummy storage scan.",
     );
     console.log(
       "SKIP live model and tool use, discovery during a turn, approvals and long idle observation.",

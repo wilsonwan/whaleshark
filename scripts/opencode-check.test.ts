@@ -7,6 +7,7 @@ import type { Result, TimelineItem } from "../packages/protocol/src/index.ts";
 import {
   approvalResult,
   cleanToolsStorage,
+  runToolsSteps,
   checkTurn,
   unverified,
   privateListeners,
@@ -25,6 +26,32 @@ import {
   passed,
   services,
 } from "./opencode-check.ts";
+
+test.each([true, false])(
+  "a cleanup failure retains any earlier tools check failure (failed step: %s)",
+  async (failed) => {
+    const logs: string[] = [];
+    const result = await runToolsSteps(
+      async () => ({
+        path: "unused",
+        remove: async () => {
+          throw new Error("private path");
+        },
+      }),
+      async (_, step) => {
+        step("checking registration");
+        if (failed) throw new Error("private reply");
+        return 0;
+      },
+      (message) => logs.push(message),
+    );
+    expect(result).toBe(2);
+    expect(logs).toEqual([
+      ...(failed ? ["FAIL checking registration."] : []),
+      "FAIL removing temporary folders.",
+    ]);
+  },
+);
 
 test("the isolated tools check rejects a written configuration or a dummy in a journal", async () => {
   const root = await temporaryFolder();
