@@ -172,6 +172,50 @@ test("close waits no more than one second for an interrupt", async () => {
   expect(processes.pids.size).toBe(0);
 });
 
+test("a failed startup preserves the grant and the next start disables eviction and registers once", async () => {
+  const { clock, options, events, raw, logs, processes } = setup();
+  const program = openCodeStandIn("normal", "2.5.0");
+  const adapter = openCodeAdapter({ clock, locate: () => program });
+  const release = vi.fn();
+  const session = await adapter.open({
+    ...options,
+    tools: {
+      url: "http://127.0.0.1:42001/mcp",
+      token: "t".repeat(43),
+      servers: [],
+      preAllowed: ["show_message"],
+      release,
+    },
+  });
+  try {
+    await expect(session.startTurn("before update", [])).rejects.toThrow("older than 2.5.1");
+    expect(release).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
+    expect(logs).toEqual([]);
+    expect(raw).toEqual([]);
+    program.args = openCodeStandIn().args;
+    await session.startTurn("hello", []);
+    await waitFor(
+      () => expect(events.at(-1)).toMatchObject({ type: "turn-ended", outcome: "done" }),
+      { timeout: 10000 },
+    );
+    expect(
+      raw.filter((line) => line.includes("PUT /api/experimental/mcp/whaleshark")),
+    ).toHaveLength(1);
+    expect(
+      events.some((event) => event.type === "item-added" && event.content.kind === "notice"),
+    ).toBe(false);
+    expect(release).not.toHaveBeenCalled();
+    const [pid] = processes.pids;
+    expect(
+      readFileSync(`/proc/${pid}/environ`, "utf8").includes('"location_idle_timeout":false'),
+    ).toBe(true);
+  } finally {
+    await session.close();
+  }
+  expect(release).toHaveBeenCalledOnce();
+});
+
 test("a stopped startup keeps the grant and the next turn logs unreadable inline settings once", async () => {
   const { adapter, options, events, raw, logs } = setup();
   const release = vi.fn();

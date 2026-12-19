@@ -1165,10 +1165,7 @@ class OpenCodeAdapterSession implements AdapterSession {
         this.#connection = await ready;
         void this.#connection.setMode(this.#mode);
       } catch (error) {
-        if (!abort.signal.aborted) {
-          this.#mcp.close();
-          throw error;
-        }
+        if (!abort.signal.aborted) throw error;
         if (!this.#closing) this.#open.report({ type: "turn-ended", outcome: "interrupted" });
         return;
       } finally {
