@@ -37,16 +37,18 @@ private val roomForLargerText = 100.dp
 private val RequestDetails.buttons
     get() = if (this is RequestDetails.Approval) choices.size else 2
 
+internal fun requestHeading(kind: String?) =
+    when (kind) {
+        "secret" -> "Secret requested" to LineIcons.keyRound
+        "approval" -> "Approval needed" to LineIcons.shieldQuestion
+        "question" -> "Question from the agent" to LineIcons.messagesSquare
+        "trust" -> "Trust needed" to LineIcons.folder
+        else -> "The agent needs you" to LineIcons.circleAlert
+    }
+
 @Composable
 internal fun RequestPanel(request: PendingRequest?, connection: Connected?, room: Dp) {
-    val (announcement, icon) =
-        when (request?.summary?.kind) {
-            "secret" -> "Secret requested" to LineIcons.keyRound
-            "approval" -> "Approval needed" to LineIcons.shieldQuestion
-            "question" -> "Question from the agent" to LineIcons.messagesSquare
-            "trust" -> "Trust needed" to LineIcons.folder
-            else -> "The agent needs you" to LineIcons.circleAlert
-        }
+    val (announcement, icon) = requestHeading(request?.summary?.kind)
     val announce = remember(request) { request?.announced != true }
     SideEffect { request?.announced = true }
     val live = connection?.takeIf { request?.closed == false }
