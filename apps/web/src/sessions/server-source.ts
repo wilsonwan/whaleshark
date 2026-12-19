@@ -205,6 +205,7 @@ function agentOf({
   permissionModes,
   setup,
   tools,
+  canWriteTitles,
   capabilities,
 }: ListedAgent): Agent {
   return {
@@ -215,6 +216,7 @@ function agentOf({
     message,
     ...(setup && { setup }),
     ...(tools !== undefined && { tools }),
+    ...(canWriteTitles !== undefined && { canWriteTitles }),
     modes: permissionModes ?? null,
     capabilities: capabilities
       ? {
@@ -494,6 +496,7 @@ export function createServerSource(
           defaultPermissionMode,
           defaultProjectTrust,
           newSessionAgent,
+          titleWriter,
           worktreeFolder,
           branchPrefix,
           branchNaming,
@@ -518,6 +521,7 @@ export function createServerSource(
           defaultPermissionMode,
           defaultProjectTrust,
           ...(newSessionAgent !== undefined && { newSessionAgent }),
+          ...(titleWriter !== undefined && { titleWriter }),
           ...(worktreeFolder !== undefined && { worktreeFolder }),
           ...(branchPrefix !== undefined && { branchPrefix }),
           ...(branchNaming !== undefined && { branchNaming }),

@@ -1,4 +1,4 @@
-import type { NewSessionAgent } from "@whaleshark/protocol";
+import type { NewSessionAgent, TitleWriter } from "@whaleshark/protocol";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
@@ -112,7 +112,7 @@ describe("Agents and agent tools", () => {
     });
   });
 
-  describe("the agent for new sessions", () => {
+  describe("agent defaults", () => {
     const agent = (id: string, name: string, change: Partial<Agent> = {}): Agent => ({
       id,
       name,
@@ -151,8 +151,9 @@ describe("Agents and agent tools", () => {
       set: NewSessionAgent | null | undefined,
       agents = [agent("claudecode", "Claude Code"), agent("codex", "Codex")],
       agentPreferences = sampleSettings.agentPreferences,
+      titleWriter: TitleWriter | null = null,
     ) {
-      const settings = { ...sampleSettings, newSessionAgent: set, agentPreferences };
+      const settings = { ...sampleSettings, newSessionAgent: set, agentPreferences, titleWriter };
       const source = createMockSource(
         { projects: [project("p1", "alpha")], sessions: [], settings },
         { agents, models },
@@ -172,6 +173,71 @@ describe("Agents and agent tools", () => {
       act(() => openSettings("agents"));
       return within(await screen.findByRole("dialog", { name: "Agents" }));
     }
+
+    const writers = [
+      agent("claudecode", "Claude Code", { canWriteTitles: false }),
+      agent("codex", "Codex", { canWriteTitles: true }),
+      agent("offline", "Offline", { canWriteTitles: true, state: "missing" }),
+      agent("older", "Older"),
+    ];
+    const writerPopup = () => within(screen.getByRole("dialog", { name: "Title writer" }));
+    const each = "Each session's agent";
+
+    test("the title writer offers only capable agents and saves explicit choices without fast mode", async () => {
+      const { user, update } = app(null, writers, { codex: { startWith: "large" } });
+      const page = await settingsPage();
+      await user.click(await page.findByRole("button", { name: `Title writer, ${each}` }));
+      const dialog = writerPopup();
+      await dialog.findByRole("button", { name: "Codex" });
+      expect(dialog.getAllByRole("button").map((button) => button.textContent)).toEqual([
+        each,
+        "Codex",
+        "Offline",
+      ]);
+      expect(dialog.queryByRole("searchbox")).toBeNull();
+      await user.click(dialog.getByRole("button", { name: "Codex" }));
+      const own = { agent: "codex", model: null, thinkingLevel: null };
+      expect(update).toHaveBeenLastCalledWith({ titleWriter: own });
+      const model = await dialog.findByRole("button", { name: "Large Default" });
+      expect(dialog.queryByRole("slider")).toBeNull();
+      await user.click(model);
+      expect(update).toHaveBeenLastCalledWith({ titleWriter: { ...own, model: "large" } });
+      expect(dialog.queryByRole("button", { name: "Fast mode" })).toBeNull();
+      dialog.getByRole("slider", { name: "Effort" }).focus();
+      await user.keyboard("{ArrowRight}");
+      expect(update).toHaveBeenLastCalledWith({
+        titleWriter: { agent: "codex", model: "large", thinkingLevel: "high" },
+      });
+      await user.click(dialog.getByRole("button", { name: "Agent's own choice" }));
+      expect(update).toHaveBeenLastCalledWith({ titleWriter: own });
+      await user.click(dialog.getByRole("button", { name: each }));
+      expect(update).toHaveBeenLastCalledWith({ titleWriter: null });
+    });
+
+    test.each([
+      ["claudecode", "Claude Code"],
+      ["unknown", "unknown"],
+    ])("keeps a stored writer %s that cannot write titles until replaced", async (agent, name) => {
+      const { user, update } = app(null, writers, {}, { agent, model: null, thinkingLevel: null });
+      const page = await settingsPage();
+      expect(await page.findByText(`${name} — cannot write titles.`)).toBeTruthy();
+      expect(update).not.toHaveBeenCalled();
+      await user.click(page.getByRole("button", { name: `Title writer, ${name}` }));
+      await user.click(writerPopup().getByRole("button", { name: each }));
+      expect(update).toHaveBeenCalledExactlyOnceWith({ titleWriter: null });
+    });
+
+    test("a title writer refusal shows the error and restores the saved choice", async () => {
+      const { user, update } = app(null, writers);
+      const message = "This agent cannot write titles.";
+      update.mockResolvedValueOnce(failed(message));
+      const page = await settingsPage();
+      await user.click(await page.findByRole("button", { name: `Title writer, ${each}` }));
+      await user.click(await writerPopup().findByRole("button", { name: "Codex" }));
+      await user.keyboard("{Escape}");
+      expect(await page.findByText(message)).toBeTruthy();
+      expect(page.getByRole("button", { name: `Title writer, ${each}` })).toBeTruthy();
+    });
 
     async function send(user: User, text: string) {
       await user.click(screen.getByRole("textbox", { name: "Message" }));

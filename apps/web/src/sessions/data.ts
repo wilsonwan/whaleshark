@@ -7,6 +7,7 @@ import type {
   KnownEvent,
   MachineIcon,
   NewSessionAgent,
+  TitleWriter,
   AgentPreferences,
   AgentVariable,
   Notification,
@@ -47,6 +48,7 @@ export interface MachineSettings {
   defaultPermissionMode: string;
   defaultProjectTrust: ProjectTrust;
   newSessionAgent?: NewSessionAgent | null;
+  titleWriter?: TitleWriter | null;
   worktreeFolder?: string | null;
   branchPrefix?: string;
   branchNaming?: BranchNamingChoice;
@@ -90,6 +92,7 @@ export type SettingsChange =
   | { worktreeIdleDays: number }
   | { worktreeSweep: boolean }
   | { newSessionAgent: NewSessionAgent | null }
+  | { titleWriter: TitleWriter | null }
   | { agentPreferences: AgentPreferences }
   | { worktreeFolder: string | null }
   | { branchPrefix: string }
@@ -270,6 +273,7 @@ export interface SetupSource<T extends Scope = []> {
 }
 
 export interface Agent {
+  canWriteTitles?: boolean;
   tools?: boolean;
   setup?: ProtocolAgent["setup"];
   id: string;

@@ -334,6 +334,7 @@ describe("requests, modes, trust and settings", () => {
       agentPreferences: {},
       promptSuggestions: true,
       newSessionAgent: null,
+      titleWriter: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
       branchNaming: "prefix",
@@ -502,6 +503,7 @@ describe("requests, modes, trust and settings", () => {
     await source.updateSettings({ defaultPermissionMode: "ask" });
     expect(source.getState()!.settings).toEqual({
       newSessionAgent: null,
+      titleWriter: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
       branchNaming: "prefix",
@@ -524,6 +526,7 @@ describe("requests, modes, trust and settings", () => {
     await source.updateSettings({ defaultProjectTrust: "trusted" });
     expect(changes.at(-1)!.settings).toEqual({
       newSessionAgent: null,
+      titleWriter: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
       branchNaming: "prefix",

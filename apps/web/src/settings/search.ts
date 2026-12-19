@@ -43,6 +43,7 @@ export const settingsItems: readonly SettingsItem[] = [
   { page: "worktrees", name: "Remove merged worktrees automatically" },
   { page: "connections", name: "Allow port forwarding from Windows" },
   { page: "agents", name: "Agent and model", terms: "default new sessions thinking level" },
+  { page: "agents", name: "Title writer", terms: "branch name pull request dictation clean-up" },
   { page: "sessions", name: "Default permission mode", terms: "mode" },
   { page: "sessions", name: "Continue after the limit resets", terms: "usage" },
   { page: "sessions", name: "Snooze until the limit resets", terms: "usage" },

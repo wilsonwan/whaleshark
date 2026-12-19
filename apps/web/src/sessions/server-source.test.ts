@@ -557,6 +557,7 @@ describe("agents and starting a session", () => {
       {
         id: "claudecode",
         tools: true,
+        canWriteTitles: true,
         name: "Claude Code",
         state: "ready",
         version: "2.1.0",
@@ -607,6 +608,7 @@ describe("agents and starting a session", () => {
         {
           id: "claudecode",
           tools: true,
+          canWriteTitles: true,
           name: "Claude Code",
           state: "ready",
           version: "2.1.0",
@@ -733,7 +735,7 @@ const settingsEntity = (seq: number, mode = "full-access", trust = "ask"): Entit
     kind: "settings",
     id: "machine",
     seq,
-    data: { defaultPermissionMode: mode, defaultProjectTrust: trust },
+    data: { defaultPermissionMode: mode, defaultProjectTrust: trust, titleWriter: null },
   }) as Entity;
 
 describe("approvals through the directory", () => {
@@ -825,11 +827,16 @@ describe("approvals through the directory", () => {
     expect(source.getState()?.settings).toEqual({
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "ask",
+      titleWriter: null,
     });
     const listener = vi.fn();
     source.subscribe(listener);
     fake.changed(1, "e1", 10, 11, [settingsEntity(11, "ask", "trusted")]);
-    const next = { defaultPermissionMode: "ask", defaultProjectTrust: "trusted" };
+    const next = {
+      defaultPermissionMode: "ask",
+      defaultProjectTrust: "trusted",
+      titleWriter: null,
+    };
     expect(listener).toHaveBeenCalledWith({
       projects: [],
       sessions: [],

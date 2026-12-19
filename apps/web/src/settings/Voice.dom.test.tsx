@@ -327,6 +327,11 @@ describe("Dictation page", () => {
       const before = source.state();
       const configure = vi.spyOn(source, "configure");
       const { user } = await openPage(source);
+      expect(
+        screen.getByText(
+          /the title writer \(or the session's agent when no title writer is set\) may receive each piece of text/,
+        ),
+      ).toBeTruthy();
       expect(toggle().getAttribute("aria-checked")).toBe("false");
       toggle().focus();
       await user.keyboard(" ");

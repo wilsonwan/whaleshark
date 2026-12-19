@@ -40,6 +40,8 @@ import { modelSections, openAllLimit, searchModels, type ModelRow } from "./mode
 import type { ModelList } from "./models";
 import type { AgentChoice } from "./starting";
 
+export const sessionAgentLabel = "Each session's agent";
+
 function agentName(agent: Agent) {
   return agent.id === "copilot" ? "GitHub Copilot" : agent.name;
 }
@@ -98,6 +100,7 @@ interface Props {
   /** Takes a pick where the picker is not that of a session. */
   onPick?: (choice: AgentChoice) => void;
   onPickMode?: (mode: PermissionMode) => void;
+  onUseSessionAgent?: () => void;
   /** What shows was not picked, so picking it counts as a change. */
   automatic?: boolean;
   /** Shown on the button in place of the model. */
@@ -110,6 +113,16 @@ interface Props {
   disabled: boolean;
   retryAgents: () => void;
   retryModels: () => void;
+}
+
+function pickerAgents(list: AgentList, selected: string | undefined, writer: boolean) {
+  if (list.status !== "listed") return [];
+  const agents = writer
+    ? list.agents.filter((item) => item.canWriteTitles)
+    : pickable(list.agents, selected);
+  return agents.toSorted((a, b) =>
+    agentName(a).localeCompare(agentName(b), undefined, { sensitivity: "base" }),
+  );
 }
 
 function offeredModelItems(listed: readonly Model[], offered: readonly Model[]) {
@@ -128,6 +141,7 @@ export function ComposerPicker({
   mode,
   onPick,
   onPickMode,
+  onUseSessionAgent,
   automatic = false,
   label,
   arrow = false,
@@ -153,14 +167,11 @@ export function ComposerPicker({
   }, []);
   const headings = useId();
   const preferences = useSourceState()?.settings?.agentPreferences;
-  const offered = offeredAgents(list, preferences, agent?.id);
-  const agents =
-    offered.status === "listed"
-      ? pickable(offered.agents, agent?.id).toSorted((a, b) =>
-          agentName(a).localeCompare(agentName(b), undefined, { sensitivity: "base" }),
-        )
-      : [];
-  const current = model === null ? defaultModel(models) : findModel(models, model);
+  const writer = !!onUseSessionAgent;
+  const pickerName = writer ? "Title writer" : "Agent and model";
+  const offered = writer ? list : offeredAgents(list, preferences, agent?.id);
+  const agents = pickerAgents(offered, agent?.id, writer);
+  const current = model === null && !writer ? defaultModel(models) : findModel(models, model);
   const selectedLevel = level ?? current?.defaultLevel ?? "";
   const effort = current?.levels.find((item) => item.id === selectedLevel);
   const title =
@@ -187,13 +198,17 @@ export function ComposerPicker({
     : agent && agent.capabilities.models && models.status === "listed"
       ? offeredModelItems(
           models.models,
-          pickerModels(models.models, preferences?.[agent.id], model ?? current?.id ?? null),
-        ).map((item) => ({
-          agent: agent.id,
-          model: item.value,
-          name: item.label,
-          provider: providers.get(item.value),
-        }))
+          writer
+            ? models.models
+            : pickerModels(models.models, preferences?.[agent.id], model ?? current?.id ?? null),
+        )
+          .filter((item) => !writer || item.value !== defaultChoice)
+          .map((item) => ({
+            agent: agent.id,
+            model: item.value,
+            name: item.label,
+            provider: providers.get(item.value),
+          }))
       : [];
   const searching = query.trim() !== "";
   const filtered = searchModels(items, query);
@@ -281,7 +296,7 @@ export function ComposerPicker({
           )}
           {selected && <Check className="size-4" />}
         </button>
-        {item.model && (
+        {!writer && item.model && (
           <button
             className={iconButton}
             aria-label={"Favorite " + item.name + (item.provider ? `, ${item.provider}` : "")}
@@ -310,8 +325,8 @@ export function ComposerPicker({
         id={controls?.id}
         disabled={disabled}
         aria-label={[
-          "Agent and model,",
-          agent ? agentName(agent) : "",
+          `${pickerName},`,
+          agent && (!writer || title !== agentName(agent)) ? agentName(agent) : "",
           title + (provider ? `, ${provider}` : ""),
           effort?.name ?? "",
         ]
@@ -333,7 +348,7 @@ export function ComposerPicker({
       <Popover.Portal>
         <Popover.Positioner side="top" align="end" sideOffset={8} className="z-50">
           <Popover.Popup
-            aria-label="Agent and model"
+            aria-label={pickerName}
             initialFocus={(openType) =>
               openType === "mouse" || openType === "keyboard" || openType === "pen"
                 ? (search.current ?? true)
@@ -342,24 +357,41 @@ export function ComposerPicker({
             className="floating-layer flex max-h-[min(24rem,var(--available-height))] w-[min(492px,var(--available-width))] flex-col overflow-hidden rounded-xl text-small"
           >
             <div className="flex min-h-0 flex-1">
-              <div className="flex w-13 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-line py-1.5">
-                <button
-                  className={iconButton}
-                  aria-label="Favorite models"
-                  title="Favorite models"
-                  aria-pressed={stars}
-                  onClick={() => {
-                    setStars(!stars);
-                    setToggled({});
-                    setQuery("");
-                  }}
-                >
-                  <Star className={stars ? "fill-current" : ""} />
-                </button>
+              <div
+                className={cx(
+                  "flex shrink-0 flex-col gap-1 overflow-y-auto py-1.5",
+                  writer ? (agent ? "w-2/5 px-1.5" : "w-full px-1.5") : "w-13 items-center",
+                  (!writer || agent) && "border-r border-line",
+                )}
+              >
+                {writer ? (
+                  <button
+                    className={cx(rowButton, "flex-none!")}
+                    disabled={disabled}
+                    aria-pressed={label === sessionAgentLabel}
+                    onClick={onUseSessionAgent}
+                  >
+                    {sessionAgentLabel}
+                  </button>
+                ) : (
+                  <button
+                    className={iconButton}
+                    aria-label="Favorite models"
+                    title="Favorite models"
+                    aria-pressed={stars}
+                    onClick={() => {
+                      setStars(!stars);
+                      setToggled({});
+                      setQuery("");
+                    }}
+                  >
+                    <Star className={stars ? "fill-current" : ""} />
+                  </button>
+                )}
                 {agents.map((item) => (
                   <button
                     key={item.id}
-                    className={iconButton}
+                    className={writer ? cx(rowButton, "flex-none!") : iconButton}
                     title={
                       (item.id !== agent?.id && controls?.switchReason) ||
                       (item.message ? agentName(item) + " · " + item.message : agentName(item))
@@ -372,7 +404,10 @@ export function ComposerPicker({
                       setToggled({});
                       setQuery("");
                       if (item.id !== agent?.id)
-                        choose(item.id, preferences?.[item.id]?.startWith ?? null);
+                        choose(
+                          item.id,
+                          writer ? null : (preferences?.[item.id]?.startWith ?? null),
+                        );
                     }}
                   >
                     <span className="relative grid">
@@ -384,113 +419,138 @@ export function ComposerPicker({
                         />
                       )}
                     </span>
+                    {writer && (
+                      <span className="truncate">
+                        <Revealed text={agentName(item)} />
+                      </span>
+                    )}
                   </button>
                 ))}
-              </div>
-              <div className="flex min-w-0 flex-1 flex-col">
-                <label className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-3 text-muted focus-within:border-accent">
-                  <Search className="size-4" />
-                  <input
-                    ref={search}
-                    type="search"
-                    aria-label="Search models"
-                    placeholder="Search models…"
-                    className="min-w-0 flex-1 bg-transparent text-primary outline-none"
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                    onKeyDown={(event) => {
-                      const first = rows.current?.querySelector<HTMLButtonElement>(navigable);
-                      if (event.key === "ArrowDown") first?.focus();
-                      else if (event.key === "Enter" && searching) first?.click();
-                      else return;
-                      event.preventDefault();
-                    }}
-                  />
-                </label>
-                {agent && !canRun(agent) && (
-                  <AgentProblem
-                    agent={agent}
-                    retry={() => {
-                      retryAgents();
-                      retryModels();
-                    }}
-                  />
+                {writer && !agent && list.status === "loading" && "Loading agents…"}
+                {writer && !agent && list.status === "failed" && (
+                  <Failure message={list.message} retry={retryAgents} />
                 )}
-                <div
-                  key={String(stars) + agent?.id + query + models.status}
-                  ref={openList}
-                  data-sections={sections ? "" : undefined}
-                  onKeyDown={(event) => moveFocus(event, search.current)}
-                  className="h-69 min-h-0 overflow-y-auto overscroll-contain p-1.5"
-                >
-                  {list.status === "failed" ? (
-                    <Failure message={list.message} retry={retryAgents} />
-                  ) : list.status === "loading" ? (
-                    "Loading agents…"
-                  ) : !stars && agent?.capabilities.models && models.status === "failed" ? (
-                    !canRun(agent) && models.message === agent.message ? null : (
-                      <Failure message={models.message} retry={retryModels} />
-                    )
-                  ) : !stars && agent?.capabilities.models && models.status === "loading" ? (
-                    "Loading models…"
-                  ) : !filtered.length ? (
-                    <p className="p-2 text-muted">
-                      {query
-                        ? "No matching models"
-                        : stars
-                          ? "Star a model to save it here."
-                          : agent
-                            ? "This agent uses its default model."
-                            : "No agent available"}
-                    </p>
-                  ) : (
-                    (sections ?? [{ provider: undefined, rows: filtered }]).map((section, at) =>
-                      section.provider === undefined ? (
-                        section.rows.map((item) => modelRow(item, true))
-                      ) : (
-                        <div
-                          key={section.provider}
-                          role="group"
-                          aria-labelledby={headings + at}
-                          className="not-first:mt-1"
-                        >
-                          <h3>
-                            <button
-                              id={headings + at}
-                              data-model-stop
-                              aria-expanded={isOpen(section)}
-                              aria-label={`${section.provider}, ${section.rows.length} ${section.rows.length === 1 ? "model" : "models"}`}
-                              className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-meta font-medium text-muted hover:bg-hover"
-                              onClick={() =>
-                                keepSections({ [section.provider!]: !isOpen(section) })
-                              }
-                            >
-                              <ChevronRight
-                                aria-hidden
-                                className={cx("size-3.5 shrink-0", isOpen(section) && "rotate-90")}
-                              />
-                              <span className="min-w-0 truncate">
-                                <Revealed text={section.provider} />
-                              </span>
-                              <span className="shrink-0 font-normal text-subtle">
-                                {section.rows.length}
-                              </span>
-                            </button>
-                          </h3>
-                          {isOpen(section) && section.rows.map((item) => modelRow(item, false))}
-                        </div>
-                      ),
-                    )
-                  )}
-                </div>
               </div>
+              {(!writer || agent) && (
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <label className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-3 text-muted focus-within:border-accent">
+                    <Search className="size-4" />
+                    <input
+                      ref={search}
+                      type="search"
+                      aria-label="Search models"
+                      placeholder="Search models…"
+                      className="min-w-0 flex-1 bg-transparent text-primary outline-none"
+                      value={query}
+                      onChange={(event) => setQuery(event.target.value)}
+                      onKeyDown={(event) => {
+                        const first = rows.current?.querySelector<HTMLButtonElement>(navigable);
+                        if (event.key === "ArrowDown") first?.focus();
+                        else if (event.key === "Enter" && searching) first?.click();
+                        else return;
+                        event.preventDefault();
+                      }}
+                    />
+                  </label>
+                  {agent && !canRun(agent) && (
+                    <AgentProblem
+                      agent={agent}
+                      retry={() => {
+                        retryAgents();
+                        retryModels();
+                      }}
+                    />
+                  )}
+                  <div
+                    key={String(stars) + agent?.id + query + models.status}
+                    ref={openList}
+                    data-sections={sections ? "" : undefined}
+                    onKeyDown={(event) => moveFocus(event, search.current)}
+                    className="h-69 min-h-0 overflow-y-auto overscroll-contain p-1.5"
+                  >
+                    {writer && !searching && (
+                      <button
+                        data-model-stop
+                        className={cx(rowButton, "w-full")}
+                        disabled={disabled}
+                        aria-pressed={model === null}
+                        onClick={() => agent && choose(agent.id, null)}
+                      >
+                        Agent's own choice
+                      </button>
+                    )}
+                    {list.status === "failed" ? (
+                      <Failure message={list.message} retry={retryAgents} />
+                    ) : list.status === "loading" ? (
+                      "Loading agents…"
+                    ) : !stars && agent?.capabilities.models && models.status === "failed" ? (
+                      !canRun(agent) && models.message === agent.message ? null : (
+                        <Failure message={models.message} retry={retryModels} />
+                      )
+                    ) : !stars && agent?.capabilities.models && models.status === "loading" ? (
+                      "Loading models…"
+                    ) : writer && !searching && !filtered.length ? null : !filtered.length ? (
+                      <p className="p-2 text-muted">
+                        {query
+                          ? "No matching models"
+                          : stars
+                            ? "Star a model to save it here."
+                            : agent
+                              ? "This agent uses its default model."
+                              : "No agent available"}
+                      </p>
+                    ) : (
+                      (sections ?? [{ provider: undefined, rows: filtered }]).map((section, at) =>
+                        section.provider === undefined ? (
+                          section.rows.map((item) => modelRow(item, true))
+                        ) : (
+                          <div
+                            key={section.provider}
+                            role="group"
+                            aria-labelledby={headings + at}
+                            className="not-first:mt-1"
+                          >
+                            <h3>
+                              <button
+                                id={headings + at}
+                                data-model-stop
+                                aria-expanded={isOpen(section)}
+                                aria-label={`${section.provider}, ${section.rows.length} ${section.rows.length === 1 ? "model" : "models"}`}
+                                className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-meta font-medium text-muted hover:bg-hover"
+                                onClick={() =>
+                                  keepSections({ [section.provider!]: !isOpen(section) })
+                                }
+                              >
+                                <ChevronRight
+                                  aria-hidden
+                                  className={cx(
+                                    "size-3.5 shrink-0",
+                                    isOpen(section) && "rotate-90",
+                                  )}
+                                />
+                                <span className="min-w-0 truncate">
+                                  <Revealed text={section.provider} />
+                                </span>
+                                <span className="shrink-0 font-normal text-subtle">
+                                  {section.rows.length}
+                                </span>
+                              </button>
+                            </h3>
+                            {isOpen(section) && section.rows.map((item) => modelRow(item, false))}
+                          </div>
+                        ),
+                      )
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
             {refused && (
               <p role="alert" className="shrink-0 border-t border-line px-3 py-1.5 text-error">
                 {refused}
               </p>
             )}
-            <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-line p-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-line p-2 empty:hidden">
               {current && current.levels.length > 0 && (
                 <EffortSlider
                   key={current.id}
@@ -513,7 +573,7 @@ export function ComposerPicker({
                   <span className={ultracode ? "ultracode-shimmer" : undefined}>Ultracode</span>
                 </button>
               )}
-              {(!controls || agent?.id === "claudecode") && current?.fast && (
+              {!writer && (!controls || agent?.id === "claudecode") && current?.fast && (
                 <button
                   className={cx(
                     iconButton,

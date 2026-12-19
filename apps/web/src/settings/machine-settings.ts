@@ -6,7 +6,12 @@ import {
   type PermissionMode,
   type ProjectTrust,
 } from "../permissions/modes";
-import type { AgentPreferences, BranchNamingChoice, NewSessionAgent } from "@whaleshark/protocol";
+import type {
+  AgentPreferences,
+  BranchNamingChoice,
+  NewSessionAgent,
+  TitleWriter,
+} from "@whaleshark/protocol";
 import type { MachineSettings, SettingsChange } from "../sessions/data";
 import type { Setting } from "./setting";
 
@@ -60,15 +65,22 @@ export const defaultPermissionMode: Setting<string> = {
   show: modeName,
 };
 
+function sameWriter(a: TitleWriter | null, b: TitleWriter | null) {
+  return a?.agent === b?.agent && a?.model === b?.model && a?.thinkingLevel === b?.thinkingLevel;
+}
+
+export const titleWriter: Setting<TitleWriter | null> = {
+  id: "titleWriter",
+  read: (settings) => settings.titleWriter,
+  change: (value) => ({ titleWriter: value }),
+  same: sameWriter,
+};
+
 export const newSessionAgent: Setting<NewSessionAgent | null> = {
   id: "newSessionAgent",
   read: (settings) => settings.newSessionAgent,
   change: (value) => ({ newSessionAgent: value }),
-  same: (a, b) =>
-    a?.agent === b?.agent &&
-    a?.model === b?.model &&
-    a?.thinkingLevel === b?.thinkingLevel &&
-    a?.fast === b?.fast,
+  same: (a, b) => sameWriter(a, b) && a?.fast === b?.fast,
 };
 
 export const agentPreferences: Setting<AgentPreferences> = {

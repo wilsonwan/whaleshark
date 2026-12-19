@@ -129,6 +129,15 @@ describe("settings window", () => {
     );
   });
 
+  test.each(["title", "title writer", "branch name", "pull request"])(
+    "%s finds the title writer",
+    (query) => {
+      expect(findSettings(query)).toContainEqual(
+        expect.objectContaining({ page: "agents", name: "Title writer" }),
+      );
+    },
+  );
+
   test("each searchable setting has a unique name, and a search needs every word", () => {
     const names = settingsItems.map((item) => `${item.page}/${item.name}`);
     expect(new Set(names).size).toBe(names.length);

@@ -16,6 +16,7 @@ import { AgentMark } from "../agent-line/AgentMark";
 import { ChevronRight, Ellipsis } from "lucide-react";
 import { Badge } from "../ui/Badge";
 import { agentPreferences } from "../settings/machine-settings";
+import { TitleWriterSetting } from "../settings/TitleWriter";
 import { NewSessionAgentSetting } from "../settings/NewSessionAgent";
 import { useSetting } from "../settings/setting";
 import { settingNameMark } from "../settings/reveal";
@@ -46,6 +47,7 @@ export function AgentsPage() {
       <MachineCaption leftOut={false} />
       <SettingsGroup title="Default for new sessions">
         <NewSessionAgentSetting />
+        <TitleWriterSetting />
       </SettingsGroup>
       {shown.map((each) => (
         <SourceProvider key={each.routeKey ?? ""} source={each}>

@@ -49,6 +49,7 @@ describe("the desktop app and a real server", () => {
       projects: [],
       sessions: [],
       settings: {
+        titleWriter: null,
         defaultPermissionMode: "full-access",
         defaultProjectTrust: "ask",
         newSessionAgent: null,
@@ -86,6 +87,7 @@ describe("the desktop app and a real server", () => {
       projects: [],
       sessions: [],
       settings: {
+        titleWriter: null,
         defaultPermissionMode: "full-access",
         defaultProjectTrust: "ask",
         newSessionAgent: null,
