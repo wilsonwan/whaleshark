@@ -13,8 +13,8 @@ import { MethodError } from "./method-error.ts";
 import { baseInstructions, cleanUp, pullRequest, shortTextPrompt, title } from "./session-title.ts";
 
 type Endpoint = Omit<TitleApi, "model">;
-const limits = { title: 128, branchName: 128, pullRequestText: 2048, cleanUp: 1024 };
-type Operation = keyof typeof limits;
+const anthropicLimits = { title: 4096, branchName: 4096, pullRequestText: 8192, cleanUp: 8192 };
+type Operation = keyof typeof anthropicLimits;
 const chat = z.object({
   choices: z
     .array(
@@ -189,9 +189,8 @@ export class TitleService {
       const anthropic = saved.kind === "anthropic";
       const body = JSON.stringify({
         model: saved.model,
-        max_tokens: limits[operation],
         ...(anthropic
-          ? { system, messages: [user] }
+          ? { system, messages: [user], max_tokens: anthropicLimits[operation] }
           : { messages: [{ role: "system", content: system }, user] }),
       });
       const result = await request(

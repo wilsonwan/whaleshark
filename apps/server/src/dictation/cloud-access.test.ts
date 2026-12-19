@@ -115,6 +115,22 @@ test("a failed rename leaves only the old key", () => {
   expect(access.readKey("groq") === old).toBe(true);
 });
 
+test.each([
+  ["groq", "dictation"],
+  ["title-api", "title API"],
+] as const)("%s errors identify the right key and private storage", (provider, name) => {
+  expect(() => access.setKey(provider, "not valid")).toThrow(`Invalid ${name} key`);
+  access.setKey(provider, randomUUID());
+  chmodSync(join(keys, provider), 0o644);
+  expect(() => access.setKey(provider, randomUUID())).toThrow(
+    `A private ${name} file must belong to this user and have mode 0600`,
+  );
+  chmodSync(keys, 0o755);
+  expect(() => access.setKey(provider, randomUUID())).toThrow(
+    `The ${name} keys folder must belong to this user and have mode 0700`,
+  );
+});
+
 test("a bad key cannot replace a working one", () => {
   const good = randomUUID();
   access.setKey("groq", good);

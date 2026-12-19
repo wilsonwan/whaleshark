@@ -135,13 +135,16 @@ test.each(["anthropic", "openai"] as const)(
             : { "x-api-key": key, "anthropic-version": "2023-06-01" },
         body: {
           model: titleApi.model,
-          max_tokens: expect.any(Number),
           ...(kind === "openai"
             ? { messages: [{ role: "system", content: system }, user] }
-            : { system, messages: [user] }),
+            : { system, messages: [user], max_tokens: [4096, 4096, 8192, 8192][i] }),
         },
       });
       expect(seen[i]).not.toHaveProperty("body.tools");
+      if (kind === "openai") {
+        expect(seen[i]).not.toHaveProperty("body.max_tokens");
+        expect(seen[i]).not.toHaveProperty("body.max_completion_tokens");
+      }
     }
     expect(
       JSON.stringify([replies, h.logs, h.db.prepare("SELECT * FROM settings").all()]),
@@ -169,6 +172,39 @@ test("a refused key leaves the first words and only the reason reaches the log",
   expect(h.title(session)).toBe("Keep these words");
   expect(api.requests).toBe(1);
   expect(JSON.stringify([h.logs, h.sessions.read({ sessions: [session] })])).not.toContain(key);
+});
+
+test("a queued branch job skips dispatch when the connection changes before it runs", async () => {
+  const h = await setup();
+  const first = await startProvider((_request, response) => {
+    response.end();
+  });
+  onTestFinished(first.close);
+  const received: unknown[] = [];
+  const second = await startProvider((request, response) => {
+    received.push(request.headers.authorization);
+    response.end(
+      JSON.stringify({
+        choices: [{ message: { content: "fresh-branch" }, finish_reason: "stop" }],
+      }),
+    );
+  });
+  onTestFinished(second.close);
+  const save = (address: string) =>
+    h.handlers["settings.update"](
+      { titleWriter: "api", titleApi: { kind: "openai", address, model: "example" } },
+      h.call,
+    );
+  await save(first.origin);
+  const queued = h.branch("First request");
+  await save(second.origin);
+  const key = "second-example-key";
+  await h.handlers["titleApi.setKey"]({ kind: "openai", address: second.origin, key }, h.call);
+  expect(await queued).toBeUndefined();
+  expect(first.requests).toBe(0);
+  expect(second.requests).toBe(0);
+  expect(await h.branch("Second request")).toBe("fresh-branch");
+  expect(received).toEqual([`Bearer ${key}`]);
 });
 
 test("the connection survives agent selection; only a matching endpoint can use a key", async () => {

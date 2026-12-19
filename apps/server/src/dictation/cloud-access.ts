@@ -43,22 +43,30 @@ function inFolder<T>(path: string, create: boolean, use: (folder: string, stats:
   }
 }
 
-function checkPrivateFile(stats: Stats): void {
+type KeySlot = CloudProvider | "title-api";
+
+function purpose(provider?: KeySlot) {
+  return provider === "title-api" ? "title API" : "dictation";
+}
+
+function checkPrivateFile(stats: Stats, provider?: KeySlot): void {
   if (
     !stats.isFile() ||
     stats.nlink !== 1 ||
     stats.uid !== process.getuid?.() ||
     (stats.mode & 0o7777) !== 0o600
   ) {
-    throw new Error("A private dictation file must belong to this user and have mode 0600");
+    throw new Error(
+      `A private ${purpose(provider)} file must belong to this user and have mode 0600`,
+    );
   }
 }
 
-function readPrivate(path: string, limit: number): string {
+function readPrivate(path: string, limit: number, provider?: KeySlot): string {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stats = fstatSync(fd);
-    checkPrivateFile(stats);
+    checkPrivateFile(stats, provider);
     if (stats.size > limit) throw new Error("The file is too large");
     const buffer = Buffer.alloc(stats.size + 1);
     if (readSync(fd, buffer) !== stats.size) throw new Error("The file changed while being read");
@@ -68,9 +76,9 @@ function readPrivate(path: string, limit: number): string {
   }
 }
 
-function writePrivate(path: string, content: string): void {
+function writePrivate(path: string, content: string, provider?: KeySlot): void {
   const existing = lstatSync(path, { throwIfNoEntry: false });
-  if (existing) checkPrivateFile(existing);
+  if (existing) checkPrivateFile(existing, provider);
   const next = `${path}.${randomUUID()}`;
   const fd = openSync(next, "wx", 0o600);
   try {
@@ -87,8 +95,6 @@ function writePrivate(path: string, content: string): void {
   }
 }
 
-type KeySlot = CloudProvider | "title-api";
-
 export class CloudAccess {
   readonly #folder: string;
   readonly #log: (line: string) => void;
@@ -103,7 +109,9 @@ export class CloudAccess {
     return inFolder(this.#folder, create, (folder) =>
       inFolder(join(folder, "keys"), create, (keys, stats) => {
         if (stats.uid !== process.getuid?.() || (stats.mode & 0o7777) !== 0o700) {
-          throw new Error("The dictation keys folder must belong to this user and have mode 0700");
+          throw new Error(
+            `The ${purpose(provider)} keys folder must belong to this user and have mode 0700`,
+          );
         }
         return use(join(keys, provider));
       }),
@@ -112,7 +120,7 @@ export class CloudAccess {
 
   readKey(provider: KeySlot): string | undefined {
     try {
-      const key = this.#keyFile(provider, false, (path) => readPrivate(path, 4096));
+      const key = this.#keyFile(provider, false, (path) => readPrivate(path, 4096, provider));
       if (!cloudKeySchema.safeParse(key).success) throw new Error("Invalid key file");
       this.#reported.delete(provider);
       return key;
@@ -133,9 +141,9 @@ export class CloudAccess {
 
   setKey(provider: KeySlot, key: string): void {
     if (!cloudKeySchema.safeParse(key).success) {
-      throw new MethodError(errorCode.invalidParams, "Invalid dictation key");
+      throw new MethodError(errorCode.invalidParams, `Invalid ${purpose(provider)} key`);
     }
-    this.#keyFile(provider, true, (path) => writePrivate(path, key));
+    this.#keyFile(provider, true, (path) => writePrivate(path, key, provider));
     this.#reported.delete(provider);
   }
 
