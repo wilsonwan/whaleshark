@@ -27,6 +27,7 @@ import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
@@ -77,8 +78,13 @@ internal val marks =
     )
 
 @Composable
-internal fun Revealed(text: String) {
-    Text(remember(text) { revealHidden(text) }, inlineContent = marks)
+internal fun Revealed(text: String, maxLines: Int = Int.MAX_VALUE) {
+    Text(
+        remember(text) { revealHidden(text) },
+        inlineContent = marks,
+        maxLines = maxLines,
+        overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis,
+    )
 }
 
 /** A fact with its name in small text above it. */

@@ -28,6 +28,7 @@ internal fun Option(
     inset: Dp = 0.dp,
     icon: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    detailLines: Int = Int.MAX_VALUE,
     choose: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
@@ -58,7 +59,9 @@ internal fun Option(
                 }
                 if (detail != null)
                     CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant) {
-                        ProvideTextStyle(MaterialTheme.typography.bodySmall) { Revealed(detail) }
+                        ProvideTextStyle(MaterialTheme.typography.bodySmall) {
+                            Revealed(detail, detailLines)
+                        }
                     }
             }
             if (selected) Icon(LineIcons.check, contentDescription = null, Modifier.size(20.dp))

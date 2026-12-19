@@ -20,7 +20,15 @@ internal class ServerSettings(private val machine: MachineSessions) {
     val saving: Boolean
         get() = saves > 0
 
-    var failure by mutableStateOf<String?>(null)
+    private data class SaveFailure(val message: String, val titleWriter: Boolean)
+
+    private var lastFailure by mutableStateOf<SaveFailure?>(null)
+
+    val failure
+        get() = lastFailure?.message
+
+    val titleWriterFailure
+        get() = lastFailure?.takeIf { it.titleWriter }?.message
 
     val current
         get() =
@@ -34,22 +42,17 @@ internal class ServerSettings(private val machine: MachineSessions) {
 
     fun save(change: SettingsChange) {
         val connection = machine.connection
+        val titleWriter = change.titleWriter != null
         if (connection == null) {
-            failure = "Not connected to ${machine.name}."
+            lastFailure = SaveFailure("Not connected to ${machine.name}.", titleWriter)
             return
         }
-        failure = null
+        lastFailure = null
         saves++
         machine.scope.launch {
             try {
                 val result = machine.actions.write(connection) { changeSettings(change) }
-                if (
-                    change.titleWriter != null &&
-                        result is SessionResult.Failure &&
-                        !result.replyLost
-                )
-                    failure = result.message
-                else report(result)
+                report(result, titleWriter)
             } finally {
                 saves--
             }
@@ -59,7 +62,7 @@ internal class ServerSettings(private val machine: MachineSessions) {
     fun enable(server: String, on: Boolean) {
         val connection = machine.connection
         if (connection == null || !switching.add(server)) return
-        failure = null
+        lastFailure = null
         machine.scope.launch {
             try {
                 report(machine.actions.write(connection) { enableMcp(server, on) })
@@ -69,10 +72,15 @@ internal class ServerSettings(private val machine: MachineSessions) {
         }
     }
 
-    private fun report(result: SessionResult<Unit>?) {
-        if (result !is SessionResult.Success)
-            failure =
-                (result as? SessionResult.Failure)?.displayMessage()
-                    ?: "Not connected to ${machine.name}."
+    private fun report(result: SessionResult<Unit>?, titleWriter: Boolean = false) {
+        val message =
+            when (result) {
+                is SessionResult.Success -> return
+                is SessionResult.Failure ->
+                    if (titleWriter && !result.replyLost) result.message
+                    else result.displayMessage()
+                null -> "Not connected to ${machine.name}."
+            }
+        lastFailure = SaveFailure(message, titleWriter)
     }
 }

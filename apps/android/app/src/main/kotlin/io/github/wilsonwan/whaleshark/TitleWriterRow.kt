@@ -52,7 +52,7 @@ internal fun TitleWriterRow(
     NavRow("Title writer", "title-writer", value, enabled = enabled) { open = true }
     val destination =
         when (writer) {
-            TitleWriter.Api -> "the API address"
+            TitleWriter.Api -> api?.address?.oneLine() ?: "the API address"
             TitleWriter.Unknown -> "the selected writer"
             else -> "the agent’s provider"
         }
@@ -74,7 +74,8 @@ internal fun TitleWriterRow(
             TitleWriter.Api ->
                 when {
                     api == null -> "Set up a model API connection in the desktop app."
-                    api.kind == "anthropic" && status?.keySet == false -> "Anthropic needs a key."
+                    api.kind == "anthropic" && status?.keySet == false ->
+                        "Anthropic needs a key. Add it in the desktop app."
                     status?.canWriteTitles == false -> "This connection cannot write titles."
                     else -> null
                 }
@@ -98,7 +99,7 @@ internal fun TitleWriterRow(
             }
         InfoRow(
             "Model API",
-            "$kind · ${api.model.oneLine()} · $key\n${api.address.oneLine()}\nSet up in the desktop app.",
+            "$kind · ${api.model.oneLine()} · $key\n${api.address.oneLine()}\nManage this connection in the desktop app.",
             "title-api",
         )
     }
@@ -124,7 +125,9 @@ internal fun TitleOptions(
             writer == TitleWriter.Api,
             enabled = !busy,
             detail = api.model.oneLine(),
+            detailLines = 2,
         ) {
             save(TitleWriter.Api)
         }
+    Group("One agent for all sessions")
 }

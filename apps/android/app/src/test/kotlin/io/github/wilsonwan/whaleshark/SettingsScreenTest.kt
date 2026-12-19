@@ -195,6 +195,7 @@ class SettingsScreenTest : ShellFixture() {
         settle()
         text("OpenAI · swift · Key set")
             .assertTextContains("https://models.example.com/v1", substring = true)
+            .assertTextContains("Manage this connection in the desktop app.", substring = true)
         tag("title-writer").assertTextContains("Each session’s agent").performClick()
         settle()
         tag("writer-session").assertIsSelected()
@@ -235,6 +236,7 @@ class SettingsScreenTest : ShellFixture() {
         dismissSheet("Title writer")
         settle()
         tag("title-writer").assertTextContains("Model API · swift")
+        text("is sent to https://models.example.com/v1.").assertExists()
         tap("title-writer")
         settle()
         tap("writer-session")
@@ -281,6 +283,7 @@ class SettingsScreenTest : ShellFixture() {
         fake.failNext("settings.update", "unsupported", "Writer refused.")
         tap("writer-session")
         settle()
+        compose.onNode(hasText("Writer refused.") and hasAnyAncestor(isDialog())).assertExists()
         dismissSheet("Title writer")
         settle()
         text("Writer refused.").assertExists()
@@ -298,7 +301,7 @@ class SettingsScreenTest : ShellFixture() {
         openSettings("new-sessions")
         settle()
         text("Anthropic · swift · No key set").assertExists()
-        text("Anthropic needs a key.").assertExists()
+        text("Anthropic needs a key. Add it in the desktop app.").assertExists()
     }
 
     @Test
@@ -322,13 +325,99 @@ class SettingsScreenTest : ShellFixture() {
     }
 
     @Test
-    fun aSavedAgentThatCannotRunShowsItsMessage() = runTest {
-        val chosen = buildJsonObject {
-            put("agent", "other")
-            put("model", JsonNull)
-            put("thinkingLevel", JsonNull)
+    fun aPermissionFailureDoesNotAppearInTheTitleWriterSheet() = runTest {
+        val fake = connected(FakeMachine.settings("titleWriter" to JsonNull))
+        openSettings("new-sessions")
+        settle()
+        fake.failNext("settings.update", "invalid_params", "Permission refused.")
+        tap("default-mode")
+        tap("mode-full-access")
+        settle()
+        text("Permission refused.").assertExists()
+        tap("title-writer")
+        settle()
+        tag("writer-session").assertIsSelected()
+        compose
+            .onNode(hasText("Permission refused.") and hasAnyAncestor(isDialog()))
+            .assertDoesNotExist()
+    }
+
+    @Test
+    fun aFailedKeyCheckDoesNotClaimTheKeyIsMissing() = runTest {
+        connected(
+            FakeMachine.settings(
+                "titleWriter" to JsonPrimitive("api"),
+                "titleApi" to api("anthropic"),
+            )
+        ) {
+            failNext("titleApi.state", "unsupported", "Status unavailable.")
         }
-        connected(FakeMachine.settings("titleWriter" to chosen)) {
+        openSettings("new-sessions")
+        settle()
+        text("Could not check the key.").assertExists()
+        text("Anthropic needs a key").assertDoesNotExist()
+    }
+
+    @Test
+    fun longConnectionValuesLeaveThePickerUsable() = runTest {
+        val address = "https://models.example.com/" + "workspace-".repeat(9) + "v1"
+        val model = "organisation/" + "extended-context-".repeat(8) + "latest"
+        val connection =
+            api("openai").changed {
+                put("address", address)
+                put("model", model)
+            }
+        connected(
+            FakeMachine.settings("titleWriter" to JsonPrimitive("api"), "titleApi" to connection)
+        ) {
+            agents = catalogue(capable("other").changed { put("canWriteTitles", true) })
+        }
+        openSettings("new-sessions")
+        settle()
+        text("is sent to $address.").assertIsDisplayed()
+        text("OpenAI · $model").assertTextContains(address, substring = true)
+        tag("default-mode").assertIsDisplayed()
+        tag("title-writer").assertTextContains("Model API · $model").performClick()
+        settle()
+        tag("writer-api").assertTextContains(model).assertIsSelected()
+        text("One agent for all sessions").assertIsDisplayed()
+        tag("model-search").assertIsDisplayed()
+        tag("agent-other").assertIsDisplayed()
+    }
+
+    private fun chosenWriter() =
+        FakeMachine.settings(
+            "titleWriter" to
+                buildJsonObject {
+                    put("agent", "other")
+                    put("model", JsonNull)
+                    put("thinkingLevel", JsonNull)
+                }
+        )
+
+    @Test
+    fun anUnknownSavedAgentShowsItsIdAndAProblem() = runTest {
+        connected(chosenWriter()) { agents = catalogue(agentEntry("fake")) }
+        openSettings("new-sessions")
+        settle()
+        tag("title-writer").assertTextContains("other")
+        text("Unknown agent. Choose another title writer.").assertExists()
+    }
+
+    @Test
+    fun aSavedAgentWithoutTitleSupportShowsAProblem() = runTest {
+        connected(chosenWriter()) {
+            agents = catalogue(agentEntry("other").changed { put("canWriteTitles", false) })
+        }
+        openSettings("new-sessions")
+        settle()
+        tag("title-writer").assertTextContains("Agent other")
+        text("Agent other cannot write titles.").assertExists()
+    }
+
+    @Test
+    fun aSavedAgentThatCannotRunShowsItsMessage() = runTest {
+        connected(chosenWriter()) {
             agents =
                 catalogue(
                     agentEntry("other", "signed-out", "Sign in first.").changed {

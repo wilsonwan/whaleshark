@@ -442,7 +442,7 @@ internal fun PresetSheet(
         title = if (titles) "Title writer" else "Agent and model",
         options = {
             if (titleWriter != null) {
-                TitleOptions(titleWriter, api, writer.saving, writer.failure) {
+                TitleOptions(titleWriter, api, writer.saving, writer.titleWriterFailure) {
                     starting = false
                     writer.save(SettingsChange(titleWriter = it))
                 }
