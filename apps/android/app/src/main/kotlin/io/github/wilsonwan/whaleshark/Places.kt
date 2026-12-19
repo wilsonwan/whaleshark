@@ -71,27 +71,29 @@ internal class Frame(
         get() = listWidth != null
 }
 
-/**
- * The one label size for every place: the text style's size, which grows with the phone's text
- * size, until the longest label would no longer fit in [width].
- */
+private class PlaceLabels(val size: TextUnit, val widest: Place, val width: Dp)
+
 @Composable
-private fun placeLabelSize(width: Dp): TextUnit {
+private fun placeLabels(width: Dp, places: List<Place> = Place.entries): PlaceLabels {
     val measurer = rememberTextMeasurer()
     val style = MaterialTheme.typography.labelMedium
     val density = LocalDensity.current
-    return remember(width, style, density, measurer) {
+    return remember(width, places, style, density, measurer) {
         val room = with(density) { width.roundToPx() }
-        fun fits(size: TextUnit) =
-            Place.entries.all {
-                measurer
-                    .measure(it.label, style.copy(fontSize = size), maxLines = 1, softWrap = false)
-                    .size
-                    .width <= room
-            }
         var size = style.fontSize.value
-        while (size > 6f && !fits(size.sp)) size -= 0.5f
-        size.sp
+        fun measure(place: Place) =
+            measurer
+                .measure(
+                    place.label,
+                    style.copy(fontSize = size.sp),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                .size
+                .width
+        while (size > 6f && places.any { measure(it) > room }) size -= 0.5f
+        val widest = places.maxBy(::measure)
+        PlaceLabels(size.sp, widest, with(density) { measure(widest).toDp() })
     }
 }
 
@@ -121,6 +123,7 @@ private fun PlaceItem(place: Place, frame: Frame, labelSize: TextUnit, modifier:
         }
         Text(
             place.label,
+            if (frame.wide) Modifier else Modifier.fillMaxWidth(),
             color = color,
             maxLines = 1,
             softWrap = false,
@@ -149,9 +152,18 @@ internal fun PlaceBar(frame: Frame, modifier: Modifier = Modifier) {
             .padding(start = 4.dp, top = 4.dp, end = 4.dp)
     ) {
         val places = LocalReading.current.places
-        val labelSize = placeLabelSize(maxWidth / places.size - placeLabelGap)
+        val equal = maxWidth / places.size
+        val labels = placeLabels(equal - placeLabelGap, places)
+        val available = maxWidth - touchTarget * (places.size - 1)
+        val wider = minOf(labels.width + placeLabelGap, available)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            for (place in places) PlaceItem(place, frame, labelSize, Modifier.weight(1f))
+            for (place in places) {
+                val tab =
+                    if (place == labels.widest && labels.width > equal && wider > equal)
+                        Modifier.width(wider)
+                    else Modifier.weight(1f)
+                PlaceItem(place, frame, labels.size, tab)
+            }
         }
     }
 }
@@ -173,7 +185,7 @@ internal fun PlaceRail(frame: Frame) {
         Box(Modifier.heightIn(min = headerHeight), contentAlignment = Alignment.Center) {
             MenuButton(frame)
         }
-        val labelSize = placeLabelSize(width - railLabelInset * 2)
+        val labelSize = placeLabels(width - railLabelInset * 2).size
         for (place in LocalReading.current.places) PlaceItem(
             place,
             frame,
