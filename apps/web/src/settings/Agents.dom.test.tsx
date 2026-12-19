@@ -264,7 +264,7 @@ describe("Agents and agent tools", () => {
     const address = "https://models.example.test/v1";
     const endpoint = { kind: "anthropic", address } as const;
 
-    test("checking the draft uses the key once and fills searchable models without saving", async () => {
+    test("checking the draft keeps the key in the field until Save and fills searchable models", async () => {
       const { update, source, user } = app(null, writers);
       await settingsPage();
       await clickButton("Set up…");
@@ -272,6 +272,9 @@ describe("Agents and agent tools", () => {
       typeField("Address", "http://models.example.test");
       expect(screen.getByRole("alert").textContent).toContain("Use HTTPS (or HTTP on loopback)");
       typeField("Address", address);
+      typeField("Model", "proposed");
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+      typeField("Model", "");
       await clickButton("Check");
       expect((await screen.findByRole("alert")).textContent).toBe("Anthropic needs a key.");
       await clickButton("Add key");
@@ -281,9 +284,10 @@ describe("Agents and agent tools", () => {
       expect(document.body.innerHTML).not.toContain("sample-key");
       await clickButton("Check");
       await screen.findByText(/2 models found/);
-      expect(input.value).toBe("");
+      expect(input.value).toBe("sample-key");
       expect(await source.titleApiState()).toMatchObject({ value: { keySet: false } });
-      await user.click(field("Checked models"));
+      await user.type(field("Model"), "lar");
+      expect(screen.queryByRole("option", { name: "sample-small" })).toBeNull();
       await user.click(await screen.findByRole("option", { name: "sample-large" }));
       expect(field("Model").value).toBe("sample-large");
       expect(update).not.toHaveBeenCalled();
@@ -291,7 +295,91 @@ describe("Agents and agent tools", () => {
       expect(update).toHaveBeenCalledExactlyOnceWith({
         titleApi: { ...endpoint, model: "sample-large" },
       });
+      await waitFor(async () =>
+        expect(await source.titleApiState()).toMatchObject({ value: { keySet: true } }),
+      );
+      expect(input.value).toBe("");
       expect(JSON.stringify(source.getState())).not.toContain("sample-key");
+    });
+
+    test("Anthropic alone reports the missing key and a ready API has no status on the writer line", async () => {
+      const { source } = app(null, writers, undefined, "api");
+      await source.updateSettings({ titleApi: { ...endpoint, model: "sample" } });
+      const page = await settingsPage();
+      expect((await page.findByText(/Anthropic needs a key/)).getAttribute("role")).toBe("status");
+      await clickButton("Edit connection…");
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+      await clickButton("Add key");
+      typeField("API key", "sample-key");
+      await clickButton("Save");
+      await page.findByText(/Key set\./);
+      expect(page.getByText(/Session text for titles/).hasAttribute("role")).toBe(false);
+    });
+
+    test.each(["reconnected", "empty field"])(
+      "a saved connection reports a skipped key step: %s",
+      async (reason) => {
+        const { source, update } = app(null, writers);
+        const setKey = vi.spyOn(source, "setTitleKey");
+        const save = source.updateSettings.bind(source);
+        const pending = deferred<Outcome<void>>();
+        update.mockReturnValueOnce(pending.promise);
+        await settingsPage();
+        await clickButton("Set up…");
+        await clickButton("Local");
+        typeField("Model", "sample");
+        await clickButton("Add key");
+        typeField("API key", "sample-key");
+        await clickButton("Save");
+        await act(async () => {
+          pending.resolve(await save(update.mock.calls[0]![0]));
+          if (reason === "reconnected")
+            vi.spyOn(source, "getConnection").mockReturnValue({ ...source.getConnection() });
+          else field("API key").value = "";
+        });
+        expect((await screen.findByRole("alert")).textContent).toContain(
+          "connection was saved, but the key was not",
+        );
+        expect(setKey).not.toHaveBeenCalled();
+      },
+    );
+
+    test("an echoed check failure never displays the key and an address edit clears the field", async () => {
+      const { source } = app(null, writers);
+      vi.spyOn(source, "checkTitleApi").mockResolvedValue(failed("Refused sample-key"));
+      await settingsPage();
+      await clickButton("Set up…");
+      await clickButton("Local");
+      await clickButton("Add key");
+      const input = field("API key");
+      typeField("API key", "sample-key");
+      await clickButton("Check");
+      expect((await screen.findByRole("alert")).textContent).toBe("Could not check the model API.");
+      expect(document.body.innerHTML).not.toContain("sample-key");
+      expect(input.value).toBe("sample-key");
+      typeField("Address", address);
+      expect(input.value).toBe("");
+    });
+
+    test("changing an OpenAI-compatible address explains the removed key on the row and in the form", async () => {
+      const { source } = app(null, writers);
+      const api = { ...endpoint, kind: "openai" as const, model: "sample" };
+      await source.updateSettings({ titleApi: api });
+      await source.setTitleKey({ kind: api.kind, address, key: "sample-key" });
+      const page = await settingsPage();
+      await clickButton("Edit connection…");
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+      await clickButton("Local");
+      await clickButton("Save");
+      await clickButton("Save changes");
+      await page.findByText(/deleted the saved key/);
+      await clickButton("Edit connection…");
+      const form = within(screen.getByRole("dialog", { name: /Model API on/ }));
+      expect(form.getByText(/deleted the saved key/)).toBeTruthy();
+      typeField("Model", "sample-large");
+      await clickButton("Save");
+      await page.findByText(/Key not set\./);
+      expect(page.queryByText(/deleted the saved key/)).toBeNull();
     });
 
     test("a typed model and connection are saved before the key, changing the address warns and removing needs confirmation", async () => {
@@ -415,9 +503,8 @@ describe("Agents and agent tools", () => {
 
     test("a mixed writer keeps the saved value and reports the affected machine's message", async () => {
       renderWriters({ agent: "remote", model: "large", thinkingLevel: null });
-      expect(await screen.findByText("harbor: Remote writer · large")).toBeTruthy();
-      expect(screen.getByRole("status").textContent).toBe(
-        "Remote writer cannot run on harbor: Sign in again.",
+      expect((await screen.findByRole("status")).textContent).toBe(
+        "harbor: Remote writer · large — cannot run: Sign in again.",
       );
     });
 

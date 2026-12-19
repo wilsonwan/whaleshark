@@ -39,8 +39,10 @@ function WriterLine({ target, mixed, many, status }: LineProps & { status: ApiSt
           : null;
     return (
       <span className="block wrap-anywhere" role={issue ? "status" : undefined}>
-        {many && `${target.name}: Model API${api ? ` · ${plainText(api.model)}` : ""} — `}
-        {api &&
+        {many &&
+          `${target.name}: Model API${api ? ` · ${plainText(api.model)} · ${api.address}` : ""}${issue ? " — " : ""}`}
+        {!many &&
+          api &&
           `Session text for titles, branch names, pull request text and dictation clean-up is sent to ${api.address}. `}
         {issue}
       </span>
@@ -54,22 +56,18 @@ function WriterLine({ target, mixed, many, status }: LineProps & { status: ApiSt
   if (!mixed && !unavailable && !cannotRun) return null;
   const reason = cannotRun && (agent.message?.trim() || states[agent.state].toLowerCase());
   const name = agent ? plainText(agent.name) : (writer?.agent ?? sessionAgentLabel);
+  const summary = [name, writer?.model, writer?.thinkingLevel].filter(Boolean).join(" · ");
   return (
-    <>
-      {(mixed || unavailable) && (
-        <span role={unavailable ? "status" : undefined} className="block wrap-anywhere">
-          {many && `${target.name}: `}
-          {[name, writer?.model, writer?.thinkingLevel].filter(Boolean).join(" · ")}
-          {unavailable && " — cannot write titles."}
-        </span>
-      )}
+    <span role={unavailable || reason ? "status" : undefined} className="block wrap-anywhere">
+      {(mixed || unavailable) && `${many ? `${target.name}: ` : ""}${summary}`}
+      {unavailable && " — cannot write titles."}
       {reason && (
-        <span role="status" className="block wrap-anywhere">
-          {`${name} cannot run on ${target.name}: ${plainText(reason)}`}
+        <>
+          {mixed ? " — cannot run" : `${name} cannot run on ${target.name}`}: {plainText(reason)}
           {!/[.!?…]$/u.test(reason) && "."}
-        </span>
+        </>
       )}
-    </>
+    </span>
   );
 }
 
@@ -100,8 +98,10 @@ export function TitleWriterSetting() {
         state={state}
         description={
           <>
-            {state.value !== "api" &&
-              "For agent writers, session text for titles, branch names, pull request text and dictation clean-up is sent to the agent's provider."}
+            {many && (state.mixed || state.value === "api")
+              ? "Session text for titles, branch names, pull request text and dictation clean-up goes to the agent’s provider or the API address shown."
+              : state.value !== "api" &&
+                "For agent writers, session text for titles, branch names, pull request text and dictation clean-up is sent to the agent's provider."}
             {many &&
               here &&
               state.known &&

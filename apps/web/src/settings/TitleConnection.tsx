@@ -1,3 +1,4 @@
+import { Autocomplete } from "@base-ui/react/autocomplete";
 import {
   cloudKeySchema,
   titleEndpointSchema,
@@ -10,7 +11,6 @@ import type { SessionSource } from "../sessions/data";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
-import { Select as SearchSelect } from "../ui/SearchSelect";
 import { Select } from "../ui/Select";
 import type { SettingsTarget } from "./scope";
 import { SettingsRow } from "./SettingsGroup";
@@ -42,10 +42,19 @@ interface ConnectionProps {
   refresh: () => void;
 }
 
+type Endpoint = Pick<TitleApi, "kind" | "address">;
+const removedKeys = new WeakMap<SessionSource, Endpoint>();
+const keyRemoved = "Changing the connection deleted the saved key. Add it again if needed.";
+const needsKey = "Anthropic needs a key.";
+const partialSave =
+  "The connection was saved, but the key was not. Reopen the connection and add the key again.";
+
 export function TitleConnection({ target, status, refresh }: ConnectionProps) {
   const [open, setOpen] = useState(false);
   const saved = target.settings?.titleApi;
   const keySet = status?.ok && status.value.keySet;
+  const notice = removedKeys.get(target.source);
+  const removed = !!saved && notice?.kind === saved.kind && notice.address === saved.address;
   return (
     <SettingsRow
       name="Model API"
@@ -57,11 +66,15 @@ export function TitleConnection({ target, status, refresh }: ConnectionProps) {
             : "Set up a connection before or after choosing the title writer."}{" "}
           {saved &&
             status?.ok &&
-            (keySet
-              ? "Key set."
-              : saved.kind === "anthropic"
-                ? "Key not set. Add a key to use Anthropic."
-                : "Key not set (optional).")}
+            (keySet ? (
+              "Key set."
+            ) : removed ? (
+              <span role="status">{keyRemoved}</span>
+            ) : saved.kind === "anthropic" ? (
+              "Key not set. Add a key to use Anthropic."
+            ) : (
+              "Key not set."
+            ))}
         </span>
       }
       failure={status?.ok === false ? "Could not read the model API settings." : undefined}
@@ -77,6 +90,7 @@ export function TitleConnection({ target, status, refresh }: ConnectionProps) {
           {open && (
             <ConnectionForm
               target={target}
+              removed={removed && !keySet}
               keySet={!!keySet}
               ready={!!status?.ok}
               close={() => setOpen(false)}
@@ -97,12 +111,13 @@ const fills = [
 ] as const;
 
 interface FormProps extends Omit<ConnectionProps, "status"> {
+  removed: boolean;
   keySet: boolean;
   ready: boolean;
   close: () => void;
 }
 
-function ConnectionForm({ target, keySet, ready, close, refresh }: FormProps) {
+function ConnectionForm({ target, keySet, ready, close, refresh, removed }: FormProps) {
   const { name, source, connection } = target;
   const saved = target.settings?.titleApi;
   const [initialConnection] = useState(connection);
@@ -113,7 +128,8 @@ function ConnectionForm({ target, keySet, ready, close, refresh }: FormProps) {
   const [busy, setBusy] = useState<"check" | "save">();
   const [failure, setFailure] = useState<string>();
   const [confirm, setConfirm] = useState<"delete" | "change">();
-  const [keyAction, setKeyAction] = useState<"enter" | "remove" | "checked">();
+  const [keyAction, setKeyAction] = useState<"enter" | "remove">();
+  const [typed, setTyped] = useState(false);
   const password = useRef<HTMLInputElement>(null);
   const keyField = useCallback((field: HTMLInputElement | null) => {
     password.current = field;
@@ -125,15 +141,27 @@ function ConnectionForm({ target, keySet, ready, close, refresh }: FormProps) {
   }, []);
   const endpoint = { kind, address };
   const changed = kind !== saved?.kind || address !== saved.address;
-  const stored = keySet && !changed;
   const addressError = titleEndpointSchema.safeParse(endpoint).error?.issues[0]?.message;
   const modelValid = titleModelSchema.safeParse(model).success;
+  const stored = keySet && !changed;
+  const missing =
+    kind === "anthropic" &&
+    !(stored && keyAction !== "remove") &&
+    !(keyAction === "enter" && typed);
+  const dirty = changed || model !== saved?.model || !!keyAction;
+  const canSave =
+    dirty &&
+    !addressError &&
+    modelValid &&
+    (keyAction !== "enter" || typed) &&
+    (!missing || keyAction === "remove" || (changed && keySet));
   const reconnected = initialConnection !== connection;
   const locked = !!busy || !!confirm || reconnected;
 
   function changeEndpoint(nextKind: TitleApi["kind"], nextAddress: string) {
     setKind(nextKind);
     setAddress(nextAddress);
+    setTyped(false);
     setModels(undefined);
     setFailure(undefined);
     setKeyAction(undefined);
@@ -160,14 +188,19 @@ function ConnectionForm({ target, keySet, ready, close, refresh }: FormProps) {
     setFailure(undefined);
     setModels(undefined);
     setBusy("check");
-    if (keyAction === "enter") setKeyAction("checked");
+    const key = keyAction === "remove" ? null : password.current?.value.trim();
     try {
       const reply = await source.checkTitleApi({
         endpoint,
-        key: keyAction === "remove" ? null : takeKey(),
+        key,
       });
       if (reply.ok) setModels([...new Set(reply.value.models)]);
-      else setFailure(plainText(reply.failure.message));
+      else
+        setFailure(
+          key && reply.failure.message.includes(key)
+            ? "Could not check the model API."
+            : plainText(reply.failure.message),
+        );
     } catch {
       setFailure("Could not check the model API.");
     } finally {
@@ -181,6 +214,7 @@ function ConnectionForm({ target, keySet, ready, close, refresh }: FormProps) {
     setConfirm(undefined);
     setBusy("save");
     setFailure(undefined);
+    let connectionSaved = false;
     try {
       if (!remove && changed && saved && !confirm) {
         const latest = await source.titleApiState();
@@ -194,22 +228,33 @@ function ConnectionForm({ target, keySet, ready, close, refresh }: FormProps) {
           titleApi: remove ? null : { ...endpoint, model },
         });
         if (!result.ok) return setFailure(plainText(result.failure.message));
+        connectionSaved = true;
+        if (confirm === "change") removedKeys.set(source, endpoint);
+        else removedKeys.delete(source);
       }
-      if (!remove && (keyAction === "enter" || keyAction === "remove")) {
-        if (source.getConnection() !== connection)
-          return setFailure("The connection changed. Check the key on this machine.");
-        if (keyAction === "enter" && !password.current) return;
-        const result =
-          keyAction === "enter"
-            ? await source.setTitleKey({ ...endpoint, key: takeKey()! })
-            : await source.removeTitleKey();
+      if (!remove && keyAction) {
+        const message = connectionSaved
+          ? partialSave
+          : "Could not change the key. Check the saved connection and try again.";
+        if (source.getConnection() !== initialConnection) return setFailure(message);
+        const key = takeKey();
+        setTyped(false);
         setKeyAction(undefined);
-        if (!result.ok)
-          return setFailure("Could not change the key. Check the saved connection and try again.");
+        if (keyAction === "enter" && !key) return setFailure(message);
+        const result =
+          keyAction === "remove"
+            ? await source.removeTitleKey()
+            : await source.setTitleKey({ ...endpoint, key: key! });
+        if (!result.ok) return setFailure(message);
+        removedKeys.delete(source);
       }
       close();
     } catch {
-      setFailure("Could not confirm the change. Check the connection before trying again.");
+      setFailure(
+        connectionSaved
+          ? partialSave
+          : "Could not confirm the change. Check the connection before trying again.",
+      );
     } finally {
       refresh();
       setBusy(undefined);
@@ -235,12 +280,7 @@ function ConnectionForm({ target, keySet, ready, close, refresh }: FormProps) {
           </Button>
           <Button
             variant="primary"
-            disabled={
-              !!busy ||
-              !ready ||
-              reconnected ||
-              (confirm !== "delete" && (!!addressError || !modelValid))
-            }
+            disabled={!!busy || !ready || reconnected || (confirm !== "delete" && !canSave)}
             onClick={() => void save(confirm === "delete")}
           >
             {confirm === "delete"
@@ -296,12 +336,25 @@ function ConnectionForm({ target, keySet, ready, close, refresh }: FormProps) {
         ))}
       </div>
       <div className="mt-2 flex items-center gap-2">
-        <span className="mr-auto">Key {stored && keyAction !== "remove" ? "set" : "not set"}</span>
+        <div className="mr-auto">
+          Key {stored && keyAction !== "remove" ? "set" : "not set"}
+          {(missing || failure === needsKey) && (
+            <p role={failure === needsKey ? "alert" : "status"} className="text-small text-error">
+              {needsKey}
+            </p>
+          )}
+          {removed && (
+            <p role="status" className="text-small text-muted">
+              {keyRemoved}
+            </p>
+          )}
+        </div>
         {keyAction === "enter" || keyAction === "remove" ? (
           <Button
             disabled={locked}
             onClick={() => {
               setFailure(undefined);
+              setModels(undefined);
               setKeyAction(undefined);
             }}
           >
@@ -314,6 +367,7 @@ function ConnectionForm({ target, keySet, ready, close, refresh }: FormProps) {
               disabled={locked || !!addressError}
               onClick={() => {
                 setFailure(undefined);
+                setTyped(false);
                 setKeyAction("enter");
               }}
             >
@@ -336,9 +390,10 @@ function ConnectionForm({ target, keySet, ready, close, refresh }: FormProps) {
         )}
       </div>
       <p className="text-small text-muted">
-        {kind === "anthropic" ? "Required for Anthropic." : "Optional for OpenAI-compatible APIs."}{" "}
-        Stored on {name}. {keyAction === "enter" && "Check uses this key once without saving it."}
-        {keyAction === "checked" && "Enter the key again to save it."}
+        {kind === "anthropic"
+          ? !missing && "Required for Anthropic."
+          : "Some providers need a key. Local servers often do not."}{" "}
+        Stored on {name}. {keyAction === "enter" && "Check tries the key without saving it."}
         {keyAction === "remove" && "Save to remove the key."}
       </p>
       {keyAction === "enter" && (
@@ -348,6 +403,11 @@ function ConnectionForm({ target, keySet, ready, close, refresh }: FormProps) {
           autoComplete="new-password"
           aria-label="API key"
           readOnly={locked}
+          onChange={(event) => {
+            setTyped(!!event.currentTarget.value.trim());
+            setFailure(undefined);
+            setModels(undefined);
+          }}
         />
       )}
       <div className="flex items-center gap-2">
@@ -362,44 +422,56 @@ function ConnectionForm({ target, keySet, ready, close, refresh }: FormProps) {
               : "Check to list models."}
         </span>
       </div>
-      <div className="flex items-end gap-2">
-        <label className="min-w-0 flex-1">
+      <Autocomplete.Root
+        items={models ?? []}
+        value={model}
+        onValueChange={setModel}
+        disabled={locked}
+        openOnInputClick
+        limit={100}
+      >
+        <label>
           Model
-          <Input
-            value={model}
-            onValueChange={setModel}
-            disabled={locked}
-            placeholder="Enter a model ID"
+          <Autocomplete.Input
+            render={<Input />}
+            placeholder={models?.length ? "Search models or enter a model ID" : "Enter a model ID"}
           />
         </label>
         {!!models?.length && (
-          <div className="w-2/5">
-            <SearchSelect
-              aria-label="Checked models"
-              disabled={locked}
-              placeholder="Choose a model"
-              value={models.includes(model) ? model : null}
-              items={models.map((value) => ({ value, label: value }))}
-              onValueChange={setModel}
-            />
-          </div>
+          <Autocomplete.Portal>
+            <Autocomplete.Positioner sideOffset={4} className="z-50">
+              <Autocomplete.Popup className="floating-layer w-[var(--anchor-width)] rounded-md text-small">
+                <Autocomplete.List className="max-h-[min(14rem,var(--available-height))] overflow-y-auto p-1 empty:hidden">
+                  {(id: string) => (
+                    <Autocomplete.Item
+                      key={id}
+                      value={id}
+                      className="rounded px-2 py-1 wrap-anywhere data-highlighted:bg-hover"
+                    >
+                      {id}
+                    </Autocomplete.Item>
+                  )}
+                </Autocomplete.List>
+              </Autocomplete.Popup>
+            </Autocomplete.Positioner>
+          </Autocomplete.Portal>
         )}
-      </div>
+      </Autocomplete.Root>
       {model && !modelValid && (
         <p role="alert" className="text-small text-error">
           Use 1 to 256 characters without spaces or control characters.
         </p>
       )}
-      {(failure || reconnected) && (
+      {((failure && failure !== needsKey) || reconnected) && (
         <p role="alert" className="text-small text-error wrap-anywhere">
-          {reconnected ? "The connection changed. Reopen the form." : failure}
+          {failure ?? "The connection changed. Reopen the form."}
         </p>
       )}
       {confirm && (
         <p role="alert" className="text-small text-error">
           {confirm === "delete"
             ? `Remove this connection? This also deletes its key on ${name}.`
-            : `Changing the kind or address deletes the saved key on ${name}. Save changes?`}
+            : `Changing the kind or address deletes the saved key on ${name}.${missing ? " Anthropic cannot write titles without a key." : ""} Save changes?`}
         </p>
       )}
     </Dialog>
