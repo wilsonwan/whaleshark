@@ -1,9 +1,9 @@
 import { checkName } from "./reader";
 import { Elapsed } from "./Jobs";
-import { Check, CircleMinus, Clock, ChevronRight, X } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Check, CircleMinus, Clock, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { cx } from "../ui/classes";
-import { useKeepInPlace } from "../ui/keep-in-place";
+import { DisclosureButton, useDisclosure } from "./Disclosure";
 import { Revealed } from "../ui/Revealed";
 import { distanceFromEnd, nextFollowing } from "./follow";
 import type { Tool, ToolCall, ToolStatus } from "./model";
@@ -187,23 +187,13 @@ export function ToolLine({ call, full = false }: { call: LineCall; full?: boolea
           .findLast((line) => /^\s*Tests?\s*:?\s+\d+ (passed|failed)\b/i.test(line))
       : undefined;
   const result = summary?.match(failed ? /\b[1-9]\d* failed\b/i : /\b[1-9]\d* passed\b/i)?.[0];
-  const [manual, setOpen] = useState<boolean>();
-  const open = manual ?? (full || failed);
-  const keepInPlace = useKeepInPlace();
-  const id = useId();
+  const { open, trigger, panel } = useDisclosure(full || failed);
   const name = toolLineName(call);
   const subject = toolSubject(tool);
 
   const row = (
     <>
-      {details ? (
-        <ChevronRight
-          aria-hidden
-          className={cx("size-3 shrink-0 text-muted", open && "rotate-90")}
-        />
-      ) : (
-        <span className="size-3" />
-      )}
+      {!details && <span className="size-3 shrink-0" />}
       <span className="max-w-[35%] truncate text-small font-medium">
         <Revealed text={check ?? toolVerb(tool, status)} />
       </span>
@@ -249,17 +239,10 @@ export function ToolLine({ call, full = false }: { call: LineCall; full?: boolea
     <article className="-mx-1.5 min-w-0">
       {details ? (
         <>
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls={id}
-            aria-label={name}
-            onClick={() => keepInPlace(() => setOpen(!open))}
-            className={cx(rowClass, "text-left hover:bg-hover")}
-          >
+          <DisclosureButton {...trigger} aria-label={name} className={rowClass}>
             {row}
-          </button>
-          <div id={id} hidden={!open} className="px-1.5">
+          </DisclosureButton>
+          <div {...panel} className="px-1.5">
             {open ? <DetailsBox details={details} follow={tool.kind === "command"} /> : null}
           </div>
         </>

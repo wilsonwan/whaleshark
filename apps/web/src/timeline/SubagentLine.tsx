@@ -1,11 +1,10 @@
-import { ChevronRight } from "lucide-react";
-import { createContext, useContext, useId, useRef, useState } from "react";
+import { createContext, useContext, useRef } from "react";
 import { Markdown } from "../markdown/Markdown";
 import type { Outcome } from "../sessions/project-actions";
 import { Badge } from "../ui/Badge";
 import { cx } from "../ui/classes";
 import { count } from "../ui/count";
-import { useKeepInPlace } from "../ui/keep-in-place";
+import { DisclosureButton, useDisclosure } from "./Disclosure";
 import { Revealed } from "../ui/Revealed";
 import type { SubagentItem } from "./model";
 import { StopSubagent } from "./StopSubagent";
@@ -23,24 +22,18 @@ export const SubagentStopContext = createContext<StopTarget | null>(null);
 
 export function SubagentLine({ item }: { item: SubagentItem }) {
   const target = useContext(SubagentStopContext);
-  const [open, setOpen] = useState(false);
-  const keepInPlace = useKeepInPlace();
+  const { open, trigger, panel } = useDisclosure();
   const disclosure = useRef<HTMLButtonElement>(null);
-  const id = useId();
   const { progress } = item;
   const text = open ? "whitespace-pre-wrap wrap-anywhere" : "truncate";
 
   return (
     <article className="-mx-1.5 grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-y-1">
-      <button
+      <DisclosureButton
         ref={disclosure}
-        type="button"
-        aria-expanded={open}
-        aria-controls={id}
-        onClick={() => keepInPlace(() => setOpen((value) => !value))}
-        className="flex min-w-0 items-start gap-2 rounded-md px-1.5 py-1 text-left text-ui hover:bg-hover"
+        {...trigger}
+        className="flex min-w-0 items-start gap-2 rounded-md px-1.5 py-1 text-ui [&>svg]:mt-0.5"
       >
-        <ChevronRight aria-hidden className={cx("mt-0.5 size-3.5 shrink-0", open && "rotate-90")} />
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-2">
             <span className={cx("max-w-[45%] font-medium", text)}>
@@ -74,7 +67,7 @@ export function SubagentLine({ item }: { item: SubagentItem }) {
             </span>
           ) : null}
         </span>
-      </button>
+      </DisclosureButton>
       {item.status === "running" && target ? (
         <StopSubagent
           key={target.key}
@@ -85,7 +78,7 @@ export function SubagentLine({ item }: { item: SubagentItem }) {
           fallbackFocus={disclosure}
         />
       ) : null}
-      <div id={id} hidden={!open} className="col-span-full px-1.5">
+      <div {...panel} className="col-span-full px-1.5">
         {open ? (
           <div className="ml-2 flex min-w-0 flex-col gap-1 border-l border-line-strong pl-3 wrap-anywhere">
             {item.result !== null ? <Markdown text={item.result} reveal /> : null}

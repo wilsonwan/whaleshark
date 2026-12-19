@@ -351,6 +351,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     const element = scroller.current;
     follow({ kind: "jump" });
     if (!element) return;
+    element.focus({ preventScroll: true });
     const reduced = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
     if (!reduced && typeof element.scrollTo === "function") {
       element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
@@ -500,12 +501,17 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
         <button
           type="button"
           onClick={jumpToLatest}
-          className="floating-layer absolute bottom-4 left-1/2 flex h-7 -translate-x-1/2 items-center gap-1.5 rounded-full px-3 text-small text-primary hover:bg-hover [&_svg]:size-3.5 [&_svg]:stroke-[1.75]"
+          aria-description={dot ? "New activity below" : undefined}
+          className="timeline-jump floating-layer absolute bottom-4 left-1/2 flex h-7 -translate-x-1/2 items-center gap-1.5 rounded-full px-3 text-small text-primary hover:bg-hover active:bg-accent-soft motion-safe:active:scale-[0.97]"
         >
-          <ArrowDown aria-hidden />
+          <ArrowDown aria-hidden className="size-3.5 stroke-[1.75]" />
           Jump to latest
           {dot ? (
-            <span data-new aria-hidden className="size-[6px] shrink-0 rounded-full bg-accent" />
+            <span
+              data-new
+              aria-hidden
+              className="absolute -top-0.5 right-1 size-2 rounded-full bg-accent ring-2 ring-elevated"
+            />
           ) : null}
         </button>
       )}

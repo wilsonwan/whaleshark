@@ -1,9 +1,7 @@
 import { Shrink } from "lucide-react";
-import { useId, useState } from "react";
-import { cx } from "../ui/classes";
 import { count } from "../ui/count";
 import { cut } from "../ui/cut";
-import { useKeepInPlace } from "../ui/keep-in-place";
+import { DisclosureButton, useDisclosure } from "./Disclosure";
 import { Revealed } from "../ui/Revealed";
 import type { Compaction, CompactionStatus } from "./model";
 import { StatusIcon } from "./ToolLine";
@@ -37,9 +35,7 @@ function Icon({ status }: { status: CompactionStatus }) {
 }
 
 export function CompactionLine({ item }: { item: Compaction }) {
-  const [open, setOpen] = useState(false);
-  const keepInPlace = useKeepInPlace();
-  const id = useId();
+  const { open, trigger, panel } = useDisclosure();
   const text = `${words[item.status]}${item.automatic ? " automatically" : ""}`;
   const change = tokensChange(item);
   const name = change ? `${text}, ${change}` : text;
@@ -63,17 +59,10 @@ export function CompactionLine({ item }: { item: Compaction }) {
     <article className="-mx-1.5 min-w-0">
       {item.status === "failed" ? (
         <>
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls={id}
-            aria-label={name}
-            onClick={() => keepInPlace(() => setOpen((value) => !value))}
-            className={cx(rowClass, "text-left hover:bg-hover")}
-          >
+          <DisclosureButton {...trigger} aria-label={name} className={rowClass}>
             {row}
-          </button>
-          <div id={id} hidden={!open} className="px-1.5">
+          </DisclosureButton>
+          <div {...panel} className="px-1.5">
             {open ? (
               <p className="mt-1 text-small whitespace-pre-wrap text-muted wrap-anywhere">
                 <Revealed text={cut(item.error, errorLimit)} />
@@ -85,6 +74,7 @@ export function CompactionLine({ item }: { item: Compaction }) {
         <div className={rowClass}>
           <span className="sr-only">{name}</span>
           <span aria-hidden className="contents">
+            <span className="size-3 shrink-0" />
             {row}
           </span>
         </div>
