@@ -182,7 +182,9 @@ export function startProcess(
   nodeArgs: readonly string[],
   options: StartOptions = {},
 ): ServerProcess {
-  const args = options.measureMemory ? ["--expose-gc", ...nodeArgs] : nodeArgs;
+  const args = options.measureMemory
+    ? ["--expose-gc", "--import", new URL("./test-memory.ts", import.meta.url).href, ...nodeArgs]
+    : nodeArgs;
   const child = spawn(process.execPath, args, {
     cwd: options.cwd,
     detached: process.platform !== "win32",
@@ -253,8 +255,11 @@ export function startProcess(
 }
 
 /** Starts `run` on a data folder and waits until it listens. */
-export async function startListening(dataDir: string): Promise<ServerProcess> {
-  const server = startServer(["run", "--data-dir", dataDir]);
+export async function startListening(
+  dataDir: string,
+  options?: StartOptions,
+): Promise<ServerProcess> {
+  const server = startServer(["run", "--data-dir", dataDir], options);
   await server.waitForLog(/^Listening on /m);
   return server;
 }

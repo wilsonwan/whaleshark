@@ -13,13 +13,13 @@ import {
 } from "node:fs";
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
-import { encodeFrame, encodeMessage, preamble } from "@whaleshark/protocol";
+import { encodeFrame } from "@whaleshark/protocol";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { maxSocketPathBytes } from "./paths.ts";
+import { measureRetention } from "./test-session-server.ts";
 import {
-  clientHello,
-  concatBytes,
   connectClient,
+  connectProtocolClient,
   removeIsolatedEnvironment,
   killStartedServers,
   startListening,
@@ -93,7 +93,7 @@ describe("a running server", () => {
   let server: ServerProcess;
 
   beforeAll(async () => {
-    server = await startListening(dataDir());
+    server = await startListening(dataDir(), { measureMemory: true });
   });
 
   afterAll(async () => {
@@ -111,30 +111,24 @@ describe("a running server", () => {
     client.destroy();
   });
 
-  test("a large amount of data after the hello does not grow the server's memory", async () => {
-    const rss = () => {
-      const match = /^VmRSS:\s+(\d+) kB/m.exec(
-        readFileSync(`/proc/${server.child.pid}/status`, "utf8"),
-      );
-      return Number(match?.[1]) * 1024;
-    };
-    const client = await connectClient(socketPath());
-    client.write(concatBytes(preamble, encodeMessage(clientHello())));
+  test("the server does not retain a large amount of data it skips after the hello", async () => {
+    const connection = await connectProtocolClient(socketPath());
+    const { socket } = connection;
     const frame = encodeFrame(0x7f, new Uint8Array(1024 * 1024 - 1).fill(7));
     const send = async (megabytes: number) => {
       for (let sent = 0; sent < megabytes; sent++) {
-        if (!client.write(frame)) await new Promise((resolve) => client.once("drain", resolve));
+        if (!socket.write(frame)) await new Promise((resolve) => socket.once("drain", resolve));
       }
+      await connection.client.call("ping");
     };
-    // The first data warms up the heap. After that, 256 MiB more must not grow it by more than a
-    // quarter of that: a server that kept the data it skips would grow by all of it. When this was
-    // written the growth was -5 to 15 MiB alone and up to 37 MiB in a full run, on a busy machine.
-    const sent = 256;
-    await send(64);
-    const warm = rss();
-    await send(sent);
-    await new Promise<void>((resolve) => client.end(resolve));
-    expect(rss() - warm).toBeLessThan((sent / 4) * 1024 * 1024);
+    try {
+      await send(64);
+      const growth = await measureRetention(server);
+      await send(256);
+      expect(await growth()).toBeLessThan(64 * 1024 * 1024);
+    } finally {
+      connection.close();
+    }
   }, 30_000);
 });
 
