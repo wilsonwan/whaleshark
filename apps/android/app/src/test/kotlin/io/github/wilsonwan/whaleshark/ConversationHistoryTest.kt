@@ -10,6 +10,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.Turn
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
@@ -136,14 +137,35 @@ class ConversationHistoryTest : ConversationFixture() {
     }
 
     @Test
+    fun anOutgoingSessionShowsNeitherItsControlsNorAnOpeningHint() = runTest {
+        val machine =
+            open(0) {
+                change(FakeMachine.session("incoming"))
+                play("s", Turn.QUESTION)
+            }
+        settle()
+        await(hasTestTag("written-0"))
+        sessions.selected.value = "incoming"
+        settle()
+        compose.onNodeWithTag("written-0").assertDoesNotExist()
+        compose.onNodeWithTag("request").assertDoesNotExist()
+        compose.onNodeWithTag("request-loading").assertDoesNotExist()
+        machine.change(FakeMachine.session("s"))
+        settle()
+        compose.onNodeWithTag("timeline-loading").assertDoesNotExist()
+    }
+
+    @Test
     fun loadingEmptyOfflineResumeAndMissingSession() = runTest {
         lateinit var gate: kotlinx.coroutines.CompletableDeferred<Unit>
         val machine = open(0) { gate = hold("timeline.subscribe") }
         await(hasTestTag("timeline-loading"))
+        text("Loading conversation…").assertIsDisplayed().assertHasNoClickAction()
         text("No messages yet.").assertDoesNotExist()
         gate.complete(Unit)
         settle()
         await(hasText("No messages yet."))
+        text("Loading conversation…").assertDoesNotExist()
         machine.publish("s", row(1))
         settle()
         await(hasText("message 1"))

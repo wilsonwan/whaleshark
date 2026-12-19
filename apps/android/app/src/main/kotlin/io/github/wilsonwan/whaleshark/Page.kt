@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -73,6 +74,32 @@ internal class HeaderSearch(
     val close: () -> Unit,
 )
 
+internal val LocalStaticHeader = staticCompositionLocalOf { false }
+
+@Composable
+internal fun HeaderSurface(
+    onClick: () -> Unit,
+    modifier: Modifier,
+    interaction: Modifier,
+    enabled: Boolean,
+    shape: Shape,
+    color: Color,
+    contentColor: Color,
+    content: @Composable () -> Unit,
+) {
+    if (LocalStaticHeader.current) Surface(modifier, shape, color, contentColor, content = content)
+    else
+        Surface(
+            onClick,
+            modifier.then(interaction),
+            enabled,
+            shape,
+            color,
+            contentColor,
+            content = content,
+        )
+}
+
 /** The [state] is also a dot on the button. */
 @Composable
 internal fun RoundAction(
@@ -89,10 +116,12 @@ internal fun RoundAction(
 ) {
     val colors = MaterialTheme.colorScheme
     Box(modifier) {
-        Surface(
+        HeaderSurface(
             onClick,
-            Modifier.size(touchTarget)
-                .then(if (focus == null) Modifier else Modifier.focusRequester(focus).focusable())
+            Modifier.size(touchTarget),
+            Modifier.then(
+                    if (focus == null) Modifier else Modifier.focusRequester(focus).focusable()
+                )
                 .testTag(tag)
                 .semantics {
                     contentDescription = label

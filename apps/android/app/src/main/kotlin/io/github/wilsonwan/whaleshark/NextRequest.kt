@@ -102,17 +102,16 @@ private fun NextRequestButton(
     open: () -> Unit,
 ) {
     val colors = LocalWhalesharkColors.current
-    Surface(
+    HeaderSurface(
         open,
-        Modifier.sizeIn(minHeight = touchTarget, minWidth = touchTarget)
-            .testTag("next-request")
-            .semantics {
-                role = Role.Button
-                if (!labelled) contentDescription = "Next request"
-                val noun = if (count == 1) "session" else "sessions"
-                stateDescription =
-                    if (labelled) "$count $noun waiting" else "$count other $noun waiting"
-            },
+        Modifier.sizeIn(minHeight = touchTarget, minWidth = touchTarget),
+        Modifier.testTag("next-request").semantics {
+            role = Role.Button
+            if (!labelled) contentDescription = "Next request"
+            val noun = if (count == 1) "session" else "sessions"
+            stateDescription =
+                if (labelled) "$count $noun waiting" else "$count other $noun waiting"
+        },
         enabled = enabled,
         shape = shape,
         color =

@@ -6,6 +6,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -15,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,6 +38,72 @@ internal fun String.modeName() =
         "full-access" -> "Full access"
         else -> oneLine()
     }
+
+private val SessionRow.waitingRequest
+    get() = session.request?.takeIf { session.state == SessionState.NEEDS_YOU }
+
+@Composable
+private fun BoxWithConstraintsScope.filesInMenu(
+    showBack: Boolean,
+    nextRequest: HeaderAction?,
+): Boolean {
+    val headerWidth = maxWidth - if (showBack) touchTarget + 8.dp else 0.dp
+    val titleWidth =
+        with(LocalDensity.current) { MaterialTheme.typography.titleMedium.fontSize.toDp() * 6 }
+    return nextRequest != null && headerWidth < touchTarget * 3 + 44.dp + titleWidth
+}
+
+private fun conversationActions(
+    nextRequest: HeaderAction?,
+    filesInMenu: Boolean,
+    files: (() -> Unit)?,
+) =
+    listOfNotNull(
+        nextRequest,
+        if (!filesInMenu && files != null)
+            HeaderAction(LineIcons.folder, "Files", "session-files", onClick = files)
+        else null,
+    )
+
+@Composable
+internal fun OpeningSession(
+    machine: Machine,
+    id: String,
+    showBack: Boolean,
+    nextRequest: HeaderAction?,
+) {
+    val directory = machine.directory()
+    val row = directory.session(id)?.let(directory::sessionRow)
+    val connected = machine.state() is MachineState.Connected
+    Surface(
+        Modifier.fillMaxSize().clearAndSetSemantics {},
+        color = MaterialTheme.colorScheme.surfaceDim,
+    ) {
+        BoxWithConstraints {
+            val compact = filesInMenu(showBack, nextRequest)
+            val inert = {}
+            Column {
+                CompositionLocalProvider(LocalStaticHeader provides true) {
+                    Header(
+                        row?.title ?: "Session",
+                        back = inert.takeIf { showBack },
+                        actions =
+                            conversationActions(
+                                nextRequest,
+                                compact,
+                                inert.takeIf { machine.sessions != null },
+                            ),
+                        menu =
+                            if (row == null) emptyList()
+                            else listOf(MenuEntry("Details", LineIcons.info, act = inert)),
+                        detail = row?.let { { Place(row, machine.name, connected) } },
+                    )
+                }
+                Panel { if (connected) LoadingConversation(row?.waitingRequest?.kind) }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun ConversationPane(
@@ -77,12 +145,6 @@ internal fun ConversationDetails(
     }
     holder.SaveableStateProvider(id) {
         BoxWithConstraints {
-            val headerWidth = maxWidth - if (back == null) 0.dp else touchTarget + 8.dp
-            val titleWidth =
-                with(LocalDensity.current) {
-                    MaterialTheme.typography.titleMedium.fontSize.toDp() * 6
-                }
-            val compact = headerWidth < touchTarget * 3 + 44.dp + titleWidth
             ConversationBody(
                 directory,
                 id,
@@ -92,7 +154,7 @@ internal fun ConversationDetails(
                 sessions,
                 files,
                 nextRequest,
-                compact,
+                filesInMenu(back != null, nextRequest),
             )
         }
     }
@@ -108,7 +170,7 @@ private fun ConversationBody(
     sessions: MachineSessions?,
     files: (() -> Unit)?,
     nextRequest: HeaderAction?,
-    compact: Boolean,
+    filesInMenu: Boolean,
 ) {
     val row = directory.session(id)?.let(directory::sessionRow)
     var details by rememberSaveable { mutableStateOf(false) }
@@ -125,10 +187,10 @@ private fun ConversationBody(
                 row.session.section(System.currentTimeMillis()),
             )
         else null
-    val controls = sessions?.composer?.takeIf { it.id == id && it.epoch == epoch }
+    val selected = sessions == null || sessions.selected.collectAsState().value == id
+    val controls = sessions?.composer?.takeIf { selected && it.id == id && it.epoch == epoch }
     val agent = target?.let { it.machine.agents.agent(it.connection, it.row.session.agent) }
     val openFiles = files?.takeIf { sessions != null }
-    val filesInMenu = compact && nextRequest != null
     Page(
         row?.title ?: "Session",
         back?.let {
@@ -158,13 +220,7 @@ private fun ConversationBody(
             if (row != null)
                 add(MenuEntry("Details", LineIcons.info, none { it.divided }) { details = true })
         },
-        actions =
-            listOfNotNull(
-                nextRequest,
-                if (!filesInMenu && openFiles != null)
-                    HeaderAction(LineIcons.folder, "Files", "session-files", onClick = openFiles)
-                else null,
-            ),
+        actions = conversationActions(nextRequest, filesInMenu, openFiles),
         detail = row?.let { { Place(row, machine, connected) } },
     ) {
         if (sessions != null) RowFailure(sessions.rowActions)
@@ -213,13 +269,31 @@ private fun ConversationBody(
                 (sessions?.link?.state?.collectAsState()?.value as? MachineState.Connected)
                     ?.takeIf { connected }
             val paneHeight = maxHeight
+            val summary = row?.waitingRequest
+            val request = controls?.request?.takeIf { it.summary == summary }
+            val loading =
+                selected &&
+                    summary != null &&
+                    connection != null &&
+                    (request == null ||
+                        !request.closed &&
+                            request.failure == null &&
+                            request.details(connection) == null)
             Column {
-                ConversationHistory(row, directory, id, machine, connected, sessions)
+                if (loading) LoadingConversation(summary.kind)
+                ConversationHistory(
+                    row,
+                    directory,
+                    id,
+                    machine,
+                    connected,
+                    sessions,
+                    showLoading = selected && summary == null,
+                )
                 if (row != null && controls != null)
                     key(controls) {
                         val session = row.session
                         if (session.state == SessionState.NEEDS_YOU) {
-                            val request = controls.request?.takeIf { it.summary == session.request }
                             if (session.request == null || request != null)
                                 key(request) {
                                     if (request != null && request.summary.kind == "secret")
@@ -230,11 +304,12 @@ private fun ConversationBody(
                                             row.project,
                                             machine,
                                         )
-                                    RequestPanel(
-                                        request,
-                                        connection,
-                                        room = paneHeight / 2,
-                                    )
+                                    if (!loading)
+                                        RequestPanel(
+                                            request,
+                                            connection,
+                                            room = paneHeight / 2,
+                                        )
                                 }
                         }
                         Composer(
@@ -319,6 +394,7 @@ private fun ColumnScope.ConversationHistory(
     machine: String,
     connected: Boolean,
     sessions: MachineSessions?,
+    showLoading: Boolean,
 ) {
     val store = sessions?.timeline?.collectAsState()?.value?.takeIf { it.session == id }
     Column(Modifier.weight(1f)) {
@@ -338,7 +414,7 @@ private fun ColumnScope.ConversationHistory(
                         onClick = archives::retryLookup,
                     )
                 }
-                connected -> Quiet(LineIcons.clock, "Loading session…")
+                connected && showLoading -> Quiet(LineIcons.clock, "Loading session…")
             }
         } else if (sessions != null) {
             if (store != null)
@@ -351,11 +427,12 @@ private fun ColumnScope.ConversationHistory(
                         directory.cursor?.epoch,
                         { sessions.openPage(store, it.page, it.title) },
                         sessions,
+                        showLoading,
                     ) {
                         sessions.reopen(store)
                     }
                 }
-            else if (connected) LoadingPage()
+            else if (connected && showLoading) LoadingConversation()
         }
     }
 }

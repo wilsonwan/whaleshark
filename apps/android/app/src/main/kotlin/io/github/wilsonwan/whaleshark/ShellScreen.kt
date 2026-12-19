@@ -74,6 +74,18 @@ internal fun slides(from: Any, to: Any): Boolean {
 
 private val still = EnterTransition.None togetherWith ExitTransition.None
 
+internal fun replacementSession(
+    route: String,
+    stack: List<String>,
+    machine: String?,
+    session: String?,
+) = session?.takeIf {
+    machine != null &&
+        route.startsWith("session/") &&
+        route !in stack &&
+        stack.lastOrNull() == "session/$machine/$it"
+}
+
 /** The tab [route] belongs to: a tab's root route names it, and other routes sit on [fallback]. */
 internal fun placeOfRoute(route: String, fallback: Place): Place =
     when (route) {
@@ -889,7 +901,21 @@ internal fun ShellScreen(shell: Shell) {
                                                     }
                                                 val side: (@Composable () -> Unit)? =
                                                     if (beside) ({ pageOf(pages.last()) }) else null
+                                                val replacement =
+                                                    replacementSession(
+                                                        route,
+                                                        currentStack,
+                                                        current?.entry?.id,
+                                                        session,
+                                                    )
                                                 when {
+                                                    replacement != null && current != null ->
+                                                        OpeningSession(
+                                                            current,
+                                                            replacement,
+                                                            !wide,
+                                                            nextRequest,
+                                                        )
                                                     route == "home" ||
                                                         route.startsWith("archive/") ->
                                                         if (wide)

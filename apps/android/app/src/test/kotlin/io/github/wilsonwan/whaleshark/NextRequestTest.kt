@@ -1,6 +1,10 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.Address
@@ -8,6 +12,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.sessions.Turn
+import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import io.github.wilsonwan.whaleshark.watch.sessionData
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -77,6 +82,100 @@ class NextRequestTest : ShellFixture() {
             assertEquals(id, selected)
             next.assert(hasStateDescription("2 other sessions waiting"))
         }
+        assertTrue(fake.params("sessions.answer").isEmpty())
+    }
+
+    @Test fun theOpeningHeaderReservesTheSameSpaceWithoutActions() = openingHeader(compact = false)
+
+    @Test
+    @Config(qualifiers = "w320dp-h700dp")
+    fun theCompactOpeningHeaderLeavesFilesInTheMenu() = openingHeader(compact = true)
+
+    private fun openingHeader(compact: Boolean) = runTest {
+        val fake = openList()
+        val title = "Review folder permissions and run all of the tests on each platform"
+        fake.change(FakeMachine.session("s2").sessionData { put("title", title) })
+        fake.play("s1", Turn.QUESTION)
+        fake.play("s2", Turn.TRUST)
+        flush()
+        val machine = shell.machines.value!!.single()
+        val activity = compose.activity
+        val preview = mutableStateOf(true)
+        compose.runOnUiThread {
+            activity.setContent {
+                WhalesharkTheme {
+                    val action =
+                        nextRequestAction(listOf(machine.source()), machine, "s2", shell) { _, _ ->
+                            error("Unexpected navigation")
+                        }
+                    if (preview.value) OpeningSession(machine, "s2", true, action)
+                    else ConversationPane(machine, "s2", {}, action) {}
+                }
+            }
+        }
+        flush()
+        val heading = compose.onNodeWithText(title, useUnmergedTree = true)
+        val before = heading.assertIsDisplayed().getUnclippedBoundsInRoot()
+        compose.onNodeWithText("Trust needed", useUnmergedTree = true).assertIsDisplayed()
+        compose.onAllNodes(hasClickAction(), useUnmergedTree = true).assertCountEquals(0)
+        compose.onNodeWithText("Trust needed").assertDoesNotExist()
+        assertNull(machine.sessions?.selected?.value)
+        assertTrue(fake.timelineCalls().isEmpty())
+
+        machine.sessions!!.selected.value = "s2"
+        preview.value = false
+        flush()
+        assertEquals(before, heading.getUnclippedBoundsInRoot())
+        next.assertIsDisplayed().assert(hasStateDescription("1 other session waiting"))
+        tag("back").assertIsDisplayed()
+        if (compact) tag("session-files").assertDoesNotExist()
+        else tag("session-files").assertIsDisplayed()
+    }
+
+    @Test
+    fun nextShowsOnlyTheIncomingRequestKindUntilItsControlsAreReady() = runTest {
+        val fake = openList()
+        fake.play("s1", Turn.QUESTION)
+        fake.play("s2", Turn.APPROVAL)
+        flush()
+        tap("session-s1")
+        flush()
+        tag("written-0").assertExists()
+        val history = fake.hold("timeline.subscribe")
+        val details = fake.hold("timeline.fetch")
+        next.performClick()
+
+        val pending = tag("request-loading")
+        fun checkPending() {
+            pending
+                .assertIsDisplayed()
+                .assertTextContains("Approval needed")
+                .assertHasNoClickAction()
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+            tag("timeline-loading").assertDoesNotExist()
+            tag("request").assertDoesNotExist()
+            tag("choice-0").assertDoesNotExist()
+            tag("written-0").assertDoesNotExist()
+        }
+        checkPending()
+        val top = pending.getUnclippedBoundsInRoot().top
+        flush()
+        checkPending()
+        assertEquals(top, pending.getUnclippedBoundsInRoot().top)
+        details.complete(Unit)
+        flush()
+        pending.assertDoesNotExist()
+        tag("timeline-loading").assertDoesNotExist()
+        tag("choice-0").assertIsDisplayed()
+        compose
+            .onNode(hasText("Approval needed") and hasAnyAncestor(hasTestTag("request")))
+            .assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+            )
+        history.complete(Unit)
+        flush()
+        tag("choice-0").assertIsDisplayed()
+        assertEquals(1, fake.timelineCalls().count { it == "timeline.fetch s2" })
         assertTrue(fake.params("sessions.answer").isEmpty())
     }
 

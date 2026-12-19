@@ -32,7 +32,9 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.sessions.*
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -70,8 +72,34 @@ private class Page(val snapshot: TimelineSnapshot, previousKeys: Set<String> = e
 }
 
 @Composable
-internal fun LoadingPage() {
-    LinearProgressIndicator(Modifier.fillMaxWidth().testTag("timeline-loading"))
+internal fun LoadingConversation(requestKind: String? = null) {
+    val request = requestKind?.let(::requestHeading)
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val color =
+        if (request == null) muted else LocalWhalesharkColors.current[ColorTokens.statusApprBadgeFg]
+    Row(
+        Modifier.fillMaxWidth()
+            .testTag(if (request == null) "timeline-loading" else "request-loading")
+            .semantics(mergeDescendants = true) {}
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            request?.second ?: LineIcons.clock,
+            contentDescription = null,
+            Modifier.size(18.dp),
+            tint = color,
+        )
+        Column {
+            if (request != null)
+                Text(request.first, color = color, style = MaterialTheme.typography.labelLarge)
+            Text(
+                if (request == null) "Loading conversation…" else "Loading the request…",
+                color = muted,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
 }
 
 private fun LazyListState.nearBottom(threshold: Int): Boolean {
@@ -91,6 +119,7 @@ internal fun Conversation(
     epoch: String?,
     openPage: (ItemContent.Page) -> Unit,
     machine: MachineSessions,
+    showLoading: Boolean,
     reopen: () -> Unit,
 ) {
     val list = rememberLazyListState()
@@ -198,8 +227,10 @@ internal fun Conversation(
                 .collect { if (it) store.loadOlder() }
         }
     }
-    if (state.loadingOlder || connected && state.cursor == null && state.problem == null)
-        LoadingPage()
+    if (state.loadingOlder)
+        LinearProgressIndicator(Modifier.fillMaxWidth().testTag("timeline-loading"))
+    else if (showLoading && connected && state.cursor == null && state.problem == null)
+        LoadingConversation()
     state.problem?.let { failure ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(failure.message, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
