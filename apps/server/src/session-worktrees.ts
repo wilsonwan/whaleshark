@@ -198,7 +198,8 @@ export class SessionWorktrees {
     const { db, worktrees, sessions, clock, log } = this.#options;
     await this.#rolledBack;
     activeSender(params);
-    const naming = wanted.branch === undefined && this.#askName(params.agent, wanted.hint ?? "");
+    const naming =
+      wanted.branch === undefined && this.#askName(params.agent, params.project, wanted.hint ?? "");
     const creation = worktrees.create({
       id,
       check: () => activeSender(params),
@@ -259,12 +260,12 @@ export class SessionWorktrees {
     }
   }
 
-  #askName(agent: string, hint: string): AskedName | undefined {
+  #askName(agent: string, project: string, hint: string): AskedName | undefined {
     if (hint.trim() === "") return undefined;
     const { sessions, settings } = this.#options;
     const { instructions, read } = branchNaming(settings());
     const controller = new AbortController();
-    const answer = sessions.branchName(agent, hint, instructions, controller.signal);
+    const answer = sessions.branchName(agent, project, hint, instructions, controller.signal);
     return {
       name: answer.then((text) => (text === undefined ? undefined : read(text))),
       cancel: () => controller.abort(),

@@ -389,6 +389,7 @@ function serverHandlers(
     limits,
     limitSettings: () => settings.values,
     titleWriter: () => settings.values.titleWriter,
+    writerChecks: checks,
     answerScope: () => settings.values.agentAnswerScope,
     subagentSettings: () => settings.values,
     promptSuggestions: () => settings.values.promptSuggestions ?? true,

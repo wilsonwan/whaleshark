@@ -175,6 +175,32 @@ test("a missing or unknown id never falls back to the first capable adapter", as
   expect(cleanUp).not.toHaveBeenCalled();
 });
 
+test.each(["agent", "project"])(
+  "a stored %s variable keeps a piece from a different writer before launch",
+  async (owner) => {
+    const cleanUp = vi.fn(async () => revised);
+    const made = world({ ...testAdapter().adapter, title: async () => "Title", cleanUp });
+    const call = {} as Call;
+    const project = (await made.handlers["projects.add"]({ path: temporaryFolder() }, call)).project
+      .id;
+    const variable = { name: "TEST_VARIABLE", value: "vight" };
+    if (owner === "agent")
+      await made.handlers["agents.setSecret"]({ ...variable, agent: "other" }, call);
+    else await made.handlers["projects.setSecret"]({ ...variable, project }, call);
+    await made.handlers["settings.update"](
+      { titleWriter: { agent: "test", model: null, thinkingLevel: null } },
+      call,
+    );
+    made.configure();
+    made.add();
+    const recording = begin(made.client, project, "other");
+    recording.send(speech(500));
+    recording.finish();
+    expect((await recording.untilEnded()).cleanUp).toEqual({ ...counts, skipped: 1 });
+    expect(cleanUp).not.toHaveBeenCalled();
+  },
+);
+
 test("a recording uses the machine writer selected when its piece is queued", async () => {
   const cleanUp = vi.fn(async () => revised);
   const made = world({ ...testAdapter().adapter, title: async () => "Title", cleanUp });

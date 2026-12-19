@@ -30,7 +30,7 @@ import {
 import { piAdapter } from "./pi.ts";
 import { defaultSettings } from "./settings.ts";
 import { memoryDatabase } from "./test-connection.ts";
-import { TestClock } from "./test-sessions.ts";
+import { testAdapter, TestClock } from "./test-sessions.ts";
 import { piStandIn } from "./test-setups.ts";
 import { sessionTools } from "./tools/session-tools.ts";
 import { presenceLimitMs, systemPresenceFiles, type PresenceFiles } from "./worktree-presence.ts";
@@ -1126,6 +1126,26 @@ describe("the name of an automatic branch", () => {
       expect([...scene.failed, ...restarted.failed]).toEqual([]);
     },
   );
+
+  test("a branch hint with a project variable is withheld before the session starts", async () => {
+    const branchName = vi.fn(async () => "generated-name");
+    const scene = await open({
+      writer: { ...testAdapter("writer").adapter, title: async () => "Title", branchName },
+    });
+    const value = "synthetic-value";
+    await scene.call("projects.setSecret", {
+      project: scene.project,
+      name: "TEST_VARIABLE",
+      value,
+    });
+    await scene.call("settings.update", {
+      titleWriter: { agent: "writer", model: null, thinkingLevel: null },
+    });
+    await scene.start({ hint: `Fix ${value}` });
+    expect(branchName).not.toHaveBeenCalled();
+    await scene.start({ hint: "Safe hint" });
+    expect(branchName).toHaveBeenCalledTimes(1);
+  });
 
   test("a semantic name from Pi replaces the fallback branch when it answers in time", async () => {
     const pi = piAdapter(() => piStandIn(undefined, 0, "semantic"));
