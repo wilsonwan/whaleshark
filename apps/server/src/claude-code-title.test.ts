@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import { claudeCodeAdapter, notInstalledText } from "./claude-code.ts";
 import { messageOnly, readClaudeTitle } from "./claude-code-title.ts";
 import { MemoryProcesses } from "./test-sessions.ts";
@@ -30,6 +30,8 @@ test("Claude Code checks the title choice before a single isolated prompt", asyn
   const home = await temporaryFolder();
   onTestFinished(home.remove);
   const adapter = claudeCodeAdapter({ locate: () => standIn(standInVersion, "title-normal") });
+  const processes = new MemoryProcesses();
+  const starts = vi.spyOn(processes, "add");
   const write = (model: string) =>
     adapter.title!({
       text: "First",
@@ -37,15 +39,54 @@ test("Claude Code checks the title choice before a single isolated prompt", asyn
       thinkingLevel: "medium",
       folder: home.path,
       env: { HOME: home.path, PATH: process.env.PATH ?? "" },
-      processes: new MemoryProcesses(),
+      processes,
       signal: new AbortController().signal,
     });
   await expect(write("missing")).rejects.toThrow();
   await expect(write("stand-in-small")).rejects.toThrow();
+  starts.mockClear();
   expect(await write("stand-in-large")).toBe("Task First");
+  expect(starts).toHaveBeenCalledTimes(1);
   expect(JSON.parse(readFileSync(join(home.path, "title-calls"), "utf8"))).toMatchObject({
     model: "stand-in-large",
     effort: "medium",
+    settings: [],
+    safeMode: true,
+    strict: true,
+    tools: "",
+    persist: false,
+  });
+});
+
+test("Claude Code validates and cleans a piece in one private process", async ({
+  onTestFinished,
+}) => {
+  const home = await temporaryFolder();
+  const folder = await temporaryFolder();
+  onTestFinished(home.remove);
+  onTestFinished(folder.remove);
+  const adapter = claudeCodeAdapter({ locate: () => standIn(standInVersion, "title-swap") });
+  const processes = new MemoryProcesses();
+  const starts = vi.spyOn(processes, "add");
+  expect(
+    await adapter.cleanUp!({
+      text: "try vight now",
+      model: "stand-in-large",
+      thinkingLevel: "low",
+      folder: folder.path,
+      env: { HOME: home.path, PATH: process.env.PATH ?? "" },
+      processes,
+      signal: new AbortController().signal,
+    }),
+  ).toBe("try Vite now");
+  expect(starts).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(readFileSync(join(home.path, "title-calls"), "utf8"))).toMatchObject({
+    folder: folder.path,
+    files: [],
+    isolated: true,
+    model: "stand-in-large",
+    effort: "low",
+    settings: [],
     tools: "",
     persist: false,
   });
