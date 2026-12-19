@@ -1,5 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.*
@@ -7,11 +9,19 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
@@ -44,14 +54,39 @@ internal fun RequestPanel(request: PendingRequest?, connection: Connected?, room
     val details = (read as? SessionResult.Success)?.value
     val dispatch = remember(request) { SecretDispatch() }
     DisposableEffect(dispatch) { onDispose { dispatch.dispose() } }
+    val density = LocalDensity.current
+    var answerHeight by remember(request, density) { mutableStateOf(touchTarget) }
     val fixed =
-        details != null &&
-            details.buttons <= MOST_FIXED_BUTTONS &&
-            room >= roomForFixedButtons + roomForLargerText * (LocalDensity.current.fontScale - 1)
+        when (details) {
+            null -> false
+            is RequestDetails.Questions -> {
+                val line = with(density) { MaterialTheme.typography.bodyMedium.lineHeight.toDp() }
+                val formHeight = maxOf(touchTarget * 2, line * 4)
+                room >= formHeight + answerHeight + 16.dp
+            }
+            else ->
+                details.buttons <= MOST_FIXED_BUTTONS &&
+                    room >= roomForFixedButtons + roomForLargerText * (density.fontScale - 1)
+        }
     @Composable
     fun Buttons() {
         if (request != null && live != null && details != null)
-            Column(Modifier.fillMaxWidth()) { RequestButtons(details, request, live, dispatch) }
+            Column(
+                Modifier.fillMaxWidth().onSizeChanged {
+                    if (details is RequestDetails.Questions)
+                        answerHeight = with(density) { it.height.toDp() }
+                }
+            ) {
+                RequestButtons(details, request, live, dispatch)
+            }
+    }
+    val colors = LocalWhalesharkColors.current
+    val highlight = remember(request) { Animatable(0f) }
+    LaunchedEffect(highlight) {
+        if (announce && live != null && coroutineContext[MotionDurationScale]?.scaleFactor != 0f) {
+            highlight.snapTo(1f)
+            highlight.animateTo(0f, tween(420))
+        }
     }
     Surface(
         Modifier.fillMaxWidth()
@@ -64,18 +99,29 @@ internal fun RequestPanel(request: PendingRequest?, connection: Connected?, room
             },
         MaterialTheme.shapes.large,
         MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border =
+            BorderStroke(
+                1.dp,
+                lerp(
+                    colors[ColorTokens.statusApprBorder],
+                    colors[ColorTokens.statusApprBadgeFg],
+                    highlight.value,
+                ),
+            ),
         shadowElevation = 2.dp,
     ) {
         Column {
             val scroll = rememberScrollState()
             Column(
                 Modifier.weight(1f, fill = false)
+                    .fillMaxWidth()
+                    .testTag("request-body")
+                    .requestScrollBar(scroll, colors[ColorTokens.statusApprBadgeFg])
                     .verticalScroll(scroll)
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 Arrangement.spacedBy(8.dp),
             ) {
-                val color = LocalWhalesharkColors.current[ColorTokens.statusApprBadgeFg]
+                val color = colors[ColorTokens.statusApprBadgeFg]
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -112,6 +158,36 @@ internal fun RequestPanel(request: PendingRequest?, connection: Connected?, room
             }
         }
     }
+}
+
+private fun Modifier.requestScrollBar(scroll: ScrollState, color: Color) = drawBehind {
+    val range = scroll.maxValue
+    val inset = 12.dp.toPx()
+    val track = size.height - 2 * inset
+    if (range <= 0 || range == Int.MAX_VALUE || track <= 0) return@drawBehind
+
+    val edge = 7.dp.toPx()
+    val x = if (layoutDirection == LayoutDirection.Ltr) size.width - edge else edge
+    val length =
+        (track * size.height / (size.height + range)).coerceAtLeast(minOf(20.dp.toPx(), track / 2))
+    val start = inset + (track - length) * scroll.value / range
+    val width = 3.dp.toPx()
+    drawLine(
+        color,
+        Offset(x, inset),
+        Offset(x, inset + track),
+        width,
+        StrokeCap.Round,
+        alpha = 0.16f,
+    )
+    drawLine(
+        color,
+        Offset(x, start),
+        Offset(x, start + length),
+        width,
+        StrokeCap.Round,
+        alpha = 0.72f,
+    )
 }
 
 @Composable

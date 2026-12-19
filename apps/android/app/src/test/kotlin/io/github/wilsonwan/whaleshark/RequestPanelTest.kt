@@ -1,11 +1,19 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
+import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -473,6 +481,44 @@ class RequestPanelTest : ConversationFixture() {
         machine.showRequest(1, approval("pnpm test"))
         settle()
         for (i in 0..2) tag("choice-$i").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @org.robolectric.annotation.Config(qualifiers = "w320dp-h700dp-mdpi")
+    fun aCompactQuestionKeepsButtonsVisibleUnlessLargeTextLeavesTooLittleFormSpace() = runTest {
+        val machine = open(0)
+        machine.showRequest(1, details(44))
+        settle()
+        val request = checkNotNull(sessions.composer?.request)
+        val scale = mutableFloatStateOf(1.3f)
+        val activity = compose.activity
+        compose.runOnUiThread {
+            activity.setContent {
+                val density = Density(LocalDensity.current.density, scale.floatValue)
+                CompositionLocalProvider(LocalDensity provides density) {
+                    WhalesharkTheme(darkTheme = false) {
+                        RequestPanel(request, sessions.connection, 224.dp)
+                    }
+                }
+            }
+        }
+        val scrolls = hasAnyAncestor(hasScrollAction())
+        tag("written-0").assert(scrolls)
+        tag("dismiss-request").assert(!scrolls).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        send.assert(!scrolls).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        val body = tag("request-body")
+        fun scrollBarContrast(): Float {
+            val pixels = body.captureToImage().toPixelMap()
+            val x = pixels.width - 7
+            return pixels[x, 16].luminance() - pixels[x, pixels.height - 16].luminance()
+        }
+        assertTrue(scrollBarContrast() < 0f)
+        body.performSemanticsAction(SemanticsActions.ScrollBy) { assertTrue(it(0f, 5000f)) }
+        tag("written-1").assertIsDisplayed()
+        assertTrue(scrollBarContrast() > 0f)
+        scale.floatValue = 2f
+        tag("written-0").performScrollTo().assertIsDisplayed()
+        send.assert(scrolls).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
     }
 
     @Test
