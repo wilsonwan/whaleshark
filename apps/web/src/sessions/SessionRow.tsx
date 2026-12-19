@@ -11,6 +11,7 @@ import {
   CircleDot,
   CircleCheck,
   CircleOff,
+  Workflow,
 } from "lucide-react";
 import { AgentMark } from "../agent-line/AgentMark";
 import { ProjectIcon } from "../projects/ProjectIcon";
@@ -25,7 +26,7 @@ import { PathText } from "../git/PathText";
 import { Badge } from "../ui/Badge";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
-import { requestLabels } from "../requests/model";
+import { requestLabels, type SummaryKind } from "../requests/model";
 import type { Section, Session } from "./model";
 import type { SelectKey } from "./selection";
 import { useOrigin } from "./Origin";
@@ -102,20 +103,32 @@ export const states = {
   error: [CircleAlert, "Error", "text-error"],
 } as const;
 
-function waitingText(session: Session) {
-  return `A subagent needs you. This session: ${stateText(session)}`;
+function waitingText(session: Session, kind: SummaryKind) {
+  return `A subagent needs you: ${requestLabels[kind]}. This session: ${stateText(session)}`;
 }
 
-function StateDisplay({ session, waiting }: { session: Session; waiting?: boolean | undefined }) {
-  const shown = waiting ? "needs-you" : session.state;
-  const [Icon, label, color] = states[shown];
+function StateDisplay({
+  session,
+  waiting,
+}: {
+  session: Session;
+  waiting?: SummaryKind | undefined;
+}) {
+  const kind = session.request?.kind ?? waiting;
+  const shown = kind ? "needs-you" : session.state;
+  const [StateIcon, label, color] = states[shown];
+  const Icon = waiting && !session.request ? Workflow : StateIcon;
   return (
     <span
-      title={waiting ? waitingText(session) : stateText(session)}
-      className={cx("ml-auto flex shrink-0 items-center gap-1 text-meta font-medium", color)}
+      title={waiting ? waitingText(session, waiting) : stateText(session)}
+      className={cx(
+        "ml-auto flex shrink-0 items-center gap-1 rounded-sm text-meta font-medium transition-[color,background-color,box-shadow]",
+        kind && "bg-appr-badge ring-2 ring-appr-badge",
+        color,
+      )}
     >
       <Icon aria-hidden data-icon={shown} className="size-(--sidebar-glyph)" />
-      {label}
+      {kind ? requestLabels[kind] : label}
     </span>
   );
 }
@@ -195,7 +208,7 @@ function TitleLine({
   children,
 }: {
   session: Session;
-  waiting?: boolean | undefined;
+  waiting?: SummaryKind | undefined;
   children: ReactNode;
 }) {
   return (
@@ -246,7 +259,9 @@ function Details({ session, branch, time }: { session: Session; branch?: string;
 }
 
 export interface SessionRowProps {
-  subagents?: { open: boolean; elsewhere: boolean; count: number; waiting: boolean } | undefined;
+  subagents?:
+    | { open: boolean; elsewhere: boolean; count: number; waiting: SummaryKind | undefined }
+    | undefined;
   machine?: SourceMachine;
   branch?: string;
   session: Session;
@@ -386,7 +401,7 @@ export function SessionRow({
             tree,
             started,
             count,
-            subagents?.waiting && waitingText(session),
+            subagents?.waiting && waitingText(session, subagents.waiting),
             machine && machineDescription(machine),
           ]
             .filter(Boolean)

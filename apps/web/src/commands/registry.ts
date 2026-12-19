@@ -15,6 +15,7 @@ import { dictationShortcut } from "../dictation/display";
 import { canDictate, pressDictation, toggleDictation } from "../dictation/shortcut";
 import { agentPickerAvailable, openAgentPicker } from "../agent-line/picker";
 import { canCompact } from "../agent-line/compact";
+import { focusRequestAfterPalette, hasNextRequest, openNextRequest } from "../requests/navigation";
 import { families, runningBelow } from "../sessions/subagents";
 import { stopAgent } from "../composer/StopDialog";
 import { actOnOpenSession, canActOnOpenSession } from "../sessions/open-actions";
@@ -201,6 +202,14 @@ export const commands: readonly Command[] = [
       focusComposer(newSessionKey);
     },
     focusAfter: () => composerOf(newSessionKey),
+  },
+  {
+    id: "session.nextRequest",
+    title: "Next request",
+    words: ["session", "needs you", "waiting", "approval", "question", "trust", "secret"],
+    available: hasNextRequest,
+    run: openNextRequest,
+    focusAfter: focusRequestAfterPalette,
   },
   {
     id: "settings.connections",

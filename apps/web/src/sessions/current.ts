@@ -9,6 +9,10 @@ export function setCommandSource(next: SessionSource | null) {
   source = next;
 }
 
+export function commandSource() {
+  return source;
+}
+
 export function scheduleMachine() {
   return source?.getState()?.filter ?? "local";
 }

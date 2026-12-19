@@ -18,6 +18,7 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Open automations", undefined],
   ["Open bots", undefined],
   ["New session", "Ctrl+N"],
+  ["Next request", undefined],
   ["Open connections", "Ctrl+Shift+M"],
   ["Toggle sidebar", "Ctrl+B"],
   ["Toggle tools pane", "Ctrl+Alt+B"],

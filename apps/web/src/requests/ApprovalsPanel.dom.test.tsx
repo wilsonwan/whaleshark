@@ -2,7 +2,8 @@ import { placeNative } from "../shell/place-native";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import type { FileChange } from "../diff/model";
-import { showView } from "../history/history";
+import { currentView, getHistory, goBack, showView } from "../history/history";
+import { toggleSidebar } from "../layout/layout";
 import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Session } from "../sessions/model";
 import { errorCode } from "@whaleshark/protocol";
@@ -80,8 +81,11 @@ describe("the panel", () => {
     const { source } = start([session("a", { state: "working" })]);
     await open();
     expect(queryPanel()).toBeNull();
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    composer.focus();
     ask(source, asking(approvalRequest()));
     const region = await screen.findByRole("region", { name: "Run a command" });
+    expect(document.activeElement).toBe(composer);
     const view = document.querySelector('[data-view="session"]')!;
     const order = [
       screen.getByRole("region", { name: "Conversation" }),
@@ -100,6 +104,20 @@ describe("the panel", () => {
 });
 
 describe("an approval", () => {
+  test("keeps long titles and reasons with the scrollable details, leaving the choices outside", async () => {
+    const title = "Run " + "command".repeat(300);
+    const reason = "Build " + "output".repeat(1_000);
+    start([asking(approvalRequest("r1", { title, reason }))]);
+    await open();
+    const region = panel(title);
+    const details = within(region.querySelector<HTMLElement>("[data-panel-body]")!);
+    expect(details.getByText("Approval").classList.contains("sr-only")).toBe(false);
+    expect(details.getByRole("heading", { name: title })).toBeTruthy();
+    expect(details.getByText(reason)).toBeTruthy();
+    expect(details.queryByRole("button", { name: "Approve once" })).toBeNull();
+    expect(within(region).getByRole("button", { name: "Approve once" })).toBeTruthy();
+  });
+
   test("shows its command in full, and a button per choice in order, the first that allows primary, each sending its own choice", async () => {
     const command = `${"x".repeat(10_000)}\nsecond line`;
     const choices = approvalChoices([
@@ -367,6 +385,7 @@ describe("a secret", () => {
     const answer = vi.spyOn(source, "answer");
     await open();
     const region = panel("Secret requested");
+    expect(within(region).queryByText("Secret")).toBeNull();
     expect(within(region).getByText("To read health checks.")).toBeTruthy();
     const input = within(region).getByLabelText<HTMLInputElement>("API key for staging");
     expect(input.type).toBe("password");
@@ -394,6 +413,23 @@ describe("a secret", () => {
 });
 
 describe("answering", () => {
+  test("returning to an answer in flight cannot submit it twice", async () => {
+    const { user, source } = start([asking(approvalRequest()), asking(trustRequest(), "b")]);
+    const { spy, release } = holdAnswers(source);
+    await open();
+    const deny = () => within(panel("Run a command")).getByRole("button", { name: "Deny" });
+    await user.click(deny());
+    await user.click(screen.getByRole("button", { name: "Next request" }));
+    expect(panel("Trust this folder?")).toBeTruthy();
+    act(goBack);
+    await screen.findByRole("region", { name: "Run a command" });
+    expect(deny().getAttribute("aria-busy")).toBe("true");
+    await user.click(deny());
+    expect(spy).toHaveBeenCalledTimes(1);
+    await release();
+    expect(queryPanel()).toBeNull();
+  });
+
   test("Deny sends a refusal, every button is busy and in the tab order while it is on its way, the clicked one shows a pending clock, and focus then moves to the composer", async () => {
     const { user, source } = start([asking(approvalRequest())]);
     const { spy, release } = holdAnswers(source);
@@ -419,7 +455,52 @@ describe("answering", () => {
 });
 
 describe("other sessions waiting", () => {
-  test("counts the other sessions that need you and opens the one whose request is oldest", async () => {
+  test.each(["button", "command"])(
+    "the %s visits every waiting session in time order and wraps without answering",
+    async (path) => {
+      const { user, source } = start([
+        asking(questionRequest(), "a", T0 - 2 * minute),
+        asking(trustRequest(), "b", T0 - minute),
+        asking(approvalRequest(), "c", T0 - 3 * minute),
+        session("d"),
+      ]);
+      const answer = vi.spyOn(source, "answer");
+      await open("d");
+      if (path === "command") act(toggleSidebar);
+      const advance = async (title: string) => {
+        if (path === "button") {
+          await user.click(screen.getByRole("button", { name: "Next request" }));
+        } else {
+          await user.keyboard("{Control>}k{/Control}");
+          const menu = within(await screen.findByRole("dialog", { name: "Command palette" }));
+          await waitFor(() => expect(document.activeElement).toBe(menu.getByRole("combobox")));
+          await user.paste("> next request");
+          await user.keyboard("{Enter}");
+        }
+        await waitFor(() => expect(document.activeElement).toBe(panel(title)));
+        expect(
+          screen.getByRole("button", {
+            name: "Next request",
+            description: "2 other sessions waiting",
+          }).title,
+        ).toContain("next request in time order");
+      };
+      expect(screen.getByRole("button", { name: "Next request" }).title).toContain(
+        "oldest request",
+      );
+      await advance("Run a command");
+      await user.keyboard("{Enter}");
+      expect(document.activeElement).toBe(panel("Run a command"));
+      await user.tab();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Approve once" }));
+      await advance("The agent has questions");
+      await advance("Trust this folder?");
+      await advance("Run a command");
+      expect(answer).not.toHaveBeenCalled();
+    },
+  );
+
+  test("counts the other sessions and wraps from the newest request to the oldest", async () => {
     const { user, source } = start([
       asking(approvalRequest("r1"), "a", T0 - minute),
       asking(trustRequest("r2"), "b", T0 - 5 * minute),
@@ -428,13 +509,81 @@ describe("other sessions waiting", () => {
     ]);
     await open("a");
     const region = panel("Run a command");
-    const others = within(region).getByRole("button", { name: "2 other sessions waiting" });
+    expect(within(region).queryByRole("button", { name: "Next request" })).toBeNull();
+    const others = screen.getByRole("button", {
+      name: "Next request",
+      description: "2 other sessions waiting",
+    });
+    expect(others.textContent).toContain("2");
     await user.click(others);
     expect(panel("Secret requested")).toBeTruthy();
     act(() => source.remove({ sessions: ["b"] }));
-    expect(screen.getByRole("button", { name: "1 other session waiting" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Next request", description: "1 other session waiting" }),
+    ).toBeTruthy();
     act(() => source.remove({ sessions: ["a"] }));
-    expect(screen.queryByRole("button", { name: /other sessions? waiting/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Next request" })).toBeNull();
+  });
+
+  test("opening another request keeps the question and message drafts with their session until the request closes", async () => {
+    const { user, source } = start([
+      asking(questionRequest(), "a"),
+      asking(questionRequest(), "b"),
+    ]);
+    const answer = vi.spyOn(source, "answer");
+    const written = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Your answer" });
+    const message = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+    const tests = () => screen.getByRole("checkbox", { name: /Tests/ });
+    await open();
+    await user.type(message(), "Follow up");
+    await user.type(written(), "Ports first");
+    await user.click(tests());
+    await user.click(screen.getByRole("button", { name: "Next request" }));
+    expect(currentView(getHistory())).toEqual({ kind: "session", id: "b" });
+    expect(written().value).toBe("");
+    expect(message().value).toBe("");
+    expect(document.activeElement).toBe(panel("The agent has questions"));
+    act(goBack);
+    await screen.findByRole("textbox", { name: "Your answer" });
+    expect(written().value).toBe("Ports first");
+    expect(tests().getAttribute("aria-checked")).toBe("true");
+    expect(message().value).toBe("Follow up");
+    expect(answer).not.toHaveBeenCalled();
+    await open("b");
+    act(() => source.put({ sessions: [session("a")] }));
+    ask(source, asking(questionRequest(), "a"));
+    await open("a");
+    expect(written().value).toBe("");
+    expect(tests().getAttribute("aria-checked")).toBe("false");
+  });
+
+  test("when the sidebar is hidden the title bar keeps one control and the command still works after answering", async () => {
+    const { user, source } = start([asking(secretRequest(), "a"), asking(approvalRequest(), "b")]);
+    const answer = vi.spyOn(source, "answer");
+    await open();
+    act(toggleSidebar);
+    const field = () => screen.getByLabelText<HTMLInputElement>("API key for staging");
+    const original = field();
+    await user.type(original, "sample-value");
+    const next = screen.getByRole("button", { name: "Next request" });
+    expect(screen.getByRole("main").contains(next)).toBe(true);
+    expect(panel("Secret requested").contains(next)).toBe(false);
+    await user.click(next);
+    expect(original.value).toBe("");
+    expect(answer).not.toHaveBeenCalled();
+    await user.click(within(panel("Run a command")).getByRole("button", { name: "Deny" }));
+    expect(queryPanel()).toBeNull();
+    expect(screen.getByRole("button", { name: "Next request" })).toBe(next);
+    await user.keyboard("{Control>}k{/Control}");
+    const menu = within(await screen.findByRole("dialog", { name: "Command palette" }));
+    await waitFor(() => expect(document.activeElement).toBe(menu.getByRole("combobox")));
+    await user.paste("> next secret");
+    expect(menu.getByRole("option", { name: "Next request" })).toBeTruthy();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(document.activeElement).toBe(panel("Secret requested")));
+    expect(field().value).toBe("");
+    expect(answer).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Next request" })).toBeNull();
   });
 });
 
