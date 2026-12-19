@@ -38,6 +38,7 @@ import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { RadioGroup } from "../ui/RadioGroup";
 import { Revealed } from "../ui/Revealed";
+import { ScrollArea } from "../ui/ScrollArea";
 import {
   arrivalWords,
   requestLabels,
@@ -166,25 +167,20 @@ function Header({
   const title = request ? requestTitle(request) : arrivalWords[kind];
   const named = title.toLowerCase().includes(label.toLowerCase());
   return (
-    <>
-      <div className="mb-2 flex min-w-0 items-start gap-2">
-        <span
-          className={cx(
-            "flex h-5 shrink-0 items-center justify-center gap-1 rounded-md bg-appr-badge text-meta font-medium text-appr-badge-fg",
-            named ? "w-5" : "px-1.5",
-          )}
-        >
-          <Icon aria-hidden className="size-3.5" />
-          {!named && label}
-        </span>
-        <h2 id={id} className="min-w-0 text-ui font-semibold wrap-anywhere">
-          {title}
-        </h2>
-      </div>
-      {request?.kind === "approval" && request.reason ? (
-        <p className="pb-2 text-small text-muted wrap-anywhere">{request.reason}</p>
-      ) : null}
-    </>
+    <div className="flex min-w-0 items-start gap-2">
+      <span
+        className={cx(
+          "flex h-5 shrink-0 items-center justify-center gap-1 rounded-md bg-appr-badge text-meta font-medium text-appr-badge-fg",
+          named ? "w-5" : "px-1.5",
+        )}
+      >
+        <Icon aria-hidden className="size-3.5" />
+        {!named && label}
+      </span>
+      <h2 id={id} className="min-w-0 text-ui font-semibold wrap-anywhere">
+        {title}
+      </h2>
+    </div>
   );
 }
 
@@ -205,15 +201,14 @@ function Parts({
 }) {
   return (
     <>
-      <div
-        data-panel-body
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-2.5 pb-1"
-      >
-        {header}
-        {body}
-      </div>
+      <ScrollArea className="peer flex-1">
+        <div data-panel-body className="space-y-2 px-3 pt-2.5 pb-1 [contain:inline-size]">
+          {header}
+          {body}
+        </div>
+      </ScrollArea>
       {buttons && (
-        <div className="flex max-h-[max(2.75rem,25cqh)] shrink-0 flex-wrap gap-2 overflow-y-auto overscroll-contain px-3 py-1.5">
+        <div className="flex max-h-[max(2.75rem,25cqh)] shrink-0 flex-wrap gap-2 overflow-y-auto overscroll-contain px-3 py-1.5 peer-data-overflow-y-end:shadow-[inset_0_1px_var(--status-appr-border)]">
           {buttons}
         </div>
       )}
@@ -252,6 +247,9 @@ function FileDiff({ change: given }: { change: FileChange }) {
 
 function ApprovalBody({ header, details, answering }: BodyProps<ApprovalDetails>) {
   const { subject, choices } = details;
+  const reason = details.reason ? (
+    <p className="text-small text-muted wrap-anywhere">{details.reason}</p>
+  ) : null;
   const primary = choices.findIndex((choice) => choice.allows);
   let body: ReactNode;
   switch (subject.kind) {
@@ -295,7 +293,13 @@ function ApprovalBody({ header, details, answering }: BodyProps<ApprovalDetails>
   return (
     <Parts
       header={header}
-      body={body}
+      body={
+        <>
+          {subject.kind !== "command" && reason}
+          {body}
+          {subject.kind === "command" && reason}
+        </>
+      }
       buttons={choices.map((choice, index) => (
         <PanelButton
           key={choice.id}

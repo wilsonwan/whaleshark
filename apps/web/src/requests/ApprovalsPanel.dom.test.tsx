@@ -104,7 +104,7 @@ describe("the panel", () => {
 });
 
 describe("an approval", () => {
-  test("keeps long titles and reasons with the scrollable details, leaving the choices outside", async () => {
+  test("shows the command after the title and before a long reason, with all three scrolling apart from choices", async () => {
     const title = "Run " + "command".repeat(300);
     const reason = "Build " + "output".repeat(1_000);
     start([asking(approvalRequest("r1", { title, reason }))]);
@@ -112,8 +112,15 @@ describe("an approval", () => {
     const region = panel(title);
     const details = within(region.querySelector<HTMLElement>("[data-panel-body]")!);
     expect(details.getByText("Approval").classList.contains("sr-only")).toBe(false);
-    expect(details.getByRole("heading", { name: title })).toBeTruthy();
-    expect(details.getByText(reason)).toBeTruthy();
+    const heading = details.getByRole("heading", { name: title });
+    const command = details.getByText("pnpm test");
+    const explanation = details.getByText(reason);
+    expect(
+      heading.compareDocumentPosition(command) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      command.compareDocumentPosition(explanation) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(details.queryByRole("button", { name: "Approve once" })).toBeNull();
     expect(within(region).getByRole("button", { name: "Approve once" })).toBeTruthy();
   });
@@ -174,18 +181,21 @@ describe("an approval", () => {
     expect(buttonNames(region).slice(-3)).toEqual(["Approve once", "Approve for session", "Deny"]);
   });
 
-  test("shows another tool's name and its input", async () => {
+  test("keeps the reason before another tool's name and input", async () => {
     start([
       asking(
         approvalRequest("r1", {
           title: "Use a tool",
+          reason: "Check the page",
           subject: { kind: "tool", name: "browser_navigate", input: '{ "url": "https://x" }' },
         }),
       ),
     ]);
     await open();
     const region = panel("Use a tool");
-    expect(within(region).getByText("browser_navigate")).toBeTruthy();
+    const reason = within(region).getByText("Check the page");
+    const tool = within(region).getByText("browser_navigate");
+    expect(reason.compareDocumentPosition(tool) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(region.querySelector("pre")?.textContent).toBe('{ "url": "https://x" }');
   });
 });
