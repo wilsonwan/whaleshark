@@ -30,11 +30,12 @@ internal fun TitleWriterRow(
     writer: TitleWriter,
     api: TitleApi?,
     enabled: Boolean,
+    interrupted: (String) -> Unit,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     val connection = sessions.connection
     var state by remember(connection, api) { mutableStateOf<SessionResult<TitleApiState>?>(null) }
-    var editing by remember { mutableStateOf(false) }
+    var editing by remember(sessions) { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
     LaunchedEffect(connection, api, open, revision) {
         if (connection != null) {
@@ -44,6 +45,11 @@ internal fun TitleWriterRow(
         }
     }
     val status = (state as? SessionResult.Success)?.value
+    val removed =
+        api?.takeIf {
+                sessions.serverSettings.removedTitleKey == it.endpoint && status?.keySet == false
+            }
+            ?.let { removedKeyNotice(it.kind) }
     val preset =
         (writer as? TitleWriter.Chosen)?.let {
             NewSessionAgent(it.agent, it.model, it.thinkingLevel)
@@ -80,6 +86,7 @@ internal fun TitleWriterRow(
             TitleWriter.Api ->
                 when {
                     api == null -> "Set up a model API connection."
+                    removed != null -> null
                     api.kind == "anthropic" && status?.keySet == false -> "Anthropic needs a key."
                     status?.canWriteTitles == false -> "This connection cannot write titles."
                     else -> null
@@ -117,13 +124,13 @@ internal fun TitleWriterRow(
     }
     if (failed && api == null)
         Caption("Could not read the model API settings.", Modifier.padding(horizontal = 20.dp))
-    val removed =
-        api != null &&
-            sessions.serverSettings.removedTitleKey == api.endpoint &&
-            status?.keySet == false
-    if (removed) Caption(KEY_REMOVED, Modifier.padding(horizontal = 20.dp))
+    if (removed != null) Caption(removed, Modifier.padding(horizontal = 20.dp))
     if (editing)
-        TitleConnectionSheet(sessions, api, status, removed, { revision++ }) { editing = false }
+        key(sessions) {
+            TitleConnectionSheet(sessions, api, status, removed, { revision++ }, interrupted) {
+                editing = false
+            }
+        }
     if (open) PresetSheet(sessions, preset, { open = false }, writer, api)
 }
 

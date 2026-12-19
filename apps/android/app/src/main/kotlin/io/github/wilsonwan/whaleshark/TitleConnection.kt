@@ -2,14 +2,19 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.*
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.protocol.TitleApi
 import io.github.wilsonwan.whaleshark.protocol.TitleEndpoint
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import kotlinx.coroutines.CancellationException
 
-internal const val KEY_REMOVED =
-    "Changing the connection deleted the saved key. Add it again if needed."
+internal fun removedKeyNotice(kind: String) =
+    if (kind == "anthropic")
+        "Changing the connection deleted the saved key. Add a key to use Anthropic."
+    else "Changing the connection deleted the saved key. Add it again if your provider needs one."
+
 internal const val CONNECTION_CHANGED = "The connection changed. Reopen the form."
 private const val PARTIAL =
     "The connection was saved, but the key was not. Reopen the connection and add the key again."
@@ -37,11 +42,20 @@ internal class TitleConnection(private val sessions: MachineSessions, saved: Tit
     val reconnected
         get() = connection == null || sessions.connection !== connection
 
-    var endpoint by mutableStateOf(saved?.endpoint ?: TitleEndpoint("openai", ""))
+    private var kind by mutableStateOf(saved?.kind ?: "openai")
+    val addressField = TextFieldState(saved?.address.orEmpty())
+    val endpoint
+        get() = TitleEndpoint(kind, addressField.text.toString())
+
+    val modelField = TextFieldState(saved?.model.orEmpty())
+    val model
+        get() = modelField.text.toString()
+
+    val openedWithConnection = saved != null
+    var models by mutableStateOf<List<String>?>(null)
         private set
 
-    var model by mutableStateOf(saved?.model.orEmpty())
-    var models by mutableStateOf<List<String>?>(null)
+    var checkFailed by mutableStateOf(false)
         private set
 
     var checking by mutableStateOf(false)
@@ -64,6 +78,7 @@ internal class TitleConnection(private val sessions: MachineSessions, saved: Tit
         get() = model.length in 1..256 && !invalidModelCharacter.containsMatchIn(model)
 
     fun invalidateCheck() {
+        checkFailed = false
         failure = null
         models = null
     }
@@ -76,7 +91,8 @@ internal class TitleConnection(private val sessions: MachineSessions, saved: Tit
 
     fun changeEndpoint(next: TitleEndpoint, field: TextFieldState) {
         if (next == endpoint) return
-        endpoint = next
+        kind = next.kind
+        if (next.address != endpoint.address) addressField.setTextAndPlaceCursorAtEnd(next.address)
         changeKey(null, field)
     }
 
@@ -108,6 +124,7 @@ internal class TitleConnection(private val sessions: MachineSessions, saved: Tit
                 }
             }
         } finally {
+            checkFailed = failure != null
             checking = false
         }
     }
@@ -117,6 +134,7 @@ internal class TitleConnection(private val sessions: MachineSessions, saved: Tit
         keySet: Boolean,
         field: TextFieldState,
         refresh: () -> Unit,
+        interrupted: (String) -> Unit,
         close: () -> Unit,
     ) {
         val remove = confirm == Confirmation.DELETE
@@ -126,6 +144,7 @@ internal class TitleConnection(private val sessions: MachineSessions, saved: Tit
         confirm = null
         saving = true
         failure = null
+        checkFailed = false
         try {
             if (!remove && changed && saved != null && !confirmed) {
                 if (keySet) {
@@ -152,7 +171,23 @@ internal class TitleConnection(private val sessions: MachineSessions, saved: Tit
                 val change =
                     if (remove) SettingsChange(clearTitleApi = true)
                     else SettingsChange(titleApi = api)
-                val result = sessions.actions.write(connection) { changeSettings(change) }
+                val result =
+                    try {
+                        sessions.actions.write(connection) { changeSettings(change) }
+                    } catch (cancelled: CancellationException) {
+                        val message =
+                            when {
+                                !remove &&
+                                    sessions.serverSettings.current?.titleApi == api &&
+                                    action != null -> PARTIAL
+                                action != null && !remove ->
+                                    "Could not confirm the connection change. No separate key request was sent."
+                                else ->
+                                    "Could not confirm the connection change. Check the saved settings."
+                            }
+                        interrupted(message)
+                        throw cancelled
+                    }
                 if (result !is SessionResult.Success) {
                     failure =
                         when {
@@ -168,27 +203,33 @@ internal class TitleConnection(private val sessions: MachineSessions, saved: Tit
                         }
                     return
                 }
-                sessions.serverSettings.removedTitleKey = endpoint.takeIf { confirmed }
+                sessions.serverSettings.removedTitleKey = api.endpoint.takeIf { confirmed }
             }
             if (!remove && action != null) {
                 val enter = action == KeyChange.ENTER
                 val key = if (enter) field.text.toString().trim() else null
                 changeKey(null, field)
+                val uncertain =
+                    (if (updating) "The connection was saved. " else "") +
+                        "Could not confirm the key change. Reopen the connection to check."
                 val result =
-                    sessions.actions.write(connection) {
-                        if (
-                            sessions.serverSettings.current?.titleApi != api ||
-                                enter && key.isNullOrEmpty()
-                        )
-                            null
-                        else changeTitleKey(endpoint, key)
+                    try {
+                        sessions.actions.write(connection) {
+                            if (
+                                sessions.serverSettings.current?.titleApi != api ||
+                                    enter && key.isNullOrEmpty()
+                            )
+                                null
+                            else changeTitleKey(api.endpoint, key)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        interrupted(uncertain)
+                        throw cancelled
                     }
                 if (result !is SessionResult.Success) {
                     failure =
                         when {
-                            result is SessionResult.Failure && result.replyLost ->
-                                (if (updating) "The connection was saved. " else "") +
-                                    "Could not confirm the key change. Reopen the connection to check."
+                            result is SessionResult.Failure && result.replyLost -> uncertain
                             updating -> PARTIAL
                             else ->
                                 "Could not change the key. Check the saved connection and try again."

@@ -117,16 +117,22 @@ class TitleConnectionTest : ShellFixture() {
         tap("api-save")
         flush()
         text("Anthropic cannot write titles without a key.").assertExists()
+        tag("api-confirm").assertTextContains("Save and delete key")
         assertTrue(fake.params("settings.update").isEmpty())
         tap("api-confirm")
         flush()
-        text(KEY_REMOVED).assertExists()
+        val notice = "Changing the connection deleted the saved key. Add a key to use Anthropic."
+        text(notice).assertExists()
         tap("title-api")
-        compose.onNode(hasText(KEY_REMOVED) and hasAnyAncestor(isDialog())).assertExists()
+        compose
+            .onNode(hasText(notice, substring = true) and hasAnyAncestor(isDialog()))
+            .assertExists()
+        text("Anthropic needs a key.").assertDoesNotExist()
+        text("Required for Anthropic.").assertDoesNotExist()
         key()
         tap("api-save")
         flush()
-        text(KEY_REMOVED).assertDoesNotExist()
+        text(notice).assertDoesNotExist()
         assertTrue(fake.titleKeySet)
         tap("title-api")
         tap("api-remove-key")
@@ -140,12 +146,32 @@ class TitleConnectionTest : ShellFixture() {
     }
 
     @Test
+    fun choosingAModelKeepsTheFooterInPlaceAndLocalKeyGuidanceIsOptional() = runTest {
+        open(key = true)
+        val footer = tag("api-save").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        tap("api-check")
+        flush()
+        tag("api-cancel").assertIsDisplayed()
+        assertEquals(footer, tag("api-save").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+        tag("api-model-swift-mini").performScrollTo().performClick()
+        assertEquals(footer, tag("api-save").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+        tag("api-fill-Local").performScrollTo().performClick()
+        tap("api-save")
+        flush()
+        tap("api-confirm")
+        flush()
+        text("Add it again if your provider needs one.").assertExists()
+    }
+
+    @Test
     fun checkedFailuresAreWordedButDoNotRepeatTheKey() = runTest {
         val fake = open(key = true)
         fake.failNext("titleApi.check", "invalid_params", "No models available.")
         tap("api-check")
         flush()
         text("No models available.").assertExists()
+        text("Check to list models.").assertDoesNotExist()
+        text("Review the address and key").assertExists()
         assertFalse("key" in fake.params("titleApi.check").single())
         key()
         fake.failNext("titleApi.check", "invalid_params", "Rejected example-only.")
@@ -238,10 +264,7 @@ class TitleConnectionTest : ShellFixture() {
         assertTrue(fake.params("titleApi.setKey").isEmpty())
     }
 
-    @Test
-    fun switchingTheMachineDiscardsTheOpenSheetAndItsKey() = runTest {
-        val original = open()
-        key()
+    private suspend fun TestScope.switchMachine(): FakeMachine {
         val other =
             FakeMachine(
                 backgroundScope,
@@ -253,6 +276,38 @@ class TitleConnectionTest : ShellFixture() {
         SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(listOf(entry))
         shell.load()
         flush()
+        return other
+    }
+
+    @Test
+    fun switchingMachinesWhileSavingReportsThePartialSaveAndCancelsTheKeyStep() = runTest {
+        val original = open(JsonNull)
+        tap("api-fill-Local")
+        tag("api-model").performTextInput("swift")
+        key()
+        val gate = original.hold("settings.update")
+        tap("api-save")
+        flush()
+        assertEquals(1, original.params("settings.update").size)
+        tag("api-delete").assertDoesNotExist()
+        val other = switchMachine()
+        gate.complete(Unit)
+        flush()
+        tag("api-key").assertDoesNotExist()
+        tag("api-save").assertDoesNotExist()
+        text("office: The connection was saved, but the key was not.").assertIsDisplayed()
+        tap("api-interrupted")
+        tap("title-api")
+        text("Model API on work").assertExists()
+        assertTrue(original.params("titleApi.setKey").isEmpty())
+        assertTrue(other.params("titleApi.setKey").isEmpty())
+    }
+
+    @Test
+    fun switchingTheMachineDiscardsTheOpenSheetAndItsKey() = runTest {
+        val original = open()
+        key()
+        val other = switchMachine()
         tag("api-key").assertDoesNotExist()
         tap("title-api")
         text("Model API on work").assertExists()

@@ -219,6 +219,15 @@ internal fun NewSessionsPage(
     back: (() -> Unit)?,
 ) {
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
+    var interrupted by remember { mutableStateOf<String?>(null) }
+    interrupted?.let { message ->
+        AlertDialog(
+            onDismissRequest = { interrupted = null },
+            title = { Text("Model API save interrupted") },
+            text = { Text(message) },
+            confirmButton = { Action("OK", "api-interrupted") { interrupted = null } },
+        )
+    }
     ServerPage("New sessions", "new-sessions", machine, machines, pick, back) {
         sessions,
         settings,
@@ -234,8 +243,12 @@ internal fun NewSessionsPage(
             ) {
                 sheet = "preset"
             }
-        settings.titleWriter?.let {
-            key(sessions) { TitleWriterRow(sessions, it, settings.titleApi, enabled) }
+        settings.titleWriter?.let { titleWriter ->
+            key(sessions) {
+                TitleWriterRow(sessions, titleWriter, settings.titleApi, enabled) { message ->
+                    interrupted = "${sessions.name}: $message"
+                }
+            }
         }
         NavRow(
             "Default permission mode",
