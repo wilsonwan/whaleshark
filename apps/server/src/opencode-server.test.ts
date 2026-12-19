@@ -200,13 +200,24 @@ describe("on one server", () => {
     expect((await entityData(client, "session", session)).title).toBe("Mine");
   });
 
-  test("a person can keep the first words before the native title arrives", async () => {
+  test("placeholder titles leave the listener open for a written title with the same prefix", async () => {
     const { client, session } = await conversation();
-    await turn(client, session, "hello");
-    await client.client.call("sessions.rename", { session, title: "hello" });
-    await turn(client, session, "native-title");
-    expect((await entityData(client, "session", session)).title).toBe("hello");
+    await turn(client, session, "placeholder-titles");
+    expect((await entityData(client, "session", session)).title).toBe(
+      "New session - improve startup",
+    );
   });
+
+  test.each(["hello", "Mine"])(
+    "a person's title %s survives a late native title",
+    async (title) => {
+      const { client, session } = await conversation();
+      await turn(client, session, "hello");
+      await client.client.call("sessions.rename", { session, title });
+      await turn(client, session, "native-title");
+      expect((await entityData(client, "session", session)).title).toBe(title);
+    },
+  );
 
   test("a long title is cut like a generated title and survives a resume", async () => {
     const { client, session } = await conversation();
@@ -886,6 +897,16 @@ describe("on its own server", () => {
     const session = await startSession(client, "opencode", undefined, "full-access");
     return { server, client, session };
   }
+
+  test("selecting a writer before the native title arrives keeps the first words", async () => {
+    const { client, session } = await conversation("opencode-writer");
+    await turn(client, session, "no-title");
+    await client.client.call("settings.update", {
+      titleWriter: { agent: "claudecode", model: null, thinkingLevel: null },
+    });
+    await turn(client, session, "native-title");
+    expect((await entityData(client, "session", session)).title).toBe("no-title");
+  });
 
   test("a configured writer supplies the title and OpenCode receives only the first words", async () => {
     const { client, session } = await conversation("opencode-writer");

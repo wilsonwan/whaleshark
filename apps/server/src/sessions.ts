@@ -3904,7 +3904,6 @@ export class Sessions implements ToolSessions {
       run,
       firstSeq,
       firstChildTurn: !!starting,
-
       requests: new Map(),
       requestKeys: new Set(),
     };
@@ -4284,8 +4283,13 @@ export class Sessions implements ToolSessions {
     const title = async (options: TitleOptions) => {
       if (choice) {
         const { env, signal } = options;
-        const check = await (this.#options.writerChecks?.get(adapter) ??
-          adapter.check({ env, signal }));
+        signal.throwIfAborted();
+        const check = await Promise.race([
+          new Promise<never>((_, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          }),
+          this.#options.writerChecks?.get(adapter) ?? adapter.check({ env, signal }),
+        ]);
         signal.throwIfAborted();
         if (check.state !== "ready" || !safe(options.text) || (instructions && !safe(instructions)))
           throw new Error();

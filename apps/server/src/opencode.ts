@@ -208,6 +208,7 @@ function validId(id: unknown): id is string {
   return typeof id === "string" && /^[a-zA-Z0-9_-]{1,1024}$/.test(id);
 }
 
+const placeholderTitle = /^(?:New|Child) session - \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const refusal = "OpenCode refused this permission mode.";
 class ModeRefused extends OpenCodeError {}
 
@@ -910,7 +911,7 @@ export class OpenCodeSession {
         typeof data.title === "string"
       ) {
         const title = cutString(data.title);
-        if (!title.trim()) return;
+        if (!title.trim() || placeholderTitle.test(title)) return;
         const accept = this.#acceptTitle;
         this.#acceptTitle = undefined;
         accept(title);

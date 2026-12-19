@@ -80,6 +80,7 @@ test("the queue gives Codex an empty private folder and its writer environment; 
     method: "thread/start",
     model: "gpt-6-luna",
     modelProvider: "openai",
+    config: { model_reasoning_effort: "low" },
     allowProviderModelFallback: false,
     ephemeral: true,
     isolatedDynamicTools: true,
@@ -136,7 +137,7 @@ test.each([
   h.ended();
 });
 
-test.each(["unlisted", "unsupported", "missing", "unsafe", "saved", "substitute"])(
+test.each(["unlisted", "unsupported", "missing", "unsafe", "saved", "substitute", "effort"])(
   "%s fails before any turn",
   async (mode) => {
     const h = await setup(mode);
@@ -152,17 +153,23 @@ test.each(["unlisted", "unsupported", "missing", "unsafe", "saved", "substitute"
   },
 );
 
-test.each(["tool", "command", "permission", "form", "unknown", "failed"])(
-  "%s fails immediately and ends the process without another turn",
-  async (mode) => {
-    const h = await setup(mode);
-    await expect(h.adapter.title!(h.options)).rejects.toThrow(
-      "Codex could not write the requested text.",
-    );
-    expect(h.reports().filter((r) => r.method === "turn/start")).toHaveLength(1);
-    h.ended();
-  },
-);
+test.each([
+  "tool",
+  "command",
+  "command-approval",
+  "changed-effort",
+  "permission",
+  "form",
+  "unknown",
+  "failed",
+])("%s fails immediately and ends the process without another turn", async (mode) => {
+  const h = await setup(mode);
+  await expect(h.adapter.title!(h.options)).rejects.toThrow(
+    "Codex could not write the requested text.",
+  );
+  expect(h.reports().filter((r) => r.method === "turn/start")).toHaveLength(1);
+  h.ended();
+});
 
 test("a cancelled job starts no writer", async () => {
   const h = await setup();
