@@ -1,6 +1,10 @@
 package io.github.wilsonwan.whaleshark
 
+import android.animation.ValueAnimator
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -10,11 +14,15 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -35,6 +43,14 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.launch
+
+private class OpeningSteps(steps: List<ConversationRow>) {
+    private val keys = steps.mapTo(HashSet()) { it.key }
+    val progress = Animatable(0f)
+
+    fun forRow(row: ConversationRow) =
+        if (row.nested && row.key in keys) progress.asState() else null
+}
 
 private class Page(val snapshot: TimelineSnapshot, previousKeys: Set<String> = emptySet()) {
     private val groups = groupSteps(conversationRows(snapshot.items, previousKeys), previousKeys)
@@ -82,6 +98,20 @@ internal fun Conversation(
     val threshold = with(LocalDensity.current) { 48.dp.roundToPx() }
     var page by remember(store) { mutableStateOf(Page(TimelineSnapshot())) }
     var open by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var opening by remember(store) { mutableStateOf<OpeningSteps?>(null) }
+    opening?.let { steps ->
+        LaunchedEffect(steps) {
+            steps.progress.animateTo(1f, disclosureMotion)
+            opening = null
+        }
+    }
+    fun toggle(row: ConversationRow) {
+        if (row.key in open) open -= row.key
+        else {
+            open += row.key
+            if (ValueAnimator.areAnimatorsEnabled()) opening = OpeningSteps(row.steps)
+        }
+    }
     var following by rememberSaveable { mutableStateOf(true) }
     val near by
         remember(list, threshold) {
@@ -238,7 +268,8 @@ internal fun Conversation(
                         cache,
                         openPage,
                         row.key in open,
-                        { open = if (row.key in open) open - row.key else open + row.key },
+                        { toggle(row) },
+                        opening?.forRow(row),
                     ) {
                         if (near && !page.snapshot.detached)
                             list.requestScrollToItem(page.end(open))
@@ -252,7 +283,7 @@ internal fun Conversation(
             JumpButton(
                 fresh,
                 !state.detached || connected,
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 12.dp),
             ) {
                 if (state.detached) {
                     returning = true
@@ -264,24 +295,46 @@ internal fun Conversation(
 }
 
 @Composable
+private fun rememberJumpArrival(): State<Float> {
+    val progress = remember { Animatable(if (ValueAnimator.areAnimatorsEnabled()) 0f else 1f) }
+    LaunchedEffect(progress) { progress.animateTo(1f, tween(180, easing = LinearOutSlowInEasing)) }
+    return progress.asState()
+}
+
+@Composable
 private fun JumpButton(fresh: Long, enabled: Boolean, modifier: Modifier, jump: () -> Unit) {
     val name = if (fresh > 0) "Jump to latest, $fresh new" else "Jump to latest"
+    val arrival by rememberJumpArrival()
     BadgedBox(
         badge = {
-            if (fresh > 0)
+            if (fresh > 0) {
+                val badge by rememberJumpArrival()
                 Badge(
-                    Modifier.clearAndSetSemantics {},
+                    Modifier.clearAndSetSemantics {}
+                        .graphicsLayer {
+                            alpha = 0.25f + 0.75f * badge
+                            scaleX = 0.5f + 0.5f * badge
+                            scaleY = scaleX
+                        },
                     MaterialTheme.colorScheme.primary,
                     MaterialTheme.colorScheme.onPrimary,
                 ) {
                     Text(if (fresh > 99) "99+" else "$fresh")
                 }
+            }
         },
-        modifier,
+        modifier.graphicsLayer {
+            compositingStrategy = CompositingStrategy.ModulateAlpha
+            alpha = 0.25f + 0.75f * arrival
+            translationY = 6.dp.toPx() * (1f - arrival)
+        },
     ) {
         Surface(
             jump,
-            Modifier.size(48.dp).testTag("jump-latest").semantics { contentDescription = name },
+            Modifier.size(48.dp).testTag("jump-latest").semantics {
+                contentDescription = name
+                role = Role.Button
+            },
             enabled,
             CircleShape,
             MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -289,7 +342,14 @@ private fun JumpButton(fresh: Long, enabled: Boolean, modifier: Modifier, jump: 
             shadowElevation = 3.dp,
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(LineIcons.arrowDown, contentDescription = null, Modifier.size(22.dp))
+                Icon(
+                    LineIcons.arrowDown,
+                    contentDescription = null,
+                    Modifier.size(22.dp),
+                    tint =
+                        if (fresh > 0) MaterialTheme.colorScheme.primary
+                        else LocalContentColor.current,
+                )
             }
         }
     }

@@ -3,7 +3,9 @@ package io.github.wilsonwan.whaleshark
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
@@ -195,11 +197,19 @@ class ConversationHistoryTest : ConversationFixture() {
         settle()
         await(hasText("message 41"))
         up(49)
-        jump().assertIsDisplayed()
+        val control =
+            jump()
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+                .getUnclippedBoundsInRoot()
+        val list = timeline.getUnclippedBoundsInRoot()
+        assertTrue(control.left > (list.left + list.right) / 2)
+        assertTrue(control.right <= list.right)
         val before = text("message 39").getUnclippedBoundsInRoot().top
         machine.publish("s", row(41, 42), row(43))
         settle()
         await(hasContentDescription("Jump to latest, 1 new"))
+        assertEquals(control, jump(1).getUnclippedBoundsInRoot())
         assertEquals(before, text("message 39").getUnclippedBoundsInRoot().top)
         jump(1).performClick()
         text("message 43").assertIsDisplayed()
@@ -438,7 +448,10 @@ class ConversationHistoryTest : ConversationFixture() {
         await(hasTestTag("steps"))
         steps.assertContentDescriptionEquals("Ran 4 commands").assertHeightIsAtLeast(48.dp)
         text("Ran step 2").assertDoesNotExist()
-        steps.performClick()
+        val anchor = steps.getUnclippedBoundsInRoot()
+        steps.assert(hasStateDescription("Collapsed")).performClick()
+        steps.assert(hasStateDescription("Expanded"))
+        assertEquals(anchor, steps.getUnclippedBoundsInRoot())
         text("Ran step 2").assertIsDisplayed()
         text("Ran step 5").assertIsDisplayed()
         machine.publish("s", command(7, "running"))
@@ -446,6 +459,7 @@ class ConversationHistoryTest : ConversationFixture() {
         await(hasText("Running step 7"))
         text("Ran step 5").assertIsDisplayed()
         steps.performClick()
+        steps.assert(hasStateDescription("Collapsed"))
         text("Ran step 2").assertDoesNotExist()
         text("Running step 7").assertIsDisplayed()
     }

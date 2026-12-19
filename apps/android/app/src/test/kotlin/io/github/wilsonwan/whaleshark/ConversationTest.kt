@@ -201,6 +201,70 @@ class ConversationTest {
     }
 
     @Test
+    fun emptyRowsOnlyOfferADisclosureWhenDetailsArrive() {
+        val item = examples.first()
+        var body by mutableStateOf<ItemContent>(ItemContent.Thinking("", true))
+        show {
+            ConversationItem(
+                ConversationRow(item.copy(content = body)),
+                "fake",
+                remember { MarkdownCache() },
+            )
+        }
+        fun plain(label: String) {
+            compose
+                .onNodeWithContentDescription(label, substring = true)
+                .assertHasNoClickAction()
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+            tag("disclosure").assertDoesNotExist()
+        }
+        plain("Thinking…")
+        compose.runOnIdle { body = ItemContent.Thinking("Working it out", true) }
+        tag("disclosure").assert(hasStateDescription("Collapsed")).performClick()
+        text("Working it out").assertIsDisplayed()
+        tag("disclosure").performClick()
+
+        fun tool(cut: Boolean) =
+            ItemContent.ToolRun(
+                Tool.Other("lookup", null, "", ToolOutput(null, cut)),
+                ToolStatus.DONE,
+                null,
+            )
+        compose.runOnIdle { body = tool(false) }
+        plain("lookup")
+        compose.runOnIdle { body = tool(true) }
+        tag("disclosure").performClick()
+        text("Output cut by the server").assertIsDisplayed()
+    }
+
+    @Test
+    fun openingAndClosingCommitLayoutAndSemanticsInOneFrame() {
+        val item = examples.first().copy(content = ItemContent.Thinking("Details", false))
+        render(item)
+        val row = tag("item-${item.id}")
+        val trigger = tag("disclosure")
+        val before = row.getUnclippedBoundsInRoot()
+        compose.mainClock.autoAdvance = false
+        try {
+            trigger.performClick()
+            compose.mainClock.advanceTimeByFrame()
+            trigger.assert(hasStateDescription("Expanded"))
+            val opened = row.getUnclippedBoundsInRoot()
+            assertEquals(before.top, opened.top)
+            assertTrue(opened.bottom > before.bottom)
+            compose.mainClock.advanceTimeBy(250)
+            assertEquals(opened, row.getUnclippedBoundsInRoot())
+            trigger.performClick()
+            compose.mainClock.advanceTimeByFrame()
+            trigger.assert(hasStateDescription("Collapsed"))
+            text("Details").assertDoesNotExist()
+            assertEquals(before, row.getUnclippedBoundsInRoot())
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
     fun disclosuresUseTheRecordAndToolPayload() {
         val details =
             mapOf(
