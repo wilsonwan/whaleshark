@@ -185,7 +185,8 @@ export function ComposerPicker({
           : list.status === "loading"
             ? "Loading agents"
             : "No agent available");
-  const displayTitle = writer && agent && model !== null ? `${agentName(agent)} · ${title}` : title;
+  const writerName = writer && agent && model !== null ? agentName(agent) : null;
+  const displayTitle = writerName ? `${writerName} · ${title}` : title;
   const providers = modelProviders(models);
   const provider = current && providers.get(current.id);
   const items: ModelRow[] = stars
@@ -338,7 +339,13 @@ export function ComposerPicker({
       >
         {agent && <AgentMark agent={agent.id} size="size-3.5" />}
         <span className="truncate">
-          <Revealed text={displayTitle} />
+          {writerName && (
+            <>
+              <Revealed text={writerName} />
+              <span className="px-0.5"> · </span>
+            </>
+          )}
+          <Revealed text={title} />
         </span>
         {effort && <span className="shrink-0 text-muted">{effort.name}</span>}
         {fast && (
@@ -421,7 +428,7 @@ export function ComposerPicker({
                       )}
                     </span>
                     {writer && (
-                      <span className={cx("min-w-0 wrap-anywhere", !canRun(item) && "ml-1.5")}>
+                      <span className="ml-1.5 min-w-0 wrap-anywhere">
                         <Revealed text={agentName(item)} />
                       </span>
                     )}

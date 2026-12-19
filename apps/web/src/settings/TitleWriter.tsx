@@ -29,6 +29,7 @@ function WriterLine({ target, mixed, many }: LineProps) {
   const unavailable = writer && list.status === "listed" && !agent?.canWriteTitles;
   const cannotRun = agent?.canWriteTitles && !canRun(agent);
   if (!mixed && !unavailable && !cannotRun) return null;
+  const reason = cannotRun && (agent.message?.trim() || states[agent.state].toLowerCase());
   const name = agent ? plainText(agent.name) : (writer?.agent ?? sessionAgentLabel);
   return (
     <>
@@ -39,9 +40,10 @@ function WriterLine({ target, mixed, many }: LineProps) {
           {unavailable && " — cannot write titles."}
         </span>
       )}
-      {cannotRun && (
+      {reason && (
         <span role="status" className="block wrap-anywhere">
-          {`${name} cannot run on ${target.name}: ${plainText(agent.message || states[agent.state])}`}
+          {`${name} cannot run on ${target.name}: ${plainText(reason)}`}
+          {!/[.!?…]$/u.test(reason) && "."}
         </span>
       )}
     </>
@@ -68,7 +70,10 @@ export function TitleWriterSetting() {
         <>
           Writes session titles, branch names, pull request text and dictation clean-up. The text is
           sent to this agent's provider.
-          {many && here && state.known && !state.mixed && ` Shown for ${here.name}.`}
+          {many &&
+            here &&
+            state.known &&
+            (state.mixed ? ` Choices are from ${here.name}.` : ` Shown for ${here.name}.`)}
           {state.targets.map((target) =>
             target.source === source ? (
               <WriterLine key={target.machine} target={target} mixed={state.mixed} many={many} />

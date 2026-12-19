@@ -190,13 +190,17 @@ describe("Agents and agent tools", () => {
     const writerPopup = () => within(screen.getByRole("dialog", { name: "Title writer" }));
     const each = "Each session's agent";
 
-    function renderWriters(remoteWriter: TitleWriter | null) {
+    function renderWriters(
+      remoteWriter: TitleWriter | null,
+      localWriter: TitleWriter | null = null,
+    ) {
       const local = createMockSource({ projects: [], sessions: [] }, { agents: writers });
       const remote = createMockSource(
         { projects: [], sessions: [] },
         {
           agents: [
             agent("claudecode", "Harbor agent", { canWriteTitles: false }),
+            agent("codex", "Codex", { canWriteTitles: true, state: "missing" }),
             agent("remote", "Remote writer", {
               canWriteTitles: true,
               state: "signed-out",
@@ -214,7 +218,7 @@ describe("Agents and agent tools", () => {
             kind: "local",
             active: true,
             connection: local.getConnection(),
-            settings: sampleSettings,
+            settings: { ...sampleSettings, titleWriter: localWriter },
             archivedCount: 0,
           },
           {
@@ -240,19 +244,24 @@ describe("Agents and agent tools", () => {
       );
     }
 
-    test("matching writers identify the machine shown", async () => {
-      renderWriters(null);
-      expect(await screen.findByText(/Shown for desk\./)).toBeTruthy();
+    test("matching writers identify the machine shown and warn only about the other machine if it cannot run", async () => {
+      const writer = { agent: "codex", model: null, thinkingLevel: null };
+      renderWriters(writer, writer);
+      expect(screen.getByText(/Shown for desk\./)).toBeTruthy();
+      expect(screen.queryByText(/Choices are from /)).toBeNull();
+      const problem = await screen.findByText("Codex cannot run on harbor: not installed.");
+      expect(screen.getAllByRole("status")).toEqual([problem]);
     });
 
     test("mixed writers offer the displayed machine's agents and announce only the connection with a problem", async () => {
       renderWriters({ agent: "claudecode", model: null, thinkingLevel: null });
       expect(screen.queryByText(/Shown for /)).toBeNull();
+      expect(screen.getByText(/Choices are from desk\./)).toBeTruthy();
       expect(screen.getByText(`desk: ${each}`)).toBeTruthy();
       const problem = await screen.findByText("harbor: Harbor agent — cannot write titles.");
       expect(screen.getAllByRole("status")).toEqual([problem]);
       fireEvent.click(screen.getByRole("button", { name: "Title writer, Mixed" }));
-      expect(await writerPopup().findByRole("button", { name: "Codex" })).toBeTruthy();
+      expect(await writerPopup().findByRole("button", { name: "Offline" })).toBeTruthy();
       expect(writerPopup().queryByRole("button", { name: "Remote writer" })).toBeNull();
     });
 
@@ -265,10 +274,10 @@ describe("Agents and agent tools", () => {
     });
 
     test.each([
-      ["missing", "Not installed"],
-      ["outdated", "Needs an update"],
-      ["signed-out", "Signed out"],
-      ["unknown", "Unknown"],
+      ["missing", "not installed."],
+      ["outdated", "needs an update."],
+      ["signed-out", "signed out."],
+      ["unknown", "unknown."],
       ["ready", null],
     ] as const)(
       "the title writer status reflects whether a %s agent can run",
