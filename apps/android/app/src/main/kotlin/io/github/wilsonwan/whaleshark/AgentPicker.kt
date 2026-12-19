@@ -65,6 +65,7 @@ internal class AgentChoices(
     val stars: Stars? = null,
     val chooseFavorite: (FavoriteModel) -> Unit = {},
     val switching: AgentSwitching? = null,
+    val speed: Boolean = true,
     val ultracode: Boolean = true,
     val chosen: Boolean = true,
     /** Null while the connection keeps none. */

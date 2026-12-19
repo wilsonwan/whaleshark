@@ -201,6 +201,8 @@ class FakeMachine(
         }
     }
 
+    var titleKeySet = false
+
     private val mutableState = MutableStateFlow<MachineState>(MachineState.Idle)
     override val state = mutableState.asStateFlow()
     private val changes = MutableSharedFlow<Event>()
@@ -648,6 +650,19 @@ class FakeMachine(
                         put("epoch", epoch)
                         put("sessions", JsonArray(ids.mapNotNull { entry(it)?.let(::current) }))
                         put("missing", JsonArray(ids.filter { entry(it) == null }))
+                    }
+                )
+            }
+            "titleApi.state" -> {
+                val settings = entries[EntityKey("settings", "machine")]?.get("data") as? JsonObject
+                val api = settings?.get("titleApi") as? JsonObject
+                return ok(
+                    buildJsonObject {
+                        put("keySet", titleKeySet)
+                        put(
+                            "canWriteTitles",
+                            api != null && (titleKeySet || api["kind"] == JsonPrimitive("openai")),
+                        )
                     }
                 )
             }

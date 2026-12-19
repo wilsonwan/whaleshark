@@ -234,6 +234,9 @@ internal fun NewSessionsPage(
             ) {
                 sheet = "preset"
             }
+        settings.titleWriter?.let {
+            key(sessions) { TitleWriterRow(sessions, it, settings.titleApi, enabled) }
+        }
         NavRow(
             "Default permission mode",
             "default-mode",
@@ -346,27 +349,39 @@ internal fun presetText(sessions: MachineSessions, preset: NewSessionAgent?): St
 }
 
 @Composable
-private fun PresetSheet(sessions: MachineSessions, preset: NewSessionAgent?, close: () -> Unit) {
+internal fun PresetSheet(
+    sessions: MachineSessions,
+    preset: NewSessionAgent?,
+    close: () -> Unit,
+    titleWriter: TitleWriter? = null,
+    api: TitleApi? = null,
+) {
+    val titles = titleWriter != null
     val writer = sessions.serverSettings
     val connection = sessions.connection
     LaunchedEffect(connection) { connection?.let { sessions.agents.refresh(it) } }
-    val agents = sessions.agents.cached
+    val agents = sessions.agents.cached.filter { !titles || it.canWriteTitles }
     var browsing by rememberSaveable { mutableStateOf(preset?.agent) }
     var starting by rememberSaveable { mutableStateOf(false) }
     val agent =
-        agents.find { it.id == (browsing ?: preset?.agent) }
-            ?: agents.firstOrNull { it.state == AgentState.READY }
+        agents.find {
+            it.id == (browsing ?: preset?.agent) && (!titles || it.state == AgentState.READY)
+        } ?: agents.firstOrNull { it.state == AgentState.READY }
     val lists = sessions.models
     DisposableEffect(lists, agent?.id) { onDispose(agent?.let { lists.hold(it.id) } ?: {}) }
     fun offered(id: String) = connection?.let { lists.offered(it, id) }
     val models = agent?.let { offered(it.id) }
-    fun save(next: NewSessionAgent?) =
+    fun save(next: NewSessionAgent) =
         writer.save(
-            if (next == null) SettingsChange(clearNewSessionAgent = true)
+            if (titles)
+                SettingsChange(
+                    titleWriter = TitleWriter.Chosen(next.agent, next.model, next.thinkingLevel)
+                )
             else SettingsChange(newSessionAgent = next)
         )
     LaunchedEffect(starting, agent, models) {
-        if (starting && agent != null && (!agent.models || models != null)) {
+        if (titles && starting && browsing != agent?.id) starting = false
+        else if (starting && agent != null && (!agent.models || models != null)) {
             starting = false
             val model = models?.let {
                 startingModel(it, sessions.agentPreferences.current?.get(agent.id))
@@ -385,7 +400,7 @@ private fun PresetSheet(sessions: MachineSessions, preset: NewSessionAgent?, clo
             mode = null,
             busy = writer.saving || starting,
             modeBusy = true,
-            failure = writer.failure,
+            failure = writer.failure.takeUnless { titles },
             chooseModel = { next ->
                 if (agent != null) {
                     val model = next.running(models.orEmpty())
@@ -412,15 +427,36 @@ private fun PresetSheet(sessions: MachineSessions, preset: NewSessionAgent?, clo
                 val model = offered(favorite.agent)?.find { it.id == favorite.model }
                 save(NewSessionAgent(favorite.agent, favorite.model, model?.defaultThinkingLevel))
             },
+            speed = !titles,
             ultracode = false,
             chosen = mine != null,
-            preferences = sessions.agentPreferences.current,
+            preferences =
+                sessions.agentPreferences.current?.let { preferences ->
+                    if (titles) preferences.mapValues { it.value.copy(off = false) }
+                    else preferences
+                },
         )
     AgentSheet(
         choices,
         Running(choices),
-        Automatic(preset == null, "The agent used last, or the first ready one") { save(null) },
-        close,
+        title = if (titles) "Title writer" else "Agent and model",
+        options = {
+            if (titleWriter != null) {
+                TitleOptions(titleWriter, api, writer.saving, writer.titleWriterFailure) {
+                    starting = false
+                    writer.save(SettingsChange(titleWriter = it))
+                }
+            } else
+                Option(
+                    "Automatic",
+                    "preset-automatic",
+                    preset == null,
+                    detail = "The agent used last, or the first ready one",
+                ) {
+                    writer.save(SettingsChange(clearNewSessionAgent = true))
+                }
+        },
+        close = close,
     )
 }
 

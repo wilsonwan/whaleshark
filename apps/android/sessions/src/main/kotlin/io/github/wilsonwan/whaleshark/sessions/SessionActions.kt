@@ -64,6 +64,7 @@ import io.github.wilsonwan.whaleshark.protocol.snoozeSession
 import io.github.wilsonwan.whaleshark.protocol.startSession
 import io.github.wilsonwan.whaleshark.protocol.stopSession
 import io.github.wilsonwan.whaleshark.protocol.switchAgent as agentSwitch
+import io.github.wilsonwan.whaleshark.protocol.titleApiState
 import io.github.wilsonwan.whaleshark.protocol.unqueueMessage
 import io.github.wilsonwan.whaleshark.protocol.updateIdentity
 import io.github.wilsonwan.whaleshark.protocol.usageLimits as limitsCall
@@ -196,6 +197,9 @@ class SessionActions(
                 )
             }
         }
+
+    suspend fun titleApi(connection: Connected) =
+        withContext(dispatcher) { client.call(titleApiState(), writeOn = connection) }
 
     suspend fun agents(connection: Connected? = null) =
         withContext(dispatcher) { client.call(listAgents(), writeOn = connection) }

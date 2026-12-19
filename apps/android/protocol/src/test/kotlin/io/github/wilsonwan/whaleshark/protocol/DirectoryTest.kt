@@ -174,6 +174,33 @@ class DirectoryTest {
     }
 
     @Test
+    fun titleWriterAndConnectionAreIndependentAndTolerateFutureForms() {
+        fun settings(writer: String, api: String = "null"): EntityData.Settings {
+            val data =
+                """{"defaultPermissionMode":"ask","defaultProjectTrust":"ask","titleWriter":$writer,"titleApi":$api}"""
+            return read(entity("settings", data, "\"machine\"")).getOrThrow().single().data
+                as EntityData.Settings
+        }
+        assertEquals(TitleWriter.Session, settings("null").titleWriter)
+        val api =
+            settings(
+                "\"api\"",
+                """{"kind":"openai","address":"https://example.org/v1","model":"m"}""",
+            )
+        assertEquals(TitleWriter.Api, api.titleWriter)
+        assertEquals(TitleApi("openai", "https://example.org/v1", "m"), api.titleApi)
+        assertEquals(
+            TitleWriter.Chosen("fake", "m", "low"),
+            settings("""{"agent":"fake","model":"m","thinkingLevel":"low"}""").titleWriter,
+        )
+        for (future in listOf("\"later\"", "[]", """{"agent":{}}""")) {
+            val unknown = settings(future, future)
+            assertEquals(TitleWriter.Unknown, unknown.titleWriter)
+            assertEquals(null, unknown.titleApi)
+        }
+    }
+
+    @Test
     fun readsTheSuggestedNextPrompt() {
         assertEquals(
             "Run the tests again",

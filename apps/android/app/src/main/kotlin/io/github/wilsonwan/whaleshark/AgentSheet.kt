@@ -86,7 +86,8 @@ private const val STARRED = "*"
 internal fun AgentSheet(
     choices: AgentChoices,
     running: Running,
-    automatic: Automatic? = null,
+    title: String = "Agent and model",
+    options: (@Composable () -> Unit)? = null,
     close: () -> Unit,
 ) {
     val agent = choices.agent
@@ -97,20 +98,13 @@ internal fun AgentSheet(
     LaunchedEffect(agent?.id) { if (picked != STARRED) picked = agent?.id }
     val stars = choices.stars
     val shown = picked.takeIf { it != STARRED || stars != null } ?: agent?.id
-    val title = "Agent and model"
     Sheet(title, close, tall = true, heading = false) {
         if (modes) {
             PermissionPage(choices) { modes = false }
             return@Sheet
         }
-        if (automatic != null) {
-            Option(
-                "Automatic",
-                "preset-automatic",
-                automatic.selected,
-                detail = automatic.detail,
-                choose = automatic.choose,
-            )
+        if (options != null) {
+            options()
             HorizontalDivider()
         }
         SheetSearch(search, "Search models", "model-search")
@@ -143,9 +137,6 @@ internal fun AgentSheet(
             SheetEnd(choices, running) { modes = true }
     }
 }
-
-/** A choice above the agents that leaves the agent and the model to someone else. */
-internal class Automatic(val selected: Boolean, val detail: String, val choose: () -> Unit)
 
 private val Agent.reason
     get() = message?.oneLine()?.takeIf { it.isNotBlank() } ?: state.name
@@ -384,7 +375,10 @@ private fun SwitchPanel(choices: AgentChoices, switching: AgentSwitching, target
 @Composable
 private fun SheetEnd(choices: AgentChoices, running: Running, permissions: () -> Unit) {
     val model = running.model
-    val speed = model?.fast == true && (choices.starting || choices.agent?.id == SWITCHES_SPEED)
+    val speed =
+        choices.speed &&
+            model?.fast == true &&
+            (choices.starting || choices.agent?.id == SWITCHES_SPEED)
     val ultracode = choices.ultracode && choices.agent?.id == ULTRACODE_AGENT
     val modes = choices.mode != null && choices.offers.isNotEmpty()
     val levels = running.levels.takeIf { model != null }.orEmpty()
