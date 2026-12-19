@@ -13,6 +13,7 @@ import type {
   TitleOptions,
 } from "./adapter.ts";
 import { LineSplitter, startAgentProcess } from "./agent-process.ts";
+import { titleModelChoice } from "./title-model.ts";
 import type { TitleAnswer } from "./test-title.ts";
 import { fakeLimits, fakeAuthor, fakeModels, fakeModes } from "./fake-scripts.ts";
 
@@ -38,12 +39,14 @@ const eventTypes = new Set([
 ]);
 
 async function fakeTitle(
-  { text, folder, signal, processes, env }: TitleOptions,
+  { text, folder, signal, processes, env, model, thinkingLevel }: TitleOptions,
   answer: TitleAnswer,
   operation: "--title" | "--pull-request" | "--clean-up",
-  clock?: SessionClock,
+  { clock, models }: FakeOptions,
 ): Promise<string> {
   signal.throwIfAborted();
+  if (model !== undefined || thinkingLevel !== undefined)
+    titleModelChoice(models ?? fakeModels, { model, thinkingLevel });
   let chunks: string[] | undefined = [];
   let bytes = 0;
   let finish: (code: number | null) => void;
@@ -52,7 +55,14 @@ async function fakeTitle(
   });
   const agent = await startAgentProcess({
     command: process.execPath,
-    args: ["--disable-sigusr1", fakeProgramPath, operation, answer, fakeModels[0].id],
+    args: [
+      "--disable-sigusr1",
+      fakeProgramPath,
+      operation,
+      answer,
+      model ?? fakeModels[0].id,
+      thinkingLevel ?? "",
+    ],
     env,
     folder,
     processes,
@@ -119,12 +129,11 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
       commands: true,
     },
     tools: "http",
-    title: (request) =>
-      fakeTitle(request, options.titleAnswer ?? "normal", "--title", options.clock),
+    title: (request) => fakeTitle(request, options.titleAnswer ?? "normal", "--title", options),
     cleanUp: (request) =>
-      fakeTitle(request, options.titleAnswer ?? "normal", "--clean-up", options.clock),
+      fakeTitle(request, options.titleAnswer ?? "normal", "--clean-up", options),
     pullRequestText: (request) =>
-      fakeTitle(request, options.titleAnswer ?? "normal", "--pull-request", options.clock),
+      fakeTitle(request, options.titleAnswer ?? "normal", "--pull-request", options),
     check: async () => ({ state: "ready", version: null }),
     async readLimits({ signal }) {
       if (options.limits === "limits-fail")

@@ -1,4 +1,6 @@
-import { query } from "@anthropic-ai/claude-agent-sdk";
+import { listClaudeCodeModels } from "./claude-code-models.ts";
+import { titleModelChoice } from "./title-model.ts";
+import { query, type EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import type { TitleOptions } from "./adapter.ts";
 import type { ClaudeCodeProgram } from "./claude-code.ts";
 import { isolatedClaudeProcess } from "./claude-code-process.ts";
@@ -90,6 +92,17 @@ async function shortText(
 ) {
   const { signal, folder, env, text } = request;
   signal.throwIfAborted();
+  if (request.model !== undefined || request.thinkingLevel !== undefined) {
+    const models = await listClaudeCodeModels({
+      program,
+      env,
+      signal,
+      processes: request.processes,
+      clock,
+    });
+    titleModelChoice(models, request);
+    signal.throwIfAborted();
+  }
   const child = isolatedClaudeProcess(program, { ...request, clock });
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -103,7 +116,8 @@ async function shortText(
         pathToClaudeCodeExecutable: program.command,
         spawnClaudeCodeProcess: child.spawn,
         abortController: controller,
-        model: titleModel,
+        model: request.model ?? titleModel,
+        ...(request.thinkingLevel && { effort: request.thinkingLevel as EffortLevel }),
         systemPrompt: `${systemPrompt} ${messageOnly}`,
         maxTurns: 1,
         tools: [],

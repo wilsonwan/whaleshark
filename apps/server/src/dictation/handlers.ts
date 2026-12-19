@@ -150,7 +150,7 @@ export function createDictationHandlers(
           model: next.offer.id,
           words,
           ...(dictation.cleanUp && entries.length
-            ? { cleanUp: { entries, writer: sessions?.dictationWriter(agent) } }
+            ? { cleanUp: { entries, writer: () => sessions?.dictationWriter(agent) } }
             : {}),
           hold: dictation.open(
             {

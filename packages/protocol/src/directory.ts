@@ -190,6 +190,9 @@ export const newSessionAgentSchema = z.object({
   thinkingLevel: thinkingLevelIdSchema.nullable(),
   fast: z.boolean(),
 });
+export const titleWriterSchema = newSessionAgentSchema.omit({ fast: true });
+export type TitleWriter = z.output<typeof titleWriterSchema>;
+
 export type NewSessionAgent = z.output<typeof newSessionAgentSchema>;
 
 const price = z
@@ -470,6 +473,7 @@ export const entityKinds = {
       defaultProjectTrust: projectTrustReadSchema,
       /** Null while none is set. Absent from older servers. */
       newSessionAgent: newSessionAgentSchema.nullable().optional(),
+      titleWriter: titleWriterSchema.nullable().optional(),
       /** The folder new worktrees go into, or null for the default. Absent from older servers. */
       worktreeFolder: boundedText(maxPathLength).nullable().optional(),
       /** The prefix of the branch names the server forms. Absent from older servers. */

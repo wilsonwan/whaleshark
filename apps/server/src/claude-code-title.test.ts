@@ -24,6 +24,33 @@ test("a retry notification rejects the title even when a result follows", async 
   ).rejects.toThrow("Claude Code could not write a title");
 });
 
+test("Claude Code checks the title choice before a single isolated prompt", async ({
+  onTestFinished,
+}) => {
+  const home = await temporaryFolder();
+  onTestFinished(home.remove);
+  const adapter = claudeCodeAdapter({ locate: () => standIn(standInVersion, "title-normal") });
+  const write = (model: string) =>
+    adapter.title!({
+      text: "First",
+      model,
+      thinkingLevel: "medium",
+      folder: home.path,
+      env: { HOME: home.path, PATH: process.env.PATH ?? "" },
+      processes: new MemoryProcesses(),
+      signal: new AbortController().signal,
+    });
+  await expect(write("missing")).rejects.toThrow();
+  await expect(write("stand-in-small")).rejects.toThrow();
+  expect(await write("stand-in-large")).toBe("Task First");
+  expect(JSON.parse(readFileSync(join(home.path, "title-calls"), "utf8"))).toMatchObject({
+    model: "stand-in-large",
+    effort: "medium",
+    tools: "",
+    persist: false,
+  });
+});
+
 test("only an object with a single string title is unwrapped", () => {
   expect(readClaudeTitle('{"title":"Fix the test"}')).toBe("Fix the test");
   for (const raw of ['{"title":23}', '{"title":"x","extra":1}', "null", "Title: Plain text"]) {

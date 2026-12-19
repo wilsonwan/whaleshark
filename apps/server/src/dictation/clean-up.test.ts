@@ -59,7 +59,7 @@ function world(
     dataDir: made.dataDir,
     db: made.db,
     home,
-    adapters: [adapter],
+    adapters: [adapter, testAdapter("other").adapter],
     sessionClock: made.clock,
     environment: async () => ({ HOME: home, PATH: process.env.PATH ?? "" }),
     onTools: (tools) => {
@@ -173,6 +173,22 @@ test("a missing or unknown id never falls back to the first capable adapter", as
     expect(recording.pieces()).toEqual([original]);
   }
   expect(cleanUp).not.toHaveBeenCalled();
+});
+
+test("a recording uses the machine writer selected when its piece is queued", async () => {
+  const cleanUp = vi.fn(async () => revised);
+  const made = world({ ...testAdapter().adapter, title: async () => "Title", cleanUp });
+  made.configure();
+  made.add();
+  const recording = begin(made.client, undefined, "other");
+  await made.handlers["settings.update"](
+    { titleWriter: { agent: "test", model: null, thinkingLevel: null } },
+    {} as Call,
+  );
+  recording.send(speech(500));
+  recording.finish();
+  expect((await recording.untilEnded()).cleanUp).toEqual({ ...counts, revised: 1 });
+  expect(cleanUp).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: original }));
 });
 
 test("a title-only agent never invokes another operation", async () => {

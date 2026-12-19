@@ -240,6 +240,7 @@ function serverHandlers(
   checkAdapterModes(options.adapters);
   const modes = new AgentModes(options.adapters, parts.log);
   const settings = new Settings({
+    adapters: options.adapters,
     containsToken: (text) => parts.tools.containsToken(text),
     db: parts.db,
     directory: parts.directory,
@@ -387,6 +388,7 @@ function serverHandlers(
     },
     limits,
     limitSettings: () => settings.values,
+    titleWriter: () => settings.values.titleWriter,
     answerScope: () => settings.values.agentAnswerScope,
     subagentSettings: () => settings.values,
     promptSuggestions: () => settings.values.promptSuggestions ?? true,

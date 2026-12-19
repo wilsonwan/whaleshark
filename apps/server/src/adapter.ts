@@ -101,6 +101,8 @@ type IsolatedTextOperation = (
 ) => Promise<string>;
 
 export interface TitleOptions extends CheckOptions {
+  model?: string;
+  thinkingLevel?: string;
   text: string;
   folder: string;
   processes: AgentProcessRecorder;

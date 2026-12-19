@@ -43,6 +43,7 @@ import {
   type SessionState,
   type Subagent,
   type WorktreeState,
+  type TitleWriter,
   planStepSchema,
   maxPlanSteps,
   promptSuggestionSchema,
@@ -52,6 +53,7 @@ import type {
   AdapterEvent,
   AdapterSession,
   AgentAdapter,
+  TitleOptions,
   ModeSwitch,
 } from "./adapter.ts";
 import { takenKinds } from "./adapter.ts";
@@ -233,6 +235,7 @@ export interface SessionsOptions {
   };
   limits?: Pick<PlanLimits, "latest" | "merge">;
   limitSettings?: () => LimitSettings;
+  titleWriter?: () => TitleWriter | null | undefined;
   answerScope?: () => "started" | "any" | undefined;
   subagentSettings?: () => Partial<typeof defaultSubagentSettings>;
   promptSuggestions?: () => boolean;
@@ -1377,7 +1380,12 @@ export class Sessions implements ToolSessions {
         },
       );
       if (source) source.delivery = { delivery: "started" };
-      if (automatic) this.#titles.add(params.session, text, now, adapter);
+      if (automatic) {
+        const writer = this.#writer(adapter.id, "title");
+        if (writer && writer.safe(text)) this.#titles.add(params.session, text, now, writer);
+        else if (!this.#adapters.has(this.#options.titleWriter?.()?.agent ?? adapter.id))
+          this.#options.log(`The agent could not write the title of session ${params.session}`);
+      }
       if (archived) this.#unarchived(live);
       return {};
     }
@@ -4201,16 +4209,53 @@ export class Sessions implements ToolSessions {
     this.#options.log(`A ${trigger} compaction of session ${sessionId} ended as ${status}`);
   }
 
-  dictationWriter(agent?: string) {
-    const adapter = agent ? this.#adapters.get(agent) : undefined;
-    if (!adapter?.cleanUp) return;
-    const write = adapter.cleanUp.bind(adapter);
-    const safe = (text: string) => {
-      for (const sessions of [this.#sessions, this.#heldArchived]) {
-        for (const { secrets } of sessions.values()) if (secrets.scrub(text) !== text) return false;
+  #safeText(text: string) {
+    for (const sessions of [this.#sessions, this.#heldArchived]) {
+      for (const { secrets } of sessions.values()) if (secrets.scrub(text) !== text) return false;
+    }
+    return true;
+  }
+
+  #writer(
+    agent: string | undefined,
+    operation: "title" | "branchName" | "pullRequestText" | "cleanUp",
+    instructions = "",
+  ) {
+    const choice = this.#options.titleWriter?.();
+    const id = choice?.agent ?? agent;
+    if (!id) return;
+    const adapter = this.#adapters.get(id);
+    if (!adapter) return;
+    const branch = adapter.branchName?.bind(adapter);
+    const write =
+      operation === "branchName"
+        ? branch && ((options: TitleOptions) => branch({ ...options, instructions }))
+        : adapter[operation]?.bind(adapter);
+    if (!write) return;
+    const different = id !== agent;
+    const safe = (text: string) => !different || this.#safeText(text);
+    const title = async (options: TitleOptions) => {
+      if (choice) {
+        const { env, signal } = options;
+        const check = await adapter.check({ env, signal });
+        signal.throwIfAborted();
+        if (check.state !== "ready" || !safe(options.text) || !safe(instructions))
+          throw new Error();
       }
-      return true;
+      const request = {
+        ...options,
+        ...(choice?.model && { model: choice.model }),
+        ...(choice?.thinkingLevel && { thinkingLevel: choice.thinkingLevel }),
+      };
+      return write(request);
     };
+    return { id, title, safe, different };
+  }
+
+  dictationWriter(agent?: string) {
+    const writer = this.#writer(agent, "cleanUp");
+    if (!writer) return;
+    const safe = (text: string) => this.#safeText(text);
     return {
       safe,
       submit: (
@@ -4223,9 +4268,9 @@ export class Sessions implements ToolSessions {
         this.#titles.cleanUp(
           text,
           sent,
-          write,
+          writer.title,
           { signal, safe, complete, finishDeadline },
-          adapter.id,
+          writer.id,
         ),
     };
   }
@@ -4233,35 +4278,35 @@ export class Sessions implements ToolSessions {
   pullRequestWriter(session: string) {
     const { record, secrets } = this.#get(session);
     const { agent, title, worktree } = record;
-    const adapter = this.#adapters.has(agent) ? this.adapter(agent) : undefined;
-    const write = adapter?.pullRequestText?.bind(adapter);
-    if (!write)
-      throw new MethodError(
+    const unavailable = () =>
+      new MethodError(
         errorCode.unsupported,
         "This agent cannot write a pull request title and description.",
       );
+    if (!this.#writer(agent, "pullRequestText")) throw unavailable();
+    let redacted = false;
     return {
       title,
       worktree: worktree?.folder,
       request: this.#store.firstRequest(session),
-      scrub: (text: string) => secrets.scrub(text),
-      write: (text: string, startedAt: number) =>
-        this.#titles.pullRequest(text, startedAt, write, agent),
+      scrub: (text: string) => {
+        const clean = secrets.scrub(text);
+        redacted ||= clean !== text;
+        return clean;
+      },
+      write: (text: string, startedAt: number) => {
+        const writer = this.#writer(agent, "pullRequestText");
+        if (!writer || (writer.different && redacted) || !writer.safe(text)) throw unavailable();
+        return this.#titles.pullRequest(text, startedAt, writer.title, writer.id);
+      },
     };
   }
 
   /** Undefined without an answer, also when the agent cannot name a branch. It never rejects. */
   async branchName(agent: string, hint: string, instructions: string, signal: AbortSignal) {
-    const adapter = this.#adapters.get(agent);
-    const write = adapter?.branchName?.bind(adapter);
-    if (!write) return undefined;
-    return this.#titles.branchName(
-      hint,
-      this.#clock.now(),
-      (options) => write({ ...options, instructions }),
-      signal,
-      agent,
-    );
+    const writer = this.#writer(agent, "branchName", instructions);
+    if (!writer || !writer.safe(hint) || !writer.safe(instructions)) return undefined;
+    return this.#titles.branchName(hint, this.#clock.now(), writer.title, signal, writer.id);
   }
 
   givenBase(session: string) {

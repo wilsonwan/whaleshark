@@ -9,6 +9,8 @@ import {
   machineIcons,
   maxDisplayNameLength,
   newSessionAgentSchema,
+  titleWriterSchema,
+  type TitleWriter,
   type MachineIcon,
   type NewSessionAgent,
   subagentSettings,
@@ -40,11 +42,19 @@ export const newSessionAgentUpdateSchema = z
     message: "expected a model with a thinking level or fast mode",
   });
 
+export const titleWriterUpdateSchema = z
+  .strictObject(titleWriterSchema.shape)
+  .refine(({ model, thinkingLevel }) => model !== null || thinkingLevel === null, {
+    path: ["model"],
+    message: "expected a model with a thinking level",
+  });
+
 export type SettingsValues = {
   defaultPermissionMode: PermissionMode;
   defaultProjectTrust: ProjectTrust;
   /** Null while none is set. */
   newSessionAgent?: NewSessionAgent | null;
+  titleWriter?: TitleWriter | null;
   /** Null for `worktrees` in the data folder. */
   worktreeFolder: string | null;
   branchPrefix: string;
@@ -76,6 +86,7 @@ export const settingsUpdateParamsSchema = z
     defaultProjectTrust: projectTrustSchema.optional(),
     /** Null clears it. */
     newSessionAgent: newSessionAgentUpdateSchema.nullable().optional(),
+    titleWriter: titleWriterUpdateSchema.nullable().optional(),
     /** Null restores the default. */
     worktreeFolder: worktreeFolderSchema.nullable().optional(),
     branchPrefix: branchPrefixSchema.optional(),
@@ -105,6 +116,7 @@ export const settingsUpdateParamsSchema = z
       params.defaultPermissionMode !== undefined ||
       params.defaultProjectTrust !== undefined ||
       params.newSessionAgent !== undefined ||
+      params.titleWriter !== undefined ||
       params.worktreeFolder !== undefined ||
       params.subagentDepth !== undefined ||
       params.subagentsRunning !== undefined ||

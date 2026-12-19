@@ -89,6 +89,7 @@ export const agentSchema = z.object({
   capabilities: agentCapabilitiesSchema.optional(),
   /** Whether the agent is given Whaleshark's tools. Absent from older servers. */
   tools: z.boolean().optional(),
+  canWriteTitles: z.boolean().optional(),
   setup: agentSetupSchema.optional(),
 });
 

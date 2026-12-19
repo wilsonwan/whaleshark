@@ -19,6 +19,7 @@ import {
   priceOverridesSchema,
   projectTrustSchema,
   newSessionAgentUpdateSchema,
+  titleWriterUpdateSchema,
   settingsEntityId,
   type NewSessionAgent,
   type ParsedParams,
@@ -27,6 +28,7 @@ import {
 } from "@whaleshark/protocol";
 import { previewJson } from "./given-secrets.ts";
 import { MethodError } from "./method-error.ts";
+import type { AgentAdapter } from "./adapter.ts";
 import type { Directory } from "./directory.ts";
 import { inTransaction } from "./session-store.ts";
 
@@ -45,6 +47,7 @@ export const defaultSettings: SettingsValues = {
   defaultPermissionMode: "full-access",
   defaultProjectTrust: "ask",
   newSessionAgent: null,
+  titleWriter: null,
   worktreeFolder: null,
   branchPrefix: defaultBranchPrefix,
   branchNaming: "prefix",
@@ -64,6 +67,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   defaultPermissionMode: permissionModeSchema,
   defaultProjectTrust: projectTrustSchema,
   newSessionAgent: newSessionAgentUpdateSchema.nullable(),
+  titleWriter: titleWriterUpdateSchema.nullable(),
   worktreeFolder: worktreeFolderSchema.nullable(),
   branchPrefix: branchPrefixSchema,
   branchNaming: branchNamingSchema,
@@ -112,6 +116,7 @@ const settingAccess: Record<Name, Rule> = {
   priceOverrides: { access: "agent", confirm: false },
   worktreeIdleDays: { access: "agent", confirm: false },
   newSessionAgent: { access: "agent", confirm: true },
+  titleWriter: { access: "person", confirm: false },
   worktreeFolder: { access: "agent", confirm: true },
   worktreeSweep: { access: "agent", confirm: true },
   continueAfterLimit: { access: "agent", confirm: true },
@@ -201,6 +206,7 @@ function preview(changes: unknown) {
 }
 
 export interface SettingsOptions {
+  adapters?: readonly Pick<AgentAdapter, "id" | "title">[];
   containsToken(text: string): boolean;
   changed?: (params: Update) => void;
   db: DatabaseSync;
@@ -299,6 +305,13 @@ export class Settings {
     if (caller !== "person") caller.check();
     const parsed = settingsUpdateParamsSchema.safeParse(params);
     if (!parsed.success) throw new SettingsError(errorCode.invalidParams, "Invalid settings");
+    const writer = parsed.data.titleWriter;
+    if (writer) {
+      const adapter = this.#options.adapters?.find(({ id }) => id === writer.agent);
+      if (!adapter) throw new SettingsError(errorCode.invalidParams, "Unknown title writer agent.");
+      if (!adapter.title)
+        throw new SettingsError(errorCode.invalidParams, "This agent cannot write titles.");
+    }
     const given = names.filter((name) => parsed.data[name] !== undefined);
     if (caller === "person") {
       for (const name of given) this.#checkValue(parsed.data[name]);

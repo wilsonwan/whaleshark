@@ -1,6 +1,7 @@
 import type { TitleOptions } from "./adapter.ts";
 import { startAgentProcess, killGraceMs } from "./agent-process.ts";
-import { lowestThinkingLevel, PiSelection, selection } from "./pi-models.ts";
+import { titleModelChoice } from "./title-model.ts";
+import { available, piModels, lowestThinkingLevel, PiSelection, selection } from "./pi-models.ts";
 import type { PiProgram } from "./pi-program.ts";
 import { dialog, fields, PiLines, PiRpc } from "./pi-rpc.ts";
 import { prefix } from "./session-title.ts";
@@ -37,7 +38,7 @@ export function piBranchName(
 
 export async function piTitle(
   program: PiProgram,
-  { env, folder, processes, signal, text }: TitleOptions,
+  { env, folder, processes, signal, text, model, thinkingLevel }: TitleOptions,
   clock: SessionClock,
   instructions = titleInstructions,
 ) {
@@ -140,10 +141,17 @@ export async function piTitle(
       (askedLevel = lowestThinkingLevel(offered.data.levels)) === undefined
     )
       throw new Error(failed);
+    if (model !== undefined || thinkingLevel !== undefined) {
+      const models = piModels(await available(rpc), state.data, offered.data.levels);
+      const selected = titleModelChoice(models, { model, thinkingLevel });
+      askedLevel = thinkingLevel ?? selected.thinkingLevels[0]?.id;
+      if (!askedLevel) throw new Error(failed);
+    }
     const choice = new PiSelection(rpc, fail);
     selecting = true;
     if (
-      (await choice.switch({ id: defaults.id, level: askedLevel })).outcome !== "switched" ||
+      (await choice.switch({ id: model ?? defaults.id, level: askedLevel })).outcome !==
+        "switched" ||
       invalid
     )
       throw new Error(failed);
