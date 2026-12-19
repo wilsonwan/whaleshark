@@ -176,7 +176,7 @@ export async function checkTools(run: Run) {
     "This check spends Codex usage in full access. Codex may keep tool results in its history. Never enter a real secret.",
   );
   out(
-    "Unverified title isolation. Codex cannot guarantee a start without configured servers, hooks and built-in tools. Skipping titles.",
+    "Automatic titles may spend additional Codex usage. This check does not verify title isolation.",
   );
   out(
     "Unverified coexistence with your own servers. The check does not inspect their configuration or call them.",

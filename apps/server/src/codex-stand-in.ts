@@ -13,6 +13,12 @@ const [version = "0.0.0", loginStatus = "0"] = process.argv.slice(
 );
 const programArguments = separator === -1 ? [] : process.argv.slice(separator + 1);
 
+if (programArguments.includes('history.persistence="none"')) {
+  const { playWriter } = await import("./codex-stand-in-writer.ts");
+  await playWriter(programArguments);
+  process.exit(0);
+}
+
 if (process.env.WHALESHARK_NO_FAST_PATH !== "1") {
   if (programArguments.length === 1 && programArguments[0] === "--version") {
     if (version === "hang") {

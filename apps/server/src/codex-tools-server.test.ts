@@ -72,7 +72,9 @@ test("Codex calls the endpoint, keeps the first title and replaces only the reop
   expect((await items()).filter((i) => i.kind === "tool")).toMatchObject([
     { status: "done", tool: { kind: "other", name: "whaleshark.show_message", output: "Shown." } },
   ]);
-  expect((await entityData(client, "session", session)).title).toBe("mcp-message");
+  await expect
+    .poll(async () => (await entityData(client, "session", session)).title, { timeout: 10_000 })
+    .toBe("Task mcp-message");
   const [first] = await info();
   expect(first).toMatchObject({
     name: "whaleshark",
@@ -88,6 +90,7 @@ test("Codex calls the endpoint, keeps the first title and replaces only the reop
   expect(new Set([first.digest, second.digest, again.digest]).size).toBe(3);
   expect(await play("mcp-message")).toBe("done");
   expect(await play("mcp-message", neighbour)).toBe("done");
+  expect((await entityData(client, "session", session)).title).toBe("Task mcp-message");
   expect(readdirSync(join(home, ".codex-stand-in", "threads"))).toHaveLength(2);
   await inspect();
 });

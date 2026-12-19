@@ -342,7 +342,7 @@ describe("the adapter's description", () => {
       commands: true,
     });
     expect(adapter.tools).toBe("http");
-    expect("title" in adapter).toBe(false);
+    expect(typeof adapter.title).toBe("function");
     await expect(
       adapter.listModels({ env: {}, signal: new AbortController().signal }),
     ).rejects.toThrow(notInstalledText);

@@ -46,6 +46,7 @@ import {
 } from "./codex-models.ts";
 import { CodexTools, toolsUnavailable } from "./codex-tools.ts";
 import { codexAccount, CodexLimits } from "./codex-limits.ts";
+import { codexWriter } from "./codex-title.ts";
 import { CodexSteers } from "./codex-steers.ts";
 import { CodexSuggestions } from "./codex-suggestions.ts";
 import { codexAuthor, CodexMapping } from "./codex-mapping.ts";
@@ -151,6 +152,7 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
     },
     modelAudio: true,
     ...codexAccount(options.locate, clock),
+    ...codexWriter(options.locate, clock),
     async listModels(check) {
       const program = options.locate(check.env);
       if (!program) throw new Error(notInstalledText);
