@@ -1,8 +1,11 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
@@ -455,6 +458,79 @@ class RequestPanelTest : ConversationFixture() {
             }
         }
 
+    private fun twoChoices(allow: String = "Allow once") =
+        approval("pnpm test:integration").changed {
+            put("title", "Run the integration tests")
+            put("reason", "The tests start a local test server.")
+            putJsonArray("choices") {
+                for ((id, label) in listOf("run" to allow, "skip" to "Deny")) addJsonObject {
+                    put("id", id)
+                    put("label", label)
+                    put("allows", id == "run")
+                }
+            }
+        }
+
+    @Test
+    fun aRoomyPhoneKeepsTwoApprovalsStacked() = runTest {
+        val machine = open(0)
+        machine.showRequest(1, twoChoices())
+        settle()
+        val first = tag("choice-0").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val second = tag("choice-1").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(first.bottom <= second.top)
+        assertEquals(first.right - first.left, second.right - second.left)
+    }
+
+    @Test
+    @org.robolectric.annotation.Config(qualifiers = "w904dp-h612dp-land-mdpi")
+    fun aShortSplitPaneShowsTheCommandAndBothChoicesTogether() = runTest {
+        val machine = open(0)
+        machine.showRequest(1, twoChoices())
+        settle()
+        val activity = compose.activity
+        compose.runOnUiThread {
+            activity.setContent {
+                WhalesharkTheme {
+                    Box(Modifier.fillMaxWidth(0.5f)) {
+                        RequestPanel(sessions.composer?.request, sessions.connection, 224.dp)
+                    }
+                }
+            }
+        }
+        val panel = tag("request").getUnclippedBoundsInRoot()
+        val command =
+            panelText("pnpm test:integration").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val body = tag("request-body").getUnclippedBoundsInRoot()
+        assertTrue(command.top >= body.top && command.bottom <= body.bottom)
+        fun choice(index: Int, label: String) =
+            tag("choice-$index")
+                .assertContentDescriptionEquals(label)
+                .assertHasClickAction()
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .getUnclippedBoundsInRoot()
+        val first = choice(0, "Allow once")
+        val second = choice(1, "Deny")
+        assertEquals(first.top, second.top)
+        assertEquals(first.right - first.left, second.right - second.left)
+        assertEquals(first.bottom - first.top, second.bottom - second.top)
+        assertTrue(first.right + 8.dp <= second.left)
+        assertTrue(first.top >= command.bottom && second.bottom <= panel.bottom)
+        val long = "Allow this command only for the current integration test run in this project"
+        machine.showRequest(2, twoChoices(long))
+        settle()
+        val scrolls = hasAnyAncestor(hasScrollAction())
+        tag("choice-0").assert(scrolls).performScrollTo()
+        val wide = choice(0, long)
+        assertTrue(wide.right - wide.left > first.right - first.left)
+        tag("choice-1").assert(scrolls).performScrollTo()
+        choice(1, "Deny")
+        tag("choice-1").performClick()
+        settle()
+        assertEquals("skip", machine.answers().single().field("choice"))
+    }
+
     @Test
     fun aLongCommandWrapsAndLeavesTheChoicesInSight() = runTest {
         val machine = open(30)
@@ -506,6 +582,8 @@ class RequestPanelTest : ConversationFixture() {
         tag("written-0").assert(scrolls)
         tag("dismiss-request").assert(!scrolls).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         send.assert(!scrolls).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        val dismiss = tag("dismiss-request")
+        assertEquals(dismiss.getUnclippedBoundsInRoot().top, send.getUnclippedBoundsInRoot().top)
         val body = tag("request-body")
         fun scrollBarContrast(): Float {
             val pixels = body.captureToImage().toPixelMap()
@@ -518,7 +596,19 @@ class RequestPanelTest : ConversationFixture() {
         assertTrue(scrollBarContrast() > 0f)
         scale.floatValue = 2f
         tag("written-0").performScrollTo().assertIsDisplayed()
+        dismiss.assert(scrolls).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        val labels = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        compose.onNodeWithText("Dismiss", useUnmergedTree = true).performSemanticsAction(
+            SemanticsActions.GetTextLayoutResult
+        ) {
+            assertTrue(it(labels))
+        }
+        assertEquals(1, labels.single().lineCount)
         send.assert(scrolls).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        val before = dismiss.getUnclippedBoundsInRoot()
+        val after = send.getUnclippedBoundsInRoot()
+        assertTrue(before.bottom <= after.top)
+        assertEquals(before.right - before.left, after.right - after.left)
     }
 
     @Test

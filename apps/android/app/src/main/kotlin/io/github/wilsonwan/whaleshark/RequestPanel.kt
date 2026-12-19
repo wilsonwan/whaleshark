@@ -16,10 +16,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -57,30 +59,30 @@ internal fun RequestPanel(request: PendingRequest?, connection: Connected?, room
     val dispatch = remember(request) { SecretDispatch() }
     DisposableEffect(dispatch) { onDispose { dispatch.dispose() } }
     val density = LocalDensity.current
+    val compact = room < roomForFixedButtons + roomForLargerText * (density.fontScale - 1)
+    val line = with(density) { MaterialTheme.typography.bodyMedium.lineHeight.toDp() }
+    val questions = details is RequestDetails.Questions
+    val formHeight =
+        if (details?.buttons == 2 && !questions) line * 6 + 24.dp
+        else maxOf(touchTarget * 2, line * 4)
     var answerHeight by remember(request, density) { mutableStateOf(touchTarget) }
     val fixed =
-        when (details) {
-            null -> false
-            is RequestDetails.Questions -> {
-                val line = with(density) { MaterialTheme.typography.bodyMedium.lineHeight.toDp() }
-                val formHeight = maxOf(touchTarget * 2, line * 4)
-                room >= formHeight + answerHeight + 16.dp
-            }
-            else ->
-                details.buttons <= MOST_FIXED_BUTTONS &&
-                    room >= roomForFixedButtons + roomForLargerText * (density.fontScale - 1)
-        }
+        details != null &&
+            details.buttons <= (if (compact) 2 else MOST_FIXED_BUTTONS) &&
+            room >= formHeight + answerHeight + 16.dp
+
     @Composable
     fun Buttons() {
-        if (request != null && live != null && details != null)
-            Column(
-                Modifier.fillMaxWidth().onSizeChanged {
-                    if (details is RequestDetails.Questions)
-                        answerHeight = with(density) { it.height.toDp() }
-                }
-            ) {
+        if (request == null || live == null || details == null) return
+        val modifier =
+            Modifier.fillMaxWidth().onSizeChanged {
+                answerHeight = with(density) { it.height.toDp() }
+            }
+        if (details.buttons == 2 && (questions || compact))
+            ButtonPair(modifier, wrapWords = questions) {
                 RequestButtons(details, request, live, dispatch)
             }
+        else Column(modifier) { RequestButtons(details, request, live, dispatch) }
     }
     val colors = LocalWhalesharkColors.current
     val highlight = remember(request) { Animatable(0f) }
@@ -233,6 +235,35 @@ private fun RequestBody(details: RequestDetails, request: PendingRequest) {
 }
 
 @Composable
+private fun ButtonPair(modifier: Modifier, wrapWords: Boolean, content: @Composable () -> Unit) {
+    Layout(content, modifier) { buttons, bounds ->
+        val gap = 8.dp.roundToPx()
+        val half = (bounds.maxWidth - gap) / 2
+        val row =
+            half >= touchTarget.roundToPx() &&
+                buttons.all {
+                    val needed =
+                        if (wrapWords) it.minIntrinsicWidth(Constraints.Infinity)
+                        else it.maxIntrinsicWidth(Constraints.Infinity)
+                    needed <= half
+                }
+        val width = if (row) half else bounds.maxWidth
+        val height = if (row) buttons.maxOf { it.maxIntrinsicHeight(width) } else 0
+        val size = Constraints(minWidth = width, maxWidth = width, minHeight = height)
+        val first = buttons[0].measure(size)
+        val second = buttons[1].measure(size)
+        layout(
+            bounds.maxWidth,
+            if (row) maxOf(first.height, second.height) else first.height + second.height,
+        ) {
+            first.placeRelative(0, 0)
+            if (row) second.placeRelative(bounds.maxWidth - width, 0)
+            else second.placeRelative(0, first.height)
+        }
+    }
+}
+
+@Composable
 private fun RequestButtons(
     details: RequestDetails,
     request: PendingRequest,
@@ -325,27 +356,25 @@ private fun RequestButtons(
                     !answer.matches(details) -> "Answer every question."
                     else -> null
                 }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Action(
-                    "Dismiss",
-                    "dismiss-request",
-                    enabled = enabled,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    submit(Answer.Dismiss)
-                }
-                Action(
-                    "Send answer",
-                    "send-answer",
-                    enabled = disabled == null,
-                    look = Look.FILLED,
-                    modifier =
-                        Modifier.weight(1f).semantics {
-                            if (disabled != null) stateDescription = disabled
-                        },
-                ) {
-                    submit(answer)
-                }
+            Action(
+                "Dismiss",
+                "dismiss-request",
+                enabled = enabled,
+                modifier = wide,
+            ) {
+                submit(Answer.Dismiss)
+            }
+            Action(
+                "Send answer",
+                "send-answer",
+                enabled = disabled == null,
+                look = Look.FILLED,
+                modifier =
+                    wide.semantics {
+                        if (disabled != null) stateDescription = disabled
+                    },
+            ) {
+                submit(answer)
             }
         }
     }
