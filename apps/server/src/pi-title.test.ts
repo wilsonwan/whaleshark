@@ -65,6 +65,25 @@ test("a title runs Pi isolated, accepts unicode output and counts code points", 
   expect(isRunning(call!.pid)).toBe(false);
 });
 
+test("Pi checks and applies a title model and level before prompting", async () => {
+  const writeTitle = (model: string, thinkingLevel: string) =>
+    adapter("normal").title!({
+      text: "First",
+      model,
+      thinkingLevel,
+      env: { HOME: home },
+      folder: root,
+      signal: AbortSignal.timeout(5000),
+      processes: { add() {}, remove() {} },
+    });
+  await expect(writeTitle("other/missing", "high")).rejects.toThrow();
+  await expect(writeTitle("example/plain", "high")).rejects.toThrow();
+  expect(await writeTitle("other/reason/v2", "high")).toContain("Task ");
+  expect(calls()).toEqual([
+    expect.objectContaining({ model: "other/reason/v2", thinkingLevel: "high" }),
+  ]);
+});
+
 test("a title uses the default model and its lowest offered level when it has no off", async () => {
   expect(await write("no-off")).toContain("Task ");
   const [call] = calls();

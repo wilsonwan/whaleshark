@@ -1,4 +1,7 @@
-import { query } from "@anthropic-ai/claude-agent-sdk";
+import { UserMessages } from "./claude-code-input.ts";
+import { claudeCodeModels } from "./claude-code-models.ts";
+import { titleModelChoice } from "./title-model.ts";
+import { query, type EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import type { TitleOptions } from "./adapter.ts";
 import type { ClaudeCodeProgram } from "./claude-code.ts";
 import { isolatedClaudeProcess } from "./claude-code-process.ts";
@@ -90,20 +93,25 @@ async function shortText(
 ) {
   const { signal, folder, env, text } = request;
   signal.throwIfAborted();
+  const input =
+    request.model !== undefined || request.thinkingLevel !== undefined
+      ? new UserMessages()
+      : undefined;
   const child = isolatedClaudeProcess(program, { ...request, clock });
   const controller = new AbortController();
   const abort = () => controller.abort();
   signal.addEventListener("abort", abort, { once: true });
   try {
     const title = query({
-      prompt: shortTextPrompt(text),
+      prompt: input ?? shortTextPrompt(text),
       options: {
         cwd: folder,
         env,
         pathToClaudeCodeExecutable: program.command,
         spawnClaudeCodeProcess: child.spawn,
         abortController: controller,
-        model: titleModel,
+        model: request.model ?? titleModel,
+        ...(request.thinkingLevel && { effort: request.thinkingLevel as EffortLevel }),
         systemPrompt: `${systemPrompt} ${messageOnly}`,
         maxTurns: 1,
         tools: [],
@@ -114,6 +122,15 @@ async function shortText(
       },
     });
     try {
+      if (input) {
+        titleModelChoice(claudeCodeModels(await title.supportedModels()), request);
+        signal.throwIfAborted();
+        input.push({
+          type: "user",
+          message: { role: "user", content: shortTextPrompt(text) },
+          parent_tool_use_id: null,
+        });
+      }
       for await (const message of title) {
         if (message.type === "system" && message.subtype === "api_retry") break;
         if (message.type !== "result") continue;
@@ -127,6 +144,7 @@ async function shortText(
         break;
       }
     } finally {
+      input?.end();
       title.close();
     }
     throw new Error("Claude Code could not write a title");

@@ -47,6 +47,7 @@ const privateNames = [
   "agentAnswerScope",
   "allowPortForwardStreams",
   "agentPreferences",
+  "titleWriter",
 ];
 const row = { agent: null, model: "test", input: 1, output: 2, cacheRead: 0, cacheWrite: 0 };
 const prices = Array.from({ length: 200 }, (_, i) => ({

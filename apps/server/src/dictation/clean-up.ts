@@ -5,7 +5,7 @@ import { boundedAnswer, checkRevision, type Discard, type Revision } from "./rev
 
 export interface CleanUpOptions {
   entries: readonly { term: string }[];
-  writer: ReturnType<Sessions["dictationWriter"]>;
+  writer: () => ReturnType<Sessions["dictationWriter"]>;
 }
 
 function checkedAnswer(
@@ -37,7 +37,7 @@ export class CleanUp {
 
   constructor(options: CleanUpOptions) {
     this.#options = options;
-    if (!options.writer) this.#counts.failure = "No clean-up agent is available";
+    if (!options.writer()) this.#counts.failure = "No clean-up agent is available";
   }
 
   submit(
@@ -47,8 +47,11 @@ export class CleanUp {
     now: () => number,
     done: (revision?: string) => void,
   ) {
-    const { writer, entries } = this.#options;
+    const { entries } = this.#options;
+    const writer = this.#options.writer();
     const counts = this.#counts;
+    if (!this.#controller.signal.aborted)
+      counts.failure = writer ? null : "No clean-up agent is available";
     if (!writer || counts.failure) {
       counts.skipped++;
       return;
