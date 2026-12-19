@@ -29,12 +29,36 @@ import {
 test("the isolated tools check rejects a written configuration or a dummy in a journal", async () => {
   const root = await temporaryFolder();
   try {
-    const journal = join(root.path, "test.db-wal");
+    const data = join(root.path, "XDG_DATA_HOME", "opencode");
+    await mkdir(join(data, "log"), { recursive: true });
+    await writeFile(join(data, "log", "opencode.log"), "normal");
+    await mkdir(join(root.path, "TMPDIR"));
+    await writeFile(join(root.path, "TMPDIR", ".bun-0-abc123.node"), "runtime");
+    const journal = join(data, "opencode.db-wal");
     await writeFile(journal, "dummy");
     expect(await cleanToolsStorage(root.path, "dummy")).toBe(false);
     await writeFile(journal, "normal");
     expect(await cleanToolsStorage(root.path, "dummy")).toBe(true);
     await writeFile(join(root.path, "opencode.jsonc"), "{}");
+    expect(await cleanToolsStorage(root.path, "dummy")).toBe(false);
+  } finally {
+    await root.remove();
+  }
+});
+
+test.each([
+  "project/.opencode/settings",
+  "HOME/.config/opencode/custom.toml",
+  "XDG_CONFIG_HOME/opencode/extra.json",
+  "XDG_DATA_HOME/opencode/preferences",
+  "TMPDIR/config.yaml",
+])("the isolated tools check flags a new configuration file at %s", async (path) => {
+  const root = await temporaryFolder();
+  try {
+    const file = join(root.path, path);
+    await mkdir(join(file, ".."), { recursive: true });
+    expect(await cleanToolsStorage(root.path, "dummy")).toBe(true);
+    await writeFile(file, "{}");
     expect(await cleanToolsStorage(root.path, "dummy")).toBe(false);
   } finally {
     await root.remove();

@@ -21,7 +21,7 @@ import { readBody } from "../apps/server/src/tools/endpoint.ts";
 import { once } from "node:events";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { homedir, networkInterfaces } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { LineSplitter } from "../apps/server/src/agent-process.ts";
 import { serverArgs, socketPathFor } from "../apps/server/src/paths.ts";
@@ -899,10 +899,18 @@ async function checkLimits(folder: string, result: CheckResult) {
 
 export async function cleanToolsStorage(root: string, token: string) {
   for (const file of await readdir(root, { recursive: true, withFileTypes: true })) {
-    if (!file.isFile()) continue;
+    if (file.isDirectory()) continue;
+    const path = join(file.parentPath, file.name);
+    const name = relative(root, path);
+    const runtimeFile =
+      /^XDG_DATA_HOME\/opencode\/(?:opencode\.db(?:-wal|-shm|-journal)?|log\/[^/]+\.log)$/.test(
+        name,
+      ) || /^TMPDIR\/\.bun-\d+-[a-f0-9]+\.(?:node|so)$/.test(name);
     if (
-      /^opencode\.jsonc?$/.test(file.name) ||
-      (await readFile(join(file.parentPath, file.name))).includes(token)
+      !file.isFile() ||
+      !runtimeFile ||
+      name.includes(token) ||
+      (await readFile(path)).includes(token)
     )
       return false;
   }
@@ -937,17 +945,37 @@ async function toolsCheck() {
     const [code] = await once(child, "exit").catch((error: unknown) => [
       (error as NodeJS.ErrnoException).code === "ENOENT" ? 127 : 1,
     ]);
-    if (code !== 0)
+    if (code !== 0 && code !== 2)
       console.log(
-        "FAIL isolated OpenCode check (requires Linux user and network namespaces and ip).",
+        "FAIL starting the isolated OpenCode check (requires Linux user and network namespaces and ip).",
       );
     return code === 0 ? 0 : 1;
   }
-  if (Object.keys(networkInterfaces()).some((name) => name !== "lo")) return 1;
-  const root = await temporaryFolder();
+  let step = "checking loopback isolation";
+  try {
+    if (Object.keys(networkInterfaces()).some((name) => name !== "lo")) throw new Error();
+    step = "creating temporary folders";
+    const root = await temporaryFolder();
+    try {
+      return await isolatedToolsCheck(command, root.path, (name) => {
+        step = name;
+      });
+    } finally {
+      await root.remove().catch((error: unknown) => {
+        step = "removing temporary folders";
+        throw error;
+      });
+    }
+  } catch (error) {
+    console.log(`FAIL ${step}${error instanceof SyntaxError ? ": invalid JSON" : ""}.`);
+    return 2;
+  }
+}
+
+async function isolatedToolsCheck(command: string, root: string, step: (name: string) => void) {
   const token = randomBytes(32).toString("base64url");
   const clock = systemSessionClock;
-  const folder = join(root.path, "project");
+  const folder = join(root, "project");
   const env: Record<string, string> = {
     PATH: "/usr/bin:/bin",
     OPENCODE_DISABLE_MODELS_FETCH: "true",
@@ -1012,23 +1040,27 @@ async function toolsCheck() {
       "XDG_RUNTIME_DIR",
       "TMPDIR",
     ]) {
-      env[key] = join(root.path, key);
+      env[key] = join(root, key);
       await mkdir(env[key], { mode: 0o700 });
     }
     await mkdir(folder);
+    step("checking the OpenCode version");
     const adapter = openCodeAdapter({ locate: () => program });
     const check = await adapter.check({ env, signal: controller.signal });
     if (check.state !== "ready") {
       console.log("SKIP OpenCode version missing, unreadable or unsupported.");
       return 0;
     }
+    step("starting the dummy MCP endpoint");
     endpoint.listen(0, "127.0.0.1");
     await once(endpoint, "listening");
     const address = endpoint.address();
     if (!address || typeof address === "string") throw new Error();
-    const isolated = async () => {
+    const isolated = async (phase: "second process" | "restart") => {
+      step(`starting OpenCode for ${phase}`);
       const other = await start();
       try {
+        step(`checking registration isolation on ${phase}`);
         if (registration(await other.http.mcpList(controller.signal), false) !== "absent")
           throw new Error();
       } finally {
@@ -1036,8 +1068,10 @@ async function toolsCheck() {
         await other.process.close();
       }
     };
+    step("starting the private OpenCode server");
     const server = await start();
     try {
+      step("checking that idle eviction is disabled");
       const config = await server.http.get("/config");
       if (
         !Array.isArray(config) ||
@@ -1055,21 +1089,27 @@ async function toolsCheck() {
         { log: () => {}, report: () => {} },
         clock,
       );
+      step("registering and confirming the private MCP server");
       await mcp.check(server.http);
-      if (!mcp.actions.length || !received.has("initialize") || !received.has("tools/list"))
+      if (!mcp.actions.length) throw new Error();
+      step("checking the authenticated initialise handshake");
+      if (!received.has("initialize")) throw new Error();
+      step("checking the authenticated tool list");
+      if (!received.has("tools/list")) throw new Error();
+      await isolated("second process");
+      step("checking the original registration after starting a second process");
+      if (registration(await server.http.mcpList(controller.signal), true) !== "connected")
         throw new Error();
-      await isolated();
-      if (
-        registration(await server.http.mcpList(controller.signal), true) !== "connected" ||
-        !(await cleanToolsStorage(root.path, token))
-      )
-        throw new Error();
+      step("checking for configuration writes and dummy credentials while running");
+      if (!(await cleanToolsStorage(root, token))) throw new Error();
+      step("closing the private OpenCode server");
     } finally {
       server.http.close();
       await server.process.close();
     }
-    await isolated();
-    if (!(await cleanToolsStorage(root.path, token))) throw new Error();
+    await isolated("restart");
+    step("checking for configuration writes and dummy credentials after restart");
+    if (!(await cleanToolsStorage(root, token))) throw new Error();
     console.log(
       "PASS private registration, bearer handshake and list, idle eviction disabled, second process, restart, configuration and dummy storage scan.",
     );
@@ -1077,18 +1117,10 @@ async function toolsCheck() {
       "SKIP live model and tool use, discovery during a turn, approvals and long idle observation.",
     );
     return 0;
-  } catch (error) {
-    console.log(
-      error instanceof SyntaxError
-        ? "FAIL invalid OpenCode reply."
-        : "FAIL private OpenCode tools check.",
-    );
-    return 1;
   } finally {
     controller.abort();
     endpoint.close();
     endpoint.closeAllConnections();
-    await root.remove();
   }
 }
 
