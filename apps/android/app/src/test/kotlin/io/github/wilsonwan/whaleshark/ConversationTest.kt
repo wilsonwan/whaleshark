@@ -108,6 +108,54 @@ class ConversationTest {
     }
 
     @Test
+    fun plainAndCachedRepliesRenderBeforeTheWorkerRunsAndRevisionsNeverShowRawMarkup() = runTest {
+        val cache = MarkdownCache(worker = StandardTestDispatcher(testScheduler))
+        val plain = MarkdownSource("plain", listOf("plain" to 1L), "First.\n\nSecond.", false)
+        var rich by mutableStateOf(MarkdownSource("rich", listOf("rich" to 1L), "**ready**", false))
+        cache.read(rich)
+        var callbacks = 0
+        show {
+            Column {
+                Markdown(plain, cache) { callbacks++ }
+                Markdown(rich, cache) { callbacks++ }
+            }
+        }
+        text("First.").assertIsDisplayed()
+        text("Second.").assertIsDisplayed()
+        text("ready").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(0, callbacks)
+            rich = rich.copy(revisions = listOf("rich" to 2L), text = "**updated**")
+        }
+        text("ready").assertDoesNotExist()
+        text("**updated**").assertDoesNotExist()
+        text("updated").assertDoesNotExist()
+        testScheduler.runCurrent()
+        await(hasText("updated"))
+        compose.runOnIdle { assertEquals(1, callbacks) }
+    }
+
+    @Test
+    fun aCachedStreamStaysVisibleWhileItsNextRevisionIsPending() = runTest {
+        var now = 0L
+        val cache = MarkdownCache(now = { now }, worker = StandardTestDispatcher(testScheduler))
+        var live by
+            mutableStateOf(MarkdownSource("agent", listOf("agent" to 1L), "**first**", true))
+        cache.read(live)
+        show { Markdown(live, cache) {} }
+        text("first").assertIsDisplayed()
+        compose.runOnIdle {
+            now = 1000L
+            live = live.copy(revisions = listOf("agent" to 2L), text = "**second**")
+        }
+        text("first").assertIsDisplayed()
+        tag("streaming-caret").assertIsDisplayed()
+        testScheduler.runCurrent()
+        await(hasText("second"))
+        text("first").assertDoesNotExist()
+    }
+
+    @Test
     fun missingNodeNamesTheCondition() {
         show {}
         val failure = assertThrows(AssertionError::class.java) { await(hasTestTag("absent")) }

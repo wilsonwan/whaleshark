@@ -87,6 +87,53 @@ class ConversationRulesTest {
         MarkdownSource("$i", listOf("$i" to rev), "body $i", true)
 
     @Test
+    fun shortCompletedProseMatchesMarkdownAndUncertainTextWaitsForTheParser() = runTest {
+        val finished = source(1).copy(streaming = false)
+        for (body in
+            listOf(
+                "Ready.",
+                "It’s done (2 tests).\n\nThe next step is a re-check.",
+                "Café: number 42, ready!",
+                "A".repeat(1024),
+            )) assertEquals(parseMarkdown(body), finished.copy(text = body).plain)
+        assertNull(source(1).plain)
+        assertNull(finished.copy(reveal = true).plain)
+        for (body in
+            listOf(
+                "",
+                "A".repeat(1025),
+                "    code",
+                "A line  \nbreak",
+                "Heading\n---",
+                "1. numbered",
+                "Before\n\n- list",
+                "A **strong** opinion",
+                "A `command`",
+                "A [link](https://example.org)",
+                "An address https://example.org",
+                "Hidden \u202etext",
+            )) assertNull(body.take(40), finished.copy(text = body).plain)
+    }
+
+    @Test
+    fun cachedRepliesMatchTheIdAndAllJoinedRevisions() = runTest {
+        val joined =
+            source(1)
+                .copy(
+                    revisions = listOf("a" to 1L, "b" to 2L),
+                    text = "**together**",
+                    streaming = false,
+                )
+        val cache = MarkdownCache()
+        assertNull(cache.cached(joined))
+        val parsed = cache.read(joined)
+        assertSame(parsed, cache.cached(joined.copy()))
+        assertNull(cache.cached(joined.copy(id = "other")))
+        assertNull(cache.cached(joined.copy(revisions = listOf("a" to 1L, "b" to 3L))))
+        assertNull(cache.cached(joined.copy(revisions = joined.revisions.drop(1))))
+    }
+
+    @Test
     fun parsingThrottlesNewRevisionsAndEvictsTheLeastRecentlyUsed() = runTest {
         val calls = mutableListOf<String>()
         val cache =
