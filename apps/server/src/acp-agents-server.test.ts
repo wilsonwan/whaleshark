@@ -145,6 +145,23 @@ async function listed(setup: string) {
 }
 
 describe("agents.list", () => {
+  test("ACP agents without verified title isolation cannot be machine title writers", async () => {
+    const { client, agents } = await listed("every-agent");
+    for (const { id } of [grok, copilot, antigravity]) {
+      expect(agents.find((agent) => agent.id === id)).toMatchObject({
+        state: "ready",
+        canWriteTitles: false,
+      });
+      expect(
+        await refusal(
+          client.client.call("settings.update", {
+            titleWriter: { agent: id, model: null, thinkingLevel: null },
+          }),
+        ),
+      ).toEqual({ code: errorCode.invalidParams, message: "This agent cannot write titles." });
+    }
+  });
+
   test("a ready stand-in is ready, with its version, its modes and its declared capabilities, and its sign-in output is in no reply and no log", async () => {
     const { server, agents } = await listed("acp");
     expect(agents).toEqual([
