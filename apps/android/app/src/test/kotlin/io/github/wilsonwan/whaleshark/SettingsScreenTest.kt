@@ -195,7 +195,7 @@ class SettingsScreenTest : ShellFixture() {
         settle()
         text("OpenAI · swift · Key set")
             .assertTextContains("https://models.example.com/v1", substring = true)
-            .assertTextContains("Manage this connection in the desktop app.", substring = true)
+            .assertHasClickAction()
         tag("title-writer").assertTextContains("Each session’s agent").performClick()
         settle()
         tag("writer-session").assertIsSelected()
@@ -276,7 +276,7 @@ class SettingsScreenTest : ShellFixture() {
         val fake = connected(FakeMachine.settings("titleWriter" to JsonPrimitive("api")))
         openSettings("new-sessions")
         settle()
-        text("Set up a model API connection in the desktop app.").assertExists()
+        text("Set up a model API connection.").assertExists()
         tap("title-writer")
         settle()
         tag("writer-api").assertDoesNotExist()
@@ -300,8 +300,8 @@ class SettingsScreenTest : ShellFixture() {
         )
         openSettings("new-sessions")
         settle()
-        text("Anthropic · swift · No key set").assertExists()
-        text("Anthropic needs a key. Add it in the desktop app.").assertExists()
+        text("Anthropic · swift · Key not set").assertExists()
+        text("Anthropic needs a key.").assertExists()
     }
 
     @Test
@@ -321,7 +321,7 @@ class SettingsScreenTest : ShellFixture() {
         settle()
         assertEquals(setOf("defaultPermissionMode"), fake.lastChange().keys)
         tag("title-writer").assertTextContains("Unknown title writer")
-        text("OpenAI · swift · No key set").assertExists()
+        text("OpenAI · swift · Key not set").assertExists()
     }
 
     @Test

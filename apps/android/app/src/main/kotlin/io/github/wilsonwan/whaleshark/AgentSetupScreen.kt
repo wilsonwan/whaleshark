@@ -131,7 +131,7 @@ private fun SetupLink(
 }
 
 @Composable
-private fun ProtectSetup(running: Boolean) {
+internal fun ProtectPrivateInput() {
     val window = checkNotNull(LocalActivity.current).window
     val view = LocalView.current
     DisposableEffect(view, window) {
@@ -147,6 +147,12 @@ private fun ProtectSetup(running: Boolean) {
             view.importantForContentCapture = capture
         }
     }
+}
+
+@Composable
+private fun ProtectSetup(running: Boolean) {
+    ProtectPrivateInput()
+    val view = LocalView.current
     if (running)
         DisposableEffect(view) {
             val previous = view.keepScreenOn
