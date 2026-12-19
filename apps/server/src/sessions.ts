@@ -112,7 +112,7 @@ import {
   userContent,
   type SessionClock,
 } from "./timeline.ts";
-import { firstTitle } from "./session-title.ts";
+import { firstTitle, prefix } from "./session-title.ts";
 import type { CleanUpResult } from "./title-queue.ts";
 import { TitleQueue } from "./title-queue.ts";
 import { TimelineFeed, type TimelineListener } from "./timeline-feed.ts";
@@ -328,6 +328,7 @@ interface Turn {
   run?: { id: string; seq: number; time: number };
   firstSeq: number;
   firstChildTurn: boolean;
+  firstTitle?: { title: string; message?: string };
   stop?: { done: Promise<void>; resolve: () => void; timer: unknown };
   requests: Map<string, OpenRequest>;
   requestKeys: Set<string>;
@@ -2933,6 +2934,7 @@ export class Sessions implements ToolSessions {
             ...(this.#suggestsIn(live) && { promptSuggestions: true }),
             trusted: project.trust === "trusted",
             reference: live.record.reference,
+            ...this.#titleOptions(live, generation, turn.firstTitle),
             ...(granted && { tools: granted.tools }),
             report: (event) => {
               if (event.type === "exited") release();
@@ -3793,6 +3795,23 @@ export class Sessions implements ToolSessions {
     }
   }
 
+  #titleOptions(live: Live, generation: number, first: Turn["firstTitle"]) {
+    if (!first || live.record.reference !== undefined) return;
+    const { title, message } = first;
+    if (message === undefined) return { initialTitle: title };
+    return {
+      acceptTitle: (answer: string) => {
+        if (
+          !this.#closed &&
+          generation === live.generation &&
+          live.record.title === title &&
+          this.#options.titleWriter?.() === null
+        )
+          this.#titles.applyGenerated(live.record.id, message, live.secrets.scrub(answer));
+      },
+    };
+  }
+
   #startTurn(
     live: Live,
     adapter: AgentAdapter,
@@ -3885,10 +3904,19 @@ export class Sessions implements ToolSessions {
       run,
       firstSeq,
       firstChildTurn: !!starting,
+
       requests: new Map(),
       requestKeys: new Set(),
     };
-    if (input.kind === "message") this.#options.attachments.hold(turn, ids(input.attachments));
+    if (input.kind === "message") {
+      this.#options.attachments.hold(turn, ids(input.attachments));
+      if (adapter.id === "opencode" && next.reference === undefined) {
+        if (this.#options.titleWriter?.())
+          turn.firstTitle = { title: from.title ?? firstTitle(input.text) };
+        else if (from.title !== undefined)
+          turn.firstTitle = { title: from.title, message: prefix(input.text, 2000) };
+      }
+    }
     if (input.kind === "message" && (!input.automatic || input.origin))
       live.hops =
         input.automatic === "schedule" && input.origin?.session === live.record.id

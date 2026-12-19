@@ -109,6 +109,7 @@ if (args[0] === "--version") {
 
 interface Session {
   id: string;
+  title?: string;
   agent: string;
   location: { directory: string };
   permissions: Rule[];
@@ -174,6 +175,7 @@ async function serve() {
       if (scripts) {
         scripts.stream = res;
         if (scripts.script === "loop") res.end();
+        if (scripts.script === "drop-stream") await scripts.rename("Replayed title");
       }
       return;
     }
@@ -230,7 +232,7 @@ async function serve() {
     if (read.kind !== "read") return json({}, 400);
     const body = JSON.parse(read.bytes.toString("utf8") || "{}") as Pick<
       Session,
-      "agent" | "location" | "permissions"
+      "agent" | "location" | "permissions" | "title"
     > & {
       id: string;
       text: string;
@@ -279,6 +281,7 @@ async function serve() {
         id: `ses_${randomUUID()}`,
         agent: scenario === "plan" ? "plan" : "build",
         location: body.location,
+        title: body.title,
         permissions: body.permissions,
       };
       writeFileSync(join(store, session.id), JSON.stringify(session));

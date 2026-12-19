@@ -2,6 +2,7 @@ import { readOpenCodeLimits } from "./opencode-limits.ts";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { cutString } from "./item-size.ts";
 import { commandFor, openCodeCommands, openCodeInput } from "./opencode-input.ts";
 import {
   listOpenCodeModels,
@@ -221,6 +222,7 @@ export class OpenCodeSession {
   readonly #server: PrivateServer;
   readonly #clock: SessionClock;
   #id: string | undefined;
+  #acceptTitle?: (title: string) => void;
   #turn: Turn | undefined;
   #closed = false;
   #late = 0;
@@ -492,6 +494,7 @@ export class OpenCodeSession {
         ? await http
             .post("/session", {
               location: { directory: folder },
+              ...(this.#open.initialTitle !== undefined && { title: this.#open.initialTitle }),
               permissions: await this.#rules(this.#mode),
             })
             .catch(modeError)
@@ -510,7 +513,10 @@ export class OpenCodeSession {
     if (reference !== undefined && (!fields(data.location) || data.location.directory !== folder))
       throw new OpenCodeError("OpenCode could not find the session in this folder.", 404);
     this.#id = data.id;
-    if (reference === undefined) this.#open.report({ type: "reference", reference: data.id });
+    if (reference === undefined) {
+      this.#acceptTitle = this.#open.acceptTitle;
+      this.#open.report({ type: "reference", reference: data.id });
+    }
     if (reference !== undefined) await this.#replace(this.#mode);
     if (data.agent === "plan") await http.empty(`/session/${data.id}/agent`, { agent: "build" });
     if (reference !== undefined && this.#capabilities.steer)
@@ -741,6 +747,7 @@ export class OpenCodeSession {
         if (current && !current.locked) await current.cancel().catch(() => {});
         if (error instanceof OpenCodeError && error.message !== lostTouch) return this.#fail(error);
       }
+      this.#acceptTitle = undefined;
       current = undefined;
     }
   }
@@ -893,6 +900,23 @@ export class OpenCodeSession {
     if (this.#closed) return;
     const { http } = this.#server;
     const value = http.parse(text);
+    if (fields(value) && value.type === "session.renamed") {
+      const { data } = value;
+      if (
+        !replay &&
+        this.#acceptTitle &&
+        fields(data) &&
+        data.sessionID === this.#id &&
+        typeof data.title === "string"
+      ) {
+        const title = cutString(data.title);
+        if (!title.trim()) return;
+        const accept = this.#acceptTitle;
+        this.#acceptTitle = undefined;
+        accept(title);
+      }
+      return;
+    }
     if (fields(value) && value.type === "location.shutdown") {
       this.#mcp.shutdown();
       if (this.#turn && !this.#turn.settling && !this.#turn.stopping) this.#mcp.notify();
@@ -928,6 +952,7 @@ export class OpenCodeSession {
       else if (
         fields(value) &&
         (value.type === "form.replied" ||
+          value.type === "session.created" ||
           value.type === "session.permissions" ||
           value.type === "session.inbox.enqueued")
       )

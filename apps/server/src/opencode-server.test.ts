@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { Answer, PermissionMode } from "@whaleshark/protocol";
+import { maxTitleLength, type Answer, type PermissionMode } from "@whaleshark/protocol";
 import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { conversationGoneText } from "./sessions.ts";
 import {
@@ -121,6 +121,11 @@ function answer(client: ProtocolClient, session: string, request: string, answer
   return client.client.call("sessions.answer", { session, request, answer });
 }
 
+function creationTitle(session: string) {
+  return JSON.parse(readFileSync(join(home, ".opencode-stand-in", reference(session)!), "utf8"))
+    .title;
+}
+
 function replies(session: string) {
   return readFileSync(join(home, ".opencode-stand-in", reference(session) + ".replies"), "utf8")
     .trim()
@@ -144,6 +149,7 @@ describe("on one server", () => {
     expect(agents.find((agent) => agent.id === "opencode")).toMatchObject({
       id: "opencode",
       name: "OpenCode",
+      canWriteTitles: false,
       setup: expect.objectContaining({ install: expect.any(Object) }),
       tools: true,
       permissionModes: [
@@ -168,6 +174,57 @@ describe("on one server", () => {
         commands: true,
       },
     });
+  });
+
+  test("OpenCode cannot be selected as a title writer", async () => {
+    const { client } = await shared.connected();
+    expect(
+      await refusal(
+        client.client.call("settings.update", {
+          titleWriter: { agent: "opencode", model: null, thinkingLevel: null },
+        }),
+      ),
+    ).toMatchObject({ message: "This agent cannot write titles." });
+  });
+
+  test("only the first written title replaces the first words, even between turns", async () => {
+    const { client, session } = await conversation();
+    expect(await turn(client, session, "no-title")).toBe("done");
+    expect(creationTitle(session)).toBeUndefined();
+    expect((await entityData(client, "session", session)).title).toBe("no-title");
+    expect(await turn(client, session, "native-title")).toBe("done");
+    expect((await entityData(client, "session", session)).title).toBe("Login button colour");
+    expect(sessionLog(session)).not.toMatch(/Discarded line|Later title|Wrong session/);
+    await client.client.call("sessions.rename", { session, title: "Mine" });
+    await turn(client, session, "native-title");
+    expect((await entityData(client, "session", session)).title).toBe("Mine");
+  });
+
+  test("a person can keep the first words before the native title arrives", async () => {
+    const { client, session } = await conversation();
+    await turn(client, session, "hello");
+    await client.client.call("sessions.rename", { session, title: "hello" });
+    await turn(client, session, "native-title");
+    expect((await entityData(client, "session", session)).title).toBe("hello");
+  });
+
+  test("a long title is cut like a generated title and survives a resume", async () => {
+    const { client, session } = await conversation();
+    await turn(client, session, "long-title");
+    const title = "x".repeat(maxTitleLength - 1) + "…";
+    expect((await entityData(client, "session", session)).title).toBe(title);
+    const next = await shared.restart();
+    await turn(next, session, "native-title");
+    expect((await entityData(next, "session", session)).title).toBe(title);
+  });
+
+  test("replayed titles on reconnect and resume leave the first words alone", async () => {
+    const { client, session } = await conversation();
+    expect(await turn(client, session, "drop-stream")).toBe("done");
+    expect((await entityData(client, "session", session)).title).toBe("drop-stream");
+    const next = await shared.restart();
+    await turn(next, session, "native-title");
+    expect((await entityData(next, "session", session)).title).toBe("drop-stream");
   });
 
   test("env shows the trusted folder, loopback arguments and allow-all ruleset", async () => {
@@ -829,6 +886,21 @@ describe("on its own server", () => {
     const session = await startSession(client, "opencode", undefined, "full-access");
     return { server, client, session };
   }
+
+  test("a configured writer supplies the title and OpenCode receives only the first words", async () => {
+    const { client, session } = await conversation("opencode-writer");
+    await client.client.call("settings.update", {
+      titleWriter: { agent: "claudecode", model: null, thinkingLevel: null },
+    });
+    expect(await turn(client, session, "native-title")).toBe("done");
+    expect(creationTitle(session)).toBe("native-title");
+    await expect
+      .poll(async () => (await entityData(client, "session", session)).title, { timeout: 10000 })
+      .toBe("Task native-title");
+    await client.client.call("settings.update", { titleWriter: null });
+    await turn(client, session, "native-title");
+    expect((await entityData(client, "session", session)).title).toBe("Task native-title");
+  });
 
   test("a flood keeps all text and the end of command output while another client gets a reply", async () => {
     const { server, client, session } = await conversation("flood-opencode");
