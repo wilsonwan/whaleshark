@@ -247,7 +247,7 @@ export class TitleQueue {
   }
 
   async #run(job: TitleJob): Promise<void> {
-    const { log, environment, variables, dataDir, processes, apply } = this.#options;
+    const { log, environment, variables, dataDir, processes } = this.#options;
     const { signal } = job.controller;
     const { result } = job;
     let answer: string;
@@ -288,10 +288,15 @@ export class TitleQueue {
     if (!this.#current(job)) return;
     if ("complete" in result) return result.complete({ answer });
     if ("resolve" in result) return result.resolve(answer);
+    this.applyGenerated(result.session, job.text, answer);
+  }
+
+  applyGenerated(session: string, text: string, answer: string): void {
+    const { log, apply } = this.#options;
     const title = agentTitle(answer);
-    if (title === "") log(`The agent gave an empty title for session ${result.session}`);
-    else if (!sharesScripts(title, job.text))
-      log(`The agent gave a title in another script for session ${result.session}`);
-    else apply(result.session, title);
+    if (title === "") log(`The agent gave an empty title for session ${session}`);
+    else if (!sharesScripts(title, text))
+      log(`The agent gave a title in another script for session ${session}`);
+    else apply(session, title);
   }
 }

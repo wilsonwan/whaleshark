@@ -307,6 +307,10 @@ export class OpenCodeScripts {
     await this.#send("session.execution.succeeded");
   }
 
+  rename(title: string) {
+    return this.#send("session.renamed", { title });
+  }
+
   async play(
     item: { id: string; payload: { text: string } },
     environment: Fields,
@@ -609,6 +613,19 @@ export class OpenCodeScripts {
         this.#messages = [{ type: "user", id: item.id, text: "loop", time }];
         this.stream?.end();
         return;
+      case "no-title":
+        await this.#send("session.renamed");
+        await this.rename("");
+        await this.rename(" \t\n ");
+        await this.#send("session.renamed", { sessionID: "ses_other", title: "Wrong session" });
+        break;
+      case "native-title":
+        await this.rename("\n Title: “Login\t button colour.”\nDiscarded line");
+        await this.rename("Later title");
+        break;
+      case "long-title":
+        await this.rename("x".repeat(100_000));
+        break;
       case "drop-stream":
         await this.#disconnect(item.id);
         return;

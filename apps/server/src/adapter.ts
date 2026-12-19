@@ -170,6 +170,8 @@ export interface AdapterOpenOptions {
    * adapter resumes that conversation; without, it starts a new one.
    */
   reference: string | undefined;
+  initialTitle?: string;
+  acceptTitle?: (title: string) => void;
   /** Present only for an adapter that declares `tools`. */
   tools?: AdapterTools;
   /** Reports an event. The server applies one session's events strictly in this order. */

@@ -1217,6 +1217,10 @@ export const testSetups: Record<string, ServerSetup> = {
   "acp-signed-out": onlyAcp({ signInExit: 1 }),
   "acp-missing-later-short-cache": onlyAcpChanging(() => undefined, shortCheckCacheMs),
   opencode: onlyOpenCode(),
+  "opencode-writer": withAdapters([
+    openCodeAdapter({ locate: () => openCodeStandIn() }),
+    claudeCodeAdapter({ locate: () => standIn(standInVersion, "title-normal") }),
+  ]),
   ...Object.fromEntries(
     [
       "clash",
