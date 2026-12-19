@@ -101,6 +101,8 @@ interface Props {
   onPick?: (choice: AgentChoice) => void;
   onPickMode?: (mode: PermissionMode) => void;
   onUseSessionAgent?: () => void;
+  onUseApi?: () => void;
+  apiSelected?: boolean;
   /** What shows was not picked, so picking it counts as a change. */
   automatic?: boolean;
   /** Shown on the button in place of the model. */
@@ -142,6 +144,8 @@ export function ComposerPicker({
   onPick,
   onPickMode,
   onUseSessionAgent,
+  onUseApi,
+  apiSelected,
   automatic = false,
   label,
   arrow = false,
@@ -335,7 +339,10 @@ export function ComposerPicker({
           .filter(Boolean)
           .join(" ")}
         title={provider ? `${displayTitle} · ${provider}` : undefined}
-        className="ml-auto flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-small hover:bg-hover data-popup-open:bg-hover"
+        className={cx(
+          "ml-auto flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-small hover:bg-hover data-popup-open:bg-hover",
+          apiSelected && "max-w-64!",
+        )}
       >
         {agent && <AgentMark agent={agent.id} size="size-3.5" />}
         <span className="truncate">
@@ -394,6 +401,16 @@ export function ComposerPicker({
                     }}
                   >
                     <Star className={stars ? "fill-current" : ""} />
+                  </button>
+                )}
+                {onUseApi && (
+                  <button
+                    className={cx(rowButton, "flex-none!")}
+                    disabled={disabled}
+                    aria-pressed={apiSelected}
+                    onClick={onUseApi}
+                  >
+                    Model API
                   </button>
                 )}
                 {agents.map((item) => (

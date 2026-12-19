@@ -822,6 +822,38 @@ describe("approvals through the directory", () => {
     expect(source.getState()?.projects[0]?.trust).toBe("trusted");
   });
 
+  test("the model API comes from settings and only a check failure can supply provider wording", async () => {
+    const endpoint = { kind: "openai", address: "https://models.example.test/v1" } as const;
+    const titleApi = { ...endpoint, model: "sample" };
+    const { fake, source } = await withEntities({
+      kind: "settings",
+      id: "machine",
+      seq: 1,
+      data: {
+        defaultPermissionMode: "ask",
+        defaultProjectTrust: "ask",
+        titleWriter: "api",
+        titleApi,
+      },
+    } as Entity);
+    expect(source.getState()?.settings).toMatchObject({ titleWriter: "api", titleApi });
+    const key = "sample-key";
+    const saving = source.setTitleKey({ ...endpoint, key });
+    fake.replyTo("titleApi.setKey", { outcome: "error", code: "invalid_params", message: key });
+    expect(JSON.stringify(await saving)).not.toContain(key);
+    const refused = source.checkTitleApi({ endpoint, key });
+    fake.replyTo("titleApi.check", {
+      outcome: "error",
+      code: "failed",
+      message: `Rejected ${key}`,
+    });
+    expect(JSON.stringify(await refused)).not.toContain(key);
+    const check = source.checkTitleApi({ endpoint });
+    const message = "The model API refused the key.";
+    fake.replyTo("titleApi.check", { outcome: "error", code: "failed", message });
+    expect(await check).toMatchObject({ ok: false, failure: { message } });
+  });
+
   test("the settings are in the state, and a change of them is reported", async () => {
     const { fake, source } = await withEntities(settingsEntity(1));
     expect(source.getState()?.settings).toEqual({

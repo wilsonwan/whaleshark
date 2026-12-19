@@ -320,6 +320,21 @@ describe("Dictation page", () => {
   describe("Clean-up by model", () => {
     const toggle = () => screen.getByRole("switch", { name: "Clean-up by model" });
 
+    test("the model API writer note tells people where clean-up text goes", async () => {
+      const source = createMockSource({ projects: [], sessions: [] });
+      await source.updateSettings({ titleWriter: "api" });
+      const { dictation } = mockDictation();
+      await dictation.configure({ provider: "openai" });
+      await dictation.consent({ provider: "openai", given: true });
+      renderApp({ source, dictation });
+      act(() => openSettings("dictation"));
+      expect(
+        await screen.findByText(
+          /If the title writer is Model API, the text goes to the API address in Agents/,
+        ),
+      ).toBeTruthy();
+    });
+
     test("sends just the setting in both directions", async () => {
       const source = createMockDictationSource({ ticker: () => () => {} });
       await source.configure({ provider: "openai" });

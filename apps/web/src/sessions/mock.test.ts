@@ -335,6 +335,7 @@ describe("requests, modes, trust and settings", () => {
       promptSuggestions: true,
       newSessionAgent: null,
       titleWriter: null,
+      titleApi: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
       branchNaming: "prefix",
@@ -504,6 +505,7 @@ describe("requests, modes, trust and settings", () => {
     expect(source.getState()!.settings).toEqual({
       newSessionAgent: null,
       titleWriter: null,
+      titleApi: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
       branchNaming: "prefix",
@@ -527,6 +529,7 @@ describe("requests, modes, trust and settings", () => {
     expect(changes.at(-1)!.settings).toEqual({
       newSessionAgent: null,
       titleWriter: null,
+      titleApi: null,
       worktreeFolder: null,
       branchPrefix: "ws/",
       branchNaming: "prefix",

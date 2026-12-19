@@ -275,6 +275,10 @@ export function routed(
             : { ...entry, project: target.translate.key(entry.project) };
         return ok({ ...qualify(reply.value), entries: reply.value.entries.map(qualify) });
       }),
+    titleApiState: (machine) => call(machine, (source) => source.titleApiState()),
+    checkTitleApi: (machine, params) => call(machine, (source) => source.checkTitleApi(params)),
+    setTitleKey: (machine, params) => call(machine, (source) => source.setTitleKey(params)),
+    removeTitleKey: (machine) => call(machine, (source) => source.removeTitleKey()),
     updateSettings: (machine, change) =>
       call(machine, (source) => {
         if ("priceOverrides" in change) {
@@ -344,6 +348,10 @@ export function bind(source: Explicit, machine: string): SessionSource {
     listFolder: (params) => source.listFolder(machine, params),
     addProject: (path) => source.addProject(machine, path),
     updateSettings: (change) => source.updateSettings(machine, change),
+    titleApiState: () => source.titleApiState(machine),
+    checkTitleApi: (params) => source.checkTitleApi(machine, params),
+    setTitleKey: (params) => source.setTitleKey(machine, params),
+    removeTitleKey: () => source.removeTitleKey(machine),
     setAgentSecret: (...args) => source.setAgentSecret(machine, ...args),
     retryConnection: () => source.retryConnection(machine),
     setupProviders: (params) => source.setupProviders(machine, params),
