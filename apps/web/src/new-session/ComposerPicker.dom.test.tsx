@@ -168,6 +168,18 @@ const modelRows = () =>
       (row) => row.textContent.trim() + (row.getAttribute("aria-pressed") === "true" ? " *" : ""),
     );
 
+test("the new-session picker keeps its bottom bar for a model without thinking levels", async () => {
+  const { user } = claudeApp([{ ...opus, levels: [] }]);
+  await user.click(
+    await screen.findByRole("button", { name: /Agent and model, Claude Code Opus/ }),
+  );
+  const dialog = screen.getByRole("dialog", { name: "Agent and model" });
+  expect(within(dialog).queryByRole("slider")).toBeNull();
+  const bar = dialog.lastElementChild;
+  expect(bar?.classList.contains("border-t")).toBe(true);
+  expect(bar?.classList.contains("empty:hidden")).toBe(false);
+});
+
 test("an agent that reports no default has one row for it, selected", async () => {
   const { user } = claudeApp([{ ...opus, isDefault: false }, sonnet]);
   await user.click(await screen.findByRole("button", { name: /Agent and model/ }));

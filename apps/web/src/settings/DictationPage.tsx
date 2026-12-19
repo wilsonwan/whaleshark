@@ -310,9 +310,9 @@ function DictationControls({
           name="Clean-up by model"
           description={
             <span className="block whitespace-normal">
-              With a word list, the session agent's title model may receive each piece of text. Only
-              swaps for listed terms are accepted. This counts towards model usage. Changes apply
-              from the next recording.
+              With a word list, the title writer (or the session's agent when no title writer is
+              set) may receive each piece of text. Only swaps for listed terms are accepted. This
+              counts towards model usage. Changes apply from the next recording.
               {state.cleanUp === undefined && " Update the server to use clean-up by model."}
             </span>
           }

@@ -252,6 +252,7 @@ export const sampleSettings: MachineSettings = {
   defaultPermissionMode: "full-access",
   defaultProjectTrust: "ask",
   newSessionAgent: null,
+  titleWriter: null,
   worktreeFolder: null,
   branchPrefix: "ws/",
   branchNaming: "prefix",
@@ -267,6 +268,7 @@ export const sampleSettings: MachineSettings = {
 export const sampleAgents: readonly Agent[] = [
   {
     id: "sample-ready",
+    canWriteTitles: true,
     tools: true,
     setup: sampleSetup,
     name: "Sample agent",
@@ -312,6 +314,7 @@ export const sampleAgents: readonly Agent[] = [
   },
   {
     id: "sample-missing",
+    canWriteTitles: true,
     setup: sampleSetup,
     name: "Sample agent, not installed",
     state: "missing",
@@ -332,6 +335,7 @@ export const sampleAgents: readonly Agent[] = [
   },
   {
     id: "sample-signed-out",
+    canWriteTitles: true,
     setup: sampleSetup,
     name: "Sample agent, signed out",
     state: "signed-out",
