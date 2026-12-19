@@ -48,6 +48,7 @@ const privateNames = [
   "allowPortForwardStreams",
   "agentPreferences",
   "titleWriter",
+  "titleApi",
 ];
 const row = { agent: null, model: "test", input: 1, output: 2, cacheRead: 0, cacheWrite: 0 };
 const prices = Array.from({ length: 200 }, (_, i) => ({
@@ -156,6 +157,13 @@ test("strict bounded listings and the grant distinguish reading from changing se
   });
 });
 
+test("the model API methods are not agent tools", async () => {
+  const h = await scene();
+  for (const name of ["titleApi.setKey", "titleApi.removeKey", "titleApi.state", "titleApi.check"])
+    expect(await h.call(name, {})).toEqual({ unknownTool: name });
+  expect(await h.update({ titleWriter: "api" })).toEqual(refusal("not_allowed"));
+});
+
 test("unknown names, forged authority and invalid nested values fail without echoing input", async () => {
   const h = await scene();
   const invalid = refusal("invalid_input");
@@ -262,6 +270,7 @@ test.each(["default", "widened"])(
     );
     const values: Record<string, unknown> = {
       ...defaultSettings,
+      titleApi: { kind: "openai", address: "https://example.org", model: "example" },
       priceOverrides: [],
       displayName: "",
       displayIcon: "",
@@ -283,7 +292,7 @@ test.each(["default", "widened"])(
       );
       expect(
         await h.update({ branchPrefix: "new", worktreeSweep: true, [name]: values[name] }),
-      ).toEqual(refusal("not_allowed"));
+      ).toEqual(refusal(name === "titleApi" ? "invalid_input" : "not_allowed"));
     }
     expect(
       await h.update({ branchPrefix: "ws/", priceOverrides: [], worktreeFolder: null }),

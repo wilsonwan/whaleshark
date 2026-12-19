@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { titleApiSchema, type TitleApi } from "./title-api.ts";
 import {
   agentSettingsAccessSchema,
   agentAnswerScopeSchema,
@@ -9,7 +10,7 @@ import {
   machineIcons,
   maxDisplayNameLength,
   newSessionAgentSchema,
-  titleWriterSchema,
+  agentWriterSchema,
   type TitleWriter,
   type MachineIcon,
   type NewSessionAgent,
@@ -43,11 +44,12 @@ export const newSessionAgentUpdateSchema = z
   });
 
 export const titleWriterUpdateSchema = z
-  .strictObject(titleWriterSchema.shape)
+  .strictObject(agentWriterSchema.shape)
   .refine(({ model, thinkingLevel }) => model !== null || thinkingLevel === null, {
     path: ["model"],
     message: "expected a model with a thinking level",
-  });
+  })
+  .or(z.literal("api"));
 
 export type SettingsValues = {
   defaultPermissionMode: PermissionMode;
@@ -55,6 +57,7 @@ export type SettingsValues = {
   /** Null while none is set. */
   newSessionAgent?: NewSessionAgent | null;
   titleWriter?: TitleWriter | null;
+  titleApi?: TitleApi | null;
   /** Null for `worktrees` in the data folder. */
   worktreeFolder: string | null;
   branchPrefix: string;
@@ -87,6 +90,7 @@ export const settingsUpdateParamsSchema = z
     /** Null clears it. */
     newSessionAgent: newSessionAgentUpdateSchema.nullable().optional(),
     titleWriter: titleWriterUpdateSchema.nullable().optional(),
+    titleApi: titleApiSchema.nullable().optional(),
     /** Null restores the default. */
     worktreeFolder: worktreeFolderSchema.nullable().optional(),
     branchPrefix: branchPrefixSchema.optional(),
@@ -117,6 +121,7 @@ export const settingsUpdateParamsSchema = z
       params.defaultProjectTrust !== undefined ||
       params.newSessionAgent !== undefined ||
       params.titleWriter !== undefined ||
+      params.titleApi !== undefined ||
       params.worktreeFolder !== undefined ||
       params.subagentDepth !== undefined ||
       params.subagentsRunning !== undefined ||

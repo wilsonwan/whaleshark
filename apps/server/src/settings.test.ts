@@ -32,6 +32,25 @@ function setup(db = memoryDatabase(), containsToken: (text: string) => boolean =
 const stored = (db: ReturnType<typeof memoryDatabase>) =>
   db.prepare("SELECT name, value FROM settings ORDER BY name").all();
 
+test("stored session and configured agent writers still load alongside API writers", () => {
+  const { db } = setup();
+  const store = db.prepare(
+    "INSERT OR REPLACE INTO settings (name, value) VALUES ('titleWriter', ?)",
+  );
+  for (const choice of [
+    null,
+    { agent: "fake", model: null, thinkingLevel: null },
+    { agent: "fake", model: "large", thinkingLevel: "high" },
+    "api",
+  ]) {
+    store.run(JSON.stringify(choice));
+    const { settings, logs } = setup(db);
+    settings.load();
+    expect(settings.values.titleWriter).toEqual(choice);
+    expect(logs).toEqual([]);
+  }
+});
+
 describe("the defaults", () => {
   test("an empty table gives full access and asking about trust, and puts the one entity", () => {
     const { settings, directory, changes, logs } = setup();

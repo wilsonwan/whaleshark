@@ -82,7 +82,7 @@ export class TitleQueue {
     session: string,
     text: string,
     sent: number,
-    adapter: Pick<AgentAdapter, "id" | "title">,
+    adapter: { id: string | undefined; title?: AgentAdapter["title"] },
   ): void {
     if (adapter.title)
       this.#enqueue({ session }, prefix(text, 2000), sent, adapter.title.bind(adapter), adapter.id);

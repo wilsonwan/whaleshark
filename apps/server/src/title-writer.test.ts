@@ -1,9 +1,10 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { TitleWriter } from "@whaleshark/protocol";
+import type { ParsedParams, TitleApi, TitleWriter } from "@whaleshark/protocol";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import type { AgentAdapter, TitleOptions } from "./adapter.ts";
 import { fakeAdapterWith } from "./fake-agent.ts";
+import { startProvider } from "./dictation/test-cloud.ts";
 import type { Call } from "./methods.ts";
 import type { Sessions } from "./sessions.ts";
 import { memoryDatabase, setupHandlers } from "./test-connection.ts";
@@ -67,10 +68,201 @@ async function setup(
     branch,
     clock,
     home: home.path,
+    db,
     handlers,
     call,
   };
 }
+
+test.each(["anthropic", "openai"] as const)(
+  "the %s API writes all four jobs through the queue",
+  async (kind) => {
+    const h = await setup();
+    const key = "made-up-private-key";
+    const seen: unknown[] = [];
+    const answers = [
+      "Title: 'New task'.",
+      "new-branch",
+      '{"title":"Do it","description":"Work"}',
+      "Corrected text",
+    ];
+    const api = await startProvider(async (req, res) => {
+      let body = "";
+      req.setEncoding("utf8");
+      for await (const chunk of req) body += String(chunk);
+      seen.push({ url: req.url, method: req.method, headers: req.headers, body: JSON.parse(body) });
+      const text = answers[seen.length - 1];
+      res.end(
+        JSON.stringify(
+          kind === "openai"
+            ? { choices: [{ message: { content: text }, finish_reason: "stop" }] }
+            : { content: [{ type: "text", text }], stop_reason: "end_turn" },
+        ),
+      );
+    });
+    onTestFinished(api.close);
+    const endpoint = { kind, address: api.origin + "/v1/" };
+    const titleApi = { ...endpoint, model: "test-model" };
+    const replies: unknown[] = [];
+    replies.push(await h.handlers["settings.update"]({ titleApi, titleWriter: "api" }, h.call));
+    replies.push(await h.handlers["titleApi.setKey"]({ ...endpoint, key }, h.call));
+    replies.push(await h.handlers["titleApi.state"]({}, h.call));
+    const session = await h.start();
+    h.sessions.send({ session, text: "Title request" });
+    await expect.poll(() => h.title(session)).toBe("New task");
+    expect(await h.branch("Branch request")).toBe(answers[1]);
+    expect(await h.sessions.pullRequestWriter(session).write("PR request", h.clock.now())).toBe(
+      answers[2],
+    );
+    const result = await new Promise((resolve) =>
+      h.sessions
+        .dictationWriter("test")!
+        .submit("Piece", h.clock.now(), new AbortController().signal, resolve),
+    );
+    expect(result).toEqual({ answer: answers[3] });
+    expect(seen).toHaveLength(4);
+    for (const [i, input] of ["Title request", "Branch request", "PR request", "Piece"].entries()) {
+      const user = { role: "user", content: JSON.stringify({ message: input }) };
+      const system = expect.stringContaining(
+        ["Name the task", "Name the branch", "JSON object", "misheard"][i]!,
+      );
+      expect(seen[i]).toMatchObject({
+        method: "POST",
+        url: kind === "openai" ? "/v1/chat/completions" : "/v1/messages",
+        headers:
+          kind === "openai"
+            ? { authorization: `Bearer ${key}` }
+            : { "x-api-key": key, "anthropic-version": "2023-06-01" },
+        body: {
+          model: titleApi.model,
+          ...(kind === "openai"
+            ? { messages: [{ role: "system", content: system }, user] }
+            : { system, messages: [user], max_tokens: [4096, 4096, 8192, 8192][i] }),
+        },
+      });
+      expect(seen[i]).not.toHaveProperty("body.tools");
+      if (kind === "openai") {
+        expect(seen[i]).not.toHaveProperty("body.max_tokens");
+        expect(seen[i]).not.toHaveProperty("body.max_completion_tokens");
+      }
+    }
+    expect(
+      JSON.stringify([replies, h.logs, h.db.prepare("SELECT * FROM settings").all()]),
+    ).not.toContain(key);
+  },
+);
+
+test("a refused key leaves the first words and only the reason reaches the log", async () => {
+  const key = "made-up-refused-key";
+  const api = await startProvider((_req, res) => {
+    res.writeHead(401);
+    res.end(JSON.stringify({ error: { message: key } }));
+  });
+  onTestFinished(api.close);
+  const h = await setup();
+  const endpoint = { kind: "openai" as const, address: api.origin };
+  await h.handlers["settings.update"](
+    { titleWriter: "api", titleApi: { ...endpoint, model: "test" } },
+    h.call,
+  );
+  await h.handlers["titleApi.setKey"]({ ...endpoint, key }, h.call);
+  const session = await h.start();
+  h.sessions.send({ session, text: "Keep these words" });
+  await expect.poll(() => h.logs.join("\n")).toContain("refused the key");
+  expect(h.title(session)).toBe("Keep these words");
+  expect(api.requests).toBe(1);
+  expect(JSON.stringify([h.logs, h.sessions.read({ sessions: [session] })])).not.toContain(key);
+});
+
+test("a queued branch job skips dispatch when the connection changes before it runs", async () => {
+  const h = await setup();
+  const first = await startProvider((_request, response) => {
+    response.end();
+  });
+  onTestFinished(first.close);
+  const received: unknown[] = [];
+  const second = await startProvider((request, response) => {
+    received.push(request.headers.authorization);
+    response.end(
+      JSON.stringify({
+        choices: [{ message: { content: "fresh-branch" }, finish_reason: "stop" }],
+      }),
+    );
+  });
+  onTestFinished(second.close);
+  const save = (address: string) =>
+    h.handlers["settings.update"](
+      { titleWriter: "api", titleApi: { kind: "openai", address, model: "example" } },
+      h.call,
+    );
+  await save(first.origin);
+  const queued = h.branch("First request");
+  await save(second.origin);
+  const key = "second-example-key";
+  await h.handlers["titleApi.setKey"]({ kind: "openai", address: second.origin, key }, h.call);
+  expect(await queued).toBeUndefined();
+  expect(first.requests).toBe(0);
+  expect(second.requests).toBe(0);
+  expect(await h.branch("Second request")).toBe("fresh-branch");
+  expect(received).toEqual([`Bearer ${key}`]);
+});
+
+test("the connection survives agent selection; only a matching endpoint can use a key", async () => {
+  const h = await setup();
+  const key = "synthetic-private-value";
+  const received: unknown[] = [];
+  const api = await startProvider((req, res) => {
+    received.push([req.url, req.headers.authorization, req.headers["x-api-key"]]);
+    res.end(JSON.stringify({ data: [{ id: "one" }] }));
+  });
+  onTestFinished(api.close);
+  const endpoint = { kind: "openai" as const, address: api.origin };
+  const other = { ...endpoint, address: api.origin + "/v1" };
+  const anthropic = { ...endpoint, kind: "anthropic" as const };
+  const state = () => h.handlers["titleApi.state"]({}, h.call);
+  const save = (titleApi: TitleApi | null) => h.handlers["settings.update"]({ titleApi }, h.call);
+  const set = () => h.handlers["titleApi.setKey"]({ ...endpoint, key }, h.call);
+  const check = (params: ParsedParams<"titleApi.check">) =>
+    h.handlers["titleApi.check"](params, h.call);
+  await h.set("api");
+  expect(await h.branch("Missing")).toBeUndefined();
+  expect(await state()).toEqual({ keySet: false, canWriteTitles: false });
+  await save({ ...endpoint, model: "first" });
+  await set();
+  await h.set(selected);
+  await save({ ...endpoint, model: "second" });
+  await h.set("api");
+  expect(await state()).toEqual({ keySet: true, canWriteTitles: true });
+  for (const params of [
+    {},
+    { endpoint },
+    { endpoint: other },
+    { endpoint, key: null },
+    { endpoint: anthropic, key: "trial" },
+  ])
+    expect(await check(params)).toEqual({ models: ["one"] });
+  await expect(check({ endpoint: anthropic })).rejects.toThrow(/needs a key/);
+  expect(received).toEqual([
+    ["/models", `Bearer ${key}`, undefined],
+    ["/models", `Bearer ${key}`, undefined],
+    ["/v1/models", undefined, undefined],
+    ["/models", undefined, undefined],
+    ["/models", undefined, "trial"],
+  ]);
+  for (const next of [other, anthropic, null]) {
+    await save(next && { ...next, model: "changed" });
+    expect(await state()).toEqual({ keySet: false, canWriteTitles: next === other });
+    expect(set).toThrow(/saved/);
+    if (next === anthropic) expect(await h.branch("No key")).toBeUndefined();
+    await save({ ...endpoint, model: "first" });
+    expect(await state()).toEqual({ keySet: false, canWriteTitles: true });
+    await set();
+  }
+  await h.handlers["titleApi.removeKey"]({}, h.call);
+  expect(await state()).toEqual({ keySet: false, canWriteTitles: true });
+  expect(api.requests).toBe(5);
+  expect(JSON.stringify(h.logs)).not.toContain(key);
+});
 
 test("by default all four operations use the session adapter without overrides", async () => {
   const write = vi.fn(async ({ text }: TitleOptions) => `Own ${text}`);
@@ -341,6 +533,18 @@ test("only the session agent may receive a secret in short text", async () => {
   h.sessions.answer({ session, request, answer: { kind: "secret", value: secret } });
   await supplied;
   const proposal = h.sessions.pullRequestWriter(session);
+  const api = await startProvider((_req, res) => {
+    res.end();
+  });
+  onTestFinished(api.close);
+  await h.handlers["settings.update"](
+    { titleWriter: "api", titleApi: { kind: "openai", address: api.origin, model: "example" } },
+    h.call,
+  );
+  expect(await h.branch(secret)).toBeUndefined();
+  expect(await proposal.write(secret, h.clock.now())).toBeUndefined();
+  expect(h.sessions.dictationWriter("test")!.safe(secret)).toBe(false);
+  expect(api.requests).toBe(0);
   await h.set(defaults);
   expect(await h.branch(secret)).toBeUndefined();
   expect(await proposal.write(secret, h.clock.now())).toBeUndefined();

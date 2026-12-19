@@ -2,6 +2,7 @@ import { mcpDirectorySchema } from "./mcp.ts";
 import { agentVariablesSchema } from "./agent-variables.ts";
 import { agentIdSchema } from "./agent-identity.ts";
 import { z } from "zod";
+import { titleApiSchema } from "./title-api.ts";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
 import { maxPathLength } from "./paths.ts";
 import { maxModeIdLength, projectTrustReadSchema } from "./permissions.ts";
@@ -190,7 +191,8 @@ export const newSessionAgentSchema = z.object({
   thinkingLevel: thinkingLevelIdSchema.nullable(),
   fast: z.boolean(),
 });
-export const titleWriterSchema = newSessionAgentSchema.omit({ fast: true });
+export const agentWriterSchema = newSessionAgentSchema.omit({ fast: true });
+export const titleWriterSchema = agentWriterSchema.or(z.literal("api"));
 export type TitleWriter = z.output<typeof titleWriterSchema>;
 
 export type NewSessionAgent = z.output<typeof newSessionAgentSchema>;
@@ -475,6 +477,7 @@ export const entityKinds = {
       newSessionAgent: newSessionAgentSchema.nullable().optional(),
       /** Null while none is set. Absent from older servers. */
       titleWriter: titleWriterSchema.nullable().optional(),
+      titleApi: titleApiSchema.nullable().optional(),
       /** The folder new worktrees go into, or null for the default. Absent from older servers. */
       worktreeFolder: boundedText(maxPathLength).nullable().optional(),
       /** The prefix of the branch names the server forms. Absent from older servers. */

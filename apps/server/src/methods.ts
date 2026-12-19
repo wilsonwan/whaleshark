@@ -63,6 +63,7 @@ import { CleanupChecks } from "./cleanup-check.ts";
 import { scheduled } from "./schedules/delivery.ts";
 import { Schedules } from "./schedules/schedules.ts";
 import { Settings } from "./settings.ts";
+import { TitleService } from "./title-api.ts";
 import { agentVariableOwners, projectVariableOwners, Variables } from "./variables.ts";
 import { planForClient } from "./usage/plan-for-client.ts";
 import { PlanLimits } from "./usage/limits.ts";
@@ -239,7 +240,13 @@ function serverHandlers(
   parts.machine.start(archivedSessionCount(parts.db));
   checkAdapterModes(options.adapters);
   const modes = new AgentModes(options.adapters, parts.log);
+  const titleApi: TitleService = new TitleService(
+    parts.dataDir,
+    parts.log,
+    () => settings.values.titleApi,
+  );
   const settings = new Settings({
+    removeTitleKey: () => titleApi.removeKey(),
     adapters: options.adapters,
     containsToken: (text) => parts.tools.containsToken(text),
     db: parts.db,
@@ -389,6 +396,7 @@ function serverHandlers(
     limits,
     limitSettings: () => settings.values,
     titleWriter: () => settings.values.titleWriter,
+    titleApi,
     writerChecks: checks,
     answerScope: () => settings.values.agentAnswerScope,
     subagentSettings: () => settings.values,
@@ -730,6 +738,10 @@ function serverHandlers(
     "clones.cancel": ({ clone }) => clones.cancel(clone),
     ...mcp.handlers,
     ...dictation.handlers,
+    "titleApi.state": () => titleApi.state(),
+    "titleApi.setKey": (params) => titleApi.setKey(params),
+    "titleApi.removeKey": () => titleApi.removeKey(),
+    "titleApi.check": (params) => titleApi.check(params),
     ...createReadAloudHandlers(parts, options.readAloud),
     ...createTerminalHandlers(terminals),
     connected: (peer) => {

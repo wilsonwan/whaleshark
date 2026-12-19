@@ -20,6 +20,7 @@ import {
   projectTrustSchema,
   newSessionAgentUpdateSchema,
   titleWriterUpdateSchema,
+  titleApiSchema,
   settingsEntityId,
   type NewSessionAgent,
   type ParsedParams,
@@ -68,6 +69,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   defaultProjectTrust: projectTrustSchema,
   newSessionAgent: newSessionAgentUpdateSchema.nullable(),
   titleWriter: titleWriterUpdateSchema.nullable(),
+  titleApi: titleApiSchema.nullable(),
   worktreeFolder: worktreeFolderSchema.nullable(),
   branchPrefix: branchPrefixSchema,
   branchNaming: branchNamingSchema,
@@ -95,6 +97,7 @@ const unloggedValues: ReadonlySet<keyof SettingsValues> = new Set([
   "displayIcon",
   "priceOverrides",
   "agentPreferences",
+  "titleApi",
 ]);
 
 const names = Object.keys(valueSchemas) as (keyof SettingsValues)[];
@@ -117,6 +120,7 @@ const settingAccess: Record<Name, Rule> = {
   worktreeIdleDays: { access: "agent", confirm: false },
   newSessionAgent: { access: "agent", confirm: true },
   titleWriter: { access: "person", confirm: false },
+  titleApi: { access: "person", confirm: false },
   worktreeFolder: { access: "agent", confirm: true },
   worktreeSweep: { access: "agent", confirm: true },
   continueAfterLimit: { access: "agent", confirm: true },
@@ -209,6 +213,7 @@ export interface SettingsOptions {
   adapters?: readonly Pick<AgentAdapter, "id" | "title">[];
   containsToken(text: string): boolean;
   changed?: (params: Update) => void;
+  removeTitleKey?: () => void;
   db: DatabaseSync;
   directory: Directory;
   log: (line: string) => void;
@@ -306,7 +311,7 @@ export class Settings {
     const parsed = settingsUpdateParamsSchema.safeParse(params);
     if (!parsed.success) throw new SettingsError(errorCode.invalidParams, "Invalid settings");
     const writer = parsed.data.titleWriter;
-    if (writer) {
+    if (writer && writer !== "api") {
       const adapter = this.#options.adapters?.find(({ id }) => id === writer.agent);
       if (!adapter) throw new SettingsError(errorCode.invalidParams, "Unknown title writer agent.");
       if (!adapter.title)
@@ -405,6 +410,10 @@ export class Settings {
         "INSERT INTO settings (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value",
       );
       for (const [name, value] of given) upsert.run(name, JSON.stringify(value));
+      const next = params.titleApi;
+      const old = this.#values.titleApi;
+      if (next !== undefined && (!next || next.kind !== old?.kind || next.address !== old.address))
+        this.#options.removeTitleKey?.();
     };
     commit(write, caller === "person" ? [] : selected.map(notice));
     if (caller !== "person") {

@@ -66,6 +66,7 @@ export const defaultPermissionMode: Setting<string> = {
 };
 
 function sameAgentModelAndLevel(a: TitleWriter | null, b: TitleWriter | null) {
+  if (a === "api" || b === "api") return a === b;
   return a?.agent === b?.agent && a?.model === b?.model && a?.thinkingLevel === b?.thinkingLevel;
 }
 

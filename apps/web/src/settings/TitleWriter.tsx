@@ -23,7 +23,8 @@ function OtherWriterLine(props: LineProps) {
 
 function WriterLine({ target, mixed, many }: LineProps) {
   const { list } = useAgentList(target.source);
-  const writer = target.settings?.titleWriter;
+  const choice = target.settings?.titleWriter;
+  const writer = choice === "api" ? undefined : choice;
   const agent =
     list.status === "listed" ? list.agents.find((item) => item.id === writer?.agent) : undefined;
   const unavailable = writer && list.status === "listed" && !agent?.canWriteTitles;
@@ -55,7 +56,7 @@ export function TitleWriterSetting() {
   const state = useSetting(titleWriter);
   useListAgentsWhenShown(source, "settings");
   const { list, reload } = useAgentList(source);
-  const writer = state.value;
+  const writer = state.value === "api" ? undefined : state.value;
   const many = state.targets.length > 1;
   const here = state.targets.find((target) => target.source === source);
   const stored =

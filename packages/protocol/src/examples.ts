@@ -3139,6 +3139,15 @@ const dictationConfigure = {
   ],
   result: [{}],
 };
+const endpoint = { kind: "anthropic", address: "https://models.example/v1" };
+const apiChoice = { titleApi: { ...endpoint, model: "example" }, titleWriter: "api" };
+const apiState = { params: [{}], result: [{ keySet: true, canWriteTitles: true }] };
+const apiSetKey = { params: [{ ...endpoint, key: "example-only" }], result: [{}] };
+const apiRemoveKey = { params: [{}], result: [{}] };
+const apiCheck = {
+  params: [{}, { endpoint, key: "example-only" }],
+  result: [{ models: ["example"] }],
+};
 const dictationSetKey = { params: [{ provider: "custom", key: "example-only" }], result: [{}] };
 const dictationRemoveKey = { params: [{ provider: "custom" }], result: [{}] };
 const dictationConsent = {
@@ -4400,6 +4409,11 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("dictation.cancelDownload", 640, dictationCancelDownload.params),
     ...requests("dictation.deleteModel", 650, dictationDeleteModel.params),
     ...requests("dictation.resetGpu", 660, dictationResetGpu.params),
+    ...requests("settings.update", 31200, [apiChoice]),
+    ...requests("titleApi.state", 31201, apiState.params),
+    ...requests("titleApi.setKey", 31202, apiSetKey.params),
+    ...requests("titleApi.removeKey", 31203, apiRemoveKey.params),
+    ...requests("titleApi.check", 31204, apiCheck.params),
     ...requests("dictation.setKey", 670, dictationSetKey.params),
     ...requests("dictation.removeKey", 673, dictationRemoveKey.params),
     ...requests("dictation.consent", 676, dictationConsent.params),
@@ -4524,6 +4538,11 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(640, dictationCancelDownload.result),
     ...replies(650, dictationDeleteModel.result),
     ...replies(660, dictationResetGpu.result),
+    ...replies(31200, settingsUpdate.result),
+    ...replies(31201, apiState.result),
+    ...replies(31202, apiSetKey.result),
+    ...replies(31203, apiRemoveKey.result),
+    ...replies(31204, apiCheck.result),
     ...replies(670, dictationSetKey.result),
     ...replies(673, dictationRemoveKey.result),
     ...replies(676, dictationConsent.result),
@@ -5473,7 +5492,7 @@ export const methodExamples: Record<
   "projects.setTrust": projectsSetTrust,
   "settings.update": {
     ...settingsUpdate,
-    params: [...settingsUpdate.params, childLimits, forwardSetting, agentAccess],
+    params: [...settingsUpdate.params, childLimits, forwardSetting, agentAccess, apiChoice],
   },
   ...mcpExamples,
   ...favoritesExamples,
@@ -5553,6 +5572,10 @@ export const methodExamples: Record<
   "dictation.cancelDownload": dictationCancelDownload,
   "dictation.deleteModel": dictationDeleteModel,
   "dictation.resetGpu": dictationResetGpu,
+  "titleApi.state": apiState,
+  "titleApi.setKey": apiSetKey,
+  "titleApi.removeKey": apiRemoveKey,
+  "titleApi.check": apiCheck,
   "dictation.setKey": dictationSetKey,
   "dictation.removeKey": dictationRemoveKey,
   "dictation.consent": dictationConsent,
