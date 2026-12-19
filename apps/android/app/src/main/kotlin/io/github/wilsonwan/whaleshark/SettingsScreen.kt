@@ -57,6 +57,13 @@ internal val settingsEntries =
             "alerts approval question finished failed sound",
         ),
         SettingsEntry(
+            "connections",
+            "Connections",
+            "Work",
+            LineIcons.server,
+            "machines servers ssh connect add",
+        ),
+        SettingsEntry(
             "new-sessions",
             "New sessions",
             "Work",
@@ -85,14 +92,6 @@ internal val settingsEntries =
             "This phone",
             LineIcons.info,
             "version copy check for updates now release notes what's new connections server getting started help report a problem bug issue details source code github project licence license mit open source licences licenses legal notices",
-        ),
-        SettingsEntry(
-            "connections",
-            "Connections",
-            "Side sheet",
-            LineIcons.server,
-            "machines servers ssh connect add",
-            place = true,
         ),
         SettingsEntry(
             "projects",
@@ -134,11 +133,12 @@ internal fun settingsMatches(query: String): List<SettingsEntry> {
 internal fun SettingsScreen(
     page: String?,
     machine: Machine?,
+    connections: Int,
     back: () -> Unit,
     open: (page: String) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
-    val values = settingsValues(machine)
+    val values = settingsValues(machine, connections)
     Page("Settings", back, Modifier.testTag("settings")) {
         OutlinedTextField(
             query,
@@ -193,7 +193,7 @@ internal fun SettingsScreen(
 
 /** The short current value of each page, where there is one. */
 @Composable
-private fun settingsValues(machine: Machine?): Map<String, String> {
+private fun settingsValues(machine: Machine?, connections: Int): Map<String, String> {
     val phone = LocalPhoneSettings.current
     val directory = machine?.directory()
     val settings =
@@ -202,6 +202,7 @@ private fun settingsValues(machine: Machine?): Map<String, String> {
     val sessions = machine?.sessions
     return buildMap {
         put("appearance", phone.theme.label)
+        put("connections", if (connections == 0) "None" else "$connections")
         if (settings != null && sessions != null && settings.knowsNewSessionAgent)
             put("new-sessions", presetText(sessions, settings.newSessionAgent))
         settings?.branchNaming?.let { put("worktrees", branchNames.getValue(it)) }
@@ -213,6 +214,22 @@ private fun settingsValues(machine: Machine?): Map<String, String> {
             )
         }
         put("about", BuildConfig.VERSION_NAME)
+    }
+}
+
+@Composable
+internal fun ConnectionsPage(
+    sources: List<HomeSource>,
+    machines: List<Machine>,
+    dialogs: ServerDialogs,
+    back: (() -> Unit)?,
+    actions: ConnectionActions,
+) {
+    Page("Connections", back, Modifier.testTag("connections")) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+            if (sources.isEmpty()) Quiet(LineIcons.server, "No connections yet.")
+            ConnectionRows(sources, machines, dialogs, actions)
+        }
     }
 }
 

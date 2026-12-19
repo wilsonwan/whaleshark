@@ -49,10 +49,16 @@ internal fun MachineState?.brief(): String =
         is MachineState.Incompatible -> "Needs the same version as this app"
     }
 
-internal class SideMenuActions(
-    val open: (page: String, connection: String?) -> Unit,
-    val archives: () -> Unit,
+internal class ConnectionActions(
+    val open: (connection: String) -> Unit,
+    val add: () -> Unit,
     val fix: (connection: String, Trouble) -> Unit,
+)
+
+internal class SideMenuActions(
+    val open: (page: String) -> Unit,
+    val archives: () -> Unit,
+    val connections: ConnectionActions,
 )
 
 @Composable
@@ -72,15 +78,7 @@ internal fun ColumnScope.SideMenu(
     )
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).testTag("side-menu")) {
         SectionHeading("Connections")
-        for (source in sources) ConnectionRow(
-            source,
-            machines.find { it.entry.id == source.id },
-            dialogs,
-            actions,
-        )
-        NavRow("Add a connection", "add", LineIcons.plus, trailing = {}) {
-            actions.open("add", null)
-        }
+        ConnectionRows(sources, machines, dialogs, actions.connections)
         if (sources.isNotEmpty()) {
             SectionHeading("Manage")
             val projects = sources.sumOf { it.directory.projects().size }
@@ -93,7 +91,7 @@ internal fun ColumnScope.SideMenu(
                 LineIcons.folder,
                 trailing = { Count(projects) },
             ) {
-                actions.open("projects", null)
+                actions.open("projects")
             }
             NavRow(
                 "Agents",
@@ -101,7 +99,7 @@ internal fun ColumnScope.SideMenu(
                 LineIcons.squareTerminal,
                 trailing = { Count(agents) },
             ) {
-                actions.open("agents", null)
+                actions.open("agents")
             }
             NavRow(
                 "Archived sessions",
@@ -114,7 +112,7 @@ internal fun ColumnScope.SideMenu(
         }
     }
     Surface(
-        { actions.open("settings", null) },
+        { actions.open("settings") },
         Modifier.fillMaxWidth().padding(14.dp).testTag("settings-open"),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -140,19 +138,36 @@ private fun Count(count: Int) {
         )
 }
 
+/** Every connection, and the way to add one. */
+@Composable
+internal fun ConnectionRows(
+    sources: List<HomeSource>,
+    machines: List<Machine>,
+    dialogs: ServerDialogs,
+    actions: ConnectionActions,
+) {
+    for (source in sources) ConnectionRow(
+        source,
+        machines.find { it.entry.id == source.id },
+        dialogs,
+        actions,
+    )
+    NavRow("Add a connection", "add", LineIcons.plus, trailing = {}, onClick = actions.add)
+}
+
 @Composable
 private fun ConnectionRow(
     source: HomeSource,
     machine: Machine?,
     dialogs: ServerDialogs,
-    actions: SideMenuActions,
+    actions: ConnectionActions,
 ) {
     val colors = MaterialTheme.colorScheme
     val tokens = LocalWhalesharkColors.current
     val trouble = source.trouble
     Row(
         Modifier.fillMaxWidth()
-            .clickable(role = Role.Button) { actions.open("connection", source.id) }
+            .clickable(role = Role.Button) { actions.open(source.id) }
             .testTag("open-${source.id}")
             .heightIn(min = 60.dp)
             .padding(horizontal = 20.dp, vertical = 8.dp),
