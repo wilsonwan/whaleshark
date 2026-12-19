@@ -1773,6 +1773,8 @@ describe("the timeline in the app", () => {
       region.scrollTop = 1000;
       fireEvent.scroll(region);
       const jump = screen.getByRole("button", { name: "Jump to latest" });
+      expect(jump.getAttribute("aria-label")).toBe("Jump to latest");
+      expect(jump.title).toBe("Jump to latest");
       expect(jump.querySelector("[data-new]")).toBeNull();
       expect(jump.hasAttribute("aria-description")).toBe(false);
       source.write("a", agentDraft("a1", "Revised reply"));

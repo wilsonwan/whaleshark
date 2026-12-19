@@ -261,6 +261,17 @@
   }
 }
 
+@container (width < 240px) or (960px <= width < 1120px) {
+  .timeline-jump {
+    width: calc(var(--spacing) * 7);
+    padding-inline: 0;
+  }
+
+  .timeline-jump [data-label] {
+    display: none;
+  }
+}
+
 @utility palette-layer {
   --palette-top: min(140px, max(24px, 25dvh - 60px));
   top: var(--palette-top);
