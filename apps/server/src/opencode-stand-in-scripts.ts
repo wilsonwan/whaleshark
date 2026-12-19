@@ -619,6 +619,11 @@ export class OpenCodeScripts {
         await this.rename(" \t\n ");
         await this.#send("session.renamed", { sessionID: "ses_other", title: "Wrong session" });
         break;
+      case "placeholder-titles":
+        await this.rename("New session - 2026-12-19T18:30:59.706Z");
+        await this.rename("Child session - 2026-12-19T18:31:00.000Z");
+        await this.rename("New session - improve startup");
+        break;
       case "native-title":
         await this.rename("\n Title: “Login\t button colour.”\nDiscarded line");
         await this.rename("Later title");

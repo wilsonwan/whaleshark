@@ -53,12 +53,13 @@ export function codexWriter(
   };
 }
 
-function isolatedThread(result: unknown, model: string) {
+function isolatedThread(result: unknown, model: string, effort: string) {
   if (
     !isFields(result) ||
     result.isolatedDynamicTools !== true ||
     result.model !== model ||
     result.modelProvider !== "openai" ||
+    result.reasoningEffort !== effort ||
     !Array.isArray(result.instructionSources) ||
     result.instructionSources.length !== 0 ||
     !isFields(result.thread) ||
@@ -86,6 +87,7 @@ async function shortText(
 ) {
   let agent: AgentProcess | undefined;
   let answer: string | undefined;
+  let effort: string | undefined;
   let turn: string | undefined;
   let invalid = false;
   let finish!: (id?: string) => void;
@@ -117,7 +119,8 @@ async function shortText(
           if (
             !isFields(threadSettings) ||
             threadSettings.model !== model ||
-            threadSettings.modelProvider !== "openai"
+            threadSettings.modelProvider !== "openai" ||
+            threadSettings.effort !== effort
           )
             fail();
           return;
@@ -130,6 +133,7 @@ async function shortText(
             !isFields(item) ||
             (item.type !== "message" &&
               item.type !== "reasoning" &&
+              // Codex also emits configuration metadata on turns without tool calls.
               item.type !== "configuration_update")
           )
             fail();
@@ -184,7 +188,13 @@ async function shortText(
       folder,
       processes,
       clock,
-      env: { ...env, CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED: "1", RUST_LOG: "off" },
+      env: {
+        ...env,
+        // Codex can otherwise start remote control even when listening on stdio.
+        CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED: "1",
+        // Codex can log turn content independently of its conversation history.
+        RUST_LOG: "off",
+      },
       sessionId: "the Codex title",
       log: () => {},
       rawLog: () => {},
@@ -200,7 +210,7 @@ async function shortText(
       models.map((entry) => entry.listed),
       { model, thinkingLevel },
     );
-    const effort = thinkingLevel ?? lowestCodexEffort(selected);
+    effort = thinkingLevel ?? lowestCodexEffort(selected);
     if (!effort) throw new Error(failed);
     const threadId = isolatedThread(
       await rpc.request(
@@ -208,6 +218,7 @@ async function shortText(
         {
           model,
           modelProvider: "openai",
+          config: { model_reasoning_effort: effort },
           allowProviderModelFallback: false,
           ephemeral: true,
           isolatedDynamicTools: true,
@@ -223,6 +234,7 @@ async function shortText(
         requestTimeoutMs,
       ),
       model,
+      effort,
     );
     const result = await rpc.request(
       "turn/start",

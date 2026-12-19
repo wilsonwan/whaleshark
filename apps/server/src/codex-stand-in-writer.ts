@@ -62,6 +62,8 @@ export async function playWriter(args: string[]) {
           result: {
             model: mode === "substitute" ? "other" : params.model,
             modelProvider: "openai",
+            reasoningEffort:
+              mode === "effort" ? "high" : (params.config as Fields).model_reasoning_effort,
             instructionSources: [],
             isolatedDynamicTools: mode !== "unsafe" && params.isolatedDynamicTools,
             thread: { id: "isolated", path: null, ephemeral: mode !== "saved" && params.ephemeral },
@@ -72,7 +74,11 @@ export async function playWriter(args: string[]) {
         const [{ text }] = input as { text: string }[];
         const { message } = JSON.parse(text) as { message: string };
         notify("thread/settings/updated", {
-          threadSettings: { model: params.model, modelProvider: "openai", effort: params.effort },
+          threadSettings: {
+            model: params.model,
+            modelProvider: "openai",
+            effort: mode === "changed-effort" ? "high" : params.effort,
+          },
         });
         send({ id, result: { turn: { id: turn.id } } });
         if (mode === "retry" || mode === "retrying") {
@@ -85,6 +91,12 @@ export async function playWriter(args: string[]) {
         if (mode === "tool")
           notify("rawResponseItem/completed", { item: { type: "function_call" } });
         else if (mode === "command") notify("item/started", { item: { type: "commandExecution" } });
+        else if (mode === "command-approval")
+          send({
+            id: 8,
+            method: "item/commandExecution/requestApproval",
+            params: { command: "echo test" },
+          });
         else if (mode === "permission" || mode === "form" || mode === "unknown")
           send({
             id: 8,
