@@ -122,6 +122,12 @@ object SessionMethods {
         SessionMethod("titleApi.state") {
             TitleApiState(it.boolean("keySet"), it.boolean("canWriteTitles"))
         }
+    val setTitleKey = SessionMethod("titleApi.setKey") { Unit }
+    val removeTitleKey = SessionMethod("titleApi.removeKey") { Unit }
+    val checkTitleApi =
+        SessionMethod("titleApi.check") { fields ->
+            fields.array("models").mapIndexed { index, id -> readText(id, "models[$index]", 256) }
+        }
     val updateSettings = SessionMethod("settings.update") { Unit }
     val updateMcpServer = SessionMethod("mcp.update") { Unit }
     val setTrust = SessionMethod("projects.setTrust") { Unit }
@@ -251,6 +257,9 @@ object SessionMethods {
                 setProjectSecret,
                 updateSettings,
                 titleApiState,
+                setTitleKey,
+                removeTitleKey,
+                checkTitleApi,
                 updateMcpServer,
                 projectIcon,
                 projectRemoval,

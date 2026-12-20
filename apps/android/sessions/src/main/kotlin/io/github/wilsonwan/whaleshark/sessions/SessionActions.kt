@@ -21,6 +21,7 @@ import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.protocol.StartedFrom
+import io.github.wilsonwan.whaleshark.protocol.TitleEndpoint
 import io.github.wilsonwan.whaleshark.protocol.UsageGroup
 import io.github.wilsonwan.whaleshark.protocol.addFavorite as favoriteAdd
 import io.github.wilsonwan.whaleshark.protocol.answerRequest
@@ -28,6 +29,7 @@ import io.github.wilsonwan.whaleshark.protocol.answerSecret
 import io.github.wilsonwan.whaleshark.protocol.archiveSession
 import io.github.wilsonwan.whaleshark.protocol.archivedSessions
 import io.github.wilsonwan.whaleshark.protocol.changeSettings as settingsCall
+import io.github.wilsonwan.whaleshark.protocol.checkTitleApi
 import io.github.wilsonwan.whaleshark.protocol.compactSession
 import io.github.wilsonwan.whaleshark.protocol.enableMcpServer
 import io.github.wilsonwan.whaleshark.protocol.findFiles
@@ -53,6 +55,7 @@ import io.github.wilsonwan.whaleshark.protocol.readPage
 import io.github.wilsonwan.whaleshark.protocol.readQueue
 import io.github.wilsonwan.whaleshark.protocol.removeFavorite as favoriteRemove
 import io.github.wilsonwan.whaleshark.protocol.removeProject as projectRemove
+import io.github.wilsonwan.whaleshark.protocol.removeTitleKey
 import io.github.wilsonwan.whaleshark.protocol.renameSession
 import io.github.wilsonwan.whaleshark.protocol.searchFiles
 import io.github.wilsonwan.whaleshark.protocol.sendMessage
@@ -60,6 +63,7 @@ import io.github.wilsonwan.whaleshark.protocol.setMode as modeChange
 import io.github.wilsonwan.whaleshark.protocol.setModel as modelChange
 import io.github.wilsonwan.whaleshark.protocol.setProjectSecret
 import io.github.wilsonwan.whaleshark.protocol.setProjectTrust
+import io.github.wilsonwan.whaleshark.protocol.setTitleKey
 import io.github.wilsonwan.whaleshark.protocol.snoozeSession
 import io.github.wilsonwan.whaleshark.protocol.startSession
 import io.github.wilsonwan.whaleshark.protocol.stopSession
@@ -472,6 +476,18 @@ class SessionActions(
 
         suspend fun identify(name: String?, icon: String?) =
             client.call(updateIdentity(name, icon), writeOn = connection)
+
+        suspend fun checkTitleConnection(
+            endpoint: TitleEndpoint,
+            key: String?,
+            withoutKey: Boolean,
+        ) = client.call(checkTitleApi(endpoint, key, withoutKey), writeOn = connection)
+
+        suspend fun changeTitleKey(endpoint: TitleEndpoint, key: String?) =
+            client.call(
+                if (key == null) removeTitleKey() else setTitleKey(endpoint, key),
+                writeOn = connection,
+            )
 
         suspend fun changeSettings(change: SettingsChange) =
             client.call(settingsCall(change), writeOn = connection)

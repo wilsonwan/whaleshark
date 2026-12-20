@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlin.math.roundToInt
 
@@ -48,6 +49,7 @@ internal fun Sheet(
     dismiss: () -> Unit,
     tall: Boolean = false,
     heading: Boolean = true,
+    secure: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     CoverConversation()
@@ -55,7 +57,11 @@ internal fun Sheet(
     Dialog(
         onDismissRequest = dismiss,
         properties =
-            DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+            DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+                securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
+            ),
     ) {
         BoxWithConstraints(
             Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { close() } }

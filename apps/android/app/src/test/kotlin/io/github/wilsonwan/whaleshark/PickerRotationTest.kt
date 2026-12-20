@@ -15,6 +15,18 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 
+internal fun Bundle.containsText(text: String): Boolean {
+    val parcel = Parcel.obtain()
+    try {
+        parcel.writeBundle(this)
+        val bytes = parcel.marshall()
+        return bytes.decodeToString().contains(text) ||
+            bytes.toString(Charsets.UTF_16LE).contains(text)
+    } finally {
+        parcel.recycle()
+    }
+}
+
 class PickerRotationTest : ConversationFixture() {
     @Test
     fun pendingPickerSurvivesRotationOnceAndKeepsSourceOutOfSavedState() = runTest {
@@ -75,18 +87,6 @@ class PickerRotationTest : ConversationFixture() {
         held.complete(Unit)
         settle()
         assertEquals("report.pdf", chip.ready?.name)
-    }
-
-    private fun Bundle.containsText(text: String): Boolean {
-        val parcel = Parcel.obtain()
-        try {
-            parcel.writeBundle(this)
-            val bytes = parcel.marshall()
-            return bytes.decodeToString().contains(text) ||
-                bytes.toString(Charsets.UTF_16LE).contains(text)
-        } finally {
-            parcel.recycle()
-        }
     }
 
     @Test

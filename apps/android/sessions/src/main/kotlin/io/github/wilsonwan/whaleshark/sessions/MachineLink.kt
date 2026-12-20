@@ -20,6 +20,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
 interface MachineLink {
     val state: StateFlow<MachineState>
@@ -87,7 +89,7 @@ internal class SessionClient(val link: MachineLink, private val machine: () -> S
         waitForSlotOn: MachineState.Connected? = null,
         writeOn: MachineState.Connected? = null,
     ): SessionResult<T> =
-        request(call.method) {
+        request(call.method, call.params) {
             when {
                 writeOn != null -> link.callOn(writeOn, call.method.name, call.params)
                 waitForSlotOn != null -> callWhenFree(call, waitForSlotOn)
@@ -100,6 +102,7 @@ internal class SessionClient(val link: MachineLink, private val machine: () -> S
 
     private suspend inline fun <T> request(
         method: SessionMethod<T>,
+        params: JsonObject? = null,
         run: () -> JsonObject?,
     ): SessionResult<T> {
         if (online == null) return disconnected()
@@ -125,6 +128,11 @@ internal class SessionClient(val link: MachineLink, private val machine: () -> S
                             method == SessionMethods.upload &&
                                 error.code == ErrorCodes.STORAGE_FULL ->
                                 "The server has no room for this attachment."
+                            method == SessionMethods.setTitleKey -> "Could not change the key."
+                            method == SessionMethods.checkTitleApi &&
+                                params?.get("key")?.jsonPrimitive?.contentOrNull?.let {
+                                    it in error.message
+                                } == true -> "Could not check the model API."
                             method in ForgeWrites.methods -> forgeMessage(error.message)
                             method != SessionMethods.answer ->
                                 cutMessage(serverText(error.message)).replace('\n', ' ')
