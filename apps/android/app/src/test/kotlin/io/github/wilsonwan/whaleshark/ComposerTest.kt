@@ -29,6 +29,19 @@ class ComposerTest : ConversationFixture() {
         get() = tag("stop")
 
     @Test
+    fun theModelAndSendControlsStayBelowTheMessageAcrossFocusChanges() = runTest {
+        open(0)
+        message.assertIsNotFocused()
+        val field = message.getUnclippedBoundsInRoot()
+        val model = tag("model").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(model.top >= field.bottom)
+        assertTrue(send.getUnclippedBoundsInRoot().top >= field.bottom)
+        message.performClick().assertIsFocused()
+        assertEquals(field, message.getUnclippedBoundsInRoot())
+        assertEquals(model, tag("model").assertIsDisplayed().getUnclippedBoundsInRoot())
+    }
+
+    @Test
     fun anOverlongEditKeepsThePreviousEditInTheSameFrame() = runTest {
         open(0)
         val edit = message.fetchSemanticsNode().config[SemanticsActions.SetText].action!!

@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.*
@@ -72,7 +71,6 @@ internal fun Composer(
     val stopping = controls.busy(Operation.STOP)
     val action = session.sendAction(agent)
     val unwritten = draft.text.isBlank() && !draft.sendable
-    val choosing = rememberSaveable { mutableStateOf(false) }
     val prediction =
         controls
             .prediction(session)
@@ -114,7 +112,6 @@ internal fun Composer(
             room,
             enabled = !reserved,
             attachable = known?.files == true || known?.images == true,
-            open = controls.input.focused || choosing.value,
             dictate =
                 connection?.takeIf {
                     "dictation" in it.features &&
@@ -164,9 +161,7 @@ internal fun Composer(
                                 if (connection != null)
                                     controls.switchAgent(connection, session.agent, it.id)
                             },
-                    ),
-                    Modifier.weight(1f, fill = false),
-                    choosing,
+                    )
                 )
             },
         ) {
