@@ -1,6 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import { memo } from "react";
 import type { SourceMachine } from "./data";
+import type { SummaryKind } from "../requests/model";
 import { cx } from "../ui/classes";
 import type { Section, Session } from "./model";
 import type { SelectKey } from "./selection";
@@ -51,7 +52,7 @@ export interface ListedRowProps {
   open: boolean;
   elsewhere: boolean;
   running: number;
-  waiting: boolean;
+  waiting: SummaryKind | undefined;
   section: Section;
   project: string;
   machine: SourceMachine | undefined;

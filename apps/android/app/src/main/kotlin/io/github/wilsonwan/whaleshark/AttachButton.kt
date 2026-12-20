@@ -116,6 +116,8 @@ internal fun AttachButton(
     files: Boolean,
     token: Any,
     current: () -> Boolean,
+    requested: Boolean = false,
+    consumed: () -> Unit = {},
     add: (List<PickedFile>, List<String>) -> Unit,
 ) {
     val select = LocalSelection.current ?: rememberSelection()
@@ -125,6 +127,12 @@ internal fun AttachButton(
         val picker = retain { Picker(context) }
         RetainedEffect(picker) { onRetire { picker.discard() } }
         var menu by remember { mutableStateOf(false) }
+        LaunchedEffect(requested) {
+            if (requested) {
+                menu = true
+                consumed()
+            }
+        }
         fun fail(message: String) {
             picker.discard()
             if (current()) add(emptyList(), listOf(message))

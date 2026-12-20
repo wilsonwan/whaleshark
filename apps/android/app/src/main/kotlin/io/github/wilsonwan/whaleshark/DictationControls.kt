@@ -38,7 +38,7 @@ import kotlinx.coroutines.delay
 private const val MUTED_MIC = 0.38f
 
 @Composable
-internal fun Dictate(owner: Dictated, connection: Connected) {
+internal fun Dictate(owner: Dictated, connection: Connected, activate: (() -> Unit)? = null) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val power =
@@ -91,6 +91,7 @@ internal fun Dictate(owner: Dictated, connection: Connected) {
             attempt?.finishing != true
     fun press() {
         if (permissionPending || !visible()) return
+        activate?.invoke()
         if (
             !owner.dictating &&
                 context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
@@ -110,7 +111,7 @@ internal fun Dictate(owner: Dictated, connection: Connected) {
     }
     val click by rememberUpdatedState { if (enabled) press() }
     Box(
-        Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+        Modifier.sizeIn(minWidth = touchTarget, minHeight = touchTarget)
             .testTag("dictate")
             .semantics {
                 role = Role.Button
@@ -143,15 +144,7 @@ internal fun Dictate(owner: Dictated, connection: Connected) {
             Disc(enabled) {
                 Icon(LineIcons.check, contentDescription = null, Modifier.size(20.dp))
             }
-        else {
-            val color = MaterialTheme.colorScheme.onSurfaceVariant
-            Icon(
-                LineIcons.mic,
-                contentDescription = null,
-                Modifier.size(iconSize),
-                tint = if (enabled) color else color.copy(alpha = MUTED_MIC),
-            )
-        }
+        else MicrophoneIcon(enabled)
     }
     if (denied) {
         AlertDialog(
@@ -171,6 +164,17 @@ internal fun Dictate(owner: Dictated, connection: Connected) {
             },
         )
     }
+}
+
+@Composable
+private fun MicrophoneIcon(enabled: Boolean) {
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    Icon(
+        LineIcons.mic,
+        contentDescription = null,
+        Modifier.size(iconSize),
+        tint = if (enabled) color else color.copy(alpha = MUTED_MIC),
+    )
 }
 
 /** What the empty box says while it takes dictated text. */

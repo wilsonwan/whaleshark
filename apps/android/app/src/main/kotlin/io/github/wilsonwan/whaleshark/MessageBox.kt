@@ -82,7 +82,17 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
-private val boxShape = RoundedCornerShape(28.dp)
+private val messageBoxShape = RoundedCornerShape(28.dp)
+private val messageControlPadding = 4.dp
+
+private fun Modifier.messageBoxPadding(expanded: Boolean) =
+    fillMaxWidth()
+        .padding(
+            start = 12.dp,
+            top = 8.dp,
+            end = 12.dp,
+            bottom = if (expanded) 8.dp else 4.dp,
+        )
 
 /** A text longer than this part of the window, or of the pane above the keyboard, scrolls. */
 private const val WINDOW_SHARE = 1f / 3
@@ -120,6 +130,8 @@ internal fun MessageBox(
     focus: FocusRequester = remember { FocusRequester() },
     left: (() -> Unit)? = null,
     prediction: Prediction? = null,
+    activate: (() -> Unit)? = null,
+    launcher: Boolean = false,
     middle: @Composable RowScope.() -> Unit = {},
     actions: @Composable RowScope.() -> Unit,
 ) {
@@ -130,8 +142,8 @@ internal fun MessageBox(
     val window = LocalWindowInfo.current.containerSize.height
     val limit = with(LocalDensity.current) { window.toDp() } * WINDOW_SHARE
     Surface(
-        modifier.fillMaxWidth().padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 8.dp),
-        shape = boxShape,
+        modifier.messageBoxPadding(grown),
+        shape = messageBoxShape,
         color = colors.surfaceContainer,
         border =
             BorderStroke(
@@ -148,16 +160,19 @@ internal fun MessageBox(
                         .then(if (grown) Modifier else Modifier.widen(12.dp)),
                     enabled,
                     if (recording) owner.listening() else placeholder,
-                    recording,
+                    recording || (launcher && busy),
                     focus,
                     left,
                     prediction.takeUnless { recording },
+                    activate,
+                    launcher,
                 )
-                Box(Modifier.padding(4.dp).zIndex(1f)) {
-                    if (recording) CancelDictation(owner) else Attachments(input, attachable, busy)
+                Box(Modifier.padding(messageControlPadding).zIndex(1f)) {
+                    if (recording) CancelDictation(owner)
+                    else Attachments(input, attachable, busy, activate.takeIf { launcher })
                 }
                 Row(
-                    Modifier.padding(4.dp).zIndex(1f),
+                    Modifier.padding(messageControlPadding).zIndex(1f),
                     Arrangement.End,
                     Alignment.CenterVertically,
                 ) {
@@ -168,7 +183,7 @@ internal fun MessageBox(
                             verticalAlignment = Alignment.CenterVertically,
                             content = middle,
                         )
-                    if (dictate != null) Dictate(owner, dictate)
+                    if (dictate != null) Dictate(owner, dictate, activate)
                     if (!recording) actions()
                 }
             }) { (field, start, end), constraints ->
@@ -205,14 +220,27 @@ internal fun MessageBox(
 }
 
 @Composable
-private fun Attachments(input: MessageInput, attachable: Boolean, busy: Boolean) {
+private fun Attachments(
+    input: MessageInput,
+    attachable: Boolean,
+    busy: Boolean,
+    activate: (() -> Unit)?,
+) {
+    var requested by remember(input) { mutableStateOf(false) }
     val target = input.attachmentTarget().takeUnless { busy }
-    if (target != null)
+    if (activate != null && !busy && attachable)
+        IconAction(LineIcons.plus, ATTACH, "attach") {
+            requested = true
+            activate()
+        }
+    else if (target != null)
         AttachButton(
             target.agent.images,
             target.agent.files,
             target,
             { input.current(target) },
+            requested,
+            { requested = false },
         ) { files, errors ->
             input.attach(target, files, errors)
         }
@@ -266,6 +294,8 @@ internal fun DraftField(
     requester: FocusRequester = remember { FocusRequester() },
     left: (() -> Unit)? = null,
     prediction: Prediction? = null,
+    activate: (() -> Unit)? = null,
+    launcher: Boolean = false,
 ) {
     val focus = LocalFocusManager.current
     val windowWidth = LocalWindowInfo.current.containerSize.width
@@ -289,10 +319,12 @@ internal fun DraftField(
                 modifier
                     .onGloballyPositioned { placed = it }
                     .predictionSwipes(windowWidth, { placed }) { shown }
-                    .testTag("message")
+                    .testTag(if (launcher) "new-session" else "message")
+                    .semantics { if (launcher) contentDescription = placeholder }
                     .focusRequester(requester)
                     .onFocusChanged {
                         input.focus(it.isFocused)
+                        if (it.isFocused) activate?.invoke()
                         if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
                             typing.value = it.isFocused
                     }

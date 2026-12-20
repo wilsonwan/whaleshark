@@ -1,5 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.*
@@ -7,11 +9,21 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
@@ -27,16 +39,18 @@ private val roomForLargerText = 100.dp
 private val RequestDetails.buttons
     get() = if (this is RequestDetails.Approval) choices.size else 2
 
+internal fun requestHeading(kind: String?) =
+    when (kind) {
+        "secret" -> "Secret requested" to LineIcons.keyRound
+        "approval" -> "Approval needed" to LineIcons.shieldQuestion
+        "question" -> "Question from the agent" to LineIcons.messagesSquare
+        "trust" -> "Trust needed" to LineIcons.folder
+        else -> "The agent needs you" to LineIcons.circleAlert
+    }
+
 @Composable
 internal fun RequestPanel(request: PendingRequest?, connection: Connected?, room: Dp) {
-    val (announcement, icon) =
-        when (request?.summary?.kind) {
-            "secret" -> "Secret requested" to LineIcons.keyRound
-            "approval" -> "Approval needed" to LineIcons.shieldQuestion
-            "question" -> "Question from the agent" to LineIcons.messagesSquare
-            "trust" -> "Trust needed" to LineIcons.folder
-            else -> "The agent needs you" to LineIcons.circleAlert
-        }
+    val (announcement, icon) = requestHeading(request?.summary?.kind)
     val announce = remember(request) { request?.announced != true }
     SideEffect { request?.announced = true }
     val live = connection?.takeIf { request?.closed == false }
@@ -44,14 +58,39 @@ internal fun RequestPanel(request: PendingRequest?, connection: Connected?, room
     val details = (read as? SessionResult.Success)?.value
     val dispatch = remember(request) { SecretDispatch() }
     DisposableEffect(dispatch) { onDispose { dispatch.dispose() } }
+    val density = LocalDensity.current
+    val compact = room < roomForFixedButtons + roomForLargerText * (density.fontScale - 1)
+    val line = with(density) { MaterialTheme.typography.bodyMedium.lineHeight.toDp() }
+    val questions = details is RequestDetails.Questions
+    val formHeight =
+        if (details?.buttons == 2 && !questions) line * 6 + 24.dp
+        else maxOf(touchTarget * 2, line * 4)
+    var answerHeight by remember(request, density) { mutableStateOf(touchTarget) }
     val fixed =
         details != null &&
-            details.buttons <= MOST_FIXED_BUTTONS &&
-            room >= roomForFixedButtons + roomForLargerText * (LocalDensity.current.fontScale - 1)
+            details.buttons <= (if (compact) 2 else MOST_FIXED_BUTTONS) &&
+            room >= formHeight + answerHeight + 16.dp
+
     @Composable
     fun Buttons() {
-        if (request != null && live != null && details != null)
-            Column(Modifier.fillMaxWidth()) { RequestButtons(details, request, live, dispatch) }
+        if (request == null || live == null || details == null) return
+        val modifier =
+            Modifier.fillMaxWidth().onSizeChanged {
+                answerHeight = with(density) { it.height.toDp() }
+            }
+        if (details.buttons == 2 && (questions || compact))
+            ButtonPair(modifier, wrapWords = questions) {
+                RequestButtons(details, request, live, dispatch)
+            }
+        else Column(modifier) { RequestButtons(details, request, live, dispatch) }
+    }
+    val colors = LocalWhalesharkColors.current
+    val highlight = remember(request) { Animatable(0f) }
+    LaunchedEffect(highlight) {
+        if (announce && live != null && coroutineContext[MotionDurationScale]?.scaleFactor != 0f) {
+            highlight.snapTo(1f)
+            highlight.animateTo(0f, tween(420))
+        }
     }
     Surface(
         Modifier.fillMaxWidth()
@@ -64,18 +103,29 @@ internal fun RequestPanel(request: PendingRequest?, connection: Connected?, room
             },
         MaterialTheme.shapes.large,
         MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border =
+            BorderStroke(
+                1.dp,
+                lerp(
+                    colors[ColorTokens.statusApprBorder],
+                    colors[ColorTokens.statusApprBadgeFg],
+                    highlight.value,
+                ),
+            ),
         shadowElevation = 2.dp,
     ) {
         Column {
             val scroll = rememberScrollState()
             Column(
                 Modifier.weight(1f, fill = false)
+                    .fillMaxWidth()
+                    .testTag("request-body")
+                    .requestScrollBar(scroll, colors[ColorTokens.statusApprBadgeFg])
                     .verticalScroll(scroll)
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 Arrangement.spacedBy(8.dp),
             ) {
-                val color = LocalWhalesharkColors.current[ColorTokens.statusApprBadgeFg]
+                val color = colors[ColorTokens.statusApprBadgeFg]
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -114,6 +164,36 @@ internal fun RequestPanel(request: PendingRequest?, connection: Connected?, room
     }
 }
 
+private fun Modifier.requestScrollBar(scroll: ScrollState, color: Color) = drawBehind {
+    val range = scroll.maxValue
+    val inset = 12.dp.toPx()
+    val track = size.height - 2 * inset
+    if (range <= 0 || range == Int.MAX_VALUE || track <= 0) return@drawBehind
+
+    val edge = 7.dp.toPx()
+    val x = if (layoutDirection == LayoutDirection.Ltr) size.width - edge else edge
+    val length =
+        (track * size.height / (size.height + range)).coerceAtLeast(minOf(20.dp.toPx(), track / 2))
+    val start = inset + (track - length) * scroll.value / range
+    val width = 3.dp.toPx()
+    drawLine(
+        color,
+        Offset(x, inset),
+        Offset(x, inset + track),
+        width,
+        StrokeCap.Round,
+        alpha = 0.16f,
+    )
+    drawLine(
+        color,
+        Offset(x, start),
+        Offset(x, start + length),
+        width,
+        StrokeCap.Round,
+        alpha = 0.72f,
+    )
+}
+
 @Composable
 private fun Asked(text: String) =
     ProvideTextStyle(MaterialTheme.typography.titleMedium) { Revealed(text) }
@@ -137,8 +217,10 @@ private fun RequestBody(details: RequestDetails, request: PendingRequest) {
         }
         is RequestDetails.Approval -> {
             Asked(details.heading())
+            val commandFirst = details.subject is ApprovalSubject.Command
+            if (commandFirst) RequestSubject(details.subject)
             details.reason?.let { Explained(it) }
-            RequestSubject(details.subject)
+            if (!commandFirst) RequestSubject(details.subject)
         }
         is RequestDetails.Trust -> {
             Asked("Trust this folder?")
@@ -151,6 +233,35 @@ private fun RequestBody(details: RequestDetails, request: PendingRequest) {
                     request.update(index, it)
                 }
             }
+    }
+}
+
+@Composable
+private fun ButtonPair(modifier: Modifier, wrapWords: Boolean, content: @Composable () -> Unit) {
+    Layout(content, modifier) { buttons, bounds ->
+        val gap = 8.dp.roundToPx()
+        val half = (bounds.maxWidth - gap) / 2
+        val row =
+            half >= touchTarget.roundToPx() &&
+                buttons.all {
+                    val needed =
+                        if (wrapWords) it.minIntrinsicWidth(Constraints.Infinity)
+                        else it.maxIntrinsicWidth(Constraints.Infinity)
+                    needed <= half
+                }
+        val width = if (row) half else bounds.maxWidth
+        val height = if (row) buttons.maxOf { it.maxIntrinsicHeight(width) } else 0
+        val size = Constraints(minWidth = width, maxWidth = width, minHeight = height)
+        val first = buttons[0].measure(size)
+        val second = buttons[1].measure(size)
+        layout(
+            bounds.maxWidth,
+            if (row) maxOf(first.height, second.height) else first.height + second.height,
+        ) {
+            first.placeRelative(0, 0)
+            if (row) second.placeRelative(bounds.maxWidth - width, 0)
+            else second.placeRelative(0, first.height)
+        }
     }
 }
 
@@ -247,27 +358,25 @@ private fun RequestButtons(
                     !answer.matches(details) -> "Answer every question."
                     else -> null
                 }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Action(
-                    "Dismiss",
-                    "dismiss-request",
-                    enabled = enabled,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    submit(Answer.Dismiss)
-                }
-                Action(
-                    "Send answer",
-                    "send-answer",
-                    enabled = disabled == null,
-                    look = Look.FILLED,
-                    modifier =
-                        Modifier.weight(1f).semantics {
-                            if (disabled != null) stateDescription = disabled
-                        },
-                ) {
-                    submit(answer)
-                }
+            Action(
+                "Dismiss",
+                "dismiss-request",
+                enabled = enabled,
+                modifier = wide,
+            ) {
+                submit(Answer.Dismiss)
+            }
+            Action(
+                "Send answer",
+                "send-answer",
+                enabled = disabled == null,
+                look = Look.FILLED,
+                modifier =
+                    wide.semantics {
+                        if (disabled != null) stateDescription = disabled
+                    },
+            ) {
+                submit(answer)
             }
         }
     }

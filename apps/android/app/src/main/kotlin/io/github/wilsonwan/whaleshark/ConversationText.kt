@@ -152,20 +152,37 @@ internal fun Monospace(text: String, reveal: Boolean = true) {
 }
 
 @Composable
-internal fun Markdown(source: MarkdownSource, cache: MarkdownCache, onParsed: () -> Unit) {
+private fun rememberParsedBlocks(
+    source: MarkdownSource,
+    cache: MarkdownCache,
+    initial: List<MarkdownBlock>?,
+    onParsed: () -> Unit,
+): List<MarkdownBlock> {
     val afterParsing by rememberUpdatedState(onParsed)
     val latest by rememberUpdatedState(source)
     var blocks by
         remember(cache, source.id) {
-            mutableStateOf<List<MarkdownBlock>>(emptyList(), referentialEqualityPolicy())
+            mutableStateOf(initial.orEmpty(), referentialEqualityPolicy())
         }
     LaunchedEffect(cache, source.id) {
         snapshotFlow { latest }
             .collect {
-                blocks = cache.read(it)
-                afterParsing()
+                val next = cache.read(it)
+                if (next !== blocks) {
+                    blocks = next
+                    afterParsing()
+                }
             }
     }
+    return blocks
+}
+
+@Composable
+internal fun Markdown(source: MarkdownSource, cache: MarkdownCache, onParsed: () -> Unit) {
+    val ready = remember(cache, source) { source.plain ?: cache.cached(source) }
+    val blocks =
+        if (ready != null && !source.streaming) ready
+        else rememberParsedBlocks(source, cache, ready, onParsed)
     var address by remember { mutableStateOf<String?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MarkdownBlocks(blocks, source.reveal) { address = it }

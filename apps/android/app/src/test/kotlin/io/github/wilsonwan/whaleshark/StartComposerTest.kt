@@ -127,18 +127,35 @@ class StartComposerTest : ShellFixture() {
         assertTrue(fake.timelineCalls().isEmpty())
         assertTrue(fake.calls.none { it.method.startsWith("sessions.") })
         systemBack()
-        tag("start-composer").assertDoesNotExist()
+        tag("start-composer").assertIsDisplayed()
+        tag("message").assertIsNotFocused().assertTextContains("first\nmessage")
+        tag("new-project").assertIsDisplayed()
+        tag("model").assertDoesNotExist()
         tag("chip-project").assertContentDescriptionEquals("Remove filter: Demo")
         assertEquals(before, tag("session-s70").getUnclippedBoundsInRoot().top)
-        tag("new-session").assert(state("first\nmessage"))
+        tag("new-session").assertDoesNotExist()
         tap("session-s70")
         tap("new-session")
         testScheduler.runCurrent()
         inBox("message").assertTextContains("first\nmessage")
         assertMode("Ask for everything")
+        systemBack()
+        tag("message").assertIsNotFocused()
+        tag("session-s70").assertIsNotSelected()
+    }
+
+    @Test
+    fun thePhoneComposerKeepsTheDraftWhenTheShadeClosesIt() = runTest {
+        openList()
+        tag("new-session").assertIsNotFocused().performClick()
+        testScheduler.runCurrent()
+        tag("message").assertIsFocused().performTextReplacement("first draft")
         tag("shade").performTouchInput { click(Offset(40f, 40f)) }
-        tag("start-composer").assertDoesNotExist()
-        tag("session-s70").assertIsSelected()
+        tag("new-session").assertIsNotFocused().assertTextContains("first draft")
+        tag("new-project").assertDoesNotExist()
+        tag("model").assertDoesNotExist()
+        tap("new-session")
+        tag("message").assertIsFocused().assertTextContains("first draft")
     }
 
     @Test
@@ -425,6 +442,21 @@ class StartComposerTest : ShellFixture() {
     }
 
     @Test
+    fun attachingFromTheCompactComposerOpensThePickerForTheActiveProject() = runTest {
+        val fake = openList()
+        fake.capabilities("files")
+        tap("new-session")
+        testScheduler.runCurrent()
+        awaitTag("attach")
+        systemBack()
+        tag("new-session").assertIsNotFocused()
+        tap("attach")
+        testScheduler.runCurrent()
+        awaitTag("attach-file")
+        tag("new-project").assertContentDescriptionEquals("Project: Demo")
+    }
+
+    @Test
     fun theMicrophoneIsInTheBoxWhereTheServerOffersDictation() = runTest {
         val fake = openList()
         tap("new-session")
@@ -435,6 +467,11 @@ class StartComposerTest : ShellFixture() {
         fake.connect()
         testScheduler.runCurrent()
         tag("dictate").assertContentDescriptionEquals("Dictate").assertIsEnabled()
+        systemBack()
+        tag("new-session").assertIsNotFocused()
+        tag("dictate").assertContentDescriptionEquals("Dictate").assertIsEnabled()
+        tap("new-session")
+        testScheduler.runCurrent()
         tag("message").performTextReplacement("typed")
         tag("start").assertIsEnabled()
     }

@@ -108,6 +108,54 @@ class ConversationTest {
     }
 
     @Test
+    fun plainAndCachedRepliesRenderBeforeTheWorkerRunsAndRevisionsNeverShowRawMarkup() = runTest {
+        val cache = MarkdownCache(worker = StandardTestDispatcher(testScheduler))
+        val plain = MarkdownSource("plain", listOf("plain" to 1L), "First.\n\nSecond.", false)
+        var rich by mutableStateOf(MarkdownSource("rich", listOf("rich" to 1L), "**ready**", false))
+        cache.read(rich)
+        var callbacks = 0
+        show {
+            Column {
+                Markdown(plain, cache) { callbacks++ }
+                Markdown(rich, cache) { callbacks++ }
+            }
+        }
+        text("First.").assertIsDisplayed()
+        text("Second.").assertIsDisplayed()
+        text("ready").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(0, callbacks)
+            rich = rich.copy(revisions = listOf("rich" to 2L), text = "**updated**")
+        }
+        text("ready").assertDoesNotExist()
+        text("**updated**").assertDoesNotExist()
+        text("updated").assertDoesNotExist()
+        testScheduler.runCurrent()
+        await(hasText("updated"))
+        compose.runOnIdle { assertEquals(1, callbacks) }
+    }
+
+    @Test
+    fun aCachedStreamStaysVisibleWhileItsNextRevisionIsPending() = runTest {
+        var now = 0L
+        val cache = MarkdownCache(now = { now }, worker = StandardTestDispatcher(testScheduler))
+        var live by
+            mutableStateOf(MarkdownSource("agent", listOf("agent" to 1L), "**first**", true))
+        cache.read(live)
+        show { Markdown(live, cache) {} }
+        text("first").assertIsDisplayed()
+        compose.runOnIdle {
+            now = 1000L
+            live = live.copy(revisions = listOf("agent" to 2L), text = "**second**")
+        }
+        text("first").assertIsDisplayed()
+        tag("streaming-caret").assertIsDisplayed()
+        testScheduler.runCurrent()
+        await(hasText("second"))
+        text("first").assertDoesNotExist()
+    }
+
+    @Test
     fun missingNodeNamesTheCondition() {
         show {}
         val failure = assertThrows(AssertionError::class.java) { await(hasTestTag("absent")) }
@@ -197,6 +245,70 @@ class ConversationTest {
             }
             if (id == 61) await(hasText("The build finished with 2 warnings."))
             if (id == 5) tag("streaming-caret").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun emptyRowsOnlyOfferADisclosureWhenDetailsArrive() {
+        val item = examples.first()
+        var body by mutableStateOf<ItemContent>(ItemContent.Thinking("", true))
+        show {
+            ConversationItem(
+                ConversationRow(item.copy(content = body)),
+                "fake",
+                remember { MarkdownCache() },
+            )
+        }
+        fun plain(label: String) {
+            compose
+                .onNodeWithContentDescription(label, substring = true)
+                .assertHasNoClickAction()
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+            tag("disclosure").assertDoesNotExist()
+        }
+        plain("Thinking…")
+        compose.runOnIdle { body = ItemContent.Thinking("Working it out", true) }
+        tag("disclosure").assert(hasStateDescription("Collapsed")).performClick()
+        text("Working it out").assertIsDisplayed()
+        tag("disclosure").performClick()
+
+        fun tool(cut: Boolean) =
+            ItemContent.ToolRun(
+                Tool.Other("lookup", null, "", ToolOutput(null, cut)),
+                ToolStatus.DONE,
+                null,
+            )
+        compose.runOnIdle { body = tool(false) }
+        plain("lookup")
+        compose.runOnIdle { body = tool(true) }
+        tag("disclosure").performClick()
+        text("Output cut by the server").assertIsDisplayed()
+    }
+
+    @Test
+    fun openingAndClosingCommitLayoutAndSemanticsInOneFrame() {
+        val item = examples.first().copy(content = ItemContent.Thinking("Details", false))
+        render(item)
+        val row = tag("item-${item.id}")
+        val trigger = tag("disclosure")
+        val before = row.getUnclippedBoundsInRoot()
+        compose.mainClock.autoAdvance = false
+        try {
+            trigger.performClick()
+            compose.mainClock.advanceTimeByFrame()
+            trigger.assert(hasStateDescription("Expanded"))
+            val opened = row.getUnclippedBoundsInRoot()
+            assertEquals(before.top, opened.top)
+            assertTrue(opened.bottom > before.bottom)
+            compose.mainClock.advanceTimeBy(250)
+            assertEquals(opened, row.getUnclippedBoundsInRoot())
+            trigger.performClick()
+            compose.mainClock.advanceTimeByFrame()
+            trigger.assert(hasStateDescription("Collapsed"))
+            text("Details").assertDoesNotExist()
+            assertEquals(before, row.getUnclippedBoundsInRoot())
+        } finally {
+            compose.mainClock.autoAdvance = true
         }
     }
 

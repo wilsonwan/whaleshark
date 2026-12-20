@@ -1,10 +1,9 @@
 import { OriginLine, useOrigin } from "../sessions/Origin";
 import { Check, CircleMinus, Hand } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { requestTitle, type QuestionAnswer, type RequestRecord } from "../requests/model";
 import { Badge } from "../ui/Badge";
-import { cx } from "../ui/classes";
-import { useKeepInPlace } from "../ui/keep-in-place";
+import { DisclosureButton, useDisclosure } from "./Disclosure";
 import type { RequestItem } from "./model";
 
 export function requestLineEnd(record: RequestRecord): string {
@@ -62,9 +61,7 @@ function Answers({ record }: { record: RequestRecord & { details: { kind: "quest
   An answered or dismissed question opens to show its answers.
 */
 export function RequestLine({ item }: { item: RequestItem }) {
-  const keepInPlace = useKeepInPlace();
-  const [open, setOpen] = useState(false);
-  const id = useId();
+  const { open, trigger, panel } = useDisclosure();
   const title = requestTitle(item.details);
   const end = requestLineEnd(item);
   const opens =
@@ -98,19 +95,16 @@ export function RequestLine({ item }: { item: RequestItem }) {
     <article aria-label={title} aria-description={description} className="-mx-1.5 min-w-0">
       {opens ? (
         <>
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls={id}
+          <DisclosureButton
+            {...trigger}
             aria-label={name}
             aria-description={description}
-            onClick={() => keepInPlace(() => setOpen((value) => !value))}
-            className={cx(rowClass, "text-left hover:bg-hover")}
+            className={rowClass}
           >
             {row}
-          </button>
+          </DisclosureButton>
           {handler && <OriginLine label={`${end} by`} origin={handler} />}
-          <div id={id} hidden={!open} className="px-1.5">
+          <div {...panel} className="px-1.5">
             {open && item.details.kind === "question" ? (
               <Answers record={item as RequestRecord & { details: { kind: "question" } }} />
             ) : null}
@@ -120,6 +114,7 @@ export function RequestLine({ item }: { item: RequestItem }) {
         <div className={rowClass}>
           <span className="sr-only">{name}</span>
           <span aria-hidden className="contents">
+            <span className="size-3 shrink-0" />
             {row}
           </span>
         </div>

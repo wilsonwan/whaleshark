@@ -212,6 +212,23 @@ describe("tool lines", () => {
       expect(button.getAttribute("aria-expanded")).toBe("false");
     });
 
+    test("only a manual reveal animates, keeping the same panel as the output grows", async () => {
+      const entry = (output: string) => <TimelineEntry item={withOutput(output)} now={T0} full />;
+      const { rerender } = render(entry("first"));
+      const button = screen.getByRole("button", { name: /pnpm test/ });
+      const panel = document.getElementById(button.getAttribute("aria-controls")!)!;
+      expect(panel.hidden).toBe(false);
+      expect(panel.hasAttribute("data-timeline-reveal")).toBe(false);
+      await userEvent.click(button);
+      expect(panel.hidden).toBe(true);
+      expect(panel.querySelector("[tabindex]")).toBeNull();
+      await userEvent.click(button);
+      expect(panel.hasAttribute("data-timeline-reveal")).toBe(true);
+      rerender(entry("first\nsecond"));
+      expect(panel.querySelector("[data-output]")!.textContent).toBe("first\nsecond");
+      expect(document.activeElement).toBe(button);
+    });
+
     test("a search, a fetch or another tool shows its input, then its output, and a command all its lines", async () => {
       const user = userEvent.setup();
       const { unmount } = draw(
@@ -419,7 +436,10 @@ describe("edit cards", () => {
   test("one row per changed file, in order, with what happened to it, after the total", async () => {
     cards();
     expect(screen.getAllByRole("button")[0]!.textContent).toBe("6 files changed+50−19");
-    await userEvent.click(screen.getByRole("button", { name: "Show 2 more files" }));
+    const more = screen.getByRole("button", { name: "Show 2 more files" });
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    await userEvent.click(more);
+    expect(more.getAttribute("aria-expanded")).toBe("true");
     expect(paths()).toEqual([
       "packages/ssh/src/tunnel.ts",
       "test/reconnect.test.ts",
@@ -435,6 +455,28 @@ describe("edit cards", () => {
     expect(file(/^src\/retry/).title).toBe("src/retry.ts → src/backoff.ts");
     await userEvent.click(screen.getByRole("button", { name: "Show fewer files" }));
     expect(paths()).toHaveLength(4);
+  });
+
+  test("the group and its files control separate panels that close immediately", async () => {
+    const user = userEvent.setup();
+    cards();
+    const group = file(/6 files changed/);
+    const panel = document.getElementById(group.getAttribute("aria-controls")!)!;
+    const changed = file(/^packages/);
+    const diff = document.getElementById(changed.getAttribute("aria-controls")!)!;
+    expect(panel.contains(diff)).toBe(true);
+    expect(panel.hasAttribute("data-timeline-reveal")).toBe(false);
+    expect(diff.hidden).toBe(true);
+    await user.click(changed);
+    expect(diff.hidden).toBe(false);
+    expect(diff.querySelector("[data-line]")).not.toBeNull();
+    await user.click(group);
+    expect(panel.hidden).toBe(true);
+    expect(panel.querySelector("button")).toBeNull();
+    await user.keyboard("{Enter}");
+    expect(panel.hidden).toBe(false);
+    expect(file(/^packages/).getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(group);
   });
 
   test('diffs start closed, each row opens and closes its own, a binary change shows "Binary file", and a rename with no hunks cannot open', async () => {
@@ -794,6 +836,7 @@ describe("thinking", () => {
     const { rerender } = draw(thinking({ streaming: true }));
     const button = screen.getByRole("button", { name: "Thinking" });
     expect(button.textContent).toBe("Thinking");
+    expect(button.querySelector("svg.lucide-chevron-right[aria-hidden]")).not.toBeNull();
     expect(button.querySelector('[data-status="running"]')).not.toBeNull();
     expect(button.getAttribute("aria-expanded")).toBe("false");
     expect(document.querySelector("[data-thinking]")).toBeNull();
@@ -823,6 +866,7 @@ describe("thinking", () => {
   test("finished thinking with no text is not a button, and says only that the agent thought", () => {
     draw(thinking({ text: "" }));
     expect(screen.queryByRole("button")).toBeNull();
+    expect(article().querySelector("svg.lucide-chevron-right")).toBeNull();
     expect(article().querySelector(".sr-only")!.textContent).toBe("Thought");
     expect(article().textContent).not.toContain("summary");
   });
@@ -902,7 +946,9 @@ describe("items from the server", () => {
       changesOmitted: 3,
     }) as EditCall;
     const { unmount } = render(<EditCards edits={[edit]} />);
-    expect(article().lastElementChild!.textContent).toBe(note);
+    const group = screen.getByRole("button", { name: /^1 file changed/ });
+    const panel = document.getElementById(group.getAttribute("aria-controls")!)!;
+    expect(panel.lastElementChild!.textContent).toBe(note);
     unmount();
     draw(edit);
     await userEvent.click(screen.getByRole("button"));
@@ -1727,15 +1773,31 @@ describe("the timeline in the app", () => {
       region.scrollTop = 1000;
       fireEvent.scroll(region);
       const jump = screen.getByRole("button", { name: "Jump to latest" });
+      expect(jump.getAttribute("aria-label")).toBe("Jump to latest");
+      expect(jump.title).toBe("Jump to latest");
+      expect(jump.querySelector("[data-new]")).toBeNull();
+      expect(jump.hasAttribute("aria-description")).toBe(false);
+      source.write("a", agentDraft("a1", "Revised reply"));
+      await nextFrame();
       expect(jump.querySelector("[data-new]")).toBeNull();
 
       sizes.scrollHeight = 2400;
       source.write("a", agentDraft("a2", "While away"));
       await nextFrame();
       expect(region.scrollTop).toBe(1000);
-      expect(jump.querySelector("[data-new]")).not.toBeNull();
+      const dot = jump.querySelector("[data-new]");
+      expect(dot).not.toBeNull();
+      expect(jump.getAttribute("aria-description")).toBe("New activity below");
+      source.write("a", agentDraft("a3", "More while away"));
+      await nextFrame();
+      expect(jump.querySelector("[data-new]")).toBe(dot);
 
+      const smoothScroll = vi.fn();
+      region.scrollTo = smoothScroll;
+      jump.focus();
       fireEvent.click(jump);
+      expect(smoothScroll).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(region);
       expect(region.scrollTop).toBe(1900);
       expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
       sizes.scrollHeight = 2600;

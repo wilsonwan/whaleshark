@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -72,9 +73,10 @@ internal class StartActions(
     val addProject: () -> Unit,
     val started: () -> Unit,
     val close: () -> Unit,
+    val open: () -> Unit,
 )
 
-/** The open message box that starts a session. The [room] is the height of the pane under it. */
+/** [room] is the available height. The [wide] pane keeps its options visible between edits. */
 @Composable
 internal fun StartComposer(
     machine: Machine,
@@ -82,6 +84,8 @@ internal fun StartComposer(
     connections: List<Machine>,
     room: Dp,
     actions: StartActions,
+    opened: Boolean,
+    wide: Boolean,
 ) {
     val form = sessions.newSession
     val connection = machine.state() as? Connected
@@ -121,73 +125,87 @@ internal fun StartComposer(
         if (connection != null && form.start(connection, sent)) actions.started()
     }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(focus, form) { focus.requestFocus() }
-    BackHandler { if (form.input.suggestions != null) form.input.dismiss() else actions.close() }
+    val manager = LocalFocusManager.current
+    val options = opened || wide
+    val close = {
+        manager.clearFocus()
+        actions.close()
+    }
+    LaunchedEffect(focus, form, opened) {
+        if (opened) focus.requestFocus()
+    }
+    BackHandler(enabled = opened) {
+        if (form.input.suggestions != null) form.input.dismiss() else close()
+    }
     Column(
         Modifier.fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceBright)
-            .testTag("start-composer")
+            .then(if (options) Modifier.testTag("start-composer") else Modifier)
     ) {
-        Notices(room) {
-            DictationNotes(form)
-            offline?.let { MessageLine(it) }
-            if (connection != null && read == null)
-                LinearProgressIndicator(Modifier.fillMaxWidth().testTag("loading-agents"))
-            if (connection != null) AgentFailures(sessions, connection, agent)
-            if (connection != null && read is SessionResult.Success && agent == null) {
-                MessageLine("No agent can run")
-                read.value.firstOrNull()?.message?.let { Text(it.oneLine()) }
-            }
-            if (!busy && form.unavailable)
-                MessageLine(
-                    "The chosen model or thinking level is no longer offered. Choose another."
+        if (options) {
+            Notices(room) {
+                DictationNotes(form)
+                offline?.let { MessageLine(it) }
+                if (connection != null && read == null)
+                    LinearProgressIndicator(Modifier.fillMaxWidth().testTag("loading-agents"))
+                if (connection != null) AgentFailures(sessions, connection, agent)
+                if (connection != null && read is SessionResult.Success && agent == null) {
+                    MessageLine("No agent can run")
+                    read.value.firstOrNull()?.message?.let { Text(it.oneLine()) }
+                }
+                if (!busy && form.unavailable)
+                    MessageLine(
+                        "The chosen model or thinking level is no longer offered. Choose another."
+                    )
+                if (
+                    !busy &&
+                        connection != null &&
+                        agent != null &&
+                        choices.choice.model != null &&
+                        sessions.models.offered(connection, agent.id) == null
                 )
-            if (
-                !busy &&
-                    connection != null &&
-                    agent != null &&
-                    choices.choice.model != null &&
-                    sessions.models.offered(connection, agent.id) == null
-            )
-                Chip("Use the agent's default", "reset-model") {
-                    form.chooseModel(connection, agent.id, choices.choice, ModelChoice())
-                }
-            WaitingLines(form, connection != null && read != null, agent)
-            for (error in form.input.attachmentErrors) MessageLine(revealHidden(error).text)
-            problem?.let { MessageLine(it) }
-            warning?.let { MessageLine(it) }
-            form.failure?.let { MessageLine(it) }
-            if (form.fetchFailed && !busy && connection != null)
-                Chip("Start without fetching", "start-unfetched", enabled = disabled == null) {
-                    form.worktree.skipFetch()
-                    start(form.choices(directory, list))
-                }
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("starting"))
-        }
-        SuggestionList(form.input)
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-            Arrangement.spacedBy(8.dp),
-        ) {
-            ProjectChip(machine, connections, choices.project, !held, actions)
-            ConnectionChip(connections, machine, enabled = !held) { id ->
-                connections
-                    .find { it.entry.id == id }
-                    ?.let { actions.move(it, choices.project?.name) }
+                    Chip("Use the agent's default", "reset-model") {
+                        form.chooseModel(connection, agent.id, choices.choice, ModelChoice())
+                    }
+                WaitingLines(form, connection != null && read != null, agent)
+                for (error in form.input.attachmentErrors) MessageLine(revealHidden(error).text)
+                problem?.let { MessageLine(it) }
+                warning?.let { MessageLine(it) }
+                form.failure?.let { MessageLine(it) }
+                if (form.fetchFailed && !busy && connection != null)
+                    Chip("Start without fetching", "start-unfetched", enabled = disabled == null) {
+                        form.worktree.skipFetch()
+                        start(form.choices(directory, list))
+                    }
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("starting"))
             }
-            if (choices.project != null) PlaceChip(form.worktree, !held)
-        }
+            SuggestionList(form.input)
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                Arrangement.spacedBy(8.dp),
+            ) {
+                ProjectChip(machine, connections, choices.project, !held, actions)
+                ConnectionChip(connections, machine, enabled = !held) { id ->
+                    connections
+                        .find { it.entry.id == id }
+                        ?.let { actions.move(it, choices.project?.name) }
+                }
+                if (choices.project != null) PlaceChip(form.worktree, !held)
+            }
+        } else form.failure?.let { MessageLine(it) }
         MessageBox(
             form,
             START,
             room,
-            enabled = !busy,
+            enabled = !busy || !options,
             attachable = agent?.files == true || agent?.images == true,
-            open = true,
+            open = opened,
+            activate = actions.open.takeUnless { opened },
+            launcher = !options,
             dictate = connection?.takeIf { "dictation" in it.features },
             busy = busy,
             focus = focus,
-            left = actions.close,
+            left = close,
             middle = {
                 ModelButton(
                     AgentChoices(
@@ -216,7 +234,7 @@ internal fun StartComposer(
             },
         ) {
             SendButton("Start", "start", disabled) {
-                start(choices)
+                if (options) start(choices) else actions.open()
             }
         }
     }

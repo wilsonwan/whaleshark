@@ -56,6 +56,7 @@ import {
   useLayout,
 } from "../layout/layout";
 import { NewSessionView } from "../new-session/NewSessionView";
+import { NextRequest } from "../requests/NextRequest";
 import {
   projectName,
   useSource,
@@ -538,7 +539,7 @@ export function Shell({
             inert={toolsWide}
             className={cx("flex min-w-0 flex-1 flex-col bg-canvas", toolsWide && "hidden")}
           >
-            <TopBar desktop={desktop}>
+            <TopBar desktop={desktop} className="@container">
               <div
                 className={
                   instance?.kind === "other" ? "flex min-w-0 flex-1 items-center gap-1" : "contents"
@@ -584,10 +585,20 @@ export function Shell({
               ) : null}
               <div
                 className={cx(
-                  "flex items-center justify-end",
+                  "flex items-center justify-end gap-1",
                   instance?.kind === "other" ? "shrink-0" : "flex-1",
                 )}
               >
+                {!state.sidebar && (
+                  <NextRequest
+                    compact
+                    onEmpty={() =>
+                      root.current
+                        ?.querySelector<HTMLElement>('main [data-toggle="sidebar"]')
+                        ?.focus()
+                    }
+                  />
+                )}
                 {tools ? null : cluster}
               </div>
             </TopBar>

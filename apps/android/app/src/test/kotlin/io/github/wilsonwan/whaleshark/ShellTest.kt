@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Looper
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -848,6 +849,7 @@ class ShellTest : ShellFixture() {
 
     private fun narrowSession() = runTest {
         val fake = openList(2000)
+        tag("toggle-session-list").assertDoesNotExist()
         tag("sessions").performScrollToKey("m/s800")
         val row = tag("session-s800")
         val before = row.getUnclippedBoundsInRoot().top
@@ -875,7 +877,33 @@ class ShellTest : ShellFixture() {
 
     private fun wideSession() = runTest {
         val fake = openList()
+        tag("session-s1").assertIsNotSelected()
+        tag("session-s2").assertIsNotSelected()
+        tag("new-project").assertIsDisplayed()
+        tag("new-session").assertDoesNotExist()
+        val composer = tag("start-composer")
+        assertTrue(
+            tag("home").getUnclippedBoundsInRoot().right <= composer.getUnclippedBoundsInRoot().left
+        )
+        val toggle = tag("toggle-session-list")
+        val control = toggle.getUnclippedBoundsInRoot()
+        val grip = tag("session-list-grip").getUnclippedBoundsInRoot()
+        val rail = tag("places").getUnclippedBoundsInRoot()
+        val title =
+            compose
+                .onNode(
+                    hasText("New session") and
+                        SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+                )
+                .getUnclippedBoundsInRoot()
+        assertTrue(control.left >= composer.getUnclippedBoundsInRoot().left)
+        assertTrue(control.right <= title.left && title.top < control.bottom)
+        assertTrue(grip.left >= tag("home").getUnclippedBoundsInRoot().right)
+        assertTrue(grip.right <= control.left)
+        assertTrue(kotlin.math.abs((grip.top + grip.bottom - rail.top - rail.bottom).value) < 2)
         tap("session-s1")
+        assertEquals(control, toggle.getUnclippedBoundsInRoot())
+        composer.assertDoesNotExist()
         tag("session-s1")
             .assertIsSelected()
             .assertHasClickAction()
@@ -893,6 +921,7 @@ class ShellTest : ShellFixture() {
         tag("back").assertDoesNotExist()
         systemBack()
         tag("home").assertIsDisplayed()
+        composer.assertIsDisplayed()
         tag("conversation").assertDoesNotExist()
         testScheduler.runCurrent()
         assertEquals(
@@ -904,6 +933,178 @@ class ShellTest : ShellFixture() {
             ),
             fake.timelineCalls(),
         )
+    }
+
+    @Test
+    @Config(qualifiers = "w600dp-h900dp")
+    fun newSessionClearsTheSelectionAndKeepsTheListVisible() = runTest {
+        openList()
+        tap("session-s1")
+        tap("new-session")
+        tag("session-s1").assertIsNotSelected()
+        tag("conversation").assertDoesNotExist()
+        tag("start-composer").assertIsDisplayed()
+        tag("message").assertIsFocused()
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h900dp")
+    fun focusingTheWideComposerKeepsTheProjectChosenBeforeTyping() = runTest {
+        val fake = openList()
+        fake.change(FakeMachine.project("other", "Other", "/other"))
+        testScheduler.runCurrent()
+        tag("message").assertIsNotFocused()
+        tap("new-project")
+        tap("new-project-other")
+        tap("message")
+        tag("message").assertIsFocused()
+        tag("new-project").assertContentDescriptionEquals("Project: Other")
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h900dp")
+    fun wideComposerAppearsAsProjectsArriveAcrossConnections() = runTest {
+        val entries =
+            listOf("one", "two").map { id ->
+                MachineEntry(id, id, "sam", listOf(Address("$id.example", 22)))
+            }
+        val servers = entries.associate { it.id to FakeMachine(backgroundScope, emptyList()) }
+        app.sessions = { connection, project ->
+            MachineSessions(
+                servers.getValue(connection.entry.id),
+                connection.entry.name,
+                backgroundScope,
+                project,
+                StandardTestDispatcher(testScheduler),
+                clock = testScheduler.timeSource,
+            )
+        }
+        for (server in servers.values) server.connect()
+        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(entries)
+        shell.load()
+        awaitTag("home")
+        tag("start-composer").assertDoesNotExist()
+        servers.getValue("two").change(FakeMachine.project())
+        testScheduler.runCurrent()
+        awaitTag("new-project")
+        tag("new-project").assertContentDescriptionEquals("Project: Demo")
+        tag("message").assertIsNotFocused().performClick()
+        tag("message").assertIsFocused()
+        tag("model").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h900dp")
+    fun hidingTheListGivesTheDraftTheWholePaneAndKeepsTheScrollPosition() = runTest {
+        openList(200)
+        tag("sessions").performScrollToKey("m/s100")
+        val before = tag("session-s100").getUnclippedBoundsInRoot().top
+        tap("message")
+        tag("message").performTextReplacement("keep this draft")
+        val composer = tag("start-composer")
+        val left = composer.getUnclippedBoundsInRoot().left
+        val toggle = tag("toggle-session-list")
+        toggle.assertContentDescriptionEquals("Hide session list").performClick()
+        tag("session-list-grip").assertDoesNotExist()
+        assertTrue(
+            toggle.getUnclippedBoundsInRoot().left >= tag("places").getUnclippedBoundsInRoot().right
+        )
+        tag("home").assertDoesNotExist()
+        tag("message").assertTextContains("keep this draft")
+        assertEquals(
+            tag("places").getUnclippedBoundsInRoot().right,
+            composer.getUnclippedBoundsInRoot().left,
+        )
+        toggle.assertContentDescriptionEquals("Show session list").performClick()
+        tag("message").assertTextContains("keep this draft")
+        assertEquals(left, composer.getUnclippedBoundsInRoot().left)
+        assertEquals(before, tag("session-s100").getUnclippedBoundsInRoot().top)
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h900dp")
+    fun dividerTracksTheDragAndRemembersTheWidthAcrossWindowChanges() = runTest {
+        val fake = openList()
+        tap("session-s1")
+        testScheduler.runCurrent()
+        val grip = tag("session-list-grip")
+        fun left() = tag("conversation").getUnclippedBoundsInRoot().left
+        val before = left()
+        grip.performTouchInput {
+            down(center)
+            moveBy(Offset(28.dp.toPx(), 0f))
+            moveBy(Offset(44.dp.toPx(), 0f))
+        }
+        compose.mainClock.advanceTimeBy(32)
+        assertTrue(left() > before + 35.dp)
+        grip.performTouchInput {
+            moveBy(Offset(30.dp.toPx(), 0f))
+            up()
+        }
+        val after = left()
+        assertTrue(after > before + 70.dp)
+        for (width in listOf(600, 400, 840)) {
+            RuntimeEnvironment.setQualifiers("w${width}dp-h900dp")
+            compose.activityRule.scenario.recreate()
+            awaitTag("conversation")
+            testScheduler.runCurrent()
+            if (width == 600) assertTrue(left() < after)
+            if (width == 400) grip.assertDoesNotExist()
+        }
+        assertEquals(after, left())
+        tag("session-s1").assertIsSelected()
+        assertEquals(listOf("timeline.subscribe s1"), fake.timelineCalls())
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h900dp")
+    fun theListAnimatesBothWaysFromItsCustomWidth() = runTest {
+        openList()
+        tap("message")
+        tag("message").performTextReplacement("keep this draft")
+        val grip = tag("session-list-grip")
+        fun left() = tag("start-composer").getUnclippedBoundsInRoot().left
+        val before = left()
+        grip.performTouchInput { swipe(center, center + Offset(70.dp.toPx(), 0f), 250) }
+        val expanded = left()
+        assertTrue(expanded > before + 40.dp)
+        val collapsed = tag("places").getUnclippedBoundsInRoot().right
+        val toggle = tag("toggle-session-list")
+        compose.mainClock.autoAdvance = false
+        try {
+            repeat(2) { step ->
+                toggle.performClick()
+                compose.mainClock.advanceTimeBy(140)
+                assertTrue(left() > collapsed && left() < expanded)
+                compose.mainClock.advanceTimeBy(350)
+                assertEquals(if (step == 0) collapsed else expanded, left())
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        grip.performTouchInput { swipe(center, center - Offset(310.dp.toPx(), 0f), 350) }
+        tag("home").assertDoesNotExist()
+        toggle.performClick()
+        assertEquals(expanded, left())
+        tag("message").assertTextContains("keep this draft")
+    }
+
+    @Test
+    @Config(qualifiers = "w600dp-h900dp")
+    fun theMinimumSplitKeepsBothHeadersUsableAtLargeText() = runTest {
+        RuntimeEnvironment.setFontScale(2f)
+        compose.activityRule.scenario.recreate()
+        openList()
+        tap("session-s1")
+        testScheduler.runCurrent()
+        tag("session-list-grip").performTouchInput {
+            swipe(center, center + Offset(80.dp.toPx(), 0f), 200)
+        }
+        tag("toggle-session-list").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+        tag("new-session").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+        tag("filter").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+        tag("session-s1").assertIsSelected()
+        tag("conversation").assertWidthIsAtLeast(264.dp)
     }
 
     @Test @Config(qualifiers = "w600dp-h900dp") fun sessionAt600() = wideSession()

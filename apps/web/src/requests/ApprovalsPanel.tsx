@@ -1,7 +1,15 @@
-import { Button as BaseButton } from "@base-ui/react/button";
 import { CheckboxGroup } from "@base-ui/react/checkbox-group";
 import { errorCode, maxSecretBytes, minSecretLength } from "@whaleshark/protocol";
-import { Eye, EyeOff, Clock } from "lucide-react";
+import {
+  BellDot,
+  ClipboardCheck,
+  Clock,
+  Eye,
+  EyeOff,
+  KeyRound,
+  MessageCircleQuestionMark,
+  ShieldCheck,
+} from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -18,23 +26,24 @@ import { machineOf } from "../composer/drafts";
 import { focusComposer } from "../composer/focus";
 import { DiffView } from "../diff/DiffView";
 import { lineCounts, type FileChange } from "../diff/model";
-import { shownHunks } from "./model";
-import { useConnection, useSource, useSourceState, type SessionSource } from "../sessions/data";
+import { useConnection, useSource, type SessionSource } from "../sessions/data";
+import { ready } from "../sessions/merged-source";
 import type { Failure } from "../sessions/project-actions";
 import type { Session } from "../sessions/model";
-import { openSession } from "../sessions/open";
-
 import { Button, type ButtonVariant } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
-import { cx, disabledLook } from "../ui/classes";
+import { count } from "../ui/count";
+import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { RadioGroup } from "../ui/RadioGroup";
 import { Revealed } from "../ui/Revealed";
+import { ScrollArea } from "../ui/ScrollArea";
 import {
   arrivalWords,
   requestLabels,
   requestTitle,
+  shownHunks,
   type Answer,
   type ApprovalDetails,
   type Question,
@@ -44,7 +53,6 @@ import {
   type SecretDetails,
   type TrustDetails,
 } from "./model";
-import { count } from "../ui/count";
 
 interface Answering {
   send: (button: string, answer: Answer) => void;
@@ -56,6 +64,7 @@ interface AnswerStatus {
   busy: boolean;
   sending: string | null;
   failure: Failure | null;
+  draft?: readonly QuestionState[];
 }
 
 function answerStatus() {
@@ -77,27 +86,32 @@ function answerStatus() {
 }
 
 type StatusStore = ReturnType<typeof answerStatus>;
-const submissions = new WeakMap<SessionSource, Map<string, StatusStore>>();
+const responses = new WeakMap<SessionSource, Map<string, StatusStore>>();
 
-function trackSecret(
+function trackRequest(
   source: SessionSource,
   key: string,
   session: string,
-  request: string,
+  request: RequestSummary,
   status: StatusStore,
 ) {
-  const pending = submissions.get(source) ?? new Map<string, StatusStore>();
-  submissions.set(source, pending);
+  const pending = responses.get(source) ?? new Map<string, StatusStore>();
+  if (pending.get(key) === status) return;
+  responses.set(source, pending);
   pending.set(key, status);
   const release = () => {
     unsubscribe();
+    stopConnection();
     if (pending.get(key) === status) pending.delete(key);
+    if (status.read().draft) status.update({ ...status.read(), draft: undefined });
   };
   const unsubscribe = source.subscribe(() => {
     const current = source.getState()?.sessions.find((entry) => entry.id === session);
-    if (current?.request?.id !== request) release();
+    if (current?.request?.id !== request.id || current.request.seq !== request.seq) release();
   });
-  return release;
+  const stopConnection = source.subscribeConnection(() => {
+    if (!ready(source.getConnection())) release();
+  });
 }
 
 function PanelButton({
@@ -130,13 +144,74 @@ function PanelButton({
   );
 }
 
-function Parts({ body, buttons }: { body: ReactNode; buttons: ReactNode }) {
+const requestIcons = {
+  approval: ClipboardCheck,
+  question: MessageCircleQuestionMark,
+  secret: KeyRound,
+  trust: ShieldCheck,
+  unknown: BellDot,
+};
+
+function Header({
+  id,
+  request,
+  summary,
+}: {
+  id: string;
+  request: Request | null;
+  summary: RequestSummary;
+}) {
+  const kind = request?.kind ?? summary.kind;
+  const Icon = requestIcons[kind];
+  const label = requestLabels[kind];
+  const title = request ? requestTitle(request) : arrivalWords[kind];
+  const named = title.toLowerCase().includes(label.toLowerCase());
+  return (
+    <div className="flex min-w-0 items-start gap-2">
+      <span
+        className={cx(
+          "flex h-5 shrink-0 items-center justify-center gap-1 rounded-md bg-appr-badge text-meta font-medium text-appr-badge-fg",
+          named ? "w-5" : "px-1.5",
+        )}
+      >
+        <Icon aria-hidden className="size-3.5" />
+        {!named && label}
+      </span>
+      <h2 id={id} className="min-w-0 text-ui font-semibold wrap-anywhere">
+        {title}
+      </h2>
+    </div>
+  );
+}
+
+interface BodyProps<T> {
+  header: ReactNode;
+  details: T;
+  answering: Answering;
+}
+
+function Parts({
+  header,
+  body,
+  buttons,
+}: {
+  header: ReactNode;
+  body: ReactNode;
+  buttons?: ReactNode;
+}) {
   return (
     <>
-      <div data-panel-body className="min-h-0 flex-1 overflow-y-auto px-3 pb-1">
-        {body}
-      </div>
-      <div className="flex shrink-0 flex-wrap gap-2  px-3 py-1.5">{buttons}</div>
+      <ScrollArea className="peer flex-1">
+        <div data-panel-body className="space-y-2 px-3 pt-2.5 pb-1 [contain:inline-size]">
+          {header}
+          {body}
+        </div>
+      </ScrollArea>
+      {buttons && (
+        <div className="flex max-h-[max(2.75rem,25cqh)] shrink-0 flex-wrap gap-2 overflow-y-auto overscroll-contain px-3 py-1.5 peer-data-overflow-y-end:shadow-[inset_0_1px_var(--status-appr-border)]">
+          {buttons}
+        </div>
+      )}
     </>
   );
 }
@@ -170,8 +245,11 @@ function FileDiff({ change: given }: { change: FileChange }) {
   );
 }
 
-function ApprovalBody({ details, answering }: { details: ApprovalDetails; answering: Answering }) {
+function ApprovalBody({ header, details, answering }: BodyProps<ApprovalDetails>) {
   const { subject, choices } = details;
+  const reason = details.reason ? (
+    <p className="text-small text-muted wrap-anywhere">{details.reason}</p>
+  ) : null;
   const primary = choices.findIndex((choice) => choice.allows);
   let body: ReactNode;
   switch (subject.kind) {
@@ -214,7 +292,14 @@ function ApprovalBody({ details, answering }: { details: ApprovalDetails; answer
   }
   return (
     <Parts
-      body={body}
+      header={header}
+      body={
+        <>
+          {subject.kind !== "command" && reason}
+          {body}
+          {subject.kind === "command" && reason}
+        </>
+      }
       buttons={choices.map((choice, index) => (
         <PanelButton
           key={choice.id}
@@ -242,11 +327,13 @@ const answered = (state: QuestionState) => state.chosen.length > 0 || state.writ
 function QuestionView({
   question,
   state,
+  disabled,
   onChange,
   onEnter,
 }: {
   question: Question;
   state: QuestionState;
+  disabled: boolean;
   onChange: (state: QuestionState) => void;
   onEnter: () => void;
 }) {
@@ -269,6 +356,7 @@ function QuestionView({
       {options.length === 0 ? null : question.multiple ? (
         <CheckboxGroup
           aria-labelledby={textId}
+          disabled={disabled}
           value={state.chosen.map(String)}
           onValueChange={(value) => onChange({ ...state, chosen: value.map(Number) })}
           className="flex min-w-0 flex-col items-start gap-2"
@@ -285,6 +373,7 @@ function QuestionView({
       ) : (
         <RadioGroup
           aria-labelledby={textId}
+          disabled={disabled}
           options={options}
           value={state.chosen.length > 0 ? String(state.chosen[0]) : null}
           onValueChange={(value) => onChange({ chosen: [Number(value)], written: "" })}
@@ -293,6 +382,7 @@ function QuestionView({
       {question.written ? (
         <Input
           aria-label="Your answer"
+          disabled={disabled}
           placeholder="Your answer"
           value={state.written}
           onChange={(event) => {
@@ -310,10 +400,17 @@ function QuestionView({
   );
 }
 
-function QuestionBody({ details, answering }: { details: QuestionDetails; answering: Answering }) {
-  const [states, setStates] = useState<readonly QuestionState[]>(() =>
-    details.questions.map(() => ({ chosen: [], written: "" })),
-  );
+function QuestionBody({
+  header,
+  details,
+  answering,
+  draft,
+  onEdit,
+}: BodyProps<QuestionDetails> & {
+  draft?: readonly QuestionState[];
+  onEdit: (draft: readonly QuestionState[]) => void;
+}) {
+  const states = draft ?? details.questions.map(() => ({ chosen: [], written: "" }));
   const ready = states.every(answered);
   const sendAnswer = () => {
     if (!ready || answering.busy) return;
@@ -329,6 +426,7 @@ function QuestionBody({ details, answering }: { details: QuestionDetails; answer
   };
   return (
     <Parts
+      header={header}
       body={
         <div className="flex flex-col gap-2">
           {details.questions.map((question, index) => (
@@ -336,8 +434,9 @@ function QuestionBody({ details, answering }: { details: QuestionDetails; answer
               key={index}
               question={question}
               state={states[index]!}
+              disabled={answering.busy}
               onChange={(state) =>
-                setStates((list) => list.map((entry, at) => (at === index ? state : entry)))
+                onEdit(states.map((entry, at) => (at === index ? state : entry)))
               }
               onEnter={sendAnswer}
             />
@@ -385,7 +484,7 @@ function clearSecret(input: HTMLInputElement) {
   input.type = "password";
 }
 
-function SecretBody({ details, answering }: { details: SecretDetails; answering: Answering }) {
+function SecretBody({ header, details, answering }: BodyProps<SecretDetails>) {
   const field = useRef<HTMLInputElement>(null);
   const feedback = useId();
   const [check, setCheck] = useState(() => checkSecret(""));
@@ -429,6 +528,7 @@ function SecretBody({ details, answering }: { details: SecretDetails; answering:
   }
   return (
     <Parts
+      header={header}
       body={
         <div className="flex flex-col gap-2">
           <div className="flex flex-col gap-0.5 text-prose wrap-anywhere">
@@ -503,9 +603,10 @@ function SecretBody({ details, answering }: { details: SecretDetails; answering:
   );
 }
 
-function TrustBody({ details, answering }: { details: TrustDetails; answering: Answering }) {
+function TrustBody({ header, details, answering }: BodyProps<TrustDetails>) {
   return (
     <Parts
+      header={header}
       body={
         <div className="flex flex-col gap-2">
           <p className={codeBox}>
@@ -539,50 +640,19 @@ function TrustBody({ details, answering }: { details: TrustDetails; answering: A
   );
 }
 
-function OthersWaiting({ session, busy }: { session: Session; busy: boolean }) {
-  const source = useSource();
-  const state = useSourceState();
-  const others = useMemo(
-    () =>
-      (state?.sessions ?? [])
-        .filter((other) => other.id !== session.id && other.state === "needs-you")
-        .sort(
-          (a, b) =>
-            (a.state === "needs-you" ? a.request.at : 0) -
-              (b.state === "needs-you" ? b.request.at : 0) || (a.id < b.id ? -1 : 1),
-        ),
-    [state, session.id],
-  );
-  const oldest = others[0];
-  if (!oldest) return null;
-  return (
-    <BaseButton
-      disabled={busy}
-      focusableWhenDisabled
-      onClick={() => openSession(source.forMachine?.(oldest.machine) ?? source, oldest)}
-      className={cx(
-        "shrink-0 rounded-sm text-small text-muted",
-        "not-data-disabled:hover:text-primary not-data-disabled:hover:underline",
-        disabledLook,
-      )}
-    >
-      {count(others.length)} other {others.length === 1 ? "session" : "sessions"} waiting
-    </BaseButton>
-  );
-}
-
 type Loaded =
   | { key: string; status: "failed"; message: string }
   | { key: string; status: "loaded"; request: Request };
 
-function useRequestDetails(session: string, summary: string) {
+function useRequestDetails(session: string, { id, seq }: RequestSummary) {
   const source = useSource();
-  const key = JSON.stringify([machineOf(useConnection()), session, summary]);
+  const connection = useConnection();
+  const key = JSON.stringify([source.routeKey, machineOf(connection), session, id, seq]);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let current = true;
-    void source.requestDetails(session, summary).then((outcome) => {
+    void source.requestDetails(session, id).then((outcome) => {
       if (!current) return;
       setLoaded(
         outcome.ok
@@ -593,12 +663,12 @@ function useRequestDetails(session: string, summary: string) {
     return () => {
       current = false;
     };
-  }, [source, session, summary, key, attempt]);
+  }, [source, session, id, key, attempt]);
   const retry = useCallback(() => {
     setLoaded(null);
     setAttempt((count) => count + 1);
   }, []);
-  return { key, loaded: loaded?.key === key ? loaded : null, retry };
+  return { key, loaded: loaded?.key === key ? loaded : null, retry, connected: ready(connection) };
 }
 
 function LoadingLine({ loaded, onRetry }: { loaded: Loaded | null; onRetry: () => void }) {
@@ -608,7 +678,7 @@ function LoadingLine({ loaded, onRetry }: { loaded: Loaded | null; onRetry: () =
       ref={line}
       role="status"
       tabIndex={-1}
-      className="flex flex-wrap items-center gap-2 px-3 pb-3 text-small outline-none"
+      className="flex flex-wrap items-center gap-2 pb-2 text-small outline-none"
     >
       {loaded?.status === "failed" ? (
         <>
@@ -643,23 +713,26 @@ export function ApprovalsPanel({
   const source = useSource();
   const titleId = useId();
   const root = useRef<HTMLElement>(null);
-  const { key, loaded, retry } = useRequestDetails(session.id, summary.id);
+  const { key, loaded, retry, connected } = useRequestDetails(session.id, summary);
   const request = loaded?.status === "loaded" ? loaded.request : null;
-  const status = useMemo(() => submissions.get(source)?.get(key) ?? answerStatus(), [source, key]);
-  const { sending, failure, busy } = useSyncExternalStore(status.subscribe, status.read);
+  const status = useMemo(() => responses.get(source)?.get(key) ?? answerStatus(), [source, key]);
+  const { sending, failure, busy, draft } = useSyncExternalStore(status.subscribe, status.read);
   const answering: Answering = {
-    busy,
+    busy: busy || !connected,
     sending,
     send(button, answer) {
-      if (status.read().busy || !request) return;
-      const secret = request.kind === "secret";
-      const release = secret ? trackSecret(source, key, session.id, request.id, status) : undefined;
-      status.update({ busy: true, sending: button, failure: null });
+      if (status.read().busy || !request || !ready(source.getConnection())) return;
+      trackRequest(source, key, session.id, summary, status);
+      status.update({ ...status.read(), busy: true, sending: button, failure: null });
       void source.answer(session.id, request.id, answer).then((outcome) => {
         const failure = outcome.ok ? null : outcome.failure;
-        const busy = (secret && outcome.ok) || failure?.code === errorCode.requestClosed;
-        if (!busy) release?.();
-        status.update({ busy, sending: null, failure });
+        const busy = outcome.ok || failure?.code === errorCode.requestClosed;
+        status.update({
+          busy,
+          sending: null,
+          failure,
+          draft: busy ? undefined : status.read().draft,
+        });
       });
     },
   };
@@ -681,21 +754,37 @@ export function ApprovalsPanel({
     }
   });
 
-  let body: ReactNode = <LoadingLine loaded={loaded} onRetry={retry} />;
+  const header = <Header id={titleId} request={request} summary={summary} />;
+  let body: ReactNode;
   switch (request?.kind) {
     case undefined:
+      body = <Parts header={header} body={<LoadingLine loaded={loaded} onRetry={retry} />} />;
       break;
     case "approval":
-      body = <ApprovalBody key={key} details={request} answering={answering} />;
+      body = <ApprovalBody key={key} header={header} details={request} answering={answering} />;
       break;
     case "question":
-      body = <QuestionBody key={key} details={request} answering={answering} />;
+      body = (
+        <QuestionBody
+          key={key}
+          header={header}
+          details={request}
+          answering={answering}
+          draft={draft}
+          onEdit={(draft) => {
+            trackRequest(source, key, session.id, summary, status);
+            status.update({ ...status.read(), draft });
+          }}
+        />
+      );
       break;
     case "secret":
-      body = <SecretBody key={key} details={request} answering={answering} />;
+      body = (
+        <SecretBody key={key + connected} header={header} details={request} answering={answering} />
+      );
       break;
     case "trust":
-      body = <TrustBody key={key} details={request} answering={answering} />;
+      body = <TrustBody key={key} header={header} details={request} answering={answering} />;
       break;
   }
 
@@ -703,6 +792,7 @@ export function ApprovalsPanel({
     <section
       ref={root}
       aria-labelledby={titleId}
+      tabIndex={-1}
       data-request-panel=""
       onFocus={() => (hadFocus.current = true)}
       onBlur={(event) => {
@@ -712,22 +802,12 @@ export function ApprovalsPanel({
         if (next === null && !(event.target as Node).isConnected) return;
         hadFocus.current = next instanceof Node && event.currentTarget.contains(next);
       }}
-      className="flex min-h-0 flex-col rounded-xl bg-surface-2"
+      className="flex min-h-0 flex-col rounded-lg border border-appr-border bg-appr outline-offset-[-2px] motion-safe:transition-[opacity,translate] motion-safe:duration-(--motion-panel) motion-safe:starting:translate-y-1 motion-safe:starting:opacity-85"
     >
-      <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 pt-2.5 pb-2">
-        <span className="sr-only">{requestLabels[summary.kind]}</span>
-        <h2 id={titleId} className="min-w-0 flex-1 text-ui font-semibold wrap-anywhere">
-          {request ? requestTitle(request) : arrivalWords[summary.kind]}
-        </h2>
-        <OthersWaiting session={session} busy={sending !== null} />
-      </div>
-      {request?.kind === "approval" && request.reason ? (
-        <p className="shrink-0 px-3 pb-2 text-small text-muted wrap-anywhere">{request.reason}</p>
-      ) : null}
       {body}
       <p
         role="alert"
-        className="shrink-0 px-3 pb-2 text-small text-error wrap-anywhere empty:hidden"
+        className="max-h-[12cqh] shrink-0 overflow-y-auto px-3 pb-2 text-small text-error wrap-anywhere empty:hidden"
       >
         {failure?.message}
       </p>

@@ -1,4 +1,4 @@
-import { ChevronRight, FileDiff } from "lucide-react";
+import { FileDiff } from "lucide-react";
 import { showInChanges } from "../changes/reveal";
 import { plainText } from "../git/paths";
 import { useState } from "react";
@@ -11,19 +11,11 @@ import { count } from "../ui/count";
 import type { EditTool, ToolCall } from "./model";
 import type { FileCall } from "./reader";
 import { changeSubject, statusWords } from "./tools";
+import { DisclosureButton, useDisclosure } from "./Disclosure";
 import { StatusIcon } from "./ToolLine";
 import { useShownPath } from "./session-folder";
 
 export type EditCall = ToolCall & { tool: EditTool };
-
-function Arrow({ open }: { open: boolean }) {
-  return (
-    <ChevronRight
-      aria-hidden
-      className={"size-3 shrink-0 text-muted " + (open ? "rotate-90" : "")}
-    />
-  );
-}
 
 function totals(changes: readonly FileChange[]) {
   let added = 0,
@@ -61,8 +53,8 @@ function omitted(calls: readonly ToolCall[]) {
 export function FileActivity({ calls, full }: { calls: FileCall[]; full: boolean }) {
   const first = calls[0]!;
   const read = first.tool.kind === "read";
-  const [open, setOpen] = useState(full || first.status === "failed");
-  const keep = useKeepInPlace();
+  const [initiallyOpen] = useState(full || first.status === "failed");
+  const { open, trigger, panel } = useDisclosure(initiallyOpen);
   const paths = calls.flatMap(({ tool }) =>
     tool.kind === "read" ? [tool.path] : tool.changes.map((change) => change.path),
   );
@@ -85,13 +77,10 @@ export function FileActivity({ calls, full }: { calls: FileCall[]; full: boolean
   const shown = useShownPath();
   return (
     <article className="-mx-1.5 min-w-0 text-small">
-      <button
-        type="button"
-        aria-expanded={open}
-        className="flex h-7 w-full items-center gap-1.5 rounded-md px-1.5 text-left hover:bg-hover"
-        onClick={() => keep(() => setOpen(!open))}
+      <DisclosureButton
+        {...trigger}
+        className="flex h-7 w-full items-center gap-1.5 rounded-md px-1.5"
       >
-        <Arrow open={open} />
         <span className="font-medium">{read ? "Read" : "Edit"}</span>
         <span className="truncate font-code text-meta text-muted">
           <Revealed text={label} />
@@ -105,10 +94,13 @@ export function FileActivity({ calls, full }: { calls: FileCall[]; full: boolean
             {statusWords[first.status]}
           </span>
         )}
-      </button>
-      {open && (
-        <div className="my-1 ml-3 border-l border-line pl-3 font-code text-meta text-muted">
-          {calls.map(({ id, tool }) =>
+      </DisclosureButton>
+      <div
+        {...panel}
+        className="my-1 ml-3 border-l border-line pl-3 font-code text-meta text-muted"
+      >
+        {open &&
+          calls.map(({ id, tool }) =>
             tool.kind === "read" ? (
               <div className="wrap-anywhere" key={id} title={tool.path}>
                 <Revealed text={shown(tool.path)} />
@@ -130,9 +122,8 @@ export function FileActivity({ calls, full }: { calls: FileCall[]; full: boolean
               ))
             ),
           )}
-          {omitted(calls)}
-        </div>
-      )}
+        {open && omitted(calls)}
+      </div>
     </article>
   );
 }
@@ -148,11 +139,9 @@ function ShowInChanges({ path }: { path: string }) {
   );
 }
 
-const row =
-  "flex min-h-8 w-full min-w-0 items-center gap-2 px-3 text-left text-small hover:bg-hover";
+const row = "flex min-h-8 w-full min-w-0 items-center gap-2 px-3 text-left text-small";
 function FileRow({ changes }: { changes: FileChange[] }) {
-  const [open, setOpen] = useState(false);
-  const keep = useKeepInPlace();
+  const { open, trigger, panel } = useDisclosure();
   const first = changes[0]!;
   const expandable = changes.some(
     (change) => change.binary || change.hunks.length || change.linesOmitted,
@@ -161,7 +150,7 @@ function FileRow({ changes }: { changes: FileChange[] }) {
   const shown = useShownPath();
   const content = (
     <>
-      {expandable ? <Arrow open={open} /> : <span className="size-3" />}
+      {!expandable && <span className="size-3 shrink-0" />}
       <span dir="rtl" className="min-w-0 truncate text-left font-code text-meta">
         <bdi dir="ltr">
           <Revealed text={changeSubject(first, shown)} />
@@ -173,17 +162,11 @@ function FileRow({ changes }: { changes: FileChange[] }) {
   );
   return (
     <div className="border-t border-line">
-      <div className="flex items-center pr-2 hover:bg-hover">
+      <div className="flex items-center pr-2">
         {expandable ? (
-          <button
-            type="button"
-            className={row}
-            aria-expanded={open}
-            title={changeSubject(first)}
-            onClick={() => keep(() => setOpen(!open))}
-          >
+          <DisclosureButton className={row} {...trigger} title={changeSubject(first)}>
             {content}
-          </button>
+          </DisclosureButton>
         ) : (
           <div className={row} title={changeSubject(first)}>
             {content}
@@ -191,31 +174,35 @@ function FileRow({ changes }: { changes: FileChange[] }) {
         )}
         <ShowInChanges path={first.path} />
       </div>
-      {open &&
-        changes.map((change, i) => (
-          <div key={i} className="border-t border-line">
-            {changes.length > 1 && (
-              <p className="px-3 py-1 text-meta text-muted">
-                Edit {i + 1} of {changes.length}
-              </p>
-            )}
-            {change.binary ? (
-              <p className="px-3 py-2 text-small text-muted">Binary file</p>
-            ) : (
-              <DiffView
-                path={change.path}
-                hunks={change.hunks}
-                linesOmitted={change.linesOmitted}
-              />
-            )}
-          </div>
-        ))}
+      {expandable && (
+        <div {...panel}>
+          {open &&
+            changes.map((change, i) => (
+              <div key={i} className="border-t border-line">
+                {changes.length > 1 && (
+                  <p className="px-3 py-1 text-meta text-muted">
+                    Edit {i + 1} of {changes.length}
+                  </p>
+                )}
+                {change.binary ? (
+                  <p className="px-3 py-2 text-small text-muted">Binary file</p>
+                ) : (
+                  <DiffView
+                    path={change.path}
+                    hunks={change.hunks}
+                    linesOmitted={change.linesOmitted}
+                  />
+                )}
+              </div>
+            ))}
+        </div>
+      )}
     </div>
   );
 }
 
 export function EditCards({ edits }: { edits: EditCall[] }) {
-  const [open, setOpen] = useState(true);
+  const { open, trigger, panel } = useDisclosure(true);
   const [all, setAll] = useState(false);
   const keep = useKeepInPlace();
   const changes = edits.flatMap((call) => call.tool.changes);
@@ -231,36 +218,30 @@ export function EditCards({ edits }: { edits: EditCall[] }) {
   if (!files.size) return omitted(edits);
   return (
     <article className="min-w-0 overflow-hidden rounded-lg border border-line">
-      <button
-        type="button"
-        aria-expanded={open}
-        className={row + " bg-surface font-medium"}
-        onClick={() => keep(() => setOpen(!open))}
-      >
-        <Arrow open={open} />
+      <DisclosureButton {...trigger} className={row + " bg-surface font-medium"}>
         {files.size} {files.size === 1 ? "file" : "files"} changed
         {partial && <span className="text-meta text-muted">Partial</span>}
         <Counts changes={changes} />
-      </button>
-      {open && (
-        <>
-          {[...files].slice(0, all ? files.size : 4).map(([path, list]) => (
-            <FileRow key={path} changes={list} />
-          ))}
-          {omitted(edits)}
-          {extra > 0 && (
-            <button
-              type="button"
-              className="w-full border-t border-line py-2 text-meta text-accent hover:bg-hover"
-              onClick={() => keep(() => setAll(!all))}
-            >
-              {all
-                ? "Show fewer files"
-                : "Show " + extra + " more " + (extra === 1 ? "file" : "files")}
-            </button>
-          )}
-        </>
-      )}
+      </DisclosureButton>
+      <div {...panel}>
+        {open &&
+          [...files]
+            .slice(0, all ? files.size : 4)
+            .map(([path, list]) => <FileRow key={path} changes={list} />)}
+        {open && omitted(edits)}
+        {open && extra > 0 && (
+          <button
+            type="button"
+            aria-expanded={all}
+            className="w-full border-t border-line py-2 text-meta text-accent transition-colors hover:bg-hover active:bg-accent-soft"
+            onClick={() => keep(() => setAll(!all))}
+          >
+            {all
+              ? "Show fewer files"
+              : "Show " + extra + " more " + (extra === 1 ? "file" : "files")}
+          </button>
+        )}
+      </div>
     </article>
   );
 }

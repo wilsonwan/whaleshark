@@ -18,6 +18,7 @@ import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { cut } from "../ui/cut";
 import { FilterNotice } from "../machines/filter";
+import { NextRequest } from "../requests/NextRequest";
 import { AnchoredMenu } from "../ui/Menu";
 import { ScrollArea } from "../ui/ScrollArea";
 import { useSessionActions } from "../worktrees/SessionWorktree";
@@ -741,7 +742,9 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           open={open}
           elsewhere={elsewhere}
           running={running.length}
-          waiting={running.some((child) => child.state === "needs-you")}
+          waiting={
+            running.filter((child) => child.request).sort(orders["needs-you"])[0]?.request?.kind
+          }
           section={section}
           project={projects.get(session.project) ?? "Unknown project"}
           machine={machine}
@@ -759,10 +762,13 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       );
     });
 
-  const dismissNotice = () => {
-    dismiss();
+  const focusList = () => {
     const { tabbable: row } = latest.current;
     ((row !== undefined ? rowElement(row) : null) ?? fallbackFocus())?.focus();
+  };
+  const dismissNotice = () => {
+    dismiss();
+    focusList();
   };
   const confirming = archive?.targets.flatMap((target) => {
     const live = archiveTree(target);
@@ -777,6 +783,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         <ParentReference key={id} id={id} source={target} />
       ))}
       <FilterNotice onEnd={() => fallbackFocus()?.focus()} />
+      {layout.sidebar && <NextRequest onOpen={clearSelection} onEmpty={focusList} />}
       <ScrollArea className="min-h-0 flex-1">
         {/* The scroll content is as wide as its widest child. Containment keeps a long title
             from widening it, so the title is cut instead. */}

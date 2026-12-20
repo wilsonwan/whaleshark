@@ -134,6 +134,11 @@ describe("rows", () => {
       needing("n2", "question", T0, { title: "N2" }),
       needing("n3", "secret", T0, { title: "N3" }),
       needing("n4", "trust", T0, { title: "N4" }),
+      {
+        ...session("n5", { title: "N5" }),
+        state: "needs-you",
+        request: { id: "r5", kind: "unknown", at: T0, seq: 1 },
+      },
       session("w", { title: "W", state: "working" }),
       session("e", { title: "E", state: "error" }),
       session("d", { title: "D", state: "done" }),
@@ -145,8 +150,10 @@ describe("rows", () => {
       ["N2", "Question"],
       ["N3", "Secret"],
       ["N4", "Trust"],
+      ["N5", "Request"],
     ] as const) {
-      expect(within(row(title)).getByText("Needs you").title).toBe(`Needs you: ${kind}`);
+      expect(within(row(title)).getByText(kind).title).toBe(`Needs you: ${kind}`);
+      expect(row(title).getAttribute("aria-label")).toContain(`Needs you: ${kind}`);
       expect(row(title).querySelector('[data-icon="needs-you"]')).toBeTruthy();
     }
     for (const [title, text, icon] of [
@@ -200,12 +207,19 @@ describe("sidebar", () => {
       session("b", { title: "Older", lastActivity: T0 - hour }),
     ]);
     expect(titles("Sessions")).toEqual(["Calm", "Asking", "Older"]);
-    expect(within(sidebar()).getAllByText("Needs you")).toHaveLength(1);
+    expect(within(sidebar()).getByText("Question")).toBeTruthy();
+    expect(
+      within(sidebar()).getByRole("button", {
+        name: "Next request",
+        description: "1 session waiting",
+      }),
+    ).toBeTruthy();
     act(() =>
       source.put({ sessions: [session("a", { title: "Asking", lastActivity: T0 - minute })] }),
     );
     expect(titles("Sessions")).toEqual(["Calm", "Asking", "Older"]);
-    expect(within(sidebar()).queryByText("Needs you")).toBeNull();
+    expect(within(sidebar()).queryByText("Question")).toBeNull();
+    expect(within(sidebar()).queryByRole("button", { name: "Next request" })).toBeNull();
   });
 
   test("an empty source shows no list and no drawers", () => {
@@ -488,7 +502,7 @@ describe("session cards", () => {
     expect(pinned.textContent).toContain("whalesharkstudio");
     expect(pinned.textContent).toContain("ui/cards");
     expect(pinned.querySelector('[data-icon="merged"]')).toBeTruthy();
-    expect(card("Review").textContent).toContain("Needs you");
+    expect(card("Review").textContent).toContain("Approval");
     expect(await within(card("Restore")).findByText("main")).toBeTruthy();
     expect(card("Restore").textContent).not.toContain("#");
     act(() => {
@@ -689,11 +703,15 @@ describe("row actions", () => {
       const { user } = start(sessions());
       screen.getByRole("button", { name: "Automations" }).focus();
       await user.tab();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Next request" }));
+      await user.tab();
       expect(document.activeElement).toBe(row("Asking"));
       await user.tab();
       expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Snoozed/ }));
       await user.click(row("Second"));
       screen.getByRole("button", { name: "Automations" }).focus();
+      await user.tab();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Next request" }));
       await user.tab();
       expect(document.activeElement).toBe(row("Second"));
 

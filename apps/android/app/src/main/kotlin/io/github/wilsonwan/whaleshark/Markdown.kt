@@ -31,7 +31,26 @@ internal data class MarkdownSource(
     val text: String,
     val streaming: Boolean,
     val reveal: Boolean = false,
-)
+) {
+    val plain = if (streaming || reveal) null else plainParagraphs(text)
+}
+
+private const val MAX_PLAIN_PARAGRAPHS = 8
+
+private fun plainParagraphs(text: String): List<MarkdownBlock>? {
+    if (text.length !in 1..1024) return null
+    val paragraphs = text.split("\n\n", limit = MAX_PLAIN_PARAGRAPHS + 1)
+    if (paragraphs.size > MAX_PLAIN_PARAGRAPHS) return null
+    return paragraphs.map { paragraph ->
+        if (
+            paragraph.firstOrNull()?.isLetter() != true ||
+                paragraph.endsWith(' ') ||
+                paragraph.any { !it.isLetterOrDigit() && it !in " .,!?:;'’()-" }
+        )
+            return null
+        MarkdownBlock.Prose(AnnotatedString(paragraph))
+    }
+}
 
 internal class MarkdownCache(
     private val parse: suspend (String) -> List<MarkdownBlock> = ::parseMarkdown,
@@ -46,9 +65,14 @@ internal class MarkdownCache(
 
     private val entries = LinkedHashMap<String, Entry>(200, 0.75f, true)
 
+    fun cached(source: MarkdownSource): List<MarkdownBlock>? =
+        entries[source.id]?.takeIf { it.revisions == source.revisions }?.blocks
+
     suspend fun read(source: MarkdownSource): List<MarkdownBlock> {
+        cached(source)?.let {
+            return it
+        }
         val previous = entries[source.id]
-        if (previous?.revisions == source.revisions) return previous.blocks
         if (source.streaming && previous != null) delay(previous.at + 250 - now())
         val start = now()
         val blocks =

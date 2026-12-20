@@ -688,6 +688,41 @@ class ComposerRulesTest {
     }
 
     @Test
+    fun aPausedQuestionForgetsItsDraftOnDisconnectOrReplacement() = runTest {
+        open()
+        machine.play("s", Turn.QUESTION)
+        testScheduler.runCurrent()
+        fun pause() {
+            request.update(0) { Response().write("unsent", false) }
+            owner.selected.value = "other"
+            testScheduler.runCurrent()
+        }
+        pause()
+        machine.drop()
+        machine.connect()
+        owner.selected.value = "s"
+        testScheduler.runCurrent()
+        assertTrue(request.responses.single().written.empty)
+        val previous = request
+        pause()
+        machine.play("s", Turn.QUESTION)
+        val other =
+            SessionActions(
+                machine,
+                { "other" },
+                backgroundScope,
+                StandardTestDispatcher(testScheduler),
+            )
+        other.requestDetails("s", previous.summary)
+        other.answer("s", previous.summary, Answer.Dismiss)
+        owner.selected.value = "s"
+        testScheduler.runCurrent()
+        assertNotSame(previous, request)
+        assertTrue(previous.responses.isEmpty())
+        assertTrue(request.responses.single().written.empty)
+    }
+
+    @Test
     fun lostAnswerRequiresNewDetailsAndANewTap() = runTest {
         open()
         machine.play("s", Turn.QUESTION)

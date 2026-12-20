@@ -351,6 +351,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     const element = scroller.current;
     follow({ kind: "jump" });
     if (!element) return;
+    element.focus({ preventScroll: true });
     const reduced = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
     if (!reduced && typeof element.scrollTo === "function") {
       element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
@@ -384,15 +385,37 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <div className="absolute top-2 right-4 z-10 flex gap-1.5 @max-[960px]:static @max-[960px]:shrink-0 @max-[960px]:justify-end @max-[960px]:px-4 @max-[960px]:pt-2">
-        <MessageList
-          timeline={view.timeline}
-          loading={view.loadingOlder}
-          loadOlder={loadOlder}
-          now={now}
-          onOpen={goTo}
-        />
-        <ReaderControls {...reader} />
+      <div className="flex shrink-0 items-center justify-end gap-1.5 @max-[960px]:px-4 @max-[960px]:pt-2">
+        {followingShown || endInView ? null : (
+          <button
+            type="button"
+            onClick={jumpToLatest}
+            title="Jump to latest"
+            aria-label="Jump to latest"
+            aria-description={dot ? "New activity below" : undefined}
+            className="timeline-jump floating-layer relative z-10 flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-small whitespace-nowrap text-primary @min-[960px]:absolute @min-[960px]:bottom-4 @min-[960px]:left-[calc(50%+406px)] hover:bg-hover active:bg-accent-soft motion-safe:active:scale-[0.97]"
+          >
+            <ArrowDown aria-hidden className="size-3.5 stroke-[1.75]" />
+            <span data-label>Jump to latest</span>
+            {dot ? (
+              <span
+                data-new
+                aria-hidden
+                className="absolute -top-0.5 right-1 size-2 rounded-full bg-accent ring-2 ring-elevated"
+              />
+            ) : null}
+          </button>
+        )}
+        <div className="absolute top-2 right-4 z-10 flex gap-1.5 @max-[960px]:static">
+          <MessageList
+            timeline={view.timeline}
+            loading={view.loadingOlder}
+            loadOlder={loadOlder}
+            now={now}
+            onOpen={goTo}
+          />
+          <ReaderControls {...reader} />
+        </div>
       </div>
       <section
         ref={scrollerRef}
@@ -496,19 +519,6 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
         )}
       </section>
       <ReadingFollower scroller={scroller} session={session.id} leaveEnd={leaveEnd} />
-      {followingShown || endInView ? null : (
-        <button
-          type="button"
-          onClick={jumpToLatest}
-          className="floating-layer absolute bottom-4 left-1/2 flex h-7 -translate-x-1/2 items-center gap-1.5 rounded-full px-3 text-small text-primary hover:bg-hover [&_svg]:size-3.5 [&_svg]:stroke-[1.75]"
-        >
-          <ArrowDown aria-hidden />
-          Jump to latest
-          {dot ? (
-            <span data-new aria-hidden className="size-[6px] shrink-0 rounded-full bg-accent" />
-          ) : null}
-        </button>
-      )}
       <div aria-live="polite" className="sr-only">
         {said.map((entry) => (
           <p key={entry.key}>{entry.text}</p>

@@ -5,6 +5,7 @@ import {
   Bot,
   CircleHelp,
   Clock,
+  BellDot,
   Download,
   FileText,
   FolderPlus,
@@ -48,6 +49,7 @@ const steps: Record<string, LucideIcon> = {
   "palette.connection": Monitor,
   "palette.snooze": Clock,
   "session.archive": Archive,
+  "session.nextRequest": BellDot,
 };
 
 function iconFor(id: string): LucideIcon {

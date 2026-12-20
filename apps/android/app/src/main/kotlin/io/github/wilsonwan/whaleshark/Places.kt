@@ -8,20 +8,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 internal enum class Place(val label: String, val icon: ImageVector) {
@@ -32,29 +27,7 @@ internal enum class Place(val label: String, val icon: ImageVector) {
     AUTOMATIONS("Automations", LineIcons.calendarClock),
 }
 
-private val railWidths = 84.dp..128.dp
-
-/** A label in the rail keeps this much room from each of the rail's edges. */
-private val railLabelInset = 12.dp
-
-/**
- * The rail's width: room for the longest label at the text size the phone asks for, within
- * [railWidths]. Past the widest rail the labels shrink together instead.
- */
-@Composable
-internal fun railWidth(): Dp {
-    val measurer = rememberTextMeasurer()
-    val style = MaterialTheme.typography.labelMedium
-    val density = LocalDensity.current
-    return remember(style, density, measurer) {
-        val longest =
-            Place.entries.maxOf {
-                measurer.measure(it.label, style, maxLines = 1, softWrap = false).size.width
-            }
-        with(density) { longest.toDp() + railLabelInset * 2 }
-            .coerceIn(railWidths.start, railWidths.endInclusive)
-    }
-}
+internal val railWidth = 72.dp
 
 /**
  * What every tab stands in. The [listWidth] is the width of the list beside a detail, and null in a
@@ -71,62 +44,32 @@ internal class Frame(
         get() = listWidth != null
 }
 
-/**
- * The one label size for every place: the text style's size, which grows with the phone's text
- * size, until the longest label would no longer fit in [width].
- */
 @Composable
-private fun placeLabelSize(width: Dp): TextUnit {
-    val measurer = rememberTextMeasurer()
-    val style = MaterialTheme.typography.labelMedium
-    val density = LocalDensity.current
-    return remember(width, style, density, measurer) {
-        val room = with(density) { width.roundToPx() }
-        fun fits(size: TextUnit) =
-            Place.entries.all {
-                measurer
-                    .measure(it.label, style.copy(fontSize = size), maxLines = 1, softWrap = false)
-                    .size
-                    .width <= room
-            }
-        var size = style.fontSize.value
-        while (size > 6f && !fits(size.sp)) size -= 0.5f
-        size.sp
-    }
-}
-
-@Composable
-private fun PlaceItem(place: Place, frame: Frame, labelSize: TextUnit, modifier: Modifier) {
+private fun PlaceItem(place: Place, frame: Frame, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val here = place == frame.place
-    val color = if (here) colors.onSurface else colors.onSurfaceVariant
-    Column(
+    Box(
         modifier
-            .heightIn(min = 60.dp)
+            .height(touchTarget)
             .selectable(here, role = Role.Tab) { frame.go(place) }
-            .testTag("place-$place")
-            .padding(vertical = 4.dp),
-        Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
-        Alignment.CenterHorizontally,
+            .testTag("place-$place"),
+        contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.background(
+            Modifier.size(54.dp, 34.dp)
+                .background(
                     if (here) colors.surfaceContainerHighest else Color.Transparent,
                     CircleShape,
-                )
-                .size(54.dp, 30.dp),
+                ),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(place.icon, contentDescription = null, Modifier.size(iconSize), tint = color)
+            Icon(
+                place.icon,
+                contentDescription = place.label,
+                Modifier.size(iconSize),
+                tint = if (here) colors.onSurface else colors.onSurfaceVariant,
+            )
         }
-        Text(
-            place.label,
-            color = color,
-            maxLines = 1,
-            softWrap = false,
-            style = MaterialTheme.typography.labelMedium.copy(fontSize = labelSize),
-            textAlign = TextAlign.Center,
-        )
     }
 }
 
@@ -136,7 +79,7 @@ private fun PlaceItem(place: Place, frame: Frame, labelSize: TextUnit, modifier:
  */
 @Composable
 internal fun PlaceBar(frame: Frame, modifier: Modifier = Modifier) {
-    BoxWithConstraints(
+    Row(
         modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceBright)
@@ -146,40 +89,27 @@ internal fun PlaceBar(frame: Frame, modifier: Modifier = Modifier) {
                     .only(WindowInsetsSides.Bottom)
             )
             .testTag("places")
-            .padding(start = 4.dp, top = 4.dp, end = 4.dp)
+            .padding(4.dp)
     ) {
-        val places = LocalReading.current.places
-        val labelSize = placeLabelSize(maxWidth / places.size - placeLabelGap)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            for (place in places) PlaceItem(place, frame, labelSize, Modifier.weight(1f))
-        }
+        for (place in LocalReading.current.places) PlaceItem(place, frame, Modifier.weight(1f))
     }
 }
 
-private val placeLabelGap = 4.dp
-
 @Composable
 internal fun PlaceRail(frame: Frame) {
-    val width = railWidth()
     Column(
-        Modifier.width(width)
+        Modifier.width(railWidth)
             .fillMaxHeight()
             .opens(frame.sheet)
             .testTag("places")
             .verticalScroll(rememberScrollState()),
-        Arrangement.spacedBy(10.dp),
+        Arrangement.spacedBy(8.dp),
         Alignment.CenterHorizontally,
     ) {
         Box(Modifier.heightIn(min = headerHeight), contentAlignment = Alignment.Center) {
             MenuButton(frame)
         }
-        val labelSize = placeLabelSize(width - railLabelInset * 2)
-        for (place in LocalReading.current.places) PlaceItem(
-            place,
-            frame,
-            labelSize,
-            Modifier.fillMaxWidth(),
-        )
+        for (place in LocalReading.current.places) PlaceItem(place, frame, Modifier.fillMaxWidth())
     }
 }
 
@@ -204,7 +134,9 @@ internal fun TabPage(
     search: HeaderSearch? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().opens(frame.sheet)) {
+    val gestures =
+        if (frame.wide && frame.place == Place.SESSIONS) Modifier else Modifier.opens(frame.sheet)
+    Column(Modifier.fillMaxSize().then(gestures)) {
         Header(
             title,
             actions = actions,

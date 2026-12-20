@@ -1,10 +1,15 @@
 package io.github.wilsonwan.whaleshark
 
 import android.content.Context
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
 class TabBarRoutesTest {
     @Test
@@ -39,7 +44,46 @@ class TabBarRoutesTest {
     }
 }
 
+internal fun ShellFixture.assertIconTabs() {
+    for (place in Place.entries) {
+        tag("place-$place")
+            .assertHasClickAction()
+            .assertContentDescriptionEquals(place.label)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Text))
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+    }
+    tag("place-SESSIONS").assertIsSelected()
+    compose.onNodeWithText("Sessions").assertIsDisplayed()
+}
+
 class TabBarTest : ShellFixture() {
+    @Test
+    @Config(qualifiers = "w400dp-h900dp-mdpi")
+    fun theBarHasEqualWidthIconTabs() = runTest {
+        openList()
+        assertIconTabs()
+        val widths = Place.entries.map { tag("place-$it").fetchSemanticsNode().boundsInRoot.width }
+        assertTrue(widths.max() - widths.min() <= 1f)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h700dp-420dpi")
+    fun aNarrowBarKeepsItsAccessibleNamesWhenReorderedAtLargeText() = runTest {
+        RuntimeEnvironment.setFontScale(2f)
+        compose.activityRule.scenario.recreate()
+        openList()
+        val bar = tag("places").fetchSemanticsNode().boundsInRoot
+        fun tab(place: Place) = tag("place-$place").fetchSemanticsNode().boundsInRoot
+        assertIconTabs()
+        assertTrue(tab(Place.USAGE).right <= tab(Place.AUTOMATIONS).left)
+        compose.runOnIdle { app.reading.move(Place.AUTOMATIONS, -1) }
+        assertIconTabs()
+        assertTrue(tab(Place.AUTOMATIONS).right <= tab(Place.USAGE).left)
+        assertEquals(bar.height, tag("places").fetchSemanticsNode().boundsInRoot.height, 0f)
+    }
+
     @Test
     fun aSessionSitsAboveTheBarUntilItIsFullScreen() = runTest {
         openList()

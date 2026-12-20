@@ -32,7 +32,7 @@ test("collapsed rows count descendants across sections and expose only the reque
   const a = row("a");
   expect(row("e")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Session d,/ })).toBeNull();
-  expect(within(a).getByText("Needs you")).toBeTruthy();
+  expect(within(a).getByText("Approval")).toBeTruthy();
   expect(screen.getByLabelText("2 subagents running")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Session b,/ })).toBeNull();
   expect(button("Show subagents of Session a").getAttribute("aria-expanded")).toBe("false");
@@ -69,8 +69,8 @@ test("a done parent shows one state while a subagent needs the person, and stays
   const icons = () =>
     [...row("a").querySelectorAll<SVGElement>("[data-icon]")].map((icon) => icon.dataset.icon);
   const oneState = () => {
-    const shown = within(row("a")).getByText("Needs you");
-    expect(shown.title).toBe(`A subagent needs you. This session: ${text}`);
+    const shown = within(row("a")).getByText("Approval");
+    expect(shown.title).toBe(`A subagent needs you: Approval. This session: ${text}`);
     expect(icons()).toEqual(["needs-you"]);
     const description = document.getElementById(row("a").getAttribute("aria-describedby")!);
     expect(description!.textContent).toContain(shown.title);
@@ -81,9 +81,42 @@ test("a done parent shows one state while a subagent needs the person, and stays
   expect(screen.getByLabelText("2 subagents running")).toBeTruthy();
   fireEvent.click(button("Show subagents of Session a"));
   oneState();
-  expect(within(row("b")).getByText("Needs you")).toBeTruthy();
+  expect(within(row("b")).getByText("Approval")).toBeTruthy();
   act(() => source.put({ sessions: [session("d", { parent: "b", state: "working" })] }));
   expect(icons()).toEqual([state]);
+});
+
+test("Next request opens the oldest nested wait without expanding siblings or hiding the parent's own request", async () => {
+  const approval = approvalRequest();
+  const question = questionRequest();
+  const { user, source } = startApp({
+    sessions: [
+      needing("a", "approval", T0, {}, approval),
+      child,
+      grand,
+      needing("d", "question", T0 - minute, { parent: "b" }, question),
+    ],
+    timelines: { a: [openItem(approval)], d: [openItem(question)] },
+  });
+  const answer = vi.spyOn(source, "answer");
+  const parent = within(row("a")).getByText("Approval");
+  expect(parent.title).toBe("A subagent needs you: Question. This session: Needs you: Approval");
+  expect(row("a").getAttribute("aria-label")).toContain("Needs you: Approval");
+  expect(screen.queryByRole("button", { name: /^Session d,/ })).toBeNull();
+  const next = screen.getByRole("button", {
+    name: "Next request",
+    description: "2 sessions waiting",
+  });
+  act(() => next.focus());
+  await user.keyboard("{Enter}");
+  expect(row("d").getAttribute("aria-current")).toBe("page");
+  expect(row("d").tabIndex).toBe(0);
+  expect(screen.queryByRole("button", { name: /^Session c,/ })).toBeNull();
+  expect(button("Show subagents of Session a").getAttribute("aria-expanded")).toBe("false");
+  expect(
+    screen.getByRole("button", { name: "Next request", description: "1 other session waiting" }),
+  ).toBeTruthy();
+  expect(answer).not.toHaveBeenCalled();
 });
 
 test("missing and cyclic parents leave each row reachable under muted context", async () => {

@@ -29,6 +29,32 @@ class ComposerTest : ConversationFixture() {
         get() = tag("stop")
 
     @Test
+    fun theSessionComposerReturnsToOneRowWhenFocusLeaves() = runTest {
+        open(0) {
+            drop()
+            features = listOf("dictation")
+            connect()
+        }
+        val mic = tag("dictate")
+        message.assertIsNotFocused()
+        tag("model").assertDoesNotExist()
+        val field = message.getUnclippedBoundsInRoot()
+        val control = mic.assertIsDisplayed().getUnclippedBoundsInRoot()
+        val arrow = send.getUnclippedBoundsInRoot()
+        assertEquals(field.bottom - 4.dp, control.bottom)
+        assertEquals(arrow.left, control.right)
+        assertEquals(arrow.top, control.top)
+        message.performClick().assertIsFocused()
+        tag("model").assertIsDisplayed()
+        assertTrue(mic.getUnclippedBoundsInRoot().top >= message.getUnclippedBoundsInRoot().bottom)
+        compose.runOnIdle { focusManager.clearFocus() }
+        message.assertIsNotFocused()
+        tag("model").assertDoesNotExist()
+        assertEquals(field, message.getUnclippedBoundsInRoot())
+        assertEquals(control, mic.getUnclippedBoundsInRoot())
+    }
+
+    @Test
     fun anOverlongEditKeepsThePreviousEditInTheSameFrame() = runTest {
         open(0)
         val edit = message.fetchSemanticsNode().config[SemanticsActions.SetText].action!!

@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -39,14 +40,29 @@ internal val headerHeight = 68.dp
 private val panelCorner = 28.dp
 private val innerCorner = CornerSize(10.dp)
 
-internal class HeaderAction(
-    val icon: ImageVector,
-    val label: String,
-    val tag: String,
-    val enabled: Boolean = true,
-    val active: Boolean = false,
-    val onClick: () -> Unit,
-)
+internal class HeaderAction(val key: Any, val button: @Composable (Shape) -> Unit) {
+    constructor(
+        icon: ImageVector,
+        label: String,
+        tag: String,
+        enabled: Boolean = true,
+        active: Boolean = false,
+        onClick: () -> Unit,
+    ) : this(
+        tag,
+        { shape ->
+            RoundAction(
+                icon,
+                label,
+                tag,
+                enabled = enabled,
+                active = active,
+                shape = shape,
+                onClick = onClick,
+            )
+        },
+    )
+}
 
 /** A search that takes the place of the title. The [text] is only what it starts with. */
 internal class HeaderSearch(
@@ -57,6 +73,32 @@ internal class HeaderSearch(
     val submit: () -> Unit = {},
     val close: () -> Unit,
 )
+
+internal val LocalStaticHeader = staticCompositionLocalOf { false }
+
+@Composable
+internal fun HeaderSurface(
+    onClick: () -> Unit,
+    modifier: Modifier,
+    interaction: Modifier,
+    enabled: Boolean,
+    shape: Shape,
+    color: Color,
+    contentColor: Color,
+    content: @Composable () -> Unit,
+) {
+    if (LocalStaticHeader.current) Surface(modifier, shape, color, contentColor, content = content)
+    else
+        Surface(
+            onClick,
+            modifier.then(interaction),
+            enabled,
+            shape,
+            color,
+            contentColor,
+            content = content,
+        )
+}
 
 /** The [state] is also a dot on the button. */
 @Composable
@@ -74,10 +116,12 @@ internal fun RoundAction(
 ) {
     val colors = MaterialTheme.colorScheme
     Box(modifier) {
-        Surface(
+        HeaderSurface(
             onClick,
-            Modifier.size(touchTarget)
-                .then(if (focus == null) Modifier else Modifier.focusRequester(focus).focusable())
+            Modifier.size(touchTarget),
+            Modifier.then(
+                    if (focus == null) Modifier else Modifier.focusRequester(focus).focusable()
+                )
                 .testTag(tag)
                 .semantics {
                     contentDescription = label
@@ -121,15 +165,7 @@ private fun HeaderActions(actions: List<HeaderAction>, menu: (@Composable (Shape
             bottomEnd = if (index == last) CircleShape.bottomEnd else innerCorner,
         )
     Row(Modifier, Arrangement.spacedBy(2.dp)) {
-        for ((index, action) in actions.withIndex()) RoundAction(
-            action.icon,
-            action.label,
-            action.tag,
-            enabled = action.enabled,
-            active = action.active,
-            shape = shape(index),
-            onClick = action.onClick,
-        )
+        for ((index, action) in actions.withIndex()) key(action.key) { action.button(shape(index)) }
         menu?.invoke(shape(last))
     }
 }
@@ -145,12 +181,13 @@ internal fun Header(
     leading: (@Composable () -> Unit)? = null,
     detail: (@Composable () -> Unit)? = null,
     menuFocus: FocusRequester? = null,
+    compactActions: Boolean = false,
 ) {
     Row(
         Modifier.fillMaxWidth()
             .heightIn(min = headerHeight)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        Arrangement.spacedBy(8.dp),
+            .padding(horizontal = if (compactActions) 6.dp else 12.dp, vertical = 8.dp),
+        Arrangement.spacedBy(if (compactActions) 4.dp else 8.dp),
         Alignment.CenterVertically,
     ) {
         if (search != null) SearchField(search, Modifier.weight(1f))
@@ -161,7 +198,7 @@ internal fun Header(
                 ProvideTextStyle(MaterialTheme.typography.titleLarge) {
                     ConnectionIcon(icon, Modifier.padding(start = 4.dp))
                 }
-            Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+            Column(Modifier.weight(1f).padding(horizontal = if (compactActions) 2.dp else 4.dp)) {
                 Text(
                     title.orEmpty(),
                     if (title == null) Modifier else Modifier.semantics { heading() },
@@ -260,7 +297,7 @@ private fun HeaderMenu(
             open = true
         }
         RoundMenu(open, { open = false }) {
-            for (entry in menu) {
+            for (entry in menu) key(entry.tag) {
                 if (entry.divided) HorizontalDivider(Modifier.padding(vertical = 4.dp))
                 MenuItem(
                     entry.label,
@@ -365,10 +402,23 @@ internal fun Page(
     search: HeaderSearch? = null,
     detail: (@Composable () -> Unit)? = null,
     menuFocus: FocusRequester? = null,
+    compactActions: Boolean = false,
+    leading: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier.fillMaxSize()) {
-        Header(title, back, menu, icon, actions, search, detail = detail, menuFocus = menuFocus)
+        Header(
+            title,
+            back,
+            menu,
+            icon,
+            actions,
+            search,
+            detail = detail,
+            leading = leading,
+            menuFocus = menuFocus,
+            compactActions = compactActions,
+        )
         Panel(content = content)
     }
 }
