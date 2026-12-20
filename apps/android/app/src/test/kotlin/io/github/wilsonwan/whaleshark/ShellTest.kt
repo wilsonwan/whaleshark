@@ -875,7 +875,16 @@ class ShellTest : ShellFixture() {
 
     private fun wideSession() = runTest {
         val fake = openList()
+        tag("session-s1").assertIsNotSelected()
+        tag("session-s2").assertIsNotSelected()
+        tag("new-project").assertIsDisplayed()
+        tag("new-session").assertDoesNotExist()
+        val composer = tag("start-composer")
+        assertTrue(
+            tag("home").getUnclippedBoundsInRoot().right <= composer.getUnclippedBoundsInRoot().left
+        )
         tap("session-s1")
+        composer.assertDoesNotExist()
         tag("session-s1")
             .assertIsSelected()
             .assertHasClickAction()
@@ -893,6 +902,7 @@ class ShellTest : ShellFixture() {
         tag("back").assertDoesNotExist()
         systemBack()
         tag("home").assertIsDisplayed()
+        composer.assertIsDisplayed()
         tag("conversation").assertDoesNotExist()
         testScheduler.runCurrent()
         assertEquals(
@@ -904,6 +914,64 @@ class ShellTest : ShellFixture() {
             ),
             fake.timelineCalls(),
         )
+    }
+
+    @Test
+    @Config(qualifiers = "w600dp-h900dp")
+    fun newSessionClearsTheSelectionAndKeepsTheListVisible() = runTest {
+        openList()
+        tap("session-s1")
+        tap("new-session")
+        tag("session-s1").assertIsNotSelected()
+        tag("conversation").assertDoesNotExist()
+        tag("start-composer").assertIsDisplayed()
+        tag("message").assertIsFocused()
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h900dp")
+    fun focusingTheWideComposerKeepsTheProjectChosenBeforeTyping() = runTest {
+        val fake = openList()
+        fake.change(FakeMachine.project("other", "Other", "/other"))
+        testScheduler.runCurrent()
+        tag("message").assertIsNotFocused()
+        tap("new-project")
+        tap("new-project-other")
+        tap("message")
+        tag("message").assertIsFocused()
+        tag("new-project").assertContentDescriptionEquals("Project: Other")
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h900dp")
+    fun wideComposerAppearsAsProjectsArriveAcrossConnections() = runTest {
+        val entries =
+            listOf("one", "two").map { id ->
+                MachineEntry(id, id, "sam", listOf(Address("$id.example", 22)))
+            }
+        val servers = entries.associate { it.id to FakeMachine(backgroundScope, emptyList()) }
+        app.sessions = { connection, project ->
+            MachineSessions(
+                servers.getValue(connection.entry.id),
+                connection.entry.name,
+                backgroundScope,
+                project,
+                StandardTestDispatcher(testScheduler),
+                clock = testScheduler.timeSource,
+            )
+        }
+        for (server in servers.values) server.connect()
+        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(entries)
+        shell.load()
+        awaitTag("home")
+        tag("start-composer").assertDoesNotExist()
+        servers.getValue("two").change(FakeMachine.project())
+        testScheduler.runCurrent()
+        awaitTag("new-project")
+        tag("new-project").assertContentDescriptionEquals("Project: Demo")
+        tag("message").assertIsNotFocused().performClick()
+        tag("message").assertIsFocused()
+        tag("model").assertIsDisplayed()
     }
 
     @Test @Config(qualifiers = "w600dp-h900dp") fun sessionAt600() = wideSession()

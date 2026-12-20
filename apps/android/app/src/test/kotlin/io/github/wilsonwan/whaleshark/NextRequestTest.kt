@@ -32,15 +32,15 @@ class NextRequestTest : ShellFixture() {
 
     @Test
     @Config(qualifiers = "w736dp-h900dp")
-    fun wideHintFollowsNewConnectionsAndOpensTheOldestWaitingSession() = runTest {
+    fun wideComposerFollowsNewConnectionsAndOpensTheOldestWaitingSession() = runTest {
         val empty = compose.onNodeWithText("Your sessions appear here once a connection works.")
-        val choose = compose.onNodeWithText("Choose a session to read it here.")
+        val composer = tag("start-composer")
         empty.assertIsDisplayed()
         next.assertDoesNotExist()
         val fake = openList()
         flush()
         empty.assertDoesNotExist()
-        choose.assertIsDisplayed()
+        composer.assertIsDisplayed()
         next.assertDoesNotExist()
         fake.play("s1", Turn.TOOL)
         fake.play("s1", Turn.TRUST)
@@ -57,7 +57,7 @@ class NextRequestTest : ShellFixture() {
         next.assert(hasStateDescription("1 other session waiting"))
         systemBack()
         flush()
-        choose.assertIsDisplayed()
+        composer.assertIsDisplayed()
         next.assertTextEquals("Next request")
         fake.drop()
         flush()

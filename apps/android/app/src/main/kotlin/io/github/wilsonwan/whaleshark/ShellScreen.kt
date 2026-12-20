@@ -409,7 +409,8 @@ internal fun ShellScreen(shell: Shell) {
                             (composing || it.sessions?.newSession?.draft?.empty == false)
                     }
                     val starting = drafting ?: startingMachine(all, only, selected)
-                    val form = starting?.sessions?.newSession.takeIf { composing }
+                    val showStart = wide && bare() && opened == null && pending == null
+                    val form = starting?.sessions?.newSession.takeIf { composing || showStart }
                     if (form != null) {
                         RetainedEffect(form) {
                             form.restore(starting?.project?.value)
@@ -417,11 +418,12 @@ internal fun ShellScreen(shell: Shell) {
                         }
                     }
                     fun compose(machine: Machine) {
+                        pending = null
                         composingOn = machine.entry.id
                         pages = emptyList()
                         place = Place.SESSIONS
                         over = null
-                        if (!wide) session = null
+                        session = null
                         composing = true
                     }
                     if (activity != null)
@@ -494,6 +496,52 @@ internal fun ShellScreen(shell: Shell) {
                             else open(id)
                         }
                     }
+                    val starter =
+                        starting?.sessions?.let { own ->
+                            fun open() {
+                                if (!own.newSession.shown)
+                                    own.newSession.open(starting.project.value)
+                                compose(starting)
+                            }
+                            Starter(
+                                composing,
+                                { if (it) open() else composing = false },
+                            ) { room ->
+                                key(own) {
+                                    StartComposer(
+                                        starting,
+                                        own,
+                                        all.filter { it.sessions != null },
+                                        room,
+                                        StartActions(
+                                            { other, project ->
+                                                other.sessions
+                                                    ?.newSession
+                                                    ?.takeOver(
+                                                        own.newSession,
+                                                        starting.name,
+                                                        project,
+                                                    )
+                                                compose(other)
+                                            },
+                                            { show("projects", connection = starting.entry.id) },
+                                            {
+                                                selected = starting.entry.id
+                                                session = null
+                                                composingOn = starting.entry.id
+                                                composing = false
+                                                over = STARTING
+                                            },
+                                            { composing = false },
+                                            ::open,
+                                        ),
+                                        composing,
+                                        wide,
+                                    )
+                                }
+                            }
+                        }
+                    val latestStarter = rememberUpdatedState(starter)
                     val gettingStarted = showsGettingStarted(all)
                     val home: @Composable (Frame) -> Unit = { homeFrame ->
                         val showing = archived
@@ -566,54 +614,11 @@ internal fun ShellScreen(shell: Shell) {
                                     },
                                     archives = { find(it)?.sessions?.archives?.open() },
                                     addProject = { show("projects", connection = it) },
-                                    start =
-                                        starting?.sessions?.let { own ->
-                                            Starter(
-                                                own.newSession.draft,
-                                                own.newSession.failure.takeUnless { composing },
-                                                composing,
-                                                { open ->
-                                                    if (open) {
-                                                        own.newSession.open(starting.project.value)
-                                                        compose(starting)
-                                                    } else composing = false
-                                                },
-                                            ) { room ->
-                                                key(own) {
-                                                    StartComposer(
-                                                        starting,
-                                                        own,
-                                                        all.filter { it.sessions != null },
-                                                        room,
-                                                        StartActions(
-                                                            { other, project ->
-                                                                other.sessions
-                                                                    ?.newSession
-                                                                    ?.takeOver(
-                                                                        own.newSession,
-                                                                        starting.name,
-                                                                        project,
-                                                                    )
-                                                                compose(other)
-                                                            },
-                                                            {
-                                                                show(
-                                                                    "projects",
-                                                                    connection = starting.entry.id,
-                                                                )
-                                                            },
-                                                            {
-                                                                selected = starting.entry.id
-                                                                session = null
-                                                                composing = false
-                                                                over = STARTING
-                                                            },
-                                                            { composing = false },
-                                                        ),
-                                                    )
-                                                }
-                                            }
-                                        },
+                                    start = starter.takeUnless { wide },
+                                    newSession =
+                                        if (wide && opened != null && starter != null)
+                                            ({ starter.toggle(true) })
+                                        else null,
                                 ),
                                 opening = pending != null,
                                 notice = {
@@ -886,6 +891,7 @@ internal fun ShellScreen(shell: Shell) {
                                                     )
                                             ) {
                                                 val current = machine
+                                                val currentStarter = latestStarter.value
                                                 val subjected = about
                                                 val conversation =
                                                     if (route.startsWith("session/"))
@@ -918,7 +924,13 @@ internal fun ShellScreen(shell: Shell) {
                                                         )
                                                     route == "home" ||
                                                         route.startsWith("archive/") ->
-                                                        if (wide)
+                                                        if (
+                                                            wide &&
+                                                                currentStarter != null &&
+                                                                pending == null
+                                                        )
+                                                            StartPane(currentStarter, nextRequest)
+                                                        else if (wide)
                                                             HomeHint(
                                                                 everyMachine.isEmpty(),
                                                                 nextRequest.takeIf {
@@ -1163,6 +1175,15 @@ internal fun ShellScreen(shell: Shell) {
             if (all != null) dialogs.Show(shell, all)
             all?.find { it.entry.id == identified }?.let { IdentitySheet(it) { identified = null } }
             PromptDialogs(shell.prompts)
+        }
+    }
+}
+
+@Composable
+private fun StartPane(starter: Starter, next: HeaderAction?) {
+    Page("New session", null, actions = listOfNotNull(next)) {
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            starter.open(maxHeight)
         }
     }
 }
