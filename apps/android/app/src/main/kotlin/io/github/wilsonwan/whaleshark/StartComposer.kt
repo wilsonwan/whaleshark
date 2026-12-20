@@ -183,6 +183,7 @@ internal fun StartComposer(
             room,
             enabled = !busy,
             attachable = agent?.files == true || agent?.images == true,
+            open = true,
             dictate = connection?.takeIf { "dictation" in it.features },
             busy = busy,
             focus = focus,

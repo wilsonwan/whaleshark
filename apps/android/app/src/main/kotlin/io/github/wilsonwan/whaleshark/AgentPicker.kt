@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -108,11 +109,15 @@ internal class Running(choices: AgentChoices) {
 
 /** Names the agent by its mark, with the model and the thinking level. */
 @Composable
-internal fun ModelButton(choices: AgentChoices) {
+internal fun ModelButton(
+    choices: AgentChoices,
+    modifier: Modifier = Modifier,
+    sheet: MutableState<Boolean> = rememberSaveable { mutableStateOf(false) },
+) {
     val colors = MaterialTheme.colorScheme
     val running = Running(choices)
     val agent = choices.agent
-    var open by rememberSaveable { mutableStateOf(false) }
+    var open by sheet
     val enabled =
         if (choices.starting) !choices.busy && choices.agents.isNotEmpty()
         else
@@ -122,7 +127,8 @@ internal fun ModelButton(choices: AgentChoices) {
     val name = running.name ?: "No agent"
     val fast = choices.choice.fast
     Row(
-        Modifier.clip(CircleShape)
+        modifier
+            .clip(CircleShape)
             .clickable(enabled, role = Role.Button) { open = true }
             .testTag("model")
             .clearAndSetSemantics {

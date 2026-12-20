@@ -56,7 +56,9 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -69,8 +71,10 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
@@ -78,7 +82,17 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
-private val boxShape = RoundedCornerShape(28.dp)
+internal val messageBoxShape = RoundedCornerShape(28.dp)
+internal val messageControlPadding = 4.dp
+
+internal fun Modifier.messageBoxPadding(expanded: Boolean) =
+    fillMaxWidth()
+        .padding(
+            start = 12.dp,
+            top = 8.dp,
+            end = 12.dp,
+            bottom = if (expanded) 8.dp else 4.dp,
+        )
 
 /** A text longer than this part of the window, or of the pane above the keyboard, scrolls. */
 private const val WINDOW_SHARE = 1f / 3
@@ -98,8 +112,9 @@ internal fun Notices(room: Dp, content: @Composable ColumnScope.() -> Unit) {
 }
 
 /**
- * The [room] is the height of the pane the box stands in. While the owner dictates, the row under
- * the text holds the recording. A [prediction] takes the place of the [placeholder].
+ * The [room] is the height of the pane the box stands in. An [open] box has its controls in a row
+ * under the text, with [middle] between them, and a closed one is a single row. While the owner
+ * dictates, the row holds the recording. A [prediction] takes the place of the [placeholder].
  */
 @Composable
 internal fun MessageBox(
@@ -108,6 +123,7 @@ internal fun MessageBox(
     room: Dp,
     enabled: Boolean,
     attachable: Boolean,
+    open: Boolean,
     dictate: Connected?,
     modifier: Modifier = Modifier,
     busy: Boolean = false,
@@ -119,12 +135,13 @@ internal fun MessageBox(
 ) {
     val input = owner.input
     val recording = owner.dictating
+    val grown = open || recording
     val colors = MaterialTheme.colorScheme
     val window = LocalWindowInfo.current.containerSize.height
     val limit = with(LocalDensity.current) { window.toDp() } * WINDOW_SHARE
     Surface(
-        modifier.fillMaxWidth().padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 8.dp),
-        shape = boxShape,
+        modifier.messageBoxPadding(grown),
+        shape = messageBoxShape,
         color = colors.surfaceContainer,
         border =
             BorderStroke(
@@ -134,31 +151,64 @@ internal fun MessageBox(
     ) {
         Column {
             DraftAttachments(input, input.draft, busy || recording)
-            DraftField(
-                input,
-                Modifier.fillMaxWidth().heightIn(max = minOf(limit, room * PANE_SHARE)),
-                enabled,
-                if (recording) owner.listening() else placeholder,
-                recording,
-                focus,
-                left,
-                prediction.takeUnless { recording },
-            )
-            Row(
-                Modifier.fillMaxWidth().padding(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (recording) CancelDictation(owner) else Attachments(input, attachable, busy)
-                Spacer(Modifier.width(8.dp))
-                if (recording) RecordingLevel(owner, Modifier.weight(1f))
-                else
-                    Row(
-                        Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        content = middle,
-                    )
-                if (dictate != null) Dictate(owner, dictate)
-                if (!recording) actions()
+            Layout({
+                DraftField(
+                    input,
+                    Modifier.heightIn(max = minOf(limit, room * PANE_SHARE))
+                        .then(if (grown) Modifier else Modifier.widen(12.dp)),
+                    enabled,
+                    if (recording) owner.listening() else placeholder,
+                    recording,
+                    focus,
+                    left,
+                    prediction.takeUnless { recording },
+                )
+                Box(Modifier.padding(messageControlPadding).zIndex(1f)) {
+                    if (recording) CancelDictation(owner) else Attachments(input, attachable, busy)
+                }
+                Row(
+                    Modifier.padding(messageControlPadding).zIndex(1f),
+                    Arrangement.End,
+                    Alignment.CenterVertically,
+                ) {
+                    if (recording) RecordingLevel(owner, Modifier.weight(1f))
+                    else if (grown)
+                        Row(
+                            Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            content = middle,
+                        )
+                    if (dictate != null) Dictate(owner, dictate)
+                    if (!recording) actions()
+                }
+            }) { (field, start, end), constraints ->
+                val width = constraints.maxWidth
+                val loose = Constraints(maxWidth = width)
+                val lead = start.measure(loose)
+                if (grown) {
+                    val text = field.measure(Constraints.fixedWidth(width))
+                    val rest = end.measure(Constraints.fixedWidth(width - lead.width))
+                    val row = maxOf(lead.height, rest.height)
+                    layout(width, text.height + row) {
+                        text.place(0, 0)
+                        lead.place(0, text.height)
+                        rest.place(lead.width, text.height)
+                    }
+                } else {
+                    val rest = end.measure(loose)
+                    val text =
+                        field.measure(
+                            Constraints.fixedWidth(
+                                (width - lead.width - rest.width).coerceAtLeast(0)
+                            )
+                        )
+                    val height = maxOf(text.height, lead.height, rest.height)
+                    layout(width, height) {
+                        lead.place(0, height - lead.height)
+                        text.place(lead.width, height - text.height)
+                        rest.place(lead.width + text.width, height - rest.height)
+                    }
+                }
             }
         }
     }
@@ -178,6 +228,19 @@ private fun Attachments(input: MessageInput, attachable: Boolean, busy: Boolean)
         }
     else if (attachable) IconAction(LineIcons.plus, ATTACH, "attach-off", enabled = false) {}
     else Spacer(Modifier.width(4.dp))
+}
+
+/** Lets the fixed inner padding of a text field reach under what stands beside it. */
+private fun Modifier.widen(by: Dp) = layout { measurable, constraints ->
+    val extra = by.roundToPx()
+    val field =
+        measurable.measure(
+            constraints.copy(
+                minWidth = constraints.maxWidth + 2 * extra,
+                maxWidth = constraints.maxWidth + 2 * extra,
+            )
+        )
+    layout(constraints.maxWidth, field.height) { field.place(-extra, 0) }
 }
 
 /** Folding the phone also takes the keyboard away, shortly before it starts the activity anew. */

@@ -12,7 +12,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -308,40 +307,38 @@ private fun StartBox(start: Starter) {
         Box(Modifier.padding(horizontal = 24.dp)) { MessageLine(start.failure) }
     Surface(
         { start.toggle(true) },
-        Modifier.fillMaxWidth()
-            .padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 4.dp)
-            .testTag("new-session")
-            .clearAndSetSemantics {
-                contentDescription = START
-                if (text.isNotEmpty()) stateDescription = text
-                role = Role.Button
-            },
-        shape = RoundedCornerShape(28.dp),
+        Modifier.messageBoxPadding(expanded = false).testTag("new-session").clearAndSetSemantics {
+            contentDescription = START
+            if (text.isNotEmpty()) stateDescription = text
+            role = Role.Button
+        },
+        shape = messageBoxShape,
         color = colors.surfaceContainer,
         contentColor = colors.onSurface,
         border = BorderStroke(1.dp, colors.outlineVariant),
     ) {
         Row(
-            Modifier.heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 4.dp),
-            Arrangement.spacedBy(10.dp),
-            Alignment.CenterVertically,
+            Modifier.padding(messageControlPadding),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                LineIcons.plus,
-                contentDescription = null,
-                Modifier.padding(horizontal = 6.dp).size(iconSize),
-            )
+            Box(Modifier.size(touchTarget), contentAlignment = Alignment.Center) {
+                Icon(LineIcons.plus, contentDescription = null, Modifier.size(iconSize))
+            }
             Text(
                 text.ifEmpty { START },
-                Modifier.weight(1f),
+                Modifier.weight(1f).padding(horizontal = 8.dp),
                 color = if (text.isEmpty()) colors.onSurfaceVariant else colors.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyLarge,
             )
-            Icon(LineIcons.mic, contentDescription = null, Modifier.size(iconSize))
-            Disc(enabled = false) {
-                Icon(LineIcons.arrowUp, contentDescription = null, Modifier.size(20.dp))
+            Box(Modifier.size(touchTarget), contentAlignment = Alignment.Center) {
+                MicrophoneIcon(enabled = true)
+            }
+            Box(Modifier.size(touchTarget), contentAlignment = Alignment.Center) {
+                Disc(enabled = false) {
+                    Icon(LineIcons.arrowUp, contentDescription = null, Modifier.size(20.dp))
+                }
             }
         }
     }

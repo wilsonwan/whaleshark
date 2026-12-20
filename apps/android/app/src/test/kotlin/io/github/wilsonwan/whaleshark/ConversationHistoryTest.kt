@@ -3,6 +3,8 @@ package io.github.wilsonwan.whaleshark
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -35,6 +37,7 @@ import org.robolectric.annotation.GraphicsMode
 abstract class ConversationFixture {
     @get:Rule val compose = ConversationClock.rule()
     internal lateinit var sessions: MachineSessions
+    internal lateinit var focusManager: FocusManager
     internal val visible = mutableStateOf(true)
 
     @Before
@@ -76,6 +79,7 @@ abstract class ConversationFixture {
         compose.runOnUiThread {
             activity.setContent {
                 WhalesharkTheme {
+                    focusManager = LocalFocusManager.current
                     val snapshot by machine.directory.snapshot.collectAsState()
                     val state by machine.state.collectAsState()
                     val holder = rememberSaveableStateHolder()

@@ -110,7 +110,7 @@ internal fun Dictate(owner: Dictated, connection: Connected) {
     }
     val click by rememberUpdatedState { if (enabled) press() }
     Box(
-        Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+        Modifier.sizeIn(minWidth = touchTarget, minHeight = touchTarget)
             .testTag("dictate")
             .semantics {
                 role = Role.Button
@@ -143,15 +143,7 @@ internal fun Dictate(owner: Dictated, connection: Connected) {
             Disc(enabled) {
                 Icon(LineIcons.check, contentDescription = null, Modifier.size(20.dp))
             }
-        else {
-            val color = MaterialTheme.colorScheme.onSurfaceVariant
-            Icon(
-                LineIcons.mic,
-                contentDescription = null,
-                Modifier.size(iconSize),
-                tint = if (enabled) color else color.copy(alpha = MUTED_MIC),
-            )
-        }
+        else MicrophoneIcon(enabled)
     }
     if (denied) {
         AlertDialog(
@@ -171,6 +163,17 @@ internal fun Dictate(owner: Dictated, connection: Connected) {
             },
         )
     }
+}
+
+@Composable
+internal fun MicrophoneIcon(enabled: Boolean) {
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    Icon(
+        LineIcons.mic,
+        contentDescription = null,
+        Modifier.size(iconSize),
+        tint = if (enabled) color else color.copy(alpha = MUTED_MIC),
+    )
 }
 
 /** What the empty box says while it takes dictated text. */
