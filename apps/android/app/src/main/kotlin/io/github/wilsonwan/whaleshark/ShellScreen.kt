@@ -831,8 +831,7 @@ internal fun ShellScreen(shell: Shell) {
                                     if (wide) PlaceRail(frame)
                                     if (sessionList && split.mounted)
                                         Box(
-                                            split
-                                                .pane(Modifier)
+                                            Modifier.sessionListPane(split)
                                                 .opens(sheet) { split.hidden = true }
                                                 .padding(end = paneGap * 2)
                                         ) {

@@ -66,8 +66,12 @@ internal class SessionSplit(
     var releases by mutableIntStateOf(0)
         private set
 
-    private var content by mutableStateOf(preferred)
-    private var visible by mutableStateOf(if (hidden) 0.dp else preferred)
+    var content by mutableStateOf(preferred)
+        private set
+
+    var visible by mutableStateOf(if (hidden) 0.dp else preferred)
+        private set
+
     val mounted by derivedStateOf { visible > 0.dp || !hidden || dragging }
     val compact by derivedStateOf { window - railWidth - visible < 360.dp }
 
@@ -104,15 +108,15 @@ internal class SessionSplit(
     }
 
     fun offset() = railWidth + visible - paneGap
-
-    fun pane(modifier: Modifier) =
-        modifier.clipToBounds().layout { child, constraints ->
-            val full = content.roundToPx()
-            val width = visible.roundToPx()
-            val pane = child.measure(constraints.copy(minWidth = full, maxWidth = full))
-            layout(width, pane.height) { pane.placeRelative(width - full, 0) }
-        }
 }
+
+internal fun Modifier.sessionListPane(split: SessionSplit) =
+    clipToBounds().layout { child, constraints ->
+        val full = split.content.roundToPx()
+        val width = split.visible.roundToPx()
+        val pane = child.measure(constraints.copy(minWidth = full, maxWidth = full))
+        layout(width, pane.height) { pane.placeRelative(width - full, 0) }
+    }
 
 @Composable
 internal fun BoxScope.SessionGrip(split: SessionSplit) {
