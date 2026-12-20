@@ -55,7 +55,7 @@ class HomePaneTest : ShellFixture() {
                             { filter.value = it },
                             { events += "archives $it" },
                             { events += "add $it" },
-                            Starter(Draft(), null, false, { events += "start $it" }) {},
+                            Starter(false, { events += "start $it" }) {},
                         ),
                         currentTime = { now },
                     )

@@ -82,10 +82,10 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
-internal val messageBoxShape = RoundedCornerShape(28.dp)
-internal val messageControlPadding = 4.dp
+private val messageBoxShape = RoundedCornerShape(28.dp)
+private val messageControlPadding = 4.dp
 
-internal fun Modifier.messageBoxPadding(expanded: Boolean) =
+private fun Modifier.messageBoxPadding(expanded: Boolean) =
     fillMaxWidth()
         .padding(
             start = 12.dp,
@@ -130,6 +130,8 @@ internal fun MessageBox(
     focus: FocusRequester = remember { FocusRequester() },
     left: (() -> Unit)? = null,
     prediction: Prediction? = null,
+    activate: (() -> Unit)? = null,
+    launcher: Boolean = false,
     middle: @Composable RowScope.() -> Unit = {},
     actions: @Composable RowScope.() -> Unit,
 ) {
@@ -158,13 +160,16 @@ internal fun MessageBox(
                         .then(if (grown) Modifier else Modifier.widen(12.dp)),
                     enabled,
                     if (recording) owner.listening() else placeholder,
-                    recording,
+                    recording || (launcher && busy),
                     focus,
                     left,
                     prediction.takeUnless { recording },
+                    activate,
+                    launcher,
                 )
                 Box(Modifier.padding(messageControlPadding).zIndex(1f)) {
-                    if (recording) CancelDictation(owner) else Attachments(input, attachable, busy)
+                    if (recording) CancelDictation(owner)
+                    else Attachments(input, attachable, busy, activate.takeIf { launcher })
                 }
                 Row(
                     Modifier.padding(messageControlPadding).zIndex(1f),
@@ -178,7 +183,7 @@ internal fun MessageBox(
                             verticalAlignment = Alignment.CenterVertically,
                             content = middle,
                         )
-                    if (dictate != null) Dictate(owner, dictate)
+                    if (dictate != null) Dictate(owner, dictate, activate)
                     if (!recording) actions()
                 }
             }) { (field, start, end), constraints ->
@@ -215,14 +220,27 @@ internal fun MessageBox(
 }
 
 @Composable
-private fun Attachments(input: MessageInput, attachable: Boolean, busy: Boolean) {
+private fun Attachments(
+    input: MessageInput,
+    attachable: Boolean,
+    busy: Boolean,
+    activate: (() -> Unit)?,
+) {
+    var requested by remember(input) { mutableStateOf(false) }
     val target = input.attachmentTarget().takeUnless { busy }
-    if (target != null)
+    if (activate != null && !busy && attachable)
+        IconAction(LineIcons.plus, ATTACH, "attach") {
+            requested = true
+            activate()
+        }
+    else if (target != null)
         AttachButton(
             target.agent.images,
             target.agent.files,
             target,
             { input.current(target) },
+            requested,
+            { requested = false },
         ) { files, errors ->
             input.attach(target, files, errors)
         }
@@ -276,6 +294,8 @@ internal fun DraftField(
     requester: FocusRequester = remember { FocusRequester() },
     left: (() -> Unit)? = null,
     prediction: Prediction? = null,
+    activate: (() -> Unit)? = null,
+    launcher: Boolean = false,
 ) {
     val focus = LocalFocusManager.current
     val windowWidth = LocalWindowInfo.current.containerSize.width
@@ -299,10 +319,12 @@ internal fun DraftField(
                 modifier
                     .onGloballyPositioned { placed = it }
                     .predictionSwipes(windowWidth, { placed }) { shown }
-                    .testTag("message")
+                    .testTag(if (launcher) "new-session" else "message")
+                    .semantics { if (launcher) contentDescription = placeholder }
                     .focusRequester(requester)
                     .onFocusChanged {
                         input.focus(it.isFocused)
+                        if (it.isFocused) activate?.invoke()
                         if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
                             typing.value = it.isFocused
                     }

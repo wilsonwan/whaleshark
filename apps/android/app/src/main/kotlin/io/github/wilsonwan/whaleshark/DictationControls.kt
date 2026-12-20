@@ -38,7 +38,7 @@ import kotlinx.coroutines.delay
 private const val MUTED_MIC = 0.38f
 
 @Composable
-internal fun Dictate(owner: Dictated, connection: Connected) {
+internal fun Dictate(owner: Dictated, connection: Connected, activate: (() -> Unit)? = null) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val power =
@@ -91,6 +91,7 @@ internal fun Dictate(owner: Dictated, connection: Connected) {
             attempt?.finishing != true
     fun press() {
         if (permissionPending || !visible()) return
+        activate?.invoke()
         if (
             !owner.dictating &&
                 context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
@@ -166,7 +167,7 @@ internal fun Dictate(owner: Dictated, connection: Connected) {
 }
 
 @Composable
-internal fun MicrophoneIcon(enabled: Boolean) {
+private fun MicrophoneIcon(enabled: Boolean) {
     val color = MaterialTheme.colorScheme.onSurfaceVariant
     Icon(
         LineIcons.mic,
