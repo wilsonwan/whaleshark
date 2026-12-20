@@ -884,7 +884,24 @@ class ShellTest : ShellFixture() {
         assertTrue(
             tag("home").getUnclippedBoundsInRoot().right <= composer.getUnclippedBoundsInRoot().left
         )
+        val toggle = tag("toggle-session-list")
+        val control = toggle.getUnclippedBoundsInRoot()
+        val grip = tag("session-list-grip").getUnclippedBoundsInRoot()
+        val rail = tag("places").getUnclippedBoundsInRoot()
+        val title =
+            compose
+                .onNode(
+                    hasText("New session") and
+                        SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+                )
+                .getUnclippedBoundsInRoot()
+        assertTrue(control.left >= composer.getUnclippedBoundsInRoot().left)
+        assertTrue(control.right <= title.left && title.top < control.bottom)
+        assertTrue(grip.left >= tag("home").getUnclippedBoundsInRoot().right)
+        assertTrue(grip.right <= control.left)
+        assertTrue(kotlin.math.abs((grip.top + grip.bottom - rail.top - rail.bottom).value) < 2)
         tap("session-s1")
+        assertEquals(control, toggle.getUnclippedBoundsInRoot())
         composer.assertDoesNotExist()
         tag("session-s1")
             .assertIsSelected()
@@ -987,6 +1004,10 @@ class ShellTest : ShellFixture() {
         val left = composer.getUnclippedBoundsInRoot().left
         val toggle = tag("toggle-session-list")
         toggle.assertContentDescriptionEquals("Hide session list").performClick()
+        tag("session-list-grip").assertDoesNotExist()
+        assertTrue(
+            toggle.getUnclippedBoundsInRoot().left >= tag("places").getUnclippedBoundsInRoot().right
+        )
         tag("home").assertDoesNotExist()
         tag("message").assertTextContains("keep this draft")
         assertEquals(

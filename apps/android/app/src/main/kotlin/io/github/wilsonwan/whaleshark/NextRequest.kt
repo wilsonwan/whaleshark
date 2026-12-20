@@ -70,6 +70,7 @@ internal fun nextRequestAction(
     current: Machine?,
     session: String?,
     shell: Shell,
+    compact: Boolean = false,
     open: (Machine, String) -> Unit,
 ): HeaderAction? {
     val waiting = mutableListOf<Waiting>()
@@ -86,7 +87,13 @@ internal fun nextRequestAction(
     fun answering() =
         current?.sessions?.composer?.takeIf { it.id == session }?.request?.busy == true
     return HeaderAction(next) { shape ->
-        NextRequestButton(shape, others, labelled = session == null, enabled = !answering()) {
+        NextRequestButton(
+            shape,
+            others,
+            here = session != null,
+            labelled = session == null && !compact,
+            enabled = !answering(),
+        ) {
             if (!answering() && (here == null || here.resolve(shell) != null))
                 next.resolve(shell)?.let { open(it, next.id) }
         }
@@ -97,6 +104,7 @@ internal fun nextRequestAction(
 private fun NextRequestButton(
     shape: Shape,
     count: Int,
+    here: Boolean,
     labelled: Boolean,
     enabled: Boolean,
     open: () -> Unit,
@@ -109,8 +117,7 @@ private fun NextRequestButton(
             role = Role.Button
             if (!labelled) contentDescription = "Next request"
             val noun = if (count == 1) "session" else "sessions"
-            stateDescription =
-                if (labelled) "$count $noun waiting" else "$count other $noun waiting"
+            stateDescription = if (here) "$count other $noun waiting" else "$count $noun waiting"
         },
         enabled = enabled,
         shape = shape,

@@ -50,12 +50,12 @@ private class ConversationActions(
 
 @Composable
 private fun BoxWithConstraintsScope.conversationActions(
-    showBack: Boolean,
+    leading: Boolean,
     nextRequest: HeaderAction?,
     files: (() -> Unit)?,
     jump: HeaderAction? = null,
 ): ConversationActions {
-    val width = maxWidth - if (showBack) touchTarget + 8.dp else 0.dp
+    val width = maxWidth - if (leading) touchTarget + 8.dp else 0.dp
     val em = with(LocalDensity.current) { MaterialTheme.typography.titleMedium.fontSize.toDp() }
     val normallyHidden = nextRequest != null && width < touchTarget * 3 + 44.dp + em * 6
     val slots = 2 + (if (nextRequest != null) 1 else 0) + (if (files != null) 1 else 0)
@@ -82,6 +82,7 @@ internal fun OpeningSession(
     id: String,
     showBack: Boolean,
     nextRequest: HeaderAction?,
+    listToggle: (@Composable () -> Unit)? = null,
 ) {
     val directory = machine.directory()
     val row = directory.session(id)?.let(directory::sessionRow)
@@ -94,7 +95,7 @@ internal fun OpeningSession(
             val inert = {}
             val actions =
                 conversationActions(
-                    showBack,
+                    showBack || listToggle != null,
                     nextRequest,
                     inert.takeIf { machine.sessions != null },
                 )
@@ -103,6 +104,7 @@ internal fun OpeningSession(
                     Header(
                         row?.title ?: "Session",
                         back = inert.takeIf { showBack },
+                        leading = listToggle,
                         actions = actions.items,
                         menu =
                             if (row == null) emptyList()
@@ -122,6 +124,7 @@ internal fun ConversationPane(
     id: String,
     back: (() -> Unit)?,
     nextRequest: HeaderAction?,
+    listToggle: (@Composable () -> Unit)? = null,
     files: () -> Unit,
 ) {
     ConversationDetails(
@@ -133,6 +136,7 @@ internal fun ConversationPane(
         machine.sessions,
         files,
         nextRequest,
+        listToggle,
     )
 }
 
@@ -146,6 +150,7 @@ internal fun ConversationDetails(
     sessions: MachineSessions? = null,
     files: (() -> Unit)? = null,
     nextRequest: HeaderAction? = null,
+    listToggle: (@Composable () -> Unit)? = null,
 ) {
     val holder = rememberSaveableStateHolder()
     val viewer = sessions?.page
@@ -165,6 +170,7 @@ internal fun ConversationDetails(
                 sessions,
                 files,
                 nextRequest,
+                listToggle,
             )
         }
     }
@@ -180,6 +186,7 @@ private fun BoxWithConstraintsScope.ConversationBody(
     sessions: MachineSessions?,
     files: (() -> Unit)?,
     nextRequest: HeaderAction?,
+    listToggle: (@Composable () -> Unit)?,
 ) {
     val row = directory.session(id)?.let(directory::sessionRow)
     var details by rememberSaveable { mutableStateOf(false) }
@@ -203,7 +210,7 @@ private fun BoxWithConstraintsScope.ConversationBody(
     val jump = remember(sessions, id, epoch) { mutableStateOf<HeaderAction?>(null) }
     val actions =
         conversationActions(
-            back != null,
+            back != null || listToggle != null,
             nextRequest,
             openFiles,
             jump.value.takeIf { selected && row != null },
@@ -239,6 +246,7 @@ private fun BoxWithConstraintsScope.ConversationBody(
         },
         actions = actions.items,
         compactActions = actions.compact,
+        leading = listToggle,
         detail = row?.let { { Place(row, machine, connected) } },
     ) {
         if (sessions != null) RowFailure(sessions.rowActions)

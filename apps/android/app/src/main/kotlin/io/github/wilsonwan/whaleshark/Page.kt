@@ -403,6 +403,7 @@ internal fun Page(
     detail: (@Composable () -> Unit)? = null,
     menuFocus: FocusRequester? = null,
     compactActions: Boolean = false,
+    leading: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier.fillMaxSize()) {
@@ -414,6 +415,7 @@ internal fun Page(
             actions,
             search,
             detail = detail,
+            leading = leading,
             menuFocus = menuFocus,
             compactActions = compactActions,
         )

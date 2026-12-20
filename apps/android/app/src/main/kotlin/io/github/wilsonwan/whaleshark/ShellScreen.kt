@@ -30,6 +30,7 @@ import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -449,6 +450,7 @@ internal fun ShellScreen(shell: Shell) {
                                     currentMachine,
                                     opened,
                                     shell,
+                                    compact = !listHidden && maxWidth < 720.dp,
                                 ) { target, id ->
                                     if (
                                         bare() &&
@@ -674,6 +676,15 @@ internal fun ShellScreen(shell: Shell) {
                     }
                     val listOutside = wide && (place == Place.SESSIONS || inSettings)
                     val sessionList = listOutside && !inSettings
+                    val listToggle: @Composable () -> Unit = {
+                        RoundAction(
+                            if (listHidden) LineIcons.panelLeftOpen else LineIcons.panelLeftClose,
+                            if (listHidden) "Show session list" else "Hide session list",
+                            "toggle-session-list",
+                        ) {
+                            listHidden = !listHidden
+                        }
+                    }
                     val beside = wide && !listOutside && pages.isNotEmpty()
                     val stack: List<String> =
                         Place.entries.filter { it != Place.SESSIONS && it != place }.map { "$it" } +
@@ -824,10 +835,7 @@ internal fun ShellScreen(shell: Shell) {
                             }
                             Box(Modifier.weight(1f)) {
                                 Row(Modifier.fillMaxSize()) {
-                                    if (wide)
-                                        PlaceRail(frame, listHidden.takeIf { sessionList }) {
-                                            listHidden = !listHidden
-                                        }
+                                    if (wide) PlaceRail(frame)
                                     if (sessionList)
                                         AnimatedVisibility(
                                             visible = !listHidden,
@@ -835,11 +843,26 @@ internal fun ShellScreen(shell: Shell) {
                                             exit = shrinkHorizontally(tween(220), Alignment.End),
                                         ) {
                                             Box(
-                                                Modifier.width(half + paneGap)
-                                                    .opens(sheet) { listHidden = true }
-                                                    .padding(end = paneGap * 2)
+                                                Modifier.width(half + paneGap).opens(sheet) {
+                                                    listHidden = true
+                                                }
                                             ) {
-                                                home(frame)
+                                                Box(Modifier.padding(end = paneGap * 2)) {
+                                                    home(frame)
+                                                }
+                                                Box(
+                                                    Modifier.align(Alignment.CenterEnd)
+                                                        .width(paneGap * 2)
+                                                        .height(60.dp)
+                                                        .testTag("session-list-grip")
+                                                        .padding(horizontal = 1.5.dp)
+                                                        .background(
+                                                            MaterialTheme.colorScheme
+                                                                .onSurfaceVariant
+                                                                .copy(alpha = 0.4f),
+                                                            CircleShape,
+                                                        )
+                                                )
                                             }
                                         }
                                     else if (listOutside)
@@ -926,6 +949,7 @@ internal fun ShellScreen(shell: Shell) {
                                             ) {
                                                 val current = machine
                                                 val currentStarter = latestStarter.value
+                                                val toggle = listToggle.takeIf { wide }
                                                 val subjected = about
                                                 val conversation =
                                                     if (route.startsWith("session/"))
@@ -955,6 +979,7 @@ internal fun ShellScreen(shell: Shell) {
                                                             replacement,
                                                             !wide,
                                                             nextRequest,
+                                                            toggle,
                                                         )
                                                     route == "home" ||
                                                         route.startsWith("archive/") ->
@@ -963,13 +988,18 @@ internal fun ShellScreen(shell: Shell) {
                                                                 currentStarter != null &&
                                                                 pending == null
                                                         )
-                                                            StartPane(currentStarter, nextRequest)
+                                                            StartPane(
+                                                                currentStarter,
+                                                                nextRequest,
+                                                                toggle,
+                                                            )
                                                         else if (wide)
                                                             HomeHint(
                                                                 everyMachine.isEmpty(),
                                                                 nextRequest.takeIf {
                                                                     session == null
                                                                 },
+                                                                toggle,
                                                             )
                                                         else home(routeFrame)
                                                     route.startsWith("page/") ->
@@ -1099,6 +1129,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                 conversation,
                                                                 back.takeIf { !wide },
                                                                 nextRequest,
+                                                                toggle,
                                                             ) {
                                                                 over = "files"
                                                             }
@@ -1128,6 +1159,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                         conversation,
                                                                         back.takeIf { !wide },
                                                                         nextRequest,
+                                                                        toggle,
                                                                     ) {
                                                                         over = "files"
                                                                     }
@@ -1236,8 +1268,8 @@ private fun Modifier.listEdgeSwipe(hidden: Boolean, toggle: () -> Unit) =
     }
 
 @Composable
-private fun StartPane(starter: Starter, next: HeaderAction?) {
-    Page("New session", null, actions = listOfNotNull(next)) {
+private fun StartPane(starter: Starter, next: HeaderAction?, toggle: (@Composable () -> Unit)?) {
+    Page("New session", null, actions = listOfNotNull(next), leading = toggle) {
         BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
             starter.open(maxHeight)
         }
@@ -1245,8 +1277,8 @@ private fun StartPane(starter: Starter, next: HeaderAction?) {
 }
 
 @Composable
-private fun HomeHint(empty: Boolean, next: HeaderAction?) {
-    Page(null, null) {
+private fun HomeHint(empty: Boolean, next: HeaderAction?, toggle: (@Composable () -> Unit)?) {
+    Page(null, null, leading = toggle) {
         Column(
             Modifier.fillMaxSize()
                 .verticalScroll(rememberScrollState())

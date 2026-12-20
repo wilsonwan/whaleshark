@@ -171,32 +171,27 @@ internal fun PlaceBar(frame: Frame, modifier: Modifier = Modifier) {
 private val placeLabelGap = 4.dp
 
 @Composable
-internal fun PlaceRail(frame: Frame, listHidden: Boolean?, toggleList: () -> Unit) {
+internal fun PlaceRail(frame: Frame) {
     val width = railWidth()
     Column(
-        Modifier.width(width).fillMaxHeight().opens(frame.sheet).testTag("places"),
+        Modifier.width(width)
+            .fillMaxHeight()
+            .opens(frame.sheet)
+            .testTag("places")
+            .verticalScroll(rememberScrollState()),
         Arrangement.spacedBy(10.dp),
         Alignment.CenterHorizontally,
     ) {
         Box(Modifier.heightIn(min = headerHeight), contentAlignment = Alignment.Center) {
             MenuButton(frame)
         }
-        if (listHidden != null)
-            RoundAction(
-                if (listHidden) LineIcons.panelLeftOpen else LineIcons.panelLeftClose,
-                if (listHidden) "Show session list" else "Hide session list",
-                "toggle-session-list",
-                onClick = toggleList,
-            )
-        Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp)) {
-            val labelSize = placeLabels(width - railLabelInset * 2).size
-            for (place in LocalReading.current.places) PlaceItem(
-                place,
-                frame,
-                labelSize,
-                Modifier.fillMaxWidth(),
-            )
-        }
+        val labelSize = placeLabels(width - railLabelInset * 2).size
+        for (place in LocalReading.current.places) PlaceItem(
+            place,
+            frame,
+            labelSize,
+            Modifier.fillMaxWidth(),
+        )
     }
 }
 

@@ -66,6 +66,33 @@ class NextRequestTest : ShellFixture() {
     }
 
     @Test
+    @Config(qualifiers = "w600dp-h900dp")
+    fun theSplitHeaderKeepsTheToggleAndNextRequestReachable() = runTest {
+        val fake = openList()
+        fake.play("s1", Turn.QUESTION)
+        fake.play("s2", Turn.TRUST)
+        flush()
+        val toggle = tag("toggle-session-list")
+        val title =
+            compose
+                .onNode(
+                    hasText("New session") and
+                        SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+                )
+                .getUnclippedBoundsInRoot()
+        assertTrue(title.left >= toggle.getUnclippedBoundsInRoot().right)
+        assertTrue(title.right <= next.getUnclippedBoundsInRoot().left)
+        next
+            .assertContentDescriptionEquals("Next request")
+            .assert(hasStateDescription("2 sessions waiting"))
+            .performClick()
+        flush()
+        toggle.assertIsDisplayed()
+        next.assertIsDisplayed()
+        tag("session-files").assertDoesNotExist()
+    }
+
+    @Test
     fun nextVisitsEveryWaitingSessionInOrderAndWrapsWithoutAnswering() = runTest {
         val fake = openList(4)
         fake.play("s2", Turn.TOOL)

@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.test.*
 import org.junit.Test
@@ -149,6 +150,12 @@ class SideSheetTest : ShellFixture() {
         tag("conversation").performTouchInput {
             swipe(percentOffset(.02f, .5f), percentOffset(.6f, .5f), 240)
         }
+        tag("session-s1").assertIsSelected()
+        tag("session-list-grip").performTouchInput {
+            swipe(center, center - Offset(120.dp.toPx(), 0f), 220)
+        }
+        tag("home").assertDoesNotExist()
+        tap("toggle-session-list")
         tag("session-s1").assertIsSelected()
         swipe("home")
         assertOpen()
