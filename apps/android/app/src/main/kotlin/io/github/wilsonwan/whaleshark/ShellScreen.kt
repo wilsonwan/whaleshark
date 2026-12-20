@@ -8,10 +8,6 @@ import androidx.activity.result.contract.ActivityResultContracts.RequestPermissi
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
-import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -24,13 +20,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -164,7 +157,6 @@ internal fun ShellScreen(shell: Shell) {
     var composing by rememberSaveable { mutableStateOf(false) }
     var composingOn by rememberSaveable { mutableStateOf<String?>(null) }
     var refusal by rememberSaveable { mutableStateOf<Refusal?>(null) }
-    var listHidden by rememberSaveable { mutableStateOf(false) }
     val homeView = rememberHomeView()
     val sheet = rememberSideSheet()
     val watch = activity?.watch
@@ -441,6 +433,7 @@ internal fun ShellScreen(shell: Shell) {
                             ::compose,
                         )
                     val sources = all.map { key(it.entry.id) { it.source() } }
+                    val split = rememberSessionSplit(maxWidth, railWidth())
                     val nextRequest by
                         rememberUpdatedState(
                             if (opened == null && (!wide || !bare() || pending != null)) null
@@ -450,7 +443,7 @@ internal fun ShellScreen(shell: Shell) {
                                     currentMachine,
                                     opened,
                                     shell,
-                                    compact = !listHidden && maxWidth < 720.dp,
+                                    compact = split.compact,
                                 ) { target, id ->
                                     if (
                                         bare() &&
@@ -461,7 +454,7 @@ internal fun ShellScreen(shell: Shell) {
                                         openSession(target, id)
                                 }
                         )
-                    val half = this.maxWidth / 2 - railWidth()
+                    val half = this.maxWidth / 2 - split.rail
                     fun tab(next: Place) {
                         if (!wide)
                             when (next) {
@@ -646,7 +639,7 @@ internal fun ShellScreen(shell: Shell) {
                     }
                     val inSettings = pages.firstOrNull() == "settings"
                     fun openArchive() {
-                        listHidden = false
+                        split.hidden = false
                         go(Place.SESSIONS)
                         sources
                             .filter { it.sessions != null }
@@ -678,11 +671,11 @@ internal fun ShellScreen(shell: Shell) {
                     val sessionList = listOutside && !inSettings
                     val listToggle: @Composable () -> Unit = {
                         RoundAction(
-                            if (listHidden) LineIcons.panelLeftOpen else LineIcons.panelLeftClose,
-                            if (listHidden) "Show session list" else "Hide session list",
+                            if (split.hidden) LineIcons.panelLeftOpen else LineIcons.panelLeftClose,
+                            if (split.hidden) "Show session list" else "Hide session list",
                             "toggle-session-list",
                         ) {
-                            listHidden = !listHidden
+                            split.hidden = !split.hidden
                         }
                     }
                     val beside = wide && !listOutside && pages.isNotEmpty()
@@ -836,36 +829,16 @@ internal fun ShellScreen(shell: Shell) {
                             Box(Modifier.weight(1f)) {
                                 Row(Modifier.fillMaxSize()) {
                                     if (wide) PlaceRail(frame)
-                                    if (sessionList)
-                                        AnimatedVisibility(
-                                            visible = !listHidden,
-                                            enter = expandHorizontally(tween(220), Alignment.End),
-                                            exit = shrinkHorizontally(tween(220), Alignment.End),
+                                    if (sessionList && split.mounted)
+                                        Box(
+                                            split
+                                                .pane(Modifier)
+                                                .opens(sheet) { split.hidden = true }
+                                                .padding(end = paneGap * 2)
                                         ) {
-                                            Box(
-                                                Modifier.width(half + paneGap).opens(sheet) {
-                                                    listHidden = true
-                                                }
-                                            ) {
-                                                Box(Modifier.padding(end = paneGap * 2)) {
-                                                    home(frame)
-                                                }
-                                                Box(
-                                                    Modifier.align(Alignment.CenterEnd)
-                                                        .width(paneGap * 2)
-                                                        .height(60.dp)
-                                                        .testTag("session-list-grip")
-                                                        .padding(horizontal = 1.5.dp)
-                                                        .background(
-                                                            MaterialTheme.colorScheme
-                                                                .onSurfaceVariant
-                                                                .copy(alpha = 0.4f),
-                                                            CircleShape,
-                                                        )
-                                                )
-                                            }
+                                            home(frame)
                                         }
-                                    else if (listOutside)
+                                    else if (wide && inSettings)
                                         Box(Modifier.width(half).padding(end = paneGap)) {
                                             settingsList()
                                         }
@@ -879,10 +852,7 @@ internal fun ShellScreen(shell: Shell) {
                                                         if (wide && inSettings) paneGap else 0.dp
                                                 )
                                                 .then(
-                                                    if (sessionList)
-                                                        Modifier.listEdgeSwipe(listHidden) {
-                                                            listHidden = !listHidden
-                                                        }
+                                                    if (sessionList) Modifier.listEdgeSwipe(split)
                                                     else Modifier
                                                 ),
                                         transitionSpec = { move(initialState, targetState, true) },
@@ -1170,6 +1140,7 @@ internal fun ShellScreen(shell: Shell) {
                                         }
                                     }
                                 }
+                                if (sessionList && split.mounted) SessionGrip(split)
                                 SubcomposeLayout(Modifier.matchParentSize()) { constraints ->
                                     val targetNow = latestStack.value.last()
                                     val blocker =
@@ -1244,28 +1215,6 @@ internal fun ShellScreen(shell: Shell) {
         }
     }
 }
-
-private fun Modifier.listEdgeSwipe(hidden: Boolean, toggle: () -> Unit) =
-    pointerInput(hidden) {
-        val edge = if (hidden) 48.dp.toPx() else 16.dp.toPx()
-        val threshold = 48.dp.toPx()
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            if (down.position.x > edge) return@awaitEachGesture
-            val direction = if (hidden) 1 else -1
-            val drag =
-                awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ ->
-                    change.consume()
-                } ?: return@awaitEachGesture
-            var distance = drag.position.x - down.position.x
-            val finished =
-                horizontalDrag(drag.id) {
-                    distance += it.positionChange().x
-                    it.consume()
-                }
-            if (finished && distance * direction > threshold) toggle()
-        }
-    }
 
 @Composable
 private fun StartPane(starter: Starter, next: HeaderAction?, toggle: (@Composable () -> Unit)?) {

@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -90,6 +91,20 @@ class NextRequestTest : ShellFixture() {
         toggle.assertIsDisplayed()
         next.assertIsDisplayed()
         tag("session-files").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h900dp")
+    fun theRequestLabelFollowsTheWidthOfTheResizedPane() = runTest {
+        val fake = openList()
+        fake.play("s1", Turn.QUESTION)
+        flush()
+        val grip = tag("session-list-grip")
+        next.assertTextEquals("Next request")
+        grip.performTouchInput { swipe(center, center + Offset(120.dp.toPx(), 0f), 200) }
+        next.assertContentDescriptionEquals("Next request").assertIsDisplayed()
+        grip.performTouchInput { swipe(center, center - Offset(120.dp.toPx(), 0f), 200) }
+        next.assertTextEquals("Next request")
     }
 
     @Test

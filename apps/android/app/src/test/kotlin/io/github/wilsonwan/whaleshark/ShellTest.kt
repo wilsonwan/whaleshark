@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Looper
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -1018,6 +1019,92 @@ class ShellTest : ShellFixture() {
         tag("message").assertTextContains("keep this draft")
         assertEquals(left, composer.getUnclippedBoundsInRoot().left)
         assertEquals(before, tag("session-s100").getUnclippedBoundsInRoot().top)
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h900dp")
+    fun dividerTracksTheDragAndRemembersTheWidthAcrossWindowChanges() = runTest {
+        val fake = openList()
+        tap("session-s1")
+        testScheduler.runCurrent()
+        val grip = tag("session-list-grip")
+        fun left() = tag("conversation").getUnclippedBoundsInRoot().left
+        val before = left()
+        grip.performTouchInput {
+            down(center)
+            moveBy(Offset(28.dp.toPx(), 0f))
+            moveBy(Offset(44.dp.toPx(), 0f))
+        }
+        compose.mainClock.advanceTimeBy(32)
+        assertTrue(left() > before + 35.dp)
+        grip.performTouchInput {
+            moveBy(Offset(30.dp.toPx(), 0f))
+            up()
+        }
+        val after = left()
+        assertTrue(after > before + 70.dp)
+        for (width in listOf(600, 400, 840)) {
+            RuntimeEnvironment.setQualifiers("w${width}dp-h900dp")
+            compose.activityRule.scenario.recreate()
+            awaitTag("conversation")
+            testScheduler.runCurrent()
+            if (width == 600) assertTrue(left() < after)
+            if (width == 400) grip.assertDoesNotExist()
+        }
+        assertEquals(after, left())
+        tag("session-s1").assertIsSelected()
+        assertEquals(listOf("timeline.subscribe s1"), fake.timelineCalls())
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h900dp")
+    fun theListAnimatesBothWaysFromItsCustomWidth() = runTest {
+        openList()
+        tap("message")
+        tag("message").performTextReplacement("keep this draft")
+        val grip = tag("session-list-grip")
+        fun left() = tag("start-composer").getUnclippedBoundsInRoot().left
+        val before = left()
+        grip.performTouchInput { swipe(center, center + Offset(70.dp.toPx(), 0f), 250) }
+        val expanded = left()
+        assertTrue(expanded > before + 40.dp)
+        val collapsed = tag("places").getUnclippedBoundsInRoot().right
+        val toggle = tag("toggle-session-list")
+        compose.mainClock.autoAdvance = false
+        try {
+            repeat(2) { step ->
+                toggle.performClick()
+                compose.mainClock.advanceTimeBy(140)
+                assertTrue(left() > collapsed && left() < expanded)
+                compose.mainClock.advanceTimeBy(350)
+                assertEquals(if (step == 0) collapsed else expanded, left())
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        grip.performTouchInput { swipe(center, center - Offset(310.dp.toPx(), 0f), 350) }
+        tag("home").assertDoesNotExist()
+        toggle.performClick()
+        assertEquals(expanded, left())
+        tag("message").assertTextContains("keep this draft")
+    }
+
+    @Test
+    @Config(qualifiers = "w600dp-h900dp")
+    fun theMinimumSplitKeepsBothHeadersUsableAtLargeText() = runTest {
+        RuntimeEnvironment.setFontScale(2f)
+        compose.activityRule.scenario.recreate()
+        openList()
+        tap("session-s1")
+        testScheduler.runCurrent()
+        tag("session-list-grip").performTouchInput {
+            swipe(center, center + Offset(80.dp.toPx(), 0f), 200)
+        }
+        tag("toggle-session-list").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+        tag("new-session").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+        tag("filter").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+        tag("session-s1").assertIsSelected()
+        tag("conversation").assertWidthIsAtLeast(264.dp)
     }
 
     @Test @Config(qualifiers = "w600dp-h900dp") fun sessionAt600() = wideSession()
