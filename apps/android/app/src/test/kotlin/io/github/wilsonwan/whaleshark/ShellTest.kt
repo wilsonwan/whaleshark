@@ -848,6 +848,7 @@ class ShellTest : ShellFixture() {
 
     private fun narrowSession() = runTest {
         val fake = openList(2000)
+        tag("toggle-session-list").assertDoesNotExist()
         tag("sessions").performScrollToKey("m/s800")
         val row = tag("session-s800")
         val before = row.getUnclippedBoundsInRoot().top
@@ -972,6 +973,30 @@ class ShellTest : ShellFixture() {
         tag("message").assertIsNotFocused().performClick()
         tag("message").assertIsFocused()
         tag("model").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h900dp")
+    fun hidingTheListGivesTheDraftTheWholePaneAndKeepsTheScrollPosition() = runTest {
+        openList(200)
+        tag("sessions").performScrollToKey("m/s100")
+        val before = tag("session-s100").getUnclippedBoundsInRoot().top
+        tap("message")
+        tag("message").performTextReplacement("keep this draft")
+        val composer = tag("start-composer")
+        val left = composer.getUnclippedBoundsInRoot().left
+        val toggle = tag("toggle-session-list")
+        toggle.assertContentDescriptionEquals("Hide session list").performClick()
+        tag("home").assertDoesNotExist()
+        tag("message").assertTextContains("keep this draft")
+        assertEquals(
+            tag("places").getUnclippedBoundsInRoot().right,
+            composer.getUnclippedBoundsInRoot().left,
+        )
+        toggle.assertContentDescriptionEquals("Show session list").performClick()
+        tag("message").assertTextContains("keep this draft")
+        assertEquals(left, composer.getUnclippedBoundsInRoot().left)
+        assertEquals(before, tag("session-s100").getUnclippedBoundsInRoot().top)
     }
 
     @Test @Config(qualifiers = "w600dp-h900dp") fun sessionAt600() = wideSession()

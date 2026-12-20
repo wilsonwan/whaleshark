@@ -8,6 +8,10 @@ import androidx.activity.result.contract.ActivityResultContracts.RequestPermissi
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -20,6 +24,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -157,6 +163,7 @@ internal fun ShellScreen(shell: Shell) {
     var composing by rememberSaveable { mutableStateOf(false) }
     var composingOn by rememberSaveable { mutableStateOf<String?>(null) }
     var refusal by rememberSaveable { mutableStateOf<Refusal?>(null) }
+    var listHidden by rememberSaveable { mutableStateOf(false) }
     val homeView = rememberHomeView()
     val sheet = rememberSideSheet()
     val watch = activity?.watch
@@ -637,6 +644,7 @@ internal fun ShellScreen(shell: Shell) {
                     }
                     val inSettings = pages.firstOrNull() == "settings"
                     fun openArchive() {
+                        listHidden = false
                         go(Place.SESSIONS)
                         sources
                             .filter { it.sessions != null }
@@ -665,6 +673,7 @@ internal fun ShellScreen(shell: Shell) {
                         }
                     }
                     val listOutside = wide && (place == Place.SESSIONS || inSettings)
+                    val sessionList = listOutside && !inSettings
                     val beside = wide && !listOutside && pages.isNotEmpty()
                     val stack: List<String> =
                         Place.entries.filter { it != Place.SESSIONS && it != place }.map { "$it" } +
@@ -815,10 +824,27 @@ internal fun ShellScreen(shell: Shell) {
                             }
                             Box(Modifier.weight(1f)) {
                                 Row(Modifier.fillMaxSize()) {
-                                    if (wide) PlaceRail(frame)
-                                    if (listOutside)
+                                    if (wide)
+                                        PlaceRail(frame, listHidden.takeIf { sessionList }) {
+                                            listHidden = !listHidden
+                                        }
+                                    if (sessionList)
+                                        AnimatedVisibility(
+                                            visible = !listHidden,
+                                            enter = expandHorizontally(tween(220), Alignment.End),
+                                            exit = shrinkHorizontally(tween(220), Alignment.End),
+                                        ) {
+                                            Box(
+                                                Modifier.width(half + paneGap)
+                                                    .opens(sheet) { listHidden = true }
+                                                    .padding(end = paneGap * 2)
+                                            ) {
+                                                home(frame)
+                                            }
+                                        }
+                                    else if (listOutside)
                                         Box(Modifier.width(half).padding(end = paneGap)) {
-                                            if (inSettings) settingsList() else home(frame)
+                                            settingsList()
                                         }
                                     NavDisplay(
                                         backStack = stack,
@@ -826,7 +852,15 @@ internal fun ShellScreen(shell: Shell) {
                                         modifier =
                                             Modifier.weight(1f)
                                                 .padding(
-                                                    start = if (listOutside) paneGap else 0.dp
+                                                    start =
+                                                        if (wide && inSettings) paneGap else 0.dp
+                                                )
+                                                .then(
+                                                    if (sessionList)
+                                                        Modifier.listEdgeSwipe(listHidden) {
+                                                            listHidden = !listHidden
+                                                        }
+                                                    else Modifier
                                                 ),
                                         transitionSpec = { move(initialState, targetState, true) },
                                         popTransitionSpec = {
@@ -1178,6 +1212,28 @@ internal fun ShellScreen(shell: Shell) {
         }
     }
 }
+
+private fun Modifier.listEdgeSwipe(hidden: Boolean, toggle: () -> Unit) =
+    pointerInput(hidden) {
+        val edge = if (hidden) 48.dp.toPx() else 16.dp.toPx()
+        val threshold = 48.dp.toPx()
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (down.position.x > edge) return@awaitEachGesture
+            val direction = if (hidden) 1 else -1
+            val drag =
+                awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ ->
+                    change.consume()
+                } ?: return@awaitEachGesture
+            var distance = drag.position.x - down.position.x
+            val finished =
+                horizontalDrag(drag.id) {
+                    distance += it.positionChange().x
+                    it.consume()
+                }
+            if (finished && distance * direction > threshold) toggle()
+        }
+    }
 
 @Composable
 private fun StartPane(starter: Starter, next: HeaderAction?) {

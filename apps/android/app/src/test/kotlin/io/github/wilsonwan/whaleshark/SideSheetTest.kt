@@ -135,6 +135,29 @@ class SideSheetTest : ShellFixture() {
     }
 
     @Test
+    @Config(qualifiers = "w600dp-h900dp")
+    fun theSessionListSwipesAwayAndReturnsFromBesideTheRail() = runTest {
+        open()
+        tap("session-s1")
+        testScheduler.runCurrent()
+        swipe("home", right = false)
+        tag("home").assertDoesNotExist()
+        tag("conversation").assertIsDisplayed()
+        tag("toggle-session-list").assertContentDescriptionEquals("Show session list")
+        swipe("conversation")
+        tag("home").assertDoesNotExist()
+        tag("conversation").performTouchInput {
+            swipe(percentOffset(.02f, .5f), percentOffset(.6f, .5f), 240)
+        }
+        tag("session-s1").assertIsSelected()
+        swipe("home")
+        assertOpen()
+        systemBack()
+        assertClosed()
+        tag("session-s1").assertIsSelected()
+    }
+
+    @Test
     fun aDotTellsOfAConnectionThatIsOff() = runTest {
         val fake = open()
         val quiet = SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription)

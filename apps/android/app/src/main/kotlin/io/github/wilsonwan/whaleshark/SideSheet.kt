@@ -109,13 +109,24 @@ internal fun rememberSideSheet() =
  * does the system at the edges of the window.
  */
 @Composable
-internal fun Modifier.opens(sheet: SideSheetState): Modifier {
+internal fun Modifier.opens(sheet: SideSheetState, swipeLeft: (() -> Unit)? = null): Modifier {
     val fast = with(LocalDensity.current) { fling.toPx() }
+    val distance = with(LocalDensity.current) { 48.dp.toPx() }
+    var moved by remember { mutableFloatStateOf(0f) }
     return draggable(
-        rememberDraggableState(sheet::drag),
+        rememberDraggableState {
+            moved += it
+            sheet.drag(it)
+        },
         Orientation.Horizontal,
-        onDragStarted = { sheet.start() },
-        onDragStopped = { sheet.release(it, fast) },
+        onDragStarted = {
+            moved = 0f
+            sheet.start()
+        },
+        onDragStopped = {
+            sheet.release(it, fast)
+            if (!sheet.open && moved < -distance) swipeLeft?.invoke()
+        },
     )
 }
 

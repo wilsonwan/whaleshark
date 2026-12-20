@@ -171,27 +171,32 @@ internal fun PlaceBar(frame: Frame, modifier: Modifier = Modifier) {
 private val placeLabelGap = 4.dp
 
 @Composable
-internal fun PlaceRail(frame: Frame) {
+internal fun PlaceRail(frame: Frame, listHidden: Boolean?, toggleList: () -> Unit) {
     val width = railWidth()
     Column(
-        Modifier.width(width)
-            .fillMaxHeight()
-            .opens(frame.sheet)
-            .testTag("places")
-            .verticalScroll(rememberScrollState()),
+        Modifier.width(width).fillMaxHeight().opens(frame.sheet).testTag("places"),
         Arrangement.spacedBy(10.dp),
         Alignment.CenterHorizontally,
     ) {
         Box(Modifier.heightIn(min = headerHeight), contentAlignment = Alignment.Center) {
             MenuButton(frame)
         }
-        val labelSize = placeLabels(width - railLabelInset * 2).size
-        for (place in LocalReading.current.places) PlaceItem(
-            place,
-            frame,
-            labelSize,
-            Modifier.fillMaxWidth(),
-        )
+        if (listHidden != null)
+            RoundAction(
+                if (listHidden) LineIcons.panelLeftOpen else LineIcons.panelLeftClose,
+                if (listHidden) "Show session list" else "Hide session list",
+                "toggle-session-list",
+                onClick = toggleList,
+            )
+        Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp)) {
+            val labelSize = placeLabels(width - railLabelInset * 2).size
+            for (place in LocalReading.current.places) PlaceItem(
+                place,
+                frame,
+                labelSize,
+                Modifier.fillMaxWidth(),
+            )
+        }
     }
 }
 
@@ -216,7 +221,9 @@ internal fun TabPage(
     search: HeaderSearch? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().opens(frame.sheet)) {
+    val gestures =
+        if (frame.wide && frame.place == Place.SESSIONS) Modifier else Modifier.opens(frame.sheet)
+    Column(Modifier.fillMaxSize().then(gestures)) {
         Header(
             title,
             actions = actions,

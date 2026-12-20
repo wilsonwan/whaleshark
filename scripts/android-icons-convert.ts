@@ -59,6 +59,8 @@ export const lucideIcons = {
   messagesSquare: "messages-square",
   mic: "mic",
   moon: "moon",
+  panelLeftClose: "panel-left-close",
+  panelLeftOpen: "panel-left-open",
   paperclip: "paperclip",
   pencil: "pencil",
   pin: "pin",
