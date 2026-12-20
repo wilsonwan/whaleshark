@@ -38,10 +38,10 @@ internal class SessionListPreference(hidden: Boolean = false, width: Float = 0f)
 }
 
 @Composable
-internal fun rememberSessionSplit(window: Dp, rail: Dp): SessionSplit {
+internal fun rememberSessionSplit(window: Dp): SessionSplit {
     val preference =
         rememberSaveable(saver = SessionListPreference.saver) { SessionListPreference() }
-    val split = remember(window, rail) { SessionSplit(preference, window, rail) }
+    val split = remember(window) { SessionSplit(preference, window) }
     LaunchedEffect(split, split.hidden, split.dragging, split.releases) {
         if (!split.dragging) split.settle()
     }
@@ -52,11 +52,10 @@ internal fun rememberSessionSplit(window: Dp, rail: Dp): SessionSplit {
 internal class SessionSplit(
     private val preference: SessionListPreference,
     window: Dp,
-    val rail: Dp,
 ) {
     private val minimum = 208.dp
-    private val maximum = maxOf(minimum, window - rail - 272.dp)
-    private val default = window / 2 - rail + paneGap
+    private val maximum = maxOf(minimum, window - railWidth - 272.dp)
+    private val default = window / 2 - railWidth + paneGap
     private val preferred
         get() = (preference.width.dp.takeIf { it > 0.dp } ?: default).coerceIn(minimum, maximum)
 
@@ -70,7 +69,7 @@ internal class SessionSplit(
     private var content by mutableStateOf(preferred)
     private var visible by mutableStateOf(if (hidden) 0.dp else preferred)
     val mounted by derivedStateOf { visible > 0.dp || !hidden || dragging }
-    val compact by derivedStateOf { window - rail - visible < 360.dp }
+    val compact by derivedStateOf { window - railWidth - visible < 360.dp }
 
     suspend fun settle() {
         val target = if (hidden) 0.dp else preferred
@@ -104,7 +103,7 @@ internal class SessionSplit(
         releases++
     }
 
-    fun offset() = rail + visible - paneGap
+    fun offset() = railWidth + visible - paneGap
 
     fun pane(modifier: Modifier) =
         modifier.clipToBounds().layout { child, constraints ->

@@ -433,7 +433,7 @@ internal fun ShellScreen(shell: Shell) {
                             ::compose,
                         )
                     val sources = all.map { key(it.entry.id) { it.source() } }
-                    val split = rememberSessionSplit(maxWidth, railWidth())
+                    val split = rememberSessionSplit(maxWidth)
                     val nextRequest by
                         rememberUpdatedState(
                             if (opened == null && (!wide || !bare() || pending != null)) null
@@ -454,7 +454,7 @@ internal fun ShellScreen(shell: Shell) {
                                         openSession(target, id)
                                 }
                         )
-                    val half = this.maxWidth / 2 - split.rail
+                    val half = this.maxWidth / 2 - railWidth
                     fun tab(next: Place) {
                         if (!wide)
                             when (next) {
