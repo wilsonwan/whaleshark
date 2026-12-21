@@ -12,6 +12,7 @@ import { failed } from "./project-actions";
 import { setAsksFirst } from "../settings/confirmations";
 import { placeNative } from "../shell/place-native";
 import { commandById } from "../commands/registry";
+import { restoreRealTimers } from "../test/timers";
 
 const row = (id: string) =>
   screen.getByRole("button", { name: new RegExp("^Session " + id + ",") });
@@ -275,7 +276,7 @@ describe("stopping background work", () => {
     waitFor(() => expect(screen.queryByRole("dialog", { name: title })).toBeNull());
 
   afterEach(() => {
-    vi.useRealTimers();
+    restoreRealTimers();
   });
 
   test("the held session shows the reason and local end, including while asking for a secret", async () => {

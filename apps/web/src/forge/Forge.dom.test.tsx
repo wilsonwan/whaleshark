@@ -24,12 +24,13 @@ import { folder } from "../sessions/mock-folders";
 import { forgetAllProjectsAnswers } from "./AllList";
 import { reviewCountEveryMs } from "./review-count";
 import { defaultFields, rememberShow, showOf, showsFor, withShow } from "./show";
+import { restoreRealTimers } from "../test/timers";
 
 describe("lists, search and items", () => {
   beforeEach(showEverythingInForge);
 
   afterEach(() => {
-    vi.useRealTimers();
+    restoreRealTimers();
     vi.restoreAllMocks();
   });
   const region = () => screen.getByRole("region", { name: "Forge" });
@@ -386,8 +387,7 @@ describe("machines and routes", () => {
   const cleanup: Array<() => void> = [];
   afterEach(() => {
     for (const close of cleanup.splice(0)) close();
-    vi.runOnlyPendingTimers();
-    vi.useRealTimers();
+    restoreRealTimers();
   });
   function part(id: string) {
     const source = createMockSource({
@@ -587,7 +587,7 @@ describe("machines and routes", () => {
 describe("All projects", () => {
   afterEach(() => {
     forgetAllProjectsAnswers();
-    vi.useRealTimers();
+    restoreRealTimers();
     vi.restoreAllMocks();
   });
   const region = () => screen.getByRole("region", { name: "Forge" });

@@ -16,6 +16,7 @@ import { machinesConnected } from "../test/connections";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { connectedState, fakeServer, result, type FakeServer } from "../test/server";
 import { project } from "../test/sessions";
+import { restoreRealTimers } from "../test/timers";
 
 const form = () => within(screen.getByRole("dialog", { name: "Add project" }));
 const url = () => form().getByLabelText<HTMLInputElement>("Repository URL");
@@ -324,7 +325,7 @@ test("failures show the server's location advice, with review and manual recover
 });
 
 afterEach(() => {
-  vi.useRealTimers();
+  restoreRealTimers();
 });
 
 test("each job updates at most four times a second, with no repeated announcements and immediate endings", async () => {

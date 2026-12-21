@@ -14,12 +14,13 @@ import type { Session } from "./model";
 import type { Failure } from "./project-actions";
 import { setRowIcon } from "./row-icon";
 import { setSidebarGrouping } from "./sidebar-grouping";
+import { restoreRealTimers } from "../test/timers";
 
 const projects = [project("p1", "whaleshark"), project("p2", "api-gateway")];
 
 beforeEach(() => useFakeClock());
 afterEach(() => {
-  vi.useRealTimers();
+  restoreRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -349,7 +350,7 @@ describe("the Archived drawer", () => {
     );
   });
   afterEach(() => {
-    vi.useRealTimers();
+    restoreRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -446,7 +447,7 @@ describe("the Archived drawer", () => {
 });
 
 describe("session cards", () => {
-  beforeEach(() => vi.useRealTimers());
+  beforeEach(() => restoreRealTimers());
 
   const studio: SourceMachine = {
     id: "local",

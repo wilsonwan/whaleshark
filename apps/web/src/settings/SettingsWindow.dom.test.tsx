@@ -18,11 +18,12 @@ import { connectedState, fakeServer, result } from "../test/server";
 import { setAppearance } from "../theme/appearance";
 import { asksFirst } from "./confirmations";
 import { findSettings, settingsItems } from "./search";
+import { restoreRealTimers } from "../test/timers";
 
 const root = document.documentElement;
 
 afterEach(() => {
-  vi.useRealTimers();
+  restoreRealTimers();
   vi.restoreAllMocks();
 });
 

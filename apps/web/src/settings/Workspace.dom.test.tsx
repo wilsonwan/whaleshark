@@ -14,6 +14,7 @@ import { readPairingQr } from "./read-pairing-qr";
 import type { DesktopPairing, PairingCode, PairingReply } from "../desktop/pairing";
 import { createServerSource } from "../sessions/server-source";
 import { PairingQr } from "./PairingQr";
+import { restoreRealTimers } from "../test/timers";
 
 vi.mock("uqr", { spy: true });
 
@@ -589,7 +590,7 @@ describe("Connections page", () => {
     });
 
   afterEach(() => {
-    vi.useRealTimers();
+    restoreRealTimers();
     vi.restoreAllMocks();
   });
 

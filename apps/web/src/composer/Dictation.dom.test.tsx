@@ -19,6 +19,7 @@ import { renderApp } from "../test/app";
 import { machinesConnected } from "../test/connections";
 import { project, session } from "../test/sessions";
 import { setDraft } from "./drafts";
+import { restoreRealTimers } from "../test/timers";
 
 const field = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
@@ -90,8 +91,7 @@ async function setup(pieces: string[] = ["Hello", "world"]) {
 }
 
 afterEach(() => {
-  if (vi.isFakeTimers()) act(() => void vi.runOnlyPendingTimers());
-  vi.useRealTimers();
+  restoreRealTimers();
   setSendRecordings(false);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();

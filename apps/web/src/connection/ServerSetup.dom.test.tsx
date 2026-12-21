@@ -16,6 +16,7 @@ import { fakeMachines, forgeId, localSummary, sshState, sshSummary } from "../te
 import { renderApp } from "../test/app";
 import { openConnections, renderNotice } from "../test/connection-notice";
 import { connectedState, fakeServer, liveSource, onLocal, sessionEntity } from "../test/server";
+import { restoreRealTimers } from "../test/timers";
 
 const offline: ServerState = { ...onLocal, state: "not-running", connectedBefore: false };
 const app = { version: "2.0.1+app" };
@@ -280,7 +281,7 @@ test("a gap holds the update throughout a failed subscription and its retry", as
     act(() => fake.changed(1, "e1", 3, 4, [sessionEntity("s", 4)]));
     expect(button.hasAttribute("disabled")).toBe(false);
   } finally {
-    vi.useRealTimers();
+    restoreRealTimers();
   }
   await user.click(button);
   expect(api.update).toHaveBeenCalledExactlyOnceWith("local", "now");

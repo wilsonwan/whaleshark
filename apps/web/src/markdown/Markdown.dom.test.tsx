@@ -4,9 +4,10 @@ import { TooltipProvider } from "../ui/Tooltip";
 import { CodeBlock, copiedFor } from "./CodeBlock";
 import { highlight } from "./highlight";
 import { Markdown } from "./Markdown";
+import { restoreRealTimers } from "../test/timers";
 
 afterEach(() => {
-  vi.useRealTimers();
+  restoreRealTimers();
   Reflect.deleteProperty(navigator, "clipboard");
 });
 

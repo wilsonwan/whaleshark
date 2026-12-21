@@ -11,12 +11,13 @@ import type { Reply } from "./source";
 import { showEverythingInForge, actionButton } from "../test/forge";
 import { forgeActions } from "./navigation";
 import { extendLog } from "./log-range";
+import { restoreRealTimers } from "../test/timers";
 
 describe("item detail", () => {
   beforeEach(showEverythingInForge);
 
   afterEach(() => {
-    vi.useRealTimers();
+    restoreRealTimers();
     vi.restoreAllMocks();
   });
   function setup() {
@@ -507,7 +508,7 @@ describe("run log", () => {
   beforeEach(showEverythingInForge);
 
   afterEach(() => {
-    vi.useRealTimers();
+    restoreRealTimers();
     vi.restoreAllMocks();
   });
   function setup() {
