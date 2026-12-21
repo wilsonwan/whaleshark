@@ -2,9 +2,10 @@ import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { verifySchemes } from "./apk-certificate.ts";
+import { certificateFiles, expectedDigest, verifySchemes } from "./apk-certificate.ts";
 import { readRelease } from "./android-setup-export.ts";
-import { appVersion, checkVersion } from "./release-version.ts";
+import { releaseKind } from "./release-manifest.ts";
+import { appVersion, buildVersion, checkVersion } from "./release-version.ts";
 
 const apk = "apps/android/app/build/outputs/apk/release/app-release.apk";
 const signingFolder = "whaleshark-signing";
@@ -62,7 +63,7 @@ type RunGradle = (
 export function signingList(env: NodeJS.ProcessEnv) {
   if (env.SERVER_RELEASE !== "true") return;
   const path = resolve(tempFile(env, "server-release"), "server-release.json");
-  checkVersion(readRelease(path).version);
+  checkVersion(readRelease(path).version, buildVersion(appVersion(), env));
   return path;
 }
 
@@ -72,6 +73,8 @@ export function buildSignedApk(
   options: { isolated?: boolean } = {},
 ) {
   const isolated = options.isolated ?? true;
+  if (releaseKind(buildVersion(appVersion(), env)) === "nightly")
+    expectedDigest(certificateFiles.nightly, "nightly");
   const list = signingList(env);
   const signing = {
     WHALESHARK_SIGNING_KEYSTORE: tempFile(env, storeName),
@@ -107,8 +110,8 @@ export function buildSignedApk(
   if (result.status !== 0) throw new Error("The signed Android release build failed.");
 }
 
-export async function packageApk(source = apk) {
-  const name = `whaleshark-android-${appVersion()}.apk`;
+export async function packageApk(env: NodeJS.ProcessEnv, source = apk) {
+  const name = `whaleshark-android-${buildVersion(appVersion(), env)}.apk`;
   const target = join(dirname(source), name);
   renameSync(source, target);
   const hash = createHash("sha256");
@@ -158,7 +161,7 @@ export async function checkSigning(env: NodeJS.ProcessEnv, deps: CheckSigningDep
         encoding: "utf8",
         maxBuffer: 65536,
       }));
-  const runPackageApk = deps.packageApk ?? (() => packageApk());
+  const runPackageApk = deps.packageApk ?? (() => packageApk(env));
   const list = signingList(env);
   const expected = tempFile(env, "whaleshark-expected.txt");
   const testEnv = {

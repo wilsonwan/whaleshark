@@ -1,7 +1,11 @@
 import { createHash, createPublicKey, verify as verifySignature } from "node:crypto";
+import type { ReleaseKind } from "../../../../scripts/release-manifest.ts";
 
 const algorithm = "ssh-ed25519";
-const namespace = "whaleshark-release";
+const namespaces: Readonly<Record<ReleaseKind, string>> = {
+  stable: "whaleshark-release",
+  nightly: "whaleshark-nightly",
+};
 const magic = Buffer.from("SSHSIG");
 export const keyLimit = 1024;
 export const signatureLimit = 4096;
@@ -41,10 +45,11 @@ function string(value: string | Buffer) {
   return Buffer.concat([length, Buffer.from(value)]);
 }
 
-export function parseReleaseKey(text: string) {
+/** Reads the public key line of `kind`, whose comment is that kind's signature namespace. */
+export function parseReleaseKey(text: string, kind: ReleaseKind = "stable") {
   requireField(Buffer.byteLength(text) <= keyLimit, "Release key too large.");
-  const match = /^ssh-ed25519 ([A-Za-z0-9+/=]+) whaleshark-release(?:\r?\n)?$/.exec(text);
-  if (!match) throw new Invalid("Invalid release key line.");
+  const match = /^ssh-ed25519 ([A-Za-z0-9+/=]+) ([a-z-]+)(?:\r?\n)?$/.exec(text);
+  if (match?.[2] !== namespaces[kind]) throw new Invalid("Invalid release key line.");
   const blob = decode(match[1]);
   const key = reader(blob);
   requireField(key.string().equals(Buffer.from(algorithm)), "Invalid public key type.");
@@ -54,13 +59,16 @@ export function parseReleaseKey(text: string) {
   return { blob, raw };
 }
 
+/** Checks a signature of `kind`. One made for the other kind fails, whatever key made it. */
 export function verify(
   sumsBytes: Uint8Array,
   sigText: string,
   keyText: string,
+  kind: ReleaseKind = "stable",
 ): { ok: true } | { ok: false; reason: string } {
   try {
-    const { blob, raw } = parseReleaseKey(keyText);
+    const namespace = namespaces[kind];
+    const { blob, raw } = parseReleaseKey(keyText, kind);
     requireField(Buffer.byteLength(sigText) <= signatureLimit, "Signature too large.");
     const lines = sigText.replace(/\r?\n$/, "").split(/\r?\n/);
     requireField(

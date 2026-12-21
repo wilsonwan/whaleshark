@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseVersion } from "../apps/server/src/bundle/version.ts";
+import { compareVersions, parseVersion } from "../apps/server/src/bundle/version.ts";
 import { readBounded } from "./android-bounded-read.ts";
+import { parseNightly } from "./release-manifest.ts";
 
 const android = "apps/android/version.txt";
 const files = ["package.json", "apps/server/package.json", "apps/desktop/package.json", android];
@@ -24,6 +25,39 @@ export function releaseVersion(text: string) {
   return text;
 }
 
+/** Checks a version that a release may have, stable or nightly, and returns it. */
+export function publishedVersion(text: string) {
+  return parseNightly(text) ? text : releaseVersion(text);
+}
+
+export const nightlyVariable = "WHALESHARK_NIGHTLY_VERSION";
+
+/**
+ * The version a build of a checkout at `repository` gets: the nightly version in
+ * `WHALESHARK_NIGHTLY_VERSION`, or the repository's own when that is unset or empty. Throws for a
+ * nightly version that is malformed or whose base is older than the repository.
+ */
+export function buildVersion(repository: string, env: NodeJS.ProcessEnv) {
+  const version = env[nightlyVariable];
+  if (!version) return repository;
+  const nightly = parseNightly(version);
+  if (!nightly) throw new Error(`Invalid nightly version "${label(version)}".`);
+  if (compareVersions(parseVersion(nightly.base)!, parseVersion(repository)!) < 0)
+    throw new Error(`The nightly ${version} is older than the repository's ${label(repository)}.`);
+  return version;
+}
+
+/**
+ * The Android version code of a published version. A nightly's is `YYMMDDNN`, its date and counter;
+ * a stable release's is its three parts of three digits.
+ */
+export function androidVersionCode(version: string) {
+  const nightly = parseNightly(version);
+  if (nightly) return Number(nightly.date.slice(2)) * 100 + nightly.number;
+  const [major, minor, patch] = releaseVersion(version).split(".").map(Number);
+  return major * 1_000_000 + minor * 1_000 + patch;
+}
+
 function androidVersion(text: string) {
   try {
     return releaseVersion(text.trim());
@@ -40,7 +74,7 @@ export function checkVersion(version: string, app = appVersion()) {
   if (version !== app) {
     throw new Error(`The release is ${label(version)}, but the app is ${label(app)}.`);
   }
-  releaseVersion(version);
+  publishedVersion(version);
 }
 
 function manifestVersion(text: string, name: string) {

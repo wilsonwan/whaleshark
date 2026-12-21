@@ -1,47 +1,17 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { type Runner, runCommand } from "./release-command.ts";
+import { releaseHistory, type Runner, runCommand } from "./release-command.ts";
 import { checkFiles } from "./release-files.ts";
-
-function checkHistory(text: string, tag: string) {
-  let history: unknown;
-  try {
-    history = JSON.parse(text);
-  } catch {
-    throw new Error("Invalid release history.");
-  }
-  if (!Array.isArray(history) || history.length > 1000)
-    throw new Error("Incomplete release history.");
-  const releases: unknown[] = history;
-  for (const release of releases) {
-    if (
-      !release ||
-      typeof release !== "object" ||
-      !("tagName" in release) ||
-      !("isDraft" in release) ||
-      typeof release.tagName !== "string" ||
-      !release.tagName ||
-      typeof release.isDraft !== "boolean"
-    )
-      throw new Error("Malformed release history.");
-    if (release.tagName === tag)
-      throw new Error("A draft or published release already exists. Inspect it on GitHub.");
-  }
-}
+import { releaseKind } from "./release-manifest.ts";
 
 export function draftRelease(folder: string, version: string, run: Runner) {
+  if (releaseKind(version) === "nightly")
+    throw new Error("Only a stable release is drafted for the owner to sign.");
   const { paths } = checkFiles(resolve(folder), version, "draft");
   const tag = "v" + version;
-  checkHistory(
-    runCommand(
-      "gh",
-      ["release", "list", "--limit", "1001", "--json", "tagName,isDraft"],
-      60000,
-      run,
-    ),
-    tag,
-  );
+  if (releaseHistory(run).some((release) => release.tagName === tag))
+    throw new Error("A draft or published release already exists. Inspect it on GitHub.");
   const temp = mkdtempSync(join(tmpdir(), "release-"));
   try {
     const notes = join(temp, "notes.md");

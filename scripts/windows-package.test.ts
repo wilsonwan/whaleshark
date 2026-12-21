@@ -94,6 +94,9 @@ test("the exact checked installer carries the build suffix and is a nonempty reg
     expect(() => windowsArtifact(bad)).toThrow();
   const max = "1.2.3+" + "a".repeat(58);
   expect(installerName(max)).toContain(max);
+  expect(installerName("0.0.1-nightly.20261222.1")).toBe(
+    "Whaleshark-Setup-0.0.1-nightly.20261222.1-x64.exe",
+  );
   expect(() => installerName(max + "a")).toThrow();
   const path = join(root, name);
   expect(() => windowsInstaller(root, version)).toThrow();
@@ -222,7 +225,7 @@ test("release metadata is validated and carried byte for byte only for release b
   const bytes = Buffer.from((JSON.stringify(release) + "\r\n").padEnd(4096));
   writeFileSync(path, bytes);
   await expect(check(path)).rejects.toThrow();
-  writeDesktopRelease(resources, desktopRelease(path, version));
+  writeDesktopRelease(resources, version, desktopRelease(path, version));
   await check(path);
   await expect(check()).rejects.toThrow();
   expect(() => desktopRelease(path, "1.0.1")).toThrow(/version/);
@@ -232,7 +235,7 @@ test("release metadata is validated and carried byte for byte only for release b
     writeFileSync(path, invalid);
     expect(() => desktopRelease(path, version)).toThrow();
   }
-  writeDesktopRelease(resources);
+  writeDesktopRelease(resources, version);
   await check();
 });
 

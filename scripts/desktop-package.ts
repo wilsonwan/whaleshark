@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { writeInventory } from "../apps/desktop/src/update/inventory.ts";
 import { stageInclude } from "./windows-package-stage.ts";
-import { keyName, trustedKey } from "./release-key.ts";
+import { buildKey, keyNames } from "./release-key.ts";
+import { releaseKind } from "./release-manifest.ts";
 import { readBoundedBytes } from "../apps/desktop/src/bounded-file.ts";
 import {
   checkBundleVersion,
@@ -71,11 +72,16 @@ export function windowsBuild(
   };
 }
 
-export function writeDesktopRelease(resources: string, release?: Buffer, source = appDir) {
-  const key = release && trustedKey(source);
-  const path = join(resources, keyName);
-  rmSync(path, { force: true });
-  if (key) writeFileSync(path, key, { flag: "wx" });
+export function writeDesktopRelease(
+  resources: string,
+  version: string,
+  release?: Buffer,
+  source = appDir,
+) {
+  const kind = releaseKind(version);
+  const key = release && buildKey(source, kind);
+  for (const name of Object.values(keyNames)) rmSync(join(resources, name), { force: true });
+  if (key) writeFileSync(join(resources, keyNames[kind]), key, { flag: "wx" });
   const target = join(resources, releaseListFileName);
   rmSync(target, { force: true });
   if (release) writeFileSync(target, release);
@@ -113,7 +119,7 @@ export async function packageDesktop(args: string[], list = process.env.WHALESHA
   } = parseArgs({ args, options: { build: { type: "string" } } });
   if (build !== undefined && list !== undefined)
     throw Error("A release list cannot be used with --build");
-  const version = bundleVersion(desktop.version, build);
+  const version = bundleVersion(desktop.version, build, process.env);
   if (process.platform === "win32") {
     const { program, args: argsForBuild } = windowsBuild(
       build,
@@ -176,7 +182,7 @@ export async function buildImage(version: string, list?: string) {
         afterPack: ({ appOutDir }) => {
           const resources = join(appOutDir, "resources");
           rmSync(join(resources, "default_app.asar"), { force: true });
-          writeDesktopRelease(resources, release);
+          writeDesktopRelease(resources, version, release);
           if (windows) return;
           cpSync(join(appDir, "AppRun"), join(appOutDir, "AppRun"));
           // The extraResources filter drops node_modules, including the server's native packages.

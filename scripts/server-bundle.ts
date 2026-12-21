@@ -35,6 +35,7 @@ import { bundleProblem, maxBundleBytes, noticesFileName } from "./bundle-problem
 import { findPackage } from "./installed-package.ts";
 import { noticesText, ownLicence, serverEntries } from "./licences/server.ts";
 import { ensureArchive, extractNode, type NodeDownload } from "./node-runtime.ts";
+import { buildVersion, nightlyVariable } from "./release-version.ts";
 import { commitTime, packRelease } from "./server-tarball.ts";
 
 export const checkoutRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -170,11 +171,19 @@ const fakeStubs: Readonly<Record<string, string>> = {
 };
 const stubPrefix = "\0whaleshark-stub:";
 
-export function bundleVersion(packageVersion: string, buildId: string | undefined): string {
+/** The version of a bundle: a nightly version from `env`, or the package's with the build id after `+`. */
+export function bundleVersion(
+  packageVersion: string,
+  buildId: string | undefined,
+  env: NodeJS.ProcessEnv = {},
+): string {
   if (buildId !== undefined && !buildIdPattern.test(buildId)) {
     throw new Error("The build id is 1 to 40 characters of 0-9, A-Z, a-z, . and -");
   }
-  const version = buildId === undefined ? packageVersion : `${packageVersion}+${buildId}`;
+  if (buildId !== undefined && env[nightlyVariable])
+    throw new Error("A nightly version cannot be used with --build");
+  const built = buildVersion(packageVersion, env);
+  const version = buildId === undefined ? built : `${built}+${buildId}`;
   if (parseVersion(version) === undefined) throw new Error(`${version} is not a version`);
   return version;
 }
@@ -377,6 +386,8 @@ export interface BuildOptions {
   outDir: string;
   platform: ServerPlatform;
   buildId?: string;
+  /** The environment that may name a nightly version. */
+  env?: NodeJS.ProcessEnv;
   node: NodeDownload & { version: string };
   cacheDir: string;
   maxBytes?: number;
@@ -403,7 +414,7 @@ export async function buildServerBundle(options: BuildOptions): Promise<BuildRes
   const packageVersion = (
     JSON.parse(readFileSync(join(serverDir, "package.json"), "utf8")) as { version: string }
   ).version;
-  const version = bundleVersion(packageVersion, options.buildId);
+  const version = bundleVersion(packageVersion, options.buildId, options.env);
   const platform = bundlePlatforms[options.platform];
   const mtime = await commitTime(options.checkout);
   const parent = dirname(options.outDir);

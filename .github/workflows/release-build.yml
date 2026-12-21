@@ -1,6 +1,10 @@
 name: Build release files
 on:
   workflow_call:
+    inputs:
+      nightly:
+        type: boolean
+        default: false
     outputs:
       version:
         value: ${{ jobs.version.outputs.version }}
@@ -12,6 +16,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       version: ${{ steps.check.outputs.version }}
+      nightly: ${{ steps.check.outputs.nightly }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,11 +28,14 @@ jobs:
       - id: check
         env:
           DELETED: ${{ github.event.deleted }}
+          NIGHTLY: ${{ inputs.nightly }}
         run: node scripts/check-release-event.ts
   server-x64:
     needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      WHALESHARK_NIGHTLY_VERSION: ${{ needs.version.outputs.nightly }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,7 +47,7 @@ jobs:
       - run: pnpm check:bundle
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-server-x64
+          name: release-server-x64${{ inputs.nightly && '-nightly' || '' }}
           path: apps/server/dist/bundle/whaleshark-server-${{ needs.version.outputs.version }}-linux-x64.tar.gz
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
           if-no-files-found: error
@@ -47,6 +55,8 @@ jobs:
     needs: version
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
+    env:
+      WHALESHARK_NIGHTLY_VERSION: ${{ needs.version.outputs.nightly }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,7 +68,7 @@ jobs:
       - run: pnpm check:bundle
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-server-arm64
+          name: release-server-arm64${{ inputs.nightly && '-nightly' || '' }}
           path: apps/server/dist/bundle/whaleshark-server-${{ needs.version.outputs.version }}-linux-arm64.tar.gz
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
           if-no-files-found: error
@@ -75,18 +85,18 @@ jobs:
           cache: "false"
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          name: release-server-x64
+          name: release-server-x64${{ inputs.nightly && '-nightly' || '' }}
           path: x64
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          name: release-server-arm64
+          name: release-server-arm64${{ inputs.nightly && '-nightly' || '' }}
           path: arm64
       - run: node scripts/server-release-files.ts x64 arm64
         env:
           RELEASE_VERSION: ${{ needs.version.outputs.version }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: server-release
+          name: server-release${{ inputs.nightly && '-nightly' || '' }}
           path: x64/server-release.json
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
           if-no-files-found: error
@@ -95,6 +105,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
+      WHALESHARK_NIGHTLY_VERSION: ${{ needs.version.outputs.nightly }}
       WHALESHARK_RELEASE_LIST: list/server-release.json
       WHALESHARK_PACKAGE_CHECK_DIR: /tmp/whaleshark-package-check
     steps:
@@ -106,14 +117,14 @@ jobs:
           cache: "false"
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          name: server-release
+          name: server-release${{ inputs.nightly && '-nightly' || '' }}
           path: list
       - run: pnpm package
       - run: node scripts/allow-electron-userns.ts "$WHALESHARK_PACKAGE_CHECK_DIR/squashfs-root/whaleshark"
       - run: pnpm check:package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-linux
+          name: release-linux${{ inputs.nightly && '-nightly' || '' }}
           path: apps/desktop/dist/package/Whaleshark-${{ needs.version.outputs.version }}-x86_64.AppImage
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
           if-no-files-found: error
@@ -122,6 +133,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     env:
+      WHALESHARK_NIGHTLY_VERSION: ${{ needs.version.outputs.nightly }}
       WHALESHARK_RELEASE_LIST: list/server-release.json
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -132,13 +144,13 @@ jobs:
           cache: "false"
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          name: server-release
+          name: server-release${{ inputs.nightly && '-nightly' || '' }}
           path: list
       - run: pnpm package
       - run: pnpm check:package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-windows
+          name: release-windows${{ inputs.nightly && '-nightly' || '' }}
           path: apps/desktop/dist/package/Whaleshark-Setup-${{ needs.version.outputs.version }}-x64.exe
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
           if-no-files-found: error
@@ -147,6 +159,8 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      WHALESHARK_NIGHTLY_VERSION: ${{ needs.version.outputs.nightly }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -162,7 +176,7 @@ jobs:
       - run: node scripts/android-sdk.ts
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          name: server-release
+          name: server-release${{ inputs.nightly && '-nightly' || '' }}
           path: ${{ runner.temp }}/server-release
       - run: node scripts/android-release.ts check
         env:
@@ -171,7 +185,7 @@ jobs:
         if: always()
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-android-test
+          name: release-android-test${{ inputs.nightly && '-nightly' || '' }}
           path: |
             apps/android/app/build/outputs/apk/release/whaleshark-android-${{ needs.version.outputs.version }}.apk
             apps/android/app/build/outputs/apk/release/whaleshark-android-${{ needs.version.outputs.version }}.apk.sha256
@@ -193,27 +207,27 @@ jobs:
           cache: "false"
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          name: release-linux
+          name: release-linux${{ inputs.nightly && '-nightly' || '' }}
           path: incoming/linux
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          name: release-windows
+          name: release-windows${{ inputs.nightly && '-nightly' || '' }}
           path: incoming/windows
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          name: release-server-x64
+          name: release-server-x64${{ inputs.nightly && '-nightly' || '' }}
           path: incoming/x64
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          name: release-server-arm64
+          name: release-server-arm64${{ inputs.nightly && '-nightly' || '' }}
           path: incoming/arm64
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          name: server-release
+          name: server-release${{ inputs.nightly && '-nightly' || '' }}
           path: incoming/list
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          name: release-android-test
+          name: release-android-test${{ inputs.nightly && '-nightly' || '' }}
           path: incoming/android
       - run: node scripts/release-collect.ts incoming files "$VERSION"
       - run: node scripts/release-assemble.ts files "$VERSION"

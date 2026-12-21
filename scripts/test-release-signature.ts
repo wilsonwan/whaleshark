@@ -1,4 +1,5 @@
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import type { ReleaseKind } from "./release-manifest.ts";
 
 function field(value: string | Buffer) {
   const size = Buffer.alloc(4);
@@ -6,14 +7,15 @@ function field(value: string | Buffer) {
   return Buffer.concat([size, Buffer.from(value)]);
 }
 
-export function testSignature(message: Buffer) {
+export function testSignature(message: Buffer, kind: ReleaseKind = "stable") {
+  const namespace = kind === "stable" ? "whaleshark-release" : "whaleshark-nightly";
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const key = publicKey.export({ format: "der", type: "spki" }).subarray(-32);
   const algorithm = field("ssh-ed25519");
   const blob = Buffer.concat([algorithm, field(key)]);
-  const keyText = `ssh-ed25519 ${blob.toString("base64")} whaleshark-release\n`;
+  const keyText = `ssh-ed25519 ${blob.toString("base64")} ${namespace}\n`;
   const magic = Buffer.from("SSHSIG");
-  const parameters = [field("whaleshark-release"), field(""), field("sha512")];
+  const parameters = [field(namespace), field(""), field("sha512")];
   const data = Buffer.concat([
     magic,
     ...parameters,

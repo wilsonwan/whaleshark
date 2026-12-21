@@ -102,7 +102,7 @@ test("the Gradle build receives the path and credentials only in its environment
 test("the release filename and sha256sum entry use the app version", async () => {
   const file = join(root, "app-release.apk");
   writeFileSync(file, "abc");
-  await packageApk(file);
+  await packageApk({}, file);
   const name = `whaleshark-android-${appVersion()}.apk`;
   expect(existsSync(file)).toBe(false);
   expect(readFileSync(join(root, name), "utf8")).toBe("abc");
@@ -175,6 +175,36 @@ test("only a checked matching release reaches Gradle as one absolute argument", 
   writeFileSync(path, readFileSync(path, "utf8").replaceAll(version, otherVersion));
   expect(() => build(withList)).toThrow(/but the app/);
   expect(args).toHaveLength(1);
+});
+
+test("a nightly build takes only its own server list and names its APK by the nightly version", async () => {
+  const version = `${appVersion()}-nightly.20261222.1`;
+  const dir = join(root, "server-release");
+  mkdirSync(dir);
+  const nightly = { ...env, SERVER_RELEASE: "true", WHALESHARK_NIGHTLY_VERSION: version };
+  const list = (built: string) => {
+    for (const arch of ["x64", "arm64"])
+      writeFileSync(join(dir, `whaleshark-server-${built}-linux-${arch}.tar.gz`), arch);
+    writeServerRelease([dir]);
+    rmSync(join(dir, `whaleshark-server-${built}-linux-x64.tar.gz`));
+    rmSync(join(dir, `whaleshark-server-${built}-linux-arm64.tar.gz`));
+  };
+  const built: (string | undefined)[] = [];
+  const build = () =>
+    buildSignedApk(nightly, (_command, _args, options) => {
+      built.push(options.env.WHALESHARK_NIGHTLY_VERSION);
+      return { status: 0 };
+    });
+  list(appVersion());
+  expect(build).toThrow(/but the app/);
+  list(version);
+  build();
+  expect(built).toEqual([version]);
+  const file = join(root, "app-release.apk");
+  writeFileSync(file, "abc");
+  await packageApk(nightly, file);
+  const name = `whaleshark-android-${version}.apk`;
+  expect(readFileSync(join(root, name + ".sha256"), "utf8")).toContain(`  ${name}\n`);
 });
 
 const builtReleaseApk = "apps/android/app/build/outputs/apk/release/app-release.apk";

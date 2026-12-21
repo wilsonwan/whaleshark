@@ -66,6 +66,15 @@ describe("the version", () => {
   test("a package version that is not a version is refused", () => {
     expect(() => bundleVersion("one", undefined)).toThrow("not a version");
   });
+
+  test("a nightly version replaces the package's, and takes no build id", () => {
+    const env = { WHALESHARK_NIGHTLY_VERSION: "0.0.1-nightly.20261222.1" };
+    expect(bundleVersion("0.0.1", undefined, env)).toBe("0.0.1-nightly.20261222.1");
+    expect(() => bundleVersion("0.0.1", "abc", env)).toThrow("cannot be used with --build");
+    expect(() =>
+      bundleVersion("0.0.1", undefined, { WHALESHARK_NIGHTLY_VERSION: "0.0.1-nightly.1" }),
+    ).toThrow("Invalid nightly version");
+  });
 });
 
 describe("the platform", () => {

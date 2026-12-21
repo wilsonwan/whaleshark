@@ -9,16 +9,35 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+class AppVersion(val name: String, val code: Int, val nightly: Boolean)
+
+val nightlyVersion =
+    providers.environmentVariable("WHALESHARK_NIGHTLY_VERSION").filter { it.isNotEmpty() }
+
+fun stableApp(text: String): AppVersion {
+    val parts =
+        Regex("""(\d{1,3})\.(\d{1,3})\.(\d{1,3})""").matchEntire(text)?.destructured?.toList()
+            ?: throw GradleException(
+                "version.txt must hold major.minor.patch, each 0 to 999: $text"
+            )
+    val (major, minor, patch) = parts.map(String::toInt)
+    return AppVersion(text, major * 1_000_000 + minor * 1_000 + patch, nightly = false)
+}
+
+fun nightlyApp(text: String): AppVersion {
+    val (date, number) =
+        Regex("""\d{1,3}\.\d{1,3}\.\d{1,3}-nightly\.20(\d{6})\.([1-9]\d?)""")
+            .matchEntire(text)
+            ?.destructured
+            ?: throw GradleException(
+                "WHALESHARK_NIGHTLY_VERSION must hold <base>-nightly.<YYYYMMDD>.<1 to 99>."
+            )
+    return AppVersion(text, date.toInt() * 100 + number.toInt(), nightly = true)
+}
+
 val appVersion =
-    rootProject.file("version.txt").readText().trim().let { text ->
-        val parts =
-            Regex("""(\d{1,3})\.(\d{1,3})\.(\d{1,3})""").matchEntire(text)?.destructured?.toList()
-                ?: throw GradleException(
-                    "version.txt must hold major.minor.patch, each 0 to 999: $text"
-                )
-        val (major, minor, patch) = parts.map(String::toInt)
-        text to major * 1_000_000 + minor * 1_000 + patch
-    }
+    nightlyVersion.orNull?.let(::nightlyApp)
+        ?: stableApp(rootProject.file("version.txt").readText().trim())
 
 class ReleaseSigning(env: Map<String, String>) {
     val store = env["WHALESHARK_SIGNING_KEYSTORE"]?.let(::File)
@@ -79,11 +98,12 @@ android {
 
     defaultConfig {
         applicationId = "io.github.wilsonwan.whaleshark"
+        if (appVersion.nightly) applicationIdSuffix = ".nightly"
         testInstrumentationRunner = "io.github.wilsonwan.whaleshark.PageContainmentTest"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionName = appVersion.first
-        versionCode = appVersion.second
+        versionName = appVersion.name
+        versionCode = appVersion.code
     }
 
     buildTypes {
@@ -112,6 +132,8 @@ android {
             )
         }
     }
+
+    if (appVersion.nightly) sourceSets.getByName("release").res.srcDir("src/nightly/res")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -311,6 +333,7 @@ abstract class ExportFromRepository : DefaultTask() {
 
 val releaseFileScripts =
     repository.files(
+        "apps/desktop/nightly-key.pub",
         "apps/desktop/release-key.pub",
         "apps/desktop/src/update/signature.ts",
         "apps/desktop/src/update/signed-list.ts",
@@ -319,6 +342,7 @@ val releaseFileScripts =
         "scripts/release-files.ts",
         "scripts/release-key.ts",
         "scripts/release-manifest.ts",
+        "scripts/release-version.ts",
         "scripts/test-release-signature.ts",
     )
 
@@ -389,6 +413,7 @@ androidComponents.onVariants { variant ->
             tasks.register<ExportFromRepository>("exportReleaseKey") {
                 script = repository.file("scripts/android-release-key.ts")
                 sources.from(releaseFileScripts, script)
+                inputs.property("nightlyVersion", nightlyVersion).optional(true)
                 fileName = ""
                 dependsOn(":checkNodeVersion")
             }

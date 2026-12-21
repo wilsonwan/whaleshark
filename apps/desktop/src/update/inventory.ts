@@ -11,6 +11,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { readBoundedBytes } from "../bounded-file.ts";
+import { releaseKind } from "../../../../scripts/release-manifest.ts";
 import { keyLimit, parseReleaseKey } from "./signature.ts";
 
 // Electron's patched fs treats app.asar as a directory.
@@ -27,6 +28,7 @@ const executable = "Whaleshark.exe";
 const helper = "resources/whaleshark-askpass.exe";
 const archive = "resources/app.asar";
 const keyName = "resources/release-key.pub";
+const nightlyKeyName = "resources/nightly-key.pub";
 const listName = "resources/" + releaseListFileName;
 
 type Entry = { name: string; size: number; sha256: string };
@@ -64,13 +66,14 @@ function validPart(part: string) {
   );
 }
 
-function packagedFile(name: string) {
+function packagedFile(name: string, version: string) {
+  const key = releaseKind(version) === "nightly" ? nightlyKeyName : keyName;
   const lower = name.toLowerCase();
   return (
     lower !== "server" &&
     !lower.startsWith("server/") &&
     (!lower.endsWith(".exe") || name === executable || name === helper) &&
-    (!lower.startsWith("resources/") || [archive, helper, keyName, listName].includes(name))
+    (!lower.startsWith("resources/") || [archive, helper, key, listName].includes(name))
   );
 }
 
@@ -98,6 +101,7 @@ function scan(
   folder: string,
   limit: number,
   mode: Mode = "complete",
+  packaged: (name: string) => boolean = () => true,
   expected?: Map<string, Entry>,
 ) {
   const paths = new Set<string>();
@@ -160,7 +164,7 @@ function scan(
             throw new InventoryError("Invalid payload file type, link count or size");
           }
           bytes += Number(file.size);
-          if (bytes > limit || !file.size || (!expected && !packagedFile(name)))
+          if (bytes > limit || !file.size || !packaged(name))
             throw new InventoryError("Invalid payload file or total size");
           files.set(name, file);
         }
@@ -221,7 +225,7 @@ function encode(version: string, files: Entry[]) {
 
 export async function writeInventory(folder: string, version: string, limit = payloadLimit) {
   checkBundleVersion(version, "App version");
-  const tree = scan(folder, limit);
+  const tree = scan(folder, limit, "complete", (name) => packagedFile(name, version));
   const files: Entry[] = [];
   for (const entry of hashes(folder, tree)) {
     if (entry) files.push(entry);
@@ -292,7 +296,7 @@ function inspect(
   requireLayout(files);
   if (!bytes.equals(Buffer.from(JSON.stringify(inventory))))
     throw new InventoryError("Noncanonical inventory");
-  const tree = scan(folder, payloadLimit - bytes.length, mode, files);
+  const tree = scan(folder, payloadLimit - bytes.length, mode, undefined, files);
   if (key !== undefined) {
     if (!tree.files.has(keyName) || !tree.files.has(listName))
       throw new InventoryError("Missing release key or server list");
@@ -351,7 +355,7 @@ export async function verifyPackage(folder: string, version: string) {
   const { files } = inspect(folder, version);
   if (
     digest(encode(version, [...files.values()])) !== verified ||
-    ![...files.keys()].every(packagedFile)
+    ![...files.keys()].every((name) => packagedFile(name, version))
   )
     throw new InventoryError("Unexpected packaged file or inventory field");
 }
