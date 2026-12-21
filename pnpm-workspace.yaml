@@ -13,6 +13,9 @@ overrides:
   "app-builder-lib>tar": "8.0.2"
   "node-gyp>tar": "8.0.2"
   "@electron/universal>minimatch": "11.0.10"
+  "@electron/osx-sign>plist": "5.2.2"
+  "@electron/universal>plist": "5.2.2"
+  "app-builder-lib>plist": "5.2.2"
   "semver@>=7.0.0 <7.8.6": "7.8.6"
   "@anthropic-ai/claude-agent-sdk-*:optional": "-"
 allowBuilds:
