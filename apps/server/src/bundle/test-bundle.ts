@@ -113,7 +113,7 @@ export function makeBundle(dir: string, options: TestBundleOptions = {}): Runnin
     version,
     platform: "linux",
     arch: "x64",
-    node: "26.15.0",
+    node: "26.15.1",
     protocol: 1,
     ...(options.database === undefined ? {} : { database: options.database }),
     entry: "lib/main.js",

@@ -81,7 +81,7 @@ async function standInBundle(
   const manifest = writeManifest(bundle, {
     version: "0.0.1",
     arch: machineArch,
-    node: "26.15.0",
+    node: "26.15.1",
     protocol: protocolMajor,
     entry: "lib/main.js",
   });
@@ -94,7 +94,7 @@ const check = (maxBytes?: number) => {
   const done = checkServerBundle({
     bundle,
     log: (line) => lines.push(line),
-    nodeVersion: "26.15.0",
+    nodeVersion: "26.15.1",
     tmpRoot: root,
     maxBytes,
   });
@@ -107,17 +107,17 @@ test.each([
   ["a package without a notice", { "NOTICES.txt": notices.replace("koffi\n", "\n") }, "koffi"],
   ["another licence of Node", { "NODE-LICENSE": "MIT" }, "node.txt"],
 ])("%s fails before any bundle program runs", async (_name, files, named) => {
-  await standInBundle("v26.15.0", files);
+  await standInBundle("v26.15.1", files);
   await expect(check().done).rejects.toThrow(named);
   expect(readdirSync(root)).not.toContain("mark");
 });
 
 test("a bundle for another CPU fails before any program of the bundle runs", async () => {
-  await standInBundle("v26.15.0");
+  await standInBundle("v26.15.1");
   const done = checkServerBundle({
     bundle,
     log: () => {},
-    nodeVersion: "26.15.0",
+    nodeVersion: "26.15.1",
     tmpRoot: root,
     platform: otherPlatform,
   });
@@ -129,7 +129,7 @@ test("a bundle for another CPU fails before any program of the bundle runs", asy
 });
 
 test("a bundle with no release file beside it fails before any program of the bundle runs", async () => {
-  await standInBundle("v26.15.0");
+  await standInBundle("v26.15.1");
   rmSync(join(root, `whaleshark-server-0.0.1-linux-${machineArch}.tar.gz`));
   await expect(check().done).rejects.toThrow(
     `There is no release file whaleshark-server-0.0.1-linux-${machineArch}.tar.gz beside the bundle`,
@@ -183,7 +183,7 @@ test("the environment holds only temporary folders, an empty runtime folder and 
 });
 
 test("a file that differs from the manifest fails first, naming it, and the copy is removed", async () => {
-  await standInBundle("v26.15.0");
+  await standInBundle("v26.15.1");
   writeFileSync(join(bundle, "lib", "main.js"), "export const changed = true;");
   const { done } = check();
   await expect(done).rejects.toThrow(/lib\/main\.js.*(SHA-256|bytes)/);
@@ -192,7 +192,7 @@ test("a file that differs from the manifest fails first, naming it, and the copy
 });
 
 test("a file the manifest does not list fails", async () => {
-  await standInBundle("v26.15.0");
+  await standInBundle("v26.15.1");
   writeFileSync(join(bundle, "lib", "extra.js"), "export {};");
   await expect(check().done).rejects.toThrow("lib/extra.js");
   expect(leftovers()).toEqual([]);
@@ -202,14 +202,14 @@ test("a file for another platform fails before any program of the bundle runs", 
   const elf = Buffer.alloc(64);
   elf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
   elf.writeUInt16LE(183, 18);
-  await standInBundle("v26.15.0", { "lib/other.node": elf });
+  await standInBundle("v26.15.1", { "lib/other.node": elf });
   await expect(check().done).rejects.toThrow("lib/other.node is an ELF file for machine 183");
   expect(readdirSync(root)).not.toContain("mark");
   expect(leftovers()).toEqual([]);
 });
 
 test("a bundle over the size limit fails", async () => {
-  await standInBundle("v26.15.0");
+  await standInBundle("v26.15.1");
   await expect(check(100).done).rejects.toThrow("over the limit of 100");
   expect(leftovers()).toEqual([]);
 });
@@ -217,24 +217,24 @@ test("a bundle over the size limit fails", async () => {
 test("a node that prints another version fails, with both versions", async () => {
   await standInBundle("v1.0.0");
   const { done, lines } = check();
-  await expect(done).rejects.toThrow(/"v1\.0\.0".*v26\.15\.0/);
+  await expect(done).rejects.toThrow(/"v1\.0\.0".*v26\.15\.1/);
   expect(lines.filter((line) => line.startsWith("ok:"))).toHaveLength(4);
   expect(leftovers()).toEqual([]);
 });
 
 test("a manifest that names another Node fails", async () => {
-  await standInBundle("v26.15.0");
+  await standInBundle("v26.15.1");
   const done = checkServerBundle({
     bundle,
     log: () => {},
     nodeVersion: "26.16.0",
     tmpRoot: root,
   });
-  await expect(done).rejects.toThrow("names Node 26.15.0, not the pinned 26.16.0");
+  await expect(done).rejects.toThrow("names Node 26.15.1, not the pinned 26.16.0");
 });
 
 test("a server that ends before it listens fails with its output, and nothing is left", async () => {
-  await standInBundle("v26.15.0");
+  await standInBundle("v26.15.1");
   await expect(check().done).rejects.toThrow(/ended with 3 before it listened.*stand-in failure/);
   expect(leftovers()).toEqual([]);
 });
@@ -275,13 +275,13 @@ describe("the release file", () => {
   const into = () => join(root, "unpacked");
 
   test("unpacks to one folder whose manifest and files are the bundle's", async () => {
-    const manifest = await standInBundle("v26.15.0");
+    const manifest = await standInBundle("v26.15.1");
     expect(await checkReleaseFile(bundle, manifest, into())).toBe(join(root, name()));
     expect(readdirSync(into())).toEqual([name().slice(0, -".tar.gz".length)]);
   });
 
   test("a link in place of the release file fails", async () => {
-    const manifest = await standInBundle("v26.15.0");
+    const manifest = await standInBundle("v26.15.1");
     rmSync(join(root, name()));
     symlinkSync(join(root, "elsewhere.tar.gz"), join(root, name()));
     await expect(checkReleaseFile(bundle, manifest, into())).rejects.toThrow(
@@ -290,7 +290,7 @@ describe("the release file", () => {
   });
 
   test("a folder in place of the release file fails", async () => {
-    const manifest = await standInBundle("v26.15.0");
+    const manifest = await standInBundle("v26.15.1");
     rmSync(join(root, name()));
     mkdirSync(join(root, name()));
     await expect(checkReleaseFile(bundle, manifest, into())).rejects.toThrow(
@@ -299,7 +299,7 @@ describe("the release file", () => {
   });
 
   test("a release file over the limit fails before it is unpacked", async () => {
-    const manifest = await standInBundle("v26.15.0");
+    const manifest = await standInBundle("v26.15.1");
     await expect(checkReleaseFile(bundle, manifest, into(), 10)).rejects.toThrow(
       "over the limit of 10",
     );
@@ -307,13 +307,13 @@ describe("the release file", () => {
   });
 
   test("a release file of another build of the version fails", async () => {
-    const manifest = await standInBundle("v26.15.0");
+    const manifest = await standInBundle("v26.15.1");
     writeFileSync(join(bundle, "lib", "main.js"), "export const changed = true;");
     rmSync(join(bundle, "bundle.json"));
     const changed = writeManifest(bundle, {
       version: "0.0.1",
       arch: machineArch,
-      node: "26.15.0",
+      node: "26.15.1",
       protocol: protocolMajor,
       entry: "lib/main.js",
     });
@@ -324,7 +324,7 @@ describe("the release file", () => {
   });
 
   test("a release file whose files do not match its manifest fails", async () => {
-    const manifest = await standInBundle("v26.15.0");
+    const manifest = await standInBundle("v26.15.1");
     writeFileSync(join(bundle, "lib", "main.js"), "export const changed = true;");
     await packRelease({ bundleDir: bundle, version: "0.0.1", arch: machineArch, mtime: 1 });
     await expect(checkReleaseFile(bundle, manifest, into())).rejects.toThrow(
@@ -333,7 +333,7 @@ describe("the release file", () => {
   });
 
   test("a release file whose folder has another name fails", async () => {
-    const manifest = await standInBundle("v26.15.0");
+    const manifest = await standInBundle("v26.15.1");
     const other = await packRelease({
       bundleDir: bundle,
       version: "0.0.2",
@@ -347,7 +347,7 @@ describe("the release file", () => {
   });
 
   test("a file that is not a tarball fails", async () => {
-    const manifest = await standInBundle("v26.15.0");
+    const manifest = await standInBundle("v26.15.1");
     writeFileSync(join(root, name()), "not a tarball");
     await expect(checkReleaseFile(bundle, manifest, into())).rejects.toThrow("does not unpack");
   });

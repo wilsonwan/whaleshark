@@ -110,7 +110,7 @@ test("a damaged server in the extraction fails the package check", ({ onTestFini
   onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
   const entry = "main.js";
   writeFileSync(join(folder, entry), "original");
-  writeManifest(folder, { version: "1.0.0", arch: "x64", node: "26.15.0", protocol: 1, entry });
+  writeManifest(folder, { version: "1.0.0", arch: "x64", node: "26.15.1", protocol: 1, entry });
   expect(checkExtractedServer(folder).version).toBe("1.0.0");
   writeFileSync(join(folder, entry), "tampered");
   expect(() => checkExtractedServer(folder)).toThrow(/main.js.*SHA-256/);
