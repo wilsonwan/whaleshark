@@ -214,4 +214,32 @@ class RunnerTest : SetupFixture() {
             assertFalse(Step.INSTALL in steps)
         }
     }
+
+    @Test
+    fun aDownloadOfAnArchiveThatIsGoneSaysTheBuildIsTooOld() = loopback {
+        val asked = mutableListOf<String>()
+        val gone: suspend (String) -> Boolean = {
+            asked += it
+            true
+        }
+        reply(MARKER + "STEP download\nSTEP cleanup\n", MARKER + "curl: (22) 404", 1)
+        val failure = connected(gone = gone) { stage(Cpu.ARM64) {} }.failure()
+        assertEquals(TOO_OLD, failure.message)
+        assertEquals(Step.DOWNLOAD, failure.step)
+        assertEquals(1, failure.exit)
+        assertEquals(listOf(fixtureRelease.arm64.url), asked)
+        reply(MARKER + "STEP download\n", MARKER + "curl: (6) offline", 1)
+        val kept = connected(gone = { false }) { stage(Cpu.X64) {} }.failure()
+        assertTrue(kept.message.contains("Could not stage the server."))
+        assertTrue(kept.message.endsWith("curl: (6) offline"))
+        reply(MARKER + "SPACE 10 /data\n", "", 1)
+        assertTrue(
+            connected(gone = gone) { stage(Cpu.X64) {} }.failure().message.contains("700 MiB")
+        )
+        reply(MARKER + "STEP download\nSTEP verify\n", "", 1)
+        assertEquals(Step.VERIFY, connected(gone = gone) { stage(Cpu.X64) {} }.failure().step)
+        reply(MARKER + "STEP download\n", "", 255)
+        assertTrue(connected(gone = gone) { stage(Cpu.X64) {} }.failure().unknown)
+        assertEquals(1, asked.size)
+    }
 }

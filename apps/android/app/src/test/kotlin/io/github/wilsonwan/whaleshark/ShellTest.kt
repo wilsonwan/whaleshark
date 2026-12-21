@@ -65,8 +65,10 @@ open class ScriptedApp : WhalesharkApp() {
 
     var latestRelease: () -> String = { throw java.io.IOException("offline") }
 
+    internal open val running = "1.0.0"
+
     override fun createUpdates(scope: kotlinx.coroutines.CoroutineScope) =
-        Updates(this, scope, "1.0.0", { latestRelease() }, { createInstall(scope) })
+        Updates(this, scope, running, { latestRelease() }, { createInstall(scope) })
 
     internal var notesAnswer: (String) -> WebAnswer = { throw java.io.IOException("offline") }
     internal var notesVersion = "1.0.0"

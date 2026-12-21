@@ -163,6 +163,6 @@ class PhoneInstallerTest {
 
     @Test
     fun aDebugBuildCarriesNoReleaseKey() {
-        assertNull(releaseKey(app.assets))
+        assertNull(releaseKey(app.assets, ReleaseChannel.STABLE))
     }
 }

@@ -66,13 +66,13 @@ internal class FakePhone(private val folder: File) : PackageInstalls {
     }
 }
 
-class UpdatingApp : ScriptedApp() {
+open class UpdatingApp : ScriptedApp() {
     internal lateinit var installs: FakePhone
     internal var busy by mutableStateOf(false)
 
     /** What the download of the APK answers with. */
     internal var apk: () -> WebAnswer = { WebAnswer(ByteArray(2 * 1024 * 1024)) }
-    internal val web = signed { if (it == APK) apk() else error(it) }
+    internal open val web = signed { if (it == APK) apk() else error(it) }
 
     override fun createUpdates(scope: CoroutineScope): Updates {
         installs = FakePhone(cacheDir.resolve("fake-update"))

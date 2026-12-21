@@ -100,3 +100,24 @@ test("a supplied list must pass both platform checks", ({ onTestFinished }) => {
   writeFileSync(file, "{");
   expect(() => exportSetup(root, file)).toThrow("JSON");
 });
+
+test("a nightly build carries its own nightly's server archive and checksums", ({
+  onTestFinished,
+}) => {
+  const root = mkdtempSync(join(tmpdir(), "setup-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, "list");
+  const nightly = "0.0.1-nightly.20261222.1";
+  writeFileSync(file, JSON.stringify(list(nightly)));
+  exportSetup(root, file, nightly);
+  const generated = readFileSync(join(root, "CarriedServerRelease.kt"), "utf8");
+  for (const arch of ["x64", "arm64"] as const) {
+    const url = serverReleaseUrl(nightly, arch);
+    expect(url).toBe(
+      `https://github.com/wilsonwan/whaleshark/releases/download/v${nightly}/whaleshark-server-${nightly}-linux-${arch}.tar.gz`,
+    );
+    expect(generated).toContain(url);
+  }
+  expect(() => exportSetup(root, file, "0.0.1")).toThrow(/version/);
+  expect(() => exportSetup(root, file, "0.0.1-nightly.20261222.2")).toThrow(/version/);
+});

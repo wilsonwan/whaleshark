@@ -13,6 +13,7 @@ internal constructor(
 )
 
 internal const val NO_RELEASE = "This build of the app carries no server release."
+const val TOO_OLD = "This build is too old to install a server. Update Whaleshark first."
 private val random = SecureRandom.getInstanceStrong()
 private val space = Regex("""^SPACE ([0-9]+) (.+)$""", RegexOption.MULTILINE)
 
@@ -24,13 +25,14 @@ internal constructor(
     connection: SetupConnection,
     private val name: String,
     val release: ServerRelease?,
+    private val gone: suspend (url: String) -> Boolean = { false },
     private val progress: (Step) -> Unit,
 ) {
     constructor(
         connection: SetupConnection,
         name: String,
         progress: (Step) -> Unit = {},
-    ) : this(connection, name, CarriedServerRelease.release, progress)
+    ) : this(connection, name, CarriedServerRelease.release, progress = progress)
 
     val target = connection.target
     private val channel = Channel(connection::run)
@@ -55,24 +57,30 @@ internal constructor(
     suspend fun stage(cpu: Cpu, checkLaunch: () -> Unit): RunResult<Stage> {
         val release = release ?: return RunResult.Failure(Step.SPACE, NO_RELEASE)
         val run = ByteArray(6).also(random::nextBytes).toHexString()
-        return channel.execute(
-            Operation.STAGE,
-            release[cpu].stage.input(run),
-            checkLaunch,
-            progress,
-        ) { output, code ->
-            if (code == 0 && output.completeStage)
-                return@execute RunResult.Success(Stage(target, release, cpu, run))
-            val match = if (code != 0) space.find(plainText(output.stdout.text())) else null
-            if (match != null) {
-                val (free, program) = match.destructured
-                RunResult.Failure(
-                    output.failedStep,
-                    "$name needs 700 MiB free in $program; it has $free KiB.",
-                    code,
-                )
-            } else output.failure(code, "Could not stage the server. Nothing was installed.")
-        }
+        val result =
+            channel.execute(
+                Operation.STAGE,
+                release[cpu].stage.input(run),
+                checkLaunch,
+                progress,
+            ) { output, code ->
+                if (code == 0 && output.completeStage)
+                    return@execute RunResult.Success(Stage(target, release, cpu, run))
+                val match = if (code != 0) space.find(plainText(output.stdout.text())) else null
+                if (match != null) {
+                    val (free, program) = match.destructured
+                    RunResult.Failure(
+                        output.failedStep,
+                        "$name needs 700 MiB free in $program; it has $free KiB.",
+                        code,
+                    )
+                } else output.failure(code, "Could not stage the server. Nothing was installed.")
+            }
+        val download = result as? RunResult.Failure
+        if (download?.step != Step.DOWNLOAD || download.exit == null || download.unknown)
+            return result
+        if (!gone(release[cpu].url)) return result
+        return RunResult.Failure(Step.DOWNLOAD, TOO_OLD, download.exit)
     }
 
     suspend fun install(

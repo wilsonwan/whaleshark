@@ -3,7 +3,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { keyLimit, signatureLimit, verify } from "../apps/desktop/src/update/signature.ts";
 import { readSignedList } from "../apps/desktop/src/update/signed-list.ts";
-import { limits, payload } from "./release-manifest.ts";
+import { compareVersions, parseVersion } from "../apps/server/src/bundle/version.ts";
+import { limits, parseNightly, payload, type ReleaseKind } from "./release-manifest.ts";
+import { androidVersionCode } from "./release-version.ts";
 import { testSignature } from "./test-release-signature.ts";
 
 const version = "1.2.3";
@@ -112,6 +114,113 @@ function lists() {
   });
 }
 
+const nightly = "1.2.3-nightly.20261222.1";
+
+/** Signatures of a nightly's list, each judged for the kind of build that reads it. */
+function nightlySignatures() {
+  const sums = payload(nightly)
+    .map(({ name }) => `${createHash("sha256").update(name).digest("hex")}  ${name}\n`)
+    .join("");
+  const message = Buffer.from(sums, "latin1");
+  const own = testSignature(message, "nightly");
+  const stable = testSignature(message, "stable");
+  const cases: [name: string, kind: ReleaseKind, signature: string, key: string][] = [
+    ["nightly", "nightly", own.armour(), own.keyText],
+    [
+      "nightly with carriage returns",
+      "nightly",
+      own.armour().replaceAll("\n", "\r\n"),
+      own.keyText,
+    ],
+    ["stable read as nightly", "nightly", stable.armour(), stable.keyText],
+    ["nightly read as stable", "stable", own.armour(), own.keyText],
+    [
+      "nightly key with the stable namespace",
+      "nightly",
+      own.armour({ namespace: own.field("whaleshark-release") }),
+      own.keyText,
+    ],
+    [
+      "nightly signature with a key named stable",
+      "nightly",
+      own.armour(),
+      own.keyText.replace("whaleshark-nightly", "whaleshark-release"),
+    ],
+    [
+      "stable signature with a key named nightly",
+      "nightly",
+      stable.armour(),
+      stable.keyText.replace("whaleshark-release", "whaleshark-nightly"),
+    ],
+    [
+      "signed by the stable key",
+      "nightly",
+      stable.armour({ namespace: stable.field("whaleshark-nightly") }),
+      own.keyText,
+    ],
+  ];
+  return cases.map(([name, kind, signature, key]) => ({
+    name,
+    kind,
+    signature,
+    key,
+    sums,
+    ok: verify(message, signature, key, kind).ok,
+  }));
+}
+
+/** Versions, whether each is a nightly and the version code of its build. */
+function nightlyVersions() {
+  const versions = [
+    nightly,
+    "0.0.1-nightly.20261222.99",
+    "999.999.999-nightly.20991231.1",
+    "0.0.1-nightly.20240229.1",
+    "0.0.1-nightly.20230229.1",
+    "0.0.1-nightly.20261322.1",
+    "0.0.1-nightly.20261200.1",
+    "0.0.1-nightly.20261222.0",
+    "0.0.1-nightly.20261222.01",
+    "0.0.1-nightly.20261222.100",
+    "0.0.1-nightly.19991222.1",
+    "0.0.1-nightly.2026122.1",
+    "0.0.0-nightly.20261222.1",
+    "01.0.1-nightly.20261222.1",
+    "1000.0.1-nightly.20261222.1",
+    "0.0.1-nightly.20261222",
+    "0.0.1-Nightly.20261222.1",
+    "0.0.1-beta.20261222.1",
+    "0.0.1-nightly.20261222.1+build",
+    "v0.0.1-nightly.20261222.1",
+    " 0.0.1-nightly.20261222.1",
+    "0.0.1",
+    "",
+  ];
+  return versions.map((version) => {
+    const nightly = !!parseNightly(version);
+    return { version, nightly, code: nightly ? androidVersionCode(version) : null };
+  });
+}
+
+/** Pairs of nightlies, and whether the first is newer by SemVer. */
+function nightlyOrder() {
+  const versions = [
+    "0.0.1-nightly.20261222.1",
+    "0.0.1-nightly.20261222.2",
+    "0.0.1-nightly.20261222.10",
+    "0.0.1-nightly.20261223.1",
+    "0.0.1-nightly.20270101.1",
+    "0.0.2-nightly.20261201.1",
+    "0.0.10-nightly.20261201.1",
+    "0.1.0-nightly.20261201.1",
+    "1.0.0-nightly.20261101.1",
+  ];
+  const order = (a: string, b: string) => compareVersions(parseVersion(a)!, parseVersion(b)!);
+  return versions.flatMap((version) =>
+    versions.map((running) => ({ version, running, newer: order(version, running) > 0 })),
+  );
+}
+
 /** What the desktop app's own code makes of signed lists, for the Android app to agree with. */
 export function updateExamples() {
   const [{ sums }] = lists();
@@ -163,6 +272,9 @@ export function updateExamples() {
     limits: { sums: limits.sums, signature: signatureLimit, key: keyLimit, apk: limits.android },
     apk,
     lists: lists(),
+    nightlySignatures: nightlySignatures(),
+    nightlyVersions: nightlyVersions(),
+    nightlyOrder: nightlyOrder(),
     signatures: signatures.map(([name, text, key = keyText, signed = sums]) => ({
       name,
       signature: text,

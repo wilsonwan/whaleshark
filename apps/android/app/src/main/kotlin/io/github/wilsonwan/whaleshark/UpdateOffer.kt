@@ -143,7 +143,9 @@ private constructor(
 
 /** What to say about the newer version, or null without one. */
 internal fun Updates.notice() =
-    state.version?.takeIf { newer(it, running) }?.let { UpdateNotice.of(it, install?.state) }
+    state.version
+        ?.takeIf { channel.newer(it, running) }
+        ?.let { UpdateNotice.of(it, install?.state) }
 
 @Composable
 private fun UpdateWords(notice: UpdateNotice, tag: String, modifier: Modifier = Modifier) {
