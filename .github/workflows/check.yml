@@ -264,7 +264,13 @@ jobs:
   release-dry-run:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.release == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        nightly: [false, true]
     uses: ./.github/workflows/release-build.yml
+    with:
+      nightly: ${{ matrix.nightly }}
   gate:
     needs:
       [

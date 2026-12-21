@@ -11,7 +11,14 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { expect, test, onTestFinished } from "vite-plus/test";
 import server from "../apps/server/package.json";
-import { appVersion, checkVersion, repositoryVersion, setVersion } from "./release-version.ts";
+import {
+  androidVersionCode,
+  appVersion,
+  buildVersion,
+  checkVersion,
+  repositoryVersion,
+  setVersion,
+} from "./release-version.ts";
 
 test("the Android app and the bundled server have the same version", () => {
   checkVersion(server.version);
@@ -38,7 +45,7 @@ test("a malformed repository version cannot become an APK filename", () => {
   const folder = mkdtempSync(join(tmpdir(), "ws-version-"));
   try {
     const path = join(folder, "version.txt");
-    for (const value of ["1.2", "1.2.1000", "../1.2.3", "1.2.3-beta"]) {
+    for (const value of ["1.2", "1.2.1000", "../1.2.3", "1.2.3-beta", "1.2.3-nightly.20261222.1"]) {
       writeFileSync(path, value);
       expect(() => appVersion(path)).toThrow("Invalid Android app version.");
     }
@@ -82,6 +89,7 @@ test.each(["\r\n", "\n"])("only the four versions change with %j", (eol) => {
     "v1.0.0",
     "1.0.0+dev",
     "1.0.0-rc",
+    "1.0.0-nightly.20261222.1",
     "1.0.0\n",
   ]) {
     expect(() => setVersion(value, root)).toThrow();
@@ -184,4 +192,34 @@ test.each(names)("repositoryVersion enforces the read limit on %s", (name) => {
   expect(readFileSync(path, "utf8")).toBe(text);
   writeFileSync(path, text + " ");
   expect(() => repositoryVersion(root)).toThrow(`larger than ${limit} bytes`);
+});
+
+test("a build has the repository's version unless a nightly version is given", () => {
+  const build = (version?: string) =>
+    buildVersion("1.2.3", { WHALESHARK_NIGHTLY_VERSION: version });
+  expect(build()).toBe("1.2.3");
+  expect(build("")).toBe("1.2.3");
+  for (const version of ["1.2.3-nightly.20261222.1", "1.2.4-nightly.20261222.1"]) {
+    expect(build(version)).toBe(version);
+    checkVersion(version, version);
+  }
+  for (const bad of ["1.2.4", "1.2.3-nightly.20261222.100", "1.2.3-nightly.20261222.1\n"])
+    expect(() => build(bad)).toThrow("Invalid nightly version");
+  expect(() => build("1.2.2-nightly.20261222.1")).toThrow("older than the repository's 1.2.3");
+});
+
+test("a nightly's version code is its date and counter, and a stable one's its three parts", () => {
+  expect(androidVersionCode("0.0.1")).toBe(1);
+  expect(androidVersionCode("1.2.3")).toBe(1002003);
+  expect(androidVersionCode("999.999.999")).toBe(999999999);
+  const codes = [
+    "0.0.1-nightly.20261222.1",
+    "0.0.1-nightly.20261222.10",
+    "0.0.1-nightly.20261222.99",
+    "0.0.2-nightly.20261223.1",
+    "0.0.2-nightly.20270101.1",
+    "0.0.2-nightly.20991231.99",
+  ].map(androidVersionCode);
+  expect(codes).toEqual([26122201, 26122210, 26122299, 26122301, 27010101, 99123199]);
+  expect(() => androidVersionCode("1.2.3-beta")).toThrow();
 });

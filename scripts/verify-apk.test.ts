@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
-import { verifyApk, verifySchemes } from "./apk-certificate.ts";
+import { expectedDigest, verifyApk, verifyIdentity, verifySchemes } from "./apk-certificate.ts";
 
 const digest = "9dce0873299e17d1e7b3735941641cbc03e50c866047867c9511379f61762305";
 const other = "efc1ee10d6e5013ebb2762071dc59cd842d1ec867661f943c1452dfd184576b9";
@@ -161,4 +161,54 @@ test("the CI APK must carry v2 and v3, with no v1 signature even if apksigner sk
   expect(() => verify(schemes.map((line) => line.replace("false", "true")))).toThrow("v2 and v3");
   expect(() => verify(schemes, "classes.dex", 1)).toThrow("v2 and v3");
   expect(() => verify(schemes, "classes.dex\nMETA-INF/TEST.SF\n")).toThrow("v1 signature");
+});
+
+test("an APK must have the id, version and version code of its kind", () => {
+  const nightly = "0.0.1-nightly.20261222.1";
+  const stableId = "io.github.wilsonwan.whaleshark";
+  const verify = (version: string, id: string, code: number, name = version, status = 0) =>
+    verifyIdentity(
+      "app.apk",
+      version,
+      (command, args) => {
+        expect(command).toBe(join("/sdk", "build-tools", "36.0.0", "aapt2"));
+        expect(args).toEqual(["dump", "badging", resolve("app.apk")]);
+        const line = `package: name='${id}' versionCode='${code}' versionName='${name}' platformBuildVersionName='17'\n`;
+        return { status, stdout: Buffer.from(line), stderr: Buffer.alloc(0) };
+      },
+      "/sdk",
+    );
+  verify("0.0.1", stableId, 1);
+  verify(nightly, stableId + ".nightly", 26122201);
+  expect(() => verify("0.0.1", stableId + ".nightly", 1)).toThrow("not the stable app's");
+  expect(() => verify(nightly, stableId, 26122201)).toThrow("not the nightly app's");
+  expect(() => verify(nightly, stableId + ".nightly", 1)).toThrow("not 26122201");
+  expect(() => verify("0.0.1", stableId, 26122201)).toThrow("not 1.");
+  expect(() => verify("0.0.1", stableId + ".nightly", 26122201, nightly)).toThrow(
+    `The APK is version ${nightly}, not 0.0.1.`,
+  );
+  expect(() => verify(nightly, stableId, 1, "0.0.1")).toThrow("The APK is version 0.0.1");
+  expect(() => verify("0.0.1", stableId, 1, "0.0.1", 1)).toThrow("Could not read");
+  expect(() =>
+    verifyIdentity(
+      "app.apk",
+      "0.0.1",
+      () => ({
+        status: 0,
+        stdout: Buffer.from("other"),
+        stderr: Buffer.alloc(0),
+      }),
+      "/sdk",
+    ),
+  ).toThrow("Invalid aapt2 output.");
+});
+
+test("the committed nightly certificate is read whole, and a malformed one is refused by name", () => {
+  expect(expectedDigest("apps/android/nightly-signing-certificate.txt", "nightly")).toBe(
+    "4898b941ba78a40639f3c225c69335d68219484220d1791f793b8ad6b83f554f",
+  );
+  writeFileSync(file, digest.toUpperCase() + "\n");
+  expect(() => expectedDigest(file, "nightly")).toThrow(
+    "Add apps/android/nightly-signing-certificate.txt.",
+  );
 });

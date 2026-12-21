@@ -11,9 +11,38 @@ export const limits = {
 export const sumsName = "SHA256SUMS";
 export const signatureName = "SHA256SUMS.sig";
 
+export type ReleaseKind = "stable" | "nightly";
+
+function stable(version: string) {
+  return /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){2}$/.test(version) && version !== "0.0.0";
+}
+
+function calendarDate(date: string) {
+  const time = Date.parse(date.replace(/^(\d{4})(\d\d)(\d\d)$/, "$1-$2-$3T00:00:00Z"));
+  return !Number.isNaN(time) && new Date(time).toISOString().replace(/\D/g, "").startsWith(date);
+}
+
+/** The parts of a nightly version, or undefined for any other text. */
+export function parseNightly(version: string) {
+  const match = /^([\d.]{5,11})-nightly\.(20\d{6})\.([1-9]\d?)$/.exec(version);
+  if (!match || match[0] !== version) return;
+  const [, base, date, number] = match;
+  if (!stable(base) || !calendarDate(date)) return;
+  return { base, date, number: Number(number) };
+}
+
+/** Which kind of release `version` is. Only a nightly version is a nightly. */
+export function releaseKind(version: string): ReleaseKind {
+  return parseNightly(version) ? "nightly" : "stable";
+}
+
+/** Whether `version` is one a release may have, stable or nightly. */
+export function isReleaseVersion(version: string) {
+  return stable(version) || !!parseNightly(version);
+}
+
 export function payload(version: string, bounds = limits) {
-  if (!/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){2}$/.test(version) || version === "0.0.0")
-    throw new Error("Invalid draft version.");
+  if (!isReleaseVersion(version)) throw new Error("Invalid draft version.");
   const apk = `whaleshark-android-${version}.apk`;
   return [
     { group: "linux", name: `Whaleshark-${version}-x86_64.AppImage`, limit: bounds.linux },
@@ -32,7 +61,9 @@ export function payload(version: string, bounds = limits) {
 export function readSums(bytes: Buffer) {
   if (bytes.length > limits.sums) throw Error("Checksums too large.");
   const lines = bytes.toString("latin1").split("\n");
-  const version = /^[a-f0-9]{64}  Whaleshark-([0-9.]{5,11})-x86_64\.AppImage$/.exec(lines[0])?.[1];
+  const version = /^[a-f0-9]{64}  Whaleshark-([0-9a-z.-]{5,32})-x86_64\.AppImage$/.exec(
+    lines[0],
+  )?.[1];
   if (!version) throw Error("Unexpected release version.");
   const files = payload(version);
   if (lines.pop() !== "" || lines.length !== files.length)

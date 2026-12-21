@@ -1,5 +1,6 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
-import { verify } from "../apps/desktop/src/update/signature.ts";
+import { parseReleaseKey, verify } from "../apps/desktop/src/update/signature.ts";
 import { testSignature } from "./test-release-signature.ts";
 
 test("an OpenSSH -Y sign signature verifies", () => {
@@ -83,4 +84,48 @@ test("only the exact SSHSIG envelope and trusted Ed25519 key authenticate the by
       reason: n ? "Release key too large." : "Invalid release key line.",
     });
   }
+});
+
+test("a signature and a key of one kind never pass as the other's", () => {
+  const message = Buffer.from("test\n");
+  const stable = testSignature(message);
+  const nightly = testSignature(message, "nightly");
+  expect(verify(message, stable.armour(), stable.keyText, "stable")).toEqual({ ok: true });
+  expect(verify(message, nightly.armour(), nightly.keyText, "nightly")).toEqual({ ok: true });
+  expect(verify(message, nightly.armour(), nightly.keyText)).toEqual({
+    ok: false,
+    reason: "Invalid release key line.",
+  });
+  expect(verify(message, stable.armour(), stable.keyText, "nightly")).toEqual({
+    ok: false,
+    reason: "Invalid release key line.",
+  });
+  const relabelled = nightly.keyText.replace("whaleshark-nightly", "whaleshark-release");
+  expect(verify(message, nightly.armour(), relabelled)).toEqual({
+    ok: false,
+    reason: "Invalid signature namespace.",
+  });
+});
+
+test("an OpenSSH -Y sign signature under the nightly namespace verifies", () => {
+  const key =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA/50/BNahkAQj9dbVEKmLcOzHLDjX8kzJdanF6G62z2 whaleshark-nightly\n";
+  const signature = `-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgD/nT8E1qGQBCP11tUQqYtw7Mcs
+ONfyTMl1qcXobrbPYAAAASd2hhbGVzaGFyay1uaWdodGx5AAAAAAAAAAZzaGE1MTIAAABT
+AAAAC3NzaC1lZDI1NTE5AAAAQKP4j25umoArJmAbnVZAX7/tW8xzOFbPGrS2f2E+s01oC3
+fViPn5Epa00vlQxGS5lCeoSrZEOUM8cTVlKBwzpgA=
+-----END SSH SIGNATURE-----
+`;
+  const message = Buffer.from("Whaleshark interoperability test\n");
+  expect(verify(message, signature, key, "nightly")).toEqual({ ok: true });
+});
+
+test("the committed nightly key is the nightly channel's only", () => {
+  const text = readFileSync("apps/desktop/nightly-key.pub", "utf8");
+  expect(text).toBe(
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBDjwUlygIWh3H4Lvddaagv0i2ten2421Pz5kPn9+6nd whaleshark-nightly\n",
+  );
+  expect(parseReleaseKey(text, "nightly").raw).toHaveLength(32);
+  expect(() => parseReleaseKey(text)).toThrow("Invalid release key line.");
 });

@@ -6,13 +6,13 @@ import {
   signingList,
   writeKeystore,
 } from "./android-signing.ts";
-import { checkVersion, repositoryVersion } from "./release-version.ts";
+import { buildVersion, checkVersion, repositoryVersion } from "./release-version.ts";
 
 try {
   const env = process.env;
   switch (process.argv[2]) {
     case "version":
-      checkVersion(env.RELEASE_VERSION ?? "", repositoryVersion());
+      checkVersion(env.RELEASE_VERSION ?? "", buildVersion(repositoryVersion(), env));
       signingList(env);
       break;
     case "keystore":
@@ -22,7 +22,7 @@ try {
       buildSignedApk(env);
       break;
     case "package":
-      await packageApk();
+      await packageApk(env);
       break;
     case "check":
       await checkSigning(env);

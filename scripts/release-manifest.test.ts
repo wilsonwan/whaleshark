@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { expect, test } from "vite-plus/test";
-import { limits, payload, readSums } from "./release-manifest.ts";
+import { limits, parseNightly, payload, readSums, releaseKind } from "./release-manifest.ts";
 
 const version = "1.2.3";
 const entry = (name: string) =>
@@ -40,4 +40,66 @@ test.each([
   ["over the size limit", "x".repeat(limits.sums + 1)],
 ])("the release tools refuse a list %s", (_, text) => {
   expect(() => read(text)).toThrow();
+});
+
+test("a nightly release has the same seven files, named with its version", () => {
+  const nightly = "0.0.1-nightly.20261222.1";
+  const names = payload(nightly).map(({ name }) => name);
+  expect(names).toEqual([
+    "Whaleshark-0.0.1-nightly.20261222.1-x86_64.AppImage",
+    "Whaleshark-Setup-0.0.1-nightly.20261222.1-x64.exe",
+    "server-release.json",
+    "whaleshark-android-0.0.1-nightly.20261222.1.apk",
+    "whaleshark-android-0.0.1-nightly.20261222.1.apk.sha256",
+    "whaleshark-server-0.0.1-nightly.20261222.1-linux-arm64.tar.gz",
+    "whaleshark-server-0.0.1-nightly.20261222.1-linux-x64.tar.gz",
+  ]);
+  expect(names).toEqual(names.toSorted());
+  expect(names).toEqual(payload("0.0.1").map(({ name }) => name.replace("0.0.1", nightly)));
+  const { version: found, entries } = read(names.map(entry).join(""));
+  expect(found).toBe(nightly);
+  expect(entries.map(({ name }) => name)).toEqual(names);
+  expect(() => read(names.map(entry).join("").replace(nightly, "0.0.1"))).toThrow();
+});
+
+test("the longest nightly version still names files the apps accept, within the size limit", () => {
+  const longest = "999.999.999-nightly.20991231.99";
+  const text = payload(longest)
+    .map(({ name }) => entry(name))
+    .join("");
+  expect(read(text).version).toBe(longest);
+});
+
+test.each([
+  ["0.0.1-nightly.20261222.1", { base: "0.0.1", date: "20261222", number: 1 }],
+  ["999.999.999-nightly.20280229.99", { base: "999.999.999", date: "20280229", number: 99 }],
+])("%s is a nightly version", (text, parts) => {
+  expect(parseNightly(text)).toEqual(parts);
+  expect(releaseKind(text)).toBe("nightly");
+});
+
+test.each([
+  "0.0.1",
+  "0.0.1-nightly",
+  "0.0.1-nightly.20261222",
+  "0.0.1-nightly.20261222.0",
+  "0.0.1-nightly.20261222.01",
+  "0.0.1-nightly.20261222.100",
+  "0.0.1-nightly.20261222.1.1",
+  "0.0.1-nightly.20261222.1+abc",
+  "0.0.1-nightly.20261222.1\n",
+  "0.0.1-nightly.20261322.1",
+  "0.0.1-nightly.20260230.1",
+  "0.0.1-nightly.20270229.1",
+  "0.0.1-nightly.2026122.1",
+  "0.0.1-nightly.19991231.1",
+  "0.0.1-Nightly.20261222.1",
+  "0.0.1-beta.20261222.1",
+  "0.0.0-nightly.20261222.1",
+  "0.0.1000-nightly.20261222.1",
+  "0.01.1-nightly.20261222.1",
+  "v0.0.1-nightly.20261222.1",
+])("%j is not a nightly version", (text) => {
+  expect(parseNightly(text)).toBeUndefined();
+  if (text !== "0.0.1") expect(() => payload(text)).toThrow("Invalid draft version.");
 });

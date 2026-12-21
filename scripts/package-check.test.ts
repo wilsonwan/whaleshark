@@ -133,25 +133,25 @@ test("Linux carries the exact supplied list and checks the rebuilt tarball", ({
   const check = () => checkRelease(resources, version, dir, path);
   checkRelease(resources, version + "+abc", dir);
   expect(check).toThrow();
-  writeDesktopRelease(resources, desktopRelease(path, version));
+  writeDesktopRelease(resources, version, desktopRelease(path, version));
   check();
   expect(() => checkRelease(resources, version + "+abc", dir)).toThrow(/Unexpected/);
   expect(() => checkRelease(resources, "1.0.1", dir, path)).toThrow(/version/);
   writeFileSync(path, JSON.stringify(release));
   expect(check).toThrow(/changed/);
-  writeDesktopRelease(resources, desktopRelease(path, version));
+  writeDesktopRelease(resources, version, desktopRelease(path, version));
   const wrongSize = structuredClone(release);
   wrongSize.files["linux-x64"].size++;
   writeFileSync(path, JSON.stringify(wrongSize));
-  writeDesktopRelease(resources, desktopRelease(path, version));
+  writeDesktopRelease(resources, version, desktopRelease(path, version));
   expect(check).toThrow(/tarball/);
   writeFileSync(path, JSON.stringify(release));
-  writeDesktopRelease(resources, desktopRelease(path, version));
+  writeDesktopRelease(resources, version, desktopRelease(path, version));
   for (const changed of ["x63", "longer"]) {
     writeFileSync(join(dir, release.files["linux-x64"].name), changed);
     expect(check).toThrow(/tarball/);
   }
-  writeDesktopRelease(resources);
+  writeDesktopRelease(resources, version);
   checkRelease(resources, version + "+abc", dir);
 });
 
@@ -172,7 +172,7 @@ test("both release layouts carry exactly the optional checkout key and remove st
   writeFileSync(helper, "stub");
   writeFileSync(join(resources, helperName), "stub");
   writeFileSync(join(resources, "app.asar"), "archive");
-  const pack = () => writeDesktopRelease(resources, desktopRelease(path, version), root);
+  const pack = () => writeDesktopRelease(resources, version, desktopRelease(path, version), root);
   const linux = () => checkRelease(resources, version, root, path, root);
   const windows = () => checkWindowsResources(resources, helper, version, path, 32, root);
   pack();
@@ -192,7 +192,7 @@ test("both release layouts carry exactly the optional checkout key and remove st
   writeFileSync(key, original.trimEnd());
   expect(linux).toThrow();
   await expect(windows()).rejects.toThrow();
-  writeDesktopRelease(resources, undefined, root);
+  writeDesktopRelease(resources, version, undefined, root);
   expect(existsSync(key)).toBe(false);
   pack();
   rmSync(owner);
@@ -202,4 +202,52 @@ test("both release layouts carry exactly the optional checkout key and remove st
   expect(existsSync(key)).toBe(false);
   linux();
   await windows();
+});
+
+test("a nightly package carries the nightly key alone, and a stable one never does", async ({
+  onTestFinished,
+}) => {
+  const root = mkdtempSync(join(tmpdir(), "keys-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const helper = join(root, "helper");
+  writeFileSync(helper, "stub");
+  const nightlyKey = testSignature(Buffer.alloc(0), "nightly").keyText;
+  const stableKey = testSignature(Buffer.alloc(0)).keyText;
+  writeFileSync(join(root, "release-key.pub"), stableKey);
+  const versions = { nightly: "1.0.1-nightly.20261222.1", stable: "1.0.0" };
+  function layout(version: string) {
+    const resources = mkdtempSync(join(root, "resources-"));
+    writeFileSync(join(resources, helperName), "stub");
+    writeFileSync(join(resources, "app.asar"), "archive");
+    const lists = mkdtempSync(join(root, "lists-"));
+    for (const arch of ["x64", "arm64"])
+      writeFileSync(join(lists, `whaleshark-server-${version}-linux-${arch}.tar.gz`), arch);
+    const { path } = writeServerRelease([lists]);
+    return {
+      resources,
+      pack: () => writeDesktopRelease(resources, version, desktopRelease(path, version), root),
+      check: async () => {
+        checkRelease(resources, version, lists, path, root);
+        await checkWindowsResources(resources, helper, version, path, 32, root);
+      },
+    };
+  }
+  const nightly = layout(versions.nightly);
+  const stable = layout(versions.stable);
+  expect(nightly.pack).toThrow("Missing nightly-key.pub");
+  writeFileSync(join(root, "nightly-key.pub"), stableKey);
+  expect(nightly.pack).toThrow("Invalid release key line");
+  writeFileSync(join(root, "nightly-key.pub"), nightlyKey);
+  for (const [{ resources, pack, check }, name, key, other] of [
+    [nightly, "nightly-key.pub", nightlyKey, "release-key.pub"],
+    [stable, "release-key.pub", stableKey, "nightly-key.pub"],
+  ] as const) {
+    writeFileSync(join(resources, other), "stale");
+    pack();
+    expect(readFileSync(join(resources, name), "utf8")).toBe(key);
+    expect(existsSync(join(resources, other))).toBe(false);
+    await check();
+    writeFileSync(join(resources, other), other === "nightly-key.pub" ? nightlyKey : stableKey);
+    await expect(check()).rejects.toThrow("Unexpected packaged release key");
+  }
 });

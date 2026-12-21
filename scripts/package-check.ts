@@ -36,7 +36,8 @@ import {
   fromDesktop,
   packageDir,
 } from "./desktop-package.ts";
-import { keyName, trustedKey } from "./release-key.ts";
+import { buildKey, keyNames, otherKind, trustedKey } from "./release-key.ts";
+import { releaseKind } from "./release-manifest.ts";
 import { bundleEnvironment } from "./server-bundle-check.ts";
 
 export function newestImage(folder: string) {
@@ -116,9 +117,12 @@ function linuxLayout(app: string) {
   return server;
 }
 
-export function checkKey(resources: string, release: boolean, source?: string) {
-  const expected = release ? trustedKey(source) : undefined;
-  const actual = trustedKey(resources);
+export function checkKey(resources: string, version: string, release: boolean, source?: string) {
+  const kind = releaseKind(version);
+  const expected = release ? buildKey(source, kind) : undefined;
+  const actual = trustedKey(resources, kind);
+  if (existsSync(join(resources, keyNames[otherKind(kind)])))
+    throw Error("Unexpected packaged release key");
   if (expected ? !actual?.equals(expected) : actual !== undefined)
     throw Error("Unexpected packaged release key");
   return !!expected;
@@ -131,7 +135,7 @@ export function checkRelease(
   list?: string,
   source?: string,
 ) {
-  checkKey(resources, list !== undefined, source);
+  checkKey(resources, version, list !== undefined, source);
   const path = join(resources, releaseListFileName);
   if (list === undefined) {
     if (readdirSync(resources).includes(releaseListFileName))
@@ -264,7 +268,7 @@ export async function checkWindowsResources(
 ) {
   const expected = ["app.asar", helperName];
   if (list !== undefined) {
-    if (checkKey(resources, true, source)) expected.push(keyName);
+    if (checkKey(resources, version, true, source)) expected.push(keyNames[releaseKind(version)]);
     expected.push(releaseListFileName);
     const actual = desktopRelease(join(resources, releaseListFileName), version);
     if (!actual.equals(desktopRelease(list, version)))

@@ -65,7 +65,9 @@ function releaseInput(path: string) {
     /^apps\/(desktop|server)\/package\.json$/.test(path) ||
     /^\.github\/workflows\/(check|release|release-build|android-release)\.yml$/.test(path) ||
     path.startsWith(".github/actions/install/") ||
-    /^scripts\/.*(release|set-version|signing|apk|android-setup|android-bounded-read)/.test(path) ||
+    /^scripts\/.*(release|nightly|set-version|signing|apk|android-setup|android-bounded-read)/.test(
+      path,
+    ) ||
     path.startsWith("packages/server-release/") ||
     path === "packages/protocol/src/server-version.ts"
   );
@@ -81,10 +83,10 @@ function affectsRelease(path: string) {
     /^scripts\/.*(package|bundle|node-runtime|server-tarball|windows-build-id|askpass|android-sdk|gradle-wrapper|allow-electron-userns|change-jobs|changed-paths|changes)/.test(
       path,
     ) ||
-    /^apps\/android\/(version\.txt|signing-certificate\.txt|gradle\/.*|gradlew(?:\.bat)?|.*(?:\.gradle\.kts|gradle\.properties|\.pro)$)/.test(
+    /^apps\/android\/(version\.txt|(?:nightly-)?signing-certificate\.txt|app\/src\/nightly\/.*|gradle\/.*|gradlew(?:\.bat)?|.*(?:\.gradle\.kts|gradle\.properties|\.pro)$)/.test(
       path,
     ) ||
-    /^apps\/desktop\/(release-key\.pub|assets\/|src\/(update\/|packager|bounded-file|setup\/release))/.test(
+    /^apps\/desktop\/((?:release|nightly)-key\.pub|assets\/|src\/(update\/|packager|bounded-file|setup\/release))/.test(
       path,
     ) ||
     /^apps\/server\/(node-runtime\.json|src\/bundle\/)/.test(path) ||
@@ -100,6 +102,7 @@ const androidInputs = new Set([
   "scripts/gradle-wrapper-check.ts",
   "scripts/gradle-wrapper-check.test.ts",
   "apps/desktop/release-key.pub",
+  "apps/desktop/nightly-key.pub",
   "apps/desktop/src/update/signature.ts",
   "apps/desktop/src/update/signed-list.ts",
 ]);

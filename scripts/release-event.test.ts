@@ -72,3 +72,37 @@ test("only a PR merge ref or an existing matching tag on main can build", ({ onT
       }),
     ).toThrow();
 });
+
+test("a pull request rehearses a nightly of the date, once the nightly key and certificate are good", ({
+  onTestFinished,
+}) => {
+  const root = mkdtempSync(join(tmpdir(), "event-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  for (const app of ["server", "desktop", "android"])
+    mkdirSync(join(root, "apps", app), { recursive: true });
+  for (const path of ["package.json", "apps/server/package.json", "apps/desktop/package.json"])
+    writeFileSync(join(root, path), '{"version":"1.2.3"}');
+  writeFileSync(join(root, "apps/android/version.txt"), "1.2.3");
+  const event = {
+    GITHUB_EVENT_NAME: "pull_request",
+    GITHUB_REF: "refs/pull/1/merge",
+    NIGHTLY: "true",
+  };
+  const check = (env: NodeJS.ProcessEnv = event) =>
+    checkEvent(env, root, undefined, () => new Date("2026-12-22T23:59:59Z"));
+  const key = join(root, "apps/desktop/nightly-key.pub");
+  const certificate = join(root, "apps/android/nightly-signing-certificate.txt");
+  expect(check).toThrow(/nightly-key/);
+  writeFileSync(key, testSignature(Buffer.alloc(0)).keyText);
+  expect(check).toThrow(/key/);
+  writeFileSync(key, testSignature(Buffer.alloc(0), "nightly").keyText);
+  expect(check).toThrow(/nightly-signing-certificate/);
+  writeFileSync(certificate, "0".repeat(63) + "\n");
+  expect(check).toThrow(/nightly-signing-certificate/);
+  writeFileSync(certificate, "0".repeat(64) + "\n");
+  expect(check()).toBe("1.2.3-nightly.20261222.1");
+  expect(check({ ...event, NIGHTLY: "false" })).toBe("1.2.3");
+  expect(() =>
+    check({ ...event, GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/tags/v1.2.3" }),
+  ).toThrow("Only a pull request");
+});

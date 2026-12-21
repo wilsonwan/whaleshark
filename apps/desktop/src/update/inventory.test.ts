@@ -97,6 +97,17 @@ test("a rehearsal without the owner's key still verifies every packaged file", a
   await expect(verifyInventory(app, version)).rejects.toThrow();
 });
 
+test("a package holds only the key of its own version's kind", async () => {
+  const nightly = "1.0.1-nightly.20261222.1";
+  await expect(writeInventory(app, nightly)).rejects.toThrow("Invalid payload file");
+  const nightlyKey = testSignature(Buffer.alloc(0), "nightly").keyText;
+  writeFileSync(join(app, "resources/nightly-key.pub"), nightlyKey);
+  await expect(writeInventory(app, version)).rejects.toThrow("Invalid payload file");
+  rmSync(join(app, "resources/release-key.pub"));
+  await writeInventory(app, nightly);
+  await verifyPackage(app, nightly);
+});
+
 test("the digest pins cleanup to a complete, unchanged payload", async () => {
   await writeInventory(app, version);
   const digest = check();

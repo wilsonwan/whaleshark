@@ -35,6 +35,9 @@ const upload = (
           retention-days: ${days}
           if-no-files-found: error`;
 const version = "${{ needs.version.outputs.version }}";
+const suffix = "${{ inputs.nightly && '-nightly' || '' }}";
+const nightlyLine = "      WHALESHARK_NIGHTLY_VERSION: ${{ needs.version.outputs.nightly }}\n";
+const nightlyEnv = "    env:\n" + nightlyLine;
 const checked = "${{ needs.build.outputs.version }}";
 
 function job(text: string, name: string) {
@@ -57,14 +60,14 @@ ${condition}    runs-on: ${runner}
 ${extra}    steps:`;
 }
 const pr = "    if: github.event_name == 'pull_request'\n";
-const assembly = (apk: string) => [
+const assembly = (apk: string, kind = "") => [
   checkout,
   workspace,
-  download("release-linux", "incoming/linux"),
-  download("release-windows", "incoming/windows"),
-  download("release-server-x64", "incoming/x64"),
-  download("release-server-arm64", "incoming/arm64"),
-  download("server-release", "incoming/list"),
+  download("release-linux" + kind, "incoming/linux"),
+  download("release-windows" + kind, "incoming/windows"),
+  download("release-server-x64" + kind, "incoming/x64"),
+  download("release-server-arm64" + kind, "incoming/arm64"),
+  download("server-release" + kind, "incoming/list"),
   download(apk, "incoming/android"),
   'run: node scripts/release-collect.ts incoming files "$VERSION"',
   'run: node scripts/release-assemble.ts files "$VERSION"',
@@ -81,7 +84,13 @@ test("the read-only rehearsal is gated and cannot invoke signing or draft jobs",
   expect(job(ci, "release-dry-run")).toEqual([
     `    needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.release == 'true'
-    uses: ./.github/workflows/release-build.yml`,
+    strategy:
+      fail-fast: false
+      matrix:
+        nightly: [false, true]
+    uses: ./.github/workflows/release-build.yml
+    with:
+      nightly: \${{ matrix.nightly }}`,
   ]);
   const [gate, ...checks] = job(ci, "gate");
   expect(gate).toContain("release-dry-run");
@@ -98,6 +107,10 @@ test("the read-only rehearsal is gated and cannot invoke signing or draft jobs",
   expect(build.split("  version:\n    runs-on:")[0]).toBe(`name: Build release files
 on:
   workflow_call:
+    inputs:
+      nightly:
+        type: boolean
+        default: false
     outputs:
       version:
         value: \${{ jobs.version.outputs.version }}
@@ -123,12 +136,14 @@ jobs:
     timeout-minutes: 10
     outputs:
       version: \${{ steps.check.outputs.version }}
+      nightly: \${{ steps.check.outputs.nightly }}
     steps:`,
     checkout + "\n          fetch-depth: 0",
     workspace,
     `id: check
         env:
           DELETED: \${{ github.event.deleted }}
+          NIGHTLY: \${{ inputs.nightly }}
         run: node scripts/check-release-event.ts`,
   ]);
 });
@@ -136,13 +151,13 @@ jobs:
 test("both cold native builds supply the one list to both desktop packages", () => {
   for (const arch of ["x64", "arm64"])
     expect(job(build, "server-" + arch)).toEqual([
-      steps("version", 15, "", arch === "x64" ? "ubuntu-latest" : "ubuntu-24.04-arm"),
+      steps("version", 15, nightlyEnv, arch === "x64" ? "ubuntu-latest" : "ubuntu-24.04-arm"),
       checkout,
       workspace,
       "run: pnpm bundle:server" + (arch === "x64" ? "" : " --platform linux-arm64"),
       "run: pnpm check:bundle",
       upload(
-        "release-server-" + arch,
+        "release-server-" + arch + suffix,
         `apps/server/dist/bundle/whaleshark-server-${version}-linux-${arch}.tar.gz`,
       ),
     ]);
@@ -150,16 +165,17 @@ test("both cold native builds supply the one list to both desktop packages", () 
     steps("[version, server-x64, server-arm64]", 10),
     checkout,
     workspace,
-    download("release-server-x64", "x64"),
-    download("release-server-arm64", "arm64"),
+    download("release-server-x64" + suffix, "x64"),
+    download("release-server-arm64" + suffix, "arm64"),
     "run: node scripts/server-release-files.ts x64 arm64\n        env:\n          RELEASE_VERSION: " +
       version,
-    upload("server-release", "x64/server-release.json"),
+    upload("server-release" + suffix, "x64/server-release.json"),
   ]);
   for (const linux of [true, false]) {
     const os = linux ? "linux" : "windows";
     const env =
-      "    env:\n      WHALESHARK_RELEASE_LIST: list/server-release.json\n" +
+      nightlyEnv +
+      "      WHALESHARK_RELEASE_LIST: list/server-release.json\n" +
       (linux ? "      WHALESHARK_PACKAGE_CHECK_DIR: /tmp/whaleshark-package-check\n" : "");
     const name = linux
       ? `Whaleshark-${version}-x86_64.AppImage`
@@ -168,7 +184,7 @@ test("both cold native builds supply the one list to both desktop packages", () 
       steps("[version, release-list]", 30, env, linux ? "ubuntu-latest" : "windows-latest"),
       checkout,
       workspace,
-      download("server-release", "list"),
+      download("server-release" + suffix, "list"),
       "run: pnpm package",
       ...(linux
         ? [
@@ -176,7 +192,7 @@ test("both cold native builds supply the one list to both desktop packages", () 
           ]
         : []),
       "run: pnpm check:package",
-      upload("release-" + os, "apps/desktop/dist/package/" + name),
+      upload("release-" + os + suffix, "apps/desktop/dist/package/" + name),
     ]);
   }
 });
@@ -184,7 +200,7 @@ test("both cold native builds supply the one list to both desktop packages", () 
 test("the disposable signing path cleans up and stops after recording a draft", () => {
   const apk = "apps/android/app/build/outputs/apk/release/whaleshark-android-" + version + ".apk";
   expect(job(build, "android-test")).toEqual([
-    steps("[version, release-list]", 30, "", "ubuntu-latest", pr),
+    steps("[version, release-list]", 30, nightlyEnv, "ubuntu-latest", pr),
     checkout,
     workspace,
     `uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -193,10 +209,14 @@ test("the disposable signing path cleans up and stops after recording a draft", 
           java-version: "21"`,
     "run: node scripts/check-gradle-wrapper.ts",
     "run: node scripts/android-sdk.ts",
-    download("server-release", "${{ runner.temp }}/server-release"),
+    download("server-release" + suffix, "${{ runner.temp }}/server-release"),
     'run: node scripts/android-release.ts check\n        env:\n          SERVER_RELEASE: "true"',
     "run: node scripts/android-release.ts clean\n        if: always()",
-    upload("release-android-test", `|\n            ${apk}\n            ${apk}.sha256`, "1"),
+    upload(
+      "release-android-test" + suffix,
+      `|\n            ${apk}\n            ${apk}.sha256`,
+      "1",
+    ),
   ]);
   expect(job(build, "assemble-test")).toEqual([
     steps(
@@ -206,7 +226,7 @@ test("the disposable signing path cleans up and stops after recording a draft", 
       "ubuntu-latest",
       pr,
     ),
-    ...assembly("release-android-test"),
+    ...assembly("release-android-test" + suffix, suffix),
     'run: node scripts/release-rehearse.ts files "$VERSION"',
   ]);
 });

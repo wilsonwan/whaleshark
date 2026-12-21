@@ -18,6 +18,7 @@ try {
     outDir: bundleDir(args.platform),
     platform: args.platform,
     buildId: args.buildId,
+    env: process.env,
     node: { ...download, version: runtime.version },
     cacheDir: nodeCacheDir(),
     log: console.log,

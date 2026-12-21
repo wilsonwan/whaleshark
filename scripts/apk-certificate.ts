@@ -2,12 +2,23 @@ import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { readBounded } from "./android-bounded-read.ts";
 import { readVersions, versionsLimit } from "./android-sdk-install.ts";
+import { releaseKind, type ReleaseKind } from "./release-manifest.ts";
+import { androidVersionCode } from "./release-version.ts";
 
 const outputLimit = 64 * 1024;
 
-export function expectedDigest(path: string) {
+export const certificateFiles: Readonly<Record<ReleaseKind, string>> = {
+  stable: "apps/android/signing-certificate.txt",
+  nightly: "apps/android/nightly-signing-certificate.txt",
+};
+const applicationIds: Readonly<Record<ReleaseKind, string>> = {
+  stable: "io.github.wilsonwan.whaleshark",
+  nightly: "io.github.wilsonwan.whaleshark.nightly",
+};
+
+export function expectedDigest(path: string, kind: ReleaseKind = "stable") {
   const missing = new Error(
-    "No expected signing certificate is set. Add apps/android/signing-certificate.txt.",
+    `No expected signing certificate is set. Add ${certificateFiles[kind]}.`,
   );
   let file: string;
   try {
@@ -28,21 +39,25 @@ interface Result {
 
 type Run = (command: string, args: string[], options: { maxBuffer: number }) => Result;
 
-function apksigner(home: string | undefined) {
+function buildTool(home: string | undefined, name: "apksigner" | "aapt2") {
   if (!home) throw new Error("ANDROID_HOME is not set.");
   const catalog = readBounded("apps/android/gradle/libs.versions.toml", versionsLimit);
   const version = readVersions(catalog.toString()).get("android-buildTools");
   if (!version || !/^\d+\.\d+\.\d+(?:-rc\d+)?$/.test(version))
     throw new Error("Invalid Android build-tools version.");
-  return join(home, "build-tools", version, "apksigner");
+  return join(home, "build-tools", version, name);
 }
 
 export function verifySchemes(apk: string, run: Run = spawnSync, home = process.env.ANDROID_HOME) {
   const path = resolve(apk);
   // Starting verification at API 24 makes apksigner check v2 as well as v3.
-  const report = run(apksigner(home), ["verify", "--verbose", "--min-sdk-version", "24", path], {
-    maxBuffer: outputLimit,
-  });
+  const report = run(
+    buildTool(home, "apksigner"),
+    ["verify", "--verbose", "--min-sdk-version", "24", path],
+    {
+      maxBuffer: outputLimit,
+    },
+  );
   const output = report.stdout?.toString();
   if (
     report.status !== 0 ||
@@ -59,15 +74,40 @@ export function verifySchemes(apk: string, run: Run = spawnSync, home = process.
   }
 }
 
+/** Checks that the APK is the build of `version`: the id of its kind, that version and its code. */
+export function verifyIdentity(
+  apk: string,
+  version: string,
+  run: Run = spawnSync,
+  home = process.env.ANDROID_HOME,
+) {
+  const result = run(buildTool(home, "aapt2"), ["dump", "badging", resolve(apk)], {
+    maxBuffer: 1024 * 1024,
+  });
+  if (result.error || result.status !== 0) throw new Error("Could not read the APK's manifest.");
+  const found = /^package: name='([^']*)' versionCode='([^']*)' versionName='([^']*)'/.exec(
+    result.stdout.toString(),
+  );
+  if (!found) throw new Error("Invalid aapt2 output.");
+  const [, id, code, name] = found;
+  if (name !== version) throw new Error(`The APK is version ${name}, not ${version}.`);
+  const kind = releaseKind(version);
+  if (id !== applicationIds[kind])
+    throw new Error(`The APK's id is ${id}, not the ${kind} app's ${applicationIds[kind]}.`);
+  const expected = String(androidVersionCode(version));
+  if (code !== expected) throw new Error(`The APK's version code is ${code}, not ${expected}.`);
+}
+
 export function verifyApk(
   apk: string,
   expectedFile: string,
   run: Run = spawnSync,
   home = process.env.ANDROID_HOME,
+  kind: ReleaseKind = "stable",
 ) {
-  const expected = expectedDigest(expectedFile);
+  const expected = expectedDigest(expectedFile, kind);
   const result = run(
-    apksigner(home),
+    buildTool(home, "apksigner"),
     ["verify", "--print-certs", "--min-sdk-version", "34", resolve(apk)],
     { maxBuffer: outputLimit },
   );

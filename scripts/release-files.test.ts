@@ -28,6 +28,7 @@ import {
   sumsName,
 } from "./release-files.ts";
 import { repositoryVersion } from "./release-version.ts";
+import { rehearseRelease } from "./release-rehearsal.ts";
 import { writeServerRelease } from "./server-release.ts";
 import { testSignature } from "./test-release-signature.ts";
 
@@ -224,6 +225,60 @@ test("a valid signature cannot authorize reordered, duplicate, unsafe or incorre
   expect(check).toThrow();
 });
 
+function nightlyFiles() {
+  const nightly = `${version}-nightly.20261222.1`;
+  const files = join(root, "nightly");
+  mkdirSync(files);
+  for (const { name } of payload(nightly)) writeFileSync(join(files, name), name);
+  writeServerRelease([files]);
+  const name = `whaleshark-android-${nightly}.apk`;
+  writeFileSync(
+    join(files, name + ".sha256"),
+    `${createHash("sha256").update(name).digest("hex")}  ${name}\n`,
+  );
+  assemble(files, nightly);
+  return { nightly, files };
+}
+
+test("a release passes only with the signature of the key for its version's kind", () => {
+  const { nightly, files } = nightlyFiles();
+  expect(checkReleaseFolder(files, true, ".", { WHALESHARK_NIGHTLY_VERSION: nightly })).toBe(
+    nightly,
+  );
+  expect(() => checkReleaseFolder(files, true, ".", {})).toThrow();
+  assemble(folder, version);
+  mkdirSync(join(root, "apps/desktop"), { recursive: true });
+  const sign = (target: string, kind: "stable" | "nightly") => {
+    const pair = testSignature(readFileSync(join(target, sumsName)), kind);
+    const name = kind === "stable" ? "release-key.pub" : "nightly-key.pub";
+    writeFileSync(join(root, "apps/desktop", name), pair.keyText);
+    writeFileSync(join(target, signatureName), pair.armour());
+  };
+  const check = (target: string) => checkReleaseFolder(target, false, root);
+  sign(folder, "nightly");
+  sign(files, "stable");
+  expect(() => check(folder)).toThrow("Unexpected signing key.");
+  expect(() => check(files)).toThrow("Unexpected signing key.");
+  sign(folder, "stable");
+  sign(files, "nightly");
+  expect(check(folder)).toBe(version);
+  expect(check(files)).toBe(nightly);
+});
+
+test("the rehearsal drafts only a stable release and checks both kinds signed", () => {
+  const { nightly, files } = nightlyFiles();
+  assemble(folder, version);
+  const lines: string[] = [];
+  const log = (text: string) => lines.push(text);
+  rehearseRelease(files, nightly, log);
+  expect(lines).toEqual([`Checked Whaleshark ${nightly}, signed by a throwaway key.`]);
+  rehearseRelease(folder, version, log);
+  expect(lines.filter((text) => text.startsWith("Test only gh"))).toHaveLength(2);
+  expect(existsSync(join(files, signatureName))).toBe(false);
+  writeFileSync(join(files, "server-release.json"), "{}");
+  expect(() => rehearseRelease(files, nightly, log)).toThrow();
+});
+
 const success = { status: 0, stdout: Buffer.from("[]"), stderr: Buffer.alloc(0) };
 test("only eight rechecked paths reach the verified draft command", () => {
   assemble(folder, version);
@@ -315,6 +370,14 @@ test("failed, incomplete or matched lookups stop before creation and partial upl
       throw Error("sensitive");
     }),
   ).toThrow("Could not run git.");
+});
+
+test("only a stable release is drafted for the owner's signature", () => {
+  expect(() =>
+    draftRelease(folder, "0.0.1-nightly.20261222.1", () => {
+      throw new Error("Unexpected command");
+    }),
+  ).toThrow("Only a stable release");
 });
 
 test("the write job imports only built-ins and its local dependency closure", () => {
