@@ -22,9 +22,10 @@ import type { MockRepository, MockRepositoryInit } from "./mock-repository";
 import type { MockGitOptions, MockGitSource } from "./mock-source";
 import type { LinkedPullRequest } from "./source";
 import { forgeRegion } from "./PullRequestSection";
+import { restoreRealTimers } from "../test/timers";
 
 afterEach(() => {
-  vi.useRealTimers();
+  restoreRealTimers();
   vi.restoreAllMocks();
 });
 const section = () => within(screen.getByRole("region", { name: "Pull request" }));

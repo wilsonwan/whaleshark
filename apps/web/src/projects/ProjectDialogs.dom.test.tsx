@@ -18,6 +18,7 @@ import { connectedState } from "../test/server";
 import { closeAddProject, openSettings } from "../shell/overlays";
 import { project, session } from "../test/sessions";
 import { typedParent, typedPlace } from "./AddProjectDialog";
+import { restoreRealTimers } from "../test/timers";
 
 function many(count: number): Record<string, TreeEntry> {
   const entries: Record<string, TreeEntry> = {};
@@ -372,7 +373,7 @@ describe("typing a path", () => {
       await advance(300);
       expect(listing).not.toHaveBeenCalled();
     } finally {
-      vi.useRealTimers();
+      restoreRealTimers();
     }
   });
 

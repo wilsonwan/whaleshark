@@ -54,6 +54,7 @@ import type {
 } from "./model";
 import { checkName, type FileCall, readerRows, turnNames } from "./reader";
 import { pathInside, SessionFolderProvider } from "./session-folder";
+import { restoreRealTimers } from "../test/timers";
 
 function draw(item: TimelineItem) {
   return render(<TimelineEntry item={item} header={false} now={T0} />);
@@ -1061,7 +1062,7 @@ describe("a subagent line", () => {
     });
   });
   afterEach(() => {
-    vi.useRealTimers();
+    restoreRealTimers();
   });
 
   const frame = () => act(() => vi.advanceTimersToNextFrame());
@@ -1426,7 +1427,7 @@ describe("the timeline in the app", () => {
     }));
   });
   afterEach(() => {
-    vi.useRealTimers();
+    restoreRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -2224,7 +2225,7 @@ describe("the timeline in the app", () => {
 
   describe("in the app with real timers", () => {
     beforeEach(() => {
-      vi.useRealTimers();
+      restoreRealTimers();
     });
 
     test("a session's changed files show their paths from its project folder or its worktree", async () => {

@@ -14,6 +14,7 @@ import { getLayout, layoutStorageKey } from "../layout/layout";
 import { commandById, runCommand } from "../commands/registry";
 import { getOverlays } from "../shell/overlays";
 import { setAsksFirst } from "../settings/confirmations";
+import { restoreRealTimers } from "../test/timers";
 
 beforeEach(() => {
   Object.defineProperty(Element.prototype, "getAnimations", {
@@ -38,8 +39,8 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
 });
 afterEach(() => {
+  restoreRealTimers();
   Reflect.deleteProperty(Element.prototype, "getAnimations");
-  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });

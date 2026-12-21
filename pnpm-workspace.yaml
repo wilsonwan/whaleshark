@@ -3,7 +3,7 @@ packages:
   - packages/*
 minimumReleaseAge: 4320
 overrides:
-  vite: npm:@voidzero-dev/vite-plus-core@8.4.0
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
   "@electron/asar@3.4.1": "4.3.4"
   "@electron/asar>glob": "14.0.6"
   "@electron/asar>minimatch": "11.0.10"
@@ -14,6 +14,7 @@ overrides:
   "node-gyp>tar": "8.0.2"
   "@electron/universal>minimatch": "11.0.10"
   "semver@>=7.0.0 <7.8.6": "7.8.6"
+  "@anthropic-ai/claude-agent-sdk-*:optional": "-"
 allowBuilds:
   cpu-features: false
   electron: true
@@ -22,5 +23,3 @@ allowBuilds:
   node-pty: false
   onnxruntime-node: false
   ssh2: false
-ignoredOptionalDependencies:
-  - "@anthropic-ai/claude-agent-sdk-*"

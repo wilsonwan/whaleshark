@@ -22,6 +22,7 @@ import type { FilesReadResult, FilesSource } from "./source";
 import { workingPath } from "./git-path";
 import { hour, needing, session } from "../test/sessions";
 import type { SampleFolder } from "./mock-source";
+import { restoreRealTimers } from "../test/timers";
 
 describe("browsing", () => {
   test("Files requires a session and returns from a page to the tree", async () => {
@@ -245,7 +246,7 @@ describe("browsing", () => {
   });
 
   afterEach(() => {
-    vi.useRealTimers();
+    restoreRealTimers();
   });
 
   test("refreshes on visibility, focus and turn end, with no polling or intermediate refresh", async () => {
@@ -403,7 +404,7 @@ describe("viewing and searching", () => {
       await vi.advanceTimersByTimeAsync(ms);
     });
   afterEach(() => {
-    vi.useRealTimers();
+    restoreRealTimers();
   });
 
   test("search waits 300 ms after the last edit and Enter runs once with the latest options", async () => {

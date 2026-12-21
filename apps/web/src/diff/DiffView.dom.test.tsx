@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { highlight } from "../markdown/highlight";
 import { DiffView } from "./DiffView";
 import type { Hunk } from "./model";
+import { restoreRealTimers } from "../test/timers";
 
 beforeAll(async () => {
   await highlight("ts", "const ready = true;");
@@ -171,7 +172,7 @@ describe("the diff view", () => {
         await highlight("ts", "const ready = true;");
         await vi.advanceTimersByTimeAsync(200);
       });
-      vi.useRealTimers();
+      restoreRealTimers();
       expect(container.querySelector("[data-highlighted]")).toBeNull();
       const second = observed[1]!;
       act(() =>
@@ -186,7 +187,7 @@ describe("the diff view", () => {
       expect(lit.size).toBe(1);
       expect([...lit][0]).toBe(second.target);
     } finally {
-      vi.useRealTimers();
+      restoreRealTimers();
       vi.unstubAllGlobals();
     }
   });

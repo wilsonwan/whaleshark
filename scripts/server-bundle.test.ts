@@ -369,7 +369,7 @@ describe("the manifest", () => {
   const fields = {
     version: "1.2.3",
     arch: "x64" as const,
-    node: "26.15.0",
+    node: "26.15.1",
     protocol: protocolMajor,
     entry: "lib/main.js",
   };

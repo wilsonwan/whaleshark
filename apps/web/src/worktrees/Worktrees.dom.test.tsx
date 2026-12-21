@@ -14,9 +14,10 @@ import { createMockSource } from "../sessions/mock";
 import { openSettings } from "../shell/overlays";
 import { plan, proposal } from "../test/cleanup";
 import { liveSource, result, sessionEntity } from "../test/server";
+import { restoreRealTimers } from "../test/timers";
 
 describe("moving a session to a worktree", () => {
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => restoreRealTimers());
   const command = commandById("session.moveToWorktree");
   const tree = { state: "ready", branch: "topic" } as const;
   const moved = session("a", { worktree: tree });
@@ -549,7 +550,7 @@ describe("cleaning up worktrees", () => {
     await screen.findByRole("dialog", { name });
   }
 
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => restoreRealTimers());
 
   test("the Worktrees page keeps Settings open, drops cancelled plans and restores the button after Escape and Close", async () => {
     const { user, check, clean } = setup();

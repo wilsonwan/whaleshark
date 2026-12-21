@@ -77,17 +77,17 @@ test("the pinned archives are on nodejs.org, one for each platform the server is
 test.each([
   [{}, "no Node version"],
   [{ version: "26.15", platforms: {} }, "no Node version"],
-  [{ version: "26.15.0", platforms: [] }, "not an object"],
+  [{ version: "26.15.1", platforms: [] }, "not an object"],
   [
     {
-      version: "26.15.0",
+      version: "26.15.1",
       platforms: { "linux-x64": { url: "http://evil/x.tar.xz", sha256: "0" } },
     },
     "not on https://nodejs.org/dist/",
   ],
   [
     {
-      version: "26.15.0",
+      version: "26.15.1",
       platforms: { "linux-x64": { url: "https://nodejs.org/dist/x.tar.xz", sha256: "abc" } },
     },
     "not 64 hex digits",

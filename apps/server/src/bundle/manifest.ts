@@ -42,7 +42,7 @@ export interface BundleManifest {
   version: string;
   platform: "linux";
   arch: BundleArch;
-  /** The version of the bundle's Node, such as `26.15.0`. */
+  /** The version of the bundle's Node, such as `26.15.1`. */
   node: string;
   protocol: number;
   /**

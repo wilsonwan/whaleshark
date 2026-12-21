@@ -25,6 +25,7 @@ import {
 import type { DesktopNotifications } from "./desktop";
 import { notificationSettings } from "./settings";
 import { watchNotifications } from "./watch";
+import { restoreRealTimers } from "../test/timers";
 
 const project: Entity = {
   kind: "project",
@@ -106,7 +107,7 @@ beforeEach(() => {
   resetHistory();
 });
 afterEach(() => {
-  vi.useRealTimers();
+  restoreRealTimers();
 });
 
 async function page(badgeSupported = false) {

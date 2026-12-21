@@ -10,6 +10,7 @@ import { connectedState, fakeServer, onLocal, result } from "../test/server";
 import { project, session } from "../test/sessions";
 import { iconRefreshMs, iconReturnMs, maxIconRequests } from "./icon-store";
 import { ProjectIcon } from "./ProjectIcon";
+import { restoreRealTimers } from "../test/timers";
 
 const features = ["project-icons"];
 const svg = { version: "v1", type: "image/svg+xml", data: "PHN2Zy8+" };
@@ -54,7 +55,7 @@ async function start(projects = ["p1"], announced = features) {
 
 describe("the icon itself", () => {
   beforeEach(() => void vi.useFakeTimers());
-  afterEach(() => void vi.useRealTimers());
+  afterEach(restoreRealTimers);
 
   test("a letter tile shows until the icon arrives", async () => {
     const { shown, give, container, asked } = await start();

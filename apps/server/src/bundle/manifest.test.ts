@@ -36,7 +36,7 @@ function manifestOf(files: Record<string, string>): BundleManifest {
     version: "0.0.1",
     platform: "linux",
     arch: "x64",
-    node: "26.15.0",
+    node: "26.15.1",
     protocol: 1,
     entry: "lib/main.js",
     files: Object.entries(files).map(([path, text]) => ({
@@ -149,7 +149,7 @@ describe("parseManifest", () => {
     ["arch", "arm"],
     ["arch", "aarch64"],
     ["arch", "x86_64"],
-    ["node", "v26.15.0"],
+    ["node", "v26.15.1"],
     ["protocol", 0],
     ["protocol", 1.5],
     ["files", {}],
