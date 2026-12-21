@@ -7,9 +7,12 @@ function field(value: string | Buffer) {
   return Buffer.concat([size, Buffer.from(value)]);
 }
 
-export function testSignature(message: Buffer, kind: ReleaseKind = "stable") {
+export function testSignature(
+  message: Buffer,
+  kind: ReleaseKind = "stable",
+  { publicKey, privateKey } = generateKeyPairSync("ed25519"),
+) {
   const namespace = kind === "stable" ? "whaleshark-release" : "whaleshark-nightly";
-  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const key = publicKey.export({ format: "der", type: "spki" }).subarray(-32);
   const algorithm = field("ssh-ed25519");
   const blob = Buffer.concat([algorithm, field(key)]);

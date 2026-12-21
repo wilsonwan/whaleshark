@@ -11,6 +11,7 @@ import { SetupError, type Local, type Result } from "./run";
 import type { ConnectionState } from "../server-state";
 
 export const noRelease = "This build of the app carries no server release.";
+export const outdatedBuild = "This build is too old to install a server. Update Whaleshark first.";
 const malformed = "Could not read the computer's setup information.";
 interface Versions {
   current: string | null;

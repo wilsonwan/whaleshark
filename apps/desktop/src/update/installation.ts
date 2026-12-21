@@ -11,6 +11,7 @@ import {
   type BigIntStats,
 } from "node:fs";
 import { dirname, isAbsolute, join, win32 } from "node:path";
+import { keyNames, releaseKind } from "../../../../scripts/release-manifest";
 import { readBoundedBytes } from "../bounded-file";
 import { release } from "./feed";
 import { keyLimit, parseReleaseKey } from "./signature";
@@ -110,11 +111,12 @@ export function installation(copy: Copy, isMounted = mounted, installed = instal
   )
     return;
   try {
-    const path = join(resources, "release-key.pub");
+    const kind = releaseKind(version);
+    const path = join(resources, keyNames[kind]);
     const stat = lstatSync(path);
     if (!stat.isFile() || stat.nlink !== 1) return;
     const key = readBoundedBytes(path, keyLimit).toString();
-    parseReleaseKey(key);
+    parseReleaseKey(key, kind);
     if (os === "win32") {
       const local = env.LOCALAPPDATA ?? "";
       const entry = win32.join(local, "Programs", "Whaleshark", "Whaleshark.exe");

@@ -124,7 +124,16 @@ cleanup() {
 }
 `;
 
-const stage =
+const missingArchive = `http=
+  if [ -f "$stage/headers" ]; then
+    while read -r protocol value rest; do
+      case "$protocol" in HTTP/*) http=\${value%%[!0-9]*} ;; esac
+    done < "$stage/headers"
+  fi
+  if [ "$http" = 404 ]; then echo 'MISSING'; fi
+  `;
+
+const stage = (reportMissing: boolean) =>
   `echo 'STEP space'
 if [ -e "$program" ] || [ -L "$program" ]; then
   safe "$program" || { echo 'Unsafe program folder' >&2; exit 4; }
@@ -173,7 +182,7 @@ wgetDownload() {
 }
 (
   if [ "$fetch" = curl ]; then
-    curl -fsSL --max-time 600 --proto-redir =https "$url"
+    curl -fsSL --max-time 600 --proto-redir =https${reportMissing ? ' -D "$stage/headers"' : ""} "$url"
     result=$?
     if [ "$result" = 1 ]; then redirectError; fi
   else
@@ -191,7 +200,7 @@ mismatch() {
 }
 [ "$actual" -le "$size" ] || mismatch
 if [ "$status" != 0 ]; then
-  if [ "$fetch" = wget ]; then
+  ${reportMissing ? missingArchive : ""}if [ "$fetch" = wget ]; then
     echo "The download failed (wget exit code $status)" >&2
     if [ "$status" = 8 ]; then echo 'The server answered with an error, such as a missing release file' >&2; fi
   fi
@@ -234,11 +243,16 @@ ${checkService ? inactive : ""}safe "$bundle" && [ ! -L "$bundle/node" ] && [ ! 
 (cd "$bundle" && ./node lib/main.js install)
 exit $?`;
 
+/**
+ * The scripts that stage and install `release` on a computer. With `reportMissing`, a stage whose
+ * download was answered 404 prints the line `MISSING` before it fails.
+ */
 export function scripts(
   release: ServerRelease,
   arch: BundleArch,
   run: string,
   url = serverReleaseUrl(release.version, arch),
+  reportMissing = false,
 ) {
   const { version, files } = parseServerRelease(JSON.stringify(release));
   if (
@@ -258,7 +272,7 @@ run='${run}'
 `;
   const start = common + values + folders;
   return {
-    stage: start + stage,
+    stage: start + stage(reportMissing),
     install: start + install(false),
     installIfStopped: start + install(true),
   };

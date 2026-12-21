@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { ServerRelease } from "@whaleshark/server-release";
+import { releaseKind } from "../../../../scripts/release-manifest";
 import type { InstallResult } from "../carried-server";
 import type { AttemptKind } from "../server-connection";
 import type { SshLinks } from "../ssh/link";
@@ -12,6 +13,7 @@ import {
   cpu,
   localVersions,
   noRelease,
+  outdatedBuild,
   parseProbe,
   remoteReport,
   report,
@@ -380,10 +382,14 @@ export class Setup {
     let install: string | undefined;
     let installIfStopped: string | undefined;
     if (info.system) {
+      const release = this.#options.release!;
+      const nightly = releaseKind(release.version) === "nightly";
       const pair = scripts(
-        this.#options.release!,
+        release,
         cpu(info.system.arch)!,
         randomBytes(6).toString("hex"),
+        undefined,
+        nightly,
       );
       try {
         const { output, code } = await this.#remote(job, {
@@ -396,6 +402,7 @@ export class Setup {
           throw new SetupError(
             `${name} needs 700 MiB free in ${space[2]}; it has ${space[1]} KiB.`,
           );
+        if (code && nightly && /^MISSING$/m.test(output.text)) throw new SetupError(outdatedBuild);
         if (code || !output.completeStage)
           throw output.failure(code, "Could not stage the server. Nothing was installed.");
         install = pair.install;

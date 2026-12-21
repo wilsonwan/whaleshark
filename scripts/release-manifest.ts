@@ -13,6 +13,12 @@ export const signatureName = "SHA256SUMS.sig";
 
 export type ReleaseKind = "stable" | "nightly";
 
+/** The file that holds the public key a build of each kind trusts. */
+export const keyNames: Readonly<Record<ReleaseKind, string>> = {
+  stable: "release-key.pub",
+  nightly: "nightly-key.pub",
+};
+
 function stable(version: string) {
   return /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){2}$/.test(version) && version !== "0.0.0";
 }

@@ -2,12 +2,9 @@ import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { keyLimit, parseReleaseKey } from "../apps/desktop/src/update/signature.ts";
 import { smallFile } from "./release-files.ts";
-import type { ReleaseKind } from "./release-manifest.ts";
+import { keyNames, type ReleaseKind } from "./release-manifest.ts";
 
-export const keyNames: Readonly<Record<ReleaseKind, string>> = {
-  stable: "release-key.pub",
-  nightly: "nightly-key.pub",
-};
+export { keyNames };
 export const otherKind = (kind: ReleaseKind) => (kind === "stable" ? "nightly" : "stable");
 const keyFolder = join(import.meta.dirname, "../apps/desktop");
 

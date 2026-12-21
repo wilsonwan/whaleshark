@@ -104,3 +104,25 @@ test("only a bounded Windows attempt with a newer release and matching identity 
     expect(() => store.read()).toThrow();
   }
 });
+
+test("a Windows attempt stays within one kind of release", () => {
+  const windows = {
+    source: "0.0.1-nightly.20261221.1",
+    version: "0.0.1-nightly.20261222.1",
+    token: randomUUID(),
+    root: "1:2:3",
+  };
+  store.save({ windows, installed: windows.source });
+  expect(store.read()).toMatchObject({ windows, installed: windows.source });
+  for (const change of [
+    { source: "0.0.1" },
+    { version: "0.0.2" },
+    { version: "0.0.1-nightly.20261220.1" },
+  ]) {
+    writeFileSync(
+      store.path,
+      JSON.stringify({ automatic: true, windows: { ...windows, ...change } }),
+    );
+    expect(() => store.read()).toThrow();
+  }
+});

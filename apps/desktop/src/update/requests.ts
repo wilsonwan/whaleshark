@@ -7,6 +7,8 @@ export class Missing extends Unreadable {}
 const redirects = new Set([301, 302, 303, 307, 308]);
 export const releases = "https://github.com/wilsonwan/whaleshark/releases";
 export const tags = releases + "/tag/v";
+/** The file in the `nightly-feed` pre-release that names the newest nightly. */
+export const nightlyPointer = releases + "/download/nightly-feed/nightly.json";
 const asset = /^https:\/\/release-assets\.githubusercontent\.com(?::443)?\/[!-~]*$/;
 export type Connect = (url: string, options: RequestOptions) => ClientRequest;
 export type Receive = (chunk: Buffer, received: number, total?: number) => Promise<void>;

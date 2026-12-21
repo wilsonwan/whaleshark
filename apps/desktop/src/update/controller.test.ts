@@ -25,6 +25,7 @@ import { recover } from "./images";
 import { UpdateStore } from "./store";
 import { Unsigned, type releaseFeed } from "./feed";
 import { Unreadable } from "./requests";
+import { payload } from "../../../../scripts/release-manifest";
 
 vi.mock("node:crypto", async (original) => {
   const crypto = await original<typeof import("node:crypto")>();
@@ -273,6 +274,29 @@ test("A copy without an install target refuses the download; repeated Linux chec
   await launch(next, version);
   expect(refresh).toHaveBeenCalledOnce();
   expect(store.read()).toEqual({ automatic: true, installed: version });
+});
+
+test("a nightly build installs a newer nightly image and is current when offered anything else", async () => {
+  const running = "0.0.1-nightly.20261221.1";
+  const later = "0.0.1-nightly.20261222.1";
+  const image = join(root, payload(later)[0].name);
+  const { updates } = await launch(old, running);
+  for (const version of ["0.0.2", "0.0.1-nightly.20261220.1", running]) {
+    feed.check.mockResolvedValueOnce({ ...offer, version });
+    await updates.check();
+    expect(updates.snapshot()).toMatchObject({ kind: "idle", result: "current" });
+    await updates.download(version, updates.snapshot().offerId);
+  }
+  expect(feed.image).not.toHaveBeenCalled();
+  feed.check.mockResolvedValueOnce({ ...offer, version: later });
+  await updates.check();
+  expect(updates.snapshot()).toMatchObject({ kind: "available", version: later });
+  await updates.download(later, updates.snapshot().offerId);
+  expect(restart).toHaveBeenCalledExactlyOnceWith(image);
+  expect(readFileSync(image)).toEqual(bytes);
+  await launch(image, later);
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(store.read()).toEqual({ automatic: true, installed: later });
 });
 
 test("waits for every page both before staging and at handoff, then denies new activity", async () => {
