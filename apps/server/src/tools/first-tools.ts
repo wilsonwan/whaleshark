@@ -72,7 +72,7 @@ const keepWorking = defineTool({
     }
     const until = now() + input.minutes * minuteMs;
     try {
-      sessions.setHold(session, { reason: input.reason.replace(/\p{Cc}/gu, " "), until });
+      sessions.setHold(session, { reason: input.reason, until });
     } catch (error) {
       if (error instanceof MethodError && error.code === errorCode.sessionBusy)
         return {

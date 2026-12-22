@@ -295,3 +295,11 @@ test("adjacent fragments in the same message are checked before delivery", () =>
   expect(check(value.slice(0, 6))).toBe(false);
   expect(check(value.slice(6))).toBe(true);
 });
+
+test("a text that was cut already keeps no start of a value before its ellipsis", () => {
+  const secrets = holding(value);
+  expect(secrets.scrubCut(`Use ${value.slice(0, 7)}…`)).toBe("Use …");
+  expect(secrets.scrubCut(`Use ${value} now…`)).toBe(`Use ${secretMark} now…`);
+  expect(secrets.scrubCut(`Use ${value}`)).toBe(`Use ${secretMark}`);
+  expect(secrets.scrubCut("Read the code…")).toBe("Read the code…");
+});

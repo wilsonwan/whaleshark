@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { KnownItem, SessionEntity } from "@whaleshark/protocol";
+import type { AgentCapabilities, KnownItem, SessionEntity } from "@whaleshark/protocol";
 import type { AgentAdapter } from "../adapter.ts";
 import { AgentModes } from "../agent-modes.ts";
 import { Directory } from "../directory.ts";
@@ -8,7 +8,9 @@ import { maxProjects, Projects } from "../projects.ts";
 import { entryText } from "../raw-log.ts";
 import { idleCloseMs, maxQueued, maxSessions, Sessions } from "../sessions.ts";
 import { memoryDatabase } from "../test-connection.ts";
+import type { AgentVariablesReader } from "../variables.ts";
 import {
+  everyMode,
   MemoryProcesses,
   TestClock,
   testAdapter,
@@ -45,6 +47,9 @@ export function setup(
     db?: DatabaseSync;
     clock?: TestClock;
     pages?: PageStorage;
+    capabilities?: Partial<AgentCapabilities>;
+    promptSuggestions?: boolean;
+    variables?: AgentVariablesReader;
   } = {},
 ) {
   const db = options.db ?? memoryDatabase();
@@ -62,7 +67,7 @@ export function setup(
   const raw: string[] = [];
   const published: string[] = [];
   const failed: unknown[] = [];
-  const test = testAdapter("test");
+  const test = testAdapter("test", everyMode, options.capabilities);
   const gates: { close?: Promise<void> } = {};
   const adapter: AgentAdapter = {
     ...test.adapter,
@@ -119,6 +124,8 @@ export function setup(
   const adapters = [adapter, ...(options.others ?? [])];
   const sessions: Sessions = new Sessions({
     limitSettings: () => ({ continueAfterLimit: options.continueAfterLimit }),
+    promptSuggestions: () => options.promptSuggestions ?? false,
+    variables: options.variables,
     tools,
     db,
     directory,
