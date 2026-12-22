@@ -1,6 +1,7 @@
 import { GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft } from "lucide-react";
 import { showToolsTab } from "../shell/tools-tab";
 import { cx } from "../ui/classes";
+import { attentionColor, linksDescription, linkState } from "../links/words";
 import { linkColors } from "../ui/github";
 import type { Session } from "./model";
 
@@ -32,23 +33,57 @@ const checkColors = {
   failed: "bg-github-closed",
 };
 
-export function PullRequestChip({ session }: { session: Session }) {
-  const pr = session.pullRequest;
+/** How a session's pull requests look where only their icon and one short text fit. */
+export function pullRequestLook({
+  pullRequest: pr,
+  links,
+}: Pick<Session, "pullRequest" | "links">) {
+  if (links && links.pulls > 1)
+    return {
+      Icon: GitPullRequest,
+      icon: links.state ?? "unknown",
+      text: String(links.pulls),
+      color: linkState(links.state)?.color ?? linkColors.draft,
+      dot: null,
+      description: linksDescription(links),
+    };
   if (!pr) return null;
-  const Icon = pullRequestIcons[pr.state];
-  const dot = checkColors[pr.checks];
-  const description = pullRequestDescription(pr);
+  const { state } = links ?? {};
+  return {
+    Icon: pullRequestIcons[pr.state],
+    icon: pr.state,
+    text: "#" + pr.number,
+    color:
+      state === "failed"
+        ? linkColors.closed
+        : state === "attention"
+          ? attentionColor
+          : linkColors[pr.state],
+    dot: checkColors[pr.checks],
+    description:
+      pullRequestDescription(pr) +
+      (state === "attention" || (state === "failed" && pr.checks !== "failed")
+        ? ", " + linkState(state)!.words
+        : ""),
+  };
+}
+
+export function PullRequestChip({ session }: { session: Session }) {
+  const look = pullRequestLook(session);
+  if (!look) return null;
+  const { Icon, text, color, dot, description } = look;
   return (
     <button
       type="button"
       aria-label={"Show " + description}
       className={cx(
         "inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-small font-medium hover:bg-hover",
-        linkColors[pr.state],
+        color,
       )}
       onClick={() => showToolsTab("pull-request")}
     >
-      <Icon aria-hidden className="size-3.5" />#{pr.number}
+      <Icon aria-hidden className="size-3.5" />
+      {text}
       {dot && <span aria-hidden className={cx("size-1.5 rounded-full", dot)} />}
     </button>
   );

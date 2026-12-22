@@ -58,10 +58,10 @@ export function publishPlan(repo: GitRepository, base: string) {
 }
 
 export function offerPublish({ reading, account }: PullRequestState) {
-  const state = reading?.pullRequest?.state;
-  return (
-    !!reading?.repository && account?.state === "signed-in" && state !== "open" && state !== "draft"
-  );
+  if (!reading?.repository || account?.state !== "signed-in") return false;
+  const { pullRequest: link, branch, several, suggestedBase } = reading;
+  if (link?.state !== "open" && link?.state !== "draft") return true;
+  return !!several && branch !== null && branch !== link.head && branch !== suggestedBase;
 }
 
 export function publishAvailability(
