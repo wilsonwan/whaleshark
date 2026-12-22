@@ -21,10 +21,10 @@ import { IdentityDialog } from "../machines/IdentityDialog";
 import { RemoveDialog } from "../machines/RemoveDialog";
 import { StateDot } from "../machines/StateDot";
 import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions/data";
+import { Phones } from "../phones";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
-import { PairAndroid } from "./PairAndroid";
 import { ForwardSetting } from "./ForwardSetting";
 import { LeftOut, MachineScope } from "./MachineCaption";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
@@ -212,6 +212,7 @@ function MachineRow({
       </details>
       <ServerSetup state={state} row />
       <SetupMessage id={row.id} />
+      {row.active ? <Phones machine={row.id} name={row.name} /> : null}
     </div>
   );
 }
@@ -234,8 +235,10 @@ export function ConnectionsPage() {
           This window shows sample data. It is not connected to a server.
         </p>
         <Access />
-        <SettingsGroup title="Phone">
-          <PairAndroid sample />
+        <SettingsGroup title="Phones">
+          <div className="px-3.5 py-1.5">
+            <Phones machine={localMachine} name="studio" sample />
+          </div>
         </SettingsGroup>
       </SettingsPageBody>
     );
@@ -314,11 +317,6 @@ export function ConnectionsPage() {
         ))}
       </SettingsGroup>
       <Access />
-      {localServer !== false && (
-        <SettingsGroup title="Phone">
-          <PairAndroid />
-        </SettingsGroup>
-      )}
       {dialog?.kind === "check" ? (
         <ConnectionHelp machine={dialog.id} open onOpenChange={() => setDialog(null)} />
       ) : null}

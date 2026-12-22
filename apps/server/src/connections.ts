@@ -1,6 +1,7 @@
 import type { Socket } from "node:net";
 import { ServerConnection } from "./connection.ts";
 import type { Handlers } from "./methods.ts";
+import { GreetingReader } from "./phones/greeting.ts";
 
 /** The most connections the server serves at once. A connection over it is refused as busy. */
 export const maxConnections = 256;
@@ -278,13 +279,34 @@ export class ConnectionPool {
       return;
     }
     socket.once("end", () => connection.closed());
-    socket.on("data", (chunk: Buffer) => connection.receive(chunk));
+    let greeting: GreetingReader | undefined = new GreetingReader();
+    socket.on("data", (chunk: Buffer) => {
+      if (!greeting) return connection.receive(chunk);
+      const read = greeting.push(chunk);
+      if (!read) return;
+      greeting = undefined;
+      if (read.phone !== undefined && !this.#nameConnection(read.phone, socket, connection)) return;
+      connection.receive(read.rest);
+    });
     socket.on("drain", () => {
       output.flush();
       connection.drained();
       if (connection.state !== "closed" && output.unsent <= maxUnsentBytes) socket.resume();
     });
     connection.open();
+  }
+
+  /** False when the phone may not connect, after ending the connection. */
+  #nameConnection(phone: string, socket: Socket, connection: ServerConnection): boolean {
+    const { phoneConnected } = this.#options.handlers;
+    if (!phoneConnected) return true;
+    const ended = phoneConnected(phone, () => connection.cut("its phone was removed"));
+    if (!ended) {
+      connection.cut("its phone is not let in");
+      return false;
+    }
+    socket.once("close", ended);
+    return true;
   }
 
   #limitTotal(): void {

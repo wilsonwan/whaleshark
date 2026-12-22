@@ -332,7 +332,7 @@ const searchTerms: Partial<Record<SettingsPage, string>> = {
   worktrees:
     "worktree fetch folder branch prefix branch name semantic custom instructions cleanup clean up remove merged unused",
   connections:
-    "machines computers rename name local remote ssh access port forwarding windows android pair",
+    "machines computers rename name local remote ssh access port forwarding windows android pair phone",
   agents: "install sign in",
   sessions:
     "agent model thinking level fast automatic permission mode default new sessions usage limit reset continue snooze",

@@ -21,6 +21,8 @@ Commands:
   uninstall                   Stop the user service and remove it.
   status [--data-dir <path>]  Report the user service and whether a server answers.
   attach [--data-dir <path>]  Join standard input and output to the server's socket.
+  pair [--data-dir <path>] <id>
+                              Ask to let a phone in. A one-time key runs it over SSH.
   rollback [--dry-run] [--json]
                               Move the installed server back to the kept previous version,
                               restoring the database backup when the newer version migrated it.

@@ -149,16 +149,12 @@ desktop/desktop.ts <- pages/Visuals.dom.test.tsx
 desktop/desktop.ts <- sessions/choose.ts
 desktop/desktop.ts <- settings/AboutPage.dom.test.tsx
 desktop/desktop.ts <- settings/SettingsWindow.dom.test.tsx
-desktop/desktop.ts <- settings/Workspace.dom.test.tsx
 desktop/desktop.ts <- shell/Shell.tsx
 desktop/desktop.ts <- shell/WindowControls.tsx
 desktop/desktop.ts <- terminals/choose.ts
 desktop/desktop.ts <- test/app.tsx
 desktop/desktop.ts <- test/connection-notice.tsx
 desktop/desktop.ts <- update/Updates.dom.test.tsx
-desktop/pairing.ts <- settings/PairAndroid.tsx
-desktop/pairing.ts <- settings/PairingQr.tsx
-desktop/pairing.ts <- settings/Workspace.dom.test.tsx
 desktop/server.ts <- agents/Agents.tsx
 desktop/server.ts <- composer/Composer.tsx
 desktop/server.ts <- connection/ConnectionNotice.tsx
@@ -190,6 +186,8 @@ desktop/server.ts <- mcp/source.ts
 desktop/server.ts <- new-session/NewSessionView.tsx
 desktop/server.ts <- new-session/favorites.ts
 desktop/server.ts <- notifications/receive.ts
+desktop/server.ts <- phones/phones.dom.test.tsx
+desktop/server.ts <- phones/source.ts
 desktop/server.ts <- projects/icon-store.ts
 desktop/server.ts <- read-aloud/source.ts
 desktop/server.ts <- schedules/mock.ts
@@ -581,6 +579,7 @@ machines/context.tsx <- dictation/place.ts
 machines/context.tsx <- mcp/McpPage.tsx
 machines/context.tsx <- pages/PageProvider.tsx
 machines/context.tsx <- palette/CommandPalette.tsx
+machines/context.tsx <- phones/Phones.tsx
 machines/context.tsx <- projects/CloneForm.tsx
 machines/context.tsx <- settings/ConnectionsPage.tsx
 machines/context.tsx <- settings/ReadAloudPage.tsx
@@ -598,6 +597,7 @@ machines/interface.ts <- connection/connection.dom.test.tsx
 machines/interface.ts <- connection/status.ts
 machines/interface.ts <- desktop/desktop.ts
 machines/interface.ts <- desktop/server.ts
+machines/interface.ts <- phones/source.ts
 machines/interface.ts <- sessions/merged-source.ts
 machines/interface.ts <- settings/ConnectionsPage.tsx
 machines/interface.ts <- test/machines.ts
@@ -1351,6 +1351,8 @@ sessions/project-actions.ts <- mcp/source.ts
 sessions/project-actions.ts <- new-session/NewSessionView.dom.test.tsx
 sessions/project-actions.ts <- pages/VisualMenu.tsx
 sessions/project-actions.ts <- permissions/ModePicker.dom.test.tsx
+sessions/project-actions.ts <- phones/mock-source.ts
+sessions/project-actions.ts <- phones/source.ts
 sessions/project-actions.ts <- projects/AddProjectDialog.tsx
 sessions/project-actions.ts <- projects/CloneForm.tsx
 sessions/project-actions.ts <- projects/Clones.tsx
@@ -1411,10 +1413,10 @@ sessions/server-source.ts <- new-session/ComposerPicker.dom.test.tsx
 sessions/server-source.ts <- new-session/start.test.ts
 sessions/server-source.ts <- notifications/Notifications.dom.test.tsx
 sessions/server-source.ts <- notifications/receive.test.ts
+sessions/server-source.ts <- phones/phones.dom.test.tsx
 sessions/server-source.ts <- projects/Clones.dom.test.tsx
 sessions/server-source.ts <- projects/ProjectIcon.dom.test.tsx
 sessions/server-source.ts <- schedules/fixtures.ts
-sessions/server-source.ts <- settings/Workspace.dom.test.tsx
 sessions/server-source.ts <- start/GettingStarted.dom.test.tsx
 sessions/server-source.ts <- test/server.ts
 sessions/subagents.ts <- commands/registry.ts
@@ -1430,6 +1432,7 @@ sessions/time.ts <- forge/Rows.tsx
 sessions/time.ts <- forge/StatusCard.tsx
 sessions/time.ts <- git/Watch.tsx
 sessions/time.ts <- palette/CommandPalette.tsx
+sessions/time.ts <- phones/Phones.tsx
 sessions/time.ts <- schedules/Runs.tsx
 sessions/time.ts <- schedules/SchedulesView.tsx
 sessions/title.ts <- forge/ListRow.tsx
@@ -1533,6 +1536,7 @@ shell/overlays.ts <- new-session/NewSessionView.tsx
 shell/overlays.ts <- notifications/Notifications.dom.test.tsx
 shell/overlays.ts <- palette/CommandPalette.tsx
 shell/overlays.ts <- palette/steps.tsx
+shell/overlays.ts <- phones/phones.dom.test.tsx
 shell/overlays.ts <- projects/AddProjectDialog.tsx
 shell/overlays.ts <- projects/CloneForm.tsx
 shell/overlays.ts <- projects/Clones.dom.test.tsx

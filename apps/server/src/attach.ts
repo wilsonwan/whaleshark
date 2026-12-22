@@ -13,6 +13,14 @@ export const maxErrorLineBytes = 512;
 
 const errorCode = /^[A-Z0-9_]{1,32}$/;
 
+export const phoneGreetingPrefix = "WHALESHARK-PHONE 1 ";
+export const phoneIdPattern = /^[0-9a-f]{32}$/;
+
+/** Sent to the server before the client's own bytes, to name the phone whose key `attach` ran with. */
+export function phoneGreeting(id: string): string {
+  return `${phoneGreetingPrefix}${id}\n`;
+}
+
 /** The one line written before the relay; the app reads up to it and discards what came before. */
 export function statusLine(connection: Connection): string {
   const reason = connection.kind === "unusable" ? `unusable ${connection.code}` : connection.kind;
@@ -110,6 +118,8 @@ export async function runAttach(args: readonly string[]): Promise<void> {
     return;
   }
   socket = connection.socket;
+  const phone = process.env.WHALESHARK_PHONE ?? "";
+  if (phoneIdPattern.test(phone)) socket.write(phoneGreeting(phone));
   await relay(socket, process.stdin, process.stdout);
   process.exit(0);
 }

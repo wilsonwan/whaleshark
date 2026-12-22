@@ -27,6 +27,7 @@ export const machinesChannels = {
   choose: "machines:choose",
   chosen: "machines:chosen",
   describe: "machines:describe",
+  reached: "machines:reached",
   check: "machines:check",
   storeProblem: "machines:store-problem",
 } as const;
@@ -44,7 +45,6 @@ export interface Startup {
   app: { version: string };
   carriedServer?: { version: string };
   packaged: boolean;
-  pairing?: boolean;
   sshMultiplexing?: boolean;
 }
 
@@ -62,8 +62,6 @@ export const setupChannels = {
   action: "setup:action",
   progress: "setup:progress",
 } as const;
-
-export const pairingChannels = { read: "pairing:read", cancel: "pairing:cancel" } as const;
 
 export const mcpSignInChannels = {
   start: "mcp-sign-in:start",

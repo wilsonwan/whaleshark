@@ -6,7 +6,6 @@ import {
   mcpSignInChannels,
   setupChannels,
   microphoneDeniedChannel,
-  pairingChannels,
   machinesChannels,
   promptChannels,
   releaseNotesChannel,
@@ -249,22 +248,6 @@ test("setup keeps the named machine, arguments and a removable progress listener
   expect(ipcRenderer.off).toHaveBeenCalledWith(setupChannels.progress, forward);
 });
 
-test("only a pairing-capable desktop exposes read and cancel", async () => {
-  expect(exposed.pairing).toBeUndefined();
-  process.argv.push(startupSwitch + JSON.stringify({ pairing: true }));
-  try {
-    vi.resetModules();
-    await import("./preload");
-    expect(await exposed.pairing!.read!(2222)).toBe("answer");
-    exposed.pairing!.cancel!();
-    expect(ipcRenderer.invoke).toHaveBeenCalledWith(pairingChannels.read, 2222);
-    expect(ipcRenderer.send).toHaveBeenCalledWith(pairingChannels.cancel);
-  } finally {
-    process.argv.pop();
-    delete exposed.pairing;
-  }
-});
-
 test("the notifications part forwards only values and both listeners can unsubscribe", async () => {
   const part = exposed.notifications!;
   expect(await part.supported!()).toBe("answer");
@@ -341,7 +324,6 @@ test("the Windows preload exposes only remote capabilities and a no-argument mic
       JSON.stringify({
         platform: "windows",
         localServer: false,
-        pairing: true,
         carriedServer: { version: "1.0.0" },
       }),
   );
@@ -349,7 +331,6 @@ test("the Windows preload exposes only remote capabilities and a no-argument mic
     vi.resetModules();
     await import("./preload");
     expect(exposed).toMatchObject({ platform: "windows", localServer: false });
-    expect(exposed).not.toHaveProperty("pairing");
     expect(exposed).not.toHaveProperty("carriedServer");
     expect(exposed.server).not.toHaveProperty("install");
     const check = exposed.microphoneDenied as unknown as (...args: unknown[]) => Promise<boolean>;

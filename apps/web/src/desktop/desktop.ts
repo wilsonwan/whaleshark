@@ -4,7 +4,6 @@ import { readReleaseNotes, type DesktopReleaseNotes } from "../help/desktop";
 import { readUpdate, type DesktopUpdate } from "../update/desktop";
 import { readBrowser, type DesktopBrowser } from "../browser/desktop";
 import { readNotifications, type DesktopNotifications } from "../notifications";
-import { readPairing, type DesktopPairing } from "./pairing";
 import { readPages, type DesktopPages } from "../pages/desktop";
 import { validReport, validVersion, textField, type SetupReport } from "../machines/setup-report";
 export type { SetupReport } from "../machines/setup-report";
@@ -43,7 +42,6 @@ export interface Desktop {
   pages?: DesktopPages;
   notifications?: DesktopNotifications;
   setup?: DesktopSetup;
-  pairing?: DesktopPairing;
   prompts?: DesktopPrompts;
   /** The local server's logs folder. `open` gives why it could not open it, or "" once open. */
   logs?: { open(): Promise<string> };
@@ -169,7 +167,6 @@ export function readDesktop(source: unknown): Desktop {
     (value) => (typeof value === "boolean" ? value : undefined),
     "sshMultiplexing",
   );
-  const pairing = localServer === false ? undefined : part(readPairing, "pairing");
   const logs = part(readLogs, "logs");
   const releaseNotes = part(readReleaseNotes, "releaseNotes");
   return {
@@ -192,7 +189,6 @@ export function readDesktop(source: unknown): Desktop {
     ...(prompts ? { prompts } : {}),
     ...(machines ? { machines } : {}),
     ...(setup ? { setup } : {}),
-    ...(pairing ? { pairing } : {}),
     ...(logs ? { logs } : {}),
     ...(releaseNotes ? { releaseNotes } : {}),
   };
