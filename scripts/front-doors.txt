@@ -95,11 +95,13 @@ composer/drafts.ts <- new-session/NewSessionView.dom.test.tsx
 composer/drafts.ts <- new-session/NewSessionView.tsx
 composer/drafts.ts <- new-session/WorktreeChoice.tsx
 composer/drafts.ts <- new-session/memory.ts
+composer/drafts.ts <- new-session/propose.ts
 composer/drafts.ts <- new-session/start.ts
 composer/drafts.ts <- permissions/ModePicker.tsx
 composer/drafts.ts <- projects/CloneForm.tsx
 composer/drafts.ts <- projects/Clones.dom.test.tsx
 composer/drafts.ts <- requests/ApprovalsPanel.tsx
+composer/drafts.ts <- schedules/CreateWithAgent.tsx
 composer/drafts.ts <- start/GettingStarted.tsx
 composer/drafts.ts <- terminals/TerminalPane.tsx
 composer/drafts.ts <- terminals/context.tsx
@@ -115,6 +117,7 @@ composer/focus.ts <- palette/CommandPalette.tsx
 composer/focus.ts <- palette/steps.tsx
 composer/focus.ts <- projects/CloneForm.tsx
 composer/focus.ts <- requests/ApprovalsPanel.tsx
+composer/focus.ts <- schedules/CreateWithAgent.tsx
 composer/focus.ts <- start/GettingStarted.tsx
 composer/focus.ts <- terminals/context.tsx
 composer/focus.ts <- test/dom-setup.ts
@@ -467,7 +470,6 @@ history/history.ts <- forge/Item.tsx
 history/history.ts <- forge/ItemDetails.tsx
 history/history.ts <- forge/LeaveGuard.tsx
 history/history.ts <- forge/List.tsx
-history/history.ts <- forge/Start.tsx
 history/history.ts <- forge/StatusCard.tsx
 history/history.ts <- forge/Writes.dom.test.tsx
 history/history.ts <- forge/Writes.tsx
@@ -482,6 +484,7 @@ history/history.ts <- machines/memory.ts
 history/history.ts <- machines/workspace.dom.test.tsx
 history/history.ts <- new-session/ComposerPicker.dom.test.tsx
 history/history.ts <- new-session/NewSessionView.dom.test.tsx
+history/history.ts <- new-session/propose.ts
 history/history.ts <- new-session/start.ts
 history/history.ts <- notifications/Notifications.dom.test.tsx
 history/history.ts <- notifications/Notifications.tsx
@@ -696,6 +699,7 @@ new-session/agents.ts <- details/DetailsView.tsx
 new-session/agents.ts <- help/facts.tsx
 new-session/agents.ts <- mcp/McpPage.tsx
 new-session/agents.ts <- permissions/ModePicker.tsx
+new-session/agents.ts <- schedules/CreateWithAgent.tsx
 new-session/agents.ts <- schedules/Editor.tsx
 new-session/agents.ts <- schedules/Links.tsx
 new-session/agents.ts <- schedules/SchedulesView.tsx
@@ -709,6 +713,7 @@ new-session/agents.ts <- usage/PriceOverrides.tsx
 new-session/agents.ts <- usage/UsageWorkspace.dom.test.tsx
 new-session/choose.ts <- agent-line/AgentPicker.tsx
 new-session/choose.ts <- agents/AgentDetail.tsx
+new-session/choose.ts <- schedules/CreateWithAgent.tsx
 new-session/choose.ts <- schedules/Editor.tsx
 new-session/choose.ts <- sessions/mock.ts
 new-session/choose.ts <- settings/TitleWriter.tsx
@@ -725,7 +730,9 @@ new-session/memory.ts <- machines/workspace.dom.test.tsx
 new-session/memory.ts <- palette/steps.tsx
 new-session/memory.ts <- projects/CloneForm.tsx
 new-session/memory.ts <- projects/Clones.dom.test.tsx
+new-session/memory.ts <- schedules/CreateWithAgent.tsx
 new-session/memory.ts <- schedules/Editor.tsx
+new-session/memory.ts <- schedules/Schedules.dom.test.tsx
 new-session/memory.ts <- settings/NewSessionAgent.tsx
 new-session/memory.ts <- shell/SessionView.tsx
 new-session/memory.ts <- start/GettingStarted.tsx
@@ -741,6 +748,8 @@ new-session/models.ts <- composer/hearing.ts
 new-session/models.ts <- settings/TitleWriter.tsx
 new-session/models.ts <- timeline/Timeline.tsx
 new-session/models.ts <- timeline/reader.ts
+new-session/propose.ts <- forge/Start.tsx
+new-session/propose.ts <- schedules/CreateWithAgent.tsx
 new-session/start.ts <- App.tsx
 new-session/start.ts <- machines/memory.ts
 new-session/start.ts <- machines/workspace.dom.test.tsx
@@ -1007,6 +1016,7 @@ sessions/data.ts <- new-session/choose.ts
 sessions/data.ts <- new-session/favorites.ts
 sessions/data.ts <- new-session/memory.ts
 sessions/data.ts <- new-session/models.ts
+sessions/data.ts <- new-session/propose.ts
 sessions/data.ts <- new-session/start.ts
 sessions/data.ts <- new-session/starting.test.ts
 sessions/data.ts <- new-session/starting.ts
@@ -1034,6 +1044,7 @@ sessions/data.ts <- projects/icon-store.ts
 sessions/data.ts <- requests/ApprovalsPanel.tsx
 sessions/data.ts <- requests/NextRequest.tsx
 sessions/data.ts <- requests/navigation.ts
+sessions/data.ts <- schedules/CreateWithAgent.tsx
 sessions/data.ts <- schedules/Editor.tsx
 sessions/data.ts <- schedules/Links.tsx
 sessions/data.ts <- schedules/Runs.tsx
@@ -1362,6 +1373,7 @@ sessions/project-actions.ts <- read-aloud/player.test.ts
 sessions/project-actions.ts <- read-aloud/source.ts
 sessions/project-actions.ts <- requests/ApprovalsPanel.dom.test.tsx
 sessions/project-actions.ts <- requests/ApprovalsPanel.tsx
+sessions/project-actions.ts <- schedules/Schedules.dom.test.tsx
 sessions/project-actions.ts <- settings/Agents.dom.test.tsx
 sessions/project-actions.ts <- settings/DictationPage.tsx
 sessions/project-actions.ts <- settings/ReadAloudPage.tsx
