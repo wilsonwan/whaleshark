@@ -17,13 +17,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.core.content.edit
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** A size on top of the text size the phone asks for. */
 internal enum class TextSize(val label: String, val scale: Float) {
@@ -49,11 +46,11 @@ internal fun placesIn(order: List<Place>, hidden: Set<Place>): List<Place> {
 /** How text reads on this phone, and which places the bar shows. Kept on this phone only. */
 @Stable
 internal class ReadingSettings(
-    private val scope: CoroutineScope? = null,
-    private val context: Context? = null,
+    scope: CoroutineScope? = null,
+    context: Context? = null,
     io: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    private val storage = io.limitedParallelism(1)
+    private val store = OrderedPreferences("reading", scope, context, io)
 
     var messages by mutableStateOf(TextSize.NORMAL)
         private set
@@ -76,20 +73,16 @@ internal class ReadingSettings(
 
     private var changed = false
 
-    private fun store() = context?.getSharedPreferences("reading", Context.MODE_PRIVATE)
-
     suspend fun load() {
         val stored =
-            withContext(storage) {
-                store()?.let {
-                    listOf(
-                        it.getString(MESSAGES, null),
-                        it.getString(CODE, null),
-                        it.getString(FONT, null),
-                        it.getString(ORDER, null),
-                        it.getString(HIDDEN, null),
-                    )
-                }
+            store.read {
+                listOf(
+                    it.getString(MESSAGES, null),
+                    it.getString(CODE, null),
+                    it.getString(FONT, null),
+                    it.getString(ORDER, null),
+                    it.getString(HIDDEN, null),
+                )
             } ?: return
         if (changed) return
         val (messages, code, font, order, hidden) = stored
@@ -139,7 +132,7 @@ internal class ReadingSettings(
 
     private fun save(change: android.content.SharedPreferences.Editor.() -> Unit) {
         changed = true
-        scope?.launch(storage) { store()?.edit(action = change) }
+        store.save(change)
     }
 
     private companion object {

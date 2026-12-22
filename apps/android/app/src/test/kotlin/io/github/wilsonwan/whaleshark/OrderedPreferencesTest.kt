@@ -1,0 +1,103 @@
+package io.github.wilsonwan.whaleshark
+
+import android.app.Application
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+internal class NewestFirst : CoroutineDispatcher() {
+    private val waiting = ArrayDeque<Runnable>()
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) = waiting.addLast(block)
+
+    fun runAll() {
+        while (waiting.isNotEmpty()) waiting.removeLast().run()
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
+class OrderedPreferencesTest {
+    private val app
+        get() = RuntimeEnvironment.getApplication()
+
+    private val storage = NewestFirst()
+
+    @Test
+    fun theLastPhoneSettingsAreKept() = runTest {
+        val phone = PhoneSettings(backgroundScope, app, storage)
+        phone.choose(Theme.LIGHT)
+        phone.choose(Theme.DARK)
+        phone.fetchBeforeWorktree(true)
+        phone.fetchBeforeWorktree(false)
+        phone.fullScreenSessions(false)
+        phone.fullScreenSessions(true)
+        storage.runAll()
+        val again = PhoneSettings(null, app)
+        runBlocking { again.load() }
+        assertEquals(Theme.DARK, again.theme)
+        assertFalse(again.fetchBeforeWorktree)
+        assertTrue(again.fullScreenSessions)
+    }
+
+    @Test
+    fun theLastVoiceSettingsAreKept() = runTest {
+        val voice = VoiceSettings(backgroundScope, app, storage)
+        voice.choose("m1", LOCAL_ENGINE)
+        voice.choose("m1", "groq")
+        voice.chooseFirstPart(false)
+        voice.chooseFirstPart(true)
+        val pauses = CONVERSATION_PAUSES.filter { it != DEFAULT_PAUSE_MS }
+        voice.choosePause(DEFAULT_PAUSE_MS)
+        voice.choosePause(pauses.first())
+        storage.runAll()
+        val again = VoiceSettings(null, app)
+        runBlocking { again.load() }
+        assertEquals("groq", again.engine("m1"))
+        assertTrue(again.firstPart)
+        assertEquals(pauses.first(), again.pauseMs)
+    }
+
+    @Test
+    fun theLastUsedModelsAreKeptAndARemovedConnectionStaysRemoved() = runTest {
+        val models = RecentModels(backgroundScope, app, storage)
+        runBlocking {
+            val loading = launch { models.load() }
+            yield()
+            storage.runAll()
+            loading.join()
+        }
+        val first = UsedModel("fake", "a", "A")
+        val last = UsedModel("fake", "b", "B")
+        models.use("kept", first)
+        models.use("kept", last)
+        models.use("removed", first)
+        models.forget("removed")
+        storage.runAll()
+        val again = RecentModels(null, app)
+        runBlocking { again.load() }
+        assertEquals(listOf(last, first), again.on("kept"))
+        assertTrue(again.on("removed").isEmpty())
+    }
+
+    @Test
+    fun reopeningGettingStartedRightAfterFinishingItIsKept() = runTest {
+        val start = StartSetting(backgroundScope, app, storage)
+        start.finish()
+        start.reopen()
+        storage.runAll()
+        val again = StartSetting(null, app)
+        runBlocking { again.load { true } }
+        assertEquals(false, again.finished)
+    }
+}
