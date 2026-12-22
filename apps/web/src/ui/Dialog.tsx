@@ -44,13 +44,13 @@ export function DialogFrame({
     >
       {trigger ? <BaseDialog.Trigger render={trigger} /> : null}
       <BaseDialog.Portal>
-        <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-backdrop backdrop-blur-[4px] transition-opacity duration-(--motion-fast) ease-out data-ending-style:opacity-0 data-starting-style:opacity-0" />
+        <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-backdrop backdrop-blur-[6px] transition-opacity duration-(--motion-fast) ease-out data-ending-style:opacity-0 data-starting-style:opacity-0" />
         <BaseDialog.Popup
           ref={ref}
           aria-label={ariaLabel}
           initialFocus={initialFocus}
           finalFocus={finalFocus}
-          className={cx("floating-layer fixed z-50 flex flex-col rounded-lg", className)}
+          className={cx("floating-layer fixed z-50 flex flex-col rounded-dialog", className)}
         >
           {children}
         </BaseDialog.Popup>
@@ -128,17 +128,17 @@ export function Dialog({
               : "w-130",
       )}
     >
-      <div className="flex items-center gap-3 py-2.5 pr-2.5 pl-5">
+      <div className="flex items-center gap-3 pt-3.5 pr-3.5 pb-1.5 pl-6">
         <DialogTitle className="min-w-0 flex-1 truncate text-title">{title}</DialogTitle>
         {showClose && <DialogCloseButton />}
       </div>
-      <div ref={body} className="flex min-h-0 flex-col gap-2 overflow-y-auto px-5 py-3 text-ui">
+      <div ref={body} className="flex min-h-0 flex-col gap-2 overflow-y-auto px-6 py-3 text-ui">
         {description ? (
           <BaseDialog.Description className="text-muted">{description}</BaseDialog.Description>
         ) : null}
         {children}
       </div>
-      {footer ? <div className="flex justify-end gap-2 px-5 py-3">{footer}</div> : null}
+      {footer ? <div className="flex justify-end gap-2 px-6 pt-3 pb-5">{footer}</div> : null}
     </DialogFrame>
   );
 }

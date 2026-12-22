@@ -82,7 +82,7 @@ function Lines({ file, store }: { file: OpenFile; store: FilesStore }) {
               <span
                 aria-hidden
                 data-number={number}
-                className="sticky left-0 mr-3 inline-block min-w-14 bg-surface pr-2 text-right text-subtle select-none before:content-[attr(data-number)]"
+                className="sticky left-0 mr-3 inline-block min-w-14 bg-fill pr-2 text-right text-subtle select-none before:content-[attr(data-number)]"
               />
               {colour && !hit && colour.map((t) => t.content).join("") === line ? (
                 colour.map((token, i) => (
@@ -118,7 +118,7 @@ export function Viewer({ file, store }: { file: OpenFile; store: FilesStore }) {
       tabIndex={0}
       className="flex min-h-0 flex-[2] flex-col  text-small"
     >
-      <div className="action-row flex items-center gap-2 rounded-lg bg-surface px-2 py-1">
+      <div className="action-row flex items-center gap-2 rounded-card bg-fill px-2 py-1">
         <strong title={plainText(file.path)} className="min-w-0 flex-1 truncate">
           <PathText text={file.path} />
         </strong>

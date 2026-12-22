@@ -165,7 +165,7 @@ function TabList({ tabs, open }: { tabs: readonly ToolTab[]; open: (tab: ToolTab
           key={tab}
           type="button"
           onClick={() => open(tab)}
-          className="flex h-8 items-center justify-between rounded-md px-2 text-left hover:bg-hover"
+          className="flex h-8 items-center justify-between rounded-row px-2 text-left hover:bg-hover"
         >
           {toolTabLabels[tab]}
           <KeyHint>{toolTabKeys[tab]}</KeyHint>
@@ -351,7 +351,7 @@ export function ToolsPane({ session, shown }: { session: Session | null; shown: 
     </>
   );
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-canvas">
+    <div className="flex min-h-0 flex-1 flex-col bg-sheet">
       <Tabs
         aria-label="Tool tabs"
         tabs={items}
@@ -360,7 +360,7 @@ export function ToolsPane({ session, shown }: { session: Session | null; shown: 
         end={end}
         className={[
           items.length ? "min-h-0 flex-1 pt-2" : "pt-2",
-          "[&>[role=tablist]]:flex-wrap [&>[role=tablist]]:gap-y-1 [&>[role=tablist]]:px-3 [&_[role=tab]]:shrink-0",
+          "[&>[role=tablist]]:flex-wrap [&>[role=tablist]]:gap-y-1 [&>[role=tablist]]:px-3 [&_[role=tab]]:shrink-0 [&_[role=tab]]:px-2.5",
           "[&>[role=tabpanel]]:flex [&>[role=tabpanel]]:min-h-0 [&>[role=tabpanel]]:flex-1 [&>[role=tabpanel]]:flex-col",
         ].join(" ")}
       />

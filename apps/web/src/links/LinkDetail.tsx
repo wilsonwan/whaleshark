@@ -99,7 +99,7 @@ export function LinkDetail({
       {!inForge && (
         <section
           aria-label="Pull request"
-          className="mx-3 mt-1 flex flex-col items-start gap-1.5 rounded-lg bg-surface px-2 py-2 text-small wrap-anywhere"
+          className="mx-3 mt-1 flex flex-col items-start gap-1.5 rounded-card bg-fill px-2 py-2 text-small wrap-anywhere"
         >
           <PullRequestSummary
             link={full ? { ...full, ...freshFields(link) } : withoutItems(link)}

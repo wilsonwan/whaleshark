@@ -170,7 +170,7 @@ function Header({
     <div className="flex min-w-0 items-start gap-2">
       <span
         className={cx(
-          "flex h-5 shrink-0 items-center justify-center gap-1 rounded-md bg-appr-badge text-meta font-medium text-appr-badge-fg",
+          "flex h-5 shrink-0 items-center justify-center gap-1 rounded-row bg-appr-badge text-meta font-medium text-appr-badge-fg",
           named ? "w-5" : "px-1.5",
         )}
       >
@@ -217,15 +217,15 @@ function Parts({
 }
 
 const codeBox =
-  "rounded-md bg-elevated px-2.5 py-2 font-code text-code whitespace-pre-wrap text-primary wrap-anywhere";
+  "rounded-row bg-control px-2.5 py-2 font-code text-code whitespace-pre-wrap text-primary wrap-anywhere";
 
 function FileDiff({ change: given }: { change: FileChange }) {
   const change: FileChange = given.binary ? given : { ...given, hunks: shownHunks(given.hunks) };
   const counts = !change.binary && change.hunks.length > 0 ? lineCounts(change.hunks) : null;
   const path = change.change === "renamed" ? `${change.oldPath} → ${change.path}` : change.path;
   return (
-    <div className="min-w-0 overflow-hidden rounded-lg bg-elevated">
-      <div className="flex min-h-8 min-w-0 items-center gap-2  bg-surface px-3 py-1">
+    <div className="min-w-0 overflow-hidden rounded-row bg-control">
+      <div className="flex min-h-8 min-w-0 items-center gap-2 bg-control px-3 py-1">
         <span className="min-w-0 flex-1 font-code text-code wrap-anywhere">
           <Revealed text={path} />
         </span>
@@ -347,7 +347,7 @@ function QuestionView({
     <div className="flex min-w-0 flex-col gap-2">
       <div className="flex min-w-0 flex-col gap-0.5">
         {question.header ? (
-          <p className="text-micro text-muted uppercase wrap-anywhere">{question.header}</p>
+          <p className="text-small text-muted wrap-anywhere">{question.header}</p>
         ) : null}
         <p id={textId} className="text-prose wrap-anywhere">
           {question.text}
@@ -802,7 +802,7 @@ export function ApprovalsPanel({
         if (next === null && !(event.target as Node).isConnected) return;
         hadFocus.current = next instanceof Node && event.currentTarget.contains(next);
       }}
-      className="flex min-h-0 flex-col rounded-lg border border-appr-border bg-appr outline-offset-[-2px] motion-safe:transition-[opacity,translate] motion-safe:duration-(--motion-panel) motion-safe:starting:translate-y-1 motion-safe:starting:opacity-85"
+      className="flex min-h-0 flex-col rounded-card border border-appr-border bg-fill outline-offset-[-2px] motion-safe:transition-[opacity,translate] motion-safe:duration-(--motion-panel) motion-safe:starting:translate-y-1 motion-safe:starting:opacity-85"
     >
       {body}
       <p

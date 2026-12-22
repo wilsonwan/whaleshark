@@ -363,7 +363,7 @@ export function useMove(
       {reports.length > 0 && (
         <div
           aria-live="polite"
-          className="floating-layer fixed bottom-4 left-1/2 z-50 max-h-[50dvh] max-w-lg -translate-x-1/2 overflow-auto rounded-md p-3 text-small wrap-anywhere"
+          className="floating-layer fixed bottom-4 left-1/2 z-50 max-h-[50dvh] max-w-lg -translate-x-1/2 overflow-auto rounded-card p-3 text-small wrap-anywhere"
         >
           {reports.map(({ target: t, result }, index) => (
             <section key={index}>

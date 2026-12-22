@@ -6,8 +6,8 @@ import { facesOf } from "./fonts";
 
 /** Where each colour of a page comes from in the app's theme. */
 export const colourTokens: Record<keyof VisualStyle["colours"], string> = {
-  "--bg": "--bg-canvas",
-  "--surface": "--bg-surface",
+  "--bg": "--bg-sheet",
+  "--surface": "--bg-fill",
   "--text": "--text-primary",
   "--muted": "--text-muted",
   "--line": "--border-subtle",
@@ -28,7 +28,7 @@ export const colourTokens: Record<keyof VisualStyle["colours"], string> = {
 /** Reads what the app shows right now. The browser works out every colour, whatever its form. */
 function readStyle(): Omit<VisualStyle, "faces"> {
   const probe = document.createElement("div");
-  probe.className = "hidden rounded-lg text-prose";
+  probe.className = "hidden rounded-row text-prose";
   document.body.append(probe);
   try {
     const computed = getComputedStyle(probe);

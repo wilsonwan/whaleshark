@@ -313,12 +313,7 @@ function Forwards({
           const disabled = row.state !== "open" || !!reason;
           const close = () => void act({ action: "close", id });
           return (
-            <li
-              key={id}
-              tabIndex={-1}
-              data-forward={id}
-              className="rounded-md border border-line bg-elevated p-3"
-            >
+            <li key={id} tabIndex={-1} data-forward={id} className="rounded-card bg-fill p-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-code wrap-anywhere">
                   <Revealed text={snapshot.name} />:{remote}

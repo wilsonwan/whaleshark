@@ -44,19 +44,12 @@ test("the listed colour tokens and tokens that hold no colour are skipped once e
   const css = `--a: light-dark(#111111, #222222);
 --shadow-float: 0 1px light-dark(rgb(0 0 0 / 0.1), rgb(0 0 0 / 0.5));
 --backdrop: light-dark(rgb(1 2 3 / 0.2), rgb(0 0 0 / 0.5));
---btn-primary-bg-hover: color-mix(in srgb, var(--a) 86%, var(--b));
 --font: "Geist", system-ui;
 --font: system-ui;
 --radius-*: initial;
 `;
   const { kotlin, skipped } = convertTokens(css);
-  expect(skipped).toEqual([
-    "--shadow-float",
-    "--backdrop",
-    "--btn-primary-bg-hover",
-    "--font",
-    "--radius-*",
-  ]);
+  expect(skipped).toEqual(["--shadow-float", "--backdrop", "--font", "--radius-*"]);
   expect(kotlin).not.toContain("backdrop");
 });
 

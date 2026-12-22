@@ -300,7 +300,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         <Button
           title="Home"
           onClick={() => runCommand(newSession)}
-          className="min-w-0 truncate rounded-md px-1 py-1 text-ui font-semibold tracking-[0.04em] uppercase hover:bg-hover"
+          className="min-w-0 truncate rounded-row px-1 py-1 text-ui font-semibold hover:bg-hover"
         >
           Whaleshark
         </Button>
@@ -506,7 +506,7 @@ export function Shell({
     />
   );
   const layout = (
-    <div ref={root} className="flex h-dvh w-full overflow-hidden bg-canvas text-ui text-primary">
+    <div ref={root} className="flex h-dvh w-full overflow-hidden bg-sheet text-ui text-primary">
       <Region
         as="aside"
         region="sidebar"
@@ -514,7 +514,7 @@ export function Shell({
         shown={state.sidebar}
         axis="width"
         size={sizes.sidebarWidth}
-        className="sidebar-metrics border-r border-line bg-surface"
+        className="sidebar-metrics border-r border-line bg-window"
       >
         <SourceProvider source={directory ?? scope}>
           <Sidebar desktop={desktop} shown={state.sidebar} />
@@ -537,7 +537,7 @@ export function Shell({
           <main
             aria-label="Main"
             inert={toolsWide}
-            className={cx("flex min-w-0 flex-1 flex-col bg-canvas", toolsWide && "hidden")}
+            className={cx("flex min-w-0 flex-1 flex-col bg-sheet", toolsWide && "hidden")}
           >
             <TopBar desktop={desktop} className="@container">
               <div
@@ -665,9 +665,9 @@ export function Shell({
               axis="width"
               size={sizes.toolsWidth}
               fill={toolsWide}
-              className="border-l border-line bg-canvas"
+              className="border-l border-line bg-sheet"
             >
-              <TopBar desktop={desktop} className="bg-surface">
+              <TopBar desktop={desktop}>
                 <div className="flex-1" />
                 {tools ? cluster : null}
               </TopBar>

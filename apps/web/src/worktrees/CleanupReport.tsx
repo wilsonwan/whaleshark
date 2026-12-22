@@ -110,7 +110,10 @@ export function CleanupReport({
               const project = name(session)?.project;
               const label = title(item);
               return (
-                <li key={session} className="flex flex-col gap-1 rounded-md border border-line p-3">
+                <li
+                  key={session}
+                  className="flex flex-col gap-1 rounded-row border border-line p-3"
+                >
                   <Checkbox
                     label={
                       <>

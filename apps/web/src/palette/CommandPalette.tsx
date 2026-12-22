@@ -464,11 +464,11 @@ export function CommandPalette() {
                   openStep(null);
                   input.current?.focus();
                 }}
-                className="-ml-1 flex size-6 shrink-0 items-center justify-center rounded-md text-muted outline-none hover:bg-hover hover:text-primary focus-visible:ring-2 focus-visible:ring-focus"
+                className="-ml-1 flex size-6 shrink-0 items-center justify-center rounded-row text-muted outline-none hover:bg-hover hover:text-primary focus-visible:ring-2 focus-visible:ring-focus"
               >
                 <ArrowLeft aria-hidden className="size-4" strokeWidth={1.75} />
               </button>
-              <span className="shrink-0 rounded-sm bg-elevated px-1.5 py-0.5 text-small text-primary">
+              <span className="shrink-0 rounded-mark bg-control px-1.5 py-0.5 text-small text-primary">
                 {stepTitles[step]}
               </span>
             </>
@@ -509,7 +509,7 @@ export function CommandPalette() {
           <Autocomplete.List aria-label={fileMode ? "Files" : undefined}>
             {(group: PaletteGroup) => (
               <Autocomplete.Group key={group.value} items={group.items}>
-                <Autocomplete.GroupLabel className="px-2.5 pt-1.5 pb-1 text-micro text-subtle uppercase">
+                <Autocomplete.GroupLabel className="px-2.5 pt-1.5 pb-1 text-small text-muted">
                   {group.value}
                 </Autocomplete.GroupLabel>
                 <Autocomplete.Collection>
@@ -520,7 +520,7 @@ export function CommandPalette() {
                       aria-label={item.kind === "file" ? plainText(item.path) : undefined}
                       value={item}
                       onClick={() => choose(item)}
-                      className="flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-ui outline-none select-none data-highlighted:bg-hover"
+                      className="flex h-8 cursor-default items-center gap-2.5 rounded-row px-2.5 text-ui outline-none select-none data-highlighted:bg-hover"
                     >
                       <ItemContent item={item} several={several} />
                     </Autocomplete.Item>
@@ -545,7 +545,7 @@ export function CommandPalette() {
             </div>
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-4 border-t border-line bg-surface px-3.5 py-2 text-small text-muted">
+        <div className="flex shrink-0 items-center gap-4 border-t border-line bg-fill px-3.5 py-2 text-small text-muted">
           <Hint keys="↑↓">Navigate</Hint>
           <Hint keys="↵">{step ? "Choose" : "Run"}</Hint>
           <Hint keys="Esc">{step ? "Back" : "Close"}</Hint>

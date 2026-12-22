@@ -5,7 +5,7 @@ import { cx, disabledLook } from "./classes";
 import { KeyHint } from "./KeyHint";
 import { Tooltip } from "./Tooltip";
 
-export type IconButtonVariant = "plain" | "bordered";
+export type IconButtonVariant = "plain" | "filled";
 
 export interface IconButtonProps extends Omit<
   BaseButton.Props,
@@ -26,17 +26,16 @@ export interface IconButtonProps extends Omit<
 }
 
 const base = cx(
-  "inline-flex size-(--icon-button-size) shrink-0 items-center justify-center rounded-(--icon-button-radius) border text-muted transition-colors",
+  "inline-flex size-(--icon-button-size) shrink-0 items-center justify-center rounded-(--icon-button-radius) text-muted transition-colors",
   "[&_svg]:size-(--icon-button-icon) [&_svg]:shrink-0 [&_svg]:stroke-[1.75]",
-  "not-data-disabled:not-data-pressed:hover:bg-hover not-data-disabled:hover:text-primary",
-  "data-pressed:border-accent-border data-pressed:bg-accent-soft data-pressed:text-accent",
-  "not-data-disabled:data-pressed:hover:text-accent",
+  "not-data-disabled:hover:text-primary",
+  "data-pressed:bg-chosen data-pressed:text-primary",
   disabledLook,
 );
 
 const variants: Record<IconButtonVariant, string> = {
-  plain: "border-transparent",
-  bordered: "border-line bg-elevated",
+  plain: "not-data-disabled:not-data-pressed:hover:bg-hover",
+  filled: "bg-control not-data-disabled:not-data-pressed:hover:bg-control-hover",
 };
 
 export function IconButton({

@@ -151,7 +151,7 @@ export function Pane({
   return (
     <div
       data-browser-pane=""
-      className="flex min-h-0 flex-1 flex-col bg-canvas"
+      className="flex min-h-0 flex-1 flex-col bg-sheet"
       onKeyDown={(event) => {
         if (event.key === "Escape" && event.target === input.current) {
           event.preventDefault();

@@ -4,9 +4,9 @@ import { cx } from "./classes";
 export type BadgeVariant = "neutral" | "accent" | "approval";
 
 const variants: Record<BadgeVariant, string> = {
-  neutral: "border-transparent bg-surface-2 text-meta text-muted",
-  accent: "border-accent-border bg-accent-soft text-meta text-accent",
-  approval: "border-transparent bg-appr-badge text-micro text-appr-badge-fg uppercase",
+  neutral: "bg-control text-meta text-muted",
+  accent: "bg-accent-soft text-meta text-accent",
+  approval: "bg-appr-badge text-micro text-appr-badge-fg",
 };
 
 export function Badge({
@@ -21,7 +21,7 @@ export function Badge({
   return (
     <span
       className={cx(
-        "inline-flex max-w-full min-w-0 items-center rounded-sm border px-1.25 whitespace-nowrap",
+        "inline-flex max-w-full min-w-0 items-center rounded-full px-2 py-0.5 whitespace-nowrap",
         variants[variant],
         className,
       )}

@@ -41,7 +41,7 @@ export function ReaderControls({ mode, reasoning, update }: ReturnType<typeof us
       <Popover.Trigger
         title="Conversation display"
         aria-label="Conversation display"
-        className="rounded-md border border-line bg-surface p-1.5 text-muted hover:bg-hover hover:text-primary"
+        className="rounded-row bg-fill p-1.5 text-muted hover:bg-hover hover:text-primary"
       >
         <SlidersHorizontal className="size-3.5" />
       </Popover.Trigger>
@@ -49,16 +49,16 @@ export function ReaderControls({ mode, reasoning, update }: ReturnType<typeof us
         <Popover.Positioner sideOffset={6} align="end" className="z-50">
           <Popover.Popup
             aria-label="Conversation display"
-            className="floating-layer rounded-xl p-2 text-small"
+            className="floating-layer rounded-card p-2 text-small"
           >
-            <div className="flex rounded-lg bg-surface p-0.5">
+            <div className="flex rounded-card bg-fill p-0.5">
               {modes.map((option) => (
                 <button
                   type="button"
                   key={option}
                   aria-pressed={mode === option}
                   onClick={() => update({ mode: option })}
-                  className="rounded-md px-3 py-1.5 text-muted hover:text-primary aria-pressed:bg-hover aria-pressed:text-primary"
+                  className="rounded-row px-3 py-1.5 text-muted hover:text-primary aria-pressed:bg-hover aria-pressed:text-primary"
                 >
                   {option}
                 </button>

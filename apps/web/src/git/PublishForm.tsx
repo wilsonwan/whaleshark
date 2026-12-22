@@ -11,6 +11,7 @@ import { hasHiddenCharacters, plainText } from "./paths";
 import { publishAvailability, publishPlan, validBase } from "./publish";
 import type { PullRequestProps } from "./PullRequestSection";
 import type { SuggestionState } from "./store";
+import { cx, fieldLook } from "../ui/classes";
 
 function SuggestionNotice({ suggestion }: { suggestion: SuggestionState | null }) {
   switch (suggestion?.kind) {
@@ -35,8 +36,7 @@ function SuggestionNotice({ suggestion }: { suggestion: SuggestionState | null }
   }
 }
 
-const area =
-  "block w-full resize-y rounded-md border border-line bg-elevated px-2 py-1 text-small focus:border-line-strong";
+const area = cx(fieldLook, "block w-full resize-y px-3 py-2 text-small");
 
 export function PublishForm({ store, snapshot, repository, moment }: PullRequestProps) {
   const title = useRef<HTMLInputElement>(null);

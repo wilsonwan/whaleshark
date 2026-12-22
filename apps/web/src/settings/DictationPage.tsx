@@ -1,4 +1,3 @@
-import { Button as BaseButton } from "@base-ui/react/button";
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { Tooltip as BaseTooltip } from "@base-ui/react/tooltip";
@@ -31,7 +30,7 @@ import { inSentence } from "../machines/name";
 import type { Outcome } from "../sessions/project-actions";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
-import { cx, disabledLook } from "../ui/classes";
+import { cx, radioDotLook, radioLook } from "../ui/classes";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { KeyHint } from "../ui/KeyHint";
 import { SegmentedControl } from "../ui/SegmentedControl";
@@ -541,15 +540,8 @@ function ModelRow({
     <tr className="align-top">
       <td className="px-3.5 py-2">
         <span className="flex items-center gap-2">
-          <Radio.Root
-            value={model.id}
-            aria-labelledby={nameId}
-            className={cx(
-              "flex size-3.5 shrink-0 items-center justify-center rounded-full border border-line-strong bg-elevated",
-              "transition-colors data-checked:border-accent",
-            )}
-          >
-            <Radio.Indicator className="size-1.5 rounded-full bg-accent data-unchecked:hidden" />
+          <Radio.Root value={model.id} aria-labelledby={nameId} className={radioLook}>
+            <Radio.Indicator className={radioDotLook} />
           </Radio.Root>
           <span className="flex min-w-0 flex-col items-start gap-1">
             <span id={nameId} className="font-medium">
@@ -571,21 +563,16 @@ function ModelRow({
         <span className="flex flex-col items-start gap-1.5">
           <DownloadState model={model} />
           <WhyDisabled reason={blockedBy}>
-            <BaseButton
+            <Button
+              size="small"
               ref={buttonRef}
               aria-label={label}
               disabled={blockedBy !== null || pending}
               focusableWhenDisabled
               onClick={onAction}
-              className={cx(
-                "inline-flex items-center rounded-md border border-line-strong bg-elevated px-2.75 py-1.25",
-                "text-small font-medium whitespace-nowrap text-primary transition-colors select-none",
-                "not-data-disabled:hover:bg-hover",
-                disabledLook,
-              )}
             >
               {text}
-            </BaseButton>
+            </Button>
           </WhyDisabled>
           <span role="alert" className="text-error [overflow-wrap:anywhere] empty:hidden">
             {failure}
@@ -602,7 +589,7 @@ function WhyDisabled({ reason, children }: { reason: string | null; children: Re
       <BaseTooltip.Trigger render={children} />
       <BaseTooltip.Portal>
         <BaseTooltip.Positioner side="bottom" sideOffset={6} className="z-50">
-          <BaseTooltip.Popup className="floating-layer max-w-80 rounded-md px-2 py-1 text-small">
+          <BaseTooltip.Popup className="floating-layer max-w-80 rounded-card px-2 py-1 text-small">
             {reason}
           </BaseTooltip.Popup>
         </BaseTooltip.Positioner>

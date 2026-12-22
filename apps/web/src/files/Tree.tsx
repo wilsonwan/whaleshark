@@ -224,7 +224,7 @@ export function Tree({ store }: { store: FilesStore }) {
             style={{ paddingLeft: level * 12 }}
             title={ignored ? "Ignored by Git" : plainText(entry.name)}
             className={
-              "flex h-7 cursor-default items-center gap-1.5 rounded-md pr-2 hover:bg-hover aria-selected:bg-surface-2 " +
+              "flex h-7 cursor-default items-center gap-1.5 rounded-row pr-2 hover:bg-hover aria-selected:bg-fill-strong " +
               (ignored ? "opacity-50" : "")
             }
           >

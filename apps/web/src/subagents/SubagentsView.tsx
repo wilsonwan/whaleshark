@@ -38,7 +38,7 @@ function SessionSubagent({ session, follow }: { session: Session; follow: boolea
         type="button"
         aria-label={`Open session ${title}`}
         onClick={() => openSession(source, session)}
-        className="flex min-w-0 flex-col rounded-md px-1.5 py-1 text-left text-ui hover:bg-hover"
+        className="flex min-w-0 flex-col rounded-row px-1.5 py-1 text-left text-ui hover:bg-hover"
       >
         <span className="flex w-full items-baseline gap-2">
           <span className="min-w-0 flex-1 truncate font-medium">

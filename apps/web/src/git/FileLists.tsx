@@ -138,9 +138,9 @@ function Row({
         if (event.key === " ") event.preventDefault();
       }}
       className={cx(
-        "flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-small",
+        "flex h-7 min-w-0 flex-1 items-center gap-2 rounded-row px-2 text-left text-small",
         "hover:bg-hover",
-        chosen && "bg-active",
+        chosen && "bg-chosen",
       )}
     >
       <span
@@ -167,7 +167,7 @@ function Row({
   );
   const verb = staged ? "Unstage" : "Stage";
   return (
-    <li className="action-row flex items-center gap-0.5 rounded-md pr-1 hover:bg-hover">
+    <li className="action-row flex items-center gap-0.5 rounded-row pr-1 hover:bg-hover">
       {row.tooltip === undefined ? button : <Tooltip content={row.tooltip}>{button}</Tooltip>}
       <IconButton
         className="row-action"

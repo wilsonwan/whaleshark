@@ -372,7 +372,7 @@ function Panel({
       ref={panel}
       aria-label="Voice conversation"
       data-phase={state.ended ? "ended" : state.paused ? "paused" : state.phase}
-      className="flex items-center gap-2 rounded-md border border-line bg-elevated px-3 py-1 text-small"
+      className="flex items-center gap-2 rounded-card bg-fill px-3 py-1 text-small"
     >
       <span aria-live="polite" className="flex min-w-0 flex-1 items-center gap-2">
         <span className="shrink-0 font-medium">{label}</span>

@@ -14,7 +14,7 @@ export function DeafNotice({
   return (
     <div
       role="status"
-      className="flex items-center gap-2 rounded-md border border-line bg-elevated px-3 py-1.5 text-small"
+      className="flex items-center gap-2 rounded-card bg-fill px-3 py-1.5 text-small"
     >
       <span className="flex-1 wrap-anywhere">
         {model ? model.name : "The chosen model"} cannot hear recordings.

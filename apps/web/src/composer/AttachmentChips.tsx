@@ -30,7 +30,7 @@ function AttachmentChip({
       role="group"
       aria-label={`${file.name}, ${size}, ${recording ? "recording" : file.kind}, ${state}`}
       aria-describedby={message ? description : undefined}
-      className="inline-flex min-h-7 max-w-full min-w-0 items-center gap-1 rounded-md border border-line bg-surface-2 px-1.5 text-small"
+      className="inline-flex min-h-7 max-w-full min-w-0 items-center gap-1 rounded-row border border-line bg-fill-strong px-1.5 text-small"
     >
       {recording ? (
         <>

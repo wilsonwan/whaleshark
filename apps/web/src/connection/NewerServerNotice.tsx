@@ -44,7 +44,7 @@ export function NewerServerNotice() {
       <section
         key={state.connection}
         aria-label="Newer server"
-        className="mx-2 mb-2 flex flex-col gap-2 rounded-lg border border-line bg-surface-2 p-3 text-small"
+        className="mx-2 mb-2 flex flex-col gap-2 rounded-card bg-fill p-3 text-small"
       >
         <p className="font-medium text-primary">
           {where} is newer than this app, so some things may be missing. Update this app.

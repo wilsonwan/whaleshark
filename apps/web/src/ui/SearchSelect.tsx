@@ -46,7 +46,7 @@ export function Select<Value extends string>({
       <Combobox.Trigger
         {...props}
         className={cx(
-          "inline-flex h-7 w-full min-w-0 max-w-full items-center gap-2 rounded-md bg-surface px-2 text-left text-small hover:bg-hover data-popup-open:bg-hover",
+          "inline-flex h-8.5 w-full max-w-full min-w-0 items-center gap-2 rounded-full bg-control px-3.5 text-left text-ui transition-colors not-data-disabled:hover:bg-control-hover data-popup-open:bg-control-hover",
           disabledLook,
           className,
         )}
@@ -69,9 +69,9 @@ export function Select<Value extends string>({
                 onOpenChange?.(false);
               }
             }}
-            className="floating-layer flex max-h-(--available-height) w-[min(max(14rem,var(--anchor-width)),var(--available-width))] flex-col rounded-lg p-1 text-small"
+            className="floating-layer flex max-h-(--available-height) w-[min(max(14rem,var(--anchor-width)),var(--available-width))] flex-col rounded-card p-1 text-ui"
           >
-            <label className="flex h-8 shrink-0 items-center gap-2 px-2 text-muted">
+            <label className="flex h-9 shrink-0 items-center gap-2 px-2.5 text-muted">
               <Search className="size-3.5" />
               <Combobox.Input
                 aria-label="Search options"
@@ -79,8 +79,10 @@ export function Select<Value extends string>({
                 className="min-w-0 flex-1 bg-transparent text-primary outline-none"
               />
             </label>
-            <Combobox.Empty className="px-2 text-muted">No matches</Combobox.Empty>
-            <Combobox.List className="max-h-49 overflow-y-auto overscroll-contain">
+            <Combobox.Empty className="px-2.5 py-1 text-muted empty:hidden">
+              No matches
+            </Combobox.Empty>
+            <Combobox.List className="max-h-63 overflow-y-auto overscroll-contain">
               {(key: Value) => {
                 const item = byValue.get(key);
                 return (
@@ -91,7 +93,7 @@ export function Select<Value extends string>({
                     aria-label={item?.accessibleName}
                     title={item?.detail ?? label(key)}
                     className={cx(
-                      "flex h-7 items-center gap-2 rounded-md px-2 outline-none data-highlighted:bg-hover",
+                      "flex h-9 items-center gap-2 rounded-row px-2.5 outline-none data-highlighted:bg-hover",
                       disabledLook,
                     )}
                   >

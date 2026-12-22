@@ -122,9 +122,9 @@ const theme: ThemeRegistrationRaw = {
   name: "whaleshark",
   type: "light",
   fg: "var(--text-primary)",
-  bg: "var(--bg-surface)",
+  bg: "var(--bg-fill)",
   settings: [
-    { settings: { foreground: "var(--text-primary)", background: "var(--bg-surface)" } },
+    { settings: { foreground: "var(--text-primary)", background: "var(--bg-fill)" } },
     ...rules.map(([foreground, scope]) => ({ scope, settings: { foreground } })),
   ],
 };

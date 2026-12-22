@@ -241,7 +241,7 @@ export function Log({ job, name, revision }: { job: string; name: string; revisi
               data-log-line={l.line}
               tabIndex={-1}
               style={{ height }}
-              className="w-max min-w-full whitespace-pre focus:bg-active"
+              className="w-max min-w-full whitespace-pre focus:bg-chosen"
             >
               {l.line} {l.time !== null && date(l.time) + " "}
               <Revealed controls text={l.text} />

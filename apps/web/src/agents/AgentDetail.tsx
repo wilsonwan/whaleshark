@@ -34,7 +34,7 @@ import { EnvironmentVariables } from "../settings/EnvironmentVariables";
 import { plainText } from "../git/paths";
 
 const iconButton =
-  "flex size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-hover disabled:opacity-50";
+  "flex size-7 shrink-0 items-center justify-center rounded-row text-muted hover:bg-hover disabled:opacity-50";
 
 type Preferences = SettingState<NonNullable<ReturnType<typeof agentPreferences.read>>>;
 
@@ -212,7 +212,7 @@ function AgentModels({
           setDragged(null);
         }}
         className={cx(
-          "flex min-h-8 items-center gap-2 rounded-md px-1",
+          "flex min-h-8 items-center gap-2 rounded-row px-1",
           dragged === model.id && "opacity-50",
           !usable && "text-muted",
         )}

@@ -807,7 +807,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       {undo?.targets.some(currentRoute) && (
         <div
           role="status"
-          className="mx-2 flex items-center justify-between rounded-md bg-elevated px-2 py-1 text-small"
+          className="mx-2 flex items-center justify-between rounded-row bg-fill px-2 py-1 text-small"
         >
           <span className="min-w-0">{undoText(undo.action, undo.targets.length, undo.left)}</span>
           <Button onClick={() => void undoLast(undo)}>Undo</Button>

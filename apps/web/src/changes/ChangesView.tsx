@@ -88,7 +88,7 @@ function FileSection({ file, look }: { file: Shown; look: Look }) {
         aria-expanded={open}
         title={file.fullPath && plainText(file.fullPath)}
         onClick={() => look.toggle(file.key)}
-        className="sticky top-0 z-10 flex h-8 w-full items-center gap-1.5 border-b border-line bg-canvas px-3 text-left text-small hover:bg-hover"
+        className="sticky top-0 z-10 flex h-8 w-full items-center gap-1.5 border-b border-line bg-sheet px-3 text-left text-small hover:bg-hover"
       >
         <ChevronRight
           aria-hidden

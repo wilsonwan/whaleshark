@@ -5,7 +5,7 @@ import { FolderDialog } from "../projects/AddProjectDialog";
 import { useConnection, useSource } from "../sessions/data";
 import { machineSettingsError } from "../sessions/worktree-actions";
 import { Button } from "../ui/Button";
-import { cx, disabledLook } from "../ui/classes";
+import { cx, disabledLook, fieldLook } from "../ui/classes";
 import { Switch } from "../ui/Switch";
 import { connected, type CleanupTarget } from "../worktrees/cleanup";
 import { CleanupDialog } from "../worktrees/CleanupDialog";
@@ -75,11 +75,7 @@ function BranchInstructions() {
         <textarea
           aria-labelledby={id}
           rows={3}
-          className={cx(
-            "block w-full resize-y rounded-md border border-line bg-elevated px-2 py-1.5 text-small text-primary transition-colors",
-            "placeholder:text-subtle focus:border-line-strong",
-            disabledLook,
-          )}
+          className={cx(fieldLook, "block w-full resize-y px-3 py-2 text-small", disabledLook)}
           disabled={state.disabled && !state.saving}
           readOnly={state.saving}
           placeholder={

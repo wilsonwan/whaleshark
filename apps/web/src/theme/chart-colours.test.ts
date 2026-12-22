@@ -106,7 +106,7 @@ test.each([
   ["dark", 1],
 ] as const)("the chart colours stay apart for every kind of sight in %s", (_scheme, side) => {
   const colours = [1, 2, 3, 4, 5, 6].map((n) => parse(pair(`--chart-${n}`)[side]!));
-  const canvas = parse(pair("--bg-canvas")[side]!);
+  const canvas = parse(pair("--bg-sheet")[side]!);
   for (const colour of colours) expect(contrast(colour, canvas)).toBeGreaterThanOrEqual(3);
   for (const matrix of Object.values(sight)) {
     const labs = colours.map((colour) => lab(seen(matrix, colour)));

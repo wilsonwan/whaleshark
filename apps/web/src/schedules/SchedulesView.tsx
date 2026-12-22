@@ -203,8 +203,8 @@ function ScheduleRow({
   return (
     <div
       className={
-        "action-row flex flex-col gap-1 rounded-lg px-2.5 py-2 text-small wrap-anywhere hover:bg-hover " +
-        (selected ? "bg-surface-2 " : "") +
+        "action-row flex flex-col gap-1 rounded-card px-2.5 py-2 text-small wrap-anywhere hover:bg-hover " +
+        (selected ? "bg-fill-strong " : "") +
         (enabled ? "" : "text-muted")
       }
     >
@@ -298,13 +298,13 @@ function ScheduleRow({
           aria-label={"Review script for " + name + " · " + approvalNeeded}
           onClick={review}
           className={
-            "group/review flex w-fit max-w-full items-center gap-1 rounded-md text-left text-meta font-medium disabled:opacity-45 " +
+            "group/review flex w-fit max-w-full items-center gap-1 rounded-row text-left text-meta font-medium disabled:opacity-45 " +
             needsYouColor
           }
         >
           <NeedsYouIcon aria-hidden data-icon="needs-you" className="size-3.5 shrink-0" />
           <span>{approvalNeeded}</span>
-          <span className="ml-1 shrink-0 rounded-md border border-line-strong bg-elevated px-1.5 text-primary transition-colors group-enabled/review:group-hover/review:bg-hover">
+          <span className="ml-1 shrink-0 rounded-full bg-control px-2 text-primary transition-colors group-enabled/review:group-hover/review:bg-hover">
             Review
           </span>
         </button>
@@ -316,7 +316,7 @@ function ScheduleRow({
 function OfflineRow({ row, value }: { row: Row; value: Detail | undefined }) {
   const now = useMinuteClock();
   return (
-    <div className="flex flex-col gap-1 rounded-lg px-2.5 py-2 text-small wrap-anywhere">
+    <div className="flex flex-col gap-1 rounded-card px-2.5 py-2 text-small wrap-anywhere">
       <span className="font-medium">
         {value ? <Revealed text={value.name} controls /> : "An automation"}
         {row.data.enabled ? "" : " · Off"}
@@ -540,7 +540,7 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
           ) : (
             <>
               <div className="flex flex-wrap items-center gap-2 px-2.5 py-1">
-                <label className="flex h-8 min-w-48 flex-1 items-center gap-2 rounded-md border border-line px-2 text-muted focus-within:border-accent">
+                <label className="flex h-8.5 min-w-48 flex-1 items-center gap-2 rounded-row bg-control px-3 text-muted transition-colors focus-within:outline-2 focus-within:outline-accent hover:bg-control-hover">
                   <Search aria-hidden className="size-4 shrink-0" />
                   <input
                     type="search"

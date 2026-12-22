@@ -70,7 +70,7 @@ export function SpeechMachineGroup({
             disabled: status.status === "available" && !status.engines,
             label: (
               <span className="flex min-w-0 items-center gap-2">
-                <ConnectionIcon machine={machine.id} />
+                <ConnectionIcon machine={machine.id} className="size-4 shrink-0 stroke-[1.75]" />
                 <span className="truncate font-medium">{machine.name}</span>
                 {machine.local && <span className="text-muted">This computer</span>}
               </span>

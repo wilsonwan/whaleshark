@@ -83,7 +83,7 @@ function Reply({ visuals, visual }: ReplyProps) {
   const place = useNear(visuals, visual, visual.beside);
   if (visual.beside)
     return (
-      <div className="flex min-h-9 items-center gap-3 rounded-lg border border-line px-3 text-small">
+      <div className="flex min-h-9 items-center gap-3 rounded-card border border-line px-3 text-small">
         <span className="min-w-0 flex-1 text-muted">Open beside the conversation</span>
         <button
           type="button"
