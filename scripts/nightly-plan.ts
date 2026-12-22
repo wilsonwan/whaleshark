@@ -1,22 +1,13 @@
+import { readFileSync } from "node:fs";
+import { uncheckedReason } from "./nightly-checks.ts";
 import { nextNightly } from "./nightly-version.ts";
-import { callApi, readNightlies, usedTags } from "./nightly-releases.ts";
+import { readNightlies, usedTags } from "./nightly-releases.ts";
 import { runCommand, type Runner } from "./release-command.ts";
 import { compareNightlies } from "./release-manifest.ts";
 
 const gapHours = 3;
 
 export type Plan = { version: string } | { skip: string };
-
-function checkPassed(commit: string, run?: Runner) {
-  const text = callApi(
-    run,
-    `actions/workflows/check.yml/runs?head_sha=${commit}&branch=main&event=push`,
-    "--jq",
-    "[.workflow_runs[] | {status, conclusion}]",
-  );
-  const [newest] = JSON.parse(text) as { status: string; conclusion: string | null }[];
-  return newest?.status === "completed" && newest.conclusion === "success";
-}
 
 function publishedAt(version: string, run?: Runner) {
   const view = ["release", "view", `v${version}`, "--json", "publishedAt", "--jq", ".publishedAt"];
@@ -34,6 +25,7 @@ export function planNightly(
   repository: string,
   now: Date,
   run?: Runner,
+  workflow = readFileSync(".github/workflows/check.yml", "utf8"),
 ): Plan {
   if (env.NIGHTLY !== "on") return { skip: "the repository variable `NIGHTLY` is not `on`" };
   if (env.GITHUB_REF !== "refs/heads/main")
@@ -59,7 +51,7 @@ export function planNightly(
         skip: `the newest nightly, ${newest}, was published less than ${gapHours} hours ago`,
       };
   }
-  if (!checkPassed(commit, run))
-    return { skip: "the `check` workflow has not passed on this commit" };
+  const reason = uncheckedReason(commit, newest, workflow, run);
+  if (reason !== undefined) return { skip: reason };
   return { version: nextNightly(repository, usedTags({ tags, pointer }), now) };
 }

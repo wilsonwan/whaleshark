@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { parseArgs } from "node:util";
+import type { CheckRun, JobResult } from "./nightly-checks.ts";
 import type { Runner } from "./release-command.ts";
 
 interface Asset {
@@ -42,7 +43,8 @@ export class GitHubStandIn {
   releases: Release[] = [];
   tags = new Map<string, string>();
   calls: string[][] = [];
-  runs: unknown[] = [{ status: "completed", conclusion: "success" }];
+  /** The runs of `check` on `main`, the newest first, as GitHub lists them. */
+  runs: (CheckRun & { jobs: JobResult[] })[] = [];
   /** Makes a call fail before it changes anything (`refused`) or after it did (`cut off`). */
   outcome: (args: readonly string[]) => Outcome = () => undefined;
   readonly merges: Merge[];
@@ -129,9 +131,11 @@ export class GitHubStandIn {
     if (args[0] === "rev-list") {
       const [from, to] = args[1].split("..");
       const oids = this.merges.map(({ oid }) => oid);
-      return oids
-        .slice(oids.indexOf(to), oids.indexOf(this.tags.get(from.replace("refs/tags/", ""))!))
-        .join("\n");
+      const limit = Number(/^--max-count=(\d+)$/.exec(args[2] ?? "")?.[1] ?? Infinity);
+      const listed = to
+        ? oids.slice(oids.indexOf(to), oids.indexOf(this.tags.get(from.replace("refs/tags/", ""))!))
+        : oids.slice(oids.indexOf(from));
+      return listed.slice(0, limit).join("\n");
     }
     const tag = /^refs\/tags\/(.+)\^\{commit\}$/.exec(args[1])?.[1];
     const oid = tag ? this.tags.get(tag) : this.merges[0].oid;
@@ -250,6 +254,11 @@ export class GitHubStandIn {
     const [path] = positionals;
     const route = `${values.method} ${path.replace("repos/{owner}/{repo}/", "")}`;
     if (route.startsWith("GET actions/workflows/check.yml/runs?")) return JSON.stringify(this.runs);
+    const [, runId] = /^GET actions\/runs\/(\d+)\/jobs\?/.exec(route) ?? [];
+    if (runId) {
+      const { jobs } = this.runs.find(({ id }) => id === Number(runId))!;
+      return JSON.stringify({ total: jobs.length, jobs });
+    }
     if (route === "GET releases/tags/nightly-feed")
       return JSON.stringify(this.release("nightly-feed").assets);
     if (route === "GET git/matching-refs/tags/v")

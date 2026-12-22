@@ -13,14 +13,25 @@ const scheduled = {
 };
 const manual = { ...scheduled, GITHUB_EVENT_NAME: "workflow_dispatch" };
 
+const workflow = "jobs: { test: { name: Tests } }";
+const checkRun = (commit: string, conclusion = "success") => ({
+  id: 1,
+  commit,
+  status: "completed",
+  conclusion,
+  jobs: [{ name: "Tests", status: "completed", conclusion }],
+});
+
 function repository() {
-  return new GitHubStandIn(
+  const github = new GitHubStandIn(
     [
       { oid: head, title: "Newer" },
       { oid: older, title: "Older" },
     ],
     () => now,
   );
+  github.runs = [checkRun(head)];
+  return github;
 }
 function withNightly(commit: string, minutes: number) {
   const github = repository();
@@ -29,7 +40,7 @@ function withNightly(commit: string, minutes: number) {
   return github;
 }
 const plan = (github: GitHubStandIn, env: NodeJS.ProcessEnv = scheduled) =>
-  planNightly(env, "0.0.1", now, github.run);
+  planNightly(env, "0.0.1", now, github.run, workflow);
 
 test("the first run builds the first nightly of the date", () => {
   for (const env of [scheduled, manual])
@@ -85,23 +96,12 @@ test("only a scheduled run waits for three hours after the newest nightly", () =
   expect(plan(withNightly(older, 1), manual)).toEqual(next);
 });
 
-test("only a commit whose newest check run passed is built", () => {
-  const passed = { status: "completed", conclusion: "success" };
-  for (const runs of [
-    [],
-    [{ status: "in_progress", conclusion: null }],
-    [{ status: "completed", conclusion: "failure" }, passed],
-    [{ status: "completed", conclusion: "cancelled" }],
-  ]) {
-    const github = repository();
-    github.runs = runs;
-    expect(plan(github, manual)).toEqual({ skip: expect.stringContaining("`check`") });
-  }
+test("a commit whose checks did not pass is not built, and the reason names the job", () => {
   const github = repository();
-  plan(github);
-  expect(github.calls.flat().find((text) => text.includes("check.yml"))).toContain(
-    `head_sha=${head}&branch=main&event=push`,
-  );
+  github.runs = [checkRun(head, "failure")];
+  expect(plan(github, manual)).toEqual({
+    skip: "the job `Tests` of `check` did not pass on bbbbbbbb (`failure`), and has not passed on `main` since",
+  });
 });
 
 test("a nightly that no pointer names does not stop the next run", () => {
@@ -119,8 +119,15 @@ test("the version of a deleted nightly is not used again", () => {
 
 test("a call to GitHub that fails stops the run instead of building", () => {
   const github = withNightly(older, 600);
-  for (const word of ["list", "view", "releases/", "check.yml"]) {
+  for (const word of [
+    "list",
+    "view",
+    "releases/",
+    "check.yml",
+    "rev-list",
+    "actions/runs/1/jobs",
+  ]) {
     github.outcome = (args) => (args.some((arg) => arg.includes(word)) ? "refused" : undefined);
-    expect(() => plan(github), word).toThrow("gh failed");
+    expect(() => plan(github), word).toThrow(/^(?:gh|git) failed/);
   }
 });

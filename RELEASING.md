@@ -148,11 +148,19 @@ then points `nightly.json` in the `nightly-feed` pre-release at it. The newest 3
 stay; older ones are deleted with their tags.
 
 A run builds nothing, and says why in its summary, when `NIGHTLY` is not `on`, `main` has not
-changed since the newest nightly, the `check` workflow has not passed on that commit, or
-`main` moved on after the run started. A scheduled run also waits until three hours after the
+changed since the newest nightly, the commit does not count as checked, or `main` moved on
+after the run started. A scheduled run also waits until three hours after the
 newest nightly. A failed run needs no clean-up: the next run removes what it left. GitHub
 switches a schedule off after 60 days without activity in a public repository; enable the
 workflow again on its page.
+
+A push to `main` runs only the `check` jobs that its files need. A commit therefore counts as
+checked only when the newest result of every job on `main`, up to that commit, is a success. A
+job that failed, was cancelled or is still running blocks nightlies until it passes in a later
+run on `main` or is run again. The summary names the job and the commit: open that commit's
+`check` run and run its failed jobs again, or merge a repair. The search goes back to the
+newest nightly, and at most 100 commits. A change to `.github/workflows/check.yml` runs every
+job.
 
 ### Set up nightlies once
 
