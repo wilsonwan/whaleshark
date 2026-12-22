@@ -63,8 +63,6 @@ export function mockSchedules(session?: Session) {
         return {};
       }
       if (method === "schedules.runNow") {
-        if (current.check && !current.check.approved)
-          return { code: "not_allowed", message: "Review the check script first." };
         const run: ScheduleRun = {
           id: id(),
           schedule: key,
@@ -83,12 +81,7 @@ export function mockSchedules(session?: Session) {
     }
     if (!current && records.size >= 100)
       return { code: "limit", message: "This connection already has 100 automations." };
-    const {
-      script,
-      approveScript: _approve,
-      scriptSha256: _hash,
-      ...fields
-    } = params as Params<"schedules.create"> & { approveScript?: boolean; scriptSha256?: string };
+    const { script, ...fields } = params as Params<"schedules.create">;
     const schedule: Schedule = {
       createdAt: now,
       createdBy: { kind: "person" },
@@ -100,11 +93,7 @@ export function mockSchedules(session?: Session) {
       id: key,
       updatedAt: now,
     };
-    if ("approveScript" in params && params.approveScript) {
-      if (current?.check?.sha256 !== params.scriptSha256)
-        return { code: "conflict", message: "Script changed." };
-      schedule.check = { ...current.check, approved: true };
-    } else if (script !== undefined)
+    if (script !== undefined)
       schedule.check = script ? { script, approved: true, sha256: "0".repeat(64) } : null;
     const time = schedule.trigger.time;
     schedule.nextDueAt = !schedule.enabled
@@ -148,7 +137,7 @@ export function mockSchedules(session?: Session) {
       disabledReason: null,
       target: { kind: "self", session: session.id },
       trigger: { kind: "time", time: { kind: "every", minutes: 30 } },
-      check: { script: "exit 1\n", sha256: "a".repeat(64), approved: false },
+      check: { script: "exit 1\n", sha256: "a".repeat(64), approved: true },
     });
   }
   return store;

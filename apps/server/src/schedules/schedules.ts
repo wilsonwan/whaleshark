@@ -40,8 +40,6 @@ import { newId, ScheduleStore, scriptCheck, type HeldReport } from "./store.ts";
 import { runPlaces, ScheduleLimitError, onceRange } from "./limits.ts";
 import { checkTime, nextTime } from "./time.ts";
 
-const unapproved = "its check script is not approved";
-
 interface Options {
   shell: () => string;
   environment: EnvironmentReader;
@@ -169,16 +167,18 @@ export class Schedules {
     params: ParsedParams<"schedules.create">,
     createdBy: Schedule["createdBy"] = { kind: "person" },
     from?: SentBy,
+    confirm?: () => Promise<void>,
   ) {
     this.#store.checkRoom(createdBy);
     checkTime(params.trigger.time, this.#clock.now());
     this.#target(params.target, createdBy);
     if (params.target.kind === "new") {
       await this.#options.check({ ...params.target, ...from });
-      if (from) activeSender(from);
-      this.#store.checkRoom(createdBy);
-      this.#target(params.target, createdBy);
     }
+    await confirm?.();
+    if (from) activeSender(from);
+    this.#store.checkRoom(createdBy);
+    this.#target(params.target, createdBy);
     let modeCap: PermissionMode | null = null;
     if (createdBy.kind === "agent") {
       if (this.#options.sessions.scheduleTarget(createdBy.session).archivedAt !== null)
@@ -188,9 +188,9 @@ export class Schedules {
     const now = this.#clock.now();
     if (params.enabled) checkFuture(params.trigger.time, now);
     const { script, ...definition } = params;
-    const saved = this.#save({
+    return this.#save({
       ...definition,
-      check: scriptCheck(script, createdBy.kind === "person"),
+      check: scriptCheck(script),
       id: newId(),
       createdBy,
       modeCap,
@@ -199,32 +199,16 @@ export class Schedules {
       disabledReason: null,
       nextDueAt: params.enabled ? nextTime(params.trigger.time, now) : null,
     });
-    if (script && createdBy.kind === "agent")
-      this.#options.sessions.addNotice(
-        createdBy.session,
-        this.#options.sessions.scrubCheck(
-          createdBy.session,
-          `The check script of the automation "${params.name}" waits for your approval in Automations.`,
-        ),
-      );
-    return saved;
   }
 
-  async update(params: ParsedParams<"schedules.update">) {
+  async update(
+    params: ParsedParams<"schedules.update">,
+    confirm?: (proposal: Schedule, current: Schedule) => Promise<void>,
+  ) {
     if (params.approveScript) {
-      const { id, scriptSha256 } = params;
-      const schedule = inTransaction(this.#options.db, () => {
-        const current = this.#store.get(id);
-        if (current.check?.sha256 !== scriptSha256)
-          throw new MethodError(errorCode.conflict, "The check script has changed");
-        if (!current.check.approved) {
-          current.check.approved = true;
-          current.updatedAt = this.#clock.now();
-          this.#store.save(current);
-        }
-        return current;
-      });
-      this.#publish(id);
+      const schedule = this.#store.get(params.id);
+      if (schedule.check?.sha256 !== params.scriptSha256)
+        throw new MethodError(errorCode.conflict, "The check script has changed");
       return { schedule };
     }
     const { id, script, ...changes } = params;
@@ -243,10 +227,25 @@ export class Schedules {
         target = current;
       }
     }
+    if (confirm) {
+      await confirm(this.#changed(old, script, changes), old);
+      const { nextDueAt: _, ...current } = this.#store.get(id);
+      const { nextDueAt: __, ...asked } = old;
+      if (!isDeepStrictEqual(current, asked))
+        throw new MethodError(errorCode.conflict, "The automation changed in the meantime");
+      old = this.#store.get(id);
+    }
+    return this.#save(this.#changed(old, script, changes));
+  }
+
+  #changed(
+    old: Schedule,
+    script: string | null | undefined,
+    changes: Partial<Pick<Schedule, "name" | "enabled" | "prompt" | "trigger" | "target">>,
+  ): Schedule {
     const now = this.#clock.now();
     const schedule = { ...old, ...changes, updatedAt: now };
-    if (script !== undefined && script !== old.check?.script)
-      schedule.check = scriptCheck(script, true);
+    if (script !== undefined && script !== old.check?.script) schedule.check = scriptCheck(script);
     const { time } = schedule.trigger;
     if (schedule.enabled && (changes.enabled || changes.trigger)) checkFuture(time, now);
     if (!schedule.enabled) schedule.nextDueAt = null;
@@ -254,7 +253,7 @@ export class Schedules {
       schedule.disabledReason = null;
       schedule.nextDueAt = nextTime(time, now);
     }
-    return this.#save(schedule);
+    return schedule;
   }
 
   #save(schedule: Schedule) {
@@ -307,8 +306,6 @@ export class Schedules {
       throw new MethodError(errorCode.busy, "A run is starting");
     }
     const now = this.#clock.now();
-    if (schedule.check && !schedule.check.approved)
-      throw new MethodError(errorCode.notAllowed, unapproved);
     const run = this.#claim(schedule, now, now, source);
     this.#pump();
     return { run: { ...run } };
@@ -352,19 +349,18 @@ export class Schedules {
   #claim(schedule: Schedule, dueAt: number, now: number, source: "timed" | "manual" | "tool") {
     const manual = source !== "timed";
     const missed = now - dueAt > 12 * 3600_000;
-    const skipped = schedule.check && !schedule.check.approved;
     const run: ScheduleRun = {
       id: newId(),
       schedule: schedule.id,
       dueAt,
       startedAt: now,
-      endedAt: missed || skipped ? now : null,
-      outcome: missed ? "missed" : skipped ? "skipped" : "starting",
+      endedAt: missed ? now : null,
+      outcome: missed ? "missed" : "starting",
       session: null,
-      reason: missed ? "more than 12 hours late" : skipped ? unapproved : null,
+      reason: missed ? "more than 12 hours late" : null,
       manual,
     };
-    const held = !missed && !skipped && this.#options.sessions.moveBlocksDelivery(schedule.target);
+    const held = !missed && this.#options.sessions.moveBlocksDelivery(schedule.target);
     const inserted = inTransaction(this.#options.db, () => {
       if (source === "tool" && this.#store.recentManual(schedule.id, now))
         throw new MethodError(errorCode.busy, "Wait 60 seconds between manual runs");
@@ -374,7 +370,7 @@ export class Schedules {
       return true;
     });
     if (inserted) {
-      if (missed || skipped) this.#log(run);
+      if (missed) this.#log(run);
       else this.#waiting.push({ schedule, run, held });
     }
     this.#publish(schedule.id);

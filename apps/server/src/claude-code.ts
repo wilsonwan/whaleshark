@@ -28,6 +28,7 @@ import type {
   ModelSwitch,
   SubagentStop,
 } from "./adapter.ts";
+import { letsThrough } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { findProgram, pathFolders } from "./agent-program.ts";
 import {
@@ -349,6 +350,7 @@ class ClaudeCodeSession implements AdapterSession {
   #open: Omit<AdapterOpenOptions, "tools">;
   #output: ClaudeCodeOutput;
   #preAllowed: readonly string[] | undefined;
+  #asksPerson: readonly string[] | undefined;
   #mode: PermissionMode;
   #model: string | null;
   #pending = new Map<string, PendingPrompt>();
@@ -392,6 +394,7 @@ class ClaudeCodeSession implements AdapterSession {
     this.#open = open;
     const token = tools?.token;
     this.#preAllowed = tools?.preAllowed;
+    this.#asksPerson = tools?.asksPerson;
     this.#output = new ClaudeCodeOutput(open, token);
     this.#mode = open.mode;
     this.#model = open.model;
@@ -703,7 +706,10 @@ class ClaudeCodeSession implements AdapterSession {
     if (!this.#alive() || this.#pending.has(key) || options.signal.aborted) {
       return Promise.reject(abortError());
     }
-    if (preAllowed(this.#preAllowed, toolName, options.mcpServer)) {
+    if (
+      preAllowed(this.#preAllowed, toolName, options.mcpServer) ||
+      (letsThrough(this.#mode) && preAllowed(this.#asksPerson, toolName, options.mcpServer))
+    ) {
       return Promise.resolve({ behavior: "allow", updatedInput: input });
     }
     let described: ReturnType<typeof describeCall>;

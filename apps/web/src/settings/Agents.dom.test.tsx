@@ -687,7 +687,7 @@ describe("Agents and agent tools", () => {
       const { user, source } = app(small);
       const write = vi.spyOn(source.schedules!, "write");
       act(() => showView({ kind: "schedules", machine: "local" }));
-      await user.click(await screen.findByRole("button", { name: "New automation" }));
+      await user.click(await screen.findByRole("button", { name: "Blank automation" }));
       const set = await screen.findByRole(
         "button",
         { name: /^Agent and model, Codex Small High/ },

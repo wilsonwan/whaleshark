@@ -1,0 +1,49 @@
+import { draftFor, newSessionKey, type Draft } from "../composer/drafts";
+import { showView } from "../history/history";
+import type { SessionSource } from "../sessions/data";
+import { getMemory, memoryFor, remember, selectTarget, type WorktreeChoice } from "./memory";
+
+/** Why the New session view cannot take another message now, or nothing when it can. */
+export function proposalBlocked(machine: string) {
+  const state = draftFor(newSessionKey, machine).read();
+  if (getMemory().starting || memoryFor(machine).starting)
+    return "Wait for the outstanding session to start.";
+  if (state.chips.length) return "Finish or remove attachments in New session first.";
+  if (
+    state.taking ||
+    state.dictation?.kind === "listening" ||
+    state.dictation?.kind === "transcribing"
+  )
+    return "Finish editing the message in New session first.";
+}
+
+export function replacesMessage(source: SessionSource, machine: string) {
+  return (
+    draftFor(newSessionKey, machine).occupied || (!source.forMachine && !!memoryFor(machine).draft)
+  );
+}
+
+/** Opens New session in a project with a message to complete or send, in place of the one there. */
+export function proposeMessage(
+  source: SessionSource,
+  machine: string,
+  project: string,
+  message: Pick<ReturnType<Draft["read"]>, "text"> &
+    Partial<Pick<ReturnType<Draft["read"]>, "issue" | "from" | "base">>,
+  choice?: WorktreeChoice,
+) {
+  selectTarget(machine, project);
+  if (choice) remember({ choice });
+  draftFor(newSessionKey, machine).update({
+    issue: undefined,
+    from: undefined,
+    base: undefined,
+    ...message,
+    spans: [],
+    copied: undefined,
+    dictation: undefined,
+    failure: null,
+  });
+  if (!source.forMachine) remember({ draft: message.text });
+  showView({ kind: "new" });
+}

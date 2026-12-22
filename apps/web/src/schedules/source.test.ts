@@ -16,7 +16,7 @@ test("a hundred rows share four read slots, drop scripts and prompts and stop on
   expect(requests()).toHaveLength(4);
   fake.replyTo("schedules.get", result({ schedule: { ...sample, id: current[0]!.id } }));
   const detail = await reads[0]!;
-  expect(detail.waiting).toBe(true);
+  expect(detail.waiting).toBe(false);
   expect(detail).not.toHaveProperty("check");
   expect(detail).not.toHaveProperty("prompt");
   expect(requests()).toHaveLength(4);

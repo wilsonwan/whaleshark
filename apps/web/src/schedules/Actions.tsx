@@ -3,21 +3,18 @@ import type { Schedule } from "@whaleshark/protocol";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Revealed } from "../ui/Revealed";
-import { ScrollArea } from "../ui/ScrollArea";
-import { Editor, ScriptText, type Draft } from "./Editor";
+import { Editor, type Draft } from "./Editor";
 import { TemplateGrid } from "./Templates";
 import { changes, type Definition } from "./form";
-import { Target } from "./Links";
 import { ScheduleError, type Row, type Schedules } from "./source";
 export type Action =
   | { kind: "new"; draft?: Draft }
   | { kind: "templates" }
-  | { kind: "edit" | "review" | "delete"; row: Row; name: string };
+  | { kind: "edit" | "delete"; row: Row; name: string };
 const titles = {
   new: "New automation",
   templates: "Start from a template",
   edit: "Edit automation",
-  review: "Review script",
   delete: "Delete automation",
 };
 
@@ -25,7 +22,6 @@ export function Actions({
   store,
   action,
   unavailable,
-  machine,
   close,
   start,
   focus,
@@ -33,7 +29,6 @@ export function Actions({
   store: Schedules;
   action: Action;
   unavailable: boolean;
-  machine: string;
   close: () => void;
   start: (draft: Draft) => void;
   focus: () => HTMLElement | null;
@@ -41,15 +36,14 @@ export function Actions({
   const { kind } = action;
   const { rows, pending } = store.snapshot();
   const current = "row" in action ? rows.get(action.row.id) : undefined;
-  const [base, setBase] = useState("row" in action ? action.row : undefined);
+  const [row, setRow] = useState("row" in action ? action.row : undefined);
   const [version, reload] = useState(0);
   const [loaded, set] = useState<{ row: Row; schedule: Schedule; version: number }>();
   const [error, report] = useState("");
   const [failed, fail] = useState(false);
-  const row = kind === "review" ? current : base;
   const schedule =
     loaded?.row === row && loaded?.version === version ? loaded?.schedule : undefined;
-  const changed = base !== current;
+  const changed = row !== current;
   const busy = unavailable || pending.has(current?.id ?? "");
   useEffect(() => {
     if (!row || kind === "delete" || kind === "templates") return;
@@ -71,7 +65,7 @@ export function Actions({
   }, [store, row, version, kind]);
   function refresh() {
     report("");
-    setBase(current);
+    setRow(current);
     reload((v) => v + 1);
   }
   async function send(value?: Definition) {
@@ -82,12 +76,6 @@ export function Actions({
       else if (!current) return;
       else if (kind === "delete" && !changed)
         await store.write(current, "schedules.delete", { id: current.id });
-      else if (kind === "review" && schedule?.check && !schedule.check.approved)
-        await store.write(current, "schedules.update", {
-          id: current.id,
-          approveScript: true,
-          scriptSha256: schedule.check.sha256,
-        });
       else if (kind === "edit" && schedule && value) {
         const patch = changes(value, schedule);
         if (Object.keys(patch).length)
@@ -103,7 +91,7 @@ export function Actions({
     <Dialog
       open
       title={titles[kind]}
-      size={kind === "new" || kind === "edit" || kind === "templates" ? "wide" : "large"}
+      size={kind === "delete" ? "large" : "wide"}
       finalFocus={focus}
       onOpenChange={(open) => {
         if (!open) close();
@@ -116,7 +104,7 @@ export function Actions({
         <p role="alert">This automation was removed.</p>
       ) : (
         <>
-          {!unavailable && changed && kind !== "review" && (
+          {!unavailable && changed && (
             <p role="alert">
               This automation changed in another window.{" "}
               {kind === "edit" && (
@@ -145,37 +133,10 @@ export function Actions({
               cancel={close}
               save={(value) => void send(value)}
             />
-          ) : !schedule ? (
-            failed ? (
-              <Button onClick={refresh}>Retry</Button>
-            ) : (
-              <p role="status">Loading automation…</p>
-            )
+          ) : failed ? (
+            <Button onClick={refresh}>Retry</Button>
           ) : (
-            <>
-              <p>
-                {machine} · <Revealed text={schedule.name} controls />
-              </p>
-              <Target {...schedule} />
-              {schedule.check ? (
-                <ScrollArea aria-label="Check script" className="max-h-80">
-                  <ScriptText text={schedule.check.script} />
-                </ScrollArea>
-              ) : (
-                <p>No script.</p>
-              )}
-            </>
-          )}
-          {kind === "review" && (
-            <>
-              <Button
-                disabled={!schedule?.check || schedule.check.approved || busy}
-                onClick={() => void send()}
-              >
-                Allow this script
-              </Button>
-              <Button onClick={close}>Don't allow</Button>
-            </>
+            <p role="status">Loading automation…</p>
           )}
         </>
       )}

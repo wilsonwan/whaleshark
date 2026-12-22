@@ -25,9 +25,9 @@ the Android app connect to one or more of these servers. Each server is a connec
   starts a session from an item. The server uses the GitHub CLI (`gh`) signed in on its
   computer.
 - **Automations** run a prompt in a project on a schedule or by hand, each run in a new
-  session. Each automation keeps a run history. Templates help with common tasks. A new
-  automation stays off until you switch it on, and Settings → Notifications can tell you when
-  a run fails.
+  session. Each automation keeps a run history. Ask an agent to make one, start from a
+  template or fill in the form. One made in the form stays off until you switch it on, and
+  Settings → Notifications can tell you when a run fails.
 - **Command menu** (Ctrl+K) finds commands, sessions, projects, automations and settings.
   Type `>` for commands only.
 

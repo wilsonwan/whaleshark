@@ -16,6 +16,7 @@ export interface Migration {
 }
 
 export const scheduleCheckMigration = 27;
+export const scheduleApprovalMigration = 36;
 
 /** Every migration this server knows, in order. Fixed at build time. */
 export const migrations: readonly Migration[] = [
@@ -704,6 +705,17 @@ export const migrations: readonly Migration[] = [
         ALTER TABLE session_forge_items ADD COLUMN linked INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE sessions ADD COLUMN checkout TEXT;
       `);
+    },
+  },
+  {
+    number: scheduleApprovalMigration,
+    name: "turn off automations whose script waits for approval",
+    run(db) {
+      db.prepare(`UPDATE schedules SET enabled=0,next_due_at=NULL,updated_at=?,
+        disabled_reason=coalesce(disabled_reason,
+          'its script was still waiting for you to allow it. Read the script, then turn this on')
+        WHERE script IS NOT NULL AND script_approved=0`).run(Date.now());
+      db.exec("ALTER TABLE schedules DROP COLUMN script_approved");
     },
   },
 ];

@@ -71,7 +71,10 @@ import {
 } from "./session-results.ts";
 
 export interface ConversationMethods {
-  schedules: Pick<NonNullable<Sessions["schedules"]>, "create" | "visible" | "delete" | "runNow">;
+  schedules: Pick<
+    NonNullable<Sessions["schedules"]>,
+    "create" | "update" | "visible" | "delete" | "runNow"
+  >;
   attachments: Pick<Attachments, "copy" | "check" | "discard">;
   pin(params: ParsedParams<"sessions.pin"> & SentBy): Result<"sessions.pin">;
   snooze(params: ParsedParams<"sessions.snooze"> & SentBy): Result<"sessions.snooze">;
@@ -179,6 +182,7 @@ export function tool<Input, Output>(entry: {
   input: z.ZodType<Input>;
   area?: "subagents" | "settings" | "schedules";
   askFirst?: boolean;
+  asksPerson?: boolean;
   needsTurn?: boolean;
   run: (
     server: Conversation,

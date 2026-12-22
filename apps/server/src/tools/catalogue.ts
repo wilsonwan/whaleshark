@@ -86,6 +86,11 @@ export interface ToolEntry<Input = unknown> {
   core: boolean;
   /** True for tools that change something. The adapter's mode decides whether to ask the user. Full access does not ask. */
   askFirst: boolean;
+  /**
+   * The tool asks the person itself in the modes `ask` and `accept-edits`, so an adapter lets its
+   * calls through in those modes instead of asking a second time.
+   */
+  asksPerson?: boolean;
   /** Runs only while the session has a running turn. */
   needsTurn: boolean;
   run(call: ToolCall<Input>): ToolOutcome | Promise<ToolOutcome>;
@@ -204,6 +209,7 @@ export class Catalogue {
   readonly entries: ReadonlyMap<string, ToolEntry>;
   readonly core: readonly ToolEntry[];
   readonly preAllowed: readonly string[];
+  readonly asksPerson: readonly string[];
   #listings: ReadonlyMap<string, ListedTool>;
 
   /** Throws an ExitError with code 1 naming the entry when an entry breaks a rule. */
@@ -213,6 +219,7 @@ export class Catalogue {
     this.entries = new Map(entries.map((entry) => [entry.name, entry]));
     this.core = entries.filter((entry) => entry.core);
     this.preAllowed = entries.filter((entry) => !entry.askFirst).map((entry) => entry.name);
+    this.asksPerson = entries.filter((entry) => entry.asksPerson).map((entry) => entry.name);
     this.#listings = new Map(entries.map((entry) => [entry.name, listed(entry)]));
   }
 

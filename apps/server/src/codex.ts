@@ -18,6 +18,7 @@ import type {
   ModeSwitch,
   ModelSwitch,
 } from "./adapter.ts";
+import { letsThrough } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { findProgram, pathFolders } from "./agent-program.ts";
 import {
@@ -315,6 +316,7 @@ class CodexSession implements AdapterSession {
       send: (id, result) => this.#rpc.reply(id, result),
       fail: (text) => this.#giveUp(text),
       log: open.log,
+      asksPerson: (tool) => letsThrough(this.#mode) && !!tools?.asksPerson?.includes(tool),
     });
     this.#limits = new CodexLimits(clock, {
       clean: open.clean,
