@@ -70,6 +70,8 @@ export interface RegistryOptions {
   describe(entry: MachineEntry): Promise<MachineView>;
   check?(entry: MachineEntry, step: CheckStep): Promise<StepResult>;
   online?: () => boolean;
+  /** Another text whenever the computer joined another network. */
+  network?: () => string;
   pollMs?: number;
   log?: (line: string) => void;
 }
@@ -154,13 +156,17 @@ export class MachineRegistry {
 
   start(): void {
     for (const link of this.#links.values()) if (link.active) link.connection.start();
-    const online = this.#options.online;
+    const { online, network = () => "" } = this.#options;
     if (online) {
       this.#wasOnline = online();
+      let joined = network();
       this.#poll = setInterval(() => {
         const now = online();
+        const joins = network();
         if (now && !this.#wasOnline) this.networkBack();
+        else if (now && joins !== joined) this.checkConnections(true);
         this.#wasOnline = now;
+        joined = joins;
       }, this.#options.pollMs ?? onlinePollMs);
       this.#poll.unref?.();
     }
@@ -169,7 +175,13 @@ export class MachineRegistry {
   networkBack(): void {
     for (const link of this.#links.values()) {
       if (link.entry && link.connection.waiting) link.connection.retry();
+      else link.connection.check(true);
     }
+  }
+
+  /** Checks every connection, as `ServerConnection.check` does. */
+  checkConnections(fresh: boolean): void {
+    for (const link of this.#links.values()) link.connection.check(fresh);
   }
 
   close(): void {

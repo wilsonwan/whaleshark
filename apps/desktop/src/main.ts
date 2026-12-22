@@ -24,7 +24,7 @@ import {
   systemPreferences,
 } from "electron";
 import { mkdir } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, networkInterfaces } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Setup } from "./setup/actions";
@@ -45,6 +45,7 @@ import {
   installPromptsBridge,
   installServerBridge,
 } from "./server-bridge";
+import { checkWhenBack, networkOf } from "./back";
 import { ServerConnection, connectionNumbers } from "./server-connection";
 import { installSmokeChecks } from "./smoke";
 import { platformFor } from "./platform";
@@ -189,6 +190,7 @@ const registry = new MachineRegistry({
   check: links.check,
   // Electron has no event for a change of this, and `net` works only once the app is ready.
   online: () => !app.isReady() || net.online,
+  network: () => networkOf(networkInterfaces()),
   log,
 });
 let browserChanged: ((revision: number) => void) | undefined;
@@ -269,6 +271,7 @@ async function openWindow() {
   window.on("page-title-updated", (event) => event.preventDefault());
   attachUpdates?.(window);
   window.once("closed", reportScreenLock(window, powerMonitor));
+  checkWhenBack(registry, window, powerMonitor);
   installWindowControls(ipcMain, window, () => {
     if (smoke) return;
     if (!app.isPackaged && app.commandLine.hasSwitch("web-dev-port")) {
