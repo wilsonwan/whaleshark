@@ -157,7 +157,8 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
         (id !== localMachine || desktop.carriedServer) &&
         (state.state === "incompatible" ||
           state.state === "not-installed" ||
-          (state.state === "connected" && rows[id]?.needsProbe))
+          (state.state === "connected" &&
+            (rows[id]?.needsProbe || rows[id]?.info?.current === null)))
       )
         run(id, "probe", () => setup.probe(id, "background"), true);
     }
@@ -244,7 +245,9 @@ export function offer(info: SetupReport, state: ServerState, name: string) {
       : info.missing
         ? `Missing tools. ${info.missing}`
         : install
-          ? "Not installed"
+          ? running
+            ? undefined
+            : "Not installed"
           : older
             ? "Older"
             : info.version && current

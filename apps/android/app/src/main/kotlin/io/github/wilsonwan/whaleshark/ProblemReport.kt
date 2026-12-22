@@ -112,7 +112,7 @@ internal fun reportFacts(machines: List<Machine>): ReportFacts {
         }
     }
     return ReportFacts(
-        BuildConfig.VERSION_NAME,
+        shownAppVersion,
         "Android ${Build.VERSION.RELEASE}",
         connections,
         agents,

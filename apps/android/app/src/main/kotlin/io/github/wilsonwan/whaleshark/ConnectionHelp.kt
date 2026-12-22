@@ -188,9 +188,7 @@ private fun AddressCheck.logLine(): String {
  * and each address's outcome. No key, password, answer or message text.
  */
 internal fun helpLog(result: HelpResult, lines: List<String>): String = buildString {
-    appendLine(
-        "Whaleshark for Android ${BuildConfig.VERSION_NAME}, Android ${Build.VERSION.RELEASE}"
-    )
+    appendLine("Whaleshark for Android $shownAppVersion, Android ${Build.VERSION.RELEASE}")
     appendLine(
         "phone: ${if (result.network.online) "online" else "offline"}, " +
             "VPN ${if (result.network.vpn) "on" else "off"}"

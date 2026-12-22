@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, rmSync, lstatSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -8,6 +8,7 @@ import { writeInventory } from "../apps/desktop/src/update/inventory.ts";
 import { stageInclude } from "./windows-package-stage.ts";
 import { buildKey, keyNames } from "./release-key.ts";
 import { releaseKind } from "./release-manifest.ts";
+import { nightlyVariable } from "./release-version.ts";
 import { readBoundedBytes } from "../apps/desktop/src/bounded-file.ts";
 import {
   checkBundleVersion,
@@ -113,10 +114,16 @@ export function windowsOptions(version: string, projectDir: string) {
   } as const;
 }
 
+/** The build id of a package made by hand: the commit, or `source` outside a Git checkout. */
+export function ownBuild(list: string | undefined, env: NodeJS.ProcessEnv, cwd = checkoutRoot) {
+  if (list !== undefined || env[nightlyVariable]) return;
+  const commit = spawnSync("git", ["rev-parse", "--short=7", "HEAD"], { cwd, encoding: "utf8" });
+  return commit.status === 0 ? commit.stdout.trim() : "source";
+}
+
 export async function packageDesktop(args: string[], list = process.env.WHALESHARK_RELEASE_LIST) {
-  const {
-    values: { build },
-  } = parseArgs({ args, options: { build: { type: "string" } } });
+  const { values } = parseArgs({ args, options: { build: { type: "string" } } });
+  const build = values.build ?? ownBuild(list, process.env);
   if (build !== undefined && list !== undefined)
     throw Error("A release list cannot be used with --build");
   const version = bundleVersion(desktop.version, build, process.env);
@@ -130,7 +137,9 @@ export async function packageDesktop(args: string[], list = process.env.WHALESHA
     execFileSync(program, argsForBuild, { stdio: "inherit", shell: false });
   } else {
     execFileSync("pnpm", ["build"], { stdio: "inherit" });
-    execFileSync("pnpm", ["bundle:server", ...args], { stdio: "inherit" });
+    execFileSync("pnpm", ["bundle:server", ...(build ? ["--build", build] : [])], {
+      stdio: "inherit",
+    });
   }
   await buildImage(version, list);
 }

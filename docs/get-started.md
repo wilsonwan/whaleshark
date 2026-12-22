@@ -10,13 +10,13 @@ Follow [Install](../README.md#install) for your system.
 
 ## 2. Get a server
 
+The app opens **Getting started** the first time. **Help**, then **Getting started**, opens it again.
+
 **On Linux**, press **Install the server** and confirm. The server starts now, and again each time
 the computer starts. It keeps working when you close the app.
 
 **On Windows**, the server cannot run on your computer.
 [Connect to a Linux computer](connect-a-computer.md) and come back here.
-
-If you do not see the steps below, choose **Help**, then **Getting started**.
 
 ## 3. Get an agent ready
 

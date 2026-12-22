@@ -8,8 +8,8 @@ export type StartDecision = "wait" | "show" | "finished";
 
 /**
  * Whether Getting started shows at this start: someone with a project never sees it, and it shows
- * once the server on this computer is known to hold no project or not to be installed. Sample data
- * decides nothing.
+ * once the server on this computer is known to hold no project, not to be installed or not to run.
+ * Sample data decides nothing.
  */
 export function startDecision(source: SessionSource): StartDecision {
   const state = source.getState();
@@ -17,7 +17,7 @@ export function startDecision(source: SessionSource): StartDecision {
   const status = (source.forMachine?.(localMachine) ?? source).getConnection();
   if (status.source !== "server") return "wait";
   const { state: server } = status;
-  if (server.state === "not-installed") return "show";
+  if (server.state === "not-installed" || server.state === "not-running") return "show";
   if (server.state === "connected" && status.live && state) return "show";
   return "wait";
 }

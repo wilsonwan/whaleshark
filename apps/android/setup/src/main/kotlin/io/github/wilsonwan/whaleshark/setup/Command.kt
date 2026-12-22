@@ -49,13 +49,17 @@ internal suspend fun <T> Channel.execute(
     val result = run(input, operation.limit, checkLaunch, output::read, { output.stderr.read(it) })
     val step = output.step
     fun interrupted(launched: Boolean, reason: String = "", exit: Int? = null): RunResult.Failure {
-        val status = if (exit == 255) " (exit 255)" else ""
         val text =
-            if (launched) "${step.label} was interrupted$status. The result is unknown."
-            else "${step.label} could not start."
+            when {
+                !launched -> "${step.label} could not start."
+                step == Step.PROBE || step == Step.PREVIEW ->
+                    "The check was cut off before it finished."
+                else -> "The setup was cut off, so it may or may not be done."
+            }
+        val next = if (launched) "Press Check again." else ""
         return RunResult.Failure(
             step,
-            "$text $reason".trimEnd(),
+            listOf(text, reason, next).filter(String::isNotEmpty).joinToString(" "),
             exit,
             launched,
             unknown = launched,
@@ -64,7 +68,7 @@ internal suspend fun <T> Channel.execute(
     return when (result) {
         is CommandResult.Exited ->
             when {
-                result.status == 255 -> interrupted(true, "The SSH channel closed.", 255)
+                result.status == 255 -> interrupted(true, "The connection closed.", 255)
                 output.stdout.excess || output.stderr.excess ->
                     interrupted(true, EXCESS, result.status)
                 !output.stdout.marked -> interrupted(true, exit = result.status)

@@ -51,7 +51,7 @@ class AboutPageTest : ShellFixture() {
     }
 
     private val details =
-        "App: ${BuildConfig.VERSION_NAME}\nSystem: Android ${Build.VERSION.RELEASE}\nConnections: 1\n- connection 1: server 1\nAgents:\n- connection 1: Fake agent 2.1"
+        "App: $shownAppVersion\nSystem: Android ${Build.VERSION.RELEASE}\nConnections: 1\n- connection 1: server 1\nAgents:\n- connection 1: Fake agent 2.1"
 
     @Test
     fun itShowsTheAppTheConnectionsAndTheProject() = runTest {
@@ -62,8 +62,8 @@ class AboutPageTest : ShellFixture() {
         compose.onNode(hasText("office") and hasAnyAncestor(hasTestTag("about-m"))).assertExists()
         compose.onNode(hasText("Server 1") and hasAnyAncestor(hasTestTag("about-m"))).assertExists()
         press("about-version")
-        tag("about-version").assertTextEquals("Version ${BuildConfig.VERSION_NAME} · Copied")
-        assertEquals("Whaleshark ${BuildConfig.VERSION_NAME}", clipboard)
+        tag("about-version").assertTextEquals("Version $shownAppVersion · Copied")
+        assertEquals("Whaleshark $shownAppVersion", clipboard)
         press("about-source")
         opened().let {
             assertEquals(Intent.ACTION_VIEW, it.action)

@@ -84,7 +84,9 @@ internal constructor(
                         attempt != null &&
                             attempt === machine.currentAttach &&
                             (attempt.state is MachineState.NotInstalled ||
-                                attempt.state is MachineState.Incompatible)
+                                attempt.state is MachineState.Incompatible ||
+                                attempt.state is MachineState.Connected &&
+                                    reading?.facts?.let { it.current == null } == true)
                     )
                         requestProbe()
                 }

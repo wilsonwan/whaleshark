@@ -414,7 +414,7 @@ test.each(["idle", "busy", "lost"] as const)(
       if (kind === "lost") await finish(facts);
       expect(await update).toMatchObject({
         ok: false,
-        message: expect.stringContaining(kind === "busy" ? "working" : "unknown"),
+        message: expect.stringContaining(kind === "busy" ? "working" : "may or may not be done"),
       });
       expect(spawned.some((c) => c.child.written[0]?.toString().includes("STEP install"))).toBe(
         false,
@@ -442,7 +442,7 @@ test("a rollback rechecks the target, reports an interrupted change and probes w
   expect(await rollback).toMatchObject({
     ok: false,
     report: { current: "1.0.0" },
-    message: expect.stringContaining("unknown"),
+    message: expect.stringContaining("may or may not be done"),
   });
   expect((await setup.invoke("rollback", entry.id)).ok).toBe(false);
   expect(
@@ -706,7 +706,7 @@ test.each(["elapsed", "wake", "fresh"] as const)("Windows update sign-in for %s"
   else
     expect(await task).toMatchObject({
       ok: false,
-      message: expect.stringMatching(/unknown.*Check again/),
+      message: expect.stringMatching(/cut off.*Check again/),
     });
   expect(f.registry.target(entry.id)?.connection.state.state).toBe("connected");
   expect(spawned[0]!.child.signals).toEqual([]);

@@ -1,4 +1,4 @@
-import { guideLink } from "../help";
+import { appVersionLabel, guideLink } from "../help";
 import { placeNative } from "../shell/place-native";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -561,7 +561,7 @@ describe("a client that keeps its own list of connections", () => {
     const general = within(await screen.findByRole("dialog", { name: "General" }));
     await user.click(general.getByRole("button", { name: "About" }));
     const about = within(await screen.findByRole("dialog", { name: "About" }));
-    const version = `Version ${appInfo.version} (development build)`;
+    const version = `Version ${appVersionLabel(appInfo.version)}`;
     expect(about.getByText(version)).toBeTruthy();
     await user.click(about.getByRole("button", { name: "Connections" }));
     const page = within(await screen.findByRole("dialog", { name: "Connections" }));

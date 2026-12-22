@@ -217,7 +217,7 @@ private fun settingsValues(
                 else "${it.servers.count { server -> server.enabled }} of ${it.servers.size} on",
             )
         }
-        put("about", BuildConfig.VERSION_NAME)
+        put("about", shownAppVersion)
     }
 }
 

@@ -64,6 +64,10 @@ Run these on the system the app is for, in a checkout that is set up.
 
 The Android build needs a JDK and the Android SDK, with `ANDROID_HOME` set to the SDK's folder.
 
+The About page of such an app says that it is your own build, with the commit, for example "0.0.1, own
+build (1a2b3c4)". The version in a desktop file name is then `0.0.1+1a2b3c4`, and the desktop app does
+not look for updates.
+
 These builds are for testing, and so are GitHub Actions artefacts. The Linux app carries the server
 for its own computer. None of them carries a server release, so they cannot install or update the
 server on another computer. They connect to a server that is already there.

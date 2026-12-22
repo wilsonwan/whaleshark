@@ -88,6 +88,18 @@ test("a server that is not installed opens it on the step that needs attention",
   expect(within(section("This computer")).getByRole("region", { name: "Connection" })).toBeTruthy();
 });
 
+test("a server that does not run opens it on a fresh profile, with the server as the first step", async () => {
+  const fake = fakeServer({
+    ...connectedState(1),
+    state: "not-running",
+    connectedBefore: false,
+  } as never);
+  renderApp({ source: createServerSource(fake.server), fresh: true });
+  await page();
+  expect(step("This computer")).toBe("true");
+  expect(section("This computer").textContent).toContain("No Whaleshark server is running");
+});
+
 test("once every step is done, Start opens the new session screen with the project and the other button closes", async () => {
   const { fake, source } = await liveSource();
   const { user } = renderApp({ source, fresh: true });

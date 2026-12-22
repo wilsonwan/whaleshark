@@ -43,7 +43,7 @@ class CommandTest {
                 assertEquals(launched, checked)
                 assertEquals(launched, result.launched)
                 assertEquals(launched, result.unknown)
-                assertTrue(result.message.contains(if (launched) "unknown" else "could not start"))
+                assertTrue(result.message.contains(if (launched) "cut off" else "could not start"))
                 assertEquals(operation.first, result.step)
             }
         }

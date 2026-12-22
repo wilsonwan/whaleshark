@@ -250,7 +250,10 @@ test.each([
   expect(child?.signals).toEqual([]);
   await vi.advanceTimersByTimeAsync(1);
   expect(child?.signals).toEqual(["SIGKILL"]);
-  expect(await answer).toMatchObject({ message: expect.stringContaining("unknown") });
+  const { message } = (await answer) as Error;
+  const check = action === "probe" || action === "rollbackPreview";
+  expect(message).toContain(check ? "The check was cut off" : "may or may not be done");
+  expect(message).toMatch(/Press Check again\.$/);
 });
 test("bounded noise and a remote usage exit stay separate from attach and its login errors", async () => {
   const { pending, child } = await command("probe");

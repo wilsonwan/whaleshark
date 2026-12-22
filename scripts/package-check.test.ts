@@ -10,6 +10,7 @@ import {
   checkSize,
   helperName,
   fromDesktop,
+  ownBuild,
   packageDesktop,
   writeDesktopRelease,
   desktopRelease,
@@ -114,6 +115,17 @@ test("a damaged server in the extraction fails the package check", ({ onTestFini
   expect(checkExtractedServer(folder).version).toBe("1.0.0");
   writeFileSync(join(folder, entry), "tampered");
   expect(() => checkExtractedServer(folder)).toThrow(/main.js.*SHA-256/);
+});
+
+test("a package made by hand is named after its commit, and a release or a nightly is not", ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), "ws-"));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  expect(ownBuild(undefined, {})).toMatch(/^[0-9a-f]{7,}$/);
+  expect(ownBuild(undefined, {}, folder)).toBe("source");
+  expect(ownBuild("list", {})).toBeUndefined();
+  expect(ownBuild(undefined, { WHALESHARK_NIGHTLY_VERSION: "1" })).toBeUndefined();
 });
 
 test("development packages cannot carry a release list", async () => {

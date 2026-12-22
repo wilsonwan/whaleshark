@@ -9,6 +9,7 @@ import {
   useSourceState,
   type ConnectionStatus,
 } from "../sessions";
+import { appVersionLabel } from "./app-version";
 import type { ReportFacts } from "./report";
 
 export function systemName(desktop: Desktop) {
@@ -18,7 +19,7 @@ export function systemName(desktop: Desktop) {
 }
 
 export function versionLine(desktop: Desktop) {
-  return "Whaleshark " + (desktop.app?.version ?? "browser build");
+  return "Whaleshark " + (desktop.app ? appVersionLabel(desktop.app.version) : "browser build");
 }
 
 export function versionText(desktop: Desktop) {

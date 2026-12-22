@@ -93,7 +93,7 @@ internal fun AboutPage(
 @Composable
 private fun AppHeader() {
     val context = LocalContext.current
-    val version = "Version ${BuildConfig.VERSION_NAME}"
+    val version = "Version $shownAppVersion"
     var copied by remember { mutableStateOf(false) }
     Column(
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp),
@@ -113,7 +113,7 @@ private fun AppHeader() {
             style = MaterialTheme.typography.bodyMedium,
         )
         Action("$version · ${if (copied) "Copied" else "Copy"}", "about-version") {
-            copied = context.copyText("Whaleshark ${BuildConfig.VERSION_NAME}")
+            copied = context.copyText("Whaleshark $shownAppVersion")
         }
     }
 }

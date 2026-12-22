@@ -8,11 +8,11 @@ import {
   awakeProblemText,
   type Summary,
 } from "../connection";
-import { appVersionLabel } from "./app-version";
 import { protocolMajor } from "@whaleshark/protocol";
 import { Ellipsis } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { localMachine, validMachine, type ServerState } from "../desktop/server";
+import { appVersionLabel } from "../help";
 import { ConnectionDialog } from "../machines/ConnectionDialog";
 import { useMachines, useMachinesStore } from "../machines/context";
 import { useMachineName } from "../machines/name";
