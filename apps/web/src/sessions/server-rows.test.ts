@@ -136,8 +136,9 @@ describe("sessions", () => {
   });
 
   test("a version that differs only in its seq reports nothing", async () => {
-    const { fake, changes } = await live({ entities: [sessionEntity("s1", 1)] });
-    fake.changed(1, "e1", 1, 2, [sessionEntity("s1", 2)]);
+    const same = { lastActivity: 1 };
+    const { fake, changes } = await live({ entities: [sessionEntity("s1", 1, same)] });
+    fake.changed(1, "e1", 1, 2, [sessionEntity("s1", 2, same)]);
     expect(changes).toEqual([]);
   });
 });

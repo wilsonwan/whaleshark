@@ -179,6 +179,8 @@ function sessionOf(
     ...(data.plan && { plan: data.plan.map(planStep) }),
     ...(data.suggestion && { suggestion: data.suggestion }),
     hold: data.hold ?? null,
+    ...(data.line && { line: data.line }),
+    ...(data.earlierAgents?.length && { earlierAgents: data.earlierAgents }),
     worktree: data.worktree ?? null,
     pullRequest: data.pullRequest ?? null,
     ...(server.state === "connected" &&

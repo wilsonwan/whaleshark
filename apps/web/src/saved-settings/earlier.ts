@@ -108,7 +108,6 @@ const earlierKeys: Readonly<Record<string, (text: string) => EarlierSetting[]>> 
   }),
   "whaleshark.sidebarEntries": sidebar,
   "whaleshark.sidebarGrouping": asText("sidebar.grouping"),
-  "whaleshark.rowIcon": asText("sidebar.icon"),
   "whaleshark.detailsHidden": details,
   "whaleshark.forgeShow.pullRequests": asText("forge.pullRequests"),
   "whaleshark.forgeShow.issues": asText("forge.issues"),

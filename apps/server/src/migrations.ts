@@ -727,6 +727,29 @@ export const migrations: readonly Migration[] = [
       db.prepare("INSERT INTO server (id) VALUES (?)").run(randomUUID());
     },
   },
+  {
+    number: 38,
+    name: "keep the earlier agents of each session",
+    run(db) {
+      db.exec("ALTER TABLE sessions ADD COLUMN earlier_agents TEXT");
+      db.exec(`
+        UPDATE sessions SET earlier_agents = kept.agents FROM (
+          SELECT session_id, json_group_array(json_object('id', id, 'name', name) ORDER BY seq DESC)
+            AS agents
+          FROM (
+            SELECT *, row_number() OVER (PARTITION BY session_id ORDER BY seq DESC) AS place
+            FROM (
+              SELECT t.session_id, max(t.seq) AS seq, json_extract(t.body, '$.from.id') AS id,
+                json_extract(t.body, '$.from.name') AS name
+              FROM timeline_items t JOIN sessions s ON s.id = t.session_id
+              WHERE json_extract(t.body, '$.kind') = 'agent-switch'
+                AND json_extract(t.body, '$.from.id') <> s.agent
+              GROUP BY t.session_id, json_extract(t.body, '$.from.id')
+            )
+          ) WHERE place <= 3 GROUP BY session_id
+        ) AS kept WHERE kept.session_id = sessions.id`);
+    },
+  },
 ];
 
 /**

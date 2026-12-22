@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import { agoText, useSessionReference, useSource } from "../sessions";
-import { useMinuteClock } from "../sessions/SessionLists";
+import { useMinuteClock } from "../sessions";
 import { SessionLink, whole } from "./Links";
 import { mergeRuns, type Row, type Schedules } from "./source";
 

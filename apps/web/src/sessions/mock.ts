@@ -567,7 +567,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   function setState(id: string, next: Exclude<SessionState, "needs-you">) {
     const entry = find(id);
     if (!entry) return;
-    const { request: _request, ...session } = entry;
+    const { request: _request, line: _line, ...session } = entry;
     if (next === "working" || (entry.state !== "working" && entry.state !== "needs-you")) {
       publish({ sessions: [{ ...session, state: next }] });
     } else endTurn({ ...session, state: next });

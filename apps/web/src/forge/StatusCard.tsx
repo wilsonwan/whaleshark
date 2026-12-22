@@ -12,7 +12,7 @@ import {
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { githubAddress } from "../git/publish";
 import { showView } from "../history/history";
-import { states } from "../sessions/SessionRow";
+import { states } from "../sessions";
 import { agoText } from "../sessions";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";

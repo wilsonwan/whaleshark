@@ -17,7 +17,8 @@ function page(html: string) {
 }
 
 const sidebar = (inner: string) => `<aside aria-label="Sidebar">${inner}</aside>`;
-const rowOf = (label: string) => `<li><button aria-label="${label}">${label}</button></li>`;
+const rowOf = (label: string) =>
+  `<li><button data-row-id="1" aria-label="${label}">${label}</button></li>`;
 const sessionsList = (...labels: string[]) =>
   `<ul aria-label="Sessions">${labels.map(rowOf).join("")}</ul>`;
 const smokeLabel = (state: string) => `New session, smoke-session, Fake agent, ${state}`;

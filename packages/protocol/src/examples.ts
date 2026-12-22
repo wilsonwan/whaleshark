@@ -745,6 +745,7 @@ const directoryChanged = [
       session(20, sessionId, "done", 1765451100000, null, "ask", undefined, {
         ...modelChoice,
         suggestion: "Run the tests again",
+        earlierAgents: [{ id: "other", name: "Other agent" }],
       }),
     ],
   },

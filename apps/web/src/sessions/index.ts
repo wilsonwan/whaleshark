@@ -52,6 +52,8 @@ export {
   type Session,
   type SessionState,
 } from "./model";
+export { sentenceOf, states, stateText, TitleText } from "./look";
+export { useMinuteClock } from "./minute-clock";
 export { openSession } from "./open";
 export {
   appFailures,
@@ -69,6 +71,6 @@ export { matchingSessions, type SessionMatch } from "./search";
 export { timelineItem } from "./server-items";
 export { families, type Families, runningBelow, sessionTitle } from "./subagents";
 export { agoText, untilText } from "./time";
-export { displayTitle } from "./title";
+export { displayTitle, newSessionTitle } from "./title";
 export { WatchActions } from "./watch-actions";
 export { missingMachine, splitId, translated } from "./whole-id";

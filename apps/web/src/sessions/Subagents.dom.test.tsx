@@ -26,14 +26,14 @@ test("collapsed rows count descendants across sections and expose only the reque
       session("a"),
       child,
       grand,
-      needing("d", "approval", T0, { parent: "b" }),
+      needing("d", "approval", T0, { parent: "b", lastActivity: T0 }),
       session("e", { startedBy: "b" }),
     ],
   });
   const a = row("a");
   expect(row("e")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Session d,/ })).toBeNull();
-  expect(within(a).getByText("Approval")).toBeTruthy();
+  expect(within(a).getByText("A subagent needs you: Approval")).toBeTruthy();
   expect(screen.getByLabelText("2 subagents running")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Session b,/ })).toBeNull();
   expect(button("Show subagents of Session a").getAttribute("aria-expanded")).toBe("false");
@@ -67,12 +67,12 @@ test("a done parent shows one state while a subagent needs the person, and stays
       needing("d", "approval", T0, { parent: "b" }),
     ],
   });
-  const icons = () =>
-    [...row("a").querySelectorAll<SVGElement>("[data-icon]")].map((icon) => icon.dataset.icon);
+  const marks = () =>
+    [...row("a").querySelectorAll<HTMLElement>("[data-mark]")].map((mark) => mark.dataset.mark);
   const oneState = () => {
-    const shown = within(row("a")).getByText("Approval");
+    const shown = row("a").querySelector<HTMLElement>("[data-mark]")!;
     expect(shown.title).toBe(`A subagent needs you: Approval. This session: ${text}`);
-    expect(icons()).toEqual(["needs-you"]);
+    expect(marks()).toEqual(["asks"]);
     const description = document.getElementById(row("a").getAttribute("aria-describedby")!);
     expect(description!.textContent).toContain(shown.title);
     expect(row("a").getAttribute("aria-label")).toContain(text);
@@ -82,9 +82,9 @@ test("a done parent shows one state while a subagent needs the person, and stays
   expect(screen.getByLabelText("2 subagents running")).toBeTruthy();
   fireEvent.click(button("Show subagents of Session a"));
   oneState();
-  expect(within(row("b")).getByText("Approval")).toBeTruthy();
+  expect(row("b").querySelector('[data-mark="asks"]')).toBeTruthy();
   act(() => source.put({ sessions: [session("d", { parent: "b", state: "working" })] }));
-  expect(icons()).toEqual([state]);
+  expect(marks()).toEqual([]);
 });
 
 test("Next request opens the oldest nested wait without expanding siblings or hiding the parent's own request", async () => {
@@ -100,7 +100,7 @@ test("Next request opens the oldest nested wait without expanding siblings or hi
     timelines: { a: [openItem(approval)], d: [openItem(question)] },
   });
   const answer = vi.spyOn(source, "answer");
-  const parent = within(row("a")).getByText("Approval");
+  const parent = row("a").querySelector<HTMLElement>("[data-mark]")!;
   expect(parent.title).toBe("A subagent needs you: Question. This session: Needs you: Approval");
   expect(row("a").getAttribute("aria-label")).toContain("Needs you: Approval");
   expect(screen.queryByRole("button", { name: /^Session d,/ })).toBeNull();
@@ -189,7 +189,7 @@ test("a child follows the lowest known mode ceiling and keeps the reported mode 
     source.put({ sessions: [session("c", { parent: "b", mode: "ask", state: "stopped" })] }),
   );
   expect(await mode()).toBe("Ask for everything");
-  expect(row("c").textContent).toContain("Stopped");
+  expect(row("c").getAttribute("aria-label")).toContain("Stopped");
 });
 
 test("reports, held follow-ups and recovery notices are displayed without answering the child", async () => {
@@ -264,7 +264,9 @@ test("archive confirms known descendants and leaves a busy tree intact", async (
 
 test("archive takes subagents along without asking when asking first is turned off", async () => {
   writeSavedSetting("ask.archive", false);
-  const { source, user } = startApp({ sessions: [session("a"), child] });
+  const { source, user } = startApp({
+    sessions: [session("a"), child],
+  });
   const archive = vi.spyOn(source, "archive");
   fireEvent.contextMenu(row("a"));
   await user.click(await screen.findByRole("menuitem", { name: "Archive" }));

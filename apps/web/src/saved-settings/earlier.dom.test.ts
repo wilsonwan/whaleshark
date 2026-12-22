@@ -41,7 +41,6 @@ test.each<[key: string, text: string, settings: Record<string, unknown>]>([
     },
   ],
   ["whaleshark.sidebarGrouping", "machine", { "sidebar.grouping": "machine" }],
-  ["whaleshark.rowIcon", "agent", { "sidebar.icon": "agent" }],
   [
     "whaleshark.detailsHidden",
     '["context","linked"]',
@@ -119,11 +118,11 @@ test.each<[key: string, text: string, settings: Record<string, unknown>]>([
 });
 
 test("a later start moves nothing again, so a newer choice stays", () => {
-  localStorage.setItem("whaleshark.rowIcon", "agent");
+  localStorage.setItem("whaleshark.sidebarGrouping", "machine");
   moveEarlierSettings();
-  writeSavedSetting("sidebar.icon", "project");
+  writeSavedSetting("sidebar.grouping", "project");
   moveEarlierSettings();
-  expect(readSavedSetting("sidebar.icon")).toBe("project");
+  expect(readSavedSetting("sidebar.grouping")).toBe("project");
 });
 
 test("a choice changed in an earlier version since moves over, and the others stay", () => {
@@ -157,14 +156,14 @@ test("one broken value does not keep the others from moving, and a value of a ne
 });
 
 test("a choice that storage cannot take holds for the window and moves at the next start", () => {
-  localStorage.setItem("whaleshark.rowIcon", "agent");
+  localStorage.setItem("whaleshark.sidebarGrouping", "machine");
   const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
     throw new Error("full");
   });
   moveEarlierSettings();
-  expect(readSavedSetting("sidebar.icon")).toBe("agent");
+  expect(readSavedSetting("sidebar.grouping")).toBe("machine");
   write.mockRestore();
   resetSavedSettings();
   moveEarlierSettings();
-  expect(stored("sidebar.icon")).toBe("agent");
+  expect(stored("sidebar.grouping")).toBe("machine");
 });

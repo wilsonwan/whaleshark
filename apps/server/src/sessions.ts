@@ -16,6 +16,7 @@ import {
   errorCode,
   itemContentSchema,
   maxAgentTextLength,
+  maxEarlierAgents,
   maxSecretLabelLength,
   maxArchivedPageSessions,
   maxArchivedReads,
@@ -2687,6 +2688,12 @@ export class Sessions implements ToolSessions {
       const mode = this.#switchAgentMode(latest, adapter);
       const changes = this.#modeChanges(latest, mode);
       const { handover, leftOut, kept } = record;
+      const earlierAgents = [from, ...(latest.record.earlierAgents ?? [])]
+        .filter(
+          ({ id }, index, all) =>
+            id !== agent && all.findIndex((other) => other.id === id) === index,
+        )
+        .slice(0, maxEarlierAgents);
       active();
       latest.timeline.commit(() => {
         const item = latest.timeline.addNow(
@@ -2694,12 +2701,13 @@ export class Sessions implements ToolSessions {
           { kind: "agent-switch", from, to, handover, leftOut },
           this.#clock.now(),
         );
-        this.#store.switchAgent(session, agent, mode, item.seq);
+        this.#store.switchAgent(session, agent, earlierAgents, mode, item.seq);
         for (const child of changes) this.#store.setMode(child.id, child.mode ?? child.limit);
       });
       latest.record = {
         ...latest.record,
         agent,
+        earlierAgents,
         mode,
         seq: latest.timeline.seq,
         pendingHandover: latest.timeline.seq,
@@ -5153,6 +5161,7 @@ function session(
     data: {
       project: record.project,
       agent: record.agent,
+      ...(record.earlierAgents && { earlierAgents: [...record.earlierAgents] }),
       title: record.title,
       startedBy: record.startedBy ?? null,
       ...(record.schedule && { schedule: record.schedule }),

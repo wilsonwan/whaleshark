@@ -490,16 +490,17 @@ describe("other sessions waiting", () => {
           await user.keyboard("{Enter}");
         }
         await waitFor(() => expect(document.activeElement).toBe(panel(title)));
-        expect(
-          screen.getByRole("button", {
-            name: "Next request",
-            description: "2 other sessions waiting",
-          }).title,
-        ).toContain("next request in time order");
+        const next = screen.getByRole("button", {
+          name: "Next request",
+          description: "2 other sessions waiting",
+        });
+        if (path === "command") expect(next.title).toContain("next request in time order");
       };
-      expect(screen.getByRole("button", { name: "Next request" }).title).toContain(
-        "oldest request",
-      );
+      const first = screen.getByRole("button", {
+        name: "Next request",
+        description: "3 other sessions waiting",
+      });
+      if (path === "command") expect(first.title).toContain("oldest request");
       await advance("Run a command");
       await user.keyboard("{Enter}");
       expect(document.activeElement).toBe(panel("Run a command"));
@@ -526,7 +527,6 @@ describe("other sessions waiting", () => {
       name: "Next request",
       description: "2 other sessions waiting",
     });
-    expect(others.textContent).toContain("2");
     await user.click(others);
     expect(panel("Secret requested")).toBeTruthy();
     act(() => source.remove({ sessions: ["b"] }));

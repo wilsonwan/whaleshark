@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { RotateCw } from "lucide-react";
 import { useConnection, useSource, useSourceState, type SessionSource } from "../sessions";
 import { useMachineName } from "../machines/name";
-import { useMinuteClock } from "../sessions/SessionLists";
+import { useMinuteClock } from "../sessions";
 import { Select } from "../ui/SearchSelect";
 import { AccountPlans } from "./AccountPlans";
 import { PriceDialog } from "./PriceDialog";

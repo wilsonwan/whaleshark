@@ -41,16 +41,13 @@ function Entry({ id, count = 0 }: { id: SidebarEntryId; count?: number }) {
     <Button
       aria-description={waiting}
       title={waiting}
-      className="flex h-(--sidebar-row) shrink-0 items-center gap-(--sidebar-gap) rounded-(--sidebar-radius) px-(--sidebar-pad) text-small hover:bg-hover"
+      className="flex h-(--sidebar-row) shrink-0 items-center gap-(--sidebar-gap) rounded-(--sidebar-radius) px-(--sidebar-pad) text-small text-muted transition-colors hover:bg-hover hover:text-primary"
       onClick={() => runCommand(commandById(command))}
     >
       <Icon aria-hidden className="size-(--sidebar-icon) shrink-0" />
       {name}
       {waiting && (
-        <span
-          aria-hidden
-          className="ml-auto rounded-full bg-accent px-1.5 text-meta font-medium text-accent-fg"
-        >
+        <span aria-hidden className="ml-auto text-meta">
           {count}
         </span>
       )}
