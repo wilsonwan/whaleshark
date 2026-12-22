@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { hash } from "node:crypto";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
@@ -54,6 +55,7 @@ function start(failInit?: string, inTurn?: () => boolean): Run {
   const added = new Set<string>();
   const finished = new Set<string>();
   const mapping = new ClaudeCodeMapping({
+    clean: plainText,
     inTurn,
     report(event) {
       events.push(event);
@@ -1016,6 +1018,7 @@ describe("the mode Claude Code reports", () => {
     const order: string[] = [];
     const run = start();
     const mapping = new ClaudeCodeMapping({
+      clean: plainText,
       report: (event) => order.push(event.type),
       drop: () => {},
       init: () => undefined,
@@ -1243,6 +1246,7 @@ describe("what the mapping remembers", () => {
     const bound = 12 * 1024 * 1024;
     const ended: AdapterEvent[] = [];
     const mapping = new ClaudeCodeMapping({
+      clean: plainText,
       report: (event) => {
         if (event.type === "turn-ended") ended.push(event);
       },
@@ -1454,6 +1458,7 @@ describe("consumed messages", () => {
   test("an assistant message, a stream event and a result each hand the sink their list, before the turn's end", () => {
     const order: string[] = [];
     const mapping = new ClaudeCodeMapping({
+      clean: plainText,
       report: (event) => order.push(event.type),
       drop: () => {},
       init: () => undefined,
@@ -1490,6 +1495,7 @@ describe("consumed messages", () => {
     const order: string[] = [];
     let refusal: string | undefined;
     const mapping = new ClaudeCodeMapping({
+      clean: plainText,
       ...quiet,
       report: (event) => order.push(event.type),
       drop: () => {},
@@ -1555,6 +1561,7 @@ test("a cost without a model is recorded up to the adapter limit", () => {
 test("a resumed model uses the id as stored even when the SDK sends a longer one", () => {
   const events: AdapterEvent[] = [];
   const mapping = new ClaudeCodeMapping({
+    clean: plainText,
     ...quiet,
     usageSoFar: {
       cost: "0.000001",

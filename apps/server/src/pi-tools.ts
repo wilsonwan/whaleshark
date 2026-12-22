@@ -1,16 +1,18 @@
 import type { FileChange, Tool } from "@whaleshark/protocol";
-import { cutString, fitContent, jsonBytes, maxContentBytes } from "./item-size.ts";
+import type { TextCleaner } from "./clean-text.ts";
+import { jsonBytes, maxContentBytes } from "./item-size.ts";
 import { piHunks } from "./pi-diff.ts";
 import { fields, type Fields } from "./pi-rpc.ts";
 
 function edit(
   path: string,
   replacements: unknown[],
+  clean: TextCleaner,
   log: (line: string) => void,
 ): Tool | undefined {
   const changes: FileChange[] = [];
   let bytes = 0;
-  const file = cutString(path);
+  const file = clean.keep(path);
   for (const replacement of replacements) {
     if (
       !fields(replacement) ||
@@ -33,7 +35,12 @@ function edit(
   return { kind: "edit", changes, changesOmitted: replacements.length - changes.length };
 }
 
-function toolFor(name: string, args: Fields, log: (line: string) => void): Tool | undefined {
+function toolFor(
+  name: string,
+  args: Fields,
+  clean: TextCleaner,
+  log: (line: string) => void,
+): Tool | undefined {
   const output = { output: null, outputTruncated: false };
   const { path, pattern, command, edits } = args;
   switch (name) {
@@ -42,7 +49,9 @@ function toolFor(name: string, args: Fields, log: (line: string) => void): Tool 
         ? { kind: "command", command, exitCode: null, ...output }
         : undefined;
     case "edit":
-      return typeof path === "string" && Array.isArray(edits) ? edit(path, edits, log) : undefined;
+      return typeof path === "string" && Array.isArray(edits)
+        ? edit(path, edits, clean, log)
+        : undefined;
     case "write":
       if (typeof path !== "string" || typeof args.content !== "string") return;
       return {
@@ -72,10 +81,15 @@ function toolFor(name: string, args: Fields, log: (line: string) => void): Tool 
   }
 }
 
-export function piTool(name: string, args: Fields, log: (line: string) => void): Tool | undefined {
-  const tool = toolFor(name, args, log);
+export function piTool(
+  name: string,
+  args: Fields,
+  clean: TextCleaner,
+  log: (line: string) => void,
+): Tool | undefined {
+  const tool = toolFor(name, args, clean, log);
   if (!tool) return;
-  const fitted = fitContent({ kind: "tool", tool, status: "running", duration: null }).content;
+  const fitted = clean.keepContent({ kind: "tool", tool, status: "running", duration: null });
   if (fitted.kind === "tool") return fitted.tool;
 }
 

@@ -1,3 +1,4 @@
+import { plainText } from "../apps/server/src/clean-text.ts";
 import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -132,7 +133,7 @@ export function conversationEvidence(
       }
       if (message.id === opening && isFields(message.result)) {
         selection = message.result;
-        openingModel = modelOptions(selection)?.current?.id;
+        openingModel = modelOptions(selection, plainText)?.current?.id;
         reference = message.result.sessionId;
         opening = undefined;
       }
@@ -163,8 +164,8 @@ export function conversationEvidence(
     commands,
     updates,
     openingModel,
-    promptLevel: modelOptions(promptSelection)?.current?.defaultThinkingLevel,
-    promptModel: modelOptions(promptSelection)?.current?.id,
+    promptLevel: modelOptions(promptSelection, plainText)?.current?.defaultThinkingLevel,
+    promptModel: modelOptions(promptSelection, plainText)?.current?.id,
     promptText,
     completed,
     accepted,

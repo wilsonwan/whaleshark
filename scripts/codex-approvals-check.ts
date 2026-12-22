@@ -1,3 +1,4 @@
+import { plainText } from "../apps/server/src/clean-text.ts";
 import { checkModels, CheckFailure, Steps } from "./codex-conversation-check.ts";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
@@ -248,7 +249,7 @@ export function judgeAccess(entries: CodexLogEntry[], mode: PermissionMode, proj
         "expected a thread identifier",
       );
       thread = m.result.thread.id;
-      verified = !accessMismatch(mode, m.result, m.result.sandbox);
+      verified = !accessMismatch(mode, m.result, m.result.sandbox, plainText);
       source =
         Array.isArray(m.result.instructionSources) &&
         m.result.instructionSources.includes(join(project, "AGENTS.md"));
@@ -260,7 +261,7 @@ export function judgeAccess(entries: CodexLogEntry[], mode: PermissionMode, proj
       p.threadId === thread &&
       isFields(p.threadSettings)
     )
-      verified = !accessMismatch(mode, p.threadSettings, p.threadSettings.sandboxPolicy);
+      verified = !accessMismatch(mode, p.threadSettings, p.threadSettings.sandboxPolicy, plainText);
     if (fromAdapter && m.method === "turn/start") {
       turnRequest = m.id;
       turnId = undefined;
@@ -270,7 +271,7 @@ export function judgeAccess(entries: CodexLogEntry[], mode: PermissionMode, proj
         !!thread &&
         p.threadId === thread &&
         !("cwd" in p) &&
-        !accessMismatch(mode, p, p.sandboxPolicy);
+        !accessMismatch(mode, p, p.sandboxPolicy, plainText);
     }
     if (
       !fromAdapter &&

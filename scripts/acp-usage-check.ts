@@ -1,3 +1,4 @@
+import { plainText } from "../apps/server/src/clean-text.ts";
 import { createInterface } from "node:readline/promises";
 import { copilot } from "../apps/server/src/copilot.ts";
 import { acpAdapter } from "../apps/server/src/acp.ts";
@@ -60,7 +61,7 @@ export function judgeAcpUsage(
     for (const update of updates) {
       if (
         update.sessionUpdate === "config_option_update" &&
-        (modelOptions(update)?.current?.id ?? null) !== model
+        (modelOptions(update, plainText)?.current?.id ?? null) !== model
       )
         model = null;
     }
@@ -113,7 +114,7 @@ export function judgeAcpUsage(
   if (hooks.reportsCost)
     for (const update of updates) {
       if (update.sessionUpdate === "config_option_update") {
-        const next = modelOptions(update)?.current?.id ?? null;
+        const next = modelOptions(update, plainText)?.current?.id ?? null;
         if (next !== model) {
           mixed = !measured;
           model = next;
@@ -223,7 +224,7 @@ async function checkPlan(
     adapters: [adapter],
     clock: systemSessionClock,
     environment,
-    check: async () => adapter.check({ env: await environment(), signal }),
+    check: async () => adapter.check({ clean: plainText, env: await environment(), signal }),
     log: () => {},
   });
   const close = () => void limits.close();

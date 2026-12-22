@@ -1,3 +1,4 @@
+import { plainText } from "../apps/server/src/clean-text.ts";
 import { reportFailure } from "./check-failure.ts";
 import { dialog } from "../apps/server/src/pi-rpc.ts";
 import {
@@ -326,7 +327,7 @@ export async function exercisePiConversation(
   requireResult(!!first, "Pi listed no models.");
   const images = await piImageModels(
     program,
-    { env, signal: AbortSignal.timeout(30000) },
+    { clean: plainText, env, signal: AbortSignal.timeout(30000) },
     systemSessionClock,
   );
   requireResult(

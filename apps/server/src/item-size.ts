@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   maxCompactionErrorLength,
   maxItemBytes,
@@ -171,6 +172,11 @@ export function fitContent(content: ItemContent, budget = maxContentBytes): Fitt
 }
 
 type ToolContent = Extract<ItemContent, { kind: "tool" }>;
+
+/** Whether `fitContent` returns the content as it is. */
+export function fitsContent(content: ItemContent, budget = maxContentBytes): boolean {
+  return jsonBytes(content) <= budget && isDeepStrictEqual(cutStrings(content), content);
+}
 
 function cutStrings(content: ItemContent): ItemContent {
   switch (content.kind) {

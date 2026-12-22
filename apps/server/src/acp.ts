@@ -58,7 +58,6 @@ import {
   type Version,
 } from "./agent-versions.ts";
 import { serverApp } from "./app.ts";
-import { cutString } from "./item-size.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
 export interface AcpProgram {
@@ -214,7 +213,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
       if (hooks.headlessModels) {
         try {
           const run = await headlessCommand(options, prepareCommand);
-          const models = await hooks.headlessModels(run);
+          const models = await hooks.headlessModels(run, options.clean);
           if (!models.length || options.signal.aborted) throw new Error(sessionlessFailure);
           return models;
         } catch {
@@ -374,9 +373,10 @@ class AcpSession implements AdapterSession {
     this.#hooks = hooks;
     this.#clock = clock;
     this.#answersBetween = !hooks.opening;
-    this.#modes = new AcpModes(hooks, open.mode, clock, (line) => open.log(line));
+    this.#modes = new AcpModes(hooks, open.mode, clock, open.clean, (line) => open.log(line));
     this.#exited = new Promise((resolve) => (this.#resolveExited = resolve));
     this.#mapping = new AcpMapping(hooks, {
+      clean: open.clean,
       report: (event) => open.report(event),
       drop: (reason) => open.drop(reason),
       log: (line) => open.log(`${line} in session ${open.sessionId}`),
@@ -385,9 +385,10 @@ class AcpSession implements AdapterSession {
       open.log(text);
       this.#mapping.notice(text);
     });
-    this.#models = new AcpModels(hooks, (id, name) => this.#mapping.model(id, name));
+    this.#models = new AcpModels(hooks, open.clean, (id, name) => this.#mapping.model(id, name));
     this.#requests = new AcpRequests(
       {
+        clean: open.clean,
         name: hooks.name,
         report: (event) => open.report(event),
         log: (line) => open.log(`${hooks.id} ${line} in session ${open.sessionId}`),
@@ -748,7 +749,7 @@ class AcpSession implements AdapterSession {
     } catch (error) {
       throw new AcpFailure(
         error instanceof Error
-          ? cutString(error.message, maxErrorLength)
+          ? this.#open.clean.cut(error.message, maxErrorLength)
           : acpTexts.didNotStart(name),
       );
     }
@@ -814,6 +815,7 @@ class AcpSession implements AdapterSession {
     };
     let pendingReference = this.#hooks.referenceOnPrompt && open.reference === undefined;
     const link = new AcpLink({
+      clean: open.clean,
       onPromptWritten: () => {
         if (pendingReference && this.#sessionId && !this.#ended() && !this.#outputEnded) {
           pendingReference = false;
@@ -1074,7 +1076,7 @@ class AcpSession implements AdapterSession {
       const limit = this.#phase.cancelSent ? undefined : quotaStop(this.#hooks.limitStop, error);
       const message =
         this.#hooks.opening && isObject(error.data) && typeof error.data.message === "string"
-          ? error.data.message.replace(/\p{Cc}/gu, " ").trim() || error.message
+          ? this.#open.clean.line(error.data.message).trim() || error.message
           : error.message;
       this.#promptAnswered({ error: { code: error.code, message }, limit });
     } else if (
@@ -1116,7 +1118,7 @@ class AcpSession implements AdapterSession {
     if (this.#phase.cancelSent && "error" in answer) answer = { error: answer.error };
     this.#phase = { type: "ready" };
     this.#mapping.endTurn(
-      promptAnswerEnd(this.#hooks.name, answer, (line) =>
+      promptAnswerEnd(this.#hooks.name, answer, this.#open.clean, (line) =>
         this.#open.log(`${line} in session ${this.#open.sessionId}`),
       ),
     );
@@ -1260,6 +1262,6 @@ class AcpSession implements AdapterSession {
 
   #agentText(message: string): string | undefined {
     if (this.#evidence) message = message.replaceAll(this.#evidence.id, "[private]");
-    return /\S/u.test(message) ? cutString(message, maxErrorLength) : undefined;
+    return /\S/u.test(message) ? this.#open.clean.cut(message, maxErrorLength) : undefined;
   }
 }

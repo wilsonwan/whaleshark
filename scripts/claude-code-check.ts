@@ -1,3 +1,4 @@
+import { plainText } from "../apps/server/src/clean-text.ts";
 import { reportFailure } from "./check-failure.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { access, readFile } from "node:fs/promises";
@@ -199,6 +200,7 @@ export function tallyDropped(messages: readonly LoggedMessage[]): DroppedTally {
         reports.count++;
       };
       const mapping = new ClaudeCodeMapping({
+        clean: plainText,
         report: handled,
         drop: (reason) => bump(tally.unreadable, reason),
         init: () => undefined,

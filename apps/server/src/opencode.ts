@@ -2,7 +2,6 @@ import { readOpenCodeLimits } from "./opencode-limits.ts";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { cutString } from "./item-size.ts";
 import { commandFor, openCodeCommands, openCodeInput } from "./opencode-input.ts";
 import {
   listOpenCodeModels,
@@ -261,7 +260,7 @@ export class OpenCodeSession {
     if (mcp.token) server.http.protect(mcp.token);
     this.#capabilities = capabilities;
     server.http.reserveSessionCalls();
-    this.#models = new OpenCodeModels(server.http, clock);
+    this.#models = new OpenCodeModels(server.http, clock, open.clean);
     this.#open = open;
     this.#server = server;
     this.#mode = open.mode;
@@ -339,7 +338,7 @@ export class OpenCodeSession {
       this.#dirty = false;
       try {
         const reply = await this.#server.http.get("/command");
-        const commands = openCodeCommands(reply, this.#open.drop);
+        const commands = openCodeCommands(reply, this.#open.clean, this.#open.drop);
         if (
           !this.closed &&
           commands &&
@@ -565,6 +564,7 @@ export class OpenCodeSession {
       manual: text === undefined,
       mapping: new OpenCodeTurn(
         {
+          clean: this.#open.clean,
           log: this.#open.log,
           drop: (reason) => this.#drop(reason),
           report: (event) => {
@@ -910,7 +910,7 @@ export class OpenCodeSession {
         data.sessionID === this.#id &&
         typeof data.title === "string"
       ) {
-        const title = cutString(data.title);
+        const title = this.#open.clean.cut(data.title);
         if (!title.trim() || placeholderTitle.test(title)) return;
         const accept = this.#acceptTitle;
         this.#acceptTitle = undefined;

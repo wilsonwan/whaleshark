@@ -1,4 +1,3 @@
-import { quote } from "./log.ts";
 import type { SessionClock } from "./timeline.ts";
 
 export const contextCallMs = 5000;
@@ -13,6 +12,8 @@ export interface ContextReaderOptions {
   read: () => Promise<ContextUsage>;
   alive: () => boolean;
   report: (used: number, limit: number) => void;
+  /** The start of Claude Code's own text, for a log line. */
+  quote: (text: string) => string;
   log: (line: string) => void;
   clock: SessionClock;
 }
@@ -75,7 +76,7 @@ export class ContextReader {
     } catch (error) {
       if (!this.#options.alive()) return;
       const reason = error instanceof Error ? error.message : String(error);
-      log(`Claude Code could not report its context usage: ${quote(reason, 200)}`);
+      log(`Claude Code could not report its context usage: ${this.#options.quote(reason)}`);
     } finally {
       clock.clearTimeout(timer);
     }

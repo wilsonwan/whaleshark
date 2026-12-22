@@ -11,11 +11,13 @@ import {
   type ThinkingLevel,
 } from "@whaleshark/protocol";
 import { isObject, type Fields } from "./acp-updates.ts";
+import type { TextCleaner } from "./clean-text.ts";
 import { label } from "./acp-models.ts";
 
 export function catalog(
   rows: unknown,
   current: unknown,
+  clean: TextCleaner,
   read: (row: Fields) => {
     id: unknown;
     levels: unknown;
@@ -39,15 +41,15 @@ export function catalog(
         if (!level || thinkingLevels.some((other) => other.id === level)) continue;
         thinkingLevels.push({
           id: level,
-          name: label(entry?.label, maxThinkingLevelNameLength) ?? level,
+          name: label(entry?.label, maxThinkingLevelNameLength, clean) ?? level,
         });
         if (entry ? entry.default === true : level === defaultLevel) preferred ??= level;
         if (thinkingLevels.length === maxThinkingLevels) break;
       }
     const model = agentModelSchema.safeParse({
       id,
-      name: label(row.name, maxModelNameLength) ?? id,
-      description: label(row.description, maxModelDescriptionLength),
+      name: label(row.name, maxModelNameLength, clean) ?? id,
+      description: label(row.description, maxModelDescriptionLength, clean),
       default: id === current,
       thinkingLevels,
       defaultThinkingLevel: preferred,

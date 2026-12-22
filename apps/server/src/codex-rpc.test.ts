@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { describe, expect, test } from "vite-plus/test";
@@ -21,6 +22,7 @@ function setup(unread = 0, mainThread?: () => string) {
   const raw: string[] = [];
   const state = { unread };
   const rpc = new CodexRpc({
+    clean: plainText,
     mainThread,
     write: (text) => written.push(text),
     unreadBytes: () => state.unread,

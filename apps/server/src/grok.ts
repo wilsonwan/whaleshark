@@ -36,7 +36,7 @@ export const grok: AcpHooks = {
   readLimits: grokPlan,
   models: true,
   sessionModelDefaults: true,
-  initializeModels(reply) {
+  initializeModels(reply, clean) {
     if (
       !isObject(reply) ||
       !isObject(reply._meta) ||
@@ -46,7 +46,7 @@ export const grok: AcpHooks = {
       return [];
     const state = reply._meta.modelState;
     if (!isObject(state)) return [];
-    return catalog(state.availableModels, state.currentModelId, (row) => ({
+    return catalog(state.availableModels, state.currentModelId, clean, (row) => ({
       id: row.modelId,
       labelled: true,
       levels:

@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
 import { AcpMapping, maxToolCalls } from "./acp-mapping.ts";
@@ -19,6 +20,7 @@ const edit = (path: string) => ({
 function running(hooks = antigravity, advance = false) {
   const events: AdapterEvent[] = [];
   const sink = {
+    clean: plainText,
     name: hooks.name,
     report: (event: AdapterEvent) => events.push(event),
     drop: vi.fn(),

@@ -9,7 +9,7 @@ import { describe, expect, test } from "vite-plus/test";
 import { secretMark } from "../given-secrets.ts";
 import { quote } from "../log.ts";
 import { maxUncutEntryBytes } from "../raw-log.ts";
-import { idleCloseMs } from "../sessions.ts";
+import { idleCloseMs, modeSwitchMs } from "../sessions.ts";
 import { batchMs } from "../timeline.ts";
 import { given, projectId, setup, tick, type Context } from "./test-secrets.ts";
 
@@ -51,6 +51,69 @@ function held(context: Context, id: string): string {
 function expectNoValue(text: string): void {
   for (const form of [given, jsonForm, quoteForm]) expect(text).not.toContain(form);
 }
+
+describe("a log line the server cuts", () => {
+  const spread = "first-4c1f9e\nsecond-8b2d7a";
+  const cases = [
+    ["a value past the cut", (length: number) => "x".repeat(length - 8) + given],
+    ["a value with a line break", () => `It said ${spread}`],
+  ] as const;
+
+  test.each(cases)("a refused mode is logged without %s", async (_name, text) => {
+    const context = setup();
+    const id = await context.started();
+    await giving(context, id, given);
+    await giving(context, id, spread);
+    context.report({ type: "mode-refused", mode: "auto", text: text(200) });
+    const line = context.logs.find((each) => each.startsWith("Stopped offering"));
+    expect(line).toMatch(/x{20}|It said \[secret\]/);
+    expect(line).not.toMatch(/tok|first-|second-/);
+  });
+
+  test.each(cases)("a switch that fails late is logged without %s", async (_name, text) => {
+    const context = setup();
+    const id = await context.started();
+    await giving(context, id, given);
+    await giving(context, id, spread);
+    context.manual.switches = true;
+    const switching = expect(
+      context.sessions.setMode({ session: id, mode: "ask" }),
+    ).rejects.toThrow("did not switch");
+    context.clock.advance(modeSwitchMs);
+    await switching;
+    context.report({ type: "exited", code: 1, signal: null });
+    context.pending[0]!.reject(new Error(text(256)));
+    await tick();
+    const line = context.logs.find((each) => each.startsWith("The late mode switch"));
+    expect(line).toMatch(/x{20}|It said \[secret\]/);
+    expect(line).not.toMatch(/tok|first-|second-/);
+  });
+
+  test("a dropped event is logged with a value replaced", async () => {
+    const context = setup();
+    const id = await context.started();
+    await giving(context, id, given);
+    context.last().options.drop(`an event ${given}`);
+    expect(context.logs.at(-1)).toBe(`Dropped an event of session ${id}: an event ${secretMark}`);
+  });
+});
+
+test("the label and the reason of a second request are cleaned before they are put on one line", async () => {
+  const context = setup();
+  const id = await context.started();
+  await giving(context, id, "first-4c1f9e\nsecond-8b2d7a");
+  const asking = await context.ask(id, {
+    label: "Use first-4c1f9e\nsecond-8b2d7a\nhere",
+    reason: "As first-4c1f9e\nsecond-8b2d7a",
+  });
+  expect(context.requests(id).at(-1)?.details).toMatchObject({
+    kind: "secret",
+    label: "Use [secret] here",
+    reason: "As [secret]",
+  });
+  context.answer(id, context.openRequest(id), { kind: "secret", value: null });
+  await asking.result;
+});
 
 describe("a given value", () => {
   test("is replaced in a message, a tool's output, a raw log line and a log line, in each form", async () => {

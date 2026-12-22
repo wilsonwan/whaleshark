@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { maxItemBytes, requestDetailsSchema, type Approval } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
@@ -11,6 +12,7 @@ import { jsonBytes, maxContentBytes } from "./item-size.ts";
 function harness(hooks = acpTest) {
   const events: AdapterEvent[] = [];
   const sink = {
+    clean: plainText,
     name: hooks.name,
     log: vi.fn(),
     drop: vi.fn(),
@@ -292,24 +294,27 @@ test("retained JSON counts keys and values, releases slots and cancels all calls
 });
 
 test("forms map titled arrays, written numbers and original property keys without coercing invalid numbers", () => {
-  const result = formOf({
-    ...form({
-      ["__proto__"]: {
-        type: "array",
-        items: {
-          anyOf: [
-            { const: "r", title: "Red" },
-            { const: "b", title: "Blue" },
-          ],
+  const result = formOf(
+    {
+      ...form({
+        ["__proto__"]: {
+          type: "array",
+          items: {
+            anyOf: [
+              { const: "r", title: "Red" },
+              { const: "b", title: "Blue" },
+            ],
+          },
         },
-      },
-      n: { type: "integer" },
-      x: { type: "number" },
-      ok: { type: "boolean" },
-      single: { type: "string", enum: ["one"] },
-    }),
-    message: "m".repeat(101),
-  })!;
+        n: { type: "integer" },
+        x: { type: "number" },
+        ok: { type: "boolean" },
+        single: { type: "string", enum: ["one"] },
+      }),
+      message: "m".repeat(101),
+    },
+    plainText,
+  )!;
   expect(result.details.questions[0]?.header).toHaveLength(100);
   expect(
     formResponse(result.fields, [
@@ -349,7 +354,7 @@ test.each([
   { p: { type: "string", title: "t".repeat(4001) } },
   Object.fromEntries(Array.from({ length: 9 }, (_, i) => [i, { type: "boolean" }])),
 ])("unsupported or ambiguous form %#: no partial question", (properties) => {
-  expect(formOf(form(properties))).toBeUndefined();
+  expect(formOf(form(properties), plainText)).toBeUndefined();
 });
 
 test("a kind settling while approval is pending preserves the subject and delivers yes", async () => {
@@ -406,7 +411,7 @@ test("the maximum form accepts exact labels, properties and written answers", ()
       { title: "T".repeat(4000), type: "string", enum: values },
     ]),
   );
-  const shown = formOf(form({ ...questions, text: { type: "string" } }))!;
+  const shown = formOf(form({ ...questions, text: { type: "string" } }), plainText)!;
   expect(shown.details.questions).toHaveLength(8);
   expect(shown.details.questions[0]!.options).toHaveLength(16);
   const written = "t".repeat(10000);
@@ -520,7 +525,7 @@ test.each([
   { title: "Enter your PIN" },
   { title: "Answer\u0001here" },
 ])("one field marker %o rules out the form", (marker) => {
-  expect(formOf(form({ q: { type: "string", ...marker } }))).toBeUndefined();
+  expect(formOf(form({ q: { type: "string", ...marker } }), plainText)).toBeUndefined();
 });
 
 test.each([
@@ -530,21 +535,21 @@ test.each([
   { _meta: { sensitive: true } },
   { message: "Enter your PIN" },
 ])("one form marker %o rules out the form", (marker) => {
-  expect(formOf({ ...form({ q: { type: "string" } }), ...marker })).toBeUndefined();
+  expect(formOf({ ...form({ q: { type: "string" } }), ...marker }, plainText)).toBeUndefined();
 });
 
 test("ordinary multiline questions can ask about the token budget", () => {
   const text = "What is the token budget?\r\nGive a number.";
-  expect(formOf(form({ q: { type: "integer", title: text } }))?.details.questions[0]?.text).toBe(
-    text,
-  );
   expect(
-    formOf(form({ q: { type: "string", title: "Line one\nLine two" } }))?.details.questions[0]
-      ?.text,
+    formOf(form({ q: { type: "integer", title: text } }), plainText)?.details.questions[0]?.text,
+  ).toBe(text);
+  expect(
+    formOf(form({ q: { type: "string", title: "Line one\nLine two" } }), plainText)?.details
+      .questions[0]?.text,
   ).toBe("Line one\nLine two");
 });
 
 test("the adapter rejects an overlong written answer even before serialising it", () => {
-  const shown = formOf(form({ q: { type: "string" } }))!;
+  const shown = formOf(form({ q: { type: "string" } }), plainText)!;
   expect(formResponse(shown.fields, [{ chosen: [], written: "x".repeat(10001) }])).toBeUndefined();
 });

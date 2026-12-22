@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
@@ -48,7 +49,11 @@ function run(open?: { reference: string; usageSoFar?: UsageSoFar }) {
   const events: AdapterEvent[] = [];
   const drops: string[] = [];
   const mapping = new CodexMapping(
-    { report: (event) => events.push(event), drop: (reason) => drops.push(reason) },
+    {
+      clean: plainText,
+      report: (event) => events.push(event),
+      drop: (reason) => drops.push(reason),
+    },
     open,
   );
   mapping.threadOpened("thread", "first");

@@ -14,8 +14,8 @@ import { markedSecret, sensitive } from "./acp-forms.ts";
 import { readId } from "./acp-answers.ts";
 import { LineSplitter, type AgentWriteCallback } from "./agent-process.ts";
 import { StreamBatch } from "./stream-batch.ts";
-import { quote } from "./log.ts";
 import type { SessionClock } from "./timeline.ts";
+import type { TextCleaner } from "./clean-text.ts";
 
 export const maxLineBytes = 16 * 1024 * 1024;
 
@@ -52,6 +52,7 @@ export type RpcId = number | string;
 type Reply<T> = T | Promise<T>;
 
 export interface AcpLinkOptions {
+  clean: TextCleaner;
   token?: string;
   omitInputFields?: readonly string[];
   onNotification?: (method: string, params: unknown, early: boolean) => boolean;
@@ -249,7 +250,7 @@ export class AcpLink {
       )
       .onRequest("*", ({ method }) => {
         options.onUnsupportedRequest?.();
-        options.log(`Refused a request of the agent: ${quote(method, 64)}`);
+        options.log(`Refused a request of the agent: ${options.clean.quote(method, 64)}`);
         throw RequestError.methodNotFound(method);
       });
     this.#connection = app.connect(

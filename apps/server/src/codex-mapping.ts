@@ -14,7 +14,7 @@ import { CodexUsage } from "./codex-usage.ts";
 import type { AdapterEvent, AdapterOpenOptions, ReportedTurnEnd } from "./adapter.ts";
 import { maxItemLines, readFileChange, type LineBudget } from "./codex-file-change.ts";
 import { countCodexDrop, isFields, unknownErrorText, type Fields } from "./codex-rpc.ts";
-import { cutString, fitContent } from "./item-size.ts";
+import type { TextCleaner } from "./clean-text.ts";
 import { codexPlan } from "./plan.ts";
 
 export const codexAuthor = "Codex";
@@ -34,6 +34,7 @@ const usageLimits = new Set<unknown>([
 ]);
 
 export interface MappingSink {
+  clean: TextCleaner;
   report(event: AdapterEvent): void;
   requests?: CodexRequests;
   clock?: SessionClock;
@@ -210,9 +211,21 @@ export class CodexMapping {
     this.#sink = sink;
   }
 
+  #fit(content: ItemContent): ItemContent {
+    if (content.kind === "agent" || content.kind === "thinking") return content;
+    return ownCopy(this.#sink.clean.fit(content));
+  }
+
+  #shownText(value: unknown): string | undefined {
+    return typeof value === "string" && /\S/u.test(value)
+      ? ownCopy(this.#sink.clean.cut(value))
+      : undefined;
+  }
+
   threadOpened(id: string, model: unknown): void {
     this.#thread = id;
-    this.#model = typeof model === "string" && model !== "" ? ownCopy(cutString(model)) : null;
+    this.#model =
+      typeof model === "string" && model !== "" ? ownCopy(this.#sink.clean.cut(model)) : null;
     this.#threadModel = this.#usageModel = this.#model;
   }
 
@@ -489,7 +502,7 @@ export class CodexMapping {
         turn,
         item,
         phase === "completed",
-        this.#heldCall(key, phase, fit(read.content)),
+        this.#heldCall(key, phase, this.#fit(read.content)),
         !!open,
       )
     )
@@ -517,8 +530,8 @@ export class CodexMapping {
     const turn = boundedId(params.turnId);
     if (!thread || !turn || !this.#isCurrent(thread, turn, method, params)) return;
     if (method === "model/rerouted") {
-      this.#usageModel = shownText(params.toModel) ?? null;
-      const model = this.#usageModel?.replace(/\p{Cc}/gu, " ");
+      this.#usageModel = this.#shownText(params.toModel) ?? null;
+      const model = this.#usageModel && this.#sink.clean.line(this.#usageModel);
       if (model) {
         this.#model = model;
         this.#sink.rerouted?.(model);
@@ -583,7 +596,7 @@ export class CodexMapping {
   #failedCompaction(error: string): void {
     const content = {
       ...this.#compactContent("failed"),
-      error: ownCopy(cutString(error, maxCompactionErrorLength).replace(/\p{Cc}/gu, " ")),
+      error: ownCopy(this.#sink.clean.line(error, maxCompactionErrorLength)),
     };
     this.#sink.report({
       type: this.#compaction ? "item-changed" : "item-added",
@@ -598,7 +611,7 @@ export class CodexMapping {
       return this.#sink.drop(`an item from Codex past the ${maxOpenItems} open at once`);
     }
     this.#open.set(key, { type, hasText: false, model: this.#model });
-    this.#sink.report({ type: "item-added", key, content: fit(read.content) });
+    this.#sink.report({ type: "item-added", key, content: this.#fit(read.content) });
   }
 
   #completed(key: string, type: string, read: ReadItem): void {
@@ -617,7 +630,7 @@ export class CodexMapping {
     this.#sink.report({
       type: open === undefined ? "item-added" : "item-changed",
       key,
-      content: fit(content),
+      content: this.#fit(content),
       ...(keepOutput && { keepOutput }),
     });
     if (read.unreadablePart !== undefined) this.#sink.drop(read.unreadablePart);
@@ -670,7 +683,7 @@ export class CodexMapping {
       return this.#sink.drop("an error from Codex that does not match its schema");
     }
     if (params.willRetry === true || !this.#isCurrent(thread, turn, "error", params)) return;
-    const message = isFields(params.error) ? shownText(params.error.message) : undefined;
+    const message = isFields(params.error) ? this.#shownText(params.error.message) : undefined;
     if (message === undefined) {
       return this.#sink.drop("an error from Codex that does not match its schema");
     }
@@ -726,9 +739,9 @@ export class CodexMapping {
     if (turn.status === "interrupted") return { outcome: "interrupted" };
     if (turn.status !== "failed") return undefined;
     const error = isFields(turn.error) ? turn.error : {};
-    const parts = [shownText(error.message), shownText(error.additionalDetails)];
+    const parts = [this.#shownText(error.message), this.#shownText(error.additionalDetails)];
     const given = parts.filter((part) => part !== undefined).join("\n");
-    const text = cutString(given || (this.#error ?? unknownErrorText));
+    const text = this.#sink.clean.cut(given || (this.#error ?? unknownErrorText));
     if (error.codexErrorInfo === "sandboxError")
       return { outcome: "failed", error: this.#sink.sandboxFailure?.(text) ?? text };
     const limited =
@@ -742,11 +755,6 @@ function ownCopy<T>(value: T): T {
   return structuredClone(value);
 }
 
-function fit(content: ItemContent): ItemContent {
-  if (content.kind === "agent" || content.kind === "thinking") return content;
-  return ownCopy(fitContent(content).content);
-}
-
 function boundedId(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 && value.length <= maxIdLength
     ? value
@@ -755,10 +763,6 @@ function boundedId(value: unknown): string | undefined {
 
 function itemKey(turn: string, item: string): string {
   return JSON.stringify([turn, item]);
-}
-
-function shownText(value: unknown): string | undefined {
-  return typeof value === "string" && /\S/u.test(value) ? ownCopy(cutString(value)) : undefined;
 }
 
 function strings(value: unknown): string[] | undefined {
@@ -912,7 +916,7 @@ function readCollabCall(
   const input = prompt === null ? null : scrub(prompt);
   return toolItem(item, phase, {
     ...otherTool(tool, input === null ? null : { prompt: input }),
-    summary: input === null ? null : firstLine(input),
+    summary: input === null ? null : firstLine(input, subagents.clean),
     output: messages.length === 0 ? null : messages.join("\n"),
   });
 }
@@ -962,7 +966,7 @@ function blockText(blocks: readonly unknown[]): string {
   return parts.join("\n");
 }
 
-function firstLine(text: string): string | null {
+function firstLine(text: string, clean: TextCleaner): string | null {
   const line = /\S[^\r\n]*/u.exec(text)?.[0];
-  return line === undefined ? null : cutString(line.trimEnd(), maxSummaryLength);
+  return line === undefined ? null : clean.cut(line.trimEnd(), maxSummaryLength);
 }

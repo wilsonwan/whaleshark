@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { AdapterOpenOptions, ReportedTurnEnd } from "./adapter.ts";
-import { cutString } from "./item-size.ts";
+import type { TextCleaner } from "./clean-text.ts";
 import { fields } from "./opencode-http.ts";
 
 type Trigger = "manual" | "auto";
@@ -10,6 +10,7 @@ type Part = { key: string; trigger: Trigger; status: Status; id?: string; create
 export class OpenCodeCompactions {
   #parts: Part[] = [];
   #manual: boolean;
+  #clean: TextCleaner;
   #report: AdapterOpenOptions["report"];
   #failure?: string;
   #byId = new Map<string, Part>();
@@ -64,7 +65,8 @@ export class OpenCodeCompactions {
     }
     this.apply(status, data.error, id, at);
   }
-  constructor(report: AdapterOpenOptions["report"], manual: boolean) {
+  constructor(report: AdapterOpenOptions["report"], clean: TextCleaner, manual: boolean) {
+    this.#clean = clean;
     this.#report = report;
     this.#manual = manual;
   }
@@ -72,7 +74,7 @@ export class OpenCodeCompactions {
     part.status = status;
     const message =
       fields(error) && typeof error.message === "string" && error.message
-        ? cutString(error.message, 2000).replace(/\p{Cc}/gu, " ")
+        ? this.#clean.line(error.message, 2000)
         : "OpenCode could not compact the conversation.";
     if (status === "failed" && this.#manual) this.#failure = message;
     this.#report({

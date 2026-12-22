@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +25,7 @@ async function open(
   adapter = fakeAdapter,
 ): Promise<AdapterSession> {
   session = await adapter.open({
+    clean: plainText,
     sessionId: "session-1",
     folder,
     mode: "full-access",
