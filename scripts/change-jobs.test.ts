@@ -375,6 +375,7 @@ test.each([
   ".github/workflows/release.yml",
   ".github/workflows/release-build.yml",
   ".github/workflows/android-release.yml",
+  ".github/workflows/nightly.yml",
   ".github/actions/install/action.yml",
   "scripts/release-files.ts",
   "scripts/set-version.ts",

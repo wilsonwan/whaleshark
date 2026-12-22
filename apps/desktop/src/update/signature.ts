@@ -2,7 +2,7 @@ import { createHash, createPublicKey, verify as verifySignature } from "node:cry
 import type { ReleaseKind } from "../../../../scripts/release-manifest.ts";
 
 const algorithm = "ssh-ed25519";
-const namespaces: Readonly<Record<ReleaseKind, string>> = {
+export const namespaces: Readonly<Record<ReleaseKind, string>> = {
   stable: "whaleshark-release",
   nightly: "whaleshark-nightly",
 };

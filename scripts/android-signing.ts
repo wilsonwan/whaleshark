@@ -22,8 +22,17 @@ function secret(env: NodeJS.ProcessEnv, name: string) {
   return value;
 }
 
+const secretPrefixes = {
+  stable: "ANDROID_RELEASE_",
+  nightly: "ANDROID_NIGHTLY_",
+} as const;
+
+function secretPrefix(env: NodeJS.ProcessEnv) {
+  return secretPrefixes[releaseKind(buildVersion(appVersion(), env))];
+}
+
 export function writeKeystore(env: NodeJS.ProcessEnv) {
-  const encoded = secret(env, "ANDROID_RELEASE_KEYSTORE");
+  const encoded = secret(env, secretPrefix(env) + "KEYSTORE");
   const path = tempFile(env, storeName);
   const bytes = Buffer.from(encoded, "base64");
   if (bytes.toString("base64") !== encoded)
@@ -76,15 +85,16 @@ export function buildSignedApk(
   if (releaseKind(buildVersion(appVersion(), env)) === "nightly")
     expectedDigest(certificateFiles.nightly, "nightly");
   const list = signingList(env);
+  const prefix = secretPrefix(env);
   const signing = {
     WHALESHARK_SIGNING_KEYSTORE: tempFile(env, storeName),
-    WHALESHARK_SIGNING_STORE_PASSWORD: secret(env, "ANDROID_RELEASE_STORE_PASSWORD"),
-    WHALESHARK_SIGNING_KEY_ALIAS: secret(env, "ANDROID_RELEASE_KEY_ALIAS"),
-    WHALESHARK_SIGNING_KEY_PASSWORD: secret(env, "ANDROID_RELEASE_KEY_PASSWORD"),
+    WHALESHARK_SIGNING_STORE_PASSWORD: secret(env, prefix + "STORE_PASSWORD"),
+    WHALESHARK_SIGNING_KEY_ALIAS: secret(env, prefix + "KEY_ALIAS"),
+    WHALESHARK_SIGNING_KEY_PASSWORD: secret(env, prefix + "KEY_PASSWORD"),
   };
   const buildEnv: NodeJS.ProcessEnv = { ...env, ...signing };
   for (const key of Object.keys(buildEnv)) {
-    if (key.startsWith("ANDROID_RELEASE_")) delete buildEnv[key];
+    if (Object.values(secretPrefixes).some((name) => key.startsWith(name))) delete buildEnv[key];
   }
   const args = [
     ...(isolated ? isolatedGradleArgs : cachedGradleArgs),
@@ -164,11 +174,17 @@ export async function checkSigning(env: NodeJS.ProcessEnv, deps: CheckSigningDep
   const runPackageApk = deps.packageApk ?? (() => packageApk(env));
   const list = signingList(env);
   const expected = tempFile(env, "whaleshark-expected.txt");
-  const testEnv = {
+  const prefix = secretPrefix(env);
+  const names = {
+    alias: prefix + "KEY_ALIAS",
+    storePassword: prefix + "STORE_PASSWORD",
+    keyPassword: prefix + "KEY_PASSWORD",
+  };
+  const testEnv: NodeJS.ProcessEnv = {
     ...env,
-    ANDROID_RELEASE_KEY_ALIAS: "throwaway",
-    ANDROID_RELEASE_STORE_PASSWORD: randomBytes(32).toString("hex"),
-    ANDROID_RELEASE_KEY_PASSWORD: randomBytes(32).toString("hex"),
+    [names.alias]: "throwaway",
+    [names.storePassword]: randomBytes(32).toString("hex"),
+    [names.keyPassword]: randomBytes(32).toString("hex"),
   };
   const keytool = (args: string[]) =>
     runKeytool(
@@ -177,19 +193,19 @@ export async function checkSigning(env: NodeJS.ProcessEnv, deps: CheckSigningDep
         "-keystore",
         storeName,
         "-alias",
-        testEnv.ANDROID_RELEASE_KEY_ALIAS,
+        testEnv[names.alias]!,
         "-storepass:env",
-        "ANDROID_RELEASE_STORE_PASSWORD",
+        names.storePassword,
       ],
       env.RUNNER_TEMP!,
       testEnv,
     );
-  const partialEnv = { ...env, WHALESHARK_SIGNING_KEY_ALIAS: testEnv.ANDROID_RELEASE_KEY_ALIAS };
+  const partialEnv = { ...env, WHALESHARK_SIGNING_KEY_ALIAS: testEnv[names.alias] };
   const missingStore = {
     ...partialEnv,
     WHALESHARK_SIGNING_KEYSTORE: tempFile(env, storeName),
-    WHALESHARK_SIGNING_STORE_PASSWORD: testEnv.ANDROID_RELEASE_STORE_PASSWORD,
-    WHALESHARK_SIGNING_KEY_PASSWORD: testEnv.ANDROID_RELEASE_KEY_PASSWORD,
+    WHALESHARK_SIGNING_STORE_PASSWORD: testEnv[names.storePassword],
+    WHALESHARK_SIGNING_KEY_PASSWORD: testEnv[names.keyPassword],
   };
   for (const debugEnv of [partialEnv, missingStore]) {
     const debug = runGradle("./gradlew", ["assembleDebug", "--max-workers=4"], {
@@ -210,7 +226,7 @@ export async function checkSigning(env: NodeJS.ProcessEnv, deps: CheckSigningDep
     "-storetype",
     "JKS",
     "-keypass:env",
-    "ANDROID_RELEASE_KEY_PASSWORD",
+    names.keyPassword,
   ];
   keytool(generate);
   buildSignedApk(
@@ -227,7 +243,7 @@ export async function checkSigning(env: NodeJS.ProcessEnv, deps: CheckSigningDep
     return runVerifyApk(apk, expected, env);
   };
   if (verify(digest).status !== 0) throw new Error("The throwaway signature did not verify.");
-  testEnv.ANDROID_RELEASE_KEY_ALIAS = "different";
+  testEnv[names.alias] = "different";
   keytool(generate);
   const wrong = createHash("sha256")
     .update(keytool(["-exportcert"]))

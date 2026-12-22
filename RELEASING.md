@@ -1,8 +1,9 @@
 # Release Whaleshark
 
-Only the repository owner makes a release. A signed tag starts a build and GitHub
+Only the repository owner makes a stable release. A signed tag starts a build and GitHub
 creates a draft. The owner reviews the files, signs the checksums on a trusted
-computer and publishes the release on the GitHub website.
+computer and publishes the release on the GitHub website. [Nightlies](#nightlies) are
+published from `main` without anyone's approval.
 
 ## Prepare Android signing once
 
@@ -135,6 +136,82 @@ mapping lasts 90 days and stays out of the release.
 5. Upload only `SHA256SUMS.sig` to the draft. Verify the nine assets and publish
    on the GitHub website. Without a valid signature neither the desktop app nor
    the Android app updates to the release.
+
+## Nightlies
+
+The **Publish a nightly** workflow runs every hour and can be started by hand on `main`. It
+builds the head of `main`, signs it with the nightly keys, publishes it as a pre-release and
+then points `nightly.json` in the `nightly-feed` pre-release at it. The newest 30 nightlies
+stay; older ones are deleted with their tags.
+
+A run builds nothing, and says why in its summary, when `NIGHTLY` is not `on`, `main` has not
+changed since the newest nightly, the `check` workflow has not passed on that commit, or
+`main` moved on after the run started. A scheduled run also waits until three hours after the
+newest nightly. A failed run needs no clean-up: the next run removes what it left. GitHub
+switches a schedule off after 60 days without activity in a public repository; enable the
+workflow again on its page.
+
+### Set up nightlies once
+
+1. On a trusted computer, make both keys outside the checkout. The nightly signing key has no
+   passphrase, because the workflow uses it unattended. Use neither key for anything else.
+
+   ```sh
+   ssh-keygen -t ed25519 -N "" -C whaleshark-nightly -f ~/.ssh/whaleshark_nightly
+   keytool -genkeypair -keyalg RSA -keysize 4096 -validity 10000 \
+     -storetype PKCS12 -keystore whaleshark-nightly.p12 -alias whaleshark-nightly
+   ```
+
+   Keep offline backups of both. Commit the public line as `apps/desktop/nightly-key.pub`, and
+   the certificate's SHA-256, taken as in
+   [Prepare Android signing once](#prepare-android-signing-once), as
+   `apps/android/nightly-signing-certificate.txt`.
+
+2. Create the `nightly` environment. Restrict deployments to the `main` branch and require no
+   reviewer. Set these secrets **only in that environment**.
+
+   | Secret                           | Value                                           |
+   | -------------------------------- | ----------------------------------------------- |
+   | `NIGHTLY_SIGNING_KEY`            | The text of the private key file                |
+   | `ANDROID_NIGHTLY_KEYSTORE`       | The keystore encoded as a single line of base64 |
+   | `ANDROID_NIGHTLY_STORE_PASSWORD` | The store password                              |
+   | `ANDROID_NIGHTLY_KEY_ALIAS`      | The alias, e.g. `whaleshark-nightly`            |
+   | `ANDROID_NIGHTLY_KEY_PASSWORD`   | The key password                                |
+
+3. Exclude `v*-nightly.*` from every tag ruleset, so that the workflow can create and delete
+   nightly tags. Keep updates and deletion restricted for every other tag, `nightly-feed` too.
+   The workflow must be able to create `nightly-feed` once.
+4. Set the repository variable `NIGHTLY` to `on`, then run the workflow by hand on `main`.
+
+### Pause nightlies
+
+Set `NIGHTLY` to `off`. The next run builds nothing. A run that already started goes on, so
+cancel it if it must not publish. Set the variable to `on` to go on.
+
+### Pull a bad nightly
+
+1. Pause nightlies, or the workflow may publish the same commit again.
+2. Delete the release with its tag: `gh release delete v<version> --cleanup-tag`.
+3. Leave `nightly.json` alone. The workflow never uses a version again that it named, so the
+   next nightly is newer than the bad one. Until then, older nightlies fail their update check.
+4. Merge the fix, wait for `check` to pass on `main`, and set `NIGHTLY` to `on`.
+
+Whoever installed the bad nightly gets the fix as an ordinary update.
+
+### Replace the nightly key
+
+1. Pause nightlies. If the key leaked, also delete `NIGHTLY_SIGNING_KEY` from the environment
+   and delete the nightlies you do not trust.
+2. Make a new signing key as in the setup. Replace `apps/desktop/nightly-key.pub` in a reviewed
+   change, and once it is on `main`, replace the secret.
+3. Set `NIGHTLY` to `on`.
+
+Installed nightlies trust only the old key, so they cannot update to the new one. Each needs
+one manual install of a new nightly, which keeps its data. Stable apps are not affected.
+
+The Android signing key is replaced the same way, with its certificate file and four secrets.
+Android then refuses the new app over the old one: Whaleshark Nightly must be uninstalled
+first, which deletes its data.
 
 ## Change what a release holds
 

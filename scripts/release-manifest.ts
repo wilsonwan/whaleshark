@@ -37,6 +37,18 @@ export function parseNightly(version: string) {
   return { base, date, number: Number(number) };
 }
 
+/** SemVer order of two nightly versions, for sorting the oldest first. */
+export function compareNightlies(a: string, b: string) {
+  const parts = [a, b].map((version) => {
+    const nightly = parseNightly(version);
+    if (!nightly) throw new Error("Expected a nightly version.");
+    return [...nightly.base.split("."), nightly.date, nightly.number].map(Number);
+  });
+  const [left, right] = parts;
+  const index = left.findIndex((part, i) => part !== right[i]);
+  return index < 0 ? 0 : left[index] - right[index];
+}
+
 /** Which kind of release `version` is. Only a nightly version is a nightly. */
 export function releaseKind(version: string): ReleaseKind {
   return parseNightly(version) ? "nightly" : "stable";

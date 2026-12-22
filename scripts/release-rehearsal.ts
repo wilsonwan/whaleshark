@@ -1,40 +1,96 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { namespaces } from "../apps/desktop/src/update/signature.ts";
 import { draftRelease } from "./draft-release.ts";
+import { publishNightly } from "./nightly-publish.ts";
+import { signNightly } from "./nightly-signing.ts";
+import { GitHubStandIn } from "./nightly-stand-in.ts";
 import { checkReleaseFolder } from "./release-contents.ts";
 import { limits, signatureName, smallFile, sumsName } from "./release-files.ts";
 import { keyNames } from "./release-key.ts";
 import { releaseKind } from "./release-manifest.ts";
 import { testSignature } from "./test-release-signature.ts";
 
-function checkSigned(folder: string, version: string) {
+type Log = (line: string) => void;
+
+function signStable(folder: string, key: string) {
+  const pair = testSignature(smallFile(join(folder, sumsName), limits.sums), "stable");
+  writeFileSync(key, pair.keyText);
+  writeFileSync(join(folder, signatureName), pair.armour(), { flag: "wx" });
+}
+
+function signWithThrowawayNightlyKey(folder: string, version: string, key: string, root: string) {
+  const path = join(root, "throwaway");
+  const { status } = spawnSync(
+    "ssh-keygen",
+    ["-q", "-t", "ed25519", "-N", "", "-C", namespaces.nightly, "-f", path],
+    { stdio: "ignore" },
+  );
+  if (status !== 0) throw new Error("Could not make a throwaway nightly key.");
+  copyFileSync(path + ".pub", key);
+  signNightly(folder, version, readFileSync(path, "utf8"));
+}
+
+function rehearsePublishing(folder: string, version: string, log: Log) {
+  const commit = "a".repeat(40);
+  const github = new GitHubStandIn([{ oid: commit, title: "A rehearsal" }], () => new Date());
+  const publish = () =>
+    publishNightly(folder, version, commit, (line) => log("Test only " + line), github.run);
+
+  github.outcome = (args) => {
+    if (args[1] === "view") github.releases[0].assets.pop();
+    return undefined;
+  };
+  let refusal = "";
+  try {
+    publish();
+  } catch (error) {
+    refusal = (error as Error).message;
+  }
+  if (!refusal.includes("nine files") || github.releases.length || github.tags.size)
+    throw new Error("A draft that lacks a file was not refused and removed.");
+
+  github.outcome = () => undefined;
+  github.calls = [];
+  publish();
+  for (const call of github.calls) log(["Test only", ...call].join(" "));
+  if (
+    github.releases[0].assets.length !== 9 ||
+    github.pointer !== JSON.stringify({ version }) + "\n"
+  )
+    throw new Error("The nightly was not published with its nine files and the pointer.");
+}
+
+function checkSigned(folder: string, version: string, log: Log) {
   const kind = releaseKind(version);
   const root = mkdtempSync(join(tmpdir(), "rehearsal-"));
-  const signature = join(folder, signatureName);
   try {
-    const pair = testSignature(smallFile(join(folder, sumsName), limits.sums), kind);
     mkdirSync(join(root, "apps/desktop"), { recursive: true });
-    writeFileSync(join(root, "apps/desktop", keyNames[kind]), pair.keyText);
-    writeFileSync(signature, pair.armour(), { flag: "wx" });
+    const key = join(root, "apps/desktop", keyNames[kind]);
+    if (kind === "stable") signStable(folder, key);
+    else signWithThrowawayNightlyKey(folder, version, key, root);
     if (checkReleaseFolder(folder, false, root) !== version)
       throw new Error("The signed files are of another version.");
+    if (kind === "nightly") rehearsePublishing(folder, version, log);
   } finally {
-    rmSync(signature, { force: true });
+    rmSync(join(folder, signatureName), { force: true });
     rmSync(root, { recursive: true, force: true });
   }
 }
 
 /**
  * Checks an assembled release as if it were published, signed by a throwaway key of its kind. A
- * stable release also goes through its draft, with the GitHub commands only logged.
+ * stable release also goes through its draft, with the GitHub commands only logged. A nightly is
+ * signed as a real one is, and published to a stand-in for GitHub.
  */
-export function rehearseRelease(folder: string, version: string, log: (line: string) => void) {
+export function rehearseRelease(folder: string, version: string, log: Log) {
   if (releaseKind(version) === "stable")
     draftRelease(folder, version, (command, args) => {
       log(["Test only", command, ...args].join(" "));
       return { status: 0, stdout: Buffer.from("[]"), stderr: Buffer.alloc(0) };
     });
-  checkSigned(folder, version);
+  checkSigned(folder, version, log);
   log(`Checked Whaleshark ${version}, signed by a throwaway key.`);
 }

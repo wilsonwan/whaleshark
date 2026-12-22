@@ -181,7 +181,16 @@ test("a nightly build takes only its own server list and names its APK by the ni
   const version = `${appVersion()}-nightly.20261222.1`;
   const dir = join(root, "server-release");
   mkdirSync(dir);
-  const nightly = { ...env, SERVER_RELEASE: "true", WHALESHARK_NIGHTLY_VERSION: version };
+  const secrets = ["STORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"].map((name) => [
+    "ANDROID_NIGHTLY_" + name,
+    name,
+  ]);
+  const nightly = {
+    RUNNER_TEMP: root,
+    ...Object.fromEntries(secrets),
+    SERVER_RELEASE: "true",
+    WHALESHARK_NIGHTLY_VERSION: version,
+  };
   const list = (built: string) => {
     for (const arch of ["x64", "arm64"])
       writeFileSync(join(dir, `whaleshark-server-${built}-linux-${arch}.tar.gz`), arch);
@@ -205,6 +214,36 @@ test("a nightly build takes only its own server list and names its APK by the ni
   await packageApk(nightly, file);
   const name = `whaleshark-android-${version}.apk`;
   expect(readFileSync(join(root, name + ".sha256"), "utf8")).toContain(`  ${name}\n`);
+});
+
+test("a build uses only the signing secrets of its version's kind and hides both from Gradle", () => {
+  const nightly: NodeJS.ProcessEnv = {
+    ...env,
+    WHALESHARK_NIGHTLY_VERSION: `${appVersion()}-nightly.20261222.1`,
+  };
+  expect(() => writeKeystore(nightly)).toThrow("The secret ANDROID_NIGHTLY_KEYSTORE is not set.");
+  const names = ["STORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"];
+  for (const name of names) {
+    expect(() => buildSignedApk(nightly, () => ({ status: 0 }))).toThrow(
+      `The secret ANDROID_NIGHTLY_${name} is not set.`,
+    );
+    nightly["ANDROID_NIGHTLY_" + name] = "nightly " + name;
+  }
+  nightly.ANDROID_NIGHTLY_KEYSTORE = Buffer.from("nightly store").toString("base64");
+  writeKeystore(nightly);
+  expect(readFileSync(join(root, "whaleshark-release.jks"), "utf8")).toBe("nightly store");
+  const signedWith = (input: NodeJS.ProcessEnv) => {
+    let child: NodeJS.ProcessEnv = {};
+    buildSignedApk(input, (_command, _args, options) => {
+      child = options.env;
+      return { status: 0 };
+    });
+    expect(Object.keys(child).filter((key) => /^ANDROID_(RELEASE|NIGHTLY)_/.test(key))).toEqual([]);
+    return names.map((name) => child["WHALESHARK_SIGNING_" + name]);
+  };
+  expect(signedWith(nightly)).toEqual(names.map((name) => "nightly " + name));
+  const stable = { ...nightly, WHALESHARK_NIGHTLY_VERSION: "" };
+  expect(signedWith(stable)).toEqual(names.map((name) => env["ANDROID_RELEASE_" + name]));
 });
 
 const builtReleaseApk = "apps/android/app/build/outputs/apk/release/app-release.apk";
@@ -285,6 +324,13 @@ test("checkSigning runs a single cached release build and verifies every signing
     { apkPath: builtReleaseApk, expected: fixture.digestB },
   ]);
   expect(fixture.packaged()).toBe(false);
+});
+
+test("checkSigning also proves the signing of a nightly", async () => {
+  const fixture = signingCheckFixture();
+  const version = `${appVersion()}-nightly.20261222.1`;
+  await checkSigning({ RUNNER_TEMP: root, WHALESHARK_NIGHTLY_VERSION: version }, fixture.deps);
+  expect(fixture.verifiedCalls).toHaveLength(2);
 });
 
 test("checkSigning fails when the matching certificate fails verification or wrong certificate is accepted", async () => {

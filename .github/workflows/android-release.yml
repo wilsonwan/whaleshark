@@ -8,6 +8,9 @@ on:
       server-release:
         type: boolean
         default: false
+      nightly:
+        type: boolean
+        default: false
     secrets:
       ANDROID_RELEASE_KEYSTORE:
         required: false
@@ -16,6 +19,14 @@ on:
       ANDROID_RELEASE_KEY_ALIAS:
         required: false
       ANDROID_RELEASE_KEY_PASSWORD:
+        required: false
+      ANDROID_NIGHTLY_KEYSTORE:
+        required: false
+      ANDROID_NIGHTLY_STORE_PASSWORD:
+        required: false
+      ANDROID_NIGHTLY_KEY_ALIAS:
+        required: false
+      ANDROID_NIGHTLY_KEY_PASSWORD:
         required: false
   workflow_dispatch:
     inputs:
@@ -30,9 +41,10 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: release
+    environment: ${{ inputs.nightly && 'nightly' || 'release' }}
     env:
       SERVER_RELEASE: ${{ inputs.server-release }}
+      WHALESHARK_NIGHTLY_VERSION: ${{ inputs.nightly && inputs.version || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,7 +61,7 @@ jobs:
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         if: inputs.server-release
         with:
-          name: server-release
+          name: server-release${{ inputs.nightly && '-nightly' || '' }}
           path: ${{ runner.temp }}/server-release
       - run: node scripts/android-release.ts version
         env:
@@ -57,12 +69,16 @@ jobs:
       - run: node scripts/android-release.ts keystore
         env:
           ANDROID_RELEASE_KEYSTORE: ${{ secrets.ANDROID_RELEASE_KEYSTORE }}
+          ANDROID_NIGHTLY_KEYSTORE: ${{ secrets.ANDROID_NIGHTLY_KEYSTORE }}
       - run: node scripts/android-release.ts build
         env:
           ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
           ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
           ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
-      - run: node scripts/verify-apk.ts apps/android/app/build/outputs/apk/release/app-release.apk apps/android/signing-certificate.txt
+          ANDROID_NIGHTLY_STORE_PASSWORD: ${{ secrets.ANDROID_NIGHTLY_STORE_PASSWORD }}
+          ANDROID_NIGHTLY_KEY_ALIAS: ${{ secrets.ANDROID_NIGHTLY_KEY_ALIAS }}
+          ANDROID_NIGHTLY_KEY_PASSWORD: ${{ secrets.ANDROID_NIGHTLY_KEY_PASSWORD }}
+      - run: node scripts/verify-apk.ts apps/android/app/build/outputs/apk/release/app-release.apk
       - run: node scripts/android-release.ts package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -1,5 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import { compareVersions, parseVersion } from "../apps/server/src/bundle/version.ts";
+import { compareNightlies } from "./release-manifest.ts";
+import { GitHubStandIn } from "./nightly-stand-in.ts";
 import { nextNightly, readNextNightly } from "./nightly-version.ts";
 
 const day = new Date("2026-12-22T00:00:00Z");
@@ -19,6 +21,10 @@ test("stable and nightly versions sort by SemVer, a nightly before the stable re
   ];
   const order = (a: string, b: string) => compareVersions(parseVersion(a)!, parseVersion(b)!);
   expect(sorted.toReversed().sort(order)).toEqual(sorted);
+  const nightlies = sorted.filter((version) => version.includes("nightly"));
+  expect(nightlies.toReversed().sort(compareNightlies)).toEqual(nightlies);
+  expect(compareNightlies(nightlies[0], nightlies[0])).toBe(0);
+  expect(() => compareNightlies("0.0.1", nightlies[0])).toThrow("Expected a nightly version.");
   for (const [index, version] of sorted.entries())
     if (index) expect(order(sorted[index - 1], version)).toBeLessThan(0);
 });
@@ -62,22 +68,20 @@ test("a version that is not newer than every published nightly is refused", () =
   expect(() => next("0.0.2", "v0.0.1-nightly.20261223.1")).toThrow("is not newer");
 });
 
-test("the published releases come from GitHub, and drafts do not count", () => {
-  const read = (releases: unknown) =>
-    readNextNightly("0.0.1", day, (command, args) => {
-      expect([command, args[0], args[1]]).toEqual(["gh", "release", "list"]);
-      return {
-        status: 0,
-        stdout: Buffer.from(JSON.stringify(releases)),
-        stderr: Buffer.alloc(0),
-      };
-    });
-  expect(
-    read([
-      { tagName: "v0.0.1", isDraft: true },
-      { tagName: "v0.0.1-nightly.20261222.1", isDraft: false },
-      { tagName: "nightly-feed", isDraft: false },
-    ]),
-  ).toBe("0.0.1-nightly.20261222.2");
-  expect(() => read([{ tagName: "v0.0.1" }])).toThrow("Malformed release history.");
+test("the published releases and the pointer come from GitHub, and drafts do not count", () => {
+  const commit = "a".repeat(40);
+  const github = new GitHubStandIn([{ oid: commit, title: "Only" }], () => day);
+  const read = () => readNextNightly("0.0.1", day, github.run);
+  github.publish("v0.0.1", commit);
+  github.releases[0].draft = true;
+  github.publish("v0.0.1-nightly.20261222.1", commit);
+  expect(read()).toBe("0.0.1-nightly.20261222.2");
+  github.point("0.0.1-nightly.20261222.3");
+  expect(read()).toBe("0.0.1-nightly.20261222.4");
+  const malformed = () => ({
+    status: 0,
+    stdout: Buffer.from('[{"tagName":"v0.0.1"}]'),
+    stderr: Buffer.alloc(0),
+  });
+  expect(() => readNextNightly("0.0.1", day, malformed)).toThrow("Malformed release history.");
 });
