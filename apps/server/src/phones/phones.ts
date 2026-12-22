@@ -13,6 +13,7 @@ import {
 } from "@whaleshark/protocol";
 import { plainText } from "../clean-text.ts";
 import type { Transfers } from "../connection.ts";
+import { osReason } from "../exit.ts";
 import { MethodError } from "../method-error.ts";
 import type { Call } from "../methods.ts";
 import type { SessionClock } from "../timeline.ts";
@@ -23,6 +24,7 @@ import { encodedKey, instanceOf, pairLineText, phoneLineText } from "./key-lines
 import { pairCommand, type PhoneProgram } from "./program.ts";
 import { blockedNow, keyRefused, keysOff, noSsh, type Refusal } from "./problems.ts";
 import { bareHost, systemSsh, type Ssh } from "./ssh.ts";
+import { endSshSessions } from "./ssh-sessions.ts";
 import { PhoneNotes } from "./store.ts";
 
 /** How long a phone that was let in has to connect before the server stops waiting for it. */
@@ -366,7 +368,7 @@ export class Phones {
     }
   }
 
-  remove({ id }: ParsedParams<"phones.remove">): Result<"phones.remove"> {
+  async remove({ id }: ParsedParams<"phones.remove">): Promise<Result<"phones.remove">> {
     let keyElsewhere = false;
     try {
       const { own, hasElsewhere } = this.#keys.read();
@@ -377,6 +379,11 @@ export class Phones {
       throw keysFailure(error, `Remove the line that ends in whaleshark-phone-${id} by hand.`);
     }
     this.#notes.delete(id);
+    try {
+      await endSshSessions(id, this.#options.uid);
+    } catch (error) {
+      this.#options.log(`Could not end the SSH connections of the phone ${id}: ${osReason(error)}`);
+    }
     for (const cut of this.#open.get(id) ?? []) cut();
     this.#options.log(`Removed a phone, ${id}`);
     this.#changed();
