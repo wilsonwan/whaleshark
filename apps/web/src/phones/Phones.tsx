@@ -7,7 +7,7 @@ import { agoText } from "../sessions/time";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { Row } from "../ui/Row";
-import { mockPhones } from "./mock";
+import { mockPhones } from "./mock-source";
 import { PhoneDialog } from "./PhoneDialog";
 import { createPhonesSource, type PhonesSource } from "./source";
 

@@ -8,7 +8,7 @@ import { renderApp } from "../test/app";
 import { fakeMachines, forgeId, localSummary, sshState, sshSummary } from "../test/machines";
 import { connectedState, fakeServer, result } from "../test/server";
 import { restoreRealTimers } from "../test/timers";
-import { sampleCode, samplePhones } from "./mock";
+import { sampleCode, samplePhones } from "./mock-source";
 import { readPairingQr } from "./read-pairing-qr";
 
 const features = ["phones"];

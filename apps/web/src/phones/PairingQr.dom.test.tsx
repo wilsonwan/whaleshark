@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { encode } from "uqr";
 import { expect, test, vi } from "vite-plus/test";
-import { sampleCode } from "./mock";
+import { sampleCode } from "./mock-source";
 import { PairingQr } from "./PairingQr";
 import { readPairingQr } from "./read-pairing-qr";
 
