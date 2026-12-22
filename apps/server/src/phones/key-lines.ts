@@ -16,9 +16,15 @@ const pairLine = new RegExp(
 );
 const phoneLine = new RegExp(`^restrict,.* ${keyType} ${key} whaleshark-phone-([0-9a-f]{32})$`);
 
-/** Names the phone to `attach`, and runs what the phone asked for as SSH would without it. */
+/**
+ * Names the phone to `attach`, and runs what the phone asked for as SSH would without it. An open
+ * connection can still start commands after its key is gone, so each command looks for the line.
+ */
 const phoneCommand = (id: string) =>
-  `sh -c 'WHALESHARK_PHONE=${id}; export WHALESHARK_PHONE; exec \\"$SHELL\\" -c \\"$SSH_ORIGINAL_COMMAND\\"'`;
+  `sh -c 'WHALESHARK_PHONE=${id}; export WHALESHARK_PHONE; ` +
+  `grep -qs \\"^restrict,.* whaleshark-phone-$WHALESHARK_PHONE$\\" \\"$HOME/.ssh/authorized_keys\\" || ` +
+  `{ echo \\"This phone is no longer let in.\\" >&2; exit 77; }; ` +
+  `exec \\"$SHELL\\" -c \\"$SSH_ORIGINAL_COMMAND\\"'`;
 
 /** Tells the one-time keys of two servers of one user apart. */
 export function instanceOf(dataDir: string): string {

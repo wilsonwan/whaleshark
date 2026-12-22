@@ -58,6 +58,25 @@ describe.skipIf(withoutSshd)("phones over a real SSH server", { timeout: 60_000 
     expect(keys()).toBe(mine);
   });
 
+  test("after Remove, an open connection that ran nothing runs no command", async () => {
+    await start("phones");
+    const app = await connect();
+    const [removed, other] = [holder(), holder()];
+    await letIn(app, removed, "one");
+    await letIn(app, other, "two");
+    const args = await removed.open(join(root, "one.sock"));
+    const otherArgs = await other.open(join(root, "two.sock"));
+    expect((await removed.run("echo in", { args })).stdout).toBe("in\n");
+    const { id } = (await list(app)).find(({ name }) => name === "one")!;
+    await app.client.call("phones.remove", { id });
+    expect(await removed.run("echo in", { args })).toEqual({
+      code: 77,
+      stdout: "",
+      stderr: "This phone is no longer let in.\n",
+    });
+    expect((await other.run("echo in", { args: otherArgs })).stdout).toBe("in\n");
+  });
+
   test("a refused phone is told, and its key does not work", async () => {
     await start("phones");
     const app = await connect();

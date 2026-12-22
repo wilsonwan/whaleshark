@@ -5,6 +5,7 @@ import { createServer } from "node:net";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { ClientConnection, type KnownEvent } from "@whaleshark/protocol";
+import { expect } from "vite-plus/test";
 import { entryPath } from "../paths.ts";
 import { withTimeout } from "../test-support.ts";
 import type { PhonesOptions } from "./phones.ts";
@@ -207,9 +208,10 @@ export class KeyHolder {
       `${userInfo().username}@127.0.0.1`,
       ...(command === undefined ? [] : [command]),
     ];
-    const child = spawn(program, [...this.options, ...args, ...(program === "ssh" ? target : [])], {
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    // `ssh` takes the first value of an option, so these arguments win over the shared ones.
+    const all =
+      program === "ssh" ? [...args, ...this.options, ...target] : [...this.options, ...args];
+    const child = spawn(program, all, { stdio: ["pipe", "pipe", "pipe"] });
     this.#children.add(child);
     child.stdin?.on("error", () => {});
     child.once("close", () => this.#children.delete(child));
@@ -248,6 +250,15 @@ export class KeyHolder {
       this.spawn([], "pair"),
       `${JSON.stringify({ key: Buffer.from(key).toString("base64"), name })}\n`,
     );
+  }
+
+  /** Opens a connection that runs nothing, and gives the arguments that run a command over it. */
+  async open(socket: string): Promise<string[]> {
+    const shared = ["-S", socket];
+    this.spawn([...shared, "-M", "-N"]);
+    const check = () => this.run(undefined, { args: [...shared, "-O", "check"] });
+    await expect.poll(async () => (await check()).code, { timeout: 15_000 }).toBe(0);
+    return shared;
   }
 
   /** Connects to the server's protocol as the Android app does. */

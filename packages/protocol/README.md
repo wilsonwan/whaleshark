@@ -1449,7 +1449,7 @@ A phone signs in with the `once` key and runs any command. Its input is one line
 
 `phones.ask` carries the phone's request from that command to the server, and `phones.answered` the answer. A phone that scans a code and gets in with its own key sends `phones.arrived`.
 
-The line of a phone that was let in starts with `restrict` and a forced command that names the phone in `WHALESHARK_PHONE` and then runs what the phone asked for. It does not depend on the server's program. `attach` tells the server the name.
+The line of a phone that was let in starts with `restrict` and a forced command that names the phone in `WHALESHARK_PHONE` and then runs what the phone asked for. Before each command it looks for the phone's own line in `~/.ssh/authorized_keys`. When the line is gone, or the file cannot be read, it writes one line to standard error and exits with 77. It does not depend on the server's program. `attach` tells the server the name.
 
 `phones.subscribe` lists the phones whose lines are in the file. Each has an `id`, a `name`, `addedAt`, `lastConnectedAt` (milliseconds since the epoch or null) and `connected`. `phones.remove` takes the phone's line away and ends the connections the server knows for it. `keyElsewhere` says that the same key is also on a line that Whaleshark did not write.
 

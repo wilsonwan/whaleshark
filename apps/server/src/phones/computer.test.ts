@@ -1,4 +1,5 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, chmodSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
 import { connect, home, root, start } from "../test-session-server.ts";
 import { encodedKey, phoneLineText } from "./key-lines.ts";
@@ -50,6 +51,27 @@ describe.skipIf(withoutSshd)("what a real SSH server allows", { timeout: 60_000 
     expect((await phone.run("echo x", { args: ["-tt"] })).stderr).toMatch(/PTY allocation/);
     const forward = ["-R", "0:127.0.0.1:1", "-o", "ExitOnForwardFailure=yes"];
     expect((await phone.run("true", { args: forward })).stderr).toMatch(/forwarding failed/);
+  });
+
+  test("a phone runs nothing once its own line is not in the file, or the file cannot be read", async () => {
+    const phone = holder();
+    const line = phoneLineText("c".repeat(32), phone.publicKey);
+    writeFileSync(keysPath, line);
+    const args = await phone.open(join(root, "open.sock"));
+    const code = async () => (await phone.run("exit 3", { args })).code;
+    expect(await code()).toBe(3);
+    for (const text of [`# ${line}`, `${line} old`, line.replace(/c{32}$/, "d".repeat(32)), ""]) {
+      writeFileSync(keysPath, text);
+      expect(await code()).toBe(77);
+    }
+    writeFileSync(keysPath, Buffer.concat([Buffer.from([0xff, 0, 0x0a]), Buffer.from(line)]));
+    expect(await code()).toBe(3);
+    if (process.getuid?.() !== 0) {
+      chmodSync(keysPath, 0);
+      expect(await code()).toBe(77);
+    }
+    rmSync(keysPath);
+    expect(await code()).toBe(77);
   });
 
   test.each([

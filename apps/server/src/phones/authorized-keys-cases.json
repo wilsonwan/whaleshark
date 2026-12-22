@@ -2,7 +2,7 @@
   "phone": {
     "id": "0123456789abcdef0123456789abcdef",
     "publicKey": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
-    "line": "restrict,command=\"sh -c 'WHALESHARK_PHONE=0123456789abcdef0123456789abcdef; export WHALESHARK_PHONE; exec \\\"$SHELL\\\" -c \\\"$SSH_ORIGINAL_COMMAND\\\"'\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB whaleshark-phone-0123456789abcdef0123456789abcdef"
+    "line": "restrict,command=\"sh -c 'WHALESHARK_PHONE=0123456789abcdef0123456789abcdef; export WHALESHARK_PHONE; grep -qs \\\"^restrict,.* whaleshark-phone-$WHALESHARK_PHONE$\\\" \\\"$HOME/.ssh/authorized_keys\\\" || { echo \\\"This phone is no longer let in.\\\" >&2; exit 77; }; exec \\\"$SHELL\\\" -c \\\"$SSH_ORIGINAL_COMMAND\\\"'\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB whaleshark-phone-0123456789abcdef0123456789abcdef"
   },
   "added": [
     { "name": "no file", "before": null, "after": "PHONE\n" },
