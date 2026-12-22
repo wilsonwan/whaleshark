@@ -704,9 +704,9 @@ class ShellTest : ShellFixture() {
         compose.waitUntil(10000) { runBlocking { shell.pins(entry) }.size == 1 }
         tag("remove").performScrollTo().performClick()
         tap("confirm")
-        compose.waitUntil(10000) { shell.machines.value!!.isEmpty() }
+        compose.waitUntil(10000) { runBlocking { shell.pins(entry) }.isEmpty() }
+        assertTrue(shell.machines.value!!.isEmpty())
         assertNull(app.engine.connections.get(entry.id))
-        assertTrue(runBlocking { shell.pins(entry) }.isEmpty())
         assertEquals("[]", app.noBackupFilesDir.resolve("machines.json").readText())
     }
 

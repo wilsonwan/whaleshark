@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -50,7 +51,10 @@ internal fun placesIn(order: List<Place>, hidden: Set<Place>): List<Place> {
 internal class ReadingSettings(
     private val scope: CoroutineScope? = null,
     private val context: Context? = null,
+    io: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    private val storage = io.limitedParallelism(1)
+
     var messages by mutableStateOf(TextSize.NORMAL)
         private set
 
@@ -76,7 +80,7 @@ internal class ReadingSettings(
 
     suspend fun load() {
         val stored =
-            withContext(Dispatchers.IO) {
+            withContext(storage) {
                 store()?.let {
                     listOf(
                         it.getString(MESSAGES, null),
@@ -135,7 +139,7 @@ internal class ReadingSettings(
 
     private fun save(change: android.content.SharedPreferences.Editor.() -> Unit) {
         changed = true
-        scope?.launch(Dispatchers.IO) { store()?.edit(action = change) }
+        scope?.launch(storage) { store()?.edit(action = change) }
     }
 
     private companion object {
