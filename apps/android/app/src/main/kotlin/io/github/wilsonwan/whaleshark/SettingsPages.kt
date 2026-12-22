@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.*
@@ -73,6 +74,7 @@ internal fun SwitchRow(
     checked: Boolean,
     detail: String? = null,
     enabled: Boolean = true,
+    side: Dp = 20.dp,
     change: (Boolean) -> Unit,
 ) {
     Row(
@@ -80,7 +82,7 @@ internal fun SwitchRow(
             .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = change)
             .testTag(tag)
             .heightIn(min = 56.dp)
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+            .padding(horizontal = side, vertical = 8.dp),
         Arrangement.spacedBy(16.dp),
         Alignment.CenterVertically,
     ) {
