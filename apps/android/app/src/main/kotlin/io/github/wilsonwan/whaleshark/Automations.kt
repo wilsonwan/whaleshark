@@ -11,13 +11,17 @@ import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.Schedule
 import io.github.wilsonwan.whaleshark.protocol.ScheduleRun
+import io.github.wilsonwan.whaleshark.protocol.ScheduleTarget
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
+import io.github.wilsonwan.whaleshark.protocol.changeSchedule
+import io.github.wilsonwan.whaleshark.protocol.createSchedule
 import io.github.wilsonwan.whaleshark.protocol.deleteSchedule
 import io.github.wilsonwan.whaleshark.protocol.getSchedule
 import io.github.wilsonwan.whaleshark.protocol.listScheduleRuns
 import io.github.wilsonwan.whaleshark.protocol.runScheduleNow
 import io.github.wilsonwan.whaleshark.protocol.turnSchedule
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -27,6 +31,10 @@ internal const val AUTOMATIONS_UPDATE = "Update the server on this connection to
 internal const val AUTOMATION_REMOVED = "This automation was removed."
 
 private const val READS_AT_ONCE = 4
+private const val CONFLICT = "conflict"
+private const val UNLISTED = -1L
+private const val SAVE_LOST =
+    "The connection was lost, and the automation may have been saved. Look at the list before you save again."
 
 private fun SessionResult.Failure.automationMessage() =
     when {
@@ -148,6 +156,13 @@ internal class AutomationBook(private val machine: MachineSessions) {
     var history by mutableStateOf<RunHistory?>(null)
         private set
 
+    /** The form that is being saved. A null id is the new automation. */
+    var saving by mutableStateOf<AutomationKey?>(null)
+        private set
+
+    /** The form that was saved, with the id of its automation, until the page took notice. */
+    var saved by mutableStateOf<Pair<AutomationKey, String>?>(null)
+
     private val directory
         get() = machine.link.directory.snapshot.value
 
@@ -198,6 +213,7 @@ internal class AutomationBook(private val machine: MachineSessions) {
         }
         if (snapshot.cursor != null) {
             read.keys.retainAll { snapshot.schedule(it) != null }
+            machine.drafts.automations.retain(machine.machineId) { snapshot.schedule(it) != null }
             wanted.entries.removeAll { (id, choice) ->
                 val at = snapshot.schedule(id)?.updatedAt
                 at == null || choice.settled != null && at >= choice.settled
@@ -247,8 +263,15 @@ internal class AutomationBook(private val machine: MachineSessions) {
     }
 
     fun turn(id: String, enabled: Boolean) {
+        val before = read[id]?.value?.fingerprint()
         change(id, turnSchedule(id, enabled), { wanted[id] = Wanted(enabled) }) {
             wanted[id] = Wanted(it.enabled, it.updatedAt)
+            val key = AutomationKey(machine.machineId, id)
+            val form = machine.drafts.automations[key]
+            if (form != null && form.base == before) {
+                machine.drafts.automations[key] = form.copy(base = it.fingerprint())
+                learn(it)
+            }
         }
     }
 
@@ -256,6 +279,84 @@ internal class AutomationBook(private val machine: MachineSessions) {
         change(id, runScheduleNow(id)) { run -> history?.takeIf { it.id == id }?.add(run) }
 
     fun delete(id: String, deleted: () -> Unit) = change(id, deleteSchedule(id)) { deleted() }
+
+    private fun learn(schedule: Schedule) {
+        read[schedule.id] = Read(directory.sequence(schedule.id) ?: UNLISTED, schedule)
+    }
+
+    /**
+     * Saves the form [key] with [target], or with the target as it was when that is null. An
+     * automation that changed since the form was opened is read again and not written.
+     */
+    fun save(key: AutomationKey, target: ScheduleTarget?) {
+        val connection = machine.connection ?: return
+        val draft = machine.drafts.automations[key] ?: return
+        if (saving != null) return
+        saving = key
+        failure = null
+        machine.scope.launch {
+            val result =
+                if (key.id == null) make(connection, draft, target)
+                else edit(connection, key.id, draft, target)
+            when (result) {
+                is SessionResult.Success ->
+                    result.value?.let {
+                        learn(it)
+                        combine(machine.link.directory.snapshot, machine.link.state, ::Pair)
+                            .first { (snapshot, state) ->
+                                snapshot.schedule(it.id) != null || state !== connection
+                            }
+                        machine.drafts.automations.drop(key)
+                        saved = key to it.id
+                    }
+                is SessionResult.Failure ->
+                    failure =
+                        when {
+                            result.replyLost -> SAVE_LOST
+                            key.id == null -> result.message
+                            else -> result.automationMessage()
+                        }
+            }
+            saving = null
+            observe()
+        }
+    }
+
+    private suspend fun make(
+        connection: Connected,
+        draft: AutomationDraft,
+        target: ScheduleTarget?,
+    ): SessionResult<Schedule?> {
+        val plan = checkNotNull(AutomationValues(draft, null).plan(target))
+        return machine.actions.schedules(connection, createSchedule(plan))
+    }
+
+    /** Null when the automation is no longer the one that the person changed. */
+    private suspend fun edit(
+        connection: Connected,
+        id: String,
+        draft: AutomationDraft,
+        target: ScheduleTarget?,
+    ): SessionResult<Schedule?> {
+        val current =
+            when (val result = machine.actions.schedules(connection, getSchedule(id))) {
+                is SessionResult.Success -> result.value
+                is SessionResult.Failure -> return result
+            }
+        learn(current)
+        if (!current.known) return SessionResult.Success(null)
+        val plan = checkNotNull(AutomationValues(draft, current).plan(target))
+        val call = changeSchedule(current, plan) ?: return SessionResult.Success(current)
+        if (current.fingerprint() != draft.base) return SessionResult.Success(null)
+        val result = machine.actions.schedules(connection, call)
+        if (result !is SessionResult.Failure || result.code != CONFLICT) return result
+        val next = machine.actions.schedules(connection, getSchedule(id))
+        if (next is SessionResult.Success) {
+            learn(next.value)
+            if (next.value.fingerprint() != draft.base) return SessionResult.Success(null)
+        }
+        return SessionResult.Failure("The automation just changed. Save again.")
+    }
 
     fun dismissFailure() {
         failure = null

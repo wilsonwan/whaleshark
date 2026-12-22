@@ -2135,6 +2135,8 @@ The server runs schedules even when no client is connected. A directory
   `nextDueAt` and any `disabledReason`. Client creates are by a person
   with a null cap.
 - `schedules.update` takes the id and one or more creation fields.
+  With the optional `ifUpdatedAt`, the `updatedAt` that the client read, a schedule
+  that changed since then gives `conflict` and stays as it is.
   `schedules.get` takes the id. Both return `{ schedule }`.
   Enabling or changing the trigger computes the next time from now.
   A disabled schedule or a completed one-time trigger has no next time.

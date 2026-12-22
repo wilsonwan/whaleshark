@@ -49,6 +49,9 @@ To fill in the form yourself:
    you. In **Full access** it does everything without asking.
 5. Press **Save**. An automation from the form is off until you turn it on.
 
+On the phone, open **Automate** and press **+**. The form asks for the same things. It keeps what you
+typed until you save or discard it.
+
 With **Run a script first**, a small script decides if there is work for the agent. It runs as your
 user, without asking, from the moment the automation is on. Read a script before you use it.
 

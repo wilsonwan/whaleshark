@@ -384,6 +384,8 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
                     backgroundScope,
                     project,
                     StandardTestDispatcher(testScheduler),
+                    machineId = connection.entry.id,
+                    drafts = app.drafts,
                     clock = testScheduler.timeSource,
                 )
                 .also { it.fetchFirst = { app.phone.fetchBeforeWorktree } }

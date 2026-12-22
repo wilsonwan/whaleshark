@@ -119,6 +119,7 @@ object SessionMethods {
     val setupStop = SessionMethod("agents.setupStop") { Unit }
     val setupRuns = SessionMethod("agents.setupRuns", ::readSetupRuns)
     val schedule = SessionMethod("schedules.get") { readSchedule(it.fields("schedule")) }
+    val createSchedule = SessionMethod("schedules.create") { readSchedule(it.fields("schedule")) }
     val updateSchedule = SessionMethod("schedules.update") { readSchedule(it.fields("schedule")) }
     val deleteSchedule = SessionMethod("schedules.delete") { Unit }
     val runSchedule = SessionMethod("schedules.runNow") { readScheduleRun(it.fields("run")) }
@@ -260,6 +261,7 @@ object SessionMethods {
                 Phones.arrived,
                 notifications,
                 schedule,
+                createSchedule,
                 updateSchedule,
                 deleteSchedule,
                 runSchedule,

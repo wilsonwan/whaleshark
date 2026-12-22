@@ -1,5 +1,7 @@
 import type { MessageType } from "./messages.ts";
 import type { EventName, MethodName } from "./methods.ts";
+import { nextTimes } from "./schedule-time.ts";
+import type { Schedule } from "./schedules.ts";
 
 const share = { session: "s1", generation: "0123456789abcdef0123456789abcdef" };
 const announce = {
@@ -932,6 +934,30 @@ const scheduleRun = {
   reason: null,
   manual: false,
 };
+const instant = (text: string) => Date.parse(text);
+/** Times and when they are due next, for clients that say it themselves. */
+export const nextTimeExamples = (
+  [
+    [{ kind: "once", at: instant("2026-12-24T09:00Z") }, "2026-12-14T10:00Z"],
+    [{ kind: "every", minutes: 90 }, "2026-12-14T10:00Z"],
+    [
+      { kind: "daily", days: ["mon", "fri"], times: ["18:30", "09:00"], zone: "Europe/Berlin" },
+      "2026-12-14T10:00Z",
+    ],
+    [
+      { kind: "daily", days: ["sat", "sun"], times: ["02:30"], zone: "Europe/Berlin" },
+      "2026-03-27T12:00Z",
+    ],
+    [
+      { kind: "daily", days: ["sat", "sun"], times: ["02:30"], zone: "Europe/Berlin" },
+      "2026-10-23T12:00Z",
+    ],
+    [
+      { kind: "daily", days: ["sat", "sun"], times: ["02:15"], zone: "Australia/Lord_Howe" },
+      "2026-10-02T12:00Z",
+    ],
+  ] satisfies [Schedule["trigger"]["time"], string][]
+).map(([time, now]) => ({ time, now: instant(now), next: nextTimes(time, instant(now), 3) }));
 const scheduleKey = { id: scheduleId };
 const scheduleCheck = {
   script: "printf work",
@@ -952,7 +978,7 @@ const scheduleExamples = {
         target: { kind: "self", session: sessionId },
       },
       { ...scheduleKey, trigger: { kind: "time", time: { kind: "once", at: 1766134800000 } } },
-      { ...scheduleKey, script: null },
+      { ...scheduleKey, script: null, ifUpdatedAt: schedule.updatedAt },
       { ...scheduleKey, approveScript: true, scriptSha256: scheduleCheck.sha256 },
     ],
     result: [

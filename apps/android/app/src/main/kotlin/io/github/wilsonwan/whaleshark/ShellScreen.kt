@@ -91,11 +91,15 @@ private const val BAR_OUT = 100
 private const val SETTINGS = "page/settings"
 private const val IN_SETTINGS = "settings/"
 private const val IN_AUTOMATIONS = "automation/"
+private const val IN_FORM = "automation-form/"
 private const val NOTIFICATION_SETUP = "notification-setup"
 
 private fun String.automationMachine() = substringBeforeLast('/')
 
 private fun String.automationId() = substringAfterLast('/')
+
+/** The form of a new automation has no id after the connection. */
+private fun String.formKey() = AutomationKey(automationMachine(), automationId().ifEmpty { null })
 
 /** The pages about one connection, which close when it is gone. */
 private val connectionPages = setOf("connection", "edit", "server", "help")
@@ -118,6 +122,7 @@ internal fun ShellScreen(shell: Shell) {
     var composingOn by rememberSaveable { mutableStateOf<String?>(null) }
     var refusal by rememberSaveable { mutableStateOf<Refusal?>(null) }
     var automation by rememberSaveable { mutableStateOf<String?>(null) }
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var fromAutomation by rememberSaveable { mutableStateOf(false) }
     var failedRun by rememberSaveable { mutableStateOf(false) }
     val homeView = rememberHomeView()
@@ -145,7 +150,7 @@ internal fun ShellScreen(shell: Shell) {
             source?.visuals?.full == null
     val uncovered = seen && bare()
     val shownAutomation = automation?.takeIf {
-        seen && place == Place.AUTOMATIONS && pages.isEmpty()
+        seen && editing == null && place == Place.AUTOMATIONS && pages.isEmpty()
     }
     val screen =
         if (shownAutomation != null)
@@ -176,6 +181,11 @@ internal fun ShellScreen(shell: Shell) {
             sessions.links.visiting = true
         }
         forge.store?.leaving(::show) ?: show()
+    }
+    fun leaveForm() {
+        val left = editing?.formKey() ?: return
+        machines?.firstNotNullOfOrNull { it.sessions }?.drafts?.automations?.leave(left)
+        editing = null
     }
     fun openSession(machine: Machine, id: String) {
         leaveLinks()
@@ -238,6 +248,7 @@ internal fun ShellScreen(shell: Shell) {
                 currentMachine?.sessions?.visuals?.closeFull()
                 show()
                 sheet.open = false
+                leaveForm()
                 automation = "${machine.entry.id}/${target.id}"
                 failedRun = true
                 place = Place.AUTOMATIONS
@@ -326,6 +337,7 @@ internal fun ShellScreen(shell: Shell) {
                     place = Place.SESSIONS
                 }
             place == Place.FORGE && subjectMachine?.sessions?.forge?.back() == true -> Unit
+            place == Place.AUTOMATIONS && editing != null -> leaveForm()
             place == Place.AUTOMATIONS && automation != null -> automation = null
             place != Place.SESSIONS -> {
                 visited?.links?.visiting = false
@@ -483,7 +495,10 @@ internal fun ShellScreen(shell: Shell) {
                                     archived?.sessions?.archives?.close()
                                 }
                                 Place.FORGE -> about?.sessions?.forge?.close()
-                                Place.AUTOMATIONS -> automation = null
+                                Place.AUTOMATIONS -> {
+                                    leaveForm()
+                                    automation = null
+                                }
                                 else -> Unit
                             }
                         go(next)
@@ -679,6 +694,7 @@ internal fun ShellScreen(shell: Shell) {
                                     failedRun,
                                     back.takeIf { !wide },
                                     { if (automation == shown) automation = null },
+                                    { editing = shown },
                                 ) { id ->
                                     all.find { it.entry.id == owner.id }
                                         ?.let {
@@ -687,6 +703,61 @@ internal fun ShellScreen(shell: Shell) {
                                         }
                                 }
                             }
+                    }
+                    val automationForm: @Composable (String) -> Unit = { shown ->
+                        val key = shown.formKey()
+                        val owner = sources.find { it.id == key.machine }
+                        val forms = owner?.sessions?.drafts?.automations
+                        if (owner == null)
+                            Page(null, back.takeIf { !wide }) {
+                                Quiet(
+                                    LineIcons.calendarClock,
+                                    AUTOMATION_REMOVED,
+                                    Modifier.weight(1f),
+                                )
+                            }
+                        else
+                            key(owner.sessions, shown) {
+                                AutomationForm(
+                                    owner,
+                                    sources,
+                                    key,
+                                    FormActions(
+                                        back,
+                                        discard = {
+                                            forms?.drop(key)
+                                            editing = null
+                                        },
+                                        saved = { id ->
+                                            editing = null
+                                            failedRun = false
+                                            automation = "${key.machine}/$id"
+                                        },
+                                        move = { other ->
+                                            forms?.move(key, other)
+                                            editing = "$other/"
+                                        },
+                                        ask = { creating = it },
+                                    ),
+                                )
+                            }
+                    }
+                    fun makeAutomation(draft: AutomationDraft?) {
+                        val forms =
+                            sources.firstNotNullOfOrNull { it.sessions }?.drafts?.automations
+                        val kept = forms?.fresh
+                        val on =
+                            if (draft == null) kept?.machine
+                            else
+                                sources
+                                    .find {
+                                        it.connected != null &&
+                                            it.sessions?.automations?.old == false
+                                    }
+                                    ?.id
+                        if (forms == null || on == null) return
+                        if (draft != null) forms[AutomationKey(on, null)] = draft
+                        editing = "$on/"
                     }
                     val automations: @Composable (Frame, (@Composable () -> Unit)?) -> Unit =
                         { itsFrame, side ->
@@ -698,17 +769,23 @@ internal fun ShellScreen(shell: Shell) {
                                     shown.takeIf { itsFrame.wide },
                                     refreshAll,
                                     { connection, id ->
+                                        leaveForm()
                                         failedRun = false
                                         automation = "$connection/$id"
                                     },
+                                    ::makeAutomation,
                                 ) {
                                     creating = it
                                 }
                             }
+                            val pane = editing
                             Panes(
                                 itsFrame.listWidth,
                                 list,
                                 side
+                                    ?: pane
+                                        ?.takeIf { itsFrame.wide }
+                                        ?.let { ({ automationForm(it) }) }
                                     ?: shown
                                         ?.takeIf { itsFrame.wide }
                                         ?.let { ({ automationPage(it) }) },
@@ -724,6 +801,15 @@ internal fun ShellScreen(shell: Shell) {
                         }
                     creating?.let { start ->
                         CreateWithAgent(start, sources, { creating = null }) { id ->
+                            editing?.formKey()?.let { left ->
+                                sources
+                                    .find { it.id == left.machine }
+                                    ?.sessions
+                                    ?.drafts
+                                    ?.automations
+                                    ?.drop(left)
+                                editing = null
+                            }
                             all.find { it.entry.id == id }?.let(::compose)
                         }
                     }
@@ -785,6 +871,9 @@ internal fun ShellScreen(shell: Shell) {
                                 automation
                                     ?.takeIf { !wide && place == Place.AUTOMATIONS }
                                     ?.let { "$IN_AUTOMATIONS$it" },
+                                editing
+                                    ?.takeIf { !wide && place == Place.AUTOMATIONS }
+                                    ?.let { "$IN_FORM$it" },
                             ) +
                             if (beside) emptyList()
                             else
@@ -1082,6 +1171,12 @@ internal fun ShellScreen(shell: Shell) {
                                                         }
                                                         route == "${Place.AUTOMATIONS}" ->
                                                             automations(routeFrame, side)
+                                                        route.startsWith(IN_FORM) ->
+                                                            automationForm(
+                                                                remember(route) {
+                                                                    route.removePrefix(IN_FORM)
+                                                                }
+                                                            )
                                                         route.startsWith(IN_AUTOMATIONS) ->
                                                             automationPage(
                                                                 remember(route) {

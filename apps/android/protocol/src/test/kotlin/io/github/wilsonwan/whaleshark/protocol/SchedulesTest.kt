@@ -110,4 +110,89 @@ class SchedulesTest {
         )
         assertThrows(IllegalArgumentException::class.java) { getSchedule("other") }
     }
+
+    @Test
+    fun aPlanIsSentAsTheDesktopSendsIt() {
+        for (params in methods.obj("schedules.create").objects("params")) {
+            val sent =
+                read(
+                    JsonObject(
+                        plain +
+                            (params - "script") +
+                            ("check" to
+                                (params["script"]?.let {
+                                    buildJsonObject {
+                                        put("script", it)
+                                        put("approved", true)
+                                    }
+                                } ?: JsonNull))
+                    )
+                )
+            assertTrue(sent.known)
+            val call = createSchedule(sent.plan)
+            assertEquals("schedules.create", call.method.name)
+            assertEquals(params, JsonObject(call.params.filterValues { it !is JsonNull }))
+        }
+    }
+
+    @Test
+    fun onlyWhatChangedIsSentWithTheReadingItCameFrom() {
+        val from = read(plain)
+        assertNull(changeSchedule(from, from.plan))
+        val call =
+            checkNotNull(
+                changeSchedule(from, from.plan.copy(name = "New", time = ScheduleTime.Once(5)))
+            )
+        assertEquals(setOf("id", "name", "trigger", "ifUpdatedAt"), call.params.keys)
+        assertEquals(JsonPrimitive(from.updatedAt), call.params["ifUpdatedAt"])
+        assertEquals(
+            JsonNull,
+            changeSchedule(from.copy(script = ScheduleScript("x", true)), from.plan)
+                ?.params
+                ?.get("script"),
+        )
+    }
+
+    @Test
+    fun everyPartOfATargetComesBackAsItWas() {
+        val target =
+            """{"kind":"new","project":"p","agent":"a","mode":"ask","model":"m","thinkingLevel":"high","fast":true,"ultracode":true,"worktree":{"base":{"kind":"remote","remote":"origin","branch":"main","fetch":false},"hint":"fix"}}"""
+        val json = Json.parseToJsonElement(target).jsonObject
+        val schedule = read(plain.with("target", json))
+        assertTrue(schedule.known)
+        assertEquals(json, schedule.plan.json()["target"])
+    }
+
+    @Test
+    fun anAutomationWithAnUnknownPartIsNotKnown() {
+        fun target(text: String) = plain.with("target", Json.parseToJsonElement(text))
+        assertTrue(read(plain).known)
+        for (later in
+            listOf(
+                plain.with("retries", JsonPrimitive(3)),
+                trigger("""{"kind":"moon"}"""),
+                trigger("""{"kind":"every","minutes":60,"until":5}"""),
+                trigger("""{"kind":"daily","times":["09:00"],"days":["holiday"],"zone":"UTC"}"""),
+                target("""{"kind":"push"}"""),
+                target("""{"kind":"self","session":"s","quiet":true}"""),
+                target("""{"kind":"new","project":"p","agent":"a","mode":"plan"}"""),
+                target(
+                    """{"kind":"new","project":"p","agent":"a","worktree":{"base":{"kind":"tag"}}}"""
+                ),
+            )) assertFalse("$later", read(later).known)
+    }
+
+    @Test
+    fun theNextTimesAreThoseOfTheServer() {
+        val examples = ExportedExamples.root.objects("nextTimes")
+        assertTrue(examples.size > 4)
+        for (example in examples) {
+            val time = read(trigger(example.getValue("time").toString())).time
+            assertEquals(
+                "$time",
+                example.getValue("next").jsonArray.map { it.jsonPrimitive.long },
+                time.next(example.getValue("now").jsonPrimitive.long, 3),
+            )
+        }
+    }
 }

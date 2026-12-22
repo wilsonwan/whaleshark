@@ -15,12 +15,6 @@ import io.github.wilsonwan.whaleshark.theme.automationTemplates
 /** The message to an agent that makes an automation, before the person chose its project. */
 internal class AutomationStart(val message: String)
 
-/** One that goes on in a session needs that session, which a new one cannot name. */
-internal val shownTemplates = automationTemplates.filter { !it.continues }
-
-internal fun AutomationTemplate.start(words: TimeWords) =
-    AutomationStart(templateMessage(this, words))
-
 /** Why a new session on [machine] cannot take a message now, or null. */
 private fun blocked(machine: MachineSessions): String? {
     val form = machine.newSession
@@ -47,7 +41,9 @@ internal fun TemplateRow(template: AutomationTemplate, words: TimeWords, choose:
 @Composable
 internal fun AutomationStarts(
     words: TimeWords,
+    kept: AutomationDraft?,
     dismiss: () -> Unit,
+    form: (AutomationDraft?) -> Unit,
     choose: (AutomationStart) -> Unit,
 ) =
     Sheet("New automation", dismiss, tall = true) {
@@ -66,9 +62,23 @@ internal fun AutomationStarts(
             ) {
                 choose(AutomationStart(FIRST_WORDS))
             }
+            if (kept != null)
+                NavRow(
+                    "Continue the one you began",
+                    "automation-continue-draft",
+                    detail = kept.name?.oneLine()?.ifEmpty { null } ?: kept.prompt?.oneLine(),
+                    leading = {
+                        Icon(LineIcons.pencil, contentDescription = null, Modifier.size(iconSize))
+                    },
+                ) {
+                    form(null)
+                }
+            NavRow("Blank automation", "automation-blank", LineIcons.plus) {
+                form(AutomationDraft())
+            }
             SectionHeading("Templates")
-            for (template in shownTemplates) TemplateRow(template, words) {
-                choose(template.start(words))
+            for (template in automationTemplates) TemplateRow(template, words) {
+                form(template.draft(System.currentTimeMillis(), words.zone))
             }
         }
     }

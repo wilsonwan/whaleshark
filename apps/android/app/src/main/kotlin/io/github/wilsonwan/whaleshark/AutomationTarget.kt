@@ -1,0 +1,202 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import io.github.wilsonwan.whaleshark.protocol.Agent
+import io.github.wilsonwan.whaleshark.protocol.AgentState
+import io.github.wilsonwan.whaleshark.protocol.Base
+import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.EntityKey
+import io.github.wilsonwan.whaleshark.protocol.ScheduleTarget
+import io.github.wilsonwan.whaleshark.protocol.ScheduleWorktree
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
+
+/** The place in the form, which the draft holds, among what [offers] read. */
+private class FormPlace(
+    private val offers: WorktreeChoice,
+    private val target: TargetDraft,
+    private val fetch: () -> Boolean,
+    private val change: (TargetDraft) -> Unit,
+) : PlaceChoice {
+    override val bases
+        get() = offers.bases
+
+    override val failure
+        get() = offers.failure
+
+    override val known
+        get() = offers.known
+
+    override val worktree
+        get() = target.worktree ?: bases?.worktreeByDefault ?: false
+
+    override val base
+        get() = if (worktree) target.base ?: bases?.default else null
+
+    override fun choose(worktree: Boolean) = change(target.copy(worktree = worktree))
+
+    override fun choose(base: Base) =
+        change(
+            target.copy(
+                worktree = true,
+                base = if (base is Base.Remote) base.copy(fetch = fetch()) else base,
+            )
+        )
+
+    override fun retry() = offers.retry()
+}
+
+/** Where an automation runs, with what the computer offers now for all that was not chosen. */
+internal class AutomationTarget(
+    val draft: TargetDraft,
+    val project: ProjectChoice?,
+    val projects: List<ProjectChoice>,
+    val session: SessionRow?,
+    val sessions: List<SessionRow>,
+    val agent: Agent?,
+    val choices: AgentChoices,
+    val place: PlaceChoice,
+    private val wasUntouched: Boolean,
+    private val byAgent: Boolean,
+) {
+    /** Why the target cannot be saved now, or null. */
+    val problem: String?
+        get() {
+            val base = place.base
+            val choice = choices.choice
+            return when {
+                wasUntouched -> null
+                draft.continues -> "Choose a session.".takeIf { session == null }
+                project == null -> "Choose a project."
+                choices.connection == null -> "Loading agents."
+                agent == null || agent.state != AgentState.READY -> "Choose an agent that can run."
+                !choice.offeredBy((choices.read as? SessionResult.Success)?.value) ->
+                    if (choices.read == null) "Waiting for the model list."
+                    else "Choose a model and thinking level that the agent offers."
+                !byAgent && draft.mode != null && agent.offers().none { it.mode == draft.mode } ->
+                    "Choose permissions that the agent offers."
+                draft.worktree == null && !place.known -> "Checking where the session can work."
+                place.worktree && (base == null || place.bases?.offers(base) != true) ->
+                    "Choose the branch that the worktree starts from."
+                else -> null
+            }
+        }
+
+    /** What to save, or null to leave the target as it was. */
+    fun target(): ScheduleTarget? {
+        if (wasUntouched) return null
+        if (draft.continues) return ScheduleTarget.Same(checkNotNull(session).id)
+        val choice = choices.choice
+        return ScheduleTarget.New(
+            checkNotNull(project?.id),
+            checkNotNull(agent).id,
+            choice.model,
+            choice.level,
+            place.base?.let { ScheduleWorktree(it, draft.hint.trim().ifEmpty { null }) },
+            draft.mode.takeUnless { byAgent },
+            choice.fast,
+            choice.ultracode,
+        )
+    }
+}
+
+private fun EntityData.Settings.agent() = newSessionAgent?.let {
+    it.agent to ModelChoice(it.model, it.thinkingLevel, it.fast)
+}
+
+/** The agent of a new automation that names none, as a new session would start. */
+private fun MachineSessions.startingAgent(
+    settings: EntityData.Settings?
+): Pair<Agent, ModelChoice>? {
+    val preferences = agentPreferences.current
+    val ready = agents.cached.filter { it.state == AgentState.READY && !preferences.off(it.id) }
+    val preset = settings?.agent()
+    val chosen = ready.find { it.id == preset?.first }
+    if (chosen != null && preset != null) return chosen to preset.second
+    return ready.firstOrNull()?.let { it to ModelChoice(preferences?.get(it.id)?.startWith) }
+}
+
+/** Reads what the form needs of the computer while it is shown. */
+@Composable
+internal fun rememberAutomationTarget(
+    source: HomeSource,
+    sessions: MachineSessions,
+    values: AutomationValues,
+    enabled: Boolean,
+    change: (TargetDraft) -> Unit,
+): AutomationTarget {
+    val draft = values.target
+    val directory = source.directory
+    val connection = source.connected
+    val creator = values.original?.madeBy
+    val owner = creator?.let { directory.session(it)?.data as? EntityData.Session }
+    val projects =
+        directory.projectList(null).projects.filter {
+            it.id != null && (creator == null || it.id == owner?.project)
+        }
+    val wanted = draft.project ?: sessions.newSession.lastProject
+    val project =
+        projects.find { it.id == wanted } ?: projects.firstOrNull().takeIf { draft.project == null }
+    val rows =
+        remember(directory) { directory.sessions() }
+            .filter {
+                (it.session.archivedAt == null || it.id == draft.session) &&
+                    (creator == null || it.id == creator)
+            }
+    val settings =
+        directory.entities[EntityKey("settings", "machine")]?.data as? EntityData.Settings
+    val start = if (draft.agent == null) sessions.startingAgent(settings) else null
+    val agent = start?.first ?: sessions.agents.cached.find { it.id == draft.agent }
+    val agentId = agent?.id ?: draft.agent
+    val read = sessions.agents.current(connection)
+    val offers = remember(sessions) { WorktreeChoice(sessions) }
+    LaunchedEffect(connection) { connection?.let(sessions.agents::refresh) }
+    LaunchedEffect(connection, project?.id, draft.continues) {
+        if (!draft.continues) offers.observe(connection, project?.id)
+    }
+    DisposableEffect(sessions, agentId, draft.continues) {
+        val leave = agentId.takeUnless { draft.continues }?.let(sessions.models::hold)
+        onDispose { leave?.invoke() }
+    }
+    val choice = start?.second ?: draft.choice
+    fun choose(id: String, next: ModelChoice) =
+        change(
+            draft.copy(
+                agent = id,
+                choice = next,
+                mode = draft.mode.takeIf { id == draft.agent || draft.agent == null },
+            )
+        )
+    return AutomationTarget(
+        draft,
+        project,
+        projects,
+        rows.find { it.id == draft.session },
+        rows,
+        agent,
+        AgentChoices(
+            sessions.models,
+            connection.takeIf { read is SessionResult.Success },
+            agent,
+            agentId,
+            choice,
+            mode = null,
+            busy = !enabled,
+            modeBusy = !enabled,
+            failure = null,
+            chooseModel = { next -> agentId?.let { choose(it, next) } },
+            chooseMode = {},
+            agents = sessions.agents.cached,
+            starting = true,
+            stars = sessions.stars.on(connection),
+            chooseOther = { choose(it.agent, ModelChoice(it.model)) },
+            ultracode = choice.ultracode,
+            preferences = sessions.agentPreferences.current,
+        ),
+        FormPlace(offers, draft, sessions.fetchFirst, change),
+        wasUntouched = values.original != null && values.draft.target == null,
+        byAgent = creator != null,
+    )
+}

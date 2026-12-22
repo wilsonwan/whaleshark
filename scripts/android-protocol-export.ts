@@ -127,6 +127,7 @@ import {
   maxPagesPerSession,
   messageExamples,
   methodExamples,
+  nextTimeExamples,
   protocolMajor,
   savedSettings,
   sessionStates,
@@ -315,6 +316,7 @@ export function exportText(source: ExportSource = packageSource): string {
     ].map((address) => ({ address, valid: setupLinkSchema.safeParse(address).success })),
     keyShapes: keyShapeExamples,
     hiddenKeys: hiddenKeyExamples,
+    nextTimes: nextTimeExamples,
   });
   const bytes = Buffer.byteLength(text);
   if (bytes > maxExportBytes) {

@@ -1511,3 +1511,21 @@ test("a move after a positive check delivers its original report once on restart
     await active.sessions.close();
   }
 });
+
+test("an update made from an older reading is refused and changes nothing", async () => {
+  const { schedules, clock } = setup();
+  const { schedule } = await schedules.create(task);
+  const { id, updatedAt } = schedule;
+  clock.advance(minute);
+  const { schedule: second } = await schedules.update({
+    id,
+    name: "Second",
+    ifUpdatedAt: updatedAt,
+  });
+  await expect(
+    schedules.update({ id, name: "Third", target: fresh, ifUpdatedAt: updatedAt }),
+  ).rejects.toMatchObject({ code: "conflict" });
+  expect(schedules.get(id).schedule).toEqual(second);
+  await schedules.update({ id, name: "Third", ifUpdatedAt: second.updatedAt });
+  expect(schedules.get(id).schedule.name).toBe("Third");
+});

@@ -7,6 +7,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.protocol.NoticeSubject
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedSchedules
+import io.github.wilsonwan.whaleshark.theme.automationTemplates
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -294,13 +295,16 @@ class AutomationsScreenTest : ShellFixture() {
         settle()
         text("At a time this version of the app does not know").assertExists()
         text("In a way this version of the app does not know.").assertExists()
+        tag("automation-unknown").assertTextEquals(AUTOMATION_UNKNOWN)
+        tag("automation-edit").assertIsNotEnabled()
     }
 
     @Test
     fun anEmptyTabExplainsAndStartsAMessageToAnAgent() = runTest {
         open { automations() }
         text(ABOUT_AUTOMATIONS).assertExists()
-        tag("template-${shownTemplates.first().id}").assertExists()
+        tag("template-${automationTemplates.first().id}").assertExists()
+        tag("automation-blank").assertExists()
         tap("create-with-agent")
         tap("automation-project-p")
         settle()
@@ -317,8 +321,10 @@ class AutomationsScreenTest : ShellFixture() {
             sessions.drafts[DraftKey(sessions.machineId, null)] = Draft("half written")
         }
         tap("automation-new")
-        val template = shownTemplates.first()
+        val template = automationTemplates.first()
         tag("template-${template.id}").performScrollTo().performClick()
+        settle()
+        tap("form-create-with-agent")
         tap("automation-project-p")
         text("Replace the message you were writing in New session?").assertExists()
         assertEquals("half written", sessions.newSession.draft.text)

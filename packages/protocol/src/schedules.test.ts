@@ -53,6 +53,7 @@ test("schedule fields are bounded in code points and inherited start choices sta
     create.parse({ ...input, createdBy: { kind: "agent", session: "s" }, modeCap: "ask" }),
   ).toEqual(input);
   expect(methods["schedules.update"].params.safeParse({ id }).success).toBe(false);
+  expect(methods["schedules.update"].params.safeParse({ id, ifUpdatedAt: 1 }).success).toBe(false);
 });
 
 test("time choices have exact bounds and the minimum gap wraps around a week", () => {

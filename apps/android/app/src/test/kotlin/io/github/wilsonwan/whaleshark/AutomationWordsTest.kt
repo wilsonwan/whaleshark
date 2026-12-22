@@ -130,13 +130,18 @@ class AutomationWordsTest {
     @Test
     fun theMessageOfATemplateSaysAllOfIt() {
         val template = automationTemplates.first { it.script != null }
-        val message = templateMessage(template, words)
+        val draft = template.draft(0, words.zone)
+        val message = agentMessage(AutomationValues(draft, null, words.zone.id), words)
         assertTrue(message.startsWith("Make an automation named “${template.name}”"))
         for (part in
             listOf(template.prompt, checkNotNull(template.script).trimEnd(), "When: ")) assertTrue(
             part in message
         )
         assertEquals(template.worktree, "in its own worktree" in message)
-        assertTrue(shownTemplates.isNotEmpty() && shownTemplates.none { it.continues })
+        val empty = agentMessage(AutomationValues(AutomationDraft(), null), words)
+        assertEquals(
+            "Make an automation.\n\nWhen: Every hour\nWhere: a new session in this project",
+            empty,
+        )
     }
 }

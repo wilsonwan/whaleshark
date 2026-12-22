@@ -113,10 +113,12 @@ export const scheduleMethods = {
         .partial()
         .extend({
           ...id.shape,
+          /** The `updatedAt` the change was made from. The update fails with `conflict` when it is another by now. */
+          ifUpdatedAt: safeCount().optional(),
           approveScript: z.never().optional(),
           scriptSha256: z.never().optional(),
         })
-        .refine((value) => Object.keys(value).length > 1),
+        .refine((value) => Object.keys(value).some((key) => key !== "id" && key !== "ifUpdatedAt")),
     ]),
     result,
   },

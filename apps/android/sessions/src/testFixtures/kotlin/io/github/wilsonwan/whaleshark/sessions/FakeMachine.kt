@@ -675,6 +675,7 @@ class FakeMachine(
         if (call.method.startsWith("forge.") || call.method.startsWith("pullRequests."))
             return ok(forge.answer(call.method, params))
         if (call.method.startsWith("schedules.")) {
+            if (schedules.outdated(call.method, params)) return refused("conflict")
             val (result, changed) =
                 schedules.respond(call.method, params) ?: return refused("not_found")
             if (changed != null) change(changed)

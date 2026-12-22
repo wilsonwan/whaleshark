@@ -35,6 +35,7 @@ import io.github.wilsonwan.whaleshark.protocol.ScheduleTarget
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import io.github.wilsonwan.whaleshark.theme.automationTemplates
 import io.github.wilsonwan.whaleshark.theme.rowCorner
 import java.time.ZoneId
 
@@ -122,8 +123,16 @@ internal fun AutomationsScreen(
     selected: String?,
     refresh: Refresh?,
     open: (connection: String, id: String) -> Unit,
+    /** Opens the form with these values, or as it was left when they are null. */
+    form: (AutomationDraft?) -> Unit,
     make: (AutomationStart) -> Unit,
 ) {
+    val forms = sources.firstNotNullOfOrNull { it.sessions }?.drafts?.automations
+    val kept = forms?.fresh?.let(forms::get)?.takeIf { it.typed }
+    var replacing by remember { mutableStateOf<AutomationDraft?>(null) }
+    fun begin(draft: AutomationDraft?) {
+        if (draft != null && kept != null) replacing = draft else form(draft)
+    }
     for (source in sources) key(source.id) {
         source.sessions?.automations?.let { book ->
             LifecycleResumeEffect(book) {
@@ -206,7 +215,7 @@ internal fun AutomationsScreen(
             group("Needs attention", list.attention)
             group("On", list.on)
             group("Off", list.off)
-            if (rows.isEmpty()) empty(sources, able, words, make)
+            if (rows.isEmpty()) empty(able, words, kept != null, ::begin, make)
             else if (list == AutomationList(emptyList(), emptyList(), emptyList()))
                 item(key = "none", contentType = "empty") {
                     Quiet(
@@ -219,10 +228,28 @@ internal fun AutomationsScreen(
         }
     }
     if (starting)
-        AutomationStarts(words, { starting = false }) {
+        AutomationStarts(
+            words,
+            kept,
+            { starting = false },
+            {
+                starting = false
+                begin(it)
+            },
+        ) {
             starting = false
             make(it)
         }
+    replacing?.let { draft ->
+        Confirm(
+            "Replace the new automation you began and did not save?",
+            "Replace",
+            { replacing = null },
+        ) {
+            replacing = null
+            form(draft)
+        }
+    }
 }
 
 /** What a connection that shows no automations, or old ones, needs. */
@@ -257,15 +284,16 @@ private fun LazyListScope.connections(sources: List<HomeSource>) {
 }
 
 private fun LazyListScope.empty(
-    sources: List<HomeSource>,
     able: Boolean,
     words: TimeWords,
+    kept: Boolean,
+    begin: (AutomationDraft?) -> Unit,
     make: (AutomationStart) -> Unit,
 ) {
     item(key = "about", contentType = "empty") {
         Quiet(LineIcons.calendarClock, ABOUT_AUTOMATIONS)
     }
-    if (sources.none { it.connected != null && it.sessions?.automations?.old == false }) return
+    if (!able) return
     item(key = "create", contentType = "create") {
         Box(Modifier.fillMaxWidth(), Alignment.Center) {
             Action(
@@ -279,9 +307,20 @@ private fun LazyListScope.empty(
             }
         }
     }
+    if (kept)
+        item(key = "kept", contentType = "blank") {
+            NavRow("Continue the one you began", "automation-continue-draft", LineIcons.pencil) {
+                begin(null)
+            }
+        }
+    item(key = "blank", contentType = "blank") {
+        NavRow("Blank automation", "automation-blank", LineIcons.plus) { begin(AutomationDraft()) }
+    }
     item(key = "templates", contentType = "section") { SectionHeading("Templates") }
-    items(shownTemplates, { "template-${it.id}" }, { "template" }) { template ->
-        TemplateRow(template, words) { make(template.start(words)) }
+    items(automationTemplates, { "template-${it.id}" }, { "template" }) { template ->
+        TemplateRow(template, words) {
+            begin(template.draft(System.currentTimeMillis(), words.zone))
+        }
     }
 }
 

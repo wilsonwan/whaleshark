@@ -35,7 +35,7 @@ private const val PROJECT_FOLDER = "Project folder"
 private const val NEW_WORKTREE = "New worktree"
 
 @Composable
-internal fun PlaceChip(choice: WorktreeChoice, enabled: Boolean) {
+internal fun PlaceChip(choice: PlaceChoice, enabled: Boolean) {
     var open by rememberSaveable { mutableStateOf(false) }
     val bases = choice.bases
     val base = choice.base
@@ -71,7 +71,7 @@ internal fun PlaceChip(choice: WorktreeChoice, enabled: Boolean) {
 }
 
 @Composable
-private fun PlaceSheet(choice: WorktreeChoice, close: () -> Unit) {
+private fun PlaceSheet(choice: PlaceChoice, close: () -> Unit) {
     Sheet("Where to work", close, tall = choice.worktree) {
         Segments(
             listOf(
@@ -123,7 +123,7 @@ private fun FolderNote(bases: Bases?) {
 }
 
 @Composable
-private fun ColumnScope.Branches(choice: WorktreeChoice, bases: Bases, close: () -> Unit) {
+private fun ColumnScope.Branches(choice: PlaceChoice, bases: Bases, close: () -> Unit) {
     val search = rememberTextFieldState()
     val query = search.text.trim()
     fun matching(list: List<Base>) = list.filter {

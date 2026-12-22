@@ -12,8 +12,26 @@ import io.github.wilsonwan.whaleshark.protocol.same
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.launch
 
-/** Where a new session works: in the project's folder, or in a new worktree from a base. */
-internal class WorktreeChoice(private val machine: MachineSessions) {
+/** Where a session works: in the project's folder, or in a new worktree from a base. */
+internal interface PlaceChoice {
+    val bases: Bases?
+    val failure: SessionResult.Failure?
+    /** Whether the project's answer was read. */
+    val known: Boolean
+    val worktree: Boolean
+
+    /** What the worktree starts from, or null in the project's folder. */
+    val base: Base?
+
+    fun choose(worktree: Boolean)
+
+    fun choose(base: Base)
+
+    fun retry()
+}
+
+/** The place of a new session. */
+internal class WorktreeChoice(private val machine: MachineSessions) : PlaceChoice {
     private data class Source(val connection: Connected, val project: String)
 
     private var source: Source? = null
@@ -22,20 +40,19 @@ internal class WorktreeChoice(private val machine: MachineSessions) {
     private var picked by mutableStateOf<Base?>(null)
     private var fetch by mutableStateOf(machine.fetchFirst())
 
-    val bases
+    override val bases
         get() = (read as? SessionResult.Success)?.value
 
-    val failure
+    override val failure
         get() = read as? SessionResult.Failure
 
-    val known
+    override val known
         get() = read != null
 
-    val worktree
+    override val worktree
         get() = chosen ?: bases?.worktreeByDefault ?: false
 
-    /** What the worktree starts from, or null in the project's folder. */
-    val base: Base?
+    override val base: Base?
         get() {
             val bases = bases?.takeIf { worktree } ?: return null
             val base = picked?.takeIf(bases::offers) ?: bases.default
@@ -73,18 +90,18 @@ internal class WorktreeChoice(private val machine: MachineSessions) {
         }
     }
 
-    fun retry() {
+    override fun retry() {
         val asked = source ?: return
         read = null
         load(asked.connection, asked.project)
     }
 
-    fun choose(worktree: Boolean) {
+    override fun choose(worktree: Boolean) {
         chosen = worktree
         fetch = machine.fetchFirst()
     }
 
-    fun choose(base: Base) {
+    override fun choose(base: Base) {
         picked = base
         fetch = machine.fetchFirst()
     }
