@@ -212,7 +212,9 @@ internal fun GettingStarted(
                         QuietAction("Enter it by hand", "start-add") { open("add", null) }
                     else QuietAction("Add another", "start-add") { open("add", null) }
                 },
-            )
+            ) {
+                PhoneGuideLink()
+            }
         StartStep.AGENTS ->
             StepPage(
                 step,

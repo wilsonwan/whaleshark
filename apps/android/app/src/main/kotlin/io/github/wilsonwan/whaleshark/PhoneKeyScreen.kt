@@ -69,6 +69,7 @@ internal fun PhoneKeyScreen(keys: PhoneKeys, back: (() -> Unit)?) {
                 Text(
                     "Add this line to ~/.ssh/authorized_keys on each computer you want to reach from this phone. Computers with Tailscale SSH need no key."
                 )
+                PhoneGuideLink()
                 Text(line, Modifier.testTag("public-key"))
                 Text(phone.fingerprint)
                 Row {

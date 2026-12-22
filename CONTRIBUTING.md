@@ -15,3 +15,67 @@ Whaleshark has one maintainer. Every change follows the same path:
 1. The maintainer decides what to build.
 2. An AI coding agent implements it in a pull request.
 3. The maintainer reviews the pull request and merges it.
+
+## Set up a checkout
+
+Use the Node.js LTS version in `.node-version` and the pnpm version in the root
+`packageManager` field. Run `pnpm install` from the repository root. Electron
+requires its desktop system libraries. On Linux without a display, install Xvfb
+(including `xvfb-run`) and xauth.
+
+On Linux the desktop app connects to the server on this computer, at `~/.whaleshark/server.sock`, or
+in the folder given by `--data-dir=<path>`. To work on the desktop app, run `pnpm dev:server`
+first, and then `pnpm dev:desktop` in another terminal. In a plain browser, `pnpm dev` shows
+sample data and is not connected to a server.
+
+To replace the app icon, see [assets/README.md](assets/README.md).
+
+Repository scripts run directly on the pinned Node version. CI runs
+`node scripts/changes.ts` before installing dependencies. The desktop commands
+run `node scripts/dev-desktop.ts` and `node apps/desktop/smoke.ts`. The server runs from
+its TypeScript source on the same Node, with no build step.
+
+On a machine with a systemd user manager, `node scripts/check-user-service.ts` checks the
+real user service: install, status, restart after a crash, stop, start and uninstall. It
+refuses to run when the service is already installed, and is not part of `pnpm check` or CI.
+
+## Commands
+
+| Command                 | Purpose                                                                                                                                                                                                                                            |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm dev`              | Open the web app in a browser with live reload.                                                                                                                                                                                                    |
+| `pnpm dev:desktop`      | Open Electron against the web dev server, connected to this checkout's development server. Run `pnpm dev:server` first: the app never starts a server, and says when none is running.                                                              |
+| `pnpm dev:server`       | Run this checkout's development server in the foreground, with its own data folder in `~/.whaleshark-dev/`. Ctrl+C stops it.                                                                                                                       |
+| `pnpm build`            | Build the web app and the Electron main and preload bundles.                                                                                                                                                                                       |
+| `pnpm check`            | Check formatting, lint, types and tests for the apps and repository scripts.                                                                                                                                                                       |
+| `pnpm smoke`            | Start a server on a temporary data folder, launch the built desktop app against it, verify the shell, its bundled fonts, light and dark, the connection and adding a project, and quit. Run after building and before opening an app pull request. |
+| `pnpm server <command>` | Run a server command: `run [--data-dir <path>]` runs the server in the foreground, `install` and `uninstall` add and remove the user service, and `status [--data-dir <path>]` reports the service and the socket.                                 |
+| `pnpm fmt`              | Format the workspace.                                                                                                                                                                                                                              |
+
+## Build the apps
+
+Run these on the system the app is for, in a checkout that is set up.
+
+| App         | Command                                     | Result                                                           |
+| ----------- | ------------------------------------------- | ---------------------------------------------------------------- |
+| Linux x64   | `pnpm package`                              | `apps/desktop/dist/package/Whaleshark-<version>-x86_64.AppImage` |
+| Windows x64 | `pnpm package`                              | `apps/desktop/dist/package/Whaleshark-Setup-<version>-x64.exe`   |
+| Android     | `./gradlew assembleDebug` in `apps/android` | `apps/android/app/build/outputs/apk/debug/app-debug.apk`         |
+
+The Android build needs a JDK and the Android SDK, with `ANDROID_HOME` set to the SDK's folder.
+
+These builds are for testing, and so are GitHub Actions artefacts. The Linux app carries the server
+for its own computer. None of them carries a server release, so they cannot install or update the
+server on another computer. They connect to a server that is already there.
+
+## Install the server from a checkout
+
+On a Linux computer without a desktop app, x64 or arm64, run this in a checkout that is set up:
+
+```sh
+pnpm server install
+```
+
+It adds a user service that runs from the checkout, so keep the folder. `pnpm server status` tells
+whether it runs, and `pnpm server uninstall` removes it. To keep it running after you log out, run
+`sudo loginctl enable-linger <user>`.

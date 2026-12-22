@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { PairingCode } from "@whaleshark/protocol";
+import { GuideLink } from "../help";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
@@ -192,6 +193,7 @@ function viewOf(
               <PairingQr code={now.code} />
             </div>
             <Details code={now.code} />
+            <GuideLink page="docs/connect-your-phone.md">How to connect your phone</GuideLink>
           </>
         ),
         footer: byHand,

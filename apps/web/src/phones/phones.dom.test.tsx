@@ -2,6 +2,7 @@ import { act, screen, within } from "@testing-library/react";
 import type { PairedPhone, PairingChange } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import type { ServerState } from "../desktop/server";
+import { guideLink } from "../help";
 import { createServerSource } from "../sessions/server-source";
 import { openSettings, resetOverlays } from "../shell/overlays";
 import { renderApp } from "../test/app";
@@ -77,6 +78,9 @@ test("a code is shown, the phone asks, and Let in connects it", async () => {
     first.getByText("Open Whaleshark on the phone, choose Add a machine and scan this code."),
   ).toBeTruthy();
   expect(readPairingQr(first.getByRole("img"))?.data).toBe(code.text);
+  expect(
+    first.getByRole("link", { name: "How to connect your phone" }).getAttribute("href"),
+  ).toBe(guideLink("docs/connect-your-phone.md"));
 
   await change({ state: "asked", name: "Pixel 11", number: "042917" });
   const question = dialog("Let this phone in?");

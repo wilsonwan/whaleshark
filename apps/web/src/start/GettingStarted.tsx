@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 import { Agents } from "../agents/Agents";
 import { ConnectionNotice, useDesktop } from "../connection";
 import { localMachine } from "../desktop/server";
+import { GuideLink } from "../help";
 import { showView } from "../history/history";
 import { focusComposer } from "../composer/focus";
 import { ConnectionDialog } from "../machines/ConnectionDialog";
@@ -128,6 +129,7 @@ function Steps({ client, machine }: { client: boolean; machine: string | null })
           <p className="text-muted">
             Three steps before a first session: a server, an agent that is ready, and a project.
           </p>
+          <GuideLink page="docs/get-started.md">Read the guide</GuideLink>
         </div>
         <Section
           number={1}

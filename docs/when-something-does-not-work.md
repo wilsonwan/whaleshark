@@ -1,0 +1,60 @@
+# When something does not work
+
+Start with the check in the app. It tries each step and says which one fails.
+
+- **Desktop:** **Settings**, then **Connections**, then the menu of the connection, then
+  **Check the connection…**.
+- **Phone:** open the connection, then **Connection help**.
+
+## The connection
+
+| You see                                                  | What it means                                      | What to do                                                                                             |
+| -------------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| **No Whaleshark server is running on this computer**     | The server is not installed, or it stopped         | Press **Install the server**. If it is installed, wait a minute and press **Try again**                |
+| **Cannot find** and a name                               | No computer has that name                          | Check the spelling, or use the address                                                                 |
+| **Connection refused**                                   | The computer is on, but SSH is not                 | [Turn on the SSH server](connect-a-computer.md#1-prepare-the-linux-computer)                           |
+| **Connection timed out**, **No route to host**           | The computer is off, asleep or on another network  | Turn it on. Away from home, use [Tailscale](connect-a-computer.md#from-outside-your-home)              |
+| **needs you to sign in**, **did not accept the sign-in** | It does not know your key                          | Press **Connect** and type the password, or [copy the key](connect-a-computer.md#3-copy-the-key) again |
+| **The host key of … has changed**                        | It is a different computer, or was installed again | See [below](#the-host-key-has-changed)                                                                 |
+| **Whaleshark is not installed on …**                     | The computer has no server                         | Press **Install the server**                                                                           |
+| **This build of the app carries no server release**      | You built this app yourself                        | [Install the server by hand](../CONTRIBUTING.md#install-the-server-from-a-checkout)                    |
+| **Not supported**                                        | The server cannot run there                        | Read the reason. See [What you need](../README.md#what-you-need)                                       |
+| **This app and the server cannot work together**         | One of them is too old                             | Update the one it names                                                                                |
+| **The server stops when you log out**                    | Linux ends your programs when you leave            | Press **Turn on lingering**                                                                            |
+
+If **Turn on lingering** needs an administrator, run this on the Linux computer, with your user name:
+
+```sh
+sudo loginctl enable-linger sam
+```
+
+## The host key has changed
+
+Each computer has a host key, so that nobody can pretend to be it. If you installed the computer
+again, a new key is normal. If you did not, do not connect, and ask the person who manages it.
+
+If you know why it changed: on the desktop, run `ssh-keygen -R 192.168.1.20` in a terminal, with
+your address. On the phone, open **Connection settings** and press **Forget host key**. Then connect
+again and compare the fingerprint.
+
+## Agents and sessions
+
+| You see                                            | What to do                                                                    |
+| -------------------------------------------------- | ----------------------------------------------------------------------------- |
+| **Start** cannot be pressed in **Getting started** | You need an agent that is ready and a project                                 |
+| **Not installed**, but you installed the agent     | Press **Check again**. If that does not help, use **Install** in Whaleshark   |
+| A session does nothing and shows a question        | The agent waits for [your answer](working-in-a-session.md#answer-the-agent)   |
+| **GitHub is not signed in on …**                   | Run `gh auth login` on that computer, then press **Check again**              |
+| **The microphone is blocked**                      | Allow the microphone in the privacy settings of your system                   |
+| **Notifications** come late or never on the phone  | Open **Settings**, then **Notifications**, and press **Allow background use** |
+
+## Report a problem
+
+1. On the desktop, choose **Help**, then **Report a problem…**. On the phone, open **Settings**, then
+   **About**, then **Report a problem**.
+2. Say what happened and what you expected.
+3. Press **Show details** to see what is added: versions, and no names or addresses.
+4. Press **Open on GitHub**, read the page, and submit it. You need a GitHub account.
+
+The report is public. Leave out names, passwords and private code. Report a security problem
+[privately](../SECURITY.md) instead.

@@ -135,6 +135,9 @@ mapping lasts 90 days and stays out of the release.
 5. Upload only `SHA256SUMS.sig` to the draft. Verify the nine assets and publish
    on the GitHub website. Without a valid signature neither the desktop app nor
    the Android app updates to the release.
+6. After the first release, replace the paragraph that starts with "There is no release to download
+   yet" in the [README](README.md#install) with a link to the
+   [Releases page](https://github.com/wilsonwan/whaleshark/releases).
 
 ## Change what a release holds
 

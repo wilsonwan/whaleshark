@@ -1,3 +1,51 @@
+# Whaleshark for the desktop
+
+## Linux
+
+The app needs x64 Linux with glibc and FUSE.
+If your system blocks user namespaces, the AppImage starts without Chromium’s sandbox.
+Settings → About and the terminal explain why. Whaleshark still refuses an explicit
+`--no-sandbox` option.
+
+Choose **Install the server** to start a systemd user service at boot and add Whaleshark
+to the applications menu. **Settings → Connections → This computer** shows both versions
+and offers an update when the app carries a newer server. Wait for working sessions to finish.
+
+To remove the app, close it and uninstall the service first.
+
+```sh
+share="${XDG_DATA_HOME:-$HOME/.local/share}"
+server="$share/whaleshark/server/current"
+"$server/node" --disable-sigusr1 "$server/lib/main.js" uninstall
+```
+
+Then delete `$share/whaleshark/`, the generated `$share/applications/whaleshark.desktop`,
+`$share/icons/hicolor/512x512/apps/whaleshark.png` and the AppImage.
+Your server data stays in `~/.whaleshark`.
+
+## Windows
+
+The app needs Windows 11 x64.
+The installer has no Windows code signature. Windows may warn you or block it.
+
+Run the installer as your normal user. It installs into your Programs folder
+(usually `%LOCALAPPDATA%\Programs\Whaleshark`) and adds a Start menu entry and
+an uninstaller. It creates no desktop shortcut. Notifications may be unavailable
+without the installed Start menu shortcut. Opening the app again focuses its window.
+
+Windows runs only the client. Add a Linux computer as a connection
+using Windows' OpenSSH Client (8.4 or later). Save to connect. Use **Settings →
+Connections** to manage them. A build that carries a server release can install
+or update the server over SSH. CI builds connect to existing servers. Projects,
+terminals and agents run on the remote machine.
+
+Close Whaleshark before reinstalling. Reinstalling the same version keeps your
+connections. Use `/S --force-run` for silent installation and launch. Avoid unattended
+replacement because installation can remove old files before the new ones are ready.
+Uninstall from **Settings → Apps → Installed apps**. To erase saved connections and
+preferences afterwards, delete `%APPDATA%\whaleshark`. A separate `--data-dir=<path>`
+identifies another instance with its own profile under `%APPDATA%\whaleshark-instances\<id>`.
+
 ## Windows SSH prompts
 
 On Windows, `pnpm --filter @whaleshark/desktop build` builds

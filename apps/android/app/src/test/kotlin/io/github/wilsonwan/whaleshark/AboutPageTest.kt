@@ -69,6 +69,8 @@ class AboutPageTest : ShellFixture() {
             assertEquals(Intent.ACTION_VIEW, it.action)
             assertEquals(REPOSITORY, it.dataString)
         }
+        press("about-guide")
+        assertEquals("$REPOSITORY/blob/main/docs/README.md", opened()?.dataString)
         assertControls()
         press("about-licence")
         awaitTag("licence-text")
