@@ -10,7 +10,8 @@ const diagnosticCharacters = 64 * 1024;
 const appTests = ":app:testDebugUnitTest";
 
 export const gradleTasks = {
-  tests: [appTests],
+  "tests-1": [appTests, "-Pwhaleshark.appTestPart=1"],
+  "tests-2": [appTests, "-Pwhaleshark.appTestPart=2"],
   lint: [
     "check",
     "assembleDebug",
@@ -112,7 +113,7 @@ export async function runAndroidChecks(
 if (import.meta.main) {
   const command = process.argv[2];
   if (command === "snapshot" || command === "added") trackCaches(command);
-  else if (command === "tests" || command === "lint" || command === "release")
-    process.exitCode = await runAndroidChecks(command);
-  else throw new Error("Expected snapshot, added, tests, lint or release.");
+  else if (command !== undefined && Object.hasOwn(gradleTasks, command))
+    process.exitCode = await runAndroidChecks(command as AndroidJob);
+  else throw new Error(`Expected snapshot, added, ${Object.keys(gradleTasks).join(", ")}.`);
 }
