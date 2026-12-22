@@ -13,7 +13,7 @@ import {
 } from "@whaleshark/protocol";
 import type { CheckOptions } from "./adapter.ts";
 import { killProcessGroup } from "./agent-process.ts";
-import { cutString } from "./item-size.ts";
+import type { TextCleaner } from "./clean-text.ts";
 import { fields, OpenCodeError, readEvents, type OpenCodeHttp } from "./opencode-http.ts";
 import { startOpenCode, type OpenCodeProgram, type PrivateServer } from "./opencode-process.ts";
 import { providerName } from "./provider-names.ts";
@@ -29,10 +29,6 @@ export class ModelRefused extends OpenCodeError {
   }
 }
 
-function label(value: string, length: number) {
-  return cutString(value, length).replace(/\p{Cc}/gu, " ");
-}
-
 export function openCodeModelId(value: unknown) {
   if (
     !fields(value) ||
@@ -46,7 +42,7 @@ export function openCodeModelId(value: unknown) {
   return modelIdSchema.safeParse(value.providerID + "/" + value.id).data;
 }
 
-function variants(rows: unknown[]) {
+function variants(rows: unknown[], clean: TextCleaner) {
   const distinct = new Map<string, string>();
   for (const value of rows) {
     if (!fields(value)) continue;
@@ -55,7 +51,7 @@ function variants(rows: unknown[]) {
     distinct.set(
       id,
       typeof value.name === "string" && value.name
-        ? label(value.name, maxThinkingLevelNameLength)
+        ? clean.line(value.name, maxThinkingLevelNameLength)
         : id[0]!.toUpperCase() + id.slice(1),
     );
     if (distinct.size === maxThinkingLevels) break;
@@ -66,7 +62,12 @@ function variants(rows: unknown[]) {
     .sort((a, b) => order(a.id) - order(b.id));
 }
 
-export function openCodeModels(rows: unknown[], initial: unknown, config: unknown) {
+export function openCodeModels(
+  rows: unknown[],
+  initial: unknown,
+  config: unknown,
+  clean: TextCleaner,
+) {
   const primary = openCodeModelId(initial);
   let preferred: unknown = fields(initial) ? initial.variant : undefined;
   if (Array.isArray(config))
@@ -88,15 +89,15 @@ export function openCodeModels(rows: unknown[], initial: unknown, config: unknow
       !Array.isArray(row.variants)
     )
       continue;
-    const thinkingLevels = variants(row.variants);
+    const thinkingLevels = variants(row.variants, clean);
     const level = (primary === id ? preferred : undefined) ?? unsetVariant;
     result.push({
       model: {
         id,
-        name: label(row.name, maxModelNameLength),
+        name: clean.line(row.name, maxModelNameLength),
         description:
           typeof row.description === "string" && row.description
-            ? label(row.description, maxModelDescriptionLength)
+            ? clean.line(row.description, maxModelDescriptionLength)
             : null,
         default: primary === id,
         thinkingLevels,
@@ -116,7 +117,11 @@ export function openCodeModels(rows: unknown[], initial: unknown, config: unknow
  * Each model with its provider's name, in the order OpenCode lists its providers, as its order of
  * models differs between runs. A provider missing from the reply comes last, by name.
  */
-export function nameProviders(models: readonly AgentModel[], reply: unknown): AgentModel[] {
+export function nameProviders(
+  models: readonly AgentModel[],
+  reply: unknown,
+  clean: TextCleaner,
+): AgentModel[] {
   const names = new Map<string, string>();
   if (fields(reply) && Array.isArray(reply.data))
     for (const row of reply.data as unknown[])
@@ -124,7 +129,7 @@ export function nameProviders(models: readonly AgentModel[], reply: unknown): Ag
         names.set(
           row.id,
           typeof row.name === "string" && row.name
-            ? label(row.name, maxModelNameLength)
+            ? clean.line(row.name, maxModelNameLength)
             : providerName(row.id),
         );
   const order = [...names.keys()];
@@ -146,11 +151,13 @@ export function nameProviders(models: readonly AgentModel[], reply: unknown): Ag
 export class OpenCodeModels {
   #http: OpenCodeHttp;
   #clock: SessionClock;
+  #clean: TextCleaner;
   #resolve!: () => void;
   #ready = new Promise<void>((resolve) => {
     this.#resolve = resolve;
   });
-  constructor(http: OpenCodeHttp, clock: SessionClock) {
+  constructor(http: OpenCodeHttp, clock: SessionClock, clean: TextCleaner) {
+    this.#clean = clean;
     this.#http = http;
     this.#clock = clock;
   }
@@ -176,7 +183,7 @@ export class OpenCodeModels {
       !(initial.data === null || fields(initial.data))
     )
       throw new OpenCodeError("OpenCode could not list its models.");
-    return openCodeModels(reply.data, initial.data, await http.get("/config"));
+    return openCodeModels(reply.data, initial.data, await http.get("/config"), this.#clean);
   }
 
   async apply(
@@ -225,7 +232,7 @@ export class OpenCodeModels {
 
 export async function listOpenCodeModels(
   program: OpenCodeProgram,
-  { env, signal }: CheckOptions,
+  { env, signal, clean }: CheckOptions,
   clock: SessionClock,
 ) {
   signal.throwIfAborted();
@@ -244,6 +251,7 @@ export async function listOpenCodeModels(
       program,
       {
         folder,
+        clean,
         sessionId: "the OpenCode model listing",
         env: { ...env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ plugins: [], policies }) },
         processes: {
@@ -266,7 +274,7 @@ export async function listOpenCodeModels(
     signal.addEventListener("abort", abort, { once: true });
     signal.throwIfAborted();
     const { http, events } = server;
-    const models = new OpenCodeModels(http, clock);
+    const models = new OpenCodeModels(http, clock, clean);
     void readEvents(
       events,
       (line) => {
@@ -278,7 +286,7 @@ export async function listOpenCodeModels(
       .catch(() => {})
       .finally(() => models.updated());
     const listed = (await models.list()).map((row) => row.model);
-    return nameProviders(listed, await http.get("/provider").catch(() => undefined));
+    return nameProviders(listed, await http.get("/provider").catch(() => undefined), clean);
   } finally {
     signal.removeEventListener("abort", abort);
     abort();

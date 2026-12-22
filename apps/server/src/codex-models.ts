@@ -15,7 +15,7 @@ import { startAgentProcess, type AgentProcess } from "./agent-process.ts";
 import { serverApp } from "./app.ts";
 import type { CodexProgram } from "./codex.ts";
 import { CodexRpc, isFields, type Fields } from "./codex-rpc.ts";
-import { cutString } from "./item-size.ts";
+import type { TextCleaner } from "./clean-text.ts";
 import type { SessionClock } from "./timeline.ts";
 
 export const initializeTimeoutMs = 10_000;
@@ -64,11 +64,11 @@ export interface CodexModel {
   audio: boolean;
 }
 
-function label(value: unknown, limit: number): string {
-  return typeof value === "string" ? cutString(value, limit).replace(/\p{Cc}/gu, " ") : "";
+function label(value: unknown, limit: number, clean: TextCleaner): string {
+  return typeof value === "string" ? clean.line(value, limit) : "";
 }
 
-export function readModel(value: unknown): CodexModel | undefined {
+export function readModel(value: unknown, clean: TextCleaner): CodexModel | undefined {
   if (!isFields(value) || value.hidden === true) return;
   const id = modelIdSchema.safeParse(value.model);
   if (!id.success) return;
@@ -100,8 +100,8 @@ export function readModel(value: unknown): CodexModel | undefined {
       ...(fastTier && { fast: true }),
       ...(audio && { audio }),
       id: id.data,
-      name: label(value.displayName, maxModelNameLength) || id.data,
-      description: label(value.description, maxModelDescriptionLength) || null,
+      name: label(value.displayName, maxModelNameLength, clean) || id.data,
+      description: label(value.description, maxModelDescriptionLength, clean) || null,
       default: value.isDefault === true,
       thinkingLevels: [...levels].map((id) => ({ id, name: names.get(id) ?? id })),
       defaultThinkingLevel: effort !== null && levels.has(effort) ? effort : null,
@@ -146,6 +146,7 @@ export function configuredModels(models: readonly CodexModel[], answer?: Fields)
 
 export async function readModels(
   request: (params: Fields) => Promise<unknown>,
+  clean: TextCleaner,
 ): Promise<CodexModel[]> {
   const models: CodexModel[] = [];
   const seen = new Set<string>();
@@ -155,7 +156,7 @@ export async function readModels(
     if (!isFields(answer) || !Array.isArray(answer.data))
       throw new Error("Codex gave an unreadable model list");
     for (const entry of answer.data) {
-      const model = readModel(entry);
+      const model = readModel(entry, clean);
       if (model) models.push(model);
       if (models.length === maxModels) return models;
     }
@@ -176,8 +177,9 @@ export async function listCodexModels(
   clock: SessionClock,
 ): Promise<AgentModel[]> {
   return isolatedCodex(program, check, clock, "models", async (rpc) => {
-    const models = await readModels((params) =>
-      rpc.request("model/list", params, requestTimeoutMs),
+    const models = await readModels(
+      (params) => rpc.request("model/list", params, requestTimeoutMs),
+      check.clean,
     );
     return configuredModels(models, await readConfig(rpc)).map((model) => model.listed);
   });
@@ -185,7 +187,7 @@ export async function listCodexModels(
 
 export async function isolatedCodex<T>(
   program: CodexProgram,
-  { env, signal }: CheckOptions,
+  { env, signal, clean }: CheckOptions,
   clock: SessionClock,
   purpose: "models" | "limits",
   work: (rpc: CodexRpc) => Promise<T>,
@@ -200,6 +202,7 @@ export async function isolatedCodex<T>(
     rpc.end();
   };
   const rpc = new CodexRpc({
+    clean,
     clock,
     write: (text) => agent?.write(text),
     unreadBytes: () => agent?.stdin.writableLength ?? 0,

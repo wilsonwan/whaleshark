@@ -425,7 +425,14 @@ test("only the complete corrected piece reaches the operation, using both origin
   );
   expect(requests).toHaveLength(1);
   expect(requests[0].text).toBe(corrected);
-  expect(Object.keys(requests[0]).sort()).toEqual(["env", "folder", "processes", "signal", "text"]);
+  expect(Object.keys(requests[0]).sort()).toEqual([
+    "clean",
+    "env",
+    "folder",
+    "processes",
+    "signal",
+    "text",
+  ]);
   expect(JSON.stringify(requests[0].env)).not.toMatch(
     /Ignore this|private-project|Vite|Wren|well shark/,
   );

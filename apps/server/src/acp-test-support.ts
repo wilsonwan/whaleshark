@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -91,6 +92,7 @@ export async function openWith(
   const drops: string[] = [];
   const raw: string[] = [];
   const session = await adapter.open({
+    clean: plainText,
     sessionId: `s${sessions.length}`,
     folder,
     mode: options.mode ?? (hooks.opening ? "auto" : hooks.permissionOption ? "ask" : "full-access"),

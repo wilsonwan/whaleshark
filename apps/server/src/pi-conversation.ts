@@ -15,8 +15,7 @@ import { PiSelection, selection, type Selection } from "./pi-models.ts";
 import { PiUsage } from "./pi-usage.ts";
 import { PiSteering } from "./pi-steering.ts";
 import type { ProcessExit } from "./agent-process.ts";
-import { cutString } from "./item-size.ts";
-import { quote } from "./log.ts";
+import { maxCleanedLength } from "./clean-text.ts";
 import { validSessionId } from "./pi-program.ts";
 import { dialog, fields, PiRpc, type Fields } from "./pi-rpc.ts";
 import { count, piError, PiTurn } from "./pi-turn.ts";
@@ -24,7 +23,7 @@ import type { SessionClock } from "./timeline.ts";
 
 type Output = Pick<
   AdapterOpenOptions,
-  "report" | "drop" | "log" | "rawLog" | "reference" | "usageSoFar"
+  "clean" | "report" | "drop" | "log" | "rawLog" | "reference" | "usageSoFar"
 > &
   Partial<Pick<AdapterOpenOptions, "model" | "thinkingLevel">>;
 interface Active {
@@ -96,7 +95,7 @@ export class PiConversation {
     this.#rpc = new PiRpc(input, clock, () => this.#fail(unanswered));
     this.#clock = clock;
     this.#dialogs = new PiDialogs(this.#rpc, clock, output);
-    this.#selection = new PiSelection(this.#rpc, (error) => this.#fail(error));
+    this.#selection = new PiSelection(this.#rpc, output.clean, (error) => this.#fail(error));
     this.#defaults = defaults;
     this.#privacy = tools?.output;
     this.#release = tools?.release;
@@ -162,6 +161,7 @@ export class PiConversation {
         () => this.#finish(active),
       ),
       turn: new PiTurn(++this.#number, {
+        clean: this.#output.clean,
         report: this.#output.report,
         log: this.#output.log,
         drop: (reason, type, toolName) => {
@@ -207,20 +207,20 @@ export class PiConversation {
       } catch (error) {
         this.#end({
           outcome: "failed",
-          error: piError(error instanceof Error ? error.message : undefined),
+          error: piError(error instanceof Error ? error.message : undefined, this.#output.clean),
         });
       }
     };
     if (this.#ready) return prompt();
     this.#rpc.send("get_state", (record) => {
-      if (!record.success) return this.#fail(piError(record.error));
+      if (!record.success) return this.#fail(piError(record.error, this.#output.clean));
       const id = fields(record.data) ? record.data.sessionId : undefined;
       if (this.#output.reference !== undefined && this.#output.reference !== id)
         return this.#fail(
           "Pi opened a different conversation. Whaleshark cannot continue it here.",
         );
       if (validSessionId(id)) this.#openedId = id;
-      this.#selection.current = selection(record.data, this.#output.drop);
+      this.#selection.current = selection(record.data, this.#output.clean, this.#output.drop);
       const activate = () => {
         if (this.#closed || this.#active !== active) return;
         this.#ready = true;
@@ -261,7 +261,8 @@ export class PiConversation {
 
   #prompt(active: Active, record: Fields) {
     if (this.#active !== active) return;
-    if (!record.success) return this.#end({ outcome: "failed", error: piError(record.error) });
+    if (!record.success)
+      return this.#end({ outcome: "failed", error: piError(record.error, this.#output.clean) });
     if (!this.#asked) {
       this.#asked = true;
       this.#rpc.send("get_state", (response) => {
@@ -273,7 +274,7 @@ export class PiConversation {
     const disposition = fields(record.data) ? record.data.disposition : undefined;
     if (disposition === "handled") return this.#end({ outcome: "done" });
     if (disposition !== "started")
-      return this.#end({ outcome: "failed", error: piError(record.error) });
+      return this.#end({ outcome: "failed", error: piError(record.error, this.#output.clean) });
     active.phase = "running";
     if (!active.observed) active.workModel = this.#selection.current?.id;
     if (active.early !== undefined) return this.#settle(active, active.early);
@@ -302,7 +303,9 @@ export class PiConversation {
     this.#rpc.send("clear_queue", (response) => {
       if (this.#active !== active) return;
       if (!response.success)
-        return this.#fail(piError(response.error, "Pi could not clear the queue."));
+        return this.#fail(
+          piError(response.error, this.#output.clean, "Pi could not clear the queue."),
+        );
       if (!active.steering.cleared(response.data)) {
         this.#end({ outcome: "interrupted" });
         this.#shutdown();
@@ -414,7 +417,7 @@ export class PiConversation {
       if (startup) this.#startupCommands = undefined;
       else this.#commandId = undefined;
       if (!record.success || !fields(record.data)) return;
-      const list = piCommands(record.data.commands, this.#output.drop);
+      const list = piCommands(record.data.commands, this.#output.clean, this.#output.drop);
       if (!list) return;
       if (this.#startupCommands) {
         this.#rpc.discard(this.#startupCommands);
@@ -470,7 +473,8 @@ export class PiConversation {
       this.#shutdown();
       return;
     }
-    this.#diagnostic = cutString(`${this.#diagnostic} ${line}`.trim(), 2000);
+    if (this.#diagnostic.length <= maxCleanedLength)
+      this.#diagnostic = `${this.#diagnostic}\n${line}`.trim();
   }
 
   line(line: string) {
@@ -521,17 +525,25 @@ export class PiConversation {
     }
     if (fields(record)) this.#dropped(record);
     const type =
-      fields(record) && typeof record.type === "string" ? quote(record.type) : "without a type";
+      fields(record) && typeof record.type === "string"
+        ? this.#output.clean.quote(record.type)
+        : "without a type";
     const tool =
-      fields(record) && typeof record.toolName === "string" ? ` for ${quote(record.toolName)}` : "";
+      fields(record) && typeof record.toolName === "string"
+        ? ` for ${this.#output.clean.quote(record.toolName)}`
+        : "";
     this.#output.drop(`a Pi record ${type}${tool}`);
   }
 
   #dropped(record: Fields) {
     this.#output.rawLog(
       JSON.stringify({
-        piDropped: typeof record.type === "string" ? cutString(record.type, 100) : "unknown",
-        toolName: typeof record.toolName === "string" ? cutString(record.toolName, 100) : undefined,
+        piDropped:
+          typeof record.type === "string" ? this.#output.clean.cut(record.type, 100) : "unknown",
+        toolName:
+          typeof record.toolName === "string"
+            ? this.#output.clean.cut(record.toolName, 100)
+            : undefined,
       }),
     );
   }
@@ -655,7 +667,7 @@ export class PiConversation {
     this.#dialogs.clear(false);
     this.#saveReference();
     if (!this.#ready && this.#diagnostic)
-      this.#end({ outcome: "failed", error: piError(this.#diagnostic) });
+      this.#end({ outcome: "failed", error: piError(this.#diagnostic, this.#output.clean) });
     if (this.#active) this.#usage.finish(this.#output.report, this.#active.workModel);
     this.close("discard");
     this.#output.report({ type: "exited", ...exit });

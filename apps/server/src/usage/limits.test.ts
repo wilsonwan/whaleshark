@@ -1,3 +1,4 @@
+import { plainText } from "../clean-text.ts";
 import { expect, test } from "vite-plus/test";
 import type { Limits } from "@whaleshark/protocol";
 import type { AgentAdapter, CheckOptions } from "../adapter.ts";
@@ -25,7 +26,8 @@ function setup(...adapters: AgentAdapter[]) {
     clock,
     adapters,
     environment: async () => ({ PATH: "/empty" }),
-    check: (adapter) => adapter.check({ env: {}, signal: new AbortController().signal }),
+    check: (adapter) =>
+      adapter.check({ clean: plainText, env: {}, signal: new AbortController().signal }),
     log: (line) => logs.push(line),
   });
   return { clock, cache, logs };

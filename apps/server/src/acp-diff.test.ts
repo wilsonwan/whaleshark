@@ -108,12 +108,12 @@ describe("hunks", () => {
     expect(shown("", "")).toEqual([]);
   });
 
-  test("a line over the limit of a string is cut, as the item would cut it", () => {
+  test("a line over the limit of a string is whole, as the item cuts it", () => {
     const long = "x".repeat(maxOtherStringLength * 2);
     const [hunk] = shown("a\n", `${long}\n`);
     const [first, second] = hunk?.lines ?? [];
     expect(first).toEqual(removed("a"));
-    expect(second?.text).toHaveLength(maxOtherStringLength);
+    expect(second?.text).toBe(long);
   });
 });
 
@@ -218,9 +218,9 @@ describe("the kind of change", () => {
     }
   });
 
-  test("a path over the limit of a string is cut", () => {
-    const change = fileChange("p".repeat(maxOtherStringLength + 5), "a\n", "b\n", "edit", log);
-    expect(change.path).toHaveLength(maxOtherStringLength);
+  test("a path over the limit of a string is whole, as the item cuts it", () => {
+    const path = "p".repeat(maxOtherStringLength + 5);
+    expect(fileChange(path, "a\n", "b\n", "edit", log).path).toBe(path);
   });
 });
 

@@ -125,6 +125,13 @@ export default defineConfig({
         },
       },
       { files: ["apps/web/**"], rules: { "react-hooks/rules-of-hooks": "error" } },
+      {
+        files: [
+          "apps/server/src/{acp,antigravity,claude-code,codex,copilot,grok,opencode,pi}{,-*}.ts",
+        ],
+        excludeFiles: ["**/*.test.ts", "**/*stand-in*", "**/*test-support*"],
+        rules: { "workspace/clean-before-cut": "error" },
+      },
     ],
     ignorePatterns: ["apps/android/**", "scripts/lint/fixtures/**"],
     options: { typeAware: true, typeCheck: true },

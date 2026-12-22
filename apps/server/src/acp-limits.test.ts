@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
@@ -42,7 +43,7 @@ function adapter() {
   return acpAdapter(usageHooks, { versions: acpVersions, locate: () => acpStandIn() });
 }
 function read(signal = new AbortController().signal) {
-  return adapter().readLimits!({ env: { HOME: home }, signal });
+  return adapter().readLimits!({ clean: plainText, env: { HOME: home }, signal });
 }
 
 test("capabilities follow hooks independently even without an installation", async () => {
@@ -63,7 +64,11 @@ test("capabilities follow hooks independently even without an installation", asy
     expect(hooks.reportsCost).toBeFalsy();
     if (current.readLimits)
       await expect(
-        current.readLimits({ env: { HOME: home }, signal: new AbortController().signal }),
+        current.readLimits({
+          clean: plainText,
+          env: { HOME: home },
+          signal: new AbortController().signal,
+        }),
       ).rejects.toThrow("Could not read the plan limits.");
   }
   await begin("acp");
@@ -221,7 +226,7 @@ test("a pre-aborted limits read never locates the program", async () => {
   const locate = vi.fn(() => acpStandIn());
   const current = acpAdapter(usageHooks, { versions: acpVersions, locate });
   await expect(
-    current.readLimits!({ env: { HOME: home }, signal: AbortSignal.abort() }),
+    current.readLimits!({ clean: plainText, env: { HOME: home }, signal: AbortSignal.abort() }),
   ).rejects.toThrow();
   expect(locate).not.toHaveBeenCalled();
 });
@@ -241,7 +246,7 @@ test("an abort before the hook returns discards a valid plan", async () => {
   );
   reply(output);
   await expect(
-    current.readLimits!({ env: { HOME: home }, signal: controller.signal }),
+    current.readLimits!({ clean: plainText, env: { HOME: home }, signal: controller.signal }),
   ).rejects.toThrow();
   expect(controller.signal.aborted).toBe(true);
   cleaned();

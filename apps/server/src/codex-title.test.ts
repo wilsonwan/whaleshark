@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
@@ -45,7 +46,14 @@ async function setup(mode = "normal") {
           .map((line) => JSON.parse(line))
       : [];
   }
-  const options = { env, signal: controller.signal, processes, folder, text: "Private question" };
+  const options = {
+    env,
+    clean: plainText,
+    signal: controller.signal,
+    processes,
+    folder,
+    text: "Private question",
+  };
   function ended() {
     expect(processes.pids.size).toBe(0);
     expect(isRunning(reports()[0].pid)).toBe(false);

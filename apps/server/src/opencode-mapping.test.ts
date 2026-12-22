@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { itemContentSchema, maxItemBytes, type Tool } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
@@ -23,6 +24,7 @@ function run() {
   const drops: string[] = [];
   const logs: string[] = [];
   const turn = new OpenCodeTurn({
+    clean: plainText,
     report(event) {
       if (event.type === "item-added" || event.type === "item-changed")
         itemContentSchema.parse(event.content);

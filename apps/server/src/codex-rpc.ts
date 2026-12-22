@@ -1,6 +1,6 @@
 import { writeSync } from "node:fs";
 import { LineSplitter } from "./agent-process.ts";
-import { cutString } from "./item-size.ts";
+import type { TextCleaner } from "./clean-text.ts";
 import type { SessionClock } from "./timeline.ts";
 
 /** In bytes of UTF-8. */
@@ -67,6 +67,7 @@ export class CodexSilentError extends Error {}
 export class CodexEndedError extends Error {}
 
 export interface CodexRpcOptions {
+  clean: TextCleaner;
   write: (text: string) => void;
   unreadBytes: () => number;
   onRequest?: (id: RpcId, method: string, params: unknown) => boolean;
@@ -326,8 +327,8 @@ export class CodexRpc {
         !Number.isSafeInteger(code) ||
         typeof error.message !== "string"
       ) {
-        pending.reject(new Error(errorText(error)));
-      } else pending.reject(new CodexAnswerError(errorText(error), code));
+        pending.reject(new Error(errorText(error, this.#options.clean)));
+      } else pending.reject(new CodexAnswerError(errorText(error, this.#options.clean), code));
       return;
     }
     pending.onResult?.(message.result);
@@ -351,9 +352,9 @@ export class CodexRpc {
   }
 }
 
-function errorText(error: unknown): string {
+function errorText(error: unknown, clean: TextCleaner): string {
   const message = isFields(error) ? error.message : undefined;
   return typeof message === "string" && /\S/u.test(message)
-    ? structuredClone(cutString(message, maxErrorLength).replace(/\p{Cc}/gu, " "))
+    ? structuredClone(clean.line(message, maxErrorLength))
     : unknownErrorText;
 }

@@ -1,20 +1,29 @@
+import { plainText } from "./clean-text.ts";
 import { expect, test } from "vite-plus/test";
 import { configuredModels, readModel, type CodexModel } from "./codex-models.ts";
 
 test("offers Fast only when Codex advertises a matching service tier", () => {
   const model = { model: "example", serviceTiers: [{ id: "priority", name: "Fast" }] };
-  expect(readModel(model)).toMatchObject({ fastTier: "priority", listed: { fast: true } });
-  expect(readModel({ model: "example", additionalSpeedTiers: ["fast"] })?.fastTier).toBe("fast");
+  expect(readModel(model, plainText)).toMatchObject({
+    fastTier: "priority",
+    listed: { fast: true },
+  });
+  expect(readModel({ model: "example", additionalSpeedTiers: ["fast"] }, plainText)?.fastTier).toBe(
+    "fast",
+  );
   expect(
-    readModel({ model: "example", serviceTiers: [{ id: "other" }] })?.listed.fast,
+    readModel({ model: "example", serviceTiers: [{ id: "other" }] }, plainText)?.listed.fast,
   ).toBeUndefined();
 });
 
 test("capitalizes Ultra and Persistent without changing their effort IDs", () => {
-  const model = readModel({
-    model: "example",
-    supportedReasoningEfforts: [{ reasoningEffort: "ultra" }, { reasoningEffort: "persistent" }],
-  });
+  const model = readModel(
+    {
+      model: "example",
+      supportedReasoningEfforts: [{ reasoningEffort: "ultra" }, { reasoningEffort: "persistent" }],
+    },
+    plainText,
+  );
   expect(model?.listed.thinkingLevels).toEqual([
     { id: "ultra", name: "Ultra" },
     { id: "persistent", name: "Persistent" },
@@ -23,17 +32,23 @@ test("capitalizes Ultra and Persistent without changing their effort IDs", () =>
 
 const efforts = (...ids: string[]) => ids.map((reasoningEffort) => ({ reasoningEffort }));
 const models = [
-  readModel({
-    model: "big",
-    isDefault: true,
-    defaultReasoningEffort: "low",
-    supportedReasoningEfforts: efforts("low", "max"),
-  }),
-  readModel({
-    model: "small",
-    defaultReasoningEffort: "medium",
-    supportedReasoningEfforts: efforts("medium"),
-  }),
+  readModel(
+    {
+      model: "big",
+      isDefault: true,
+      defaultReasoningEffort: "low",
+      supportedReasoningEfforts: efforts("low", "max"),
+    },
+    plainText,
+  ),
+  readModel(
+    {
+      model: "small",
+      defaultReasoningEffort: "medium",
+      supportedReasoningEfforts: efforts("medium"),
+    },
+    plainText,
+  ),
 ] as CodexModel[];
 const defaults = (config?: Record<string, unknown>) =>
   configuredModels(models, config && { config }).map(({ effort, listed }) => [

@@ -5,11 +5,13 @@ import realSleep from "./real-sleep.ts";
 import droppedError from "./dropped-error.ts";
 import suppressionReason from "./suppression-reason.ts";
 import { definePlugin } from "vite-plus/lint/plugins";
+import cleanBeforeCut from "./clean-before-cut.ts";
 import boundary from "../app-boundary.ts";
 export default definePlugin({
   meta: { name: "workspace" },
   rules: {
     "app-boundary": boundary,
+    "clean-before-cut": cleanBeforeCut,
     "runner-defaults": runnerDefaults,
     polling,
     "clock-assertion": clockAssertion,

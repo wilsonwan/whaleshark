@@ -5,6 +5,7 @@ import {
   type AgentVariable,
 } from "@whaleshark/protocol";
 import type { AgentEnvironment } from "./agent-environment.ts";
+import { TextCleaner } from "./clean-text.ts";
 import { GivenSecrets } from "./given-secrets.ts";
 import { Secrets, shortCredential } from "./mcp/secrets.ts";
 import { quote } from "./log.ts";
@@ -31,6 +32,7 @@ export interface AgentRunEnvironment {
   env: AgentEnvironment;
   /** The text with each secret value replaced by `[secret]`. */
   scrub: (text: string) => string;
+  clean: TextCleaner;
 }
 
 /**
@@ -43,10 +45,14 @@ export function agentEnvironment(
   variables: AgentVariablesReader | undefined,
 ): AgentRunEnvironment {
   const values = variables?.(agent);
-  if (!values) return { env: inherited, scrub: (text) => text };
+  if (!values) return withSecrets(inherited, []);
+  return withSecrets({ ...inherited, ...values.env }, values.secrets);
+}
+
+function withSecrets(env: AgentEnvironment, secrets: readonly string[]): AgentRunEnvironment {
   const held = new GivenSecrets();
-  held.addVariables(0, values.secrets);
-  return { env: { ...inherited, ...values.env }, scrub: (text) => held.scrub(text) };
+  held.addVariables(0, secrets);
+  return { env, scrub: (text) => held.scrub(text), clean: new TextCleaner(held) };
 }
 
 export class MissingSecretError extends Error {

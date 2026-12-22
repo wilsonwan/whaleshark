@@ -1,3 +1,4 @@
+import { plainText } from "../apps/server/src/clean-text.ts";
 import { checkModels, CheckFailure, Steps } from "./codex-conversation-check.ts";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -164,6 +165,7 @@ export async function checkUsage({
 }: Run) {
   const adapter = codexAdapter({ locate: installedCodex });
   const options = {
+    clean: plainText,
     env: env as Record<string, string>,
     signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
   };

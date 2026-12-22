@@ -17,6 +17,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -316,14 +317,25 @@ private fun SlimText(text: String) {
     )
 }
 
-/** Fades what stands behind the open message box, which closes when the person taps there. */
+/**
+ * Fades what stands behind the open message box out toward it. The box closes when the person taps
+ * there.
+ */
 @Composable
 private fun Shade(shown: Boolean, close: () -> Unit) {
-    val alpha by animateFloatAsState(if (shown) SHADE else 0f)
+    val alpha by animateFloatAsState(if (shown) 1f else 0f)
     val color = MaterialTheme.colorScheme.surfaceBright
     Box(
         Modifier.fillMaxSize()
-            .drawBehind { drawRect(color, alpha = alpha) }
+            .drawBehind {
+                drawRect(
+                    Brush.verticalGradient(
+                        0f to color.copy(alpha = LIGHTEST_SHADE),
+                        SHADE_END to color,
+                    ),
+                    alpha = alpha,
+                )
+            }
             .then(
                 if (shown)
                     Modifier.testTag("shade").pointerInput(Unit) {
@@ -334,7 +346,8 @@ private fun Shade(shown: Boolean, close: () -> Unit) {
     )
 }
 
-private const val SHADE = 0.65f
+private const val LIGHTEST_SHADE = 0.1f
+private const val SHADE_END = 0.95f
 
 @Composable
 private fun FilterChips(

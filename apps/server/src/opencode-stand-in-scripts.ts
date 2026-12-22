@@ -479,7 +479,7 @@ export class OpenCodeScripts {
         await this.#send("session.step.ended", step, 3);
         const assistant = { type: "assistant", time, content: [], model, ...usage };
         if (arg === "replay" || arg === "idle") {
-          this.#continuing = true;
+          this.#continuing = arg === "replay";
           this.#messages = [
             ...(arg === "idle"
               ? [

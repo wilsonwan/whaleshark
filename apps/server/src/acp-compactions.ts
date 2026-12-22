@@ -2,7 +2,6 @@ import { maxCompactionErrorLength, type ItemContent } from "@whaleshark/protocol
 import { readId } from "./acp-answers.ts";
 import type { AcpMappingSink } from "./acp-mapping.ts";
 import type { Fields } from "./acp-updates.ts";
-import { cutString } from "./item-size.ts";
 
 type Content = Extract<ItemContent, { kind: "compaction" }>;
 type Entry = { key: string; content: Content; error?: string };
@@ -73,9 +72,7 @@ export class AcpCompactions {
       update.error === null
         ? undefined
         : typeof update.error === "string"
-          ? cutString(update.error, maxCompactionErrorLength)
-              .replace(/\p{Cc}/gu, " ")
-              .trim()
+          ? this.#sink.clean.line(update.error, maxCompactionErrorLength).trim()
           : previous?.error;
     const content: Content = {
       kind: "compaction",

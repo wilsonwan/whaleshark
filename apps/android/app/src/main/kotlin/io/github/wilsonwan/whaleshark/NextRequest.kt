@@ -64,15 +64,47 @@ private fun HomeSource.waitingSessions(): List<Waiting> {
     }
 }
 
+/** The request in another session that waits longest after the one shown. */
+internal class NextRequest(
+    private val key: Any,
+    val count: Int,
+    private val here: Boolean,
+    private val compact: Boolean,
+    val enabled: Boolean,
+    val open: () -> Unit,
+) {
+    val waiting: String
+        get() {
+            val noun = if (count == 1) "session" else "sessions"
+            return if (here) "$count other $noun waiting" else "$count $noun waiting"
+        }
+
+    val action
+        get() =
+            HeaderAction(key) { shape ->
+                NextRequestButton(shape, this, labelled = !here && !compact)
+            }
+
+    val entry
+        get() =
+            MenuEntry(
+                "Next request · $waiting",
+                LineIcons.needsYou,
+                enabled = enabled,
+                tag = "next-request",
+                act = open,
+            )
+}
+
 @Composable
-internal fun nextRequestAction(
+internal fun nextRequest(
     sources: List<HomeSource>,
     current: Machine?,
     session: String?,
     shell: Shell,
     compact: Boolean = false,
     open: (Machine, String) -> Unit,
-): HeaderAction? {
+): NextRequest? {
     val waiting = mutableListOf<Waiting>()
     for (source in sources) {
         val requests = key(source.id) { source.waitingSessions() }
@@ -86,38 +118,28 @@ internal fun nextRequestAction(
     val next = waiting[(index + 1) % waiting.size]
     fun answering() =
         current?.sessions?.composer?.takeIf { it.id == session }?.request?.busy == true
-    return HeaderAction(next) { shape ->
-        NextRequestButton(
-            shape,
-            others,
-            here = session != null,
-            labelled = session == null && !compact,
-            enabled = !answering(),
-        ) {
-            if (!answering() && (here == null || here.resolve(shell) != null))
-                next.resolve(shell)?.let { open(it, next.id) }
-        }
+    return NextRequest(next, others, session != null, compact, !answering()) {
+        if (!answering() && (here == null || here.resolve(shell) != null))
+            next.resolve(shell)?.let { open(it, next.id) }
     }
 }
 
 @Composable
 private fun NextRequestButton(
     shape: Shape,
-    count: Int,
-    here: Boolean,
+    next: NextRequest,
     labelled: Boolean,
-    enabled: Boolean,
-    open: () -> Unit,
 ) {
+    val count = next.count
+    val enabled = next.enabled
     val colors = LocalWhalesharkColors.current
     HeaderSurface(
-        open,
+        next.open,
         Modifier.sizeIn(minHeight = touchTarget, minWidth = touchTarget),
         Modifier.testTag("next-request").semantics {
             role = Role.Button
             if (!labelled) contentDescription = "Next request"
-            val noun = if (count == 1) "session" else "sessions"
-            stateDescription = if (here) "$count other $noun waiting" else "$count $noun waiting"
+            stateDescription = next.waiting
         },
         enabled = enabled,
         shape = shape,

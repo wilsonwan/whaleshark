@@ -12,11 +12,11 @@ class SessionChangesTest : ShellFixture() {
         compose.waitForIdle()
     }
 
-    private fun TestScope.openFiles() {
+    private fun TestScope.openFiles(entry: String = "session-changes") {
         tap("session-s1")
         settle()
         tap("menu-New session")
-        tap("session-files")
+        tap(entry)
         settle()
     }
 
@@ -56,6 +56,18 @@ class SessionChangesTest : ShellFixture() {
         tag("entry-7").assert(hasContentDescription("image.PNG, New · 13 B"))
         tag("entry-1").assert(hasContentDescription("many, Folder"))
         assertEquals(1, fake.params("git.status").size)
+    }
+
+    @Test
+    fun filesInTheMenuOpensAllFiles() = runTest {
+        val fake = openList()
+        fake.files.status = fake.files.status(fake.files.changed("docs/note"))
+        openFiles("session-files")
+        tag("tab-all-files").assertIsSelected()
+        awaitTag("entry-0")
+        tap("tab-changes")
+        settle()
+        tag("change-0").assertExists()
     }
 
     @Test

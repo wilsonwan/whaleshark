@@ -10,12 +10,13 @@ import {
   type Tool,
   type ToolStatus,
 } from "@whaleshark/protocol";
-import { cutString, fitContent } from "./item-size.ts";
+import type { TextCleaner } from "./clean-text.ts";
 import { todoWritePlan } from "./plan.ts";
 
 export const claudeCodeAuthor = "Claude Code";
 
 export interface MappingSink {
+  clean: TextCleaner;
   clock?: SessionClock;
   inTurn?(): boolean;
   usageSoFar?: UsageSoFar;
@@ -112,7 +113,7 @@ export class ClaudeCodeMapping {
 
   constructor(sink: MappingSink) {
     this.#sink = sink;
-    this.tasks = new ClaudeCodeTasks((event) => sink.report(event), sink.clock);
+    this.tasks = new ClaudeCodeTasks((event) => sink.report(event), sink.clean, sink.clock);
     this.#usage = new ClaudeCodeUsage(sink.usageSoFar);
   }
 
@@ -297,7 +298,7 @@ export class ClaudeCodeMapping {
       return this.#sink.drop("a message start without a usable message");
     }
     const state = this.#state(id);
-    state.model = modelName(started.model) ?? state.model;
+    state.model = modelName(started.model, this.#sink.clean) ?? state.model;
     this.#streamingMessage = id;
   }
 
@@ -362,7 +363,7 @@ export class ClaudeCodeMapping {
       return this.#sink.drop("an assistant message that does not match its schema");
     }
     const state = this.#state(id);
-    state.model ??= modelName(inner.model);
+    state.model ??= modelName(inner.model, this.#sink.clean);
     for (const block of inner.content as unknown[]) this.#assistantBlock(id, state, block);
     this.#forgetWhenComplete(id, state);
   }
@@ -411,7 +412,7 @@ export class ClaudeCodeMapping {
     const input = isObject(block.input) ? block.input : {};
     const call: ToolCall = {
       name: block.name,
-      tool: fitTool(startTool(block.name, input)),
+      tool: fitTool(startTool(block.name, input, this.#sink.clean), this.#sink.clean),
       finished: false,
     };
     this.#tools.set(id, call);
@@ -463,7 +464,7 @@ export class ClaudeCodeMapping {
     const applied = stopped
       ? { tool: call.tool, mismatch: false }
       : applyResult(call, text, failed ? undefined : structured);
-    call.tool = fitTool(applied.tool);
+    call.tool = fitTool(applied.tool, this.#sink.clean);
     call.finished = true;
     const refused = failed && this.#refused.has(id);
     this.#finishTool(
@@ -519,7 +520,7 @@ export class ClaudeCodeMapping {
     if (message.compact_result === "failed") {
       const error =
         typeof message.compact_error === "string" && /\S/u.test(message.compact_error)
-          ? cutString(message.compact_error, maxCompactionErrorLength)
+          ? this.#sink.clean.cut(message.compact_error, maxCompactionErrorLength)
           : compactionFailedText;
       return this.#endCompaction("failed", { error }, this.#openTrigger());
     }
@@ -591,6 +592,7 @@ export class ClaudeCodeMapping {
     if (call.finished) return;
     call.tool = fitTool(
       "output" in call.tool ? { ...call.tool, output: message.message } : call.tool,
+      this.#sink.clean,
     );
     call.finished = true;
     this.#finishTool(id, call, "declined", message.message);
@@ -651,9 +653,9 @@ function absent(value: unknown): boolean {
 const messageId = boundedId;
 const toolId = boundedId;
 
-function modelName(value: unknown): string | null {
+function modelName(value: unknown, clean: TextCleaner): string | null {
   return typeof value === "string" && value !== "" && value !== syntheticModel
-    ? cutString(value)
+    ? clean.cut(value)
     : null;
 }
 
@@ -693,8 +695,8 @@ function toolContent(tool: Tool, status: ToolStatus): ItemContent {
   return { kind: "tool", tool, status, duration: null };
 }
 
-function fitTool(tool: Tool): Tool {
-  const fitted = fitContent(toolContent(tool, "running")).content;
+function fitTool(tool: Tool, clean: TextCleaner): Tool {
+  const fitted = clean.fit(toolContent(tool, "running"));
   return fitted.kind === "tool" ? fitted.tool : tool;
 }
 
@@ -714,7 +716,7 @@ function resultText(content: unknown): string {
   return parts.join("\n");
 }
 
-function startTool(name: string, input: Fields): Tool {
+function startTool(name: string, input: Fields, clean: TextCleaner): Tool {
   const output = { output: null, outputTruncated: false };
   switch (name) {
     case "Bash":
@@ -753,7 +755,7 @@ function startTool(name: string, input: Fields): Tool {
       return {
         kind: "other",
         name,
-        summary: summarise(input),
+        summary: summarise(input, clean),
         input: JSON.stringify(input),
         ...output,
       };
@@ -767,11 +769,11 @@ function inputLines(input: Fields): { first: number; last: number } | null {
   return { first: offset as number, last: (offset as number) + (limit as number) - 1 };
 }
 
-function summarise(input: Fields): string | null {
+function summarise(input: Fields, clean: TextCleaner): string | null {
   for (const field of summaryFields) {
     const value = input[field];
     if (typeof value !== "string" || !/\S/u.test(value)) continue;
-    const trimmed = value.trimStart();
+    const trimmed = clean.whole(value).trimStart();
     const newline = trimmed.search(/[\r\n]/u);
     const line = newline === -1 ? trimmed : trimmed.slice(0, newline);
     return Array.from(line.slice(0, maxSummaryLength * 2))
