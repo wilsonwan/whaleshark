@@ -231,7 +231,7 @@ class LetInTest : ShellFixture() {
         val command = takesOnlyTheOneTimeKey()
         paste(code())
         awaitTitle("Connecting to studio")
-        compose.waitUntil(10000) { command.sent.endsWith("\n") }
+        compose.waitUntil(10000) { compose.runOnIdle { command.sent.endsWith("\n") } }
         command.say("waiting")
         awaitTitle("Waiting for you to let this phone in on studio")
         val keys = shell.keys
