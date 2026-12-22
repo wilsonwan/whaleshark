@@ -73,6 +73,7 @@ import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
 import { Pages, type PageStorage } from "./pages/pages.ts";
 import type { PageInput } from "./tools/show-page.ts";
+import { cleanIssue, cleanPull } from "./link-text.ts";
 import { GivenSecrets, maxGivenSecrets, secretMark, type ScrubOptions } from "./given-secrets.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
@@ -4511,8 +4512,9 @@ export class Sessions implements ToolSessions {
   }
   /** Stores a pull request with what its watch saw, in one change. */
   saveWatched(session: string, link: NewPullLink, id: number, watch: Watch) {
+    const { secrets } = this.#get(session);
     inTransaction(this.#options.db, () => {
-      this.#store.links.savePull(session, link, "update");
+      this.#store.links.savePull(session, cleanPull(link, secrets), "update");
       saveWatch(this.#options.db, id, watch);
     });
     this.publishLinks(session);
@@ -4522,7 +4524,7 @@ export class Sessions implements ToolSessions {
     changes: { pulls?: readonly NewPullLink[]; issues?: readonly NewIssueLink[] },
     mode: LinkMode,
   ) {
-    this.#get(session);
+    const { secrets } = this.#get(session);
     const { db } = this.#options;
     const { links } = this.#store;
     const { pulls = [], issues = [] } = changes;
@@ -4530,7 +4532,7 @@ export class Sessions implements ToolSessions {
     const ended: number[] = [];
     inTransaction(db, () => {
       for (const pull of pulls) {
-        const id = links.savePull(session, pull, mode);
+        const id = links.savePull(session, cleanPull(pull, secrets), mode);
         if (id === undefined) continue;
         saved.push(id);
         const watch = getWatch(db, id);
@@ -4543,7 +4545,7 @@ export class Sessions implements ToolSessions {
         }
         saveWatch(db, id, watch);
       }
-      for (const issue of issues) links.saveIssue(session, issue, mode);
+      for (const issue of issues) links.saveIssue(session, cleanIssue(issue, secrets), mode);
     });
     this.onPullsSaved?.(session, saved, ended);
     this.publishLinks(session);

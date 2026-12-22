@@ -72,7 +72,6 @@ interface Options {
 type ToolTarget = Pick<ParsedParams<"forge.createIssue">, "repository" | "login"> & {
   target: { session: string };
   tool: ToolWrite;
-  clean: (pull: PullRequest) => PullRequest;
 };
 type Generate = ParsedParams<"pullRequests.generate">;
 type Proposal = Result<"pullRequests.generate">;
@@ -84,7 +83,6 @@ const refreshIntervalMs = 15_000;
 const priority = { turn: 0, client: 1, force: 2, change: 3, push: 4, publish: 5 };
 type Reason = keyof typeof priority;
 
-type LinkFilter = { clean: ToolTarget["clean"]; scrub: ToolWrite["scrub"] };
 interface Refreshed {
   reading: Reading;
   problems: LinkProblem[];
@@ -96,10 +94,9 @@ interface Refresh {
   ended: "all" | Set<string>;
   recovery?: Recovery;
   replaced?: boolean;
-  filter?: LinkFilter;
   next?: Refresh;
 }
-type RefreshOptions = Partial<Pick<Refresh, "ended" | "recovery" | "filter">>;
+type RefreshOptions = Partial<Pick<Refresh, "ended" | "recovery">>;
 type Status = Awaited<ReturnType<typeof readStatus>>["repository"];
 type Wanted = LinkKey & {
   kind?: LinkKind;
@@ -202,17 +199,14 @@ export class PullRequests {
   }
 
   #schedule(session: string, reason: Reason, options: RefreshOptions = {}) {
-    const { ended = new Set(), recovery, filter } = options;
+    const { ended = new Set(), recovery } = options;
     const current = this.#running.get(session);
     if (current?.next) {
       const { next } = current;
       if (priority[reason] > priority[next.reason]) next.reason = reason;
       next.ended =
         ended === "all" || next.ended === "all" ? "all" : new Set([...next.ended, ...ended]);
-      if (reason === "publish" || filter) {
-        next.recovery = recovery;
-        next.filter = filter;
-      }
+      if (reason === "publish") next.recovery = recovery;
       return next.result;
     }
     const run = async () => {
@@ -229,7 +223,6 @@ export class PullRequests {
       reason,
       ended,
       recovery,
-      filter,
       result: current ? current.result.then(run, run) : Promise.resolve().then(run),
     };
     if (current) current.next = refresh;
@@ -338,13 +331,13 @@ export class PullRequests {
     key: LinkKey,
     linkedBy: string,
     request: ForgeRequest,
-    options: { kind?: LinkKind; clean?: ToolTarget["clean"] } = {},
+    kind?: LinkKind,
   ): Promise<ItemReading> {
     const [reading] = await forge.readItems([key], request);
     request.signal.throwIfAborted();
     if (!reading || reading instanceof MethodError)
       throw reading ?? new MethodError(errorCode.notFound, "Missing item.");
-    if (options.kind && reading.kind !== options.kind)
+    if (kind && reading.kind !== kind)
       throw new MethodError(
         errorCode.notFound,
         `#${key.number} is ${reading.kind === "issue" ? "an issue" : "a pull request"}.`,
@@ -356,12 +349,10 @@ export class PullRequests {
       sessions.saveLinks(session, { issues: [newIssue(wanted, reading.issue, now)] }, "named");
       return reading;
     }
-    sessions.saveLinks(session, { pulls: [newPull(wanted, reading, now, options.clean)] }, "named");
-    await this.#linkLayers(session, [{ key, reading }], request, options.clean).catch(
-      (error: unknown) => {
-        if (!(error instanceof MethodError)) throw error;
-      },
-    );
+    sessions.saveLinks(session, { pulls: [newPull(wanted, reading, now)] }, "named");
+    await this.#linkLayers(session, [{ key, reading }], request).catch((error: unknown) => {
+      if (!(error instanceof MethodError)) throw error;
+    });
     return reading;
   }
 
@@ -370,7 +361,6 @@ export class PullRequests {
     session: string,
     readings: { key: LinkKey; reading: ItemReading }[],
     request: ForgeRequest,
-    clean?: ToolTarget["clean"],
   ) {
     const { sessions, forges, clock } = this.#options;
     const layers = new Map<string, LinkKey>();
@@ -387,16 +377,11 @@ export class PullRequests {
       linkedBy: "stack",
       linkedAt: clock.now(),
     }));
-    const { pulls } = await this.#readWanted(forges, wanted, request, clean);
+    const { pulls } = await this.#readWanted(forges, wanted, request);
     if (pulls.length) sessions.saveLinks(session, { pulls }, "found");
   }
 
-  async #readWanted(
-    forges: Forges,
-    wanted: Wanted[],
-    request: ForgeRequest,
-    clean?: ToolTarget["clean"],
-  ) {
+  async #readWanted(forges: Forges, wanted: Wanted[], request: ForgeRequest) {
     const now = () => this.#options.clock.now();
     const pulls: NewPullLink[] = [];
     const issues: ReturnType<typeof newIssue>[] = [];
@@ -412,7 +397,7 @@ export class PullRequests {
           if (item.kind && item.kind !== reading.kind)
             throw new MethodError(errorCode.notFound, "The forge has another item there.");
           if (reading.kind === "issue") issues.push(newIssue(item, reading.issue, now()));
-          else pulls.push(newPull(item, reading, now(), clean));
+          else pulls.push(newPull(item, reading, now()));
           readings.push({ key: item, reading });
         } catch (error) {
           if (!(error instanceof MethodError)) throw error;
@@ -443,14 +428,10 @@ export class PullRequests {
     const number = "number" in item ? item.number : input.number!;
     const key = { forge: item.forge.id, repository: item.repository, number };
     params.tool.checkSecrets(key);
-    const { clean, tool } = params;
-    const reading = await this.#linkNamed(session, item.forge, key, "tool", request, {
-      kind,
-      clean,
-    });
+    const { tool } = params;
+    const reading = await this.#linkNamed(session, item.forge, key, "tool", request, kind);
     request.signal.throwIfAborted();
-    const { title, state } =
-      reading.kind === "issue" ? reading.issue : { ...reading.pull, ...clean(reading.pull) };
+    const { title, state } = reading.kind === "issue" ? reading.issue : reading.pull;
     return { number, title: tool.scrub(title), state, linkedBy: "tool" };
   }
 
@@ -513,11 +494,11 @@ export class PullRequests {
   ) {
     const { session } = params.target;
     const now = this.#options.clock.now();
-    const pullRequest = { ...params.clean(pull), linkedBy: "branch", checkedAt: now };
+    const pullRequest = { ...pull, linkedBy: "branch", checkedAt: now };
     this.#keep(session, { forge, repository, linkedAt: now, pullRequest });
     const running = this.#running.get(session);
     if (running) running.replaced = true;
-    this.after(session, "change", { filter: { clean: params.clean, scrub: params.tool.scrub } });
+    this.after(session, "change");
     return pullRequest;
   }
 
@@ -635,7 +616,6 @@ export class PullRequests {
     if (recent(this.#last.get(session))) return [];
     const problems: LinkProblem[] = [];
     const read = forges.request(location.folders);
-    read.scrub = refresh.filter?.scrub;
     const found = await this.#find(session, refresh, scene, read).catch((error: unknown) => {
       if (!(error instanceof MethodError)) throw error;
       problems.push({ error });
@@ -686,8 +666,7 @@ export class PullRequests {
     }
     try {
       if (known) this.onRefresh?.(session);
-      const clean = refresh.filter?.clean;
-      const answers = await this.#readWanted(forges, wanted, read, clean);
+      const answers = await this.#readWanted(forges, wanted, read);
       read.signal.throwIfAborted();
       if (refresh.replaced) return [];
       const { pulls, issues, readings } = answers;
@@ -708,7 +687,7 @@ export class PullRequests {
         const problem = answers.problems.find(({ item }) => item === from);
         if (!problem || problem.error.code === errorCode.notFound) links.startedFromLinked(session);
       }
-      await this.#linkLayers(session, readings, read, clean);
+      await this.#linkLayers(session, readings, read);
       problems.push(...answers.problems.filter(({ item }) => item !== from));
       if (!pulls.length && !issues.length && problems[0]) throw problems[0].error;
       return problems;

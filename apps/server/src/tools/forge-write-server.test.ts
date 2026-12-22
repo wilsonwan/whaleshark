@@ -312,13 +312,18 @@ test("an explicit link adds to a pending lookup, and both are read again by numb
   expect(peer.events.slice(from).filter((event) => event.name === "directory.changed")).toEqual([]);
 });
 
-test("given secrets stay out of writes, the link, the timeline, storage and logs", async () => {
-  const { server, peer, session, gh, send, finish, replies, result, get } = await scene();
+async function linkedWithSecret() {
+  const h = await scene();
+  const { server, peer, session, gh, send, finish, replies } = h;
   const given = "private-test-value-373";
   gh.answer(none, {
     ...replies,
     Pull: detail({ ...pull, title: given }),
     [pulls + "/42"]: { json: { ...linked, title: given } },
+    "repos/acme/widget/issues/7": {
+      json: { number: 7, title: "Rotate " + given, html_url: null, state: "open" },
+    },
+    Watch: watchState([], { title: given }),
   });
   await send("private");
   const [request] = await waitForOpenRequests(peer, session);
@@ -328,6 +333,19 @@ test("given secrets stay out of writes, the link, the timeline, storage and logs
     answer: { kind: "secret", value: given },
   });
   await finish();
+  await vi.waitFor(
+    () =>
+      expect(server.stdout() + server.stderr()).toMatch(
+        /pullRequests\.refresh on session \S+ \(turn\) ended with ok/,
+      ),
+    { timeout: 15000 },
+  );
+  const links = () => peer.client.call("links.list", { session });
+  return { ...h, given, links };
+}
+
+test("given secrets stay out of writes, the link, the timeline, storage and logs", async () => {
+  const { server, peer, session, gh, given, result, get } = await linkedWithSecret();
   expect(changes(gh)).toEqual([]);
   expect(result("pull_request_link")).toContain("[secret]");
   expect((await get())?.title).toBe("[secret]");
@@ -341,6 +359,43 @@ test("given secrets stay out of writes, the link, the timeline, storage and logs
     if (file.isFile())
       expect(readFileSync(join(file.parentPath, file.name)).includes(given)).toBe(false);
   }
+});
+
+test("a forced refresh keeps a linked title clean and reports no change", async () => {
+  const { peer, session, get } = await linkedWithSecret();
+  const from = peer.events.length;
+  const before = (await get())!;
+  await peer.client.call("pullRequests.refresh", { session, force: true });
+  const after = (await get())!;
+  expect(after.checkedAt).toBeGreaterThan(before.checkedAt);
+  expect(after.title).toBe("[secret]");
+  expect(peer.events.slice(from).filter((event) => event.name === "directory.changed")).toEqual([]);
+});
+
+test("a linked issue has a clean title when it is linked and when it is read again", async () => {
+  const { peer, session, links, result } = await linkedWithSecret();
+  expect(result("issue_link")).toContain('"title":"Rotate [secret]"');
+  const [before] = (await links()).issues;
+  expect(before).toMatchObject({ number: 7, title: "Rotate [secret]" });
+  await peer.client.call("links.refresh", { session, force: true });
+  const [after] = (await links()).issues;
+  expect(after!.checkedAt).toBeGreaterThan(before!.checkedAt);
+  expect(after!.title).toBe("Rotate [secret]");
+});
+
+test("a watch keeps the title of its pull request clean", async () => {
+  const { peer, session, get } = await linkedWithSecret();
+  const { checkedAt } = (await get())!;
+  await peer.client.call("pullRequests.watch", {
+    session,
+    repository: { ...repository, forge: "github" },
+    number: 42,
+    on: true,
+  });
+  await vi.waitFor(async () => expect((await get())!.checkedAt).toBeGreaterThan(checkedAt), {
+    timeout: 15000,
+  });
+  expect((await get())!.title).toBe("[secret]");
 });
 
 test("merge checks the branch after the last account lookup", async () => {
