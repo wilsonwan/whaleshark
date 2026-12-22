@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { keyLimit, signatureLimit, verify } from "../apps/desktop/src/update/signature.ts";
@@ -9,6 +9,19 @@ import { androidVersionCode } from "./release-version.ts";
 import { testSignature } from "./test-release-signature.ts";
 
 const version = "1.2.3";
+
+/** The DER header of an Ed25519 private key, from RFC 8410. The 32 bytes of the seed follow it. */
+const ed25519Pkcs8Prefix = Buffer.from("302e020100300506032b657004220420", "hex");
+
+function exampleKey(name: string) {
+  const seed = createHash("sha256").update(`Whaleshark example key, not for releases: ${name}`);
+  const privateKey = createPrivateKey({
+    key: Buffer.concat([ed25519Pkcs8Prefix, seed.digest()]),
+    format: "der",
+    type: "pkcs8",
+  });
+  return { privateKey, publicKey: createPublicKey(privateKey) };
+}
 
 const apk = payload(version).find((file) => file.group === "android")!.name;
 
@@ -108,7 +121,11 @@ function lists() {
     ["over the size limit", fill(good, limits.sums + 1, entry)],
   ];
   return cases.map(([name, sums]) => {
-    const { keyText, armour } = testSignature(Buffer.from(sums, "latin1"));
+    const { keyText, armour } = testSignature(
+      Buffer.from(sums, "latin1"),
+      "stable",
+      exampleKey(`list ${name}`),
+    );
     const files = read(sums);
     return { name, sums, key: keyText, signature: armour(), files, apk: files?.[apk] ?? null };
   });
@@ -122,8 +139,8 @@ function nightlySignatures() {
     .map(({ name }) => `${createHash("sha256").update(name).digest("hex")}  ${name}\n`)
     .join("");
   const message = Buffer.from(sums, "latin1");
-  const own = testSignature(message, "nightly");
-  const stable = testSignature(message, "stable");
+  const own = testSignature(message, "nightly", exampleKey("nightly"));
+  const stable = testSignature(message, "stable", exampleKey("stable"));
   const cases: [name: string, kind: ReleaseKind, signature: string, key: string][] = [
     ["nightly", "nightly", own.armour(), own.keyText],
     [
@@ -225,7 +242,12 @@ function nightlyOrder() {
 export function updateExamples() {
   const [{ sums }] = lists();
   const message = Buffer.from(sums, "latin1");
-  const { keyText, armour, field, signature, blob } = testSignature(message);
+  const { keyText, armour, field, signature, blob } = testSignature(
+    message,
+    "stable",
+    exampleKey("stable"),
+  );
+  const other = testSignature(message, "stable", exampleKey("other"));
   const good = armour();
   const inner = (type: string, bytes: Buffer, extra = "") =>
     field(Buffer.concat([field(type), field(bytes), Buffer.from(extra)]));
@@ -238,8 +260,8 @@ export function updateExamples() {
     ["key without a newline", good, keyText.trimEnd()],
     ["altered list", good, keyText, sums.replace("a", "b")],
     ["longer list", good, keyText, sums + "\n"],
-    ["wrong key", good, testSignature(message).keyText],
-    ["signed by another key", testSignature(message).armour()],
+    ["wrong key", good, other.keyText],
+    ["signed by another key", other.armour()],
     ["wrong namespace", armour({ namespace: field("other") })],
     ["wrong magic", armour({ magic: Buffer.from("SSHSIg") })],
     ["wrong version", armour({ version: Buffer.from([0, 0, 0, 2]) })],
