@@ -4,8 +4,9 @@ import { cx } from "../ui/classes";
 
 export interface ResizeHandleProps {
   label: string;
-  /** The orientation of the line the handle sits on. */
+  /** The orientation of the gap the handle fills. */
   orientation: "vertical" | "horizontal";
+  /** The side of the pane it resizes. At a leading edge it fills the gap in front of the sheet. */
   edge?: "leading" | "trailing";
   value: number;
   min: number;
@@ -119,9 +120,8 @@ export function ResizeHandle({
         onKeyDown={onKeyDown}
         className={cx(
           "absolute touch-none outline-offset-0",
-          vertical
-            ? "inset-y-0 -left-[3px] w-[6px] cursor-col-resize"
-            : "inset-x-0 -top-[3px] h-[6px] cursor-row-resize",
+          vertical ? "inset-y-0 w-2 cursor-col-resize" : "inset-x-0 h-2 cursor-row-resize",
+          edge === "leading" ? (vertical ? "left-0" : "top-0") : vertical ? "-left-1" : "-top-1",
         )}
       />
     </div>

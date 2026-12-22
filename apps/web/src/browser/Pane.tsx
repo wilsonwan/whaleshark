@@ -292,7 +292,7 @@ export function Pane({
         ) : (
           children
         ))}
-      <div ref={body} className="min-h-0 flex-1" />
+      <div ref={body} className="mx-2 mb-2 min-h-0 flex-1" />
     </div>
   );
 }

@@ -195,7 +195,7 @@ export function BranchMenu({ session }: { session: Session }) {
       trigger={
         <Button
           ref={trigger}
-          className="max-w-[40%]"
+          className="max-w-[40%] px-2! font-normal! text-muted! not-hover:not-data-popup-open:bg-transparent!"
           icon={<GitBranch />}
           aria-label={"Branch " + plainText(branch)}
           title={plainText(branch)}

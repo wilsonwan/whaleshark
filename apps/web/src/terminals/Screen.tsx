@@ -322,7 +322,7 @@ export default function Screen({
           {plainText(message)} <Button onClick={() => retry((n) => n + 1)}>Try again</Button>
         </p>
       ) : null}
-      <div className="relative min-h-0 flex-1 overflow-auto">
+      <div className="relative mx-2 mt-1 mb-2 min-h-0 flex-1 overflow-auto">
         <div data-cursor="" className="bg-accent-soft text-accent" />
         <div
           ref={element}

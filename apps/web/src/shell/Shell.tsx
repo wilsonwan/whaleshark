@@ -1,11 +1,9 @@
-import { ProjectIcon } from "../projects/ProjectIcon";
-import { ForgePath } from "../forge/ForgePath";
+import { ForgeTitle } from "../forge/ForgeTitle";
 import { UsageWorkspace } from "../usage/UsageWorkspace";
 import { overlayOpen } from "./overlays";
 import { arrangementFor, setToolsWidthFor } from "./tool-tabs";
 import { setToolsWide, useToolsWide } from "./tools-wide";
 import { Forge } from "../forge/Forge";
-import { PullRequestChip } from "../sessions/PullRequestChip";
 import { SchedulesView } from "../schedules/SchedulesView";
 import { UpdateNotice } from "../update/Updates";
 import { TerminalPane } from "../terminals/TerminalPane";
@@ -55,6 +53,7 @@ import {
   toolsWidths,
   useLayout,
 } from "../layout/layout";
+import { PageTitle, useHeaderPlaces } from "./PageHeader";
 import { NewSessionView } from "../new-session/NewSessionView";
 import { NextRequest } from "../requests/NextRequest";
 import {
@@ -165,6 +164,9 @@ function TopBar({
   );
 }
 
+/** The space between two sheets, in pixels. */
+const sheetGap = 8;
+
 /** Below this window width, in pixels, the tools pane lies over the conversation. */
 const overlayBelowWidth = 1000;
 
@@ -176,6 +178,7 @@ function Region({
   axis,
   size,
   className,
+  sheet = false,
   fill = false,
   children,
 }: {
@@ -186,19 +189,22 @@ function Region({
   axis: "width" | "height";
   size: number;
   className?: string;
+  /** Lies as a sheet of its own, with the gap to its neighbour in front of it. */
+  sheet?: boolean;
   /** Takes all the room its row leaves. */
   fill?: boolean;
   children: ReactNode;
 }) {
   const animating = usePanelTransition(shown);
   const wide = axis === "width";
+  const room = sheet ? size + sheetGap : size;
   return (
     <Tag
       data-region={region}
       aria-label={label}
       aria-hidden={shown ? undefined : true}
       inert={!shown}
-      style={fill ? undefined : wide ? { width: shown ? size : 0 } : { height: shown ? size : 0 }}
+      style={fill ? undefined : wide ? { width: shown ? room : 0 } : { height: shown ? room : 0 }}
       className={cx(
         "shrink-0 overflow-hidden",
         wide ? "h-full" : "w-full",
@@ -208,10 +214,20 @@ function Region({
       )}
     >
       <div
-        style={fill ? undefined : wide ? { width: size } : { height: size }}
-        className={cx("flex flex-col", wide ? "h-full" : "w-full", fill && "w-full", className)}
+        style={fill ? undefined : wide ? { width: room } : { height: room }}
+        className={cx(
+          "flex flex-col",
+          wide ? "h-full" : "w-full",
+          fill && "w-full",
+          sheet && !fill && (wide ? "pl-2" : "pt-2"),
+          className,
+        )}
       >
-        {children}
+        {sheet ? (
+          <div className="sheet bg-sheet flex min-h-0 flex-1 flex-col">{children}</div>
+        ) : (
+          children
+        )}
       </div>
     </Tag>
   );
@@ -294,7 +310,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
   const search = useRef<HTMLButtonElement>(null);
   return (
     <>
-      <TopBar desktop={desktop}>
+      <TopBar desktop={desktop} className="box-content pt-2">
         <AppMenu />
         <RegionToggle region="sidebar" label="Sidebar" icon={<PanelLeft />} shown={shown} />
         <Button
@@ -307,7 +323,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         <div className="min-w-0 flex-1" />
         <HistoryButtons />
       </TopBar>
-      <div className="mx-(--sidebar-inset) mt-2 mb-0.5 flex shrink-0 items-center gap-1">
+      <div className="mx-(--sidebar-inset) mb-0.5 flex shrink-0 items-center gap-1">
         <Button
           ref={search}
           aria-label="Search"
@@ -341,7 +357,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
       <SessionLists fallbackFocus={() => search.current} />
       <NewerServerNotice />
       <UpdateNotice />
-      <div className="flex h-(--bar-height) shrink-0 items-center gap-1 px-(--bar-inset)">
+      <div className="flex h-11 shrink-0 items-center gap-1 px-(--bar-inset)">
         <IconButton
           label="Settings"
           icon={<Settings />}
@@ -368,29 +384,6 @@ function useShownSession() {
   if (view.kind !== "session") return null;
   const session = state?.sessions.find((candidate) => candidate.id === view.id);
   return session ? { session, project: projectName(state, session.project) } : null;
-}
-
-function SessionTitle({
-  project,
-  projectId,
-  title,
-}: {
-  project: string;
-  projectId: string;
-  title: string;
-}) {
-  return (
-    <div className="flex min-w-0 items-center gap-1.5 px-1.5">
-      <ProjectIcon project={projectId} name={project} />
-      <span className="max-w-[40%] shrink-0 truncate text-muted">{project}</span>
-      <span aria-hidden className="text-subtle">
-        /
-      </span>
-      <span className="min-w-0 truncate font-semibold">
-        <TitleText title={title} />
-      </span>
-    </div>
-  );
 }
 
 function viewTitle(view: View) {
@@ -497,6 +490,7 @@ export function Shell({
     if (width !== undefined && width !== getLayout().state.toolsWidth)
       setToolsWidth(width, { persist: false });
   }, [sessionKey]);
+  const header = useHeaderPlaces();
   const cluster = (
     <ControlCluster
       tools={tools}
@@ -506,7 +500,7 @@ export function Shell({
     />
   );
   const layout = (
-    <div ref={root} className="flex h-dvh w-full overflow-hidden bg-sheet text-ui text-primary">
+    <div ref={root} className="flex h-dvh w-full overflow-hidden bg-window text-ui text-primary">
       <Region
         as="aside"
         region="sidebar"
@@ -514,7 +508,7 @@ export function Shell({
         shown={state.sidebar}
         axis="width"
         size={sizes.sidebarWidth}
-        className="sidebar-metrics border-r border-line bg-window"
+        className="sidebar-metrics"
       >
         <SourceProvider source={directory ?? scope}>
           <Sidebar desktop={desktop} shown={state.sidebar} />
@@ -532,12 +526,17 @@ export function Shell({
           onReset={() => setSidebarWidth(sidebarWidths.default)}
         />
       ) : null}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div
+        className={cx(
+          "flex min-w-0 flex-1 flex-col py-2 pr-2 transition-[padding] duration-(--motion-panel) ease-out",
+          !state.sidebar && "pl-2",
+        )}
+      >
         <div className="relative flex min-h-0 flex-1">
           <main
             aria-label="Main"
             inert={toolsWide}
-            className={cx("flex min-w-0 flex-1 flex-col bg-sheet", toolsWide && "hidden")}
+            className={cx("sheet bg-sheet flex min-w-0 flex-1 flex-col", toolsWide && "hidden")}
           >
             <TopBar desktop={desktop} className="@container">
               <div
@@ -559,20 +558,18 @@ export function Shell({
                 )}
                 {client ? null : shown ? (
                   <>
-                    <SessionTitle
-                      project={shown.project}
-                      projectId={shown.session.project}
-                      title={shown.session.title}
+                    <PageTitle
+                      title={<TitleText title={shown.session.title} />}
+                      belongsTo={shown.project}
                     />
                     <BranchMenu session={shown.session} />
-                    <PullRequestChip session={shown.session} />
-                    <SessionMenu />
                   </>
                 ) : view.kind === "forge" && view.item ? (
-                  <ForgePath view={view} />
+                  <ForgeTitle view={view} />
                 ) : (
-                  <span className="min-w-0 truncate px-1.5 font-semibold">{viewTitle(view)}</span>
+                  <PageTitle title={viewTitle(view)} />
                 )}
+                <div ref={header.setBelongsTo} className="flex min-w-0 empty:hidden" />
               </div>
               {instance?.kind === "other" ? (
                 <span className="flex max-w-[30%] min-w-0">
@@ -589,6 +586,8 @@ export function Shell({
                   instance?.kind === "other" ? "shrink-0" : "flex-1",
                 )}
               >
+                <div ref={header.setButtons} className="flex items-center gap-1 empty:hidden" />
+                {shown && !client ? <SessionMenu /> : null}
                 {!state.sidebar && (
                   <NextRequest
                     compact
@@ -602,37 +601,39 @@ export function Shell({
                 {tools ? null : cluster}
               </div>
             </TopBar>
-            {client ? (
-              loaded ? (
-                <FirstConnection />
-              ) : null
-            ) : view.kind === "usage" ? (
-              <SourceProvider source={directory ?? scope}>
-                <UsageWorkspace />
-              </SourceProvider>
-            ) : view.kind === "start" ? (
-              <GettingStarted />
-            ) : view.kind === "coming-soon" ? (
-              <ComingSoon feature={view.feature} />
-            ) : view.kind === "forge" && forge ? (
-              <Forge view={view} navigation={forge} />
-            ) : view.kind === "schedules" ? (
-              <SchedulesView
-                key={scope.routeKey ?? view.machine}
-                machine={view.machine}
-                linked={view.id}
-              />
-            ) : shown ? (
-              <SessionView session={shown.session} />
-            ) : (
-              <NewSessionView key={scope.routeKey} />
-            )}
+            <header.Provider value={header.places}>
+              {client ? (
+                loaded ? (
+                  <FirstConnection />
+                ) : null
+              ) : view.kind === "usage" ? (
+                <SourceProvider source={directory ?? scope}>
+                  <UsageWorkspace />
+                </SourceProvider>
+              ) : view.kind === "start" ? (
+                <GettingStarted />
+              ) : view.kind === "coming-soon" ? (
+                <ComingSoon feature={view.feature} />
+              ) : view.kind === "forge" && forge ? (
+                <Forge view={view} navigation={forge} />
+              ) : view.kind === "schedules" ? (
+                <SchedulesView
+                  key={scope.routeKey ?? view.machine}
+                  machine={view.machine}
+                  linked={view.id}
+                />
+              ) : shown ? (
+                <SessionView session={shown.session} />
+              ) : (
+                <NewSessionView key={scope.routeKey} />
+              )}
+            </header.Provider>
           </main>
           {toolsOver ? (
             <div
               aria-hidden
               data-scrim
-              className="absolute inset-0 z-20 bg-backdrop"
+              className="absolute inset-0 z-20 rounded-sheet bg-backdrop"
               onClick={closeOverTools}
             />
           ) : null}
@@ -640,7 +641,7 @@ export function Shell({
             className={cx(
               "flex min-w-0 shrink-0",
               toolsWide && "flex-1",
-              toolsOver && "absolute inset-y-0 right-0 z-30 shadow-lg",
+              toolsOver && "absolute inset-y-0 right-0 z-30",
             )}
           >
             {tools && !toolsWide ? (
@@ -665,7 +666,7 @@ export function Shell({
               axis="width"
               size={sizes.toolsWidth}
               fill={toolsWide}
-              className="border-l border-line bg-sheet"
+              sheet
             >
               <TopBar desktop={desktop}>
                 <div className="flex-1" />
@@ -693,7 +694,7 @@ export function Shell({
           shown={state.bottom}
           axis="height"
           size={sizes.bottomHeight}
-          className="border-t border-line"
+          sheet
         >
           {state.bottom ? <TerminalPane session={shown?.session ?? null} /> : null}
         </Region>

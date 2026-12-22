@@ -1,7 +1,7 @@
 import { maxProjectNameLength } from "@whaleshark/protocol";
 import { createContext, useContext } from "react";
 import { plainText } from "../git/paths";
-import { Button } from "../ui/Button";
+import { Button } from "@base-ui/react/button";
 import { projectName, useSessionReference, type SourceState } from "./data";
 import type { Session } from "./model";
 import { openSession } from "./open";
@@ -47,7 +47,7 @@ export function OriginLine({ label, origin }: { label: string; origin: Origin })
         <Button
           aria-label={`Open session ${origin.name}`}
           onClick={origin.open}
-          className="px-1! py-0.5!"
+          className="min-h-6 min-w-0 truncate rounded-mark font-medium text-primary hover:underline"
         >
           <bdi>{origin.name}</bdi>
         </Button>

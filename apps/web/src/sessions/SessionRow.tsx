@@ -1,7 +1,7 @@
 import { maxTitleLength } from "@whaleshark/protocol";
 import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { linkColors } from "../ui/github";
-import { pullRequestLook } from "./PullRequestChip";
+import { pullRequestLook } from "./pull-request-look";
 import {
   Check,
   CircleAlert,
@@ -212,9 +212,9 @@ function TitleLine({
   children: ReactNode;
 }) {
   return (
-    <span className="flex w-full items-center gap-1.5">
+    <span className="flex w-full items-center gap-2.5">
       {session.unread && (
-        <span aria-hidden data-unread className="size-1.5 shrink-0 rounded-full bg-accent" />
+        <span aria-hidden data-unread className="-mr-1 size-1.5 shrink-0 rounded-full bg-accent" />
       )}
       {children}
       <StateDisplay session={session} waiting={waiting} />

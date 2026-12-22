@@ -13,6 +13,11 @@ import { forgeActions } from "./navigation";
 import { extendLog } from "./log-range";
 import { restoreRealTimers } from "../test/timers";
 
+const pageTitle = () =>
+  [...document.querySelector("[data-page-title]")!.parentElement!.children].map(
+    (part) => part.textContent,
+  );
+
 describe("item detail", () => {
   beforeEach(showEverythingInForge);
 
@@ -364,7 +369,7 @@ describe("item detail", () => {
   test("the header offers the next step, Work on this and the rest under More actions", async () => {
     setup();
     await open();
-    expect(screen.getByRole("navigation", { name: "Path" }).textContent).toBe("Forge/p1/#100");
+    expect(pageTitle()).toEqual(["Pull request #100", "p1"]);
     const more = within(region()).getByRole("button", { name: "More actions" });
     const menu = document.getElementById(more.getAttribute("aria-controls")!)!;
     expect(more.getAttribute("aria-expanded")).toBe("false");
@@ -460,7 +465,7 @@ describe("item detail", () => {
   test("a run shows its short commit, relative times with the exact ones on hover and job durations", async () => {
     setup();
     await open("1001", "runs");
-    expect(screen.getByRole("navigation", { name: "Path" }).textContent).toBe("Forge/p1/#1");
+    expect(pageTitle()).toEqual(["Run #1", "p1"]);
     const line = within(region()).getByText(/^Attempt /).parentElement!;
     expect(line.querySelector("code")?.textContent).toHaveLength(7);
     expect(within(line).getByRole("button", { name: "Copy commit" })).toBeTruthy();
