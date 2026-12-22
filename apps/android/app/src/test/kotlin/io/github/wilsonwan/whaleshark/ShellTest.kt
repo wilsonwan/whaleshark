@@ -475,6 +475,44 @@ class ShellTest : ShellFixture() {
         compose.onNodeWithText("Has a host key to check").assertExists()
     }
 
+    private fun TestScope.menuOfAnIdleMachine(): FakeMachine {
+        val fake = FakeMachine(backgroundScope, emptyList())
+        supply(fake)
+        openSavedMachine()
+        tap("side-sheet-open")
+        tag("fix-m").assertIsEnabled().assertTextEquals("Connect")
+        return fake
+    }
+
+    private fun FakeMachine.show(state: MachineState, line: String) {
+        disconnect(state)
+        tag("open-m").assert(hasText(line))
+    }
+
+    @Test
+    fun aMachineThatWasOnlyIdleShowsNoTroubleWhileItConnects() = runTest {
+        val fake = menuOfAnIdleMachine()
+        fake.show(MachineState.Connecting(person = false), "Connecting…")
+        tag("fix-m").assertDoesNotExist()
+    }
+
+    @Test
+    fun aMachineKeepsARealTroubleWhileItConnects() = runTest {
+        val fake = menuOfAnIdleMachine()
+        val unreachable = MachineState.Reconnecting(0, "offline")
+        val signIn = MachineState.NeedsPerson(NeedsPersonReason.SignInNeeded)
+        for ((trouble, action) in listOf(unreachable to "Try again", signIn to "Sign in")) {
+            fake.disconnect(trouble)
+            tag("fix-m").assertIsEnabled().assertTextEquals(action)
+            fake.show(MachineState.Connecting(person = false), "Connecting…")
+            tag("fix-m").assertIsNotEnabled().assertTextEquals(action)
+            fake.show(MachineState.Idle, "Not connected")
+            tag("fix-m").assertIsEnabled().assertTextEquals("Connect")
+            fake.show(MachineState.Connecting(person = false), "Connecting…")
+            tag("fix-m").assertIsNotEnabled().assertTextEquals(action)
+        }
+    }
+
     @Test
     fun settingsAsksAboutAKeyTrustedAfterOpening() {
         val entry = openSavedMachine()

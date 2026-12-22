@@ -88,13 +88,16 @@ internal class Starter(
     val open: @Composable (room: Dp) -> Unit,
 )
 
-/** While it connects, a connection keeps the trouble it had, so that its line does not blink. */
+/**
+ * While it connects, a connection keeps the last trouble it had, so that its line does not blink.
+ * [MachineState.Idle] is a trouble only while it lasts, and leaves the one before it in place.
+ */
 @Composable
 internal fun Machine.source(): HomeSource {
     val state = state()
     var last by remember(sessions) { mutableStateOf<Trouble?>(null) }
     val trouble = if (state is MachineState.Connecting) last else trouble(name, state)
-    SideEffect { last = trouble }
+    SideEffect { if (state != MachineState.Idle) last = trouble }
     return HomeSource(entry.id, name, icon, state, directory(), sessions, trouble)
 }
 
