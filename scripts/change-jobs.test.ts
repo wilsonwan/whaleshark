@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
 import { jobsForPaths, mergedJobFlags } from "./change-jobs.ts";
 import { load } from "./repository-yaml.ts";
@@ -359,7 +359,7 @@ test("the independent Windows package job follows the package decision and uploa
   const workflow = readFileSync(".github/workflows/check.yml", "utf8").replaceAll("\r\n", "\n");
   const job = workflow.split("\n  package-windows:\n")[1]!.split(/\n  [\w-]+:/)[0]!;
   expect(job).toContain(
-    "    needs: changes\n    if: needs.changes.outputs.package == 'true'\n    runs-on: windows-latest\n    timeout-minutes: 20",
+    "    needs: changes\n    if: needs.changes.outputs.package == 'true'\n    runs-on: windows-latest\n    timeout-minutes: 20\n    env:\n      ELECTRON_BUILDER_COMPRESSION_LEVEL: \"1\"\n    steps:",
   );
   expect(job).toContain("persist-credentials: false\n      - uses: ./.github/actions/install");
   expect(job).toContain(
@@ -369,6 +369,48 @@ test("the independent Windows package job follows the package decision and uploa
     "name: whaleshark-windows-x64\n          path: apps/desktop/dist/package/${{ steps.installer.outputs.name }}\n          retention-days: 7\n          if-no-files-found: error",
   );
   expect(workflow.split("\n  gate:\n")[1]).toContain("package-windows");
+  expect(workflow.match(/COMPRESSION_LEVEL/g)).toHaveLength(1);
+  for (const file of globSync(".github/{workflows,actions}/**/*.yml"))
+    if (!file.endsWith("check.yml"))
+      expect(readFileSync(file, "utf8"), file).not.toContain("COMPRESSION_LEVEL");
+});
+
+test("every job has a fixed name, so a skipped job never shows an unfilled expression", () => {
+  const names = (file: string) => {
+    const { jobs } = load(readFileSync(`.github/workflows/${file}.yml`, "utf8")) as {
+      jobs: Record<string, { name?: string; strategy?: unknown }>;
+    };
+    for (const [key, { strategy }] of Object.entries(jobs))
+      expect(strategy, `${key} must not use a matrix`).toBeUndefined();
+    return Object.fromEntries(Object.entries(jobs).map(([key, { name }]) => [key, name]));
+  };
+  expect(names("check")).toEqual({
+    changes: "Find what changed",
+    "test-server-1": "Tests: server 1 of 3",
+    "test-server-2": "Tests: server 2 of 3",
+    "test-server-3": "Tests: server 3 of 3",
+    "test-web": "Tests: web",
+    "test-rest": "Tests: desktop, scripts and packages",
+    windows: "Tests: Windows",
+    build: "Lint, types and desktop start-up",
+    "package-windows": "Windows installer",
+    package: "Linux app and server",
+    "bundle-arm64": "Server for ARM",
+    android: "Android",
+    "release-dry-run": "Release rehearsal: stable",
+    "release-dry-run-nightly": "Release rehearsal: nightly",
+    gate: undefined,
+  });
+  expect(names("release-build")).toEqual({
+    version: "Version",
+    "server-x64": "Server for x64",
+    "server-arm64": "Server for ARM",
+    "release-list": "Server list",
+    linux: "Linux app",
+    windows: "Windows app",
+    "android-test": "Android app",
+    "assemble-test": "Assemble the release",
+  });
 });
 
 test.each([

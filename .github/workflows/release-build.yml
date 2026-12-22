@@ -12,6 +12,7 @@ permissions:
   contents: read
 jobs:
   version:
+    name: Version
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -31,6 +32,7 @@ jobs:
           NIGHTLY: ${{ inputs.nightly }}
         run: node scripts/check-release-event.ts
   server-x64:
+    name: Server for x64
     needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -52,6 +54,7 @@ jobs:
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
           if-no-files-found: error
   server-arm64:
+    name: Server for ARM
     needs: version
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
@@ -73,6 +76,7 @@ jobs:
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
           if-no-files-found: error
   release-list:
+    name: Server list
     needs: [version, server-x64, server-arm64]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -101,6 +105,7 @@ jobs:
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
           if-no-files-found: error
   linux:
+    name: Linux app
     needs: [version, release-list]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -129,6 +134,7 @@ jobs:
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
           if-no-files-found: error
   windows:
+    name: Windows app
     needs: [version, release-list]
     runs-on: windows-latest
     timeout-minutes: 30
@@ -155,6 +161,7 @@ jobs:
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
           if-no-files-found: error
   android-test:
+    name: Android app
     needs: [version, release-list]
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -192,6 +199,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
   assemble-test:
+    name: Assemble the release
     needs: [version, linux, windows, android-test]
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest

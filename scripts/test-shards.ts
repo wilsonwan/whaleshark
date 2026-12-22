@@ -9,6 +9,12 @@ export const testFilePatterns = [
   "tests/**/*.test.ts",
 ] as const;
 
+export const testAreas = ["server", "web", "rest"] as const;
+export type TestArea = (typeof testAreas)[number];
+
+/** How many jobs of the pull request checks share the server's tests. */
+export const serverShards = 3;
+
 export const defaultDurationsPath = "scripts/test-durations.json";
 
 // GitHub-hosted Ubuntu runners have 4 CPUs; Vitest defaults to 3 workers there.
@@ -39,6 +45,31 @@ export function discoverTestFiles(root = process.cwd()): string[] {
     normalizeTestPath(file, root),
   );
   return [...new Set(files)].sort(comparePaths);
+}
+
+/** The area of a test file, by its folder. A folder without its own area belongs to the rest. */
+export function testArea(file: string): TestArea {
+  if (file.startsWith("apps/server/")) return "server";
+  if (file.startsWith("apps/web/")) return "web";
+  return "rest";
+}
+
+export function parseTestArea(value: string): TestArea {
+  const area = testAreas.find((name) => name === value);
+  if (!area) throw new Error(`Invalid area "${value}"; expected ${testAreas.join(", ")}.`);
+  return area;
+}
+
+/** Splits `--area=<area>` from the arguments that go to Vitest. */
+export function takeArea(args: readonly string[]): { area?: TestArea; rest: string[] } {
+  const flag = "--area=";
+  const found = args.findLast((arg) => arg.startsWith(flag));
+  const rest = args.filter((arg) => !arg.startsWith(flag));
+  return found ? { area: parseTestArea(found.slice(flag.length)), rest } : { rest };
+}
+
+export function filesInArea(files: readonly string[], area: TestArea): string[] {
+  return files.filter((file) => testArea(file) === area);
 }
 
 export function parseShardSpec(spec: string): { index: number; count: number } {

@@ -21,7 +21,13 @@ type Policy = {
 };
 const ordinary: Policy = { events: ["pull_request", "push"], push: { branches: ["main"] } };
 const policies: Record<string, Policy> = {
-  "check.yml": { ...ordinary, calls: { "release-dry-run": "release-build.yml" } },
+  "check.yml": {
+    ...ordinary,
+    calls: {
+      "release-dry-run": "release-build.yml",
+      "release-dry-run-nightly": "release-build.yml",
+    },
+  },
   "release.yml": {
     events: ["push"],
     push: { tags: ["v*"] },
