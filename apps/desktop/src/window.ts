@@ -34,6 +34,7 @@ export function windowOptions(
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      webviewTag: true,
     },
   };
 }

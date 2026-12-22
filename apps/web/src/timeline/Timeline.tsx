@@ -50,6 +50,12 @@ function useToday() {
   return today;
 }
 
+/*
+  Scrolling with the pointer over a visual reaches the conversation without its wheel or touch
+  events, which only the visual's own document sees.
+*/
+const pointerOnVisual = (scroller: HTMLElement) => scroller.querySelector("webview:hover") !== null;
+
 const bodyOf = (entry: HTMLElement) => entry.querySelector<HTMLElement>("[data-body]") ?? entry;
 
 const awayKeys = new Set(["ArrowUp", "PageUp", "Home"]);
@@ -166,7 +172,18 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
       if (list[middle]!.getBoundingClientRect().bottom <= top) low = middle + 1;
       else high = middle;
     }
-    const first = list[low];
+    const cut = list[low];
+    const next = list[low + 1];
+    // A visual that starts above the view may change its height, so what comes after it is kept.
+    const first =
+      cut &&
+      next &&
+      cut.querySelector("[data-visual]") &&
+      !cut.contains(document.activeElement) &&
+      cut.getBoundingClientRect().top < top &&
+      next.getBoundingClientRect().top < top + element.clientHeight
+        ? next
+        : cut;
     anchor.current = first
       ? { seq: Number(first.dataset.seq), offset: bodyOf(first).getBoundingClientRect().top - top }
       : null;
@@ -297,7 +314,11 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     };
     const onScroll = () => {
       const top = element.scrollTop;
-      if (dragging.current || performance.now() < intentUntil.current) {
+      if (
+        dragging.current ||
+        performance.now() < intentUntil.current ||
+        (top !== lastTop.current && pointerOnVisual(element))
+      ) {
         follow({
           kind: "user-scroll",
           previousTop: lastTop.current,

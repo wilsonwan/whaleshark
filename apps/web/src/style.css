@@ -281,12 +281,20 @@
   max-height: calc(100dvh - var(--palette-top) - 24px);
 }
 
+@utility visual-cut {
+  mask-image: linear-gradient(to top, transparent, var(--text-primary) calc(var(--spacing) * 24));
+}
+
 @utility settings-layer {
   top: 50%;
   left: 50%;
   translate: -50% -50%;
   width: min(1440px, 100vw - 96px);
   height: min(1000px, 100dvh - 64px);
+}
+
+@utility no-drag {
+  -webkit-app-region: no-drag;
 }
 
 [data-drag-region] {
@@ -301,6 +309,10 @@
 
 [data-drag-region] :is(button, input, a, [role="separator"], [tabindex]) {
   -webkit-app-region: no-drag;
+}
+
+:root[data-resizing] webview {
+  pointer-events: none;
 }
 
 :root[data-resizing="vertical"] * {

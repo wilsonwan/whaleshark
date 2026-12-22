@@ -1719,6 +1719,69 @@ describe("the timeline in the app", () => {
     });
   });
 
+  describe("a visual in the conversation", () => {
+    const visual = { kind: "page", id: "v", page: "v", title: "Chart", size: 6, time: T0 } as const;
+
+    test("keeps what is read in place when it starts above the view and changes its height", async () => {
+      const { source } = setUp({
+        items: [
+          { ...visual, removed: false },
+          agentDraft("a1", "Read this"),
+          agentDraft("a2", "More"),
+        ],
+      });
+      const region = await open();
+      fakeScroll(region, { scrollHeight: 3000, clientHeight: 500 });
+      let height = 800;
+      const rows = [...region.querySelectorAll<HTMLElement>("[data-seq]")];
+      const tops = [() => 0, () => height, () => height + 300];
+      const ends = [() => height, () => height + 300, () => height + 600];
+      for (const [index, row] of rows.entries())
+        for (const element of [row, ...row.querySelectorAll<HTMLElement>("[data-body]")])
+          vi.spyOn(element, "getBoundingClientRect").mockImplementation(
+            () =>
+              new DOMRect(
+                0,
+                tops[index]!() - region.scrollTop,
+                700,
+                ends[index]!() - tops[index]!(),
+              ),
+          );
+      region.scrollTop = 2500;
+      fireEvent.scroll(region);
+      fireEvent.wheel(region, { deltaY: -100 });
+      region.scrollTop = 600;
+      fireEvent.scroll(region);
+      const before = rows[1]!.getBoundingClientRect().top;
+      height = 460;
+      source.write("a", agentDraft("a3", "Later"));
+      await nextFrame();
+      expect(rows[1]!.getBoundingClientRect().top).toBe(before);
+    });
+
+    test("scrolling up over it stops following the end", async () => {
+      const { source } = setUp({
+        items: [{ ...visual, removed: false }, agentDraft("a1", "Text")],
+      });
+      const region = await open();
+      const sizes = { scrollHeight: 2000, clientHeight: 500 };
+      fakeScroll(region, sizes);
+      region.scrollTop = 1500;
+      fireEvent.scroll(region);
+      const query = region.querySelector.bind(region);
+      vi.spyOn(region, "querySelector").mockImplementation((selector: string) =>
+        selector === "webview:hover" ? region : query(selector),
+      );
+      region.scrollTop = 900;
+      fireEvent.scroll(region);
+      sizes.scrollHeight = 2400;
+      source.write("a", agentDraft("a2", "Next"));
+      await nextFrame();
+      expect(region.scrollTop).toBe(900);
+      expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
+    });
+  });
+
   describe("following the end", () => {
     test("a tool revision stays before its independent notice, and notices respect scrolling", async () => {
       const tool = {

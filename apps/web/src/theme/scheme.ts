@@ -7,11 +7,11 @@ function systemQuery(): MediaQueryList | undefined {
   return typeof globalThis.matchMedia === "function" ? globalThis.matchMedia(darkQuery) : undefined;
 }
 
-function systemDark() {
+export function systemDark() {
   return systemQuery()?.matches ?? false;
 }
 
-function subscribeSystem(listener: () => void) {
+export function subscribeSystem(listener: () => void) {
   const query = systemQuery();
   query?.addEventListener("change", listener);
   return () => query?.removeEventListener("change", listener);

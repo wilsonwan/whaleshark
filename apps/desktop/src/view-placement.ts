@@ -36,6 +36,13 @@ export function shortcuts(value: unknown): Shortcut[] {
   return valid ? items : [];
 }
 
+/** Which key the app keeps for itself: Escape, the place of a binding in the list, or neither. */
+export function claimed(input: Input, bindings: Shortcut[]) {
+  if (input.key === "Escape") return "escape";
+  const index = bindings.findIndex((binding) => matches(input, binding));
+  return index === -1 ? undefined : index;
+}
+
 function matches(input: Input, shortcut: Shortcut) {
   return (
     !input.meta &&
@@ -117,11 +124,8 @@ export function placeView(
   win.webContents.on("zoom-changed", update);
   wc.on("before-input-event", (event, input) => {
     if (!visible || !focused) return;
-    const action =
-      input.key === "Escape"
-        ? "escape"
-        : bindings().findIndex((binding) => matches(input, binding));
-    if (action === -1) return;
+    const action = claimed(input, bindings());
+    if (action === undefined) return;
     event.preventDefault();
     if (input.type !== "keyDown" || input.isAutoRepeat) return;
     if (action === "escape" || bindings()[action]?.release) release();

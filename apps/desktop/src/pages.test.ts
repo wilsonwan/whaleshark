@@ -1,13 +1,25 @@
 import { setImmediate } from "node:timers/promises";
 import { EventEmitter } from "node:events";
 import { expect, test, vi, beforeEach } from "vite-plus/test";
+import { visualColours } from "@whaleshark/protocol";
 import type { BrowserWindow } from "electron";
 import type { MachineServers, Machines } from "./ssh/machines";
 import type { RequestOutcome } from "./server-connection";
-import { installPages } from "./pages";
 import { pageChannels } from "./page-channels";
-import { registerPageScheme, preparePages, pageView } from "./page-view";
-import { clipped, shortcuts } from "./view-placement";
+import {
+  attach,
+  forgetPages,
+  fromPartition,
+  guests,
+  partition,
+  served,
+  type Guest,
+} from "./page-test-support";
+import { replyStyle } from "./page-view";
+import { installPages } from "./pages";
+import { shortcuts } from "./view-placement";
+
+vi.mock("electron", async () => (await import("./page-test-support")).electron);
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -16,57 +28,8 @@ function deferred<T>() {
   });
   return { resolve, promise };
 }
-const partition = Object.assign(new EventEmitter(), {
-  getPreloadScripts: vi.fn(() => [] as unknown[]),
-  protocol: { handle: vi.fn() },
-  setProxy: vi.fn(async () => {}),
-  forceReloadProxyConfig: vi.fn(async () => {}),
-  resolveProxy: vi.fn(async (_url: string) => "PROXY 127.0.0.1:1"),
-  setPermissionCheckHandler: vi.fn(),
-  setPermissionRequestHandler: vi.fn(),
-  setDisplayMediaRequestHandler: vi.fn(),
-  setDevicePermissionHandler: vi.fn(),
-});
-const register = vi.fn();
-const fromPartition = vi.fn(() => partition);
-const views: View[] = [];
-const navigate = vi.fn(async (_url: string) => {});
-class View {
-  options: unknown;
-  setBackgroundColor = vi.fn();
-  setBounds = vi.fn();
-  setVisible = vi.fn();
-  webContents = Object.assign(new EventEmitter(), {
-    setWebRTCIPHandlingPolicy: vi.fn(),
-    setWindowOpenHandler: vi.fn(),
-    loadURL: vi.fn((url: string) => navigate(url)),
-    executeJavaScriptInIsolatedWorld: vi.fn(async () => {}),
-    setZoomMode: vi.fn(),
-    setZoomFactor: vi.fn(),
-    setVisualZoomLevelLimits: vi.fn(async () => {}),
-    close: vi.fn(),
-    isDestroyed: () => false,
-    focus: vi.fn(() => this.webContents.emit("focus")),
-  });
-  constructor(options: unknown) {
-    this.options = options;
-    views.push(this);
-  }
-}
-vi.mock("electron", () => ({
-  session: { fromPartition: (...args: []) => fromPartition(...args) },
-  protocol: { registerSchemesAsPrivileged: (...args: unknown[]) => register(...args) },
-  app: { isPackaged: true },
-  get WebContentsView() {
-    return View;
-  },
-}));
 
-beforeEach(() => {
-  views.length = 0;
-  partition.removeAllListeners();
-  vi.clearAllMocks();
-});
+beforeEach(forgetPages);
 
 const title = "🦈".repeat(119) + "\u202e";
 const remote = "abcdef123456";
@@ -94,15 +57,11 @@ function setup(empty = false) {
   const webContents = Object.assign(new EventEmitter(), {
     mainFrame: {},
     send: vi.fn(),
-    focus: vi.fn(),
-    getZoomFactor: vi.fn(() => 1),
     isDestroyed: () => false,
   });
   const win = Object.assign(new EventEmitter(), {
     webContents,
-    contentView: { addChildView: vi.fn(), removeChildView: vi.fn() },
     isDestroyed: () => false,
-    getContentSize: () => [100, 80],
   });
   const request = vi.fn(
     async (_method: unknown, params: unknown, _options: unknown, machine: unknown) =>
@@ -144,118 +103,28 @@ function setup(empty = false) {
       arg,
     );
   const status = () => webContents.send.mock.calls.at(-1)?.[1];
-  const open = async (value = key) => {
+  const states = () => webContents.send.mock.calls.map(([, event]) => event);
+  /** Opens a page up to where the shell is told its address, or that there is none. */
+  const start = async (value = key) => {
     send("open", value);
     await vi.waitFor(() => expect(status()?.load).toBe(value.load), { interval: 1 });
+    return status().state === "attach" ? attach(webContents, { src: status().url }) : undefined;
   };
-  return { open, send, clear, win, ipc, machines, server, request, status };
+  const finish = async (guest: Guest) => {
+    guest.emit("did-navigate", {}, guest.url);
+    guest.emit("did-finish-load");
+    await vi.waitFor(() => expect(status().state).toBe("ready"), { interval: 1 });
+  };
+  /** Opens a page and shows it, unless it cannot be shown. */
+  const open = async (value = key) => {
+    const guest = await start(value);
+    if (guest) await finish(guest);
+    return guest!;
+  };
+  return { open, start, finish, states, send, clear, win, ipc, machines, server, request, status };
 }
 
-test("only the in-memory session serves each unpredictable URL once, with the exact policy", async () => {
-  registerPageScheme();
-  expect(register).toHaveBeenCalledWith([
-    { scheme: "whaleshark-page", privileges: { standard: true } },
-  ]);
-  const { serve } = await preparePages();
-  expect(fromPartition).toHaveBeenCalledExactlyOnceWith("agent-pages");
-  expect(partition.protocol.handle.mock.calls[0]![0]).toBe("whaleshark-page");
-  const get = (url: string) => partition.protocol.handle.mock.calls[0]![1]({ url }) as Response;
-  const first = serve("<b>ok</b>");
-  const other = serve("bad");
-  expect(first.url).toMatch(/^whaleshark-page:\/\/[a-f0-9]{32}\/$/);
-  expect(other.url).not.toBe(first.url);
-  other.discard();
-  const response = get(first.url);
-  expect(await response.text()).toBe("<b>ok</b>");
-  expect(Object.fromEntries(response.headers)).toEqual({
-    "connection-allowlist": "()",
-    "content-security-policy":
-      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts",
-    "content-type": "text/html; charset=utf-8",
-    "x-content-type-options": "nosniff",
-    "referrer-policy": "no-referrer",
-    "x-dns-prefetch-control": "off",
-    "cache-control": "no-store",
-  });
-  for (const url of [first.url, other.url, "whaleshark-page://unknown/"])
-    expect(get(url)).toMatchObject({ status: 404, body: null });
-});
-
-test("views have no preload or privileges and always cancel navigation and new windows", async () => {
-  const pages = await preparePages();
-  pageView(pages.partition);
-  const view = views[0]!;
-  expect(view.options).toEqual({
-    webPreferences: {
-      session: partition,
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      nodeIntegrationInWorker: false,
-      nodeIntegrationInSubFrames: false,
-      webSecurity: true,
-      allowRunningInsecureContent: false,
-      experimentalFeatures: false,
-      webviewTag: false,
-      plugins: false,
-      navigateOnDragDrop: false,
-      spellcheck: false,
-      disableDialogs: true,
-      autoplayPolicy: "user-gesture-required",
-      disableWakeLocks: true,
-      focusOnNavigation: false,
-      devTools: false,
-    },
-  });
-  expect(view.setBackgroundColor).toHaveBeenCalledWith("#ffffff");
-  const wc = view.webContents;
-  expect(wc.setWebRTCIPHandlingPolicy).toHaveBeenCalledWith("disable_non_proxied_udp");
-  expect(wc.setWindowOpenHandler.mock.calls[0]![0]({})).toEqual({ action: "deny" });
-  for (const name of ["will-frame-navigate", "will-navigate", "will-redirect"]) {
-    const preventDefault = vi.fn();
-    wc.emit(name, { preventDefault });
-    expect(preventDefault).toHaveBeenCalledOnce();
-  }
-  const preventDefault = vi.fn();
-  partition.emit("will-download", { preventDefault });
-  expect(preventDefault).toHaveBeenCalledOnce();
-  for (const device of ["bluetooth", "usb", "hid", "serial"]) {
-    const event = { preventDefault: vi.fn() };
-    const callback = vi.fn();
-    (device === "bluetooth" ? wc : partition).emit(
-      device === "serial" ? "select-serial-port" : "select-" + device + "-device",
-      event,
-      [],
-      ...(device === "serial" ? [wc] : []),
-      callback,
-    );
-    expect(event.preventDefault).toHaveBeenCalledOnce();
-    expect(callback.mock.calls).toEqual(
-      device === "serial" || device === "bluetooth" ? [[""]] : [[]],
-    );
-  }
-});
-
-test("every permission and device is refused, including unknown ones", async () => {
-  await preparePages();
-  const permissions =
-    "ar automatic-fullscreen background-fetch background-sync captured-surface-control clipboard-read clipboard-sanitized-write deprecated-sync-clipboard-read display-capture fileSystem fullscreen geolocation geolocation-approximate hand-tracking hid idle-detection keyboardLock local-fonts local-network local-network-access loopback-network media mediaKeySystem midi midiSysex nfc notifications openExternal payment-handler periodic-background-sync persistent-storage pointerLock screen-wake-lock sensors serial smart-card speaker-selection storage-access system-wake-lock top-level-storage-access usb vr web-app-installation web-printing window-management unknown future".split(
-      " ",
-    );
-  for (const permission of permissions) {
-    const answer = vi.fn();
-    expect(partition.setPermissionCheckHandler.mock.calls[0]![0](null, permission)).toBe(false);
-    partition.setPermissionRequestHandler.mock.calls[0]![0]({}, permission, answer);
-    expect(answer).toHaveBeenCalledExactlyOnceWith(false);
-  }
-  for (const deviceType of ["serial", "hid", "usb", "future"])
-    expect(partition.setDevicePermissionHandler.mock.calls[0]![0]({ deviceType })).toBe(false);
-  const screen = vi.fn();
-  partition.setDisplayMediaRequestHandler.mock.calls[0]![0]({}, screen);
-  expect(screen).toHaveBeenCalledExactlyOnceWith(null);
-});
-
-test("proxy and its reload finish before every required route is checked or a view can load", async () => {
+test("proxy and its reload finish before every required route is checked or a page can attach", async () => {
   const { open } = setup();
   const proxy = deferred<void>(),
     reload = deferred<void>();
@@ -273,7 +142,7 @@ test("proxy and its reload finish before every required route is checked or a vi
   proxy.resolve();
   await vi.waitFor(() => expect(partition.forceReloadProxyConfig).toHaveBeenCalledOnce());
   expect(partition.resolveProxy).not.toHaveBeenCalled();
-  expect(views).toHaveLength(0);
+  expect(guests).toHaveLength(0);
   reload.resolve();
   await loaded;
   expect(partition.resolveProxy.mock.calls).toEqual([
@@ -281,9 +150,9 @@ test("proxy and its reload finish before every required route is checked or a vi
     ["ws://example.test/"],
     ["http://127.0.0.1/"],
   ]);
-  expect(views[0]!.webContents.loadURL).toHaveBeenCalledOnce();
+  expect(guests).toHaveLength(1);
 });
-test.each(["https:", "ws:", "http:"])("a fallback for %s prevents any view", async (scheme) => {
+test.each(["https:", "ws:", "http:"])("a fallback for %s prevents any page", async (scheme) => {
   const { open, status } = setup();
   partition.resolveProxy.mockImplementation(async (url) =>
     url.startsWith(scheme) ? "PROXY 127.0.0.1:1; DIRECT" : "PROXY 127.0.0.1:1",
@@ -291,7 +160,7 @@ test.each(["https:", "ws:", "http:"])("a fallback for %s prevents any view", asy
   try {
     await open();
     expect(status().state).toBe("unsafe");
-    expect(views).toHaveLength(0);
+    expect(guests).toHaveLength(0);
   } finally {
     partition.resolveProxy.mockResolvedValue("PROXY 127.0.0.1:1");
   }
@@ -340,10 +209,8 @@ test("machine, connection, page, revision, and load identify a read", async () =
   );
   late.resolve(answer());
   await late.promise;
-  expect(views).toHaveLength(1);
-  expect(status()).toEqual({ load: 2, state: "ready", title });
-  send("place", key, { x: 0, y: 0, width: 50, height: 50 });
-  expect(views[0]!.setBounds).not.toHaveBeenCalled();
+  expect(guests).toHaveLength(1);
+  expect(status()).toEqual({ load: 2, state: "ready", title, height: 0 });
   request.mockResolvedValueOnce({
     ...answer(),
     machine: server.chosen,
@@ -353,7 +220,7 @@ test("machine, connection, page, revision, and load identify a read", async () =
   });
   await open({ ...key, machine: server.chosen, load: 3 });
   expect(status().state).toBe("offline");
-  expect(views).toHaveLength(1);
+  expect(guests).toHaveLength(1);
 });
 
 test("no page can open without an active machine", () => {
@@ -367,7 +234,7 @@ test("validates multibyte HTML at the byte limit, matching ids and errors before
   const html = "🦈".repeat(1024 * 1024);
   request.mockResolvedValueOnce(answer("p", html));
   await open({ ...key, session: "🦈".repeat(200) });
-  expect(status()).toEqual({ load: 1, state: "ready", title });
+  expect(status()).toEqual({ load: 1, state: "ready", title, height: 0 });
   let load = 1;
   for (const reply of [answer("different"), answer("p", html + "a")]) {
     request.mockResolvedValueOnce(reply);
@@ -387,26 +254,114 @@ test("validates multibyte HTML at the byte limit, matching ids and errors before
       message: "x".repeat(2000),
     });
   }
-  expect(views).toHaveLength(1);
+  expect(guests).toHaveLength(1);
 });
 
-const rect = { x: 1, y: 2, width: 90, height: 70 };
-test("the fifth page ends the least recently shown and the window closes the others", async () => {
-  const { open, send, clear, win } = setup();
-  for (let i = 1; i <= 4; i++) await open({ ...key, load: i, page: String(i) });
-  send("place", { ...key, page: "1" }, rect);
-  await open({ ...key, page: "5", load: 5 });
-  expect(views[1]!.webContents.close).toHaveBeenCalledWith({ waitForBeforeUnload: false });
-  expect(views[0]!.webContents.close).not.toHaveBeenCalled();
-  expect(win.webContents.send).toHaveBeenCalledWith(pageChannels.changed, {
-    load: 2,
-    state: "evicted",
+const style = {
+  scheme: "dark",
+  colours: Object.fromEntries(visualColours.map((name) => [name, "#010203"])),
+  font: "Inter",
+  mono: "monospace",
+  radius: 6,
+  textSize: 14,
+  lineHeight: 1.5,
+  faces: [],
+};
+
+test("a page starts in the app's style and scheme, and its address is served once", async () => {
+  const { send, start, finish, status } = setup();
+  send("style", style);
+  const guest = (await start())!;
+  const reader = served(guest.url).body!.getReader();
+  const text = async () => new TextDecoder().decode((await reader.read()).value);
+  expect(await text()).toContain("--bg:#010203");
+  const html = text();
+  expect(guest.debugger.sendCommand).not.toHaveBeenCalled();
+  await finish(guest);
+  expect(await html).toBe("hello");
+  expect(guest.debugger.sendCommand).toHaveBeenCalledWith("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-color-scheme", value: "dark" }],
   });
-  clear();
-  for (const view of views) {
-    expect(win.contentView.removeChildView).toHaveBeenCalledWith(view);
-    expect(view.webContents.close).toHaveBeenCalledExactlyOnceWith({ waitForBeforeUnload: false });
+  expect(status()).toEqual({ load: 1, state: "ready", title, height: 0 });
+  expect(served(guest.url).status).toBe(404);
+});
+
+test("a new style reaches every running page, and a malformed one reaches none", async () => {
+  const { send, open } = setup();
+  const pages = [await open(), await open({ ...key, page: "q", load: 2 })];
+  for (const guest of pages) guest.executeJavaScriptInIsolatedWorld.mockClear();
+  send("style", { ...style, font: "x;}</style><script>" });
+  for (const guest of pages) expect(guest.ran()).toEqual([]);
+  send("style", style);
+  for (const guest of pages) {
+    expect(guest.ran()).toEqual([expect.stringContaining("--bg:#010203")]);
+    expect(guest.debugger.sendCommand).toHaveBeenCalledOnce();
   }
+  expect(guests).toHaveLength(2);
+});
+
+test("the height comes from the page's own size, in CSS pixels, once it is ready", async () => {
+  const { start, finish, status, states } = setup();
+  const guest = (await start())!;
+  guest.getZoomFactor.mockReturnValue(1.5);
+  guest.emit("preferred-size-changed", {}, { width: 700, height: 300 });
+  expect(states().map(({ state }) => state)).toEqual(["attach"]);
+  await finish(guest);
+  expect(status().height).toBe(200);
+  guest.emit("preferred-size-changed", {}, { width: 700, height: 301 });
+  expect(status()).toEqual({ load: 1, state: "height", height: 201 });
+  guest.emit("preferred-size-changed", {}, { width: 700, height: 1e12 });
+  expect(status().height).toBe(1_000_000);
+  guest.emit("preferred-size-changed", {}, { width: 700, height: Number.NaN });
+  expect(status().height).toBe(1_000_000);
+});
+
+test("a page scrolls by itself only outside the reply, and starts from its top in it", async () => {
+  const { send, open } = setup();
+  const guest = await open();
+  expect(guest.insertCSS).toHaveBeenCalledExactlyOnceWith(replyStyle, { cssOrigin: "user" });
+  guest.executeJavaScriptInIsolatedWorld.mockClear();
+  send("whole", key, true);
+  await vi.waitFor(() => expect(guest.ran()).toHaveLength(1), { interval: 1 });
+  expect(guest.removeInsertedCSS).toHaveBeenCalledExactlyOnceWith("reply");
+  send("whole", key, true);
+  send("whole", { ...key, load: 9 }, false);
+  await setImmediate();
+  expect(guest.insertCSS).toHaveBeenCalledOnce();
+  send("whole", key, false);
+  await vi.waitFor(() => expect(guest.insertCSS).toHaveBeenCalledTimes(2), { interval: 1 });
+  expect(guest.ran()).toEqual([
+    expect.stringContaining("top:globalThis.scrolled"),
+    expect.stringContaining("top:0"),
+  ]);
+});
+
+test("a page opened outside the reply never gets the reply's style", async () => {
+  const { send, start, finish } = setup();
+  const guest = (await start())!;
+  send("whole", key, true);
+  await finish(guest);
+  expect(guest.insertCSS).not.toHaveBeenCalled();
+});
+
+test("the seventh page ends the oldest one in the reply, and the window closes the others", async () => {
+  const { open, send, clear, states } = setup();
+  for (let i = 1; i <= 6; i++) await open({ ...key, load: i, page: String(i) });
+  send("whole", { ...key, page: "1", load: 1 }, true);
+  await open({ ...key, page: "7", load: 7 });
+  expect(states()).toContainEqual({ load: 2, state: "evicted" });
+  expect(guests.map((guest) => guest.closed)).toEqual([
+    false,
+    true,
+    false,
+    false,
+    false,
+    false,
+    false,
+  ]);
+  clear();
+  for (const guest of guests)
+    expect(guest.close).toHaveBeenCalledExactlyOnceWith({ waitForBeforeUnload: false });
 });
 
 test.each([
@@ -420,106 +375,79 @@ test.each([
   "close",
   "unresponsive",
   "render-process-gone",
-  "navigation",
-])("ends the view on %s", async (reason) => {
+  "failure",
+  "leaving",
+  "leaving by a failed load",
+  "leaving anyway",
+])("ends the page on %s", async (reason) => {
   const { win, send, open, machines, status } = setup();
-  await open();
-  const view = views[0]!;
-  const wc = view.webContents;
-  expect(wc.setVisualZoomLevelLimits).toHaveBeenCalledWith(1, 1);
-  expect(wc.executeJavaScriptInIsolatedWorld).toHaveBeenCalledWith(
-    1001,
-    [{ code: expect.stringContaining("auxclick") }],
-    false,
-  );
-  wc.emit("did-fail-load", {}, -1, "", "another", false);
-  expect(wc.close).not.toHaveBeenCalled();
-  if (reason === "reload")
-    win.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
-  else if (reason === "shell crash") win.webContents.emit("render-process-gone");
-  else if (reason === "shell destroyed") win.webContents.emit("destroyed");
-  else if (reason === "window") win.emit("closed");
-  else if (reason === "session") send("open", { ...key, session: "s2", load: 2 });
-  else if (reason === "disconnect") machines.emit("change", [{ id: "local", active: false }]);
-  else if (reason === "gone") machines.emit("change", []);
-  else if (reason === "close") send("close");
-  else if (reason === "navigation") {
-    wc.emit("did-fail-load", {}, -1, "", "another", true);
-    expect(status()).toEqual({ load: 1, state: "blocked" });
-  } else {
-    wc.emit(reason);
-    expect(status().state).toBe(reason === "unresponsive" ? "unresponsive" : "stopped");
+  const guest = await open();
+  expect(guest.setVisualZoomLevelLimits).toHaveBeenCalledWith(1, 1);
+  expect(guest.ran()).toContainEqual(expect.stringContaining("auxclick"));
+  guest.emit("did-fail-load", {}, -1, "", "another", false);
+  guest.emit("will-frame-navigate", { preventDefault: vi.fn(), isMainFrame: false });
+  expect(guest.close).not.toHaveBeenCalled();
+  const shell: Record<string, () => unknown> = {
+    reload: () =>
+      win.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false }),
+    "shell crash": () => win.webContents.emit("render-process-gone"),
+    "shell destroyed": () => win.webContents.emit("destroyed"),
+    window: () => win.emit("closed"),
+    session: () => send("open", { ...key, session: "s2", load: 2 }),
+    disconnect: () => machines.emit("change", [{ id: "local", active: false }]),
+    gone: () => machines.emit("change", []),
+    close: () => send("close"),
+  };
+  const page: Record<string, [() => unknown, string]> = {
+    unresponsive: [() => guest.emit("unresponsive"), "unresponsive"],
+    "render-process-gone": [() => guest.emit("render-process-gone"), "stopped"],
+    failure: [() => guest.emit("did-fail-load", {}, -1, "", guest.url, true), "stopped"],
+    leaving: [
+      () => guest.emit("will-frame-navigate", { preventDefault: vi.fn(), isMainFrame: true }),
+      "blocked",
+    ],
+    "leaving by a failed load": [
+      () => guest.emit("did-fail-load", {}, -1, "", "another", true),
+      "blocked",
+    ],
+    "leaving anyway": [() => guest.emit("did-navigate", {}, "another"), "blocked"],
+  };
+  if (shell[reason]) shell[reason]();
+  else {
+    page[reason]![0]();
+    expect(status()).toEqual({ load: 1, state: page[reason]![1] });
   }
-  expect(win.contentView.removeChildView).toHaveBeenCalledWith(view);
-  expect(wc.close).toHaveBeenCalledExactlyOnceWith({ waitForBeforeUnload: false });
+  expect(guest.close).toHaveBeenCalledExactlyOnceWith({ waitForBeforeUnload: false });
+  expect(guest.forcefullyCrashRenderer).toHaveBeenCalledTimes(reason === "unresponsive" ? 1 : 0);
 });
 
-test("clip the view, follow zoom, and release focus before hiding or closing", async () => {
-  const { open, send, win } = setup();
-  await open();
-  const view = views[0]!;
-  const wc = view.webContents;
-  expect(wc.focus).not.toHaveBeenCalled();
-  send("place", key, rect);
-  expect(view.setBounds).toHaveBeenCalledWith(rect);
-  expect(wc.setZoomMode).toHaveBeenCalledWith("manual");
-  win.webContents.getZoomFactor.mockReturnValue(2);
-  win.emit("resize");
-  expect(view.setBounds).toHaveBeenLastCalledWith({ x: 2, y: 4, width: 98, height: 76 });
-  expect(wc.setZoomFactor).toHaveBeenLastCalledWith(2);
-  win.webContents.getZoomFactor.mockReturnValue(1);
-  win.webContents.emit("zoom-changed");
-  expect(view.setBounds).toHaveBeenLastCalledWith(rect);
-  expect(wc.setZoomFactor).toHaveBeenLastCalledWith(1);
-  expect(clipped({ x: -1, y: 1, width: 10, height: 8 }, 1.5, [100, 80])).toEqual({
-    x: 0,
-    y: 2,
-    width: 13,
-    height: 11,
-  });
-  for (const change of [{ width: NaN }, { x: Infinity }, { x: 200 }, { height: 0 }, { width: -1 }])
-    expect(clipped({ ...rect, ...change }, 1, [100, 80])).toBeNull();
-  send("focus");
-  send("place", key, null);
-  expect(win.webContents.focus).toHaveBeenCalledOnce();
-  send("place", key, rect);
-  expect(wc.focus).toHaveBeenCalledOnce();
-  send("focus");
-  send("close");
-  expect(win.webContents.focus).toHaveBeenCalledTimes(2);
-});
-
-test("only a focused visible page reports registered keys and Escape, once", async () => {
+test("a page keeps only registered keys and Escape from itself, and tells them once", async () => {
   const { open, send, status, win, ipc } = setup();
-  await open();
-  const wc = views[0]!.webContents;
+  const guest = await open();
   const combo = { key: "k", ctrl: true, alt: false, shift: false, code: "KeyK" };
   const padded = { ...combo, key: "" };
   padded.key = "🦈" + "k".repeat(16384 - 4 - Buffer.byteLength(JSON.stringify([padded])));
   expect(shortcuts([padded])).toEqual([padded]);
   expect(shortcuts([{ ...padded, key: padded.key + "x" }])).toEqual([]);
   send("shortcuts", [combo]);
-  const press = (key: string, isAutoRepeat = false, type = "keyDown") => {
+  const press = (pressed: string, isAutoRepeat = false, type = "keyDown") => {
     const preventDefault = vi.fn();
-    wc.emit(
+    guest.emit(
       "before-input-event",
       { preventDefault },
-      { key, control: true, alt: false, shift: false, type, isAutoRepeat },
+      { key: pressed, control: true, alt: false, shift: false, type, isAutoRepeat },
     );
     return preventDefault.mock.calls.length;
   };
-  for (const action of ["focus", "close", "place", "shortcuts"] as const)
+  for (const action of ["close", "whole", "style", "shortcuts"] as const)
     ipc.emit(
       pageChannels[action],
-      { sender: wc, senderFrame: {} },
+      { sender: guest, senderFrame: {} },
       action === "shortcuts" ? [] : key,
-      rect,
+      true,
     );
-  expect(wc.close).not.toHaveBeenCalled();
-  expect(press("k")).toBe(0);
-  send("place", key, rect);
-  expect(press("k")).toBe(0);
-  send("focus");
+  expect(guest.close).not.toHaveBeenCalled();
+  expect(guest.removeInsertedCSS).not.toHaveBeenCalled();
   expect(press("a")).toBe(0);
   win.webContents.send.mockClear();
   expect(press("k", true)).toBe(1);
@@ -530,9 +458,6 @@ test("only a focused visible page reports registered keys and Escape, once", asy
   expect(press("Escape")).toBe(1);
   expect(status().shortcut).toBe("escape");
   expect(win.webContents.send).toHaveBeenCalledTimes(2);
-  expect(win.webContents.focus).toHaveBeenCalledOnce();
-  send("place", key, null);
-  expect(press("k")).toBe(0);
 });
 
 test("a session preload prevents all loads", async () => {
@@ -540,27 +465,36 @@ test("a session preload prevents all loads", async () => {
   partition.getPreloadScripts.mockReturnValueOnce([{}]);
   await open();
   expect(status().state).toBe("unsafe");
-  expect(views).toHaveLength(0);
+  expect(guests).toHaveLength(0);
 });
 
-test("a replacement supersedes delayed HTML and a temporary outage preserves a loaded view", async () => {
+test("an address attaches only once, and never after its page is closed", async () => {
+  const { send, start, win, status } = setup();
+  const first = (await start())!;
+  expect(attach(win.webContents, { src: first.url })).toBeUndefined();
+  send("open", { ...key, load: 2 });
+  await vi.waitFor(() => expect(status()).toMatchObject({ load: 2, state: "attach" }));
+  const { url } = status();
+  send("close", { ...key, load: 2 });
+  expect(attach(win.webContents, { src: url })).toBeUndefined();
+  expect(served(url).status).toBe(404);
+});
+
+test("a replacement supersedes delayed HTML and a temporary outage preserves a shown page", async () => {
   const { open, send, request, status, server, machines } = setup();
   const first = deferred<RequestOutcome>();
   request.mockReturnValueOnce(first.promise);
   send("open");
-  await open({ ...key, rev: 2, load: 2 });
+  const guest = await open({ ...key, rev: 2, load: 2 });
   first.resolve(answer("p", "older"));
   await first.promise;
-  expect(views).toHaveLength(1);
-  const wc = views[0]!.webContents;
-  const address = wc.loadURL.mock.calls[0]![0];
-  const read = (url: string) => partition.protocol.handle.mock.calls[0]![1]({ url }) as Response;
-  expect(await read(address).text()).toBe("hello");
+  expect(guests).toHaveLength(1);
+  expect(await served(guest.url).text()).toMatch(/hello$/);
   server.state.state = "connecting";
   machines.emit("change", [{ id: "local", active: true }]);
-  expect(wc.close).not.toHaveBeenCalled();
+  expect(guest.close).not.toHaveBeenCalled();
   await open({ ...key, load: 3 });
-  expect(wc.close).toHaveBeenCalledOnce();
+  expect(guest.close).toHaveBeenCalledOnce();
   expect(status()).toEqual({ state: "offline", load: 3 });
 });
 
@@ -579,18 +513,17 @@ test("rejects malformed shortcut data before serializing any nested values", () 
   }
 });
 
-test("only newer loads can replace a view or switch its session", async () => {
+test("only newer loads can replace a page or switch its session", async () => {
   const { open, send, request } = setup();
-  await open({ ...key, session: "new", load: 3 });
-  send("place", { ...key, session: "new", load: 2 }, rect);
-  expect(views[0]!.setBounds).not.toHaveBeenCalled();
+  const guest = await open({ ...key, session: "new", load: 3 });
+  send("close", { ...key, session: "new", load: 2 });
+  send("close", { ...key, session: "old", load: 3 });
   for (const load of [3, 2]) {
     send("open", { ...key, session: "new", load });
-    expect(request).toHaveBeenCalledOnce();
     send("open", { ...key, page: "different", load });
-    expect(views[0]!.webContents.close).not.toHaveBeenCalled();
-    expect(request).toHaveBeenCalledOnce();
   }
+  expect(guest.close).not.toHaveBeenCalled();
+  expect(request).toHaveBeenCalledOnce();
 });
 
 test("a new shell can start its own load numbers", async () => {
@@ -601,24 +534,18 @@ test("a new shell can start its own load numbers", async () => {
   expect(request).toHaveBeenCalledTimes(2);
 });
 
-test("a connection change retires the pending response before navigation finishes", async () => {
-  const { server, machines, send, status } = setup();
-  const loading = deferred<void>();
-  navigate.mockReturnValueOnce(loading.promise);
-  send("open");
-  await vi.waitFor(() => expect(navigate).toHaveBeenCalledOnce());
-  const url = navigate.mock.calls[0]![0];
+test("a connection change retires a page that is still loading", async () => {
+  const { server, machines, start, status } = setup();
+  const guest = (await start())!;
   server.state = { ...server.state, connection: 2 };
   machines.emit("change", [{ id: "local", active: true }]);
-  const response = partition.protocol.handle.mock.calls[0]![1]({ url });
-  loading.resolve();
-  expect(response).toMatchObject({ status: 404, body: null });
-  expect(views[0]!.webContents.close).toHaveBeenCalledOnce();
+  expect(served(guest.url)).toMatchObject({ status: 404, body: null });
+  expect(guest.close).toHaveBeenCalledOnce();
   expect(status()).toEqual({ load: 1, state: "offline" });
 });
 
 test.each(["closed", "reconnected", "different machine"])(
-  "check the read before preparing a view when %s",
+  "check the read before preparing a page when %s",
   async (reason) => {
     const { request, send, server, status } = setup();
     const read = deferred<RequestOutcome>();
@@ -647,44 +574,33 @@ test.each(["closed", "reconnected", "connecting"])(
     proxy.resolve();
     await setImmediate();
     expect(partition.protocol.handle).toHaveBeenCalledOnce();
-    expect(views).toHaveLength(0);
+    expect(guests).toHaveLength(0);
     expect(status()).toEqual(reason === "closed" ? undefined : { load: 1, state: "offline" });
   },
 );
 
 test.each(["closed", "reconnected"])("check the load after navigation when %s", async (reason) => {
-  const { send, server, status } = setup();
-  const loading = deferred<void>();
-  navigate.mockReturnValueOnce(loading.promise);
-  send("open");
-  await vi.waitFor(() => expect(navigate).toHaveBeenCalledOnce());
+  const { start, send, server, status } = setup();
+  const guest = (await start())!;
   if (reason === "closed") send("close");
   else server.state = { ...server.state, connection: 2 };
-  loading.resolve();
+  guest.emit("did-finish-load");
+  await vi.waitFor(() => expect(guest.close).toHaveBeenCalledOnce(), { interval: 1 });
   await setImmediate();
-  const wc = views[0]!.webContents;
-  expect(wc.setVisualZoomLevelLimits).toHaveBeenCalledTimes(reason === "closed" ? 0 : 1);
-  expect(wc.close).toHaveBeenCalledOnce();
-  expect(status()).toEqual(reason === "closed" ? undefined : { load: 1, state: "offline" });
+  expect(guest.setVisualZoomLevelLimits).toHaveBeenCalledTimes(reason === "closed" ? 0 : 1);
+  expect(status().state).toBe(reason === "closed" ? "attach" : "offline");
 });
 
-test("closing during link setup leaves the view detached", async () => {
-  const { send, status } = setup();
-  const loading = deferred<void>();
+test("closing while links are being stopped never shows the page", async () => {
+  const { start, send, status } = setup();
+  const guest = (await start())!;
   const links = deferred<void>();
-  navigate.mockReturnValueOnce(loading.promise);
-  send("open");
-  await vi.waitFor(() => expect(navigate).toHaveBeenCalledOnce());
-  const view = views[0]!;
-  const install = view.webContents.executeJavaScriptInIsolatedWorld;
-  install.mockReturnValueOnce(links.promise);
-  send("place", key, rect);
-  loading.resolve();
-  await vi.waitFor(() => expect(install).toHaveBeenCalledOnce());
+  guest.executeJavaScriptInIsolatedWorld.mockReturnValueOnce(links.promise);
+  guest.emit("did-finish-load");
+  await vi.waitFor(() => expect(guest.ran()).toHaveLength(1), { interval: 1 });
   send("close");
   links.resolve();
   await setImmediate();
-  expect(view.webContents.close).toHaveBeenCalledOnce();
-  expect(view.setBounds).not.toHaveBeenCalled();
-  expect(status()).toBeUndefined();
+  expect(guest.close).toHaveBeenCalledOnce();
+  expect(status().state).toBe("attach");
 });

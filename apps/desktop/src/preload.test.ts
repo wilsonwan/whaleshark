@@ -23,8 +23,11 @@ const ipcRenderer = {
   off: vi.fn(),
 };
 
+const executeInMainWorld = vi.fn((_script: { func: () => void }) => {});
+
 vi.mock("electron", () => ({
   contextBridge: {
+    executeInMainWorld,
     exposeInMainWorld: (_name: string, api: typeof exposed) => Object.assign(exposed, api),
   },
   ipcRenderer,
@@ -168,26 +171,37 @@ test("prompt listeners get the current question, and button actions send only th
   expect(ipcRenderer.off).toHaveBeenCalledWith(promptChannels.changed, expect.any(Function));
 });
 
+test("an element that moves in the document can keep running, and the shell gets nothing else", () => {
+  expect(executeInMainWorld).toHaveBeenCalledOnce();
+  const { func, ...rest } = executeInMainWorld.mock.calls[0]![0];
+  expect(rest).toEqual({});
+  class Element {}
+  vi.stubGlobal("HTMLElement", Element);
+  func();
+  vi.unstubAllGlobals();
+  expect(Object.keys(Element.prototype)).toEqual(["connectedMoveCallback"]);
+});
+
 test("the pages interface exposes only view controls and state changes", () => {
   const pages = exposed.pages!;
   expect(Object.keys(pages).sort()).toEqual([
     "close",
-    "focus",
     "onChange",
     "open",
-    "place",
     "shortcuts",
+    "style",
+    "whole",
   ]);
   const key = { machine: "local", session: "s", page: "p", load: 1 };
   pages.open!(key);
-  pages.place!(key, null);
-  pages.focus!(key);
+  pages.whole!(key, true);
+  pages.style!({ scheme: "dark" });
   pages.close!(key);
   pages.shortcuts!([]);
   expect(ipcRenderer.send.mock.calls).toEqual([
     ["pages:open", key],
-    ["pages:place", key, null],
-    ["pages:focus", key],
+    ["pages:whole", key, true],
+    ["pages:style", { scheme: "dark" }],
     ["pages:close", key],
     ["pages:shortcuts", []],
   ]);
