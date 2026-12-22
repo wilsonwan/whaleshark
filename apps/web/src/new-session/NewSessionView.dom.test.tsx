@@ -20,7 +20,7 @@ import {
   chooseMode,
   closePicker,
   effortSlider,
-  modeButton,
+  shownMode,
   openModes,
   openPicker,
   pickerName,
@@ -243,13 +243,13 @@ describe("the permission mode picker", () => {
     { mode: "full-access", enforcedBy: "app" },
   ] as const;
 
-  test("lists only the agent's modes in ladder order with who enforces them", async () => {
+  test("lists only the agent's modes in ladder order", async () => {
     const { user } = start({ agents: [agent("a", "ready", null, nearlyAll), agent("b")] });
     await listed();
-    expect((await openModes(user)).map((mode) => mode.textContent)).toEqual([
-      "Ask for everythingWhaleshark enforces this mode.",
-      "Accept editsThe agent enforces this mode.",
-      "Full accessWhaleshark enforces this mode.",
+    expect((await openModes(user)).map((mode) => mode.ariaLabel!.split(":")[0])).toEqual([
+      "Ask for everything",
+      "Accept edits",
+      "Full access",
     ]);
   });
 
@@ -260,11 +260,11 @@ describe("the permission mode picker", () => {
     });
     await listed();
     await chooseMode(user, "Ask for everything");
-    expect(modeButton()!.title).toBe("Ask for everything");
+    expect(shownMode()).toBe("Ask for everything");
     await chooseAgent(user, "Agent b");
-    expect(modeButton()!.title).toBe("Accept edits");
+    expect(shownMode()).toBe("Accept edits");
     await chooseAgent(user, "Agent a");
-    expect(modeButton()!.title).toBe("Auto");
+    expect(shownMode()).toBe("Auto");
   });
 });
 
@@ -383,7 +383,7 @@ describe("choosing the machine", () => {
     }
     async function expectChoices(choices: { mode: string; model: string; effort: string | null }) {
       const dialog = await openPicker(user);
-      expect(modeButton()!.title).toBe(choices.mode);
+      expect(shownMode()).toBe(choices.mode);
       expect(
         (await dialog.findByRole("button", { name: new RegExp("^" + choices.model) })).getAttribute(
           "aria-pressed",

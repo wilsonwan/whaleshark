@@ -246,6 +246,11 @@ dependencies {
     robolectricAndroidAll(libs.robolectric.androidAll)
 }
 
+tasks.register("downloadTestAndReleaseLibraries") {
+    val libraries = files(robolectricAndroidAll, configurations["composeMappingProducerClasspath"])
+    doLast { libraries.files }
+}
+
 val examples =
     project(":protocol").layout.buildDirectory.dir("generated/testResources/protocolExamples")
 
@@ -260,6 +265,7 @@ val hiddenCharacterRule =
         }
 
 tasks.withType<Test>().configureEach {
+    maxParallelForks = 2
     inputs.files(robolectricAndroidAll)
     systemProperty("whaleshark.hiddenCharacterRule", hiddenCharacterRule.get())
     inputs

@@ -6,7 +6,7 @@ import { archivedEntity, flush, liveSource, result, sessionEntity } from "../tes
 import { createMockSource, type ItemDraft } from "./mock";
 import { openSession, queueEntry, startApp, agentWith } from "../test/agents";
 import { renderApp } from "../test/app";
-import { modeButton, openModes, openPicker } from "../test/composer-picker";
+import { isRefused, openModes, openPicker, shownMode } from "../test/composer-picker";
 import { approvalRequest, questionRequest, secretRequest, trustRequest } from "../test/requests";
 import { needing, openItem, project, session, T0, minute, useFakeClock } from "../test/sessions";
 import { failed } from "./project-actions";
@@ -161,28 +161,34 @@ test("a child follows the lowest known mode ceiling and keeps the reported mode 
   await openSession("c");
   const mode = async () => {
     await openPicker(user);
-    return modeButton()!;
+    return shownMode();
   };
   const modes = await openModes(user);
   expect(modes.length).toBeGreaterThan(1);
   const unknown = "The permission mode of the session that started this subagent is not known";
   const refused = (reason: string) =>
-    modes.every((option) => option.disabled && option.textContent.endsWith(reason));
+    modes.every(
+      (option) => isRefused(option) && option.getAttribute("aria-description") === reason,
+    );
   expect(refused(unknown)).toBe(true);
   act(() => source.put({ sessions: [session("a", { mode: "accept-edits" })] }));
-  const option = modes.find((b) => b.textContent.startsWith("Full access"))!;
-  expect(option.disabled).toBe(true);
-  expect(option.textContent).toBe(
-    "Full accessA subagent cannot have a higher permission mode than the session that started it",
-  );
-  await user.click(modes.find((b) => b.textContent.startsWith("Ask for everything"))!);
+  const option = modes.find((b) => b.ariaLabel!.startsWith("Full access"))!;
+  const tooHigh =
+    "A subagent cannot have a higher permission mode than the session that started it";
+  expect(isRefused(option)).toBe(true);
+  expect(option.getAttribute("aria-description")).toBe(tooHigh);
+  act(() => option.focus());
+  expect(await screen.findByText(tooHigh)).toBeTruthy();
+  await user.click(option);
+  expect(change).not.toHaveBeenCalled();
+  await user.click(modes.find((b) => b.ariaLabel!.startsWith("Ask for everything"))!);
   expect(await screen.findByText("Mode refused")).toBeTruthy();
   expect(change).toHaveBeenCalledExactlyOnceWith("c", "ask");
-  expect((await mode()).title).toBe("Accept edits");
+  expect(await mode()).toBe("Accept edits");
   act(() =>
     source.put({ sessions: [session("c", { parent: "b", mode: "ask", state: "stopped" })] }),
   );
-  expect((await mode()).title).toBe("Ask for everything");
+  expect(await mode()).toBe("Ask for everything");
   expect(row("c").textContent).toContain("Stopped");
 });
 

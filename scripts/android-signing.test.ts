@@ -212,7 +212,7 @@ const incompleteSigningMessage =
   "Release signing needs all of: WHALESHARK_SIGNING_KEYSTORE, WHALESHARK_SIGNING_STORE_PASSWORD, WHALESHARK_SIGNING_KEY_PASSWORD.";
 
 function signingCheckFixture() {
-  const gradleCalls: { args: string[]; hasKeystore: boolean }[] = [];
+  const gradleCalls: { args: string[]; hasKeystore: boolean; nightly?: string }[] = [];
   const schemeApks: string[] = [];
   const verifiedCalls: { apkPath: string; expected: string }[] = [];
   let packaged = false;
@@ -234,7 +234,11 @@ function signingCheckFixture() {
         args: string[],
         options: { env: NodeJS.ProcessEnv },
       ): { status: number | null; stderr?: string } => {
-        gradleCalls.push({ args, hasKeystore: Boolean(options.env.WHALESHARK_SIGNING_KEYSTORE) });
+        gradleCalls.push({
+          args,
+          hasKeystore: Boolean(options.env.WHALESHARK_SIGNING_KEYSTORE),
+          nightly: options.env.WHALESHARK_NIGHTLY_VERSION,
+        });
         if (args[0] === "assembleRelease" && !args.includes(":app:testReleaseSigning")) {
           return { status: 1, stderr: incompleteSigningMessage };
         }
@@ -285,6 +289,18 @@ test("checkSigning runs a single cached release build and verifies every signing
     { apkPath: builtReleaseApk, expected: fixture.digestB },
   ]);
   expect(fixture.packaged()).toBe(false);
+});
+
+test("the debug builds of a nightly rehearsal use the stable version, so the cache can answer", async () => {
+  const version = "9.9.9-nightly.20261222.1";
+  const fixture = signingCheckFixture();
+  await checkSigning({ RUNNER_TEMP: root, WHALESHARK_NIGHTLY_VERSION: version }, fixture.deps);
+  expect(fixture.gradleCalls.map(({ args, nightly }) => [args[0], nightly])).toEqual([
+    ["assembleDebug", undefined],
+    ["assembleDebug", undefined],
+    ["assembleRelease", version],
+    ["assembleRelease", version],
+  ]);
 });
 
 test("checkSigning fails when the matching certificate fails verification or wrong certificate is accepted", async () => {

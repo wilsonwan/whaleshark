@@ -218,7 +218,21 @@ function AddTab({ tabs, open }: { tabs: readonly ToolTab[]; open: (tab: ToolTab)
 
 const noRepositoryReason = "No Git repository in this project";
 
-export function ToolsPane({ session, shown }: { session: Session | null; shown: boolean }) {
+const barWithTabsOnTheirOwnLineWhenNarrow =
+  "min-h-(--bar-height) px-(--bar-inset) @max-[26rem]:flex-wrap-reverse @max-[26rem]:justify-end @max-[26rem]:gap-y-0 @max-[26rem]:py-2 @max-[26rem]:[&>:first-child]:basis-full";
+
+export function ToolsPane({
+  session,
+  shown,
+  desktop,
+  controls,
+}: {
+  session: Session | null;
+  shown: boolean;
+  desktop: boolean;
+  /** The window's own controls, at the end of the row of tabs. */
+  controls: ReactNode;
+}) {
   const source = useGitSource();
   const tab = useToolsTab();
   const shows = useSyncExternalStore(subscribeToolsTab, getToolsTabShows, getToolsTabShows);
@@ -339,8 +353,6 @@ export function ToolsPane({ session, shown }: { session: Session | null; shown: 
     }
   const end = (
     <>
-      <AddTab tabs={closedTabs} open={openTab} />
-      <span className="min-w-2 flex-1" />
       <IconButton
         label={wide ? "Show the conversation" : "Make wide"}
         icon={wide ? <Minimize2 /> : <Maximize2 />}
@@ -348,19 +360,25 @@ export function ToolsPane({ session, shown }: { session: Session | null; shown: 
         shortcut={wide ? "Esc" : undefined}
         onClick={() => setToolsWide(!wide)}
       />
+      {controls}
     </>
   );
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="@container flex min-h-0 flex-1 flex-col">
       <Tabs
         aria-label="Tool tabs"
         tabs={items}
         value={selected}
         onValueChange={showToolsTab}
-        end={end}
+        bar={{
+          drags: desktop,
+          className: barWithTabsOnTheirOwnLineWhenNarrow,
+          beside: <AddTab tabs={closedTabs} open={openTab} />,
+          end: <div className="flex shrink-0 items-center gap-1">{end}</div>,
+        }}
         className={[
-          items.length ? "min-h-0 flex-1 pt-2" : "pt-2",
-          "[&>[role=tablist]]:flex-wrap [&>[role=tablist]]:gap-y-1 [&>[role=tablist]]:px-3 [&_[role=tab]]:shrink-0 [&_[role=tab]]:px-2.5",
+          "gap-1!",
+          items.length ? "min-h-0 flex-1" : "",
           "[&>[role=tabpanel]]:flex [&>[role=tabpanel]]:min-h-0 [&>[role=tabpanel]]:flex-1 [&>[role=tabpanel]]:flex-col",
         ].join(" ")}
       />

@@ -4,62 +4,129 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Writable } from "node:stream";
 import { expect, test, vi } from "vite-plus/test";
-import { runAndroidChecks } from "./android-ci.ts";
+import { gradleTasks, runAndroidChecks, type AndroidJob } from "./android-ci.ts";
+import { load } from "./repository-yaml.ts";
 
-test("the Android check caches downloads, Gradle build cache and transforms while a real release stays uncached", () => {
-  const ci = readFileSync(".github/workflows/check.yml", "utf8");
-  const job = ci.split("\n  android:\n")[1].split("\n  release-dry-run:")[0];
-  const restores = job.split("actions/cache/restore@");
-  expect(restores).toHaveLength(3);
-  const [before, downloadsRestore, buildAndAfter] = restores;
-  const saves = buildAndAfter.split("actions/cache/save@");
-  expect(saves).toHaveLength(3);
-  const [checks, downloadsSave, buildSave] = saves;
-  expect(before).toContain("check-gradle-wrapper.ts");
-  const sha = downloadsRestore.slice(0, 40);
-  expect(sha).toMatch(/^[a-f0-9]{40}$/);
-  expect(buildAndAfter.slice(0, 40)).toBe(sha);
-  expect(downloadsSave.slice(0, 40)).toBe(sha);
-  expect(buildSave.slice(0, 40)).toBe(sha);
-  expect(checks).toMatch(
-    /android-ci\.ts snapshot[\s\S]*android-ci\.ts\n[\s\S]*android-release\.ts check[\s\S]*android-ci\.ts downloads\n +if: always\(\) && steps.snapshot.outcome == 'success'/,
-  );
-  const saveDownloadsStep = downloadsSave.split("\n      - ")[0];
-  expect(saveDownloadsStep).toContain("if: always() && steps.downloads.outputs.changed == 'true'");
-  expect(saveDownloadsStep).toContain("continue-on-error: true");
-  expect(saveDownloadsStep).toContain("path: *android-downloads");
-  expect(saveDownloadsStep).toContain(
-    "key: ${{ steps.gradle.outputs.cache-primary-key }}${{ github.run_id }}-${{ github.run_attempt }}",
-  );
-  const saveBuildStep = buildSave.split("\n      - ")[0];
-  expect(saveBuildStep).toContain(
-    "if: always() && steps.downloads.outputs.build_changed == 'true'",
-  );
-  expect(saveBuildStep).toContain("continue-on-error: true");
-  expect(saveBuildStep).toContain("path: *android-build");
-  expect(saveBuildStep).toContain(
-    "key: ${{ steps.gradle-build.outputs.cache-primary-key }}${{ github.run_id }}-${{ github.run_attempt }}",
-  );
-  const downloadPaths = downloadsRestore
-    .split("path: &android-downloads |")[1]
-    .split("key:")[0]
-    .trim()
-    .split(/\s+/);
-  expect(downloadPaths).toEqual([
+type Step = {
+  id?: string;
+  uses?: string;
+  run?: string;
+  if?: string;
+  "continue-on-error"?: boolean;
+  with?: Record<string, string>;
+};
+const readYaml = (path: string) => load(readFileSync(path, "utf8"));
+const { jobs } = readYaml(".github/workflows/check.yml") as {
+  jobs: Record<string, { if?: string; steps?: Step[] }>;
+};
+const prepare = readYaml(".github/actions/android/action.yml") as {
+  outputs: Record<string, { value: string }>;
+  runs: { steps: Step[] };
+};
+const androidJobs = Object.keys(gradleTasks) as AndroidJob[];
+const lines = (text = "") => text.trim().split("\n");
+const runs = "${{ github.run_id }}-${{ github.run_attempt }}";
+
+const cachePaths = {
+  downloads: [
     "~/.gradle/wrapper/dists",
     "!~/.gradle/wrapper/dists/**/*.lck",
     "~/.gradle/caches/modules-2/files-*",
     "~/.gradle/caches/modules-2/metadata-*",
-  ]);
-  const buildPaths = checks.split("path: &android-build |")[1].split("key:")[0].trim().split(/\s+/);
-  expect(buildPaths).toEqual([
-    "~/.gradle/caches/build-cache-*",
-    "!~/.gradle/caches/build-cache-*/*.lock",
-    "!~/.gradle/caches/build-cache-*/gc.properties",
+  ],
+  libraries: [
     "~/.gradle/caches/*/transforms",
     "!~/.gradle/caches/*/transforms/**/*.lock",
     "!~/.gradle/caches/*/transforms/**/gc.properties",
+  ],
+  build: [
+    "~/.gradle/caches/build-cache-*",
+    "!~/.gradle/caches/build-cache-*/*.lock",
+    "!~/.gradle/caches/build-cache-*/gc.properties",
+  ],
+};
+
+test("every Android job restores the downloads, the libraries and its own build results", () => {
+  const { steps } = prepare.runs;
+  const restores = steps.filter(({ uses }) => uses?.startsWith("actions/cache"));
+  expect(restores.map(({ id }) => id)).toEqual(Object.keys(cachePaths));
+  for (const step of restores) {
+    expect(step.uses).toMatch(/^actions\/cache\/restore@[a-f0-9]{40}$/);
+    expect(step["continue-on-error"]).toBe(true);
+    expect(lines(step.with!.path)).toEqual(cachePaths[step.id as keyof typeof cachePaths]);
+    expect(step.with!.key.startsWith(step.with!["restore-keys"])).toBe(true);
+  }
+  const prefixes = restores.map((step) => step.with!["restore-keys"]);
+  expect(prefixes).toEqual([
+    "android-${{ runner.os }}-${{ runner.arch }}-",
+    "android-libraries-${{ runner.os }}-${{ runner.arch }}-",
+    "android-build-${{ inputs.build-cache }}-${{ runner.os }}-${{ runner.arch }}-",
   ]);
+  const wrapperCheck = steps.findIndex(({ run }) => run?.includes("check-gradle-wrapper.ts"));
+  expect(wrapperCheck).toBeGreaterThan(-1);
+  expect(wrapperCheck).toBeLessThan(steps.indexOf(restores[0]!));
+  expect(prepare.outputs).toMatchObject({
+    "downloads-key": { value: "${{ steps.downloads.outputs.cache-primary-key }}" },
+    "libraries-key": { value: "${{ steps.libraries.outputs.cache-primary-key }}" },
+    "libraries-hit": { value: "${{ steps.libraries.outputs.cache-hit }}" },
+    "build-key": { value: "${{ steps.build.outputs.cache-primary-key }}" },
+  });
+});
+
+test("each Android job saves its own build results, and only the lint job saves what all share", () => {
+  for (const name of androidJobs) {
+    const { if: condition, steps = [] } = jobs[`android-${name}`]!;
+    expect(condition).toBe("needs.changes.outputs.android == 'true'");
+    expect(steps.find(({ id }) => id === "android")).toMatchObject({
+      uses: "./.github/actions/android",
+      with: { "build-cache": name },
+    });
+    const commands = steps.flatMap(({ run }) => run ?? []);
+    expect(commands[0]).toBe("node scripts/android-ci.ts snapshot");
+    expect(commands[1]).toBe(`node scripts/android-ci.ts ${name}`);
+    expect(commands.at(-1)).toBe("node scripts/android-ci.ts added");
+    expect(steps.find(({ id }) => id === "added")!.if).toBe(
+      "always() && steps.snapshot.outcome == 'success'",
+    );
+    const saves = steps
+      .filter(({ uses }) => uses?.startsWith("actions/cache"))
+      .map((step) => {
+        expect(step.uses).toMatch(/^actions\/cache\/save@[a-f0-9]{40}$/);
+        expect(step["continue-on-error"]).toBe(true);
+        return { if: step.if, path: lines(step.with!.path), key: step.with!.key };
+      });
+    const build = {
+      if: "always() && steps.added.outputs.build == 'true'",
+      path: cachePaths.build,
+      key: "${{ steps.android.outputs.build-key }}" + runs,
+    };
+    const shared = [
+      {
+        if: "always() && steps.added.outputs.downloads == 'true'",
+        path: cachePaths.downloads,
+        key: "${{ steps.android.outputs.downloads-key }}" + runs,
+      },
+      {
+        if: "steps.android.outputs.libraries-hit != 'true'",
+        path: cachePaths.libraries,
+        key: "${{ steps.android.outputs.libraries-key }}",
+      },
+    ];
+    expect(saves).toEqual(name === "lint" ? [...shared, build] : [build]);
+  }
+});
+
+test("the lint job runs every check but the app tests, which the tests job runs", () => {
+  const [appTests, ...others] = gradleTasks.tests;
+  expect(others).toEqual([]);
+  expect(gradleTasks.lint.slice(0, 2)).toEqual(["check", "assembleDebug"]);
+  expect(gradleTasks.lint.filter((_, index, all) => all[index - 1] === "--exclude-task")).toEqual([
+    appTests,
+  ]);
+  expect(gradleTasks.lint.filter((task) => task.startsWith("-"))).toEqual(["--exclude-task"]);
+});
+
+test("Gradle runs tasks side by side and reuses results, while a real release stays uncached", () => {
   const gradleProps = readFileSync("apps/android/gradle.properties", "utf8");
   expect(gradleProps).toContain("org.gradle.parallel=true");
   expect(gradleProps).toContain("org.gradle.caching=true");
@@ -77,12 +144,10 @@ test("the Android check caches downloads, Gradle build cache and transforms whil
     expect(testBlock).toContain(token);
   }
   const release = readFileSync(".github/workflows/android-release.yml", "utf8");
-  expect(release).not.toMatch(/actions\/cache|android-ci\.ts/);
+  expect(release).not.toMatch(/actions\/(?:cache|android)\b|android-ci\.ts/);
 });
 
-test("save only new distributions, artifacts and build/transform cache entries", ({
-  onTestFinished,
-}) => {
+test("save only new distributions, artifacts and build results", ({ onTestFinished }) => {
   const home = mkdtempSync(join(tmpdir(), "android-cache-"));
   onTestFinished(() => rmSync(home, { recursive: true, force: true }));
   const output = join(home, "output");
@@ -112,24 +177,21 @@ test("save only new distributions, artifacts and build/transform cache entries",
   add("caches/build-cache-1/build-cache-1.lock");
   add("caches/build-cache-1/gc.properties");
   add("caches/9.9.3/transforms/.internal/gc.properties");
-  expect(step("downloads")).toBe("changed=false\nbuild_changed=false");
+  expect(step("added")).toBe("downloads=false\nbuild=false");
   add("wrapper/dists/gradle-bin/hash/gradle-bin.zip.ok");
-  expect(step("downloads")).toBe("changed=true\nbuild_changed=false");
+  expect(step("added")).toBe("downloads=true\nbuild=false");
   const restored = add("caches/modules-2/files-2.1/group/name/1/hash/name.pom");
   const cachedEntry = add("caches/build-cache-1/0024523b4bb60e6da4b7902fc459f31b");
   step("snapshot");
-  expect(step("downloads")).toBe("changed=false\nbuild_changed=false");
+  expect(step("added")).toBe("downloads=false\nbuild=false");
   rmSync(restored);
   rmSync(cachedEntry);
-  expect(step("downloads")).toBe("changed=false\nbuild_changed=false");
+  expect(step("added")).toBe("downloads=false\nbuild=false");
   add("caches/modules-2/files-2.1/group/name/1/hash/name.jar");
-  expect(step("downloads")).toBe("changed=true\nbuild_changed=false");
+  expect(step("added")).toBe("downloads=true\nbuild=false");
   step("snapshot");
   add("caches/build-cache-1/2ef22cd9d316ab3174adccfd82c8f157");
-  expect(step("downloads")).toBe("changed=false\nbuild_changed=true");
-  step("snapshot");
-  add("caches/9.9.3/transforms/534ac702d785e17553b202348831ff1e/transformed/classes.jar");
-  expect(step("downloads")).toBe("changed=false\nbuild_changed=true");
+  expect(step("added")).toBe("downloads=false\nbuild=true");
 });
 
 function standIn(stderr: string, status: number) {
@@ -159,7 +221,7 @@ function build(...failures: string[]) {
     run,
     pause,
     log: () => log,
-    start: (random = () => 0.5) => runAndroidChecks(run, pause, output, random),
+    start: (random = () => 0.5) => runAndroidChecks("release", run, pause, output, random),
   };
 }
 
@@ -175,7 +237,7 @@ test("the Android checks retry a rate-limited download and report both attempts"
   expect(run).toHaveBeenCalledTimes(2);
   expect(run).toHaveBeenCalledWith(
     "./gradlew",
-    ["check", "assembleDebug", "--info"],
+    [...gradleTasks.release, "--info"],
     expect.objectContaining({ cwd: "apps/android" }),
   );
   expect(pause).toHaveBeenCalledExactlyOnceWith(30_000);

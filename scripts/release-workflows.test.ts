@@ -8,6 +8,7 @@ const tag = workflow("release");
 const ci = workflow("check");
 const sign = workflow("android-release");
 const install = read(".github/actions/install/action.yml");
+const android = read(".github/actions/android/action.yml");
 
 const checkout = `uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,9 +76,9 @@ const assembly = (apk: string, kind = "") => [
 ];
 
 test("the read-only rehearsal is gated and cannot invoke signing or draft jobs", () => {
-  for (const text of [ci, tag, build, sign, install])
+  for (const text of [ci, tag, build, sign, install, android])
     expect(text).not.toMatch(/pull_request_target|secrets: inherit|set -x|self-hosted/i);
-  for (const text of [ci, build, install])
+  for (const text of [ci, build, install, android])
     expect(text).not.toMatch(
       /\bsecrets\b|environment:|contents: write|github.token|GH_TOKEN|android-release\.yml|release\.yml|release-draft\.ts|ANDROID_RELEASE_|signing-certificate|release-key/i,
     );
@@ -213,17 +214,16 @@ test("both cold native builds supply the one list to both desktop packages", () 
   }
 });
 
-const androidCaches = job(ci, "android")
-  .filter((step) => step.startsWith("uses: actions/cache/restore@"))
-  .map((step) => step.replace(/\n        id: [\w-]+/, "").replace(/ &android-[\w-]+/, ""));
+const prepareAndroid = "uses: ./.github/actions/android";
 
 test("only the Android rehearsal of a pull request restores Gradle caches, and it saves none", () => {
-  expect(androidCaches).toHaveLength(2);
   const rehearsal = job(build, "android-test");
   expect(rehearsal[0]).toContain(pr);
-  expect(rehearsal.filter((step) => step.includes("actions/cache"))).toEqual(androidCaches);
-  expect(build.match(/actions\/cache\S*/g)).toHaveLength(androidCaches.length);
-  for (const text of [tag, sign]) expect(text).not.toContain("actions/cache");
+  expect(rehearsal.filter((step) => step.startsWith(prepareAndroid))).toHaveLength(1);
+  expect(build.split(prepareAndroid)).toHaveLength(2);
+  expect(android.match(/actions\/cache\S*(?=@)/g)).toEqual(Array(3).fill("actions/cache/restore"));
+  expect(build).not.toContain("actions/cache");
+  for (const text of [tag, sign]) expect(text).not.toMatch(/actions\/(?:cache|android)\b/);
 });
 
 test("the disposable signing path cleans up and stops after recording a draft", () => {
@@ -232,13 +232,7 @@ test("the disposable signing path cleans up and stops after recording a draft", 
     steps("Android app", "[version, release-list]", 30, nightlyEnv, "ubuntu-latest", pr),
     checkout,
     workspace,
-    `uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "21"`,
-    "run: node scripts/check-gradle-wrapper.ts",
-    ...androidCaches,
-    "run: node scripts/android-sdk.ts",
+    prepareAndroid + "\n        with:\n          build-cache: release",
     download("server-release" + suffix, "${{ runner.temp }}/server-release"),
     'run: node scripts/android-release.ts check\n        env:\n          SERVER_RELEASE: "true"',
     "run: node scripts/android-release.ts clean\n        if: always()",
