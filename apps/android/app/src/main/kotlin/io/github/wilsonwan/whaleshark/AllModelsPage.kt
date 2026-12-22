@@ -1,6 +1,5 @@
 package io.github.wilsonwan.whaleshark
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,7 +8,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,16 +16,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -35,11 +29,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
@@ -50,7 +40,6 @@ import io.github.wilsonwan.whaleshark.protocol.FavoriteModel
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
-import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 
 /** What the chips show for the starred models. */
 internal const val STARRED = "*"
@@ -59,7 +48,7 @@ internal const val STARRED = "*"
 internal val LocalOpenAgent =
     staticCompositionLocalOf<((machine: String, agent: String) -> Unit)?> { null }
 
-private const val BLOCKED_ALPHA = 0.4f
+private const val BLOCKED_ALPHA = 0.6f
 
 internal val Agent.reason
     get() = message?.oneLine()?.takeIf { it.isNotBlank() } ?: state.name
@@ -137,50 +126,20 @@ private fun AgentChip(
     choose: () -> Unit,
     mark: @Composable () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
     val place = remember { BringIntoViewRequester() }
     LaunchedEffect(selected) { if (selected) place.bringIntoView() }
     Box(
-        Modifier.heightIn(min = touchTarget)
-            .bringIntoViewRequester(place)
-            .clip(CircleShape)
-            .selectable(selected, role = Role.RadioButton, onClick = choose)
-            .testTag(tag)
-            .semantics { if (problem != null) stateDescription = problem },
-        contentAlignment = Alignment.Center,
+        Modifier.bringIntoViewRequester(place)
+            .alpha(if (problem == null || selected) 1f else BLOCKED_ALPHA)
     ) {
-        val ink =
-            when {
-                selected -> LocalLookColors.current.sheet
-                problem != null -> colors.onSurfaceVariant
-                else -> colors.onSurface
-            }
-        CompositionLocalProvider(LocalContentColor provides ink) {
-            Row(
-                Modifier.background(
-                        when {
-                            !selected -> LocalLookColors.current.group
-                            problem != null -> colors.onSurfaceVariant
-                            else -> colors.onSurface
-                        },
-                        CircleShape,
-                    )
-                    .heightIn(min = 42.dp)
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                Arrangement.spacedBy(8.dp),
-                Alignment.CenterVertically,
-            ) {
-                Box(Modifier.alpha(if (problem == null || selected) 1f else BLOCKED_ALPHA)) {
-                    mark()
-                }
-                Text(
-                    revealHidden(name),
-                    inlineContent = marks,
-                    maxLines = 1,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-        }
+        HeaderChip(
+            revealHidden(name).text,
+            tag,
+            selected,
+            mark,
+            state = problem,
+            choose = choose,
+        )
     }
 }
 

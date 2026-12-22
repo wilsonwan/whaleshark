@@ -35,7 +35,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -43,7 +42,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 import io.github.wilsonwan.whaleshark.theme.cardCorner
@@ -72,7 +70,7 @@ internal fun SheetHeader(
             title,
             Modifier.weight(1f).semantics { heading() },
             textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
+            style = MaterialTheme.typography.titleLarge,
         )
         Spacer(Modifier.size(touchTarget))
     }
@@ -215,30 +213,12 @@ private fun Beside(
     modifier: Modifier,
     texts: @Composable () -> Unit,
     aside: (@Composable () -> Unit)?,
-) {
-    if (aside == null) {
-        Box(modifier) { texts() }
-        return
+) =
+    FlowRow(
+        modifier,
+        Arrangement.SpaceBetween,
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(if (aside == null) Modifier else Modifier.padding(end = 12.dp)) { texts() }
+        aside?.invoke()
     }
-    Layout(listOf(texts, aside), modifier) { (first, second), constraints ->
-        val gap = 12.dp.roundToPx()
-        val width = constraints.maxWidth
-        val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val end = second.single()
-        val wanted = first.single().maxIntrinsicWidth(constraints.maxHeight)
-        val besides = wanted + gap + end.maxIntrinsicWidth(constraints.maxHeight) <= width
-        val start = first.single().measure(loose)
-        val placed = end.measure(loose)
-        if (besides) {
-            val height = maxOf(start.height, placed.height)
-            layout(width, height) {
-                start.placeRelative(0, (height - start.height) / 2)
-                placed.placeRelative(width - placed.width, (height - placed.height) / 2)
-            }
-        } else
-            layout(width, start.height + placed.height) {
-                start.placeRelative(0, 0)
-                placed.placeRelative(0, start.height)
-            }
-    }
-}

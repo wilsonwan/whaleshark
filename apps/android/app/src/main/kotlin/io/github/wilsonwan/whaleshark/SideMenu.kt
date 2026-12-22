@@ -1,28 +1,36 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason
 import io.github.wilsonwan.whaleshark.connection.NotInstalledReason
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import io.github.wilsonwan.whaleshark.theme.pageTitle
+import io.github.wilsonwan.whaleshark.theme.rowCorner
+
+private const val CONNECTED = "Connected"
 
 /** The state in the few words that fit under the name of a connection. */
 internal fun MachineState?.brief(): String =
@@ -31,7 +39,7 @@ internal fun MachineState?.brief(): String =
         MachineState.Idle -> "Not connected"
         is MachineState.Connecting -> "Connecting…"
         is MachineState.Connected ->
-            if (warnings().isEmpty()) "Connected" else "Connected, but a host key changed"
+            if (warnings().isEmpty()) CONNECTED else "Connected, but a host key changed"
         is MachineState.Reconnecting,
         is MachineState.Failed -> "Cannot be reached"
         is MachineState.NeedsPerson ->
@@ -70,55 +78,36 @@ internal fun ColumnScope.SideMenu(
 ) {
     Text(
         "Whaleshark",
-        Modifier.padding(start = 20.dp, top = 14.dp, end = 20.dp, bottom = 4.dp).semantics {
+        Modifier.padding(start = 20.dp, top = 24.dp, end = 20.dp, bottom = 8.dp).semantics {
             heading()
         },
-        fontWeight = FontWeight.SemiBold,
-        style = MaterialTheme.typography.headlineSmall,
+        style = pageTitle.copy(fontSize = 26.sp, lineHeight = 32.sp),
     )
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).testTag("side-menu")) {
-        SectionHeading("Connections")
+        SectionHeading("Connections", side = 20.dp)
         ConnectionRows(sources, machines, dialogs, actions.connections)
         if (sources.isNotEmpty()) {
-            SectionHeading("Manage")
-            val projects = sources.sumOf { it.directory.projects().size }
-            val agents =
-                sources.flatMap { it.sessions?.agents?.cached.orEmpty() }.distinctBy { it.id }.size
-            val archived = sources.sumOf { it.directory.archivedCount() ?: 0 }
-            NavRow(
-                "Projects",
-                "manage-projects",
-                LineIcons.folder,
-                trailing = { Count(projects) },
-            ) {
-                actions.open("projects")
-            }
-            NavRow(
-                "Agents",
-                "manage-agents",
-                LineIcons.squareTerminal,
-                trailing = { Count(agents) },
-            ) {
-                actions.open("agents")
-            }
+            Spacer(Modifier.height(12.dp))
+            SectionHeading("Manage", side = 20.dp)
+            NavRow("Projects", "manage-projects", LineIcons.folder) { actions.open("projects") }
+            NavRow("Agents", "manage-agents", LineIcons.squareTerminal) { actions.open("agents") }
             NavRow(
                 "Archived sessions",
                 "manage-archives",
                 LineIcons.archive,
                 enabled = sources.any { it.sessions != null },
-                trailing = { Count(archived.toInt()) },
                 onClick = actions.archives,
             )
         }
     }
     Surface(
         { actions.open("settings") },
-        Modifier.fillMaxWidth().padding(14.dp).testTag("settings-open"),
+        Modifier.padding(16.dp).testTag("settings-open"),
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Row(
-            Modifier.heightIn(min = touchTarget).padding(horizontal = 18.dp),
+            Modifier.heightIn(min = touchTarget).padding(start = 18.dp, end = 22.dp),
             Arrangement.spacedBy(12.dp),
             Alignment.CenterVertically,
         ) {
@@ -126,16 +115,6 @@ internal fun ColumnScope.SideMenu(
             Text("Settings", style = MaterialTheme.typography.titleMedium)
         }
     }
-}
-
-@Composable
-private fun Count(count: Int) {
-    if (count > 0)
-        Text(
-            "$count",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium,
-        )
 }
 
 /** Every connection, and the way to add one. */
@@ -152,7 +131,7 @@ internal fun ConnectionRows(
         dialogs,
         actions,
     )
-    NavRow("Add a connection", "add", LineIcons.plus, trailing = {}, onClick = actions.add)
+    NavRow("Add a connection", "add", LineIcons.plus, onClick = actions.add)
 }
 
 @Composable
@@ -165,18 +144,23 @@ private fun ConnectionRow(
     val colors = MaterialTheme.colorScheme
     val tokens = LocalWhalesharkColors.current
     val trouble = source.trouble
+    val words = source.state.brief()
+    val quiet = words == CONNECTED
     Row(
         Modifier.fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .clip(RoundedCornerShape(rowCorner))
             .clickable(role = Role.Button) { actions.open(source.id) }
             .testTag("open-${source.id}")
-            .heightIn(min = 60.dp)
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+            .then(if (quiet) Modifier.semantics { stateDescription = CONNECTED } else Modifier)
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         Arrangement.spacedBy(16.dp),
         Alignment.CenterVertically,
     ) {
         CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant) {
             Box(Modifier.widthIn(min = 24.dp)) {
-                ProvideTextStyle(MaterialTheme.typography.titleMedium) {
+                ProvideTextStyle(MaterialTheme.typography.bodyLarge) {
                     ConnectionIcon(source.icon)
                 }
             }
@@ -184,28 +168,28 @@ private fun ConnectionRow(
         Column(Modifier.weight(1f)) {
             Text(
                 source.name,
-                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyLarge,
             )
-            Text(
-                source.state.brief(),
-                color =
-                    when {
-                        trouble != null -> tokens[ColorTokens.statusApprBadgeFg]
-                        source.connected != null -> tokens[ColorTokens.statusDone]
-                        else -> colors.onSurfaceVariant
-                    },
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            if (!quiet)
+                Text(
+                    words,
+                    color =
+                        if (trouble != null || source.connected != null)
+                            tokens[ColorTokens.statusApprBadgeFg]
+                        else colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             if (machine?.server != null) ServerRow(machine, source.state, machine.server, dialogs)
         }
+        if (quiet) Box(Modifier.size(8.dp).background(tokens[ColorTokens.statusDone], CircleShape))
         if (trouble != null && !source.state.needsServerCard())
             Action(
                 trouble.action,
                 "fix-${source.id}",
                 enabled = source.state !is MachineState.Connecting,
+                look = Look.TONAL,
             ) {
                 actions.fix(source.id, trouble)
             }

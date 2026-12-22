@@ -270,7 +270,8 @@ internal fun ForgeDetailPane(
                 )
                     Text("Showing previous data")
                 if (
-                    view.tab != ForgeTab.ISSUES &&
+                    !machine.links.visiting &&
+                        view.tab != ForgeTab.ISSUES &&
                         view.list.page?.incomplete == false &&
                         view.row == null &&
                         Part.LIST !in view.busy &&

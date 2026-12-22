@@ -77,7 +77,7 @@ internal fun AboutPage(
             ) {
                 context.openPage(REPOSITORY)
             }
-            NavRow("Licence", "about-licence", "MIT") { open(LICENCE + "Whaleshark") }
+            NavRow("Licence", "about-licence", value = "MIT") { open(LICENCE + "Whaleshark") }
             NavRow("Open source licences", "about-licences") { open(LICENCES) }
         }
     }

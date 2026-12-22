@@ -40,7 +40,7 @@ export async function startOpenCode(
   program: OpenCodeProgram,
   open: Pick<
     AdapterOpenOptions,
-    "env" | "folder" | "sessionId" | "processes" | "log" | "rawLog" | "drop" | "report"
+    "env" | "folder" | "sessionId" | "processes" | "log" | "rawLog" | "drop" | "report" | "clean"
   >,
   clock: SessionClock,
   onExit: (exit: ProcessExit) => void,

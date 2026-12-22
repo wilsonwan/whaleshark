@@ -32,7 +32,7 @@ internal fun Fields.positive(key: String) =
         if (it == 0L) invalid(at(key), "expected positive number")
     }
 
-private fun Fields.itemNumber() =
+internal fun Fields.itemNumber() =
     positive("number")
         .also {
             if (it > Int.MAX_VALUE) invalid(at("number"), "item number too large")

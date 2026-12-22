@@ -43,7 +43,6 @@ private val dismissDistance = 96.dp
 private val dismissVelocity = 800.dp
 private val gripHeight = 4.dp
 private val gripMargin = 14.dp
-private val pageMargin = 5.dp
 private val middleWidth = 460.dp
 
 private val LocalSheetWindow = staticCompositionLocalOf { 0.dp }
@@ -54,7 +53,7 @@ internal fun Modifier.windowPart(part: Float): Modifier {
     val window = LocalSheetWindow.current
     val under = WindowInsets.ime.union(WindowInsets.navigationBars)
     return layout { measurable, constraints ->
-        val grip = (gripMargin + gripHeight + pageMargin).roundToPx()
+        val grip = (gripHeight + gripMargin * 2).roundToPx()
         val height =
             ((window * part).roundToPx() - grip - under.getBottom(this)).coerceIn(
                 0,
@@ -141,10 +140,7 @@ internal fun Sheet(
                         ) {
                             Box(
                                 Modifier.align(Alignment.CenterHorizontally)
-                                    .padding(
-                                        top = gripMargin,
-                                        bottom = if (heading) gripMargin else pageMargin,
-                                    )
+                                    .padding(vertical = gripMargin)
                                     .size(32.dp, gripHeight)
                                     .background(
                                         MaterialTheme.colorScheme.outlineVariant,

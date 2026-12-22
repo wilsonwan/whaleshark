@@ -18,20 +18,16 @@ export function useSelectAction(fallback?: () => HTMLElement | null) {
   useEffect(() => {
     if (busy || !refocus.current) return;
     refocus.current = false;
-    // The Select leaves its disabled state a moment after the render that enables it.
-    const timer = setTimeout(() => {
-      const active = document.activeElement;
-      if (active && active !== document.body) return;
-      if (wrapper.current) {
-        wrapper.current.querySelector<HTMLElement>("[role=combobox]")?.focus();
-        return;
-      }
-      const from = starter.current;
-      const stays =
-        from instanceof HTMLElement && from.isConnected && !from.closest("[data-ending-style]");
-      (stays ? from : latestFallback.current?.())?.focus();
-    });
-    return () => clearTimeout(timer);
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    if (wrapper.current) {
+      wrapper.current.querySelector<HTMLElement>("[role=combobox]")?.focus();
+      return;
+    }
+    const from = starter.current;
+    const stays =
+      from instanceof HTMLElement && from.isConnected && !from.closest("[data-ending-style]");
+    (stays ? from : latestFallback.current?.())?.focus();
   }, [busy]);
   const run = useCallback(async <Result>(action: () => Promise<Result>) => {
     refocus.current = true;

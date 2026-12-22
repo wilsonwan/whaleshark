@@ -16,16 +16,19 @@ import { fitsPrompt } from "./handover.ts";
 import type { AdapterAttachment } from "./adapter.ts";
 import { kindOf } from "./attachments/kinds.ts";
 import { readCommands } from "./agent-commands.ts";
-import { cutString, jsonBytes } from "./item-size.ts";
+import type { TextCleaner } from "./clean-text.ts";
+import { jsonBytes } from "./item-size.ts";
 import { fields, maxEventBytes, OpenCodeError } from "./opencode-http.ts";
 
-function optional(value: unknown, limit: number) {
-  return typeof value === "string" && value
-    ? cutString(value, limit).replace(/\p{Cc}/gu, " ")
-    : null;
+function optional(value: unknown, limit: number, clean: TextCleaner) {
+  return typeof value === "string" && value ? clean.line(value, limit) : null;
 }
 
-export function openCodeCommands(reply: unknown, drop: (reason: string) => void) {
+export function openCodeCommands(
+  reply: unknown,
+  clean: TextCleaner,
+  drop: (reason: string) => void,
+) {
   const rows: unknown = fields(reply) ? reply.data : undefined;
   if (!Array.isArray(rows)) return readCommands(rows, drop);
   const commands = readCommands(
@@ -33,8 +36,8 @@ export function openCodeCommands(reply: unknown, drop: (reason: string) => void)
       fields(row)
         ? {
             name: row.name,
-            description: optional(row.description, maxCommandDescriptionLength),
-            hint: optional(row.hint, maxCommandHintLength),
+            description: optional(row.description, maxCommandDescriptionLength, clean),
+            hint: optional(row.hint, maxCommandHintLength, clean),
           }
         : null,
     ),

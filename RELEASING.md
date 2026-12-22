@@ -82,7 +82,7 @@ the version in the files already changed to its previous value. Preserve any
 unrelated edits. Run `pnpm version:set` with the chosen version once all four
 agree, then check the diff again. The command refuses mismatched inputs.
 
-Review all four values in a pull request. Check that **release-dry-run** builds
+Review all four values in a pull request. Check that **Release rehearsal: stable** builds
 both server archives, the AppImage, the Windows installer and a throwaway-signed
 test APK, then checks the draft files. Its one-day artefacts are for testing only.
 

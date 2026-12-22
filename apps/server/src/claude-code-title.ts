@@ -123,7 +123,7 @@ async function shortText(
     });
     try {
       if (input) {
-        titleModelChoice(claudeCodeModels(await title.supportedModels()), request);
+        titleModelChoice(claudeCodeModels(await title.supportedModels(), request.clean), request);
         signal.throwIfAborted();
         input.push({
           type: "user",

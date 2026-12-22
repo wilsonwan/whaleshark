@@ -10,7 +10,7 @@ import {
 } from "@whaleshark/protocol";
 import { markedText } from "./acp-texts.ts";
 import { isObject, type Fields } from "./acp-updates.ts";
-import { cutString } from "./item-size.ts";
+import { fitsText, type TextCleaner } from "./clean-text.ts";
 
 export interface Field {
   key: string;
@@ -39,11 +39,12 @@ export function markedSecret(fields: Fields): boolean {
   );
 }
 
-function formText(value: string) {
+function formText(raw: string, clean: TextCleaner) {
+  const value = clean.whole(raw);
   return /\p{Cc}/u.test(value.replace(/\r\n|\n|\t/gu, "")) ? undefined : markedText(value);
 }
 
-function choices(schema: Fields, array: boolean): Field["options"] | undefined {
+function choices(schema: Fields, array: boolean, clean: TextCleaner): Field["options"] | undefined {
   const titled = array ? schema.anyOf : schema.oneOf;
   const values = schema.enum ?? titled;
   if (schema.enum != null && titled != null) return;
@@ -54,32 +55,27 @@ function choices(schema: Fields, array: boolean): Field["options"] | undefined {
   for (const item of entries) {
     const value = titled == null ? item : isObject(item) && item.const;
     const label = titled == null ? item : isObject(item) && item.title;
-    if (
-      typeof value !== "string" ||
-      typeof label !== "string" ||
-      !label.trim() ||
-      formText(label) === undefined ||
-      cutString(value) !== value ||
-      options.some((option) => option.value === value)
-    )
+    if (typeof value !== "string" || typeof label !== "string" || !label.trim()) return;
+    const shown = formText(label, clean);
+    if (shown === undefined || !fitsText(value) || options.some((option) => option.value === value))
       return;
-    options.push({ value, label: markedText(label) });
+    options.push({ value, label: shown });
   }
   return options;
 }
 
-function fieldOf(key: string, property: Fields): Field | undefined {
+function fieldOf(key: string, property: Fields, clean: TextCleaner): Field | undefined {
   const { type, items } = property;
   if (
     !key ||
-    cutString(key) !== key ||
+    !fitsText(key) ||
     [key, property.title, property.description, property.format].some(sensitive) ||
     markedSecret(property) ||
     property.anyOf != null
   )
     return;
   if (type === "string") {
-    const options = choices(property, false);
+    const options = choices(property, false, clean);
     if (options) return { key, type, options };
     return;
   }
@@ -90,7 +86,7 @@ function fieldOf(key: string, property: Fields): Field | undefined {
     (items.type === undefined || items.type === "string") &&
     items.oneOf == null
   ) {
-    const options = choices(items, true);
+    const options = choices(items, true, clean);
     if (options) return { key, type, options };
   }
   if (type === "boolean")
@@ -105,14 +101,13 @@ function fieldOf(key: string, property: Fields): Field | undefined {
   if (type === "integer" || type === "number") return { key, type: "number", options: [] };
 }
 
-export function formOf(params: Fields) {
+export function formOf(params: Fields, clean: TextCleaner) {
   const { mode, requestedSchema: schema, message } = params;
   if (
     mode !== "form" ||
     typeof message !== "string" ||
     sensitive(message) ||
     markedSecret(params) ||
-    formText(message) === undefined ||
     !isObject(schema) ||
     (schema.type !== undefined && schema.type !== "object") ||
     markedSecret(schema) ||
@@ -121,22 +116,23 @@ export function formOf(params: Fields) {
     !isObject(schema.properties)
   )
     return;
+  const heading = formText(message, clean);
+  if (heading === undefined) return;
   const fields: Field[] = [];
   const questions: Question[] = [];
   for (const [key, property] of Object.entries(schema.properties)) {
     if (!isObject(property) || fields.length === maxQuestions) return;
-    const field = fieldOf(key, property);
+    const field = fieldOf(key, property, clean);
     if (!field) return;
     const title = property.title ?? key;
     const description = property.description;
     if (typeof title !== "string" || (description != null && typeof description !== "string"))
       return;
-    const text = formText(description ? `${title}\n${description}` : title);
+    const text = formText(description ? `${title}\n${description}` : title, clean);
     if (!title.trim() || text === undefined) return;
     questions.push({
       text,
-      header:
-        !fields.length && message ? cutString(markedText(message), maxQuestionHeaderLength) : null,
+      header: !fields.length && heading ? clean.cut(heading, maxQuestionHeaderLength) : null,
       multiple: field.type === "array",
       written: !field.options.length,
       options: field.options.map(({ label }) => ({ label, description: null })),
@@ -169,8 +165,7 @@ export function formResponse(
     answers.length !== fields.length ||
     fields.some((field, i) => {
       const answer = answers[i]!;
-      if (answer.written !== null && cutString(answer.written, maxWrittenLength) !== answer.written)
-        return true;
+      if (answer.written !== null && !fitsText(answer.written, maxWrittenLength)) return true;
       return field.options.length === 0
         ? answer.written === null
         : !answer.chosen.length ||

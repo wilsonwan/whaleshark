@@ -29,7 +29,7 @@ export async function listAcpModels(
   if (read)
     return isolatedAcp(hooks, options, clock, locate, initialize, validate, {
       initialized: async (reply) => {
-        const models = read(reply);
+        const models = read(reply, options.clean);
         if (!models.length) throw new Error(sessionlessFailure);
         return models;
       },
@@ -42,7 +42,7 @@ export async function listAcpModels(
     initialize,
     validate,
     async ({ answer, sessionId, ask }) => {
-      const state = modelOptions(answer);
+      const state = modelOptions(answer, options.clean);
       if (!state) throw new Error(listingFailure);
       if (hooks.inspectLevels) {
         for (const model of state.models) {
@@ -53,6 +53,7 @@ export async function listAcpModels(
               configId: state.modelId,
               value: model.id,
             }),
+            options.clean,
           );
           if (!selected || selected.modelId !== state.modelId || selected.current?.id !== model.id)
             throw new Error(listingFailure);
@@ -79,7 +80,7 @@ interface TitleProcess extends Pick<TitleOptions, "folder" | "processes"> {
 
 export async function isolatedAcp<T>(
   hooks: AcpHooks,
-  { env, signal }: CheckOptions,
+  options: CheckOptions,
   clock: SessionClock,
   locate: (folder: string) => Promise<AcpProgram>,
   initialize: unknown,
@@ -89,6 +90,7 @@ export async function isolatedAcp<T>(
     | { initialized: (reply: unknown, ask: TemporarySession["ask"]) => Promise<T> },
   title?: TitleProcess,
 ) {
+  const { env, signal } = options;
   const failed = title
     ? "The agent could not write a title and remove the temporary session."
     : typeof work === "function"
@@ -116,6 +118,7 @@ export async function isolatedAcp<T>(
     stopInspection();
   }
   const link = new AcpLink({
+    clean: options.clean,
     clock,
     write: (line, written) => (agent ? agent.write(line, written) : written("skipped")),
     pauseOutput: () => agent?.pauseOutput(),

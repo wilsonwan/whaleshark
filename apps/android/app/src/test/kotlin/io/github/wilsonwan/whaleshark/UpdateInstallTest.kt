@@ -119,7 +119,7 @@ class UpdateInstallTest : ShellFixture() {
 
     private fun found() {
         openSavedMachine()
-        until { updates.install != null && !updates.state.checking }
+        until { updates.state.checked != null && !updates.state.checking }
         app.latestRelease = { "1.2.3" }
         compose.runOnUiThread { updates.checkNow() }
         awaitTag("update-download")

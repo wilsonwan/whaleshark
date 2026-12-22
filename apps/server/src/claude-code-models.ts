@@ -13,10 +13,10 @@ import {
 import { z } from "zod";
 import type { ReportedModel } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
+import type { TextCleaner } from "./clean-text.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import { UserMessages } from "./claude-code-input.ts";
 import { isolatedClaudeProcess } from "./claude-code-process.ts";
-import { cutString } from "./item-size.ts";
 import type { SessionClock } from "./timeline.ts";
 
 /** The value of the row that stands for the model Claude Code runs when none is chosen. */
@@ -30,10 +30,6 @@ export const thinkingLevelNames: Readonly<Record<string, string>> = {
   max: "Max",
 };
 
-export function withoutControlCharacters(text: string): string {
-  return text.replace(/\p{Cc}/gu, " ");
-}
-
 export interface InEffect {
   /** The model that runs when none is chosen, which can be one the person saved. */
   model?: string;
@@ -41,12 +37,16 @@ export interface InEffect {
   levels: ReadonlyMap<string, string>;
 }
 
-export function claudeCodeModels(list: readonly ModelInfo[], inEffect?: InEffect): ReportedModel[] {
+export function claudeCodeModels(
+  list: readonly ModelInfo[],
+  clean: TextCleaner,
+  inEffect?: InEffect,
+): ReportedModel[] {
   const pointer = list.find((info) => info.value === defaultModelValue);
   const models = list.filter((info) => info !== pointer).slice(0, maxModels);
   const preferred = resolvedTo(inEffect?.model ?? pointer?.resolvedModel, models);
   return models.map((info) =>
-    claudeCodeModel(info, info === preferred, inEffect?.levels.get(info.value)),
+    claudeCodeModel(info, info === preferred, clean, inEffect?.levels.get(info.value)),
   );
 }
 
@@ -69,15 +69,14 @@ function resolvedTo(
 export function claudeCodeModel(
   info: ModelInfo,
   isDefault: boolean,
+  clean: TextCleaner,
   level?: string,
 ): ReportedModel {
-  const levels = thinkingLevels(info.supportedEffortLevels ?? []);
+  const levels = thinkingLevels(info.supportedEffortLevels ?? [], clean);
   return {
     id: info.value,
-    name: cutString(withoutControlCharacters(info.displayName), maxModelNameLength),
-    description: info.description
-      ? cutString(withoutControlCharacters(info.description), maxModelDescriptionLength)
-      : null,
+    name: clean.line(info.displayName, maxModelNameLength),
+    description: info.description ? clean.line(info.description, maxModelDescriptionLength) : null,
     default: isDefault,
     ...(info.supportsFastMode && { fast: true }),
     thinkingLevels: levels,
@@ -85,7 +84,10 @@ export function claudeCodeModel(
   };
 }
 
-function thinkingLevels(levels: readonly string[]): { id: string; name: string }[] {
+function thinkingLevels(
+  levels: readonly string[],
+  clean: TextCleaner,
+): { id: string; name: string }[] {
   const ids = new Set<string>();
   for (const id of levels) {
     if (ids.size >= maxThinkingLevels) break;
@@ -93,7 +95,7 @@ function thinkingLevels(levels: readonly string[]): { id: string; name: string }
   }
   return [...ids].map((id) => ({
     id,
-    name: thinkingLevelNames[id] ?? cutString(id, maxThinkingLevelNameLength),
+    name: thinkingLevelNames[id] ?? clean.cut(id, maxThinkingLevelNameLength),
   }));
 }
 
@@ -173,6 +175,7 @@ async function readInEffect(
 }
 
 export interface ListingOptions {
+  clean: TextCleaner;
   program: { command: string; args: readonly string[] };
   env: AgentEnvironment;
   signal: AbortSignal;
@@ -189,7 +192,7 @@ export interface ListingOptions {
 export async function listClaudeCodeModels(options: ListingOptions): Promise<ReportedModel[]> {
   return isolatedQuery(options, "models", async (listing) => {
     const list = await listing.supportedModels();
-    return claudeCodeModels(list, await readInEffect(listing, list));
+    return claudeCodeModels(list, options.clean, await readInEffect(listing, list));
   });
 }
 

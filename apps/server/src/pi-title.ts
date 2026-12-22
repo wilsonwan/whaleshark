@@ -38,7 +38,7 @@ export function piBranchName(
 
 export async function piTitle(
   program: PiProgram,
-  { env, folder, processes, signal, text, model, thinkingLevel }: TitleOptions,
+  { env, clean, folder, processes, signal, text, model, thinkingLevel }: TitleOptions,
   clock: SessionClock,
   instructions = titleInstructions,
 ) {
@@ -131,7 +131,7 @@ export async function piTitle(
     signal.throwIfAborted();
     const state = await rpc.request("get_state");
     if (!state.success || !fields(state.data)) throw new Error(failed);
-    const defaults = selection(state.data);
+    const defaults = selection(state.data, clean);
     if (!defaults) throw new Error(failed);
     const offered = await rpc.request("get_available_thinking_levels");
     if (
@@ -142,12 +142,12 @@ export async function piTitle(
     )
       throw new Error(failed);
     if (model !== undefined || thinkingLevel !== undefined) {
-      const models = piModels(await available(rpc), state.data, offered.data.levels);
+      const models = piModels(await available(rpc), state.data, offered.data.levels, clean);
       const selected = titleModelChoice(models, { model, thinkingLevel });
       askedLevel = thinkingLevel ?? selected.thinkingLevels[0]?.id;
       if (!askedLevel) throw new Error(failed);
     }
-    const choice = new PiSelection(rpc, fail);
+    const choice = new PiSelection(rpc, clean, fail);
     selecting = true;
     if (
       (await choice.switch({ id: model ?? defaults.id, level: askedLevel })).outcome !==
@@ -168,7 +168,7 @@ export async function piTitle(
     const answer = await rpc.request("get_last_assistant_text");
     if (invalid || !answer.success || !fields(answer.data) || typeof answer.data.text !== "string")
       throw new Error(failed);
-    return prefix(answer.data.text, 10000);
+    return prefix(clean.whole(answer.data.text), 10000);
   } finally {
     rpc.close();
     if (cancelled && !signal.aborted) {

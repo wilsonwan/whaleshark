@@ -61,7 +61,9 @@ sealed interface EntityData {
     /**
      * [created] and [lastActivity] are in milliseconds since the epoch. [mode] is an open string.
      * [suggestion] is the prompt the agent predicts the user sends next, sent only while the
-     * session is idle. [line] is null when an older server sends none.
+     * session is idle. [pullRequest] is the main one of the linked pull requests. [links] is null
+     * when nothing is linked and when an older server sends none. [line] is null when an older
+     * server sends none.
      */
     data class Session(
         val project: String,
@@ -82,6 +84,7 @@ sealed interface EntityData {
         val snoozedUntil: Long? = null,
         val archivedAt: Long? = null,
         val pullRequest: SessionPull? = null,
+        val links: LinkSummary? = null,
         val fast: Boolean = false,
         val ultracode: Boolean = false,
         val worktree: WorktreeState? = null,
@@ -309,6 +312,7 @@ internal fun readSession(data: Fields): EntityData.Session {
         archivedAt = archived,
         pullRequest =
             data.nullable("pullRequest") { _, _ -> readSessionPull(data.fields("pullRequest")) },
+        links = data.nullable("links") { _, _ -> readLinkSummary(data.fields("links")) },
         pinnedAt = data.nullable("pinnedAt", ::readCount).takeIf { archived == null },
         snoozedUntil = data.nullable("snoozedUntil", ::readCount).takeIf { archived == null },
         project = data.text("project", ProtocolLimits.MAX_ENTITY_ID_LENGTH),

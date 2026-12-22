@@ -18,6 +18,7 @@ import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.annotation.Config
 
 class HomePaneTest : ShellFixture() {
     private val sources = mutableStateOf(emptyList<HomeSource>())
@@ -75,6 +76,25 @@ class HomePaneTest : ShellFixture() {
             .sortedBy { it.positionInRoot.y }
             .mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
             .filter { it.startsWith("session-") }
+
+    private fun heightWithTitle(title: String): Float {
+        show(source("m", project, "s" to session(SessionState.WORKING, 10, title = title)))
+        compose.waitForIdle()
+        return tag("session-s").getUnclippedBoundsInRoot().let { it.bottom - it.top }.value
+    }
+
+    private val longTitle = "Move the settings of the project to a page of their own"
+
+    @Test
+    fun aLongTitleStaysOnOneLine() {
+        assertEquals(heightWithTitle("Short"), heightWithTitle(longTitle), 0.5f)
+    }
+
+    @Test
+    @Config(fontScale = 2f)
+    fun aLongTitleWrapsWithLargeText() {
+        assertTrue(heightWithTitle(longTitle) > heightWithTitle("Short") + 40)
+    }
 
     @Test
     fun oneListHoldsEveryConnectionAndNamesThemOnlyWhenThereAreSeveral() {

@@ -4,7 +4,7 @@ import {
   maxCommandNameLength,
   maxCommands,
 } from "@whaleshark/protocol";
-import { cutString } from "./item-size.ts";
+import { fitsText, type TextCleaner } from "./clean-text.ts";
 
 type Command = {
   name: string;
@@ -16,14 +16,14 @@ type Command = {
  * A command as Claude Code lists it, or undefined for one whose name is too long: a cut name would
  * run another command.
  */
-export function claudeCodeCommand(slash: unknown): Command | undefined {
+export function claudeCodeCommand(slash: unknown, clean: TextCleaner): Command | undefined {
   if (typeof slash !== "object" || slash === null) return undefined;
   const { name, description, argumentHint } = slash as Record<string, unknown>;
-  if (typeof name !== "string" || cutString(name, maxCommandNameLength) !== name) return undefined;
+  if (typeof name !== "string" || !fitsText(name, maxCommandNameLength)) return undefined;
   return {
     name,
-    description: filled(description) ? cutString(description, maxCommandDescriptionLength) : null,
-    hint: filled(argumentHint) ? cutString(argumentHint, maxCommandHintLength) : null,
+    description: filled(description) ? clean.cut(description, maxCommandDescriptionLength) : null,
+    hint: filled(argumentHint) ? clean.cut(argumentHint, maxCommandHintLength) : null,
   };
 }
 
@@ -34,11 +34,12 @@ function filled(value: unknown): value is string {
 export function claudeCodeCommands(
   list: readonly unknown[],
   terminal: ReadonlySet<string>,
+  clean: TextCleaner,
 ): Command[] {
   const commands: Command[] = [];
   for (const slash of list) {
     if (commands.length >= maxCommands) break;
-    const command = claudeCodeCommand(slash);
+    const command = claudeCodeCommand(slash, clean);
     if (command !== undefined && !terminal.has(command.name)) commands.push(command);
   }
   return commands;

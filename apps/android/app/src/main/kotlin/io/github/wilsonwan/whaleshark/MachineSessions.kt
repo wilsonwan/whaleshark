@@ -64,6 +64,7 @@ internal class MachineSessions(
     val archives = ArchivedSessions(this)
     val fileRequests = FileRequests(clock)
     val watching = PullWatchActions(this)
+    val links = LinkBooks(this)
     val rowActions = RowActions(this)
     val identity = IdentityChange(this)
     val serverSettings = ServerSettings(this)
@@ -143,6 +144,7 @@ internal class MachineSessions(
                 (id, snapshot, state) ->
                 drafts.forge.retire(link)
                 watching.observe()
+                links.observe()
                 archives.observe()
                 agents.observe(id, snapshot, state as? Connected)
                 projects.observe()

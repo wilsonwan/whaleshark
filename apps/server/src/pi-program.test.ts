@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import {
   existsSync,
   readFileSync,
@@ -71,6 +72,7 @@ test("only untrusted projects pin the store, respecting the environment then use
 
 function check(version = "1.10.0", code = 0, clock = new TestClock()) {
   return piAdapter(() => piStandIn(version, code), clock).check({
+    clean: plainText,
     env: { HOME: home },
     signal: new AbortController().signal,
   });
@@ -149,6 +151,7 @@ test("the first kill at the EOF deadline targets the entire Pi group", async () 
   });
   const clock = new TestClock();
   const session = await piAdapter(() => piStandIn(), clock).open({
+    clean: plainText,
     folder: home,
     sessionId: "test",
     trusted: true,
@@ -189,6 +192,7 @@ test("the first kill at the EOF deadline targets the entire Pi group", async () 
 test("each listed model has its provider and the level Pi starts it with, its own or the usual one within its range", async () => {
   const pi = piAdapter(() => piStandIn(undefined, 0, "levels"));
   const models = await pi.listModels({
+    clean: plainText,
     env: { HOME: home },
     signal: new AbortController().signal,
   });
@@ -205,7 +209,11 @@ test("each listed model has its provider and the level Pi starts it with, its ow
 test("aborting a listing removes the working folder and ends the child", async () => {
   const controller = new AbortController();
   const pi = piAdapter(() => piStandIn("hang-listing"));
-  const listing = pi.listModels({ env: { HOME: home }, signal: controller.signal });
+  const listing = pi.listModels({
+    clean: plainText,
+    env: { HOME: home },
+    signal: controller.signal,
+  });
   try {
     const trace = await vi.waitFor(
       () =>

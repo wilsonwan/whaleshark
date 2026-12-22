@@ -212,6 +212,10 @@ internal fun PullWatchRows(
     val actions = machine.watching
     for (id in pull.sessions.distinct()) {
         val row = directory.session(id)?.let(directory::sessionRow) ?: continue
+        if (machine.links.supported) {
+            key(id) { LinkWatchRow(machine, row, repository, pull, interactive, card) }
+            continue
+        }
         val summary = row.session.pullRequest ?: continue
         if (
             row.session.archivedAt != null ||
@@ -270,4 +274,45 @@ internal fun PullWatchRows(
             if (connection == null) Revealed("Not connected to ${machine.name}.")
         }
     }
+}
+
+@Composable
+private fun LinkWatchRow(
+    machine: MachineSessions,
+    row: SessionRow,
+    repository: ForgeRepository,
+    pull: ForgePull,
+    interactive: Boolean,
+    card: Boolean,
+) {
+    val book = rememberLinkBook(machine, row.id)
+    val link = book.pull(repository, pull.number) ?: return
+    val watch = link.watch?.summary
+    val title = revealHidden(row.title).text
+    if (row.session.archivedAt != null) return
+    if (!link.watchable || pull.state !in setOf("open", "draft")) {
+        if (watch?.state == "stopped")
+            Text(
+                "$title. ${watch.description(machine.name) { "" }}",
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        return
+    }
+    WatchControl(
+        machine.name,
+        "Watch PR #${pull.number} for $title",
+        "watch-${row.id}",
+        watch,
+        interactive && machine.connection != null && !book.busy(link.key),
+        card,
+    ) {
+        book.watch(link, !watch.checked)
+    }
+    book.notice?.let {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { Announcement(it.shortenPulls()) }
+            IconAction(LineIcons.x, "Dismiss", "dismiss-link-notice", onClick = book::dismissNotice)
+        }
+    }
+    if (machine.connection == null) Revealed("Not connected to ${machine.name}.")
 }

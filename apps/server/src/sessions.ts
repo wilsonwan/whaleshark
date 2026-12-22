@@ -16,6 +16,7 @@ import {
   errorCode,
   itemContentSchema,
   maxAgentTextLength,
+  maxSecretLabelLength,
   maxArchivedPageSessions,
   maxArchivedReads,
   maxHoldReasonLength,
@@ -73,6 +74,8 @@ import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
 import { Pages, type PageStorage } from "./pages/pages.ts";
 import type { PageInput } from "./tools/show-page.ts";
+import { cleanIssue, cleanPull } from "./link-text.ts";
+import { TextCleaner } from "./clean-text.ts";
 import { GivenSecrets, maxGivenSecrets, secretMark, type ScrubOptions } from "./given-secrets.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
@@ -1828,7 +1831,7 @@ export class Sessions implements ToolSessions {
         live.adapter?.interrupt();
       } catch (error) {
         this.#options.log(
-          `Cannot interrupt the turn of session ${live.record.id}: ${describe(error)}`,
+          `Cannot interrupt the turn of session ${live.record.id}: ${live.secrets.scrubCut(describe(error))}`,
         );
       }
     }
@@ -2832,6 +2835,7 @@ export class Sessions implements ToolSessions {
     byAgent: boolean,
   ): void {
     const pending = this.#lateSwitches[change.kind];
+    const held = live.secrets.snapshot();
     pending.set(adapter, (pending.get(adapter) ?? 0) + 1);
     const finished = () => {
       const remaining = (pending.get(adapter) ?? 1) - 1;
@@ -2850,7 +2854,7 @@ export class Sessions implements ToolSessions {
         if (byAgent)
           return this.#options.log(`The late model switch of session ${live.record.id} failed`);
         this.#options.log(
-          `The late ${change.kind} switch of session ${live.record.id} to ${change.value} failed: ${quote(describe(error), 256)}`,
+          `The late ${change.kind} switch of session ${live.record.id} to ${change.value} failed: ${quote(live.secrets.scrubCut(held(describe(error))), 256)}`,
         );
       },
     );
@@ -2996,6 +3000,7 @@ export class Sessions implements ToolSessions {
               if (!line.includes(handoverOpening)) this.#options.log(live.secrets.scrub(line));
             },
             env,
+            clean: new TextCleaner(live.secrets),
             processes: this.#options.processes,
           })
           .then(
@@ -3159,7 +3164,11 @@ export class Sessions implements ToolSessions {
         ) {
           return this.#drop(live, "a refused mode that cannot be read");
         }
-        this.#options.modes.narrow(live.record.agent, event.mode, diagnostic(event.text));
+        this.#options.modes.narrow(
+          live.record.agent,
+          event.mode,
+          live.secrets.scrubCut(diagnostic(event.text)),
+        );
         return;
       }
       case "conversation-gone": {
@@ -3472,7 +3481,7 @@ export class Sessions implements ToolSessions {
       adapter?.interrupt();
     } catch (interruptError) {
       this.#options.log(
-        `Cannot interrupt the turn of session ${live.record.id}: ${describe(interruptError)}`,
+        `Cannot interrupt the turn of session ${live.record.id}: ${live.secrets.scrubCut(describe(interruptError))}`,
       );
     }
     void this.#closeWithLastItems(live);
@@ -3509,7 +3518,9 @@ export class Sessions implements ToolSessions {
   #drop(live: Live, reason: string): void {
     live.drops++;
     if (live.drops <= loggedDrops && !reason.includes(handoverOpening)) {
-      this.#options.log(`Dropped an event of session ${live.record.id}: ${reason}`);
+      this.#options.log(
+        `Dropped an event of session ${live.record.id}: ${live.secrets.scrubCut(reason)}`,
+      );
     }
   }
 
@@ -4359,13 +4370,13 @@ export class Sessions implements ToolSessions {
         : operation !== "cleanUp" || this.#safeText(text);
     const title = async (options: TitleOptions) => {
       if (choice) {
-        const { env, signal } = options;
+        const { env, clean, signal } = options;
         signal.throwIfAborted();
         const check = await Promise.race([
           new Promise<never>((_, reject) => {
             signal.addEventListener("abort", () => reject(signal.reason), { once: true });
           }),
-          this.#options.writerChecks?.get(adapter) ?? adapter.check({ env, signal }),
+          this.#options.writerChecks?.get(adapter) ?? adapter.check({ env, clean, signal }),
         ]);
         signal.throwIfAborted();
         if (check.state !== "ready" || !safe(options.text) || (instructions && !safe(instructions)))
@@ -4511,8 +4522,9 @@ export class Sessions implements ToolSessions {
   }
   /** Stores a pull request with what its watch saw, in one change. */
   saveWatched(session: string, link: NewPullLink, id: number, watch: Watch) {
+    const { secrets } = this.#get(session);
     inTransaction(this.#options.db, () => {
-      this.#store.links.savePull(session, link, "update");
+      this.#store.links.savePull(session, cleanPull(link, secrets), "update");
       saveWatch(this.#options.db, id, watch);
     });
     this.publishLinks(session);
@@ -4522,7 +4534,7 @@ export class Sessions implements ToolSessions {
     changes: { pulls?: readonly NewPullLink[]; issues?: readonly NewIssueLink[] },
     mode: LinkMode,
   ) {
-    this.#get(session);
+    const { secrets } = this.#get(session);
     const { db } = this.#options;
     const { links } = this.#store;
     const { pulls = [], issues = [] } = changes;
@@ -4530,7 +4542,7 @@ export class Sessions implements ToolSessions {
     const ended: number[] = [];
     inTransaction(db, () => {
       for (const pull of pulls) {
-        const id = links.savePull(session, pull, mode);
+        const id = links.savePull(session, cleanPull(pull, secrets), mode);
         if (id === undefined) continue;
         saved.push(id);
         const watch = getWatch(db, id);
@@ -4543,7 +4555,7 @@ export class Sessions implements ToolSessions {
         }
         saveWatch(db, id, watch);
       }
-      for (const issue of issues) links.saveIssue(session, issue, mode);
+      for (const issue of issues) links.saveIssue(session, cleanIssue(issue, secrets), mode);
     });
     this.onPullsSaved?.(session, saved, ended);
     this.publishLinks(session);
@@ -5002,7 +5014,12 @@ export class Sessions implements ToolSessions {
       );
       return Promise.resolve({ error: tooManyOpenRequestsText });
     }
-    const { next, ...base } = this.#writeRequest(live, { kind: "secret", ...asked });
+    const label = new TextCleaner(live.secrets).line(asked.label, maxSecretLabelLength);
+    const { next, ...base } = this.#writeRequest(live, {
+      kind: "secret",
+      label,
+      reason: asked.reason,
+    });
     return new Promise((resolve) => {
       const withdraw = () => {
         if (this.#closed || signal.reason === stoppingText) return;

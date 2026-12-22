@@ -14,13 +14,14 @@ import {
   type RequestDetails,
 } from "@whaleshark/protocol";
 import type { AdapterEvent } from "./adapter.ts";
+import type { TextCleaner } from "./clean-text.ts";
 import { readId } from "./acp-answers.ts";
 import { formOf, formResponse, markedSecret, sensitive, type Field } from "./acp-forms.ts";
 import { AcpMapping, toolId } from "./acp-mapping.ts";
 import type { RpcId } from "./acp-stream.ts";
 import { acpTexts, markedText } from "./acp-texts.ts";
 import { isObject, type Fields } from "./acp-updates.ts";
-import { cutString, fitContent, jsonBytes } from "./item-size.ts";
+import { jsonBytes } from "./item-size.ts";
 import { maxOpenRequests } from "./requests.ts";
 
 const cancelled = { outcome: { outcome: "cancelled" } } as const;
@@ -80,7 +81,7 @@ function usable(options: unknown[]) {
   });
 }
 
-function choicesOf(options: ReturnType<typeof usable>) {
+function choicesOf(options: ReturnType<typeof usable>, clean: TextCleaner) {
   const first = (allows: boolean) =>
     options.find((o) => o.allows === allows && !o.always) ??
     options.find((o) => o.allows === allows);
@@ -100,12 +101,12 @@ function choicesOf(options: ReturnType<typeof usable>) {
     const { name, allows, always, optionId } = option;
     const warning = always ? " (the agent will remember this)" : "";
     const effect = allows ? "Allow" : "Deny";
-    const text = markedText(name);
+    const text = markedText(clean.whole(name));
     let label = "";
     for (let n = 1; ; n++) {
       const suffix = (n === 1 ? "" : ` (${n})`) + warning;
       label =
-        cutString(text ? `${effect} — ${text}` : effect, maxChoiceLabelLength - suffix.length) +
+        clean.cut(text ? `${effect} — ${text}` : effect, maxChoiceLabelLength - suffix.length) +
         suffix;
       if (!labels.has(label)) break;
     }
@@ -137,6 +138,7 @@ type Pending = { key: string } & (
 );
 
 interface Sink {
+  clean: TextCleaner;
   name: string;
   report(event: AdapterEvent): void;
   log(line: string): void;
@@ -151,11 +153,13 @@ export class AcpRequests {
   readonly #pending = new Map<RpcId, Pending>();
   readonly #children = new Set<string>();
   readonly #sink: Sink;
+  readonly #clean: TextCleaner;
   readonly #mapping: AcpMapping;
   #next = 0;
 
   constructor(sink: Sink, mapping: AcpMapping) {
     this.#sink = sink;
+    this.#clean = sink.clean;
     this.#mapping = mapping;
   }
 
@@ -227,8 +231,11 @@ export class AcpRequests {
       }
       return selected(deny.optionId);
     }
-    const choices = choicesOf(eligible);
-    const title = cutString(markedText(call.title) || "Run a tool", maxRequestTitleLength);
+    const choices = choicesOf(eligible, this.#clean);
+    const title = this.#clean.cut(
+      markedText(this.#clean.whole(call.title)) || "Run a tool",
+      maxRequestTitleLength,
+    );
     const parsed = approvalSchema.safeParse({
       kind: "approval",
       title,
@@ -267,7 +274,7 @@ export class AcpRequests {
   }
 
   question(id: RpcId, params: Fields) {
-    const form = formOf(params);
+    const form = formOf(params, this.#clean);
     if (!form) {
       this.#unshown();
       return cancel;
@@ -291,7 +298,7 @@ export class AcpRequests {
       this.#sink.overflow();
       return;
     }
-    const { content } = fitContent({
+    const content = this.#clean.fit({
       kind: "request",
       request: "x".repeat(maxRequestIdLength),
       outcome: "open",

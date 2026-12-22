@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { itemContentSchema, type ItemContent } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent, ReportedContent } from "./adapter.ts";
@@ -51,6 +52,7 @@ function start(model: unknown = "gpt-test", phase: "running" | "starting" | "non
   const added = new Set<string>();
   const finished = new Set<string>();
   const mapping = new CodexMapping({
+    clean: plainText,
     report(event) {
       events.push(event);
       if (event.type === "item-added" || event.type === "item-changed") {

@@ -156,7 +156,7 @@ class SessionMenuTest : ShellFixture() {
         more("s2")
         choose("Archive")
         tap("side-sheet-open")
-        tag("manage-archives").assertTextEquals("Archived sessions", "1").performClick()
+        tag("manage-archives").assertTextEquals("Archived sessions").performClick()
         testScheduler.runCurrent()
         tag("session-s2").performTouchInput { longClick() }
         text("Pin").assertDoesNotExist()

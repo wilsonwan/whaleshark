@@ -28,7 +28,9 @@ internal data class NotificationState(
     val exempt: Boolean,
     val restricted: Boolean,
     val manufacturer: String = Build.MANUFACTURER,
-)
+) {
+    val samsung = manufacturer.equals("samsung", ignoreCase = true)
+}
 
 @SuppressLint("BatteryLife") // The APK ships through project releases outside the Play Store.
 private fun batteryRequest(uri: Uri) =
@@ -149,8 +151,7 @@ internal fun NotificationScreen(
                 }
             if (state.restricted)
                 Text("Android restricts background use. Open Whaleshark to start watching.")
-            val samsung = state.manufacturer.equals("samsung", ignoreCase = true)
-            if (samsung) {
+            if (state.samsung) {
                 Text("3. Samsung sleep lists", style = MaterialTheme.typography.titleMedium)
                 Text(
                     "Open Settings › Battery › Background usage limits. Battery may be under Device care. Remove Whaleshark from Sleeping apps or Deep sleeping apps, then add it to Never auto sleeping apps (also called Never sleeping apps)."
@@ -162,7 +163,7 @@ internal fun NotificationScreen(
                         watch.updateSetup { copy(samsung = true) }
                     }
             }
-            if (samsung || state.restricted)
+            if (state.samsung || state.restricted)
                 Action("Open app settings", "app-settings") { open(SettingsPage.App) }
             if (initial && back != null) {
                 Action("Finish", "finish-setup", look = Look.FILLED, onClick = back)
@@ -173,31 +174,32 @@ internal fun NotificationScreen(
 }
 
 @Composable
-internal fun NotificationLine(activity: MainActivity, open: (Refusal?) -> Unit) {
+internal fun RefusalLine(watch: WatchOwner, open: (Refusal) -> Unit) {
+    val refusal = watch.unseen ?: return
+    SlimLine(
+        "Android could not start background watching.",
+        "Details",
+        "refusal-details",
+        LineIcons.bell,
+        dismiss = { watch.acknowledge(refusal) },
+        dismissTag = "refusal-dismiss",
+    ) {
+        open(refusal)
+    }
+}
+
+@Composable
+internal fun startNotices(activity: MainActivity): StartNotices? {
     val watch = activity.watch
-    val saved = watch.setup ?: return
+    if (watch.setup == null) return null
     val state = activity.notifications
-    val refusal = watch.unseen
-    if (refusal != null)
-        SlimLine(
-            "Android could not start background watching.",
-            "Details",
-            "refusal-details",
-            LineIcons.bell,
-            dismiss = { watch.acknowledge(refusal) },
-            dismissTag = "refusal-dismiss",
-        ) {
-            open(refusal)
-        }
-    else if (saved.shown && !saved.hidden && watch.watching && (!state.allowed || !state.exempt))
-        SlimLine(
-            "Notifications in the background are not set up.",
-            "Set up",
-            "notification-setup",
-            LineIcons.bell,
-            dismiss = { watch.updateSetup { copy(hidden = true) } },
-            dismissTag = "hide-setup",
-        ) {
-            open(null)
-        }
+    return StartNotices(
+        state.allowed,
+        !state.granted && (watch.flags?.asked != true || state.rationale),
+        state.exempt,
+        state.samsung,
+        { watch.explain.value = true },
+        { SettingsPage.Battery.open(activity.packageName, activity.launchSettings) },
+        { watch.updateSetup { copy(shown = true) } },
+    )
 }

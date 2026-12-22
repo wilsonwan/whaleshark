@@ -293,7 +293,12 @@ internal fun AppLockScreen(back: (() -> Unit)?) {
                     color = MaterialTheme.colorScheme.error,
                 )
             }
-            NavRow("Lock", "app-lock-after", settings.after.label, enabled = settings.enabled) {
+            NavRow(
+                "Lock",
+                "app-lock-after",
+                value = settings.after.label,
+                enabled = settings.enabled,
+            ) {
                 choosing = true
             }
             Text(

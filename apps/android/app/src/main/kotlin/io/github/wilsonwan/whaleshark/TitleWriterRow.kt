@@ -61,7 +61,7 @@ internal fun TitleWriterRow(
             TitleWriter.Unknown -> "Unknown title writer"
             is TitleWriter.Chosen -> presetText(sessions, preset)
         }
-    NavRow("Title writer", "title-writer", value, enabled = enabled) { sheet.show() }
+    NavRow("Title writer", "title-writer", value = value, enabled = enabled) { sheet.show() }
     val destination =
         when (writer) {
             TitleWriter.Api -> api?.address?.oneLine() ?: "the API address"

@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { AcpModes } from "./acp-modes.ts";
 import { expect, test, vi } from "vite-plus/test";
 import { AcpOpening, advertised } from "./acp-opening.ts";
@@ -209,7 +210,12 @@ test("ordinary evidence cannot admit an unsupported requested policy", () => {
   expect(check(notification(event))).toBe("refused");
 });
 test("the conversation mode alone cannot confirm opening policy", () => {
-  const modes = new AcpModes({ ...grok, modeAllowed: () => true }, "auto", new TestClock());
+  const modes = new AcpModes(
+    { ...grok, modeAllowed: () => true },
+    "auto",
+    new TestClock(),
+    plainText,
+  );
   expect(modes.open(reply.result, false)).toMatchObject({ outcome: "refused" });
   expect(modes.verified).toBe(false);
 });
@@ -217,7 +223,7 @@ test("the conversation mode alone cannot confirm opening policy", () => {
 test.each(["plan", "other"])(
   "an opening update to %s without an offered default refuses the opening",
   (currentModeId) => {
-    const modes = new AcpModes(grok, "auto", new TestClock());
+    const modes = new AcpModes(grok, "auto", new TestClock(), plainText);
     modes.update({ sessionUpdate: "current_mode_update", currentModeId });
     expect(modes.open({ modes: { currentModeId: "default" } }, true)).toMatchObject({
       outcome: "refused",

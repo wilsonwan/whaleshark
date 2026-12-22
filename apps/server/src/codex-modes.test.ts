@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { expect, test } from "vite-plus/test";
 import { accessMismatch, threadAccess, turnAccess, modeError } from "./codex-modes.ts";
 import { CodexAnswerError } from "./codex-rpc.ts";
@@ -29,21 +30,28 @@ test.each([
     };
     expect(threadAccess(mode)).toEqual({ ...expected, sandbox, config });
     expect(turnAccess(mode)).toEqual({ ...expected, sandboxPolicy });
-    expect(accessMismatch(mode, expected, sandboxPolicy)).toBeUndefined();
+    expect(accessMismatch(mode, expected, sandboxPolicy, plainText)).toBeUndefined();
     for (const settings of [
       { approvalPolicy },
       { approvalsReviewer },
       { approvalPolicy: "untrusted", approvalsReviewer },
       { approvalPolicy, approvalsReviewer: "another" },
     ])
-      expect(accessMismatch(mode, settings, sandboxPolicy)).toBeDefined();
-    expect(accessMismatch(mode, expected, null)).toBeDefined();
+      expect(accessMismatch(mode, settings, sandboxPolicy, plainText)).toBeDefined();
+    expect(accessMismatch(mode, expected, null, plainText)).toBeDefined();
     expect(
-      accessMismatch(mode, { ...expected, collaborationMode: { mode: "plan" } }, sandboxPolicy),
+      accessMismatch(
+        mode,
+        { ...expected, collaborationMode: { mode: "plan" } },
+        sandboxPolicy,
+        plainText,
+      ),
     ).toBeDefined();
     if (mode !== "full-access")
       for (const networkAccess of [true, undefined])
-        expect(accessMismatch(mode, expected, { ...sandboxPolicy, networkAccess })).toBeDefined();
+        expect(
+          accessMismatch(mode, expected, { ...sandboxPolicy, networkAccess }, plainText),
+        ).toBeDefined();
   },
 );
 test.each([
@@ -52,21 +60,32 @@ test.each([
   { excludeTmpdirEnvVar: false },
   { excludeSlashTmp: undefined },
 ])("rejects inherited workspace grants %#", (fields) => {
-  expect(accessMismatch("auto", turnAccess("auto"), { ...workspace, ...fields })).toBeDefined();
+  expect(
+    accessMismatch("auto", turnAccess("auto"), { ...workspace, ...fields }, plainText),
+  ).toBeDefined();
 });
 test("only a refusal of the requested mode narrows it, with bounded text", () => {
   expect(
-    modeError(new CodexAnswerError("approval_policy is not allowed " + "x".repeat(2000), -32600)),
+    modeError(
+      new CodexAnswerError("approval_policy is not allowed " + "x".repeat(2000), -32600),
+      plainText,
+    ),
   ).toHaveLength(1024);
-  expect(modeError(new CodexAnswerError("model unavailable", -32600))).toBeUndefined();
-  expect(modeError(new Error("sandbox"))).toBeUndefined();
-  expect(modeError(new CodexAnswerError("failed to read sandbox logs", -32600))).toBeUndefined();
-  expect(modeError(new CodexAnswerError("sandbox unavailable", -32603))).toBeUndefined();
+  expect(modeError(new CodexAnswerError("model unavailable", -32600), plainText)).toBeUndefined();
+  expect(modeError(new Error("sandbox"), plainText)).toBeUndefined();
+  expect(
+    modeError(new CodexAnswerError("failed to read sandbox logs", -32600), plainText),
+  ).toBeUndefined();
+  expect(modeError(new CodexAnswerError("sandbox unavailable", -32603), plainText)).toBeUndefined();
 });
 test("escaping reported settings never takes the switch explanation over 1024 characters", () => {
   const value = "\u0000".repeat(64);
   expect(
-    accessMismatch("ask", { approvalPolicy: value, approvalsReviewer: value }, { type: value })!
-      .length,
+    accessMismatch(
+      "ask",
+      { approvalPolicy: value, approvalsReviewer: value },
+      { type: value },
+      plainText,
+    )!.length,
   ).toBeLessThanOrEqual(1024);
 });

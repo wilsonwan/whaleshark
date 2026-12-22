@@ -24,7 +24,7 @@ import {
   type RequestDetails,
 } from "@whaleshark/protocol";
 import type { ModeSwitch } from "./adapter.ts";
-import { cutString, fitContent } from "./item-size.ts";
+import type { TextCleaner } from "./clean-text.ts";
 
 export type Approval = Extract<RequestDetails, { kind: "approval" }>;
 export type Questions = Extract<RequestDetails, { kind: "question" }>;
@@ -156,10 +156,11 @@ export function describeCall(
   input: Record<string, unknown>,
   options: CallOptions,
   files: CallFiles,
+  clean: TextCleaner,
 ): Described {
   const fields = isObject(input) ? input : {};
   const questions = toolName === questionTool ? readQuestions(fields) : undefined;
-  if (questions !== undefined) return describeQuestions(fields, questions);
+  if (questions !== undefined) return describeQuestions(fields, questions, clean);
   const suggestions = offeredSuggestions(options);
   const name = toolName === "" ? unnamedTool : toolName;
   const choices: Approval["choices"] = [{ id: allowOnceId, label: allowOnceLabel, allows: true }];
@@ -169,15 +170,15 @@ export function describeCall(
   choices.push({ id: denyId, label: denyLabel, allows: false });
   const details: Approval = {
     kind: "approval",
-    title: cutString(
+    title: clean.cut(
       filled(options.title) ? options.title : (titles.get(name) ?? defaultTitle),
       maxRequestTitleLength,
     ),
-    reason: reasonOf(options),
-    subject: subjectOf(name, fields, files),
+    reason: reasonOf(options, clean),
+    subject: subjectOf(name, fields, files, clean),
     choices,
   };
-  return { details: fit(details), call: { kind: "approval", input: fields, suggestions } };
+  return { details: fit(details, clean), call: { kind: "approval", input: fields, suggestions } };
 }
 
 function offeredSuggestions(options: CallOptions): PermissionUpdate[] | undefined {
@@ -195,21 +196,26 @@ function offeredSuggestions(options: CallOptions): PermissionUpdate[] | undefine
   return kept.length === 0 ? undefined : kept.slice(0, maxSuggestions);
 }
 
-function reasonOf(options: CallOptions): string | null {
+function reasonOf(options: CallOptions, clean: TextCleaner): string | null {
   const rest = [options.description, options.decisionReason].filter(filled).join("\n\n");
   const parts = [
     isSubagent(options) ? subagentReason : "",
     options.autoModeUnchecked === true ? uncheckedReason : "",
     rest,
   ].filter((part) => part !== "");
-  return parts.length === 0 ? null : cutString(parts.join(" "), maxRequestReasonLength);
+  return parts.length === 0 ? null : clean.cut(parts.join(" "), maxRequestReasonLength);
 }
 
 function isSubagent(options: CallOptions): boolean {
   return typeof options.agentID === "string" && options.agentID !== "";
 }
 
-function subjectOf(name: string, input: Fields, files: CallFiles): Approval["subject"] {
+function subjectOf(
+  name: string,
+  input: Fields,
+  files: CallFiles,
+  clean: TextCleaner,
+): Approval["subject"] {
   switch (name) {
     case "Bash":
       return { kind: "command", command: text(input.command) };
@@ -235,7 +241,7 @@ function subjectOf(name: string, input: Fields, files: CallFiles): Approval["sub
       ]);
     }
     default:
-      return { kind: "tool", name: cutString(name, maxToolNameLength), input: jsonOf(input) };
+      return { kind: "tool", name: clean.cut(name, maxToolNameLength), input: jsonOf(input) };
   }
 }
 
@@ -312,49 +318,48 @@ function readQuestions(input: Fields): ReadQuestion[] | undefined {
   return read;
 }
 
-function describeQuestions(input: Fields, read: ReadQuestion[]): Described {
+function describeQuestions(input: Fields, read: ReadQuestion[], clean: TextCleaner): Described {
   const questions: Extract<PendingCall, { kind: "question" }>["questions"] = [];
   const shown: Questions["questions"] = [];
   for (const question of read) {
     const labels = new Map<string, string>();
     const options = question.options.map((option) => {
-      const label = uniqueLabel(option.label, labels);
+      const label = uniqueLabel(clean.cut(option.label, maxOptionLabelLength), labels, clean);
       labels.set(label, option.label);
       return {
         label,
         description:
           option.description === ""
             ? null
-            : cutString(option.description, maxOptionDescriptionLength),
+            : clean.cut(option.description, maxOptionDescriptionLength),
       };
     });
     questions.push({ text: question.text, labels });
     shown.push({
-      text: cutString(question.text, maxQuestionTextLength),
-      header: question.header === "" ? null : cutString(question.header, maxQuestionHeaderLength),
+      text: clean.cut(question.text, maxQuestionTextLength),
+      header: question.header === "" ? null : clean.cut(question.header, maxQuestionHeaderLength),
       options,
       multiple: question.multiple,
       written: true,
     });
   }
   return {
-    details: fit({ kind: "question", questions: shown }),
+    details: fit({ kind: "question", questions: shown }, clean),
     call: { kind: "question", input, questions },
   };
 }
 
-function uniqueLabel(label: string, taken: ReadonlyMap<string, string>): string {
-  const base = cutString(label, maxOptionLabelLength);
+function uniqueLabel(base: string, taken: ReadonlyMap<string, string>, clean: TextCleaner): string {
   let shown = base;
   for (let number = 2; taken.has(shown); number++) {
     const suffix = ` (${number})`;
-    shown = `${cutString(base, maxOptionLabelLength - suffix.length)}${suffix}`;
+    shown = `${clean.cut(base, maxOptionLabelLength - suffix.length)}${suffix}`;
   }
   return shown === "" ? noLabel : shown;
 }
 
-function fit<D extends Approval | Questions>(details: D): D {
-  const { content } = fitContent({ kind: "request", request: "request", details, outcome: "open" });
+function fit<D extends Approval | Questions>(details: D, clean: TextCleaner): D {
+  const content = clean.fit({ kind: "request", request: "request", details, outcome: "open" });
   return content.kind === "request" && content.details.kind === details.kind
     ? (content.details as D)
     : details;
@@ -440,13 +445,17 @@ function reportedName(reported: unknown): string | undefined {
   return reported === "manual" ? "default" : reported;
 }
 
-export function modeMismatch(mode: PermissionMode, reported: unknown): string | undefined {
+export function modeMismatch(
+  mode: PermissionMode,
+  reported: unknown,
+  clean: TextCleaner,
+): string | undefined {
   const name = reportedName(reported);
   if (name === claudeCodeModes[mode]) return undefined;
   const instead =
     name === undefined
       ? "it did not say which mode it started in"
-      : `it started in its mode "${cutString(name, 64)}" instead`;
+      : `it started in its mode "${clean.cut(name, 64)}" instead`;
   return `Claude Code would not run in the mode ${mode}: ${instead}.`;
 }
 
@@ -476,13 +485,14 @@ export function switchOutcome(
   asked: PermissionMode,
   result: SwitchResult,
   alive: boolean,
+  clean: TextCleaner,
 ): ModeSwitch {
-  if (!result.ok) return switchFailure(`the mode ${asked}`, result.error, alive);
+  if (!result.ok) return switchFailure(`the mode ${asked}`, result.error, alive, clean);
   const named = reportedName(result.response?.mode);
   if (named === undefined || named === claudeCodeModes[asked]) return { outcome: "switched" };
   return {
     outcome: "refused",
-    text: `Claude Code would not switch to the mode ${asked}: it runs in its mode "${cutString(named, 64)}".`,
+    text: `Claude Code would not switch to the mode ${asked}: it runs in its mode "${clean.cut(named, 64)}".`,
   };
 }
 
@@ -490,13 +500,18 @@ export function switchOutcome(
  * A switch the SDK rejected, to `target` such as "the mode ask": `refused` with Claude Code's text
  * when Claude Code answered with an error, else `failed`.
  */
-export function switchFailure(target: string, error: unknown, alive: boolean): ModeSwitch {
+export function switchFailure(
+  target: string,
+  error: unknown,
+  alive: boolean,
+  clean: TextCleaner,
+): ModeSwitch {
   const reason = error instanceof Error ? error.message : String(error);
   if (answeredByClaudeCode(error)) {
     return {
       outcome: "refused",
       text: filled(reason)
-        ? cutString(reason, maxSwitchTextLength)
+        ? clean.cut(reason, maxSwitchTextLength)
         : `Claude Code would not switch to ${target}.`,
     };
   }
@@ -506,7 +521,7 @@ export function switchFailure(target: string, error: unknown, alive: boolean): M
   return {
     outcome: "failed",
     text: filled(reason)
-      ? `Claude Code could not switch to ${target}: "${cutString(reason, maxSwitchTextLength)}".`
+      ? `Claude Code could not switch to ${target}: "${clean.cut(reason, maxSwitchTextLength)}".`
       : `Claude Code could not switch to ${target}.`,
   };
 }

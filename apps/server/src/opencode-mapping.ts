@@ -5,7 +5,8 @@ import { OpenCodeCompactions } from "./opencode-compaction.ts";
 import { todoWritePlan } from "./plan.ts";
 import type { ItemContent, Tool } from "@whaleshark/protocol";
 import type { AdapterOpenOptions, ReportedTurnEnd } from "./adapter.ts";
-import { cutString, fitContent, maxContentBytes, jsonTextBytes, takeStart } from "./item-size.ts";
+import type { TextCleaner } from "./clean-text.ts";
+import { maxContentBytes, jsonTextBytes, takeStart } from "./item-size.ts";
 import {
   errorMessage,
   fields,
@@ -16,7 +17,7 @@ import {
   type Fields,
 } from "./opencode-tools.ts";
 
-type Sink = Pick<AdapterOpenOptions, "report" | "log" | "drop">;
+type Sink = Pick<AdapterOpenOptions, "report" | "log" | "drop" | "clean">;
 type Group = "text" | "reasoning";
 type ToolCall = { name: string; tool: Tool };
 type TextPart = {
@@ -49,10 +50,10 @@ function messageID(value: unknown): string {
   return result;
 }
 
-function modelName(value: unknown): string {
+function modelName(value: unknown, clean: TextCleaner): string {
   const model = fields(value);
   text(model.providerID);
-  return cutString(text(model.id));
+  return clean.cut(text(model.id));
 }
 
 function textKey(message: string, group: Group, ordinal: unknown): string {
@@ -110,11 +111,11 @@ function resetTime(error: Fields, created: unknown) {
   return null;
 }
 
-function failure(value: unknown, created: unknown): ReportedTurnEnd {
+function failure(value: unknown, created: unknown, clean: TextCleaner): ReportedTurnEnd {
   const error = fields(value);
   return {
     outcome: "failed",
-    error: cutString(errorMessage(error), 2000).replace(/\p{Cc}/gu, " "),
+    error: clean.line(errorMessage(error), 2000),
     ...(limitErrors.has(text(error.type)) && { limit: { resetsAt: resetTime(error, created) } }),
   };
 }
@@ -137,7 +138,7 @@ export class OpenCodeTurn {
 
   readonly compactions: OpenCodeCompactions;
   constructor(sink: Sink, manual = false) {
-    this.compactions = new OpenCodeCompactions(sink.report, manual);
+    this.compactions = new OpenCodeCompactions(sink.report, sink.clean, manual);
     this.#sink = sink;
     this.usage = new OpenCodeUsage(sink);
   }
@@ -162,7 +163,7 @@ export class OpenCodeTurn {
           if (!["user", "shutdown", "superseded", "inactivity"].includes(text(data.reason))) break;
           return this.end({ outcome: "interrupted" });
         case "session.execution.failed":
-          return this.end(failure(data.error, created));
+          return this.end(failure(data.error, created, this.#sink.clean));
         case "session.compaction.started":
           return this.compactions.event("running", data, buffered, seq, created);
         case "session.compaction.ended":
@@ -175,7 +176,10 @@ export class OpenCodeTurn {
         case "session.inbox.cancelled":
           return;
         case "session.step.started":
-          this.#step = { id: messageID(data.assistantMessageID), model: modelName(data.model) };
+          this.#step = {
+            id: messageID(data.assistantMessageID),
+            model: modelName(data.model, this.#sink.clean),
+          };
           this.usage.record(
             this.#step.id,
             { model: data.model },
@@ -310,7 +314,7 @@ export class OpenCodeTurn {
     const call = this.#open.get(key);
     if (type === "session.tool.input.started") {
       const name = id(data.name);
-      if (!call) this.#tool(key, name, startTool(name), "running");
+      if (!call) this.#tool(key, name, startTool(name, undefined, this.#sink.clean), "running");
       return;
     }
     if (!call || !("tool" in call)) return this.#sink.drop("an OpenCode tool event without a call");
@@ -327,7 +331,12 @@ export class OpenCodeTurn {
     if (type === "session.tool.called") {
       const plan = call.name === "todowrite" ? todoWritePlan(data.input) : null;
       if (plan) this.#sink.report(plan);
-      return this.#tool(key, call.name, startTool(call.name, fields(data.input)), "running");
+      return this.#tool(
+        key,
+        call.name,
+        startTool(call.name, fields(data.input), this.#sink.clean),
+        "running",
+      );
     }
     this.#result(key, call, type === "session.tool.success", data);
   }
@@ -348,7 +357,7 @@ export class OpenCodeTurn {
   ): void {
     const content = { kind: "tool", tool, status, duration: null } as const;
     if (status !== "running") return this.#publish(key, content);
-    const fitted = fitContent(content).content;
+    const fitted = this.#sink.clean.keepContent(content);
     if (fitted.kind === "tool") this.#publish(key, fitted, { name, tool: fitted.tool });
   }
 
@@ -367,7 +376,11 @@ export class OpenCodeTurn {
             return this.end(
               message.error === undefined
                 ? { outcome: "failed", error: "OpenCode reported an error." }
-                : failure(message.error, isObject(message.time) ? message.time.created : undefined),
+                : failure(
+                    message.error,
+                    isObject(message.time) ? message.time.created : undefined,
+                    this.#sink.clean,
+                  ),
             );
           this.#sink.drop("an invalid OpenCode idle message");
           continue;
@@ -393,7 +406,7 @@ export class OpenCodeTurn {
           isObject(message.durable) ? message.durable.seq : message.seq,
           isObject(message.time) ? message.time.completed : undefined,
         );
-        const model = modelName(message.model);
+        const model = modelName(message.model, this.#sink.clean);
         const completed = typeof fields(message.time).completed === "number";
         if (!Array.isArray(message.content)) throw new Error("Invalid OpenCode message");
         this.#step = { id: messageId, model };
@@ -437,7 +450,11 @@ export class OpenCodeTurn {
     if (!running && state.status !== "completed" && state.status !== "error") {
       return this.#sink.drop("an unknown OpenCode tool state");
     }
-    const tool = startTool(name, state.status === "streaming" ? undefined : fields(state.input));
+    const tool = startTool(
+      name,
+      state.status === "streaming" ? undefined : fields(state.input),
+      this.#sink.clean,
+    );
     if (running) return this.#tool(key, name, tool, "running");
     this.#result(key, { name, tool }, state.status === "completed", { ...state, id: part.id });
   }

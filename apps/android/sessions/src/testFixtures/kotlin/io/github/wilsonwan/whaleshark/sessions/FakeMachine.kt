@@ -17,6 +17,7 @@ import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Reply
 import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import io.github.wilsonwan.whaleshark.protocol.Request
+import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.encodeMessage
 import io.github.wilsonwan.whaleshark.protocol.parseMessage
 import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
@@ -286,6 +287,28 @@ class FakeMachine(
     fun projectIcons() {
         features = features + "project-icons"
     }
+
+    /** What is linked to each session, for a server with the `session-links` feature. */
+    val links = mutableMapOf<String, ScriptedLinks>()
+
+    /** Gives the server the `session-links` feature, with [linked] for [session]. */
+    fun sessionLinks(linked: ScriptedLinks = ScriptedLinks(), session: String = "s") {
+        if (SESSION_LINKS !in features) features = features + SESSION_LINKS
+        links[session] = linked
+        val key = EntityKey("session", session)
+        entries[key]?.let { entry ->
+            entries[key] = entry.updated {
+                put(
+                    "data",
+                    entry.getValue("data").jsonObject.updated { with(linked) { summary() } },
+                )
+            }
+        }
+    }
+
+    /** Tells the app that what is linked to [session] changed. */
+    suspend fun linksChanged(session: String = "s") =
+        update(session) { with(links.getValue(session)) { summary() } }
 
     /** What each project offers to start a worktree from. Others are not in a repository. */
     val bases = ConcurrentHashMap<String, JsonObject>()
@@ -631,6 +654,13 @@ class FakeMachine(
         fun refused(code: String) =
             Reply.Failure(call.id, ReplyError(code, "Fake machine refused the call."))
         fun ok(result: JsonObject = JsonObject(emptyMap())) = Reply.Success(call.id, result)
+        links[id]?.let { linked ->
+            val before = linked.revision
+            linked.answer(call.method, params)?.let { answer ->
+                if (linked.revision != before) linksChanged(checkNotNull(id))
+                return ok(answer)
+            }
+        }
         if (call.method.startsWith("forge.") || call.method.startsWith("pullRequests."))
             return ok(forge.answer(call.method, params))
         when (call.method) {

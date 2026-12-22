@@ -87,10 +87,7 @@ internal fun ForgeFilters(
     tab: ForgeTab,
     initial: ForgeFilter,
     choices: ForgeChoices?,
-    projectChanged: Boolean,
-    clearProject: () -> Unit,
     close: () -> Unit,
-    project: @Composable () -> Unit,
     apply: (ForgeFilter) -> Unit,
 ) {
     var filter by remember { mutableStateOf(initial) }
@@ -103,7 +100,7 @@ internal fun ForgeFilters(
     val more = choices?.assignable?.more == true
     val pulls = tab == ForgeTab.PULLS
     val dismiss = {
-        if (filter == initial && !projectChanged) close()
+        if (filter == initial) close()
         else if (valid) {
             apply(filter)
             close()
@@ -117,7 +114,6 @@ internal fun ForgeFilters(
                 .testTag("filter-fields"),
             Arrangement.spacedBy(8.dp),
         ) {
-            project()
             if (tab == ForgeTab.RUNS) {
                 FilterField("Branch", filter.branch) { filter = filter.copy(branch = it) }
                 FilterField("PR number", number) {
@@ -233,7 +229,6 @@ internal fun ForgeFilters(
                 filter = ForgeFilter(query = filter.query)
                 number = ""
                 labelSlots = emptyList()
-                clearProject()
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Action("Cancel", "cancel-filters", onClick = close)
