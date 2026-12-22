@@ -1,34 +1,59 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.animation.EnterExitState
 import org.junit.Assert.*
 import org.junit.Test
 
 class PageMoveTest {
     @Test
-    fun tabsCutBetweenEachOtherAndTheList() {
-        assertFalse(slides("FORGE", "BOTS"))
-        assertFalse(slides("BOTS", "home"))
-        assertFalse(slides("home", "USAGE"))
+    fun tabsFadeBetweenEachOtherAndTheList() {
+        assertEquals(Move.FADE, moveBetween("FORGE", "BOTS"))
+        assertEquals(Move.FADE, moveBetween("BOTS", "home"))
+        assertEquals(Move.FADE, moveBetween("home", "USAGE"))
     }
 
     @Test
-    fun aSessionCutsToAndFromTheList() {
-        assertFalse(slides("home", "session/m1/s1"))
-        assertFalse(slides("session/m1/s1", "home"))
-        assertFalse(slides("session/m1/s1", "session/m2/s2"))
+    fun aSessionSlidesToAndFromTheListAndCutsToAnotherSession() {
+        assertEquals(Move.SLIDE, moveBetween("home", "session/m1/s1"))
+        assertEquals(Move.SLIDE, moveBetween("session/m1/s1", "home"))
+        assertEquals(Move.CUT, moveBetween("session/m1/s1", "session/m2/s2"))
     }
 
     @Test
     fun otherPagesSlide() {
-        assertTrue(slides("home", "page/settings"))
-        assertTrue(slides("page/settings", "page/new-sessions"))
-        assertTrue(slides("page/new-sessions", "page/settings"))
-        assertTrue(slides("session/m1/s1", "files"))
-        assertTrue(slides("home", "archive/m1"))
+        assertEquals(Move.SLIDE, moveBetween("home", "page/settings"))
+        assertEquals(Move.SLIDE, moveBetween("page/settings", "page/new-sessions"))
+        assertEquals(Move.SLIDE, moveBetween("page/new-sessions", "page/settings"))
+        assertEquals(Move.SLIDE, moveBetween("session/m1/s1", "files"))
+        assertEquals(Move.SLIDE, moveBetween("home", "archive/m1"))
     }
 
     @Test
     fun keysThatAreNotRoutesSlide() {
-        assertTrue(slides("FORGE:class java.lang.String", "BOTS:class java.lang.String"))
+        assertEquals(
+            Move.SLIDE,
+            moveBetween("FORGE:class java.lang.String", "BOTS:class java.lang.String"),
+        )
+    }
+
+    @Test
+    fun aPageComesFromTheSideItGoesBackTo() {
+        val motion = PageMotion()
+        motion.start("home", "page/settings", forward = true)
+        assertEquals(1f, motion.shift(EnterExitState.PreEnter), 0f)
+        assertEquals(0f, motion.shift(EnterExitState.Visible), 0f)
+        assertEquals(-1f, motion.shift(EnterExitState.PostExit), 0f)
+        val coming = motion.millis
+        motion.start("page/settings", "home", forward = false)
+        assertEquals(-1f, motion.shift(EnterExitState.PreEnter), 0f)
+        assertEquals(1f, motion.shift(EnterExitState.PostExit), 0f)
+        assertTrue(motion.millis < coming)
+    }
+
+    @Test
+    fun aTabStaysInItsPlaceWhileItFades() {
+        val motion = PageMotion()
+        motion.start("FORGE", "BOTS", forward = true)
+        for (state in EnterExitState.entries) assertEquals(0f, motion.shift(state), 0f)
     }
 }

@@ -107,7 +107,7 @@ internal class SessionSplit(
         releases++
     }
 
-    fun offset() = railWidth + visible - paneGap
+    fun offset() = railWidth + visible
 }
 
 internal fun Modifier.sessionListPane(split: SessionSplit) =

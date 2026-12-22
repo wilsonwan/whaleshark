@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.dismiss
@@ -32,6 +33,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.SecureFlagPolicy
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlin.math.roundToInt
@@ -63,6 +65,8 @@ internal fun Sheet(
                 securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
             ),
     ) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect { window?.setWindowAnimations(R.style.SheetMotion) }
         BoxWithConstraints(
             Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { close() } }
         ) {
@@ -92,33 +96,39 @@ internal fun Sheet(
                     ),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
-                Column(Modifier.imePadding().navigationBarsPadding()) {
-                    Column(
-                        Modifier.fillMaxWidth()
-                            .draggable(
-                                drag,
-                                Orientation.Vertical,
-                                onDragStopped = { velocity ->
-                                    val far = with(density) { dismissDistance.toPx() }
-                                    val fast = with(density) { dismissVelocity.toPx() }
-                                    if (offset > far || velocity > fast) close() else offset = 0f
-                                },
+                OnSheet {
+                    Column(Modifier.imePadding().navigationBarsPadding()) {
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .draggable(
+                                    drag,
+                                    Orientation.Vertical,
+                                    onDragStopped = { velocity ->
+                                        val far = with(density) { dismissDistance.toPx() }
+                                        val fast = with(density) { dismissVelocity.toPx() }
+                                        if (offset > far || velocity > fast) close()
+                                        else offset = 0f
+                                    },
+                                )
+                        ) {
+                            Box(
+                                Modifier.align(Alignment.CenterHorizontally)
+                                    .padding(vertical = 14.dp)
+                                    .size(32.dp, 4.dp)
+                                    .background(
+                                        MaterialTheme.colorScheme.outlineVariant,
+                                        CircleShape,
+                                    )
                             )
-                    ) {
-                        Box(
-                            Modifier.align(Alignment.CenterHorizontally)
-                                .padding(vertical = 14.dp)
-                                .size(32.dp, 4.dp)
-                                .background(MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                        )
-                        if (heading)
-                            Text(
-                                title,
-                                Modifier.padding(horizontal = 16.dp).semantics { heading() },
-                                style = MaterialTheme.typography.titleLarge,
-                            )
+                            if (heading)
+                                Text(
+                                    title,
+                                    Modifier.padding(horizontal = 16.dp).semantics { heading() },
+                                    style = MaterialTheme.typography.titleLarge,
+                                )
+                        }
+                        content()
                     }
-                    content()
                 }
             }
         }
@@ -132,7 +142,7 @@ internal fun SheetSearch(field: TextFieldState, label: String, tag: String) {
     Surface(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
         CircleShape,
-        colors.surfaceContainerHighest,
+        fillColor(),
         colors.onSurface,
     ) {
         Row(

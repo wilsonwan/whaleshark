@@ -2,8 +2,13 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,30 +20,96 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import io.github.wilsonwan.whaleshark.theme.pageTitle
+import io.github.wilsonwan.whaleshark.theme.sheetCorner
 
-internal val headerHeight = 68.dp
-private val panelCorner = 28.dp
+internal val headerHeight = 66.dp
 private val innerCorner = CornerSize(10.dp)
+private val buttonRing = 2.dp
+private val cardMargin = 10.dp
+
+/** What a page stands on. */
+internal enum class Ground {
+    /** A narrow window: the header is on the page background, with a sheet under it. */
+    SHEET,
+    /** The right side of a wide window: the whole page is one card. */
+    CARD,
+    /** The left side of a wide window: all of it is on the page background. */
+    LIST,
+}
+
+internal val LocalGround = staticCompositionLocalOf { Ground.SHEET }
+
+private val LocalOnSheet = staticCompositionLocalOf { false }
+
+/** The fill of a button or a bar, which is lighter on a sheet than on the page background. */
+@Composable
+@ReadOnlyComposable
+internal fun fillColor() =
+    if (LocalOnSheet.current) MaterialTheme.colorScheme.surfaceContainer
+    else MaterialTheme.colorScheme.surfaceContainerHighest
+
+@Composable
+internal fun OnSheet(content: @Composable () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    CompositionLocalProvider(
+        LocalOnSheet provides true,
+        LocalContentColor provides colors.onSurface,
+        content = content,
+    )
+}
+
+internal val sheetShape = RoundedCornerShape(topStart = sheetCorner, topEnd = sheetCorner)
+private val cardShape = RoundedCornerShape(sheetCorner)
+
+/** The ground of a sheet or a card, with the line along its top edge. */
+@Composable
+internal fun Modifier.sheet(shape: Shape = sheetShape): Modifier {
+    val look = LocalLookColors.current
+    return clip(shape).drawBehind {
+        val line = 1.dp.toPx()
+        drawRect(look.sheetLine)
+        drawRoundRect(
+            look.sheet,
+            Offset(0f, line),
+            Size(size.width, size.height + sheetCorner.toPx()),
+            CornerRadius(sheetCorner.toPx()),
+        )
+    }
+}
+
+@Composable
+internal fun Modifier.bottomInset() =
+    windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
 
 internal class HeaderAction(val key: Any, val button: @Composable (Shape) -> Unit) {
     constructor(
@@ -64,18 +135,23 @@ internal class HeaderAction(val key: Any, val button: @Composable (Shape) -> Uni
     )
 }
 
-/** A search that takes the place of the title. The [text] is only what it starts with. */
+/**
+ * A search that takes the place of the buttons and the title, with [chips] in a row under it. The
+ * [text] is only what it starts with.
+ */
 internal class HeaderSearch(
     val text: String,
     val label: String,
     val tag: String,
     val change: (String) -> Unit,
     val submit: () -> Unit = {},
+    val chips: (@Composable () -> Unit)? = null,
     val close: () -> Unit,
 )
 
 internal val LocalStaticHeader = staticCompositionLocalOf { false }
 
+/** A button of a header. It is drawn a little smaller than the area that takes a touch. */
 @Composable
 internal fun HeaderSurface(
     onClick: () -> Unit,
@@ -87,17 +163,23 @@ internal fun HeaderSurface(
     contentColor: Color,
     content: @Composable () -> Unit,
 ) {
-    if (LocalStaticHeader.current) Surface(modifier, shape, color, contentColor, content = content)
-    else
-        Surface(
-            onClick,
-            modifier.then(interaction),
-            enabled,
-            shape,
-            color,
-            contentColor,
-            content = content,
-        )
+    val still = LocalStaticHeader.current
+    val presses = remember { MutableInteractionSource() }
+    Box(
+        if (still) modifier
+        else modifier.then(interaction).clickable(presses, null, enabled, onClick = onClick),
+        propagateMinConstraints = true,
+    ) {
+        Box(
+            Modifier.padding(buttonRing)
+                .clip(shape)
+                .background(color)
+                .then(if (still) Modifier else Modifier.indication(presses, ripple())),
+            propagateMinConstraints = true,
+        ) {
+            CompositionLocalProvider(LocalContentColor provides contentColor, content = content)
+        }
+    }
 }
 
 /** The [state] is also a dot on the button. */
@@ -129,7 +211,7 @@ internal fun RoundAction(
                 },
             enabled,
             shape,
-            if (active) colors.primaryContainer else colors.surfaceContainerHighest,
+            if (active) colors.primaryContainer else fillColor(),
             when {
                 !enabled -> colors.onSurfaceVariant
                 active -> colors.primary
@@ -143,7 +225,10 @@ internal fun RoundAction(
         if (state != null)
             Box(
                 Modifier.align(Alignment.TopEnd)
-                    .background(colors.surfaceDim, CircleShape)
+                    .background(
+                        if (LocalOnSheet.current) colors.surfaceBright else colors.surfaceDim,
+                        CircleShape,
+                    )
                     .padding(2.dp)
                     .size(9.dp)
                     .background(
@@ -155,7 +240,10 @@ internal fun RoundAction(
 }
 
 @Composable
-private fun HeaderActions(actions: List<HeaderAction>, menu: (@Composable (Shape) -> Unit)?) {
+internal fun HeaderActions(
+    actions: List<HeaderAction>,
+    menu: (@Composable (Shape) -> Unit)? = null,
+) {
     val last = actions.size + if (menu == null) -1 else 0
     fun shape(index: Int) =
         CircleShape.copy(
@@ -164,7 +252,7 @@ private fun HeaderActions(actions: List<HeaderAction>, menu: (@Composable (Shape
             topEnd = if (index == last) CircleShape.topEnd else innerCorner,
             bottomEnd = if (index == last) CircleShape.bottomEnd else innerCorner,
         )
-    Row(Modifier, Arrangement.spacedBy(2.dp)) {
+    Row {
         for ((index, action) in actions.withIndex()) key(action.key) { action.button(shape(index)) }
         menu?.invoke(shape(last))
     }
@@ -182,35 +270,41 @@ internal fun Header(
     detail: (@Composable () -> Unit)? = null,
     menuFocus: FocusRequester? = null,
     compactActions: Boolean = false,
+    large: Boolean = false,
 ) {
+    if (search != null) {
+        SearchHeader(search)
+        return
+    }
     Row(
         Modifier.fillMaxWidth()
             .heightIn(min = headerHeight)
-            .padding(horizontal = if (compactActions) 6.dp else 12.dp, vertical = 8.dp),
+            .padding(horizontal = if (compactActions) 6.dp else barSide)
+            .padding(top = 6.dp, bottom = 12.dp),
         Arrangement.spacedBy(if (compactActions) 4.dp else 8.dp),
         Alignment.CenterVertically,
     ) {
-        if (search != null) SearchField(search, Modifier.weight(1f))
-        else {
-            if (back != null) RoundAction(LineIcons.arrowLeft, "Back", "back", onClick = back)
-            leading?.invoke()
-            if (icon != null)
-                ProvideTextStyle(MaterialTheme.typography.titleLarge) {
-                    ConnectionIcon(icon, Modifier.padding(start = 4.dp))
-                }
-            Column(Modifier.weight(1f).padding(horizontal = if (compactActions) 2.dp else 4.dp)) {
-                Text(
-                    title.orEmpty(),
-                    if (title == null) Modifier else Modifier.semantics { heading() },
-                    fontWeight = FontWeight.SemiBold,
-                    style =
-                        if (detail == null) MaterialTheme.typography.titleLarge
-                        else MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                detail?.invoke()
+        if (back != null) RoundAction(LineIcons.arrowLeft, "Back", "back", onClick = back)
+        leading?.invoke()
+        if (icon != null)
+            ProvideTextStyle(MaterialTheme.typography.titleLarge) {
+                ConnectionIcon(icon, Modifier.padding(start = 4.dp))
             }
+        Column(Modifier.weight(1f).padding(horizontal = if (compactActions) 2.dp else 4.dp)) {
+            Text(
+                title.orEmpty(),
+                if (title == null) Modifier else Modifier.semantics { heading() },
+                color = MaterialTheme.colorScheme.onSurface,
+                style =
+                    when {
+                        large -> pageTitle.copy(fontSize = 26.sp, lineHeight = 32.sp)
+                        detail == null -> MaterialTheme.typography.titleLarge
+                        else -> MaterialTheme.typography.titleMedium
+                    },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            detail?.invoke()
         }
         HeaderActions(
             actions,
@@ -230,18 +324,6 @@ internal class MenuEntry(
     val tag: String = "menu-$label",
     val act: () -> Unit,
 )
-
-@Composable
-internal fun RoundMenu(open: Boolean, dismiss: () -> Unit, content: @Composable () -> Unit) =
-    DropdownMenu(
-        expanded = open,
-        onDismissRequest = dismiss,
-        shape = MaterialTheme.shapes.large,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        CoverConversation()
-        content()
-    }
 
 @Composable
 internal fun MenuItem(
@@ -315,6 +397,24 @@ private fun HeaderMenu(
 }
 
 @Composable
+internal fun SearchHeader(search: HeaderSearch) {
+    Column(Modifier.fillMaxWidth()) {
+        SearchField(search, Modifier.padding(start = 16.dp, top = 6.dp, end = 16.dp))
+        if (search.chips != null)
+            Row(
+                Modifier.fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 6.dp),
+                Arrangement.spacedBy(8.dp),
+            ) {
+                search.chips()
+            }
+        Spacer(Modifier.height(if (search.chips == null) 12.dp else 8.dp))
+    }
+}
+
+@Composable
 private fun SearchField(search: HeaderSearch, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val focus = remember { FocusRequester() }
@@ -331,13 +431,17 @@ private fun SearchField(search: HeaderSearch, modifier: Modifier) {
             .collect { if (it != current.text) current.change(it) }
     }
     BackHandler(onBack = search.close)
-    Surface(modifier, CircleShape, colors.surfaceContainerHighest, colors.onSurface) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconAction(
-                LineIcons.arrowLeft,
-                "Close search",
-                "${search.tag}-close",
-                onClick = search.close,
+    Surface(modifier, CircleShape, fillColor(), colors.onSurface) {
+        Row(
+            Modifier.padding(start = 16.dp),
+            Arrangement.spacedBy(12.dp),
+            Alignment.CenterVertically,
+        ) {
+            Icon(
+                LineIcons.search,
+                contentDescription = null,
+                Modifier.size(iconSize),
+                tint = colors.onSurfaceVariant,
             )
             BasicTextField(
                 field,
@@ -369,25 +473,75 @@ private fun SearchField(search: HeaderSearch, modifier: Modifier) {
                     }
                 },
             )
-            if (field.text.isNotEmpty())
-                IconAction(LineIcons.x, "Clear", "${search.tag}-clear") { field.clearText() }
+            IconAction(LineIcons.x, "Close search", "${search.tag}-close", onClick = search.close)
         }
     }
 }
 
-/** What a page holds under its header, down to the lower edge of the window. */
+/** Holds what stays at the lower edge of a page, and gives it the height it may grow to. */
 @Composable
-internal fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Surface(
-        modifier.fillMaxSize(),
-        RoundedCornerShape(topStart = panelCorner, topEnd = panelCorner),
-        MaterialTheme.colorScheme.surfaceBright,
-        MaterialTheme.colorScheme.onSurface,
+internal fun PageBottom(bottom: @Composable (room: Dp) -> Unit) {
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().bottomInset(),
+        contentAlignment = Alignment.BottomCenter,
     ) {
-        Column(
-            Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
-            content = content,
-        )
+        bottom(maxHeight)
+    }
+}
+
+/**
+ * What a page stands on, down to the lower edge of the window. The [header] and the [content] move
+ * while pages change and the [bottom] does not.
+ */
+@Composable
+internal fun PageGround(
+    header: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    bottom: (@Composable (room: Dp) -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val slide = Modifier.slidesWithPage()
+    @Composable
+    fun body(modifier: Modifier, head: @Composable () -> Unit = {}) {
+        Layout(
+            contents =
+                listOf(
+                    { if (bottom != null) PageBottom(bottom) },
+                    {
+                        Column(
+                            slide.then(if (bottom == null) Modifier.bottomInset() else Modifier)
+                        ) {
+                            head()
+                            content()
+                        }
+                    },
+                ),
+            modifier = modifier,
+        ) { (foot, main), constraints ->
+            val low = foot.firstOrNull()?.measure(constraints.copy(minHeight = 0))
+            val room = (constraints.maxHeight - (low?.height ?: 0)).coerceAtLeast(0)
+            val upper = main.first().measure(Constraints.fixed(constraints.maxWidth, room))
+            layout(constraints.maxWidth, constraints.maxHeight) {
+                upper.place(0, 0)
+                low?.place(0, constraints.maxHeight - low.height)
+            }
+        }
+    }
+    when (LocalGround.current) {
+        Ground.SHEET ->
+            Column(modifier.fillMaxSize()) {
+                Box(slide) { header() }
+                OnSheet { body(Modifier.weight(1f).fillMaxWidth().sheet()) }
+            }
+        Ground.CARD ->
+            Box(
+                modifier
+                    .fillMaxSize()
+                    .padding(start = paneGap / 2, end = cardMargin, bottom = cardMargin)
+            ) {
+                OnSheet { body(Modifier.fillMaxSize().sheet(cardShape), header) }
+            }
+        Ground.LIST -> body(modifier.fillMaxSize(), header)
     }
 }
 
@@ -404,21 +558,26 @@ internal fun Page(
     menuFocus: FocusRequester? = null,
     compactActions: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
+    bottom: (@Composable (room: Dp) -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(modifier.fillMaxSize()) {
-        Header(
-            title,
-            back,
-            menu,
-            icon,
-            actions,
-            search,
-            detail = detail,
-            leading = leading,
-            menuFocus = menuFocus,
-            compactActions = compactActions,
-        )
-        Panel(content = content)
-    }
+    PageGround(
+        {
+            Header(
+                title,
+                back,
+                menu,
+                icon,
+                actions,
+                search,
+                detail = detail,
+                leading = leading,
+                menuFocus = menuFocus,
+                compactActions = compactActions,
+            )
+        },
+        modifier,
+        bottom,
+        content,
+    )
 }

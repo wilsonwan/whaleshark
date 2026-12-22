@@ -40,6 +40,7 @@ import {
   type Session,
   type SessionContext,
   type SessionHold,
+  type SessionLine,
   type SessionState,
   type Subagent,
   type WorktreeState,
@@ -112,6 +113,14 @@ import {
   userContent,
   type SessionClock,
 } from "./timeline.ts";
+import { LineFeed, RestingLines } from "./session-line.ts";
+import {
+  holdText,
+  requestText,
+  StepText,
+  startedText,
+  compactingText,
+} from "./session-line-text.ts";
 import { firstTitle, prefix } from "./session-title.ts";
 import type { CleanUpResult } from "./title-queue.ts";
 import { TitleQueue } from "./title-queue.ts";
@@ -336,6 +345,7 @@ interface Turn {
   requestKeys: Set<string>;
   startedIn?: AdapterSession;
   suggestion?: string;
+  step: StepText;
 }
 
 function changeInProgress() {
@@ -389,6 +399,7 @@ interface WrittenRequest {
   id: string;
   seq: number;
   at: number;
+  line: string;
   next: SessionRecord;
 }
 
@@ -421,6 +432,9 @@ interface Live {
   secrets: GivenSecrets;
   pageCalls: Map<unknown, number>;
   suggestion?: string;
+  line: LineFeed;
+  /** The line of the state its last turn ended in, once read. */
+  restingLine?: { state: SessionState; line: SessionLine | null };
 }
 
 const itemEvents: ReadonlySet<AdapterEvent["type"]> = new Set([
@@ -627,6 +641,7 @@ export class Sessions implements ToolSessions {
 
   #options: SessionsOptions;
   #store: SessionStore;
+  #restingLines: RestingLines;
   #titles: TitleQueue;
   #clock: SessionClock;
   #adapters: Map<string, AgentAdapter>;
@@ -679,6 +694,7 @@ export class Sessions implements ToolSessions {
   constructor(options: SessionsOptions) {
     this.#options = options;
     this.#store = new SessionStore(options.db);
+    this.#restingLines = new RestingLines(options.db);
     this.#clock = options.clock ?? systemSessionClock;
     this.#continues = new ContinueTimer(
       options.db,
@@ -2070,11 +2086,13 @@ export class Sessions implements ToolSessions {
       publish: (batch) => feed.publish(batch),
       scrub: (content) => secrets.scrubContent(content),
       withhold: (content) => secrets.withheld(content),
+      taken: (key, content, added) => live.turn?.step.item(key, content, added),
     });
-    return {
+    const live: Live = {
       record,
       timeline,
       feed,
+      line: new LineFeed(this.#clock, () => this.#guard(() => this.#showLine(live))),
       generation: 0,
       drops: 0,
       referenceReported: false,
@@ -2088,6 +2106,7 @@ export class Sessions implements ToolSessions {
       secrets,
       pageCalls: new Map(),
     };
+    return live;
   }
 
   #find(id: string): Live | undefined {
@@ -2116,6 +2135,7 @@ export class Sessions implements ToolSessions {
 
   #dispose(live: Live): void {
     live.timeline.dispose();
+    live.line.dispose();
     for (const timer of live.pageCalls.keys()) this.#clock.clearTimeout(timer);
     live.pageCalls.clear();
   }
@@ -2252,7 +2272,14 @@ export class Sessions implements ToolSessions {
     const live = this.#find(record.id);
     const data = live
       ? this.#data(live)
-      : session(record, undefined, this.#store.queueLength(record.id)).data;
+      : session(
+          record,
+          undefined,
+          this.#store.queueLength(record.id),
+          undefined,
+          undefined,
+          this.#restingLines.read(record),
+        ).data;
     return { kind: "session", id: record.id, seq, data };
   }
 
@@ -2678,6 +2705,7 @@ export class Sessions implements ToolSessions {
       if (latest.unwrittenContext) this.#clock.clearTimeout(latest.unwrittenContext.timer);
       latest.unwrittenContext = undefined;
       latest.suggestion = undefined;
+      latest.restingLine = undefined;
       latest.usageTurn = undefined;
       latest.pendingResult = undefined;
       this.#commands.clearWhere((id) => id === session);
@@ -3177,7 +3205,10 @@ export class Sessions implements ToolSessions {
         if (reason === "too many running subagents")
           timeline.commit(() => timeline.omitSubagents(now));
         else if (reason !== undefined) this.#drop(live, reason);
-        else if (event.type !== "text-appended") this.#logEnded(live.record.id, event.content);
+        else if (event.type !== "text-appended") {
+          this.#logEnded(live.record.id, event.content);
+          this.#showLine(live);
+        }
         return;
       }
       default:
@@ -3286,7 +3317,8 @@ export class Sessions implements ToolSessions {
       if (becomes) next.unread = afterActivity(next.unread, next.seq);
       this.#store.updateSession(next);
     });
-    return { id, seq, at, next };
+    const line = requestText(details, (text, options) => live.secrets.scrub(text, options));
+    return { id, seq, at, line, next };
   }
 
   #registerRequest(
@@ -3911,6 +3943,9 @@ export class Sessions implements ToolSessions {
       firstChildTurn: !!starting,
       requests: new Map(),
       requestKeys: new Set(),
+      step: new StepText(input.kind === "compact" ? compactingText : startedText, (text, options) =>
+        live.secrets.scrub(text, options),
+      ),
     };
     if (input.kind === "message") {
       this.#options.attachments.hold(turn, ids(input.attachments));
@@ -4175,7 +4210,8 @@ export class Sessions implements ToolSessions {
     const read = reportedPlanSchema.safeParse(Array.isArray(steps) ? boundedPlan(steps) : steps);
     if (!read.success) return this.#drop(live, "a plan that cannot be read");
     const plan = read.data;
-    if (JSON.stringify(plan) === JSON.stringify(live.record.plan)) return;
+    live.turn?.step.plan(plan);
+    if (JSON.stringify(plan) === JSON.stringify(live.record.plan)) return this.#showLine(live);
     inTransaction(this.#options.db, () => this.#store.setPlan(live.record.id, plan));
     live.record = { ...live.record, plan };
     this.#put(live);
@@ -4458,11 +4494,35 @@ export class Sessions implements ToolSessions {
 
   #data(live: Live): Session["data"] {
     const oldest = (live.replacement ?? live.turn)?.requests.values().next().value;
-    return session(live.record, oldest, live.queue.length, live.hold, live.suggestion).data;
+    if (live.line.shown === undefined) live.line.offer(this.#latestLine(live));
+    const line = live.line.shown ?? null;
+    return session(live.record, oldest, live.queue.length, live.hold, live.suggestion, line).data;
+  }
+
+  #latestLine(live: Live): SessionLine | null {
+    const { record, turn, hold } = live;
+    const oldest = (live.replacement ?? turn)?.requests.values().next().value;
+    if (oldest === undefined && !turn && !hold) {
+      if (live.restingLine?.state !== record.state) {
+        const line = this.#restingLines.read(record, (text, options) =>
+          live.secrets.scrub(text, options),
+        );
+        live.restingLine = { state: record.state, line };
+      }
+      return live.restingLine.line;
+    }
+    live.restingLine = undefined;
+    if (oldest) return { kind: "request", text: oldest.line };
+    return { kind: "step", text: turn?.step.text ?? holdText(hold?.reason) };
+  }
+
+  #showLine(live: Live): void {
+    if (live.line.offer(this.#latestLine(live))) this.#put(live);
   }
 
   #put(live: Live): void {
     this.#syncWatch(live);
+    live.line.offer(this.#latestLine(live));
     this.#options.directory.put({ kind: "session", id: live.record.id, data: this.#data(live) });
     if (this.#waiting.size && this.#data(live).state !== "working") {
       for (const notify of this.#waiting) notify(live.record.id);
@@ -5003,6 +5063,7 @@ function session(
   queued: number,
   hold?: SessionHold,
   suggestion?: string,
+  line: SessionLine | null = null,
 ): Session {
   return {
     id: record.id,
@@ -5031,6 +5092,7 @@ function session(
         oldest === undefined
           ? null
           : { id: oldest.id, kind: oldest.kind, at: oldest.at, seq: oldest.seq },
+      line,
       queue: { count: queued, version: record.queueVersion },
       hold: hold === undefined ? null : { reason: hold.reason, until: hold.until },
       unread: record.unread !== null,

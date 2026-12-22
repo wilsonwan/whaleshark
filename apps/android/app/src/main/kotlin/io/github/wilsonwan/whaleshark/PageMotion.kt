@@ -1,0 +1,94 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.navigation3.ui.LocalNavAnimatedContentScope
+
+private const val PAGE_IN = 200
+private const val PAGE_OUT = 150
+internal val pageSlide = 24.dp
+
+/** How one page takes the place of another. */
+internal enum class Move {
+    CUT,
+    FADE,
+    SLIDE,
+}
+
+internal val tabRoots = Place.entries.map { "$it" } + "home"
+
+/**
+ * The move between two pages, by their routes. A tab fades to a tab, a session cuts to a session.
+ */
+internal fun moveBetween(from: Any, to: Any): Move {
+    fun session(route: Any) = route is String && route.startsWith("session/")
+    return when {
+        from in tabRoots && to in tabRoots -> Move.FADE
+        session(from) && session(to) -> Move.CUT
+        else -> Move.SLIDE
+    }
+}
+
+/** The move that goes on in the window, or the last one there was. */
+@Stable
+internal class PageMotion {
+    private var move by mutableStateOf(Move.CUT)
+    private var forward by mutableStateOf(true)
+
+    val millis
+        get() = if (forward) PAGE_IN else PAGE_OUT
+
+    /**
+     * One of the two pages stays opaque under the other, so that what both share does not blink.
+     */
+    fun start(from: Any, to: Any, forward: Boolean): ContentTransform {
+        move = moveBetween(from, to)
+        this.forward = forward
+        return when {
+            move == Move.CUT -> EnterTransition.None togetherWith ExitTransition.None
+            forward -> fadeIn(tween(PAGE_IN)) togetherWith fadeOut(tween(1, delayMillis = PAGE_IN))
+            else -> EnterTransition.None togetherWith fadeOut(tween(PAGE_OUT))
+        }
+    }
+
+    fun shift(state: EnterExitState): Float {
+        if (move != Move.SLIDE) return 0f
+        val side = if (forward) 1f else -1f
+        return when (state) {
+            EnterExitState.PreEnter -> side
+            EnterExitState.Visible -> 0f
+            EnterExitState.PostExit -> -side
+        }
+    }
+}
+
+/** Null where pages do not move, such as the list beside a page. */
+internal val LocalPageMotion = staticCompositionLocalOf<PageMotion?> { null }
+
+/** Slides a part of a page while the page comes or goes. The parts that stay go without it. */
+@Composable
+internal fun Modifier.slidesWithPage(): Modifier {
+    val motion = LocalPageMotion.current ?: return this
+    val shift =
+        LocalNavAnimatedContentScope.current.transition.animateFloat(
+            { tween(motion.millis) },
+            "page slide",
+        ) {
+            motion.shift(it)
+        }
+    val side = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
+    return graphicsLayer { translationX = shift.value * side * pageSlide.toPx() }
+}

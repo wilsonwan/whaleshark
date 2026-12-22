@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 import io.github.wilsonwan.whaleshark.theme.agentMarks
 
 internal val touchTarget = 48.dp
@@ -84,7 +85,7 @@ internal fun Action(
             enabled,
             colors =
                 ButtonDefaults.buttonColors(
-                    containerColor = colors.surfaceContainerHighest,
+                    containerColor = fillColor(),
                     contentColor = color,
                 ),
             contentPadding = buttonPadding,
@@ -364,7 +365,7 @@ internal fun Segments(
         modifier
             .fillMaxWidth()
             .background(
-                if (quiet) Color.Transparent else colors.surfaceContainerHighest,
+                if (quiet) Color.Transparent else fillColor(),
                 CircleShape,
             )
             .height(IntrinsicSize.Min)
@@ -382,8 +383,13 @@ internal fun Segments(
                     .selectable(holds, enabled, Role.RadioButton) { choose(index) }
                     .testTag(segment.tag),
                 CircleShape,
-                if (holds) colors.primaryContainer else Color.Transparent,
+                when {
+                    !holds -> Color.Transparent
+                    quiet -> fillColor()
+                    else -> LocalLookColors.current.raised
+                },
                 if (holds) colors.onSurface else colors.onSurfaceVariant,
+                shadowElevation = if (holds && !quiet) 1.dp else 0.dp,
             ) {
                 Row(
                     Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
