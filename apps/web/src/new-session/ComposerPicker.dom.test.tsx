@@ -75,7 +75,6 @@ test("searches, favorites and starts with the selected model, effort, speed and 
   await user.keyboard("{ArrowRight}");
   expect(effort.getAttribute("aria-valuetext")).toBe("High");
   await user.click(button("Fast mode"));
-  await user.click(button("Permission mode"));
   await user.click(await screen.findByRole("button", { name: /Ask for everything/ }));
   await user.keyboard("{Escape}");
   await user.type(screen.getByRole("textbox", { name: "Message" }), "Hello");

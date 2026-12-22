@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { showView } from "../history/history";
 import type { Agent } from "../sessions/data";
@@ -10,10 +10,11 @@ import { approvalRequest } from "../test/requests";
 import {
   chooseMode,
   closePicker,
-  modeButton,
+  isRefused,
   openModes,
   openPicker,
   picker,
+  shownMode,
 } from "../test/composer-picker";
 import { needing, openItem, project, session } from "../test/sessions";
 
@@ -36,8 +37,9 @@ async function open(id = "a") {
   });
 }
 
-async function shownMode(user: ReturnType<typeof start>["user"]) {
-  return (await (await openPicker(user)).findByRole("button", { name: "Permission mode" })).title;
+async function modeIn(user: ReturnType<typeof start>["user"]) {
+  await (await openPicker(user)).findByRole("group", { name: "Permissions" });
+  return shownMode();
 }
 
 describe("the session's mode picker", () => {
@@ -48,36 +50,40 @@ describe("the session's mode picker", () => {
       session("c", { mode: "plan" }),
     ]);
     await open();
-    expect(await shownMode(user)).toBe("Accept edits");
+    expect(await modeIn(user)).toBe("Accept edits");
     const modes = await openModes(user);
-    expect(modes.map((mode) => mode.textContent)).toEqual([
-      "Ask for everythingWhaleshark enforces this mode.",
-      "Accept editsThe agent enforces this mode.",
-      "Full accessWhaleshark enforces this mode.",
+    expect(modes.map((mode) => mode.ariaLabel)).toEqual([
+      "Ask for everything: asks before edits and before commands that do more than read",
+      "Accept edits: edits in the session's folder go through, most else asks first",
+      "Full access: the agent acts without asking first",
+    ]);
+    const byApp = "Whaleshark enforces this mode, not the agent.";
+    expect(modes.map((mode) => mode.getAttribute("aria-description"))).toEqual([
+      byApp,
+      null,
+      byApp,
     ]);
     expect(modes.map((mode) => mode.getAttribute("aria-pressed"))).toEqual([
       "false",
       "true",
       "false",
     ]);
-    await user.keyboard("{Escape}");
     await closePicker(user);
 
     await open("b");
-    expect(await shownMode(user)).toBe("Auto");
+    expect(await modeIn(user)).toBe("Auto");
     const offered = await openModes(user);
-    expect(
-      offered.map((mode) =>
-        mode.textContent.replace(/(Whaleshark|The agent) enforces this mode\./, ""),
-      ),
-    ).toEqual(["Ask for everything", "Accept edits", "Full access"]);
+    expect(offered.map((mode) => mode.ariaLabel!.split(":")[0])).toEqual([
+      "Ask for everything",
+      "Accept edits",
+      "Full access",
+    ]);
     expect(offered.filter((mode) => mode.getAttribute("aria-pressed") === "true")).toEqual([]);
-    await user.keyboard("{Escape}");
     await closePicker(user);
 
     await open("c");
-    expect(await shownMode(user)).toBe("plan");
-    expect((await openModes(user)).map((mode) => mode.textContent).join()).not.toContain("plan");
+    expect(await modeIn(user)).toBe("plan");
+    expect((await openModes(user)).map((mode) => mode.ariaLabel).join()).not.toContain("plan");
   });
 
   test("is absent when the session has no mode, or its agent offers none", async () => {
@@ -94,7 +100,7 @@ describe("the session's mode picker", () => {
       await screen.findByRole("textbox", { name: "Message" });
       await act(async () => {});
       await openPicker(user);
-      expect(modeButton()).toBeNull();
+      expect(shownMode()).toBeNull();
       await closePicker(user);
     }
   });
@@ -112,14 +118,18 @@ describe("the session's mode picker", () => {
     await open();
     await chooseMode(user, "Full access");
     expect(spy).toHaveBeenCalledWith("a", "full-access");
-    expect(modeButton()!.title).toBe("Ask for everything");
+    expect(shownMode()).toBe("Changing to Full access…");
     expect(picker().disabled).toBe(true);
-    for (const mode of await openModes(user)) expect(mode.disabled).toBe(true);
-    await user.keyboard("{Escape}");
+    const [careful, , free] = await openModes(user);
+    expect(careful!.getAttribute("aria-pressed")).toBe("true");
+    for (const mode of await openModes(user)) expect(isRefused(mode)).toBe(true);
+    await user.click(careful!);
+    expect(spy).toHaveBeenCalledOnce();
+    await user.click(free!);
     await act(async () => release());
-    await waitFor(() => expect(modeButton()!.title).toBe("Full access"));
+    await waitFor(() => expect(shownMode()).toBe("Full access"));
     expect(picker().disabled).toBe(false);
-    await waitFor(() => expect(document.activeElement).toBe(modeButton()));
+    expect(document.activeElement).toBe(free);
   });
 
   test("a failed switch shows on the composer's failure line, keeps the mode, and lists the agents again", async () => {
@@ -136,7 +146,7 @@ describe("the session's mode picker", () => {
     expect(
       (await screen.findByText("The agent does not offer this mode now.")).closest("[aria-live]"),
     ).not.toBeNull();
-    expect(modeButton()!.title).toBe("Ask for everything");
+    expect(shownMode()).toBe("Ask for everything");
     await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(before));
     expect(picker().disabled).toBe(false);
   });
@@ -144,7 +154,7 @@ describe("the session's mode picker", () => {
   test("keeps its choices while the agents are read again", async () => {
     const { user, source } = start([session("a", { mode: "ask", agent: "sample-careful" })]);
     await open();
-    expect(await shownMode(user)).toBe("Ask for everything");
+    expect(await modeIn(user)).toBe("Ask for everything");
     let finish: (outcome: Outcome<readonly Agent[]>) => void = () => {};
     vi.spyOn(source, "listAgents").mockReturnValue(new Promise((resolve) => (finish = resolve)));
     act(() =>
@@ -154,6 +164,25 @@ describe("the session's mode picker", () => {
     );
     expect(await openModes(user)).toHaveLength(3);
     finish(ok(sampleAgents));
+  });
+
+  test("an agent with one mode has its name and no choice", async () => {
+    const single: Agent = { ...careful, id: "single", modes: [careful.modes![0]!] };
+    const { user } = start([session("a", { mode: "ask", agent: "single" })], [single]);
+    await open();
+    expect(await modeIn(user)).toBe("Ask for everything");
+    expect(screen.queryByRole("group", { name: "Permission mode" })).toBeNull();
+  });
+
+  test("the picker's button names a mode below full access, and says nothing of full access", async () => {
+    const { user } = start([session("a", { mode: "ask", agent: "sample-careful" })]);
+    await open();
+    await modeIn(user);
+    expect(picker().getAttribute("aria-label")).toMatch(/, Ask for everything$/);
+    expect(within(picker()).getByRole("img", { name: "Ask for everything" })).toBeTruthy();
+    await chooseMode(user, "Full access");
+    await waitFor(() => expect(shownMode()).toBe("Full access"));
+    expect(picker().getAttribute("aria-label")).not.toMatch(/access/);
   });
 
   test("works while the agent works and while it needs the user", async () => {
@@ -171,7 +200,7 @@ describe("the session's mode picker", () => {
       await open(id);
       await chooseMode(user, "Accept edits");
       await waitFor(() => expect(setMode).toHaveBeenCalledWith(id, "accept-edits"));
-      await waitFor(() => expect(modeButton()!.title).toBe("Accept edits"));
+      await waitFor(() => expect(shownMode()).toBe("Accept edits"));
       await closePicker(user);
     }
   });

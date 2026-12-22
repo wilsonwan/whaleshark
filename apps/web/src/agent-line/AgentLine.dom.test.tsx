@@ -19,7 +19,7 @@ import {
   closePicker,
   effort,
   effortSlider,
-  modeButton,
+  shownMode,
   modelRows,
   openPicker,
   picker,
@@ -572,9 +572,9 @@ describe("switching agent", () => {
     expect(source.switchAgent).toHaveBeenCalledExactlyOnceWith("a", "opal");
     expect(source.send).not.toHaveBeenCalled();
     expect(text.value).toBe("keep me");
-    expect(pickerName()).toBe("Agent and model, Opal Pearl");
+    expect(pickerName()).toBe("Agent and model, Opal Pearl, Accept edits");
     await openPicker(user);
-    expect(modeButton()!.title).toBe("Accept edits");
+    expect(shownMode()).toBe("Accept edits");
     expect(modelRows()).toEqual([{ text: "Pearl Default", chosen: true, disabled: false }]);
     expect(effortSlider()!.getAttribute("aria-valuetext")).toBe("Not set");
     await closePicker(user);

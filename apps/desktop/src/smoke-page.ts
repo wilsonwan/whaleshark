@@ -724,14 +724,16 @@ function choiceIn(popup: ParentNode, label: string): HTMLButtonElement | null {
 
 async function chooseMode(view: View, label: string) {
   const picker = await openPopup(() => agentPicker(document, view), agentPickerLabel);
-  const mode = () =>
-    picker.querySelector<HTMLButtonElement>('button[aria-label="Permission mode"]:enabled');
-  const modes = await openPopup(mode, "Permissions");
-  await until(() => choiceIn(modes, label) !== null, `the permission mode ${label}`);
-  choiceIn(modes, label)!.click();
+  const choice = () =>
+    picker.querySelector<HTMLButtonElement>(
+      `[aria-label="Permission mode"] button[aria-label^="${label}:"]:not([aria-disabled])`,
+    );
+  const shown = () => picker.querySelector("[data-permission-mode]")?.textContent;
+  await until(() => choice() !== null, `the permission mode ${label}`);
+  choice()!.click();
   await until(
-    () => mode()?.title === label && agentPicker(document, view) !== null,
-    () => `the permission mode to be ${label}, not "${mode()?.title}"`,
+    () => shown() === label && agentPicker(document, view) !== null,
+    () => `the permission mode to be ${label}, not "${shown()}"`,
   );
   await closePopup(agentPickerLabel);
 }
@@ -754,7 +756,7 @@ async function chooseModel(view: View, model: string, level: string) {
     await moved;
   }
   await until(
-    () => agentPickerText(document, view)?.endsWith(`${model} ${level}`) === true,
+    () => `${agentPickerText(document, view)},`.includes(`${model} ${level},`),
     () => `the picker to show ${model} ${level}, not "${agentPickerText(document, view)}"`,
   );
   await closePopup(agentPickerLabel);

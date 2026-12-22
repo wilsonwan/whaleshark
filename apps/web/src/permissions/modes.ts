@@ -16,6 +16,14 @@ export const modeNames: Record<PermissionMode, string> = {
   "full-access": "Full access",
 };
 
+/** What a mode lets through, in one short line that follows its name. */
+export const modeSummaries: Record<PermissionMode, string> = {
+  ask: "asks before edits and before commands that do more than read",
+  "accept-edits": "edits in the session's folder go through, most else asks first",
+  auto: "the agent decides when to ask",
+  "full-access": "the agent acts without asking first",
+};
+
 export const isPermissionMode = (mode: string): mode is PermissionMode =>
   (permissionModes as readonly string[]).includes(mode);
 
