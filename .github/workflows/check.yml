@@ -145,7 +145,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     env:
-      ELECTRON_BUILDER_COMPRESSION_LEVEL: "1"
+      ELECTRON_BUILDER_COMPRESSION_LEVEL: "3"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

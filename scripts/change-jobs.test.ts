@@ -359,7 +359,7 @@ test("the independent Windows package job follows the package decision and uploa
   const workflow = readFileSync(".github/workflows/check.yml", "utf8").replaceAll("\r\n", "\n");
   const job = workflow.split("\n  package-windows:\n")[1]!.split(/\n  [\w-]+:/)[0]!;
   expect(job).toContain(
-    "    needs: changes\n    if: needs.changes.outputs.package == 'true'\n    runs-on: windows-latest\n    timeout-minutes: 20\n    env:\n      ELECTRON_BUILDER_COMPRESSION_LEVEL: \"1\"\n    steps:",
+    "    needs: changes\n    if: needs.changes.outputs.package == 'true'\n    runs-on: windows-latest\n    timeout-minutes: 20\n    env:\n      ELECTRON_BUILDER_COMPRESSION_LEVEL: \"3\"\n    steps:",
   );
   expect(job).toContain("persist-credentials: false\n      - uses: ./.github/actions/install");
   expect(job).toContain(
