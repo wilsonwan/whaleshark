@@ -144,6 +144,107 @@ const readAloudStates = [
   },
   readAloudState,
 ];
+const phoneId = "0123456789abcdef0123456789abcdef";
+const phonePublicKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+const phoneHostKey = "AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB";
+const phoneLists = [
+  { phones: [] },
+  {
+    phones: [
+      {
+        id: phoneId,
+        name: "Pixel 11",
+        addedAt: 1770000000000,
+        lastConnectedAt: 1770000003000,
+        connected: true,
+      },
+      {
+        id: phoneId.replace("0", "f"),
+        name: "Phone",
+        addedAt: null,
+        lastConnectedAt: null,
+        connected: false,
+      },
+    ],
+  },
+];
+const phoneExamples = {
+  "phones.subscribe": { params: [{}], result: phoneLists },
+  "phones.pair": {
+    params: [
+      {},
+      { port: 2222 },
+      {
+        port: 22,
+        reached: {
+          host: "studio.example",
+          port: 2222,
+          keys: [{ type: "ssh-ed25519", encoded: phoneHostKey }],
+        },
+      },
+    ],
+    result: [
+      {
+        state: "code",
+        pairing: 1,
+        name: "studio",
+        user: "sam",
+        text: `whaleshark-pair 1\nname studio\nuser sam\naddr 192.168.1.20 22 ssh-ed25519 ${phoneHostKey}\nonce BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc\n`,
+        addresses: [
+          {
+            address: "192.168.1.20",
+            port: 22,
+            type: "ssh-ed25519",
+            fingerprint: "SHA256:RXm/ruZ0eTzRXKwi1AQEDynB0VgHQ2ac9KPSFdf/YnA",
+          },
+        ],
+        omitted: ["10.0.0.5"],
+        expiresInMs: 300000,
+      },
+      {
+        state: "unavailable",
+        reason: "no-ssh",
+        message: "No SSH server is running on studio.",
+        command: "sudo systemctl enable --now ssh",
+      },
+      {
+        state: "unavailable",
+        reason: "keys-file",
+        message: "/home/sam/.ssh/authorized_keys is read-only.",
+      },
+    ],
+  },
+  "phones.answer": {
+    params: [
+      { pairing: 1, letIn: true },
+      { pairing: 1, letIn: false },
+    ],
+    result: [{}],
+  },
+  "phones.cancel": { params: [{ pairing: 1 }], result: [{}] },
+  "phones.remove": {
+    params: [{ id: phoneId }],
+    result: [{ keyElsewhere: false }, { keyElsewhere: true }],
+  },
+  "phones.ask": {
+    params: [{ pairing: phoneId, key: phonePublicKey, name: "Pixel 11" }],
+    result: [{ state: "waiting" }, { state: "used" }],
+  },
+  "phones.arrived": { params: [{ oneTimeKey: phonePublicKey }], result: [{}] },
+};
+const phonePairings = [
+  { state: "asked", name: "Pixel 11", number: "042917" },
+  { state: "let-in", name: "Pixel 11" },
+  { state: "connected", name: "Pixel 11" },
+  { state: "already" },
+  { state: "expired" },
+  { state: "left" },
+  { state: "failed", message: "/home/sam/.ssh/authorized_keys is read-only." },
+].map((change) => ({ pairing: 1, change }));
+const phoneAnswers = ["let-in", "refused", "closed", "expired", "failed"].map((answer) => ({
+  answer,
+}));
+
 const readAloudExamples = {
   "readAloud.subscribe": { params: [{}], result: readAloudStates },
   "readAloud.download": { params: [{}], result: [{}] },
@@ -4613,6 +4714,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.entries(readAloudExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 8400 + index * 10, examples.params),
     ),
+    ...Object.entries(phoneExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 8500 + index * 10, examples.params),
+    ),
   ],
   reply: [
     ...replies(3400, announce.result),
@@ -4850,6 +4954,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.values(readAloudExamples).flatMap((examples, index) =>
       replies(8400 + index * 10, examples.result),
     ),
+    ...Object.values(phoneExamples).flatMap((examples, index) =>
+      replies(8500 + index * 10, examples.result),
+    ),
     refusal(8441, "model_missing", "The voice model is not downloaded."),
     refusal(8442, "limit_reached", "Too many readings are open."),
     refusal(8302, "limit_reached", "There is no room for another favorite model."),
@@ -4862,6 +4969,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...wordListChanged.map((data) => ({ type: "event", name: "dictation.wordListChanged", data })),
     ...dictationStates.map((data) => ({ type: "event", name: "dictation.changed", data })),
     ...readAloudStates.map((data) => ({ type: "event", name: "readAloud.changed", data })),
+    ...phoneLists.map((data) => ({ type: "event", name: "phones.changed", data })),
+    ...phonePairings.map((data) => ({ type: "event", name: "phones.pairing", data })),
+    ...phoneAnswers.map((data) => ({ type: "event", name: "phones.answered", data })),
     ...cloneStates.map((data) => ({ type: "event", name: "clones.changed", data })),
     ...dictationRevised.map((data) => ({ type: "event", name: "dictation.revised", data })),
     ...dictationText.map((data) => ({ type: "event", name: "dictation.text", data })),
@@ -5633,6 +5743,7 @@ export const methodExamples: Record<
   ...mcpExamples,
   ...favoritesExamples,
   ...readAloudExamples,
+  ...phoneExamples,
   "mcp.add": {
     params: [...mcpExamples["mcp.add"].params, registration],
     result: [...mcpExamples["mcp.add"].result, registeredServer],
@@ -5769,6 +5880,9 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "dictation.wordListChanged": wordListChanged,
   "dictation.changed": dictationStates,
   "readAloud.changed": readAloudStates,
+  "phones.changed": phoneLists,
+  "phones.pairing": phonePairings,
+  "phones.answered": phoneAnswers,
   "clones.changed": cloneStates,
   "dictation.text": dictationText,
   "dictation.revised": dictationRevised,

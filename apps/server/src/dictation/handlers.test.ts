@@ -37,6 +37,7 @@ describe("the dictation methods", () => {
         "read-aloud",
         "automation-notifications",
         "session-links",
+        "phones",
       ],
     });
   });

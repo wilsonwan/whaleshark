@@ -1,14 +1,11 @@
 import type { ReleaseNotes } from "./update/notes";
 import { signIns, type Browser } from "./mcp/sign-in";
 import { methods } from "@whaleshark/protocol";
-import { validPort } from "./pairing/format";
-import { readPairing } from "./pairing/read";
 import type { AskpassServer, PromptPage } from "./ssh/askpass-server";
 import type { IpcMainEvent, IpcMainInvokeEvent } from "electron";
 import type { Setup } from "./setup/actions";
 import {
   browserChannels,
-  pairingChannels,
   microphoneDeniedChannel,
   openLogsChannel,
   releaseNotesChannel,
@@ -138,6 +135,7 @@ export function installMachinesBridge(
   answer(machinesChannels.remove, (id) => machines.remove(id));
   answer(machinesChannels.chosen, () => machines.chosen());
   answer(machinesChannels.describe, (id) => machines.describe(id));
+  answer(machinesChannels.reached, (id) => machines.reached(id));
   answer(machinesChannels.check, (id, step) => machines.check(id, step));
   answer(machinesChannels.storeProblem, () => machines.storeProblem());
   tell(machinesChannels.connect, (id) => machines.connect(id));
@@ -234,69 +232,6 @@ export function installSetupBridge(
     if (!window.isDestroyed() && !window.webContents.isDestroyed())
       window.webContents.send(setupChannels.progress, progress);
   };
-}
-
-export function installPairingBridge(
-  ipc: ServerIpc,
-  window: Pick<PromptWindow, "webContents" | "isDestroyed">,
-  log: (line: string) => void,
-  read = (port: number, signal: AbortSignal, onScanStart: () => void) =>
-    readPairing(port, signal, process.env, undefined, onScanStart),
-) {
-  let current: AbortController | undefined;
-  let nextRead = 0;
-  const started = () => {
-    nextRead = performance.now() + 5000;
-  };
-  const remaining = () => Math.max(0, Math.ceil(nextRead - performance.now()));
-  const own = (event: Pick<IpcMainEvent, "sender" | "senderFrame">) =>
-    !window.isDestroyed() && fromOwnPage(window, event);
-  const cancel = () => {
-    current?.abort();
-    current = undefined;
-  };
-  const contents = window.webContents;
-  contents.on("did-navigate", cancel);
-  contents.on("render-process-gone", cancel);
-  contents.on("destroyed", cancel);
-  ipc.on(pairingChannels.cancel, (event, ...args) => {
-    if (own(event) && !args.length) cancel();
-  });
-  ipc.handle(pairingChannels.read, async (event, port, ...args) => {
-    if (!own(event) || args.length || !validPort(port)) return;
-    cancel();
-    current = new AbortController();
-    const { signal } = current;
-    try {
-      const wait = remaining();
-      if (wait > 0)
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, wait);
-          signal.addEventListener(
-            "abort",
-            () => {
-              clearTimeout(timer);
-              resolve();
-            },
-            { once: true },
-          );
-        });
-      if (signal.aborted) return;
-      started();
-      const reply = await read(port, signal, started);
-      if (signal.aborted) return;
-      log(
-        `Pairing: ${reply.kind}, ${reply.kind === "code" ? reply.addresses.length : 0} addresses`,
-      );
-      return { ...reply, retryAfterMs: remaining() };
-    } catch {
-      if (signal.aborted) return;
-      log("Pairing: failed");
-      return { kind: "failed", retryAfterMs: remaining() };
-    } finally {
-      if (current?.signal === signal) current = undefined;
-    }
-  });
 }
 
 interface SignInWindow extends BridgedWindow {

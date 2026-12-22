@@ -1,0 +1,174 @@
+import type { PairedPhone } from "@whaleshark/protocol";
+import { Smartphone } from "lucide-react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { useDesktop } from "../connection/ServerSetup";
+import { useMachinesStore } from "../machines/context";
+import { agoText } from "../sessions/time";
+import { Button } from "../ui/Button";
+import { Dialog, DialogClose } from "../ui/Dialog";
+import { Row } from "../ui/Row";
+import { mockPhones } from "./mock-source";
+import { PhoneDialog } from "./PhoneDialog";
+import { createPhonesSource, type PhonesSource } from "./source";
+
+function lines(phone: PairedPhone, now: number): string {
+  const added = phone.addedAt === null ? "" : `Added ${agoText(phone.addedAt, now)}`;
+  const connected = phone.connected
+    ? "Connected now"
+    : phone.lastConnectedAt === null
+      ? "Never connected"
+      : `Last connected ${agoText(phone.lastConnectedAt, now)}`;
+  return [added, connected].filter(Boolean).join(" · ");
+}
+
+function RemovePhone({
+  phone,
+  name,
+  source,
+  onClose,
+}: {
+  phone: PairedPhone;
+  name: string;
+  source: PhonesSource;
+  onClose: () => void;
+}) {
+  const [state, setState] = useState<"asking" | "removing" | "elsewhere">("asking");
+  const [failure, setFailure] = useState<string>();
+  const remove = async () => {
+    setState("removing");
+    const reply = await source.remove(phone.id);
+    if (!reply.ok) {
+      setFailure(reply.failure.message);
+      setState("asking");
+    } else if (reply.value.keyElsewhere) setState("elsewhere");
+    else onClose();
+  };
+  if (state === "elsewhere")
+    return (
+      <Dialog
+        open
+        title={`${phone.name} was removed`}
+        onOpenChange={onClose}
+        footer={
+          <Button variant="primary" onClick={onClose}>
+            Close
+          </Button>
+        }
+      >
+        <p>
+          The same key is also on a line that you added to{" "}
+          <code className="font-code text-code">~/.ssh/authorized_keys</code> on {name}. Remove that
+          line too, or the phone can still connect.
+        </p>
+      </Dialog>
+    );
+  return (
+    <Dialog
+      open
+      title={`Remove ${phone.name}?`}
+      onOpenChange={onClose}
+      description={`This takes the phone's key away from ${name} and ends its open connections.`}
+      footer={
+        <>
+          <DialogClose>
+            <Button>Cancel</Button>
+          </DialogClose>
+          <Button variant="danger" disabled={state === "removing"} onClick={() => void remove()}>
+            Remove
+          </Button>
+        </>
+      }
+    >
+      {failure ? (
+        <p role="alert" className="text-small text-error wrap-anywhere">
+          {failure}
+        </p>
+      ) : null}
+    </Dialog>
+  );
+}
+
+function usePhonesSource(machine: string, sample: boolean): PhonesSource | undefined {
+  const { server } = useDesktop();
+  const store = useMachinesStore();
+  const desktop = store?.desktop;
+  const [source, setSource] = useState<PhonesSource>();
+  useEffect(() => {
+    const own = desktop?.server(machine) ?? server;
+    const made = sample
+      ? mockPhones()
+      : own && createPhonesSource(own, async () => desktop?.reached(machine));
+    setSource(made);
+    return () => made?.close();
+  }, [desktop, server, machine, sample]);
+  return source;
+}
+
+const nothing = { status: "unavailable", reason: "not-connected" } as const;
+const never = () => () => {};
+
+/** The phones that a connection's computer lets in, and the way to add one. */
+export function Phones({
+  machine,
+  name,
+  sample = false,
+}: {
+  machine: string;
+  name: string;
+  sample?: boolean;
+}) {
+  const source = usePhonesSource(machine, sample);
+  const status = useSyncExternalStore(
+    source?.subscribe ?? never,
+    source?.status ?? (() => nothing),
+  );
+  const [adding, setAdding] = useState(false);
+  const [removing, setRemoving] = useState<PairedPhone>();
+  const offline = status.status === "unavailable" && status.reason === "not-connected";
+  if (!source || (offline && !adding && !removing)) return null;
+  const phones = status.status === "available" ? status.phones : [];
+  const now = Date.now();
+  return (
+    <div className="flex flex-col items-start gap-1">
+      {phones.length ? (
+        <ul aria-label={`Phones of ${name}`} className="-mx-2.5 flex w-[calc(100%+20px)] flex-col">
+          {phones.map((phone) => (
+            <li key={phone.id}>
+              <Row
+                icon={<Smartphone />}
+                title={phone.name}
+                detail={<span className="whitespace-normal">{lines(phone, now)}</span>}
+                end={
+                  <Button
+                    size="small"
+                    aria-label={`Remove ${phone.name}`}
+                    onClick={() => setRemoving(phone)}
+                  >
+                    Remove
+                  </Button>
+                }
+              />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {status.status === "failed" ? (
+        <p role="alert" className="text-small text-error wrap-anywhere">
+          The phones could not be read. {status.message}
+        </p>
+      ) : null}
+      <Button size="small" icon={<Smartphone />} onClick={() => setAdding(true)}>
+        Add a phone
+      </Button>
+      {adding ? <PhoneDialog source={source} name={name} onClose={() => setAdding(false)} /> : null}
+      {removing ? (
+        <RemovePhone
+          phone={removing}
+          name={name}
+          source={source}
+          onClose={() => setRemoving(undefined)}
+        />
+      ) : null}
+    </div>
+  );
+}

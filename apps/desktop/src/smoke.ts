@@ -68,7 +68,7 @@ export function installSmokeChecks(
         const machines = await api.machines.list();
         return api.platform === "windows" && api.localServer === false &&
           Array.isArray(machines) && machines.length === 0 && await api.machines.chosen() === null &&
-          !("carriedServer" in api) && !("install" in api.server) && !("pairing" in api) &&
+          !("carriedServer" in api) && !("install" in api.server) &&
           typeof await api.notifications.supported() === "boolean" && api.app.version;
       })()`)
         .then(

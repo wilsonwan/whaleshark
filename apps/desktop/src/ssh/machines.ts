@@ -13,6 +13,7 @@ import {
   type MachineEntry,
 } from "./entry";
 import type { OpenSshGate } from "./openssh";
+import type { Reached } from "./reached";
 import { storeProblemMessage, type MachineStore } from "./store";
 
 export interface MachineSummary {
@@ -54,6 +55,8 @@ export interface Machines {
   choose(id: unknown): void;
   chosen(): string | null;
   describe(id: unknown): Promise<MachineView>;
+  /** Where this computer reaches an SSH connection. Undefined for the local server. */
+  reached(id: unknown): Promise<Reached | undefined>;
   /** One step of the check of an SSH connection. The local server has none to check. */
   check(id: unknown, step: unknown): Promise<StepResult>;
   storeProblem(): string | null;
@@ -68,6 +71,7 @@ export interface RegistryOptions {
   /** Returns a connection that is not started. */
   connect(machine: { id: string; socket: string; entry: () => MachineEntry }): ServerConnection;
   describe(entry: MachineEntry): Promise<MachineView>;
+  reached?(entry: MachineEntry): Promise<Reached | undefined>;
   check?(entry: MachineEntry, step: CheckStep): Promise<StepResult>;
   online?: () => boolean;
   /** Another text whenever the computer joined another network. */
@@ -393,6 +397,11 @@ export class MachineRegistry {
     return this.#options.describe(entry);
   }
 
+  async reached(id: unknown): Promise<Reached | undefined> {
+    const entry = this.#link(id)?.entry;
+    return entry && this.#options.reached?.(entry);
+  }
+
   async check(id: unknown, step: unknown): Promise<StepResult> {
     const entry = this.#link(id)?.entry;
     if (!entry || !checkSteps.includes(step as CheckStep) || !this.#options.check)
@@ -517,6 +526,7 @@ export class MachineRegistry {
       choose: (id) => this.choose(id),
       chosen: () => this.#current?.id ?? null,
       describe: (id) => this.describe(id),
+      reached: (id) => this.reached(id),
       check: (id, step) => this.check(id, step),
       storeProblem: () => (this.#problem ? storeProblemMessage : null),
     };
