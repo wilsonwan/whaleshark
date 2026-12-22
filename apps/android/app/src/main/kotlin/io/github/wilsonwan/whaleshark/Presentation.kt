@@ -103,20 +103,24 @@ internal data class SessionRow(
     val isolatedTitle =
         "\u2068${title.filterNot { it in '\u2066'..'\u2069' || it in '\u202a'..'\u202e' || it == '\u2029' }}\u2069"
     val status = session.status()
+    val linked = session.linked()
     val background = session.hold?.let { "In the background: ${it.reason}" }
 
     fun agentName(agents: AgentList?) = agents?.name(session.agent) ?: session.agent
 
     fun label(agent: String, watch: String? = session.pullRequest?.watch?.state) =
         "$isolatedTitle, $project, $agent, ${status.words}" +
-            (session.pullRequest?.let {
-                ", #${it.number}" +
-                    when (watch) {
-                        "on" -> ", watched"
-                        "paused" -> ", watch paused"
-                        else -> ""
-                    }
-            } ?: "") +
+            (linked?.takeUnless { it.issuesOnly }?.let { ", ${it.label}" } ?: "") +
+            (session.pullRequest
+                ?.takeIf { linked?.count == 1L }
+                ?.let {
+                    ", #${it.number}" +
+                        when (watch) {
+                            "on" -> ", watched"
+                            "paused" -> ", watch paused"
+                            else -> ""
+                        }
+                } ?: "") +
             (if (session.unread) ", unread" else "") +
             (if (session.pinnedAt != null) ", pinned" else "") +
             (session.hold?.let { ", working in the background: ${revealHidden(it.reason).text}" }

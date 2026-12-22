@@ -36,7 +36,13 @@ class ProtocolSessionTest {
             scope.launch { session.read(MutableSharedFlow()) }
             val open = checkNotNull(session.start(DirectoryStore(scope)))
             assertEquals(
-                listOf("dictation", "dictation-engines", "favorites", "project-icons"),
+                listOf(
+                    "dictation",
+                    "dictation-engines",
+                    "favorites",
+                    "project-icons",
+                    "session-links",
+                ),
                 (server.received.first() as Hello).features,
             )
             assertEquals(offered - "other", open.features)

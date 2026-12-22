@@ -81,9 +81,9 @@ private fun Fields.watchSummary() =
 
 private fun Fields.optionalReason() = nullable("reason") { _, _ -> match("reason", word) }
 
-private fun Fields.pullState() = word("state", "open", "draft", "merged", "closed")
+internal fun Fields.pullState() = word("state", "open", "draft", "merged", "closed")
 
-private fun Fields.checkState(key: String) = word(key, "none", "pending", "passed", "failed")
+internal fun Fields.checkState(key: String) = word(key, "none", "pending", "passed", "failed")
 
 internal fun readSessionPull(f: Fields) =
     with(f) {
@@ -98,7 +98,7 @@ internal fun readSessionPull(f: Fields) =
         )
     }
 
-private fun fullWatch(value: JsonElement, path: String) =
+internal fun fullWatch(value: JsonElement, path: String) =
     with(Fields(readObject(value, path), path)) {
         FullWatch(
             watchSummary(),
@@ -110,17 +110,19 @@ private fun fullWatch(value: JsonElement, path: String) =
         )
     }
 
-private fun Fields.url() = orNull("url") { _, _ -> text("url", 2000) }
+internal fun Fields.url() = orNull("url") { _, _ -> text("url", 2000) }
+
+internal fun Fields.checkCounts() =
+    with(fields("counts")) {
+        CheckCounts(count("passed"), count("failed"), count("pending"), count("skipped"))
+    }
 
 private fun Fields.linkedChecks(): LinkedChecks {
-    val counts = fields("counts")
     val items = array("items")
     if (items.size > 100) invalid(at("items"), "too many checks")
     return LinkedChecks(
         checkState("summary"),
-        with(counts) {
-            CheckCounts(count("passed"), count("failed"), count("pending"), count("skipped"))
-        },
+        checkCounts(),
         items.mapIndexed { i, v ->
             val path = "${at("items")}[$i]"
             with(Fields(readObject(v, path), path)) {
@@ -138,7 +140,7 @@ private fun Fields.linkedChecks(): LinkedChecks {
     )
 }
 
-private fun Fields.linkedPull() =
+internal fun Fields.linkedPull() =
     LinkedPull(
         positive("number"),
         pullState(),
