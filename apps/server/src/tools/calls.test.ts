@@ -264,11 +264,11 @@ describe("a call", () => {
 });
 
 describe("keep_working", () => {
-  test("holds for 1 to 60 whole minutes, with control characters of the reason as spaces", async () => {
+  test("holds for 1 to 60 whole minutes, with the reason as given", async () => {
     const { call, holds, clock } = setup();
     const result = await call("keep_working", { reason: "build\tand\ntest", minutes: 60 });
     expect(textOf(result)).toMatch(/^The session is held working until \d\d:\d\d, local time\.$/);
-    expect(holds).toEqual([{ reason: "build and test", until: clock.now() + 60 * 60_000 }]);
+    expect(holds).toEqual([{ reason: "build\tand\ntest", until: clock.now() + 60 * 60_000 }]);
     expect(errorOf(await call("keep_working", { reason: "x", minutes: 61 }))).toMatch(/minutes/);
     expect(errorOf(await call("keep_working", { reason: "x", minutes: 1.5 }))).toMatch(/minutes/);
     expect(errorOf(await call("keep_working", { reason: "x".repeat(81), minutes: 1 }))).toMatch(

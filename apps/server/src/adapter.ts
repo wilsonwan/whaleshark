@@ -382,8 +382,8 @@ export type AdapterEvent =
    */
   | { type: "context"; used: number; limit: number }
   /**
-   * The agent's whole plan: each report replaces the one before. Steps past the protocol's limits
-   * are cut by the server.
+   * The agent's whole plan: each report replaces the one before. The server puts each step on one
+   * line and cuts what is past the protocol's limits.
    */
   | { type: "plan"; steps: readonly PlanStep[] }
   | { type: "message-pending"; key: string; pending: boolean }

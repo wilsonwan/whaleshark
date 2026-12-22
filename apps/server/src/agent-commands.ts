@@ -1,15 +1,19 @@
 import {
   agentCommandSchema,
+  maxCommandDescriptionLength,
+  maxCommandHintLength,
   maxCommands,
   type AgentCommand,
   type SessionsCommandsResult,
 } from "@whaleshark/protocol";
+import { cutString } from "./item-size.ts";
 
 export const maxCommandSessions = 200;
 
 export const commandsNotAListReason = "a list of commands that is not an array";
 export const badCommandReason = "a command that breaks the rules for a command";
 export const repeatedCommandReason = "a command whose name an earlier command has";
+export const secretCommandReason = "a command with a secret in its name";
 export const cutCommandsReason = `commands past the first ${maxCommands} of a list`;
 
 /**
@@ -60,11 +64,27 @@ export class SessionCommands {
   /**
    * Replaces the session's list with what the agent reported. When the session has none and
    * `maxCommandSessions` lists are held, the list reported longest ago among sessions with no open process is
-   * let go, or the list reported longest ago when every session is open.
+   * let go, or the list reported longest ago when every session is open. A command whose name
+   * `scrub` changes is dropped, because the agent knows it by no other name.
    */
-  report(sessionId: string, reported: unknown, drop: (reason: string) => void): void {
-    const list = readCommands(reported, drop);
-    if (list === undefined) return;
+  report(
+    sessionId: string,
+    reported: unknown,
+    drop: (reason: string) => void,
+    scrub: (text: string) => string,
+  ): void {
+    const read = readCommands(reported, drop);
+    if (read === undefined) return;
+    const list: AgentCommand[] = [];
+    for (const { name, description, hint } of read) {
+      if (scrub(name) !== name) drop(secretCommandReason);
+      else
+        list.push({
+          name,
+          description: description && cutString(scrub(description), maxCommandDescriptionLength),
+          hint: hint && cutString(scrub(hint), maxCommandHintLength),
+        });
+    }
     if (!this.#lists.delete(sessionId) && this.#lists.size >= maxCommandSessions) this.#letGo();
     this.#lists.set(sessionId, list);
   }
