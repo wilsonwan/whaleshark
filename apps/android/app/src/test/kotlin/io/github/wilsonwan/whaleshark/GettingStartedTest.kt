@@ -133,6 +133,9 @@ class GettingStartedShellTest : ShellFixture() {
         settle()
         tag("start-step-1").assertDoesNotExist()
         tag("start-step-2").assertExists()
+        tag("start-agent-fake").assertExists()
+        compose.onNodeWithText("Ready").assertExists()
+        tag("start-next").assertIsEnabled()
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitForIdle()
         tag("start-step-1").assertExists()
