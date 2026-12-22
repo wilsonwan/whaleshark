@@ -17,11 +17,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,6 +48,10 @@ internal val conversationText: TextStyle
 
 internal val quietText: TextStyle
     @Composable @ReadOnlyComposable get() = MaterialTheme.typography.bodyMedium
+
+/** Large text wraps, because what a line says would not fit on one. */
+internal val lineLimit: Int
+    @Composable get() = if (LocalDensity.current.fontScale > 1.3f) 4 else 1
 
 /** One grey line between the messages that opens what stands behind it. */
 @Composable
@@ -75,7 +81,7 @@ internal fun QuietLine(
             Modifier.weight(1f, fill = false),
             color = muted,
             inlineContent = marks,
-            maxLines = 1,
+            maxLines = lineLimit,
             overflow = TextOverflow.Ellipsis,
             style = quietText,
         )
@@ -113,8 +119,9 @@ internal fun ChangesLine(edits: List<TimelineItem>, open: () -> Unit) {
         end = {
             if (lines != null) {
                 val colors = LocalWhalesharkColors.current
-                Text("+${lines.added}", color = colors[ColorTokens.diffAddFg], style = quietText)
-                Text("−${lines.removed}", color = colors[ColorTokens.diffDelFg], style = quietText)
+                val style = quietText.copy(textDirection = TextDirection.Ltr)
+                Text("+${lines.added}", color = colors[ColorTokens.diffAddFg], style = style)
+                Text("−${lines.removed}", color = colors[ColorTokens.diffDelFg], style = style)
             }
         },
         open = open,
@@ -239,7 +246,7 @@ internal fun WorkingLine(
                 },
             color = muted,
             inlineContent = marks,
-            maxLines = 1,
+            maxLines = lineLimit,
             overflow = TextOverflow.Ellipsis,
             style = quietText,
         )

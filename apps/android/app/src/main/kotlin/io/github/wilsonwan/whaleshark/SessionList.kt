@@ -55,11 +55,20 @@ internal data class HomeRow(val connection: String, val row: SessionRow) {
 internal data class HomeList(
     val waiting: List<HomeRow>,
     val recent: List<HomeRow>,
+    val earlier: List<HomeRow>,
     val snoozed: List<HomeRow>,
 ) {
     val all
-        get() = waiting + recent + snoozed
+        get() = waiting + recent + earlier + snoozed
 }
+
+private const val EARLIER_AFTER = 24 * 60 * 60 * 1000L
+
+private fun EntityData.Session.earlier(now: Long) =
+    !unread &&
+        pinnedAt == null &&
+        state != SessionState.WORKING &&
+        lastActivity <= now - EARLIER_AFTER
 
 private val byPlace = compareBy<HomeRow>({ it.row.id }, { it.connection })
 
@@ -74,9 +83,14 @@ internal fun homeList(all: List<HomeRow>, now: Long, search: String = ""): HomeL
     val sections =
         all.filter { words.isEmpty() || it.row.title.contains(words, ignoreCase = true) }
             .groupBy { it.row.session.section(now) }
+    val (earlier, recent) =
+        sections[Section.SESSIONS].orEmpty().sortedWith(firstPinnedThenNewest).partition {
+            it.row.session.earlier(now)
+        }
     return HomeList(
         sections[Section.NEEDS_YOU].orEmpty().sortedWith(firstPinnedThenNewest),
-        sections[Section.SESSIONS].orEmpty().sortedWith(firstPinnedThenNewest),
+        recent,
+        earlier,
         sections[Section.SNOOZED]
             .orEmpty()
             .sortedWith(compareBy<HomeRow> { it.row.session.snoozedUntil }.then(byPlace)),

@@ -1,7 +1,5 @@
 package io.github.wilsonwan.whaleshark
 
-import android.content.Context
-import android.content.SharedPreferences
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -20,49 +18,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.core.content.edit
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-
-/** What stands at the start of a row in a list of sessions. */
-internal enum class SessionIcon(val label: String) {
-    PROJECT("Project"),
-    AGENT("Agent"),
-}
-
-@Stable
-internal class SessionIconSetting(
-    private val scope: CoroutineScope? = null,
-    private val context: Context? = null,
-) {
-    var value by mutableStateOf(SessionIcon.PROJECT)
-        private set
-
-    private var chosen = false
-
-    private fun store(): SharedPreferences? =
-        context?.getSharedPreferences("display", Context.MODE_PRIVATE)
-
-    suspend fun load() {
-        val name = withContext(Dispatchers.IO) { store()?.getString(KEY, null) }
-        if (!chosen) SessionIcon.entries.find { it.name == name }?.let { value = it }
-    }
-
-    fun choose(icon: SessionIcon) {
-        chosen = true
-        value = icon
-        scope?.launch(Dispatchers.IO) { store()?.edit { putString(KEY, icon.name) } }
-    }
-
-    private companion object {
-        const val KEY = "session-icon"
-    }
-}
-
-internal val LocalSessionIcon = staticCompositionLocalOf { SessionIconSetting() }
 
 private val tileColors =
     with(ColorTokens) {

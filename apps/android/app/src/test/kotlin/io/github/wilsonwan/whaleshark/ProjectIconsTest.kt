@@ -28,6 +28,9 @@ class ProjectIconsTest : ShellFixture() {
         supply(fake)
         openSavedMachine()
         settle()
+        tap("side-sheet-open")
+        tap("manage-projects")
+        settle()
         return fake
     }
 

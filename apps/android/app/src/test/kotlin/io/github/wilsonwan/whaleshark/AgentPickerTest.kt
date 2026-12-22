@@ -377,7 +377,7 @@ class AgentPickerTest : ConversationFixture() {
         val entry = MachineEntry("m", "office", "sam", listOf(Address("work.example", 22)))
         SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(listOf(entry))
         app.shell.load()
-        await(hasTestTag("filter"))
+        await(hasTestTag("search"))
         await(hasTestTag("new-session"))
         tap("new-session")
         settle()

@@ -127,7 +127,10 @@ internal fun Composer(
             warning?.let { MessageLine(it) }
             offline?.let { MessageLine(it) }
             controls.failure?.let { MessageLine(it) }
-            controls.request?.takeIf { it.closed }?.failure?.let { MessageLine(it) }
+            controls.request
+                ?.takeIf { it.sheet == null && (it.closed || ask == null) }
+                ?.failure
+                ?.let { MessageLine(it) }
             for (error in controls.input.attachmentErrors) MessageLine(revealHidden(error).text)
             problem?.let { MessageLine(it) }
             if (connection != null) AgentFailures(controls.machine, connection, agent)

@@ -231,6 +231,8 @@ internal fun ShellScreen(shell: Shell) {
             permission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
         } else shell.connect(entry.id)
     }
+    val refreshing = rememberCoroutineScope()
+    val homeRefresh = remember { HomeRefresh(refreshing) }
     val addState by shell.addState.collectAsState()
     LaunchedEffect(addState) {
         val saved = addState as? AddState.Saved ?: return@LaunchedEffect
@@ -294,7 +296,6 @@ internal fun ShellScreen(shell: Shell) {
     val app = activity?.application as? WhalesharkApp
     val forgeOverview = app?.forge ?: retain { ForgeOverview(MainScope(), null) }
     CompositionLocalProvider(
-        LocalSessionIcon provides (app?.sessionIcon ?: LocalSessionIcon.current),
         LocalPhoneSettings provides (app?.phone ?: LocalPhoneSettings.current),
         LocalReading provides (app?.reading ?: LocalReading.current),
         LocalVoice provides (app?.voice ?: LocalVoice.current),
@@ -566,13 +567,16 @@ internal fun ShellScreen(shell: Shell) {
                                                 ?.takeIf { it.connection == choice.entry.id }
                                                 ?.project
                                     },
-                                    archives = { find(it)?.sessions?.archives?.open() },
                                     addProject = { show("projects", connection = it) },
                                     start = starter.takeUnless { wide },
                                     newSession =
                                         if (wide && opened != null && starter != null)
                                             ({ starter.toggle(true) })
                                         else null,
+                                    refresh =
+                                        Refresh(homeRefresh.going) {
+                                            homeRefresh.start(all) { connect(it.entry) }
+                                        },
                                 ),
                                 opening = pending != null,
                                 notice = {
