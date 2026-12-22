@@ -320,7 +320,7 @@ internal class LinkBook(private val machine: MachineSessions, val session: Strin
         job.start()
     }
 
-    /** Links [undoable] again. */
+    /** Links [undoable] again, and watches it again if it was watched. */
     fun undo() {
         val link = undoable ?: return
         val unlinked = removal
@@ -332,6 +332,8 @@ internal class LinkBook(private val machine: MachineSessions, val session: Strin
             if (result is SessionResult.Failure)
                 notice = "Could not link #${link.number} again. ${result.message}"
             settle()
+            if (result is SessionResult.Success && link is PullLink && link.watch?.on == true)
+                watch(link, true)
         }
     }
 

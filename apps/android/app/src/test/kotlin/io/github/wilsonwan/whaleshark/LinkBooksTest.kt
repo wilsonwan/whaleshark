@@ -156,6 +156,63 @@ class LinkBooksTest {
     }
 
     @Test
+    fun undoWatchesAgainOnlyWhatWasWatched() = runTest {
+        start()
+        val book = book
+        book.show()
+        runCurrent()
+        book.unlink(book.find(215))
+        runCurrent()
+        book.undo()
+        runCurrent()
+        assertNull(book.pullLink(215).watch)
+        assertTrue(fake.params("pullRequests.watch").isEmpty())
+        book.unlink(book.find(216))
+        runCurrent()
+        val gate = fake.hold("links.add")
+        book.undo()
+        runCurrent()
+        assertTrue(fake.params("pullRequests.watch").isEmpty())
+        gate.complete(Unit)
+        runCurrent()
+        val again = fake.params("pullRequests.watch").single()
+        assertEquals(JsonPrimitive(216), again["number"])
+        assertEquals(JsonPrimitive(true), again["on"])
+        assertTrue(book.pullLink(216).watch?.on == true)
+        assertNull(book.notice)
+    }
+
+    @Test
+    fun undoSaysWhenOnlyTheWatchFails() = runTest {
+        start()
+        val book = book
+        book.show()
+        runCurrent()
+        book.unlink(book.find(216))
+        runCurrent()
+        fake.failNext("pullRequests.watch", "internal", "The store is busy.")
+        book.undo()
+        runCurrent()
+        assertNull(book.pullLink(216).watch)
+        assertEquals("Could not change watching for #216. The store is busy.", book.notice)
+    }
+
+    @Test
+    fun undoWatchesNothingWhenItCannotLinkAgain() = runTest {
+        start()
+        val book = book
+        book.show()
+        runCurrent()
+        book.unlink(book.find(216))
+        runCurrent()
+        fake.failNext("links.add", "internal", "The store is busy.")
+        book.undo()
+        runCurrent()
+        assertTrue(fake.params("pullRequests.watch").isEmpty())
+        assertEquals("Could not link #216 again. The store is busy.", book.notice)
+    }
+
+    @Test
     fun aRefusedUnlinkBringsTheRowBack() = runTest {
         start()
         val book = book
