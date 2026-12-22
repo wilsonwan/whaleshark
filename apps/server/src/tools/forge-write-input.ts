@@ -4,6 +4,7 @@ import {
   forgeRunIdSchema,
   forgeCommentText,
   maxForgeCommentLength,
+  maxLinkAddressLength,
   pullRequestBranchSchema,
   pullRequestSchema,
 } from "@whaleshark/protocol";
@@ -38,7 +39,12 @@ const line = z
     body: comment,
   })
   .refine(({ line, startLine }) => startLine === undefined || startLine < line);
-export const link = z.strictObject({ number });
+export const link = z
+  .strictObject({
+    number: number.optional(),
+    url: textInput(maxLinkAddressLength).optional(),
+  })
+  .refine(({ number, url }) => (number === undefined) !== (url === undefined));
 export const create = z.strictObject({
   title,
   body,

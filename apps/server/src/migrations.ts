@@ -634,6 +634,78 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 35,
+    name: "keep several pull requests and issues for each session",
+    run(db) {
+      const item = `
+        session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+        forge TEXT NOT NULL,
+        host TEXT NOT NULL COLLATE NOCASE,
+        owner TEXT NOT NULL COLLATE NOCASE,
+        name TEXT NOT NULL COLLATE NOCASE,
+        number INTEGER NOT NULL`;
+      const pull =
+        "session_id, forge, host, owner, name, number, url, title, state, head, base, head_commit, checks, linked_by, linked_at, checked_at";
+      db.exec(`
+        CREATE TABLE session_pull_links (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          ${item},
+          url TEXT,
+          title TEXT NOT NULL,
+          state TEXT NOT NULL,
+          head TEXT NOT NULL,
+          base TEXT NOT NULL,
+          head_commit TEXT NOT NULL,
+          checks TEXT NOT NULL,
+          details TEXT NOT NULL DEFAULT '{}',
+          linked_by TEXT NOT NULL,
+          linked_at INTEGER NOT NULL,
+          checked_at INTEGER NOT NULL,
+          summary TEXT GENERATED ALWAYS AS (json_object(
+            'number', number, 'state', state, 'checks', json_extract(checks, '$.summary'),
+            'failed', min(99999, json_extract(checks, '$.counts.failed')),
+            'pending', min(99999, json_extract(checks, '$.counts.pending'))
+          )) STORED,
+          UNIQUE (session_id, forge, host, owner, name, number)
+        ) STRICT;
+        INSERT INTO session_pull_links (${pull})
+          SELECT ${pull} FROM session_pull_requests ORDER BY linked_at, session_id;
+        CREATE TABLE link_watches AS
+          SELECT p.id AS link, w.data, w.summary
+          FROM pull_request_watches w JOIN session_pull_links p ON p.session_id = w.session;
+        DROP TABLE pull_request_watches;
+        DROP TABLE session_pull_requests;
+        ALTER TABLE session_pull_links RENAME TO session_pull_requests;
+        CREATE TABLE pull_request_watches (
+          link INTEGER PRIMARY KEY REFERENCES session_pull_requests (id) ON DELETE CASCADE,
+          data TEXT NOT NULL,
+          summary TEXT NOT NULL
+        ) STRICT;
+        INSERT INTO pull_request_watches SELECT link, data, summary FROM link_watches;
+        DROP TABLE link_watches;
+        CREATE INDEX session_pull_requests_item ON session_pull_requests (number);
+        CREATE TABLE session_issues (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          ${item},
+          url TEXT,
+          title TEXT NOT NULL,
+          state TEXT NOT NULL,
+          linked_by TEXT NOT NULL,
+          linked_at INTEGER NOT NULL,
+          checked_at INTEGER NOT NULL,
+          UNIQUE (session_id, forge, host, owner, name, number)
+        ) STRICT;
+        CREATE TABLE session_unlinked (
+          ${item},
+          kind TEXT NOT NULL,
+          PRIMARY KEY (session_id, kind, forge, host, owner, name, number)
+        ) STRICT, WITHOUT ROWID;
+        ALTER TABLE session_forge_items ADD COLUMN linked INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE sessions ADD COLUMN checkout TEXT;
+      `);
+    },
+  },
 ];
 
 /**

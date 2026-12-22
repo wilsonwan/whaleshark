@@ -1,6 +1,7 @@
 import { checkJob, runResult, runStatus, validRunId, runOrJobId } from "./forge-github-runs-map.ts";
 import { nullable, time } from "./forge-github-map.ts";
 import { listRuns, readRun, runBranch } from "./forge-github-runs.ts";
+import { GitHubItems, gitHubItem } from "./forge-github-items.ts";
 import { ForgeCache } from "./forge-cache.ts";
 import { changedFiles, filesEndpoint, findDiff } from "./forge-github-files.ts";
 import { GitHubPullWrites } from "./forge-github-pull-writes.ts";
@@ -21,6 +22,7 @@ import type {
   Check,
   Checks,
   Forge,
+  ForgeItem,
   ForgeRepository,
   ForgeRequest,
   LogSink,
@@ -115,6 +117,7 @@ export class GitHub extends GitHubPullWrites implements Forge {
 
   #clock: GhOptions["clock"];
   #account = new MinuteCache<Account>();
+  #items: GitHubItems;
 
   constructor(options: GhOptions) {
     super(
@@ -129,6 +132,17 @@ export class GitHub extends GitHubPullWrites implements Forge {
     );
     this.cache = new ForgeCache(options.clock, () => this.runner.checkLimit());
     this.#clock = options.clock;
+    this.#items = new GitHubItems(this.runner, options.clock, (...args) =>
+      this.fullChecks(...args),
+    );
+  }
+
+  itemOf(url: string) {
+    return gitHubItem(url);
+  }
+
+  readItems(items: readonly ForgeItem[], request: ForgeRequest) {
+    return this.#items.read(items, request);
   }
 
   repositoryOf(remoteUrl: string): ForgeRepository | null {

@@ -156,7 +156,7 @@ async function publishFromDesktop(mode: string) {
       ok: true,
       value: { pullRequest: link },
     });
-    const creates = gh.api().filter((call) => call.input);
+    const creates = gh.api().filter((call) => call.input && call.args.includes(pulls));
     expect(creates).toHaveLength(1);
     expect(JSON.parse(creates[0]!.input)).toEqual({
       title,

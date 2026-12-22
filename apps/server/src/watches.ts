@@ -1,26 +1,25 @@
 import type { DatabaseSync } from "node:sqlite";
 import { errorCode, type ParsedParams, type Result } from "@whaleshark/protocol";
+import { repositoryKey } from "./repository-key.ts";
 import type { Sessions } from "./sessions.ts";
-import type { StoredPullRequest } from "./session-store.ts";
+import { isOpen, repositoryId } from "./link-state.ts";
+import { pullKey, type StoredPullRequest } from "./link-store.ts";
 import type { SessionClock } from "./timeline.ts";
 import type { Forges } from "./forge.ts";
 import type { ForgeLogs } from "./forge-log.ts";
-import { repositoryKey } from "./forge-cache.ts";
 import { RateLimit } from "./forge-run.ts";
 import { MethodError } from "./method-error.ts";
 import { quote } from "./log.ts";
 import type { PullRequests } from "./pull-requests.ts";
 import {
   activeWatches,
+  sessionWatches,
   getWatch,
   saveWatch,
-  sameLink,
   full,
   outstanding,
   eligible,
   observe,
-  updateHead,
-  stop,
   type Watch,
 } from "./watch-state.ts";
 import { message } from "./watch-message.ts";
@@ -67,6 +66,7 @@ export function pause(w: Watch, error: MethodError, now: number) {
       : Math.min(15, 2 ** Math.min(4, w.retries++));
   w.pause = { reason: signed ? "signed-out" : "unavailable", until: now + delay * 60000 };
 }
+type Linked = StoredPullRequest & { session: string };
 function repository(link: StoredPullRequest) {
   const { owner, name } = link.repository;
   return { forge: "github" as const, owner, name };
@@ -74,73 +74,48 @@ function repository(link: StoredPullRequest) {
 export class Watches {
   #o: Options;
   #timer?: unknown;
-  #due = new Map<string, number>();
-  #busy = new Map<string, AbortController>();
+  #due = new Map<number, number>();
+  #busy = new Map<number, AbortController>();
   #waiting = new Set<AbortController>();
-  #version = new Map<string, number>();
+  #version = new Map<number, number>();
   #closed = false;
   constructor(options: Options) {
     this.#o = options;
     const { sessions, db, pullRequests } = options;
-    pullRequests.watchReading = (id) => {
-      const link = sessions.pullRequest(id);
-      return {
-        linkedRepository: link ? repository(link) : null,
-        watch: link ? full(getWatch(db, id)) : null,
-      };
+    pullRequests.watchOf = (link) => full(getWatch(db, link));
+    pullRequests.onRefresh = (session) => {
+      for (const { link } of sessionWatches(db, session)) this.#cancelRead(link);
     };
-    pullRequests.onRefresh = (id) => this.#cancelRead(id);
-    sessions.onWatchLink = (id, link) => {
-      const old = sessions.pullRequest(id);
-      const w = getWatch(db, id);
-      if (!old || !sameLink(old, link)) {
-        this.#bump(id);
-        return () => {
-          saveWatch(db, id);
-          if (w && !w.stopped && old) {
-            const n = old.pullRequest.number;
-            const change =
-              n === link.pullRequest.number
-                ? "a different repository"
-                : "#" + link.pullRequest.number;
-            this.#notices.set(
-              id,
-              `Stopped watching #${n}: this session is now linked to ${change}.`,
-            );
-          }
-        };
+    sessions.onPullsSaved = (session, links, ended) => {
+      for (const link of links) this.#cancelRead(link);
+      for (const link of ended) {
+        const pull = sessions.links.pullById(link);
+        const watch = getWatch(db, link);
+        if (pull && watch) sessions.addNotice(session, this.#notice(pull, watch));
+        this.#log(session, "stopped");
+        this.#forget(link);
       }
-      const state = link.pullRequest.state;
-      return () => {
-        if (!w) return;
-        if (!w.stopped) updateHead(w, link.pullRequest.headCommit);
-        if (!w.stopped && (state === "closed" || state === "merged")) {
-          stop(w, state);
-          this.#notices.set(id, this.#notice(link, w));
-          this.#bump(id);
-        }
-        saveWatch(db, id, w);
-      };
+      this.#arm();
     };
-    sessions.onWatchChange = (id, archived) => {
-      if (archived) this.#log(id, "archived");
-      this.#cancelRead(id);
-      const notice = this.#notices.get(id);
-      if (notice) {
-        this.#notices.delete(id);
-        sessions.addNotice(id, notice);
-        this.#log(id, "stopped");
-      }
-      const w = getWatch(db, id);
-      if (!w || w.stopped) {
-        this.#cancel(id);
-        this.#bump(id);
-        this.#due.delete(id);
-        this.#arm();
-      }
+    sessions.onPullRemoved = (link) => {
+      this.#forget(link);
+      this.#version.delete(link);
+      this.#arm();
+    };
+    sessions.onArchived = (session) => {
+      const links = sessions.links
+        .pulls(session)
+        .filter(({ id }) => this.#due.has(id) || this.#busy.has(id));
+      for (const { id } of links) this.#forget(id);
+      if (links.length) this.#log(session, "archived");
+      this.#arm();
     };
   }
-  #notices = new Map<string, string>();
+  #forget(link: number) {
+    this.#cancel(link);
+    this.#bump(link);
+    this.#due.delete(link);
+  }
   #notice(link: StoredPullRequest, w: Watch) {
     return (
       "Stopped watching #" +
@@ -154,21 +129,21 @@ export class Watches {
   #log(id: string, reason: string, count = 0) {
     this.#o.log("Watch session " + quote(id, 200) + " " + reason + " count=" + count);
   }
-  #bump(id: string) {
-    this.#version.set(id, (this.#version.get(id) ?? 0) + 1);
+  #bump(link: number) {
+    this.#version.set(link, (this.#version.get(link) ?? 0) + 1);
   }
-  #cancelRead(id: string) {
-    const busy = this.#busy.get(id);
-    if (busy && !this.#waiting.has(busy)) this.#cancel(id);
+  #cancelRead(link: number) {
+    const busy = this.#busy.get(link);
+    if (busy && !this.#waiting.has(busy)) this.#cancel(link);
   }
-  #cancel(id: string) {
-    this.#busy.get(id)?.abort(conflict());
+  #cancel(link: number) {
+    this.#busy.get(link)?.abort(conflict());
   }
   load() {
     const { db, clock, sessions } = this.#o;
-    for (const { session, watch } of activeWatches(db)) {
+    for (const { link: id, watch } of activeWatches(db)) {
       if (watch.pause?.reason === "rate-limited") {
-        const link = sessions.pullRequest(session);
+        const link = sessions.links.pullById(id);
         if (link)
           this.#o.forges
             .provider(link.forge)
@@ -176,9 +151,9 @@ export class Watches {
       }
       if (watch.last?.turn !== undefined) {
         watch.last.turn = undefined;
-        saveWatch(db, session, watch);
+        saveWatch(db, id, watch);
       }
-      this.#due.set(session, watch.pause?.until ?? nextCheck(clock.now(), watch.offset));
+      this.#due.set(id, watch.pause?.until ?? nextCheck(clock.now(), watch.offset));
     }
     this.#arm();
   }
@@ -223,50 +198,82 @@ export class Watches {
       Math.max(0, Math.min(60000, first - now)),
     );
   }
-  target(id: string) {
-    const link = this.#o.sessions.pullRequest(id);
-    if (!link)
+  target(session: string, number?: number) {
+    const { links } = this.#o.sessions;
+    const pulls = links.pulls(session);
+    if (!pulls.length)
       throw new MethodError(
         errorCode.notFound,
         "This session has no linked pull request. Link one with pull_request_link first.",
       );
+    const open = pulls.filter((link) => isOpen(link.pullRequest));
+    const main = links.main(session)!;
+    const matches =
+      number === undefined
+        ? open.length
+          ? open
+          : [main]
+        : pulls.filter((link) => link.pullRequest.number === number);
+    const link =
+      matches.length > 1 && number !== undefined
+        ? matches.find(
+            (link) =>
+              repositoryId(link.forge, link.repository) ===
+              repositoryId(main.forge, main.repository),
+          )
+        : matches.length === 1
+          ? matches[0]
+          : undefined;
+    if (!link)
+      throw matches.length
+        ? new MethodError(
+            errorCode.invalidParams,
+            `This session has several open pull requests: ${matches.map((link) => "#" + link.pullRequest.number).join(", ")}. Give the number of one.`,
+          )
+        : new MethodError(errorCode.notFound, `Pull request #${number} is not linked here.`);
     return {
       repository: repository(link),
       number: link.pullRequest.number,
       title: link.pullRequest.title,
-      version: this.#version.get(id) ?? 0,
+      version: this.#versionOf(link),
     };
   }
-  async change(params: Params, approval?: string, version?: number) {
-    const { session: id, on, number } = params;
+  #versionOf({ id }: StoredPullRequest) {
+    return `${id}:${this.#version.get(id) ?? 0}`;
+  }
+  #linked({ session, repository, number }: Params) {
+    const pulls = this.#o.sessions.links.pulls(session);
+    if (!pulls.length) this.target(session);
+    const link = pulls.find(
+      ({ forge, repository: { owner, name }, pullRequest }) =>
+        forge === repository.forge &&
+        owner.toLowerCase() === repository.owner.toLowerCase() &&
+        name.toLowerCase() === repository.name.toLowerCase() &&
+        pullRequest.number === number,
+    );
+    if (this.#closed || !link) throw conflict();
+    return link;
+  }
+  async change(params: Params, approval?: string, version?: string) {
+    const { session, on, number } = params;
     const { sessions, db, clock } = this.#o;
-    const current = this.target(id);
-    if (
-      this.#closed ||
-      (version !== undefined && version !== current.version) ||
-      current.number !== number ||
-      current.repository.forge !== params.repository.forge ||
-      current.repository.owner.toLowerCase() !== params.repository.owner.toLowerCase() ||
-      current.repository.name.toLowerCase() !== params.repository.name.toLowerCase()
-    )
-      throw conflict();
+    const link = this.#linked(params);
+    const { id } = link;
+    if (version !== undefined && version !== this.#versionOf(link)) throw conflict();
     const prior = getWatch(db, id);
     if (!on) {
-      this.#cancel(id);
-      this.#bump(id);
-      this.#due.delete(id);
+      this.#forget(id);
       saveWatch(db, id);
-      sessions.publishWatch(id);
+      sessions.publishLinks(session);
       if (approval && prior && !prior.stopped)
-        sessions.addNotice(id, "Stopped watching #" + number + " at the agent's request.");
-      if (prior) this.#log(id, "off");
+        sessions.addNotice(session, "Stopped watching #" + number + " at the agent's request.");
+      if (prior) this.#log(session, "off");
       this.#arm();
       return { watch: null };
     }
-    if (sessions.isArchived(id))
+    if (sessions.isArchived(session))
       throw new MethodError(errorCode.sessionArchived, "The session is archived.");
-    const link = sessions.pullRequest(id)!;
-    if (["merged", "closed"].includes(link.pullRequest.state)) throw closed();
+    if (!isOpen(link.pullRequest)) throw closed();
     const active = activeWatches(db);
     const previous = prior && !prior.stopped ? prior : undefined;
     if (!previous && active.length >= 20)
@@ -275,7 +282,7 @@ export class Watches {
         "At most 20 pull requests can be watched at once on this connection.",
       );
     const w: Watch = previous ?? {
-      offset: offset(id, new Set(active.map((a) => a.watch.offset))),
+      offset: offset(session, new Set(active.map((a) => a.watch.offset))),
       since: clock.now(),
       wakes: 0,
       failed: [],
@@ -289,28 +296,27 @@ export class Watches {
     w.since = clock.now();
     w.approval = approval;
     w.wakes = 0;
-    this.#cancel(id);
-    this.#bump(id);
-    this.#due.delete(id);
+    this.#forget(id);
     saveWatch(db, id, w);
-    sessions.publishWatch(id);
+    sessions.publishLinks(session);
     await this.#check(id);
     const result = getWatch(db, id);
     if (result?.stopped === "closed" || result?.stopped === "merged") throw closed();
     return { watch: full(result) };
   }
-  async #check(id: string) {
+  async #check(id: number) {
     const { db, sessions, clock, forges, pullRequests, fail } = this.#o;
     const old = getWatch(db, id);
-    const link = sessions.pullRequest(id);
+    const link = sessions.links.pullById(id);
     if (!old || old.stopped || !link || this.#closed) return;
+    const { session } = link;
     const controller = new AbortController();
     this.#busy.set(id, controller);
     const { signal } = controller;
     const forge = forges.provider(link.forge);
     const request = forges.request();
     request.signal = AbortSignal.any([signal, request.signal]);
-    request.scrub = (value) => sessions.scrubCheck(id, value);
+    request.scrub = (value) => sessions.scrubCheck(session, value);
     let delivering = false;
     let unsubscribe: (() => void) | undefined;
     const finish = () => {
@@ -330,13 +336,13 @@ export class Watches {
     try {
       this.#waiting.add(controller);
       try {
-        await pullRequests.beforeWatch(id, signal);
+        await pullRequests.beforeWatch(link, signal);
       } finally {
         this.#waiting.delete(controller);
       }
       if (signal.aborted) return;
-      const current = sessions.pullRequest(id);
-      if (!current || !sameLink(link, current)) return;
+      const current = sessions.links.pullById(id);
+      if (!current) return;
       const baseline = getWatch(db, id)!;
       if (baseline.pause?.reason === "rate-limited" && baseline.pause.until > clock.now()) {
         forge.cache.checkLimit();
@@ -380,27 +386,29 @@ export class Watches {
       }
       w.pause = undefined;
       w.retries = 0;
-      sessions.link(
-        id,
+      sessions.saveWatched(
+        session,
         {
           ...current,
+          details: read.details,
           pullRequest: {
             ...read.pull,
             linkedBy: current.pullRequest.linkedBy,
             checkedAt: clock.now(),
           },
         },
+        id,
         w,
       );
-      pullRequests.watchRead(id);
+      pullRequests.watchRead(link);
       if (w.stopped) {
         this.#bump(id);
-        sessions.addNotice(id, this.#notice(link, w));
-        this.#log(id, w.stopped);
+        sessions.addNotice(session, this.#notice(link, w));
+        this.#log(session, w.stopped);
         return;
       }
-      if (added) this.#log(id, "events", added);
-      if (!eligible(w, clock.now()) || !sessions.watchReady(id)) return;
+      if (added) this.#log(session, "events", added);
+      if (!eligible(w, clock.now()) || !sessions.watchReady(session)) return;
       delivering = true;
       void this.#deliver(id, link, w, signal).finally(finish).catch(fail);
     } catch (error) {
@@ -421,22 +429,23 @@ export class Watches {
       const notify = !w.pause;
       pause(w, error, clock.now());
       saveWatch(db, id, w);
-      sessions.publishWatch(id);
+      sessions.publishLinks(session);
       if (notify) {
         const { reason, until } = w.pause!;
         sessions.addNotice(
-          id,
+          session,
           `Paused watching #${link.pullRequest.number}: ${reason}. Next try at ${new Date(until).toLocaleString("en-GB")}.`,
         );
-        this.#log(id, reason);
+        this.#log(session, reason);
       }
     } finally {
       if (!delivering) finish();
     }
   }
-  async #deliver(id: string, link: StoredPullRequest, w: Watch, signal: AbortSignal) {
+  async #deliver(id: number, link: Linked, w: Watch, signal: AbortSignal) {
     const { sessions, db, clock, logs, forges } = this.#o;
-    const number = link.pullRequest.number;
+    const { session } = link;
+    const { number } = link.pullRequest;
     const pages = new Map<string, Result<"forge.log">>();
     const check = () => {
       if (signal.aborted || this.#closed) throw conflict();
@@ -445,7 +454,7 @@ export class Watches {
         !current ||
         !eligible(current, clock.now()) ||
         current.wakes !== w.wakes ||
-        !sessions.watchReady(id) ||
+        !sessions.watchReady(session) ||
         forges.provider(link.forge).cache.login !== w.account
       )
         throw conflict();
@@ -458,7 +467,7 @@ export class Watches {
           pages.set(
             event.id,
             await logs.handlers["forge.log"]({
-              target: { session: id },
+              target: { session },
               job: event.job,
               from: -40,
               count: 40,
@@ -471,10 +480,10 @@ export class Watches {
         }
       }
       check();
-      const text = message(w, number, pages, (value, options) =>
-        sessions.scrubCheck(id, value, false, options),
+      const text = message(w, pullKey(link), pages, (value, options) =>
+        sessions.scrubCheck(session, value, false, options),
       );
-      await sessions.reportWatch(id, text, {
+      await sessions.reportWatch(session, text, {
         number: String(number),
         check,
         accepted: (entry, turn) => {
@@ -494,7 +503,7 @@ export class Watches {
           saveWatch(db, id, w);
         },
       });
-      this.#log(id, "wake", w.wakes);
+      this.#log(session, "wake", w.wakes);
     } catch (error) {
       if (!(error instanceof MethodError) && !signal.aborted) throw error;
     }

@@ -39,6 +39,9 @@ const review = { number, commit: "a".repeat(40), event: "approve", body: "", com
 const merge = { number, method: "squash" };
 const inputs: Record<string, object> = {
   pull_request_link: { number },
+  pull_request_unlink: { number },
+  issue_link: { number },
+  issue_unlink: { number },
   pull_request_create: basic,
   pull_request_review: review,
   pull_request_merge: merge,
@@ -86,6 +89,7 @@ function harness(overrides: Partial<ForgeTools> = {}) {
     destination,
     "forge.pullRequest": async () => ({ pullRequest: pull, repository }),
     "forge.merge": submit,
+    linkIssue: vi.fn(),
     ...overrides,
   };
   const logs: string[] = [];
@@ -126,7 +130,7 @@ test("watch is discoverable, strictly boolean and always asks during a turn", as
   for (const args of [{}, { on: 1 }, { on: true, session: "other" }]) accepts(name, args, false);
   const change = vi.fn(async () => ({ watch: null }));
   const h = harness({
-    watches: { target: () => ({ repository, number, title: "Title", version: 1 }), change },
+    watches: { target: () => ({ repository, number, title: "Title", version: "1:1" }), change },
   });
   expect(await h.call(name, { on: true })).toEqual({ error: needsTurnText });
   await h.start();
@@ -137,7 +141,7 @@ test("watch is discoverable, strictly boolean and always asks during a turn", as
   });
   expect(change).not.toHaveBeenCalled();
 });
-test("eight strict bounded forge writes load by name with adapter permissions", () => {
+test("eleven strict bounded forge writes load by name with adapter permissions", () => {
   expect(catalogueProblem([...catalogue.entries.values()])).toBeUndefined();
   expect(forgeWriteTools.map((t) => t.name).sort()).toEqual(Object.keys(inputs).sort());
   for (const tool of forgeWriteTools) {
@@ -411,7 +415,7 @@ test.each(["cancel", "revoke", "turn", "watch-cancel", "watch-revoke", "watch-tu
           repository,
           number,
           title: secret + "\u202e" + whale.repeat(200),
-          version: 0,
+          version: "1:0",
         }),
         change,
       },
@@ -614,30 +618,27 @@ test.each(["cancellation", "a newly given value"])(
   },
 );
 
-test("link checks the returned number before storage", async () => {
-  const link = vi.fn<ForgeTools["link"]>();
-  const h = harness({
-    link,
-    "forge.pullRequest": async () => ({ repository, pullRequest: { ...pull, number: number + 1 } }),
-  });
-  expect(await h.call("pull_request_link", { number })).toEqual({
-    error: expect.stringMatching(/^not_found:/),
-  });
-  expect(link).not.toHaveBeenCalled();
-});
-
-test("link rejects a given value in a returned identifier before storage", async () => {
-  const store = vi.fn();
-  const h = harness({
-    "forge.pullRequest": async () => ({ repository, pullRequest: { ...pull, head: secret } }),
-    link: async ({ clean }, value) => {
-      const safe = clean(value);
-      store(safe);
-      return { ...safe, linkedBy: "tool", checkedAt: 0 };
-    },
-  });
-  expect(await h.call("pull_request_link", { number })).toEqual({
-    error: expect.stringMatching(/^forge_failed:/),
-  });
-  expect(store).not.toHaveBeenCalled();
+test.each([
+  ["pull_request", "pullRequest"],
+  ["issue", "issue"],
+] as const)("%s links and unlinks take one number or one address", async (prefix, kind) => {
+  const link = vi.fn<ForgeTools["link"]>(async () => ({
+    number,
+    title: "Title",
+    state: "open",
+    linkedBy: "tool",
+  }));
+  const unlink = vi.fn<ForgeTools["unlink"]>(async () => ({ number, unlinked: true }));
+  const h = harness({ link, unlink });
+  const url = "https://github.com/acme/widget/pull/42";
+  for (const [name, action] of [
+    [prefix + "_link", link],
+    [prefix + "_unlink", unlink],
+  ] as const) {
+    for (const input of [{}, { number, url }, { number: 0 }]) accepts(name, input, false);
+    for (const input of [{ number }, { url }]) {
+      expect(await h.call(name, input)).not.toHaveProperty("error");
+      expect(action.mock.lastCall?.slice(1)).toEqual([kind, input]);
+    }
+  }
 });

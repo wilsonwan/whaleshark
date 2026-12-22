@@ -17,7 +17,7 @@ import * as schema from "./forge-write-input.ts";
 import { maxBodyBytes } from "./relay-buffers.ts";
 import { fitText } from "./session-results.ts";
 
-type LinkTarget = Parameters<ForgeTools["link"]>[0];
+type LinkTarget = Parameters<ForgeTools["create"]>[0];
 type Destination = Omit<LinkTarget, "clean">;
 interface Context {
   forge: ForgeTools;
@@ -251,21 +251,36 @@ async function update(
   }
 }
 
-export const forgeWriteTools = [
-  write(
-    "pull_request_link",
-    "Link a pull request",
-    "Link this session to a pull request by number.",
+const linkWords = {
+  pullRequest: { tool: "pull_request", item: "a pull request" },
+  issue: { tool: "issue", item: "an issue" },
+};
+
+function linkTool(kind: keyof typeof linkWords) {
+  const { tool, item } = linkWords[kind];
+  return write(
+    tool + "_link",
+    "Link " + item,
+    `Link this session to ${item} by number in this repository or by url. Earlier links stay.`,
     schema.link,
-    async (context, { number }) => {
-      const pull = await freshPull(context, number);
-      const { title, state } = await context.forge.link(
-        { ...context.destination, clean: context.clean },
-        pull,
-      );
-      return { number, title, state, linkedBy: "tool" };
-    },
-  ),
+    ({ forge, destination, clean }, input) => forge.link({ ...destination, clean }, kind, input),
+  );
+}
+
+function unlinkTool(kind: keyof typeof linkWords) {
+  const { tool, item } = linkWords[kind];
+  return write(
+    tool + "_unlink",
+    "Unlink " + item,
+    `Remove ${item} from this session's links by number or url. It stays on the forge.`,
+    schema.link,
+    ({ forge, destination, clean }, input) => forge.unlink({ ...destination, clean }, kind, input),
+  );
+}
+
+export const forgeWriteTools = [
+  linkTool("pullRequest"),
+  unlinkTool("pullRequest"),
   write(
     "pull_request_create",
     "Create a pull request",
@@ -380,6 +395,14 @@ export const forgeWriteTools = [
         milestone,
         parent,
       });
+      const { number, title: created, state } = issue;
+      const { url: linkedUrl = null } = result.address(issue.url);
+      forge.linkIssue(destination, {
+        number,
+        title: Array.from(result.scrub(created)).slice(0, 300).join(""),
+        state,
+        url: linkedUrl,
+      });
       const metadata = metadataFailed && Array.from(result.scrub(metadataFailed));
       const link = parentFailed && Array.from(result.scrub(parentFailed));
       const render = (size: number, url?: string | null) => ({
@@ -393,6 +416,8 @@ export const forgeWriteTools = [
       return fitText(1000, (size) => render(size, url));
     },
   ),
+  linkTool("issue"),
+  unlinkTool("issue"),
   write(
     "issue_comment",
     "Comment on an issue",
