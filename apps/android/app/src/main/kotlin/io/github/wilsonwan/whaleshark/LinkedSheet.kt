@@ -46,7 +46,7 @@ import io.github.wilsonwan.whaleshark.theme.*
 import kotlinx.coroutines.delay
 
 private const val UNDO_TIME = 6000L
-private val rowIcon = 22.dp
+private val rowIcon = 20.dp
 private val rowStart = 16.dp
 private val rowGap = 3.dp
 private val innerCorner = CornerSize(6.dp)
@@ -68,7 +68,7 @@ private val LinkStatus.image: ImageVector
         when (icon) {
             LinkIcon.PULL -> LineIcons.gitPullRequest
             LinkIcon.MERGED -> LineIcons.gitMerge
-            LinkIcon.CLOSED,
+            LinkIcon.CLOSED -> LineIcons.gitPullRequestClosed
             LinkIcon.FAILED -> LineIcons.circleX
             LinkIcon.READY,
             LinkIcon.ISSUE_CLOSED -> LineIcons.circleCheck
@@ -107,7 +107,7 @@ internal fun LinkFacts(
     val title = remember(link.title) { forgeLine(link.title) }
     Row(
         modifier.heightIn(min = 64.dp).padding(start = rowStart, top = 10.dp, bottom = 10.dp),
-        Arrangement.spacedBy(14.dp),
+        Arrangement.spacedBy(16.dp),
         Alignment.CenterVertically,
     ) {
         Icon(status.image, contentDescription = null, Modifier.size(rowIcon), tint = tone)
@@ -289,16 +289,7 @@ internal fun LinkedSheet(
             if (pieces.isEmpty()) NoLinks(book, online, machine.name)
             else
                 LazyColumn(
-                    Modifier.fillMaxWidth().testTag("links").semantics {
-                        if (refresh != null)
-                            customActions =
-                                listOf(
-                                    CustomAccessibilityAction("Refresh") {
-                                        refresh.start()
-                                        true
-                                    }
-                                )
-                    },
+                    Modifier.fillMaxWidth().testTag("links").refreshes(refresh),
                     view.list,
                     PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp),
                 ) {
