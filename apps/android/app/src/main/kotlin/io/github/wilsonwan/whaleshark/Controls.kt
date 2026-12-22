@@ -246,13 +246,25 @@ internal fun RowEnd(icon: ImageVector = LineIcons.chevronRight, description: Str
 }
 
 @Composable
-private fun Pill(selected: Boolean, enabled: Boolean, content: @Composable RowScope.() -> Unit) {
+private fun Pill(
+    selected: Boolean,
+    enabled: Boolean,
+    filled: Boolean = false,
+    content: @Composable RowScope.() -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     Surface(
         shape = CircleShape,
-        color = if (selected) colors.primaryContainer else Color.Transparent,
+        color =
+            when {
+                selected -> colors.primaryContainer
+                filled -> fillColor()
+                else -> Color.Transparent
+            },
         contentColor = if (enabled) colors.onSurface else colors.onSurfaceVariant,
-        border = BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant),
+        border =
+            if (filled) null
+            else BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant),
     ) {
         ProvideTextStyle(MaterialTheme.typography.labelLarge) {
             Row(
@@ -286,6 +298,7 @@ internal fun Chip(
     opens: Boolean = false,
     selected: Boolean = false,
     enabled: Boolean = true,
+    filled: Boolean = false,
     onClick: () -> Unit,
 ) {
     Box(
@@ -300,7 +313,7 @@ internal fun Chip(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Pill(selected, enabled) {
+        Pill(selected, enabled, filled) {
             icon?.invoke()
             PillText(text)
             val end = if (removes) LineIcons.x else LineIcons.chevronDown
