@@ -11,6 +11,7 @@ import { encodeDataFrame, preamble } from "./frame.ts";
 import { encodeMessage, type Message } from "./messages.ts";
 import { MessageReader } from "./reader.ts";
 import { concat } from "./test-random.ts";
+import { visualCheckDeadlineMs, type VisualCheckResult } from "./visual-check.ts";
 
 function deferredPage<T = BrowserReadResult>() {
   let resolve!: (value: T) => void;
@@ -501,4 +502,94 @@ test("a malformed or oversized action never arrives and a late answer cannot be 
   expect(browserAct).toHaveBeenCalledOnce();
   expect(JSON.stringify(messages)).not.toContain("private");
   client.close();
+});
+
+const visual = clientMethodExamples["visual.check"];
+const drawn = visual.result[1]! as VisualCheckResult;
+const check = (id: number, params: object = visual.params[0]!): Message => ({
+  type: "request",
+  id,
+  method: "visual.check",
+  params: { ...params },
+});
+
+test("a check of a visual needs its own feature and nothing of the browser's", async () => {
+  const visualCheck = vi.fn(async () => drawn);
+  const { client, messages, send } = setup({ visualCheck }, false, ["visualChecks"]);
+  expect(client.features).toEqual(["visualChecks"]);
+  send(request(0), check(1, visual.params[1]));
+  await vi.waitFor(() => expect(messages.at(-1)).toEqual({ type: "reply", id: 1, result: drawn }));
+  expect(messages).toHaveLength(2);
+  expect(visualCheck).toHaveBeenCalledExactlyOnceWith(visual.params[1], expect.any(AbortSignal));
+
+  const browser = setup({ browserRead: async () => page, visualCheck }, false, ["clientRequests"]);
+  browser.send(check(0));
+  expect(browser.messages.at(-1)).toMatchObject({ error: { code: "unknown_method" } });
+  expect(visualCheck).toHaveBeenCalledOnce();
+});
+
+test.each([
+  ["an app that cannot draw", async () => Promise.reject(new Error("private"))],
+  ["a result that does not fit", async () => ({ ...drawn, picture: "no JPEG" })],
+])("%s is answered with a plain refusal", async (_name, visualCheck) => {
+  const { messages, send } = setup({ visualCheck }, false, ["visualChecks"]);
+  send(check(0), check(1, { ...visual.params[0], width: 5 }));
+  await vi.waitFor(() => expect(messages).toHaveLength(3));
+  expect(messages.slice(1)).toEqual([
+    {
+      type: "reply",
+      id: 1,
+      error: { code: "invalid_params", message: "Invalid parameters for a check of a visual." },
+    },
+    {
+      type: "reply",
+      id: 0,
+      error: { code: "failed", message: "The app cannot draw a visual now." },
+    },
+  ]);
+});
+
+test("a picture that finds no room is left out without closing the connection", async () => {
+  const close = vi.fn();
+  const { messages, send } = setup(
+    { visualCheck: async () => drawn, unsentBytes: () => maxUploadUnsentBytes - 100, close },
+    false,
+    ["visualChecks"],
+  );
+  send(check(0));
+  await vi.waitFor(() => expect(messages.at(-1)).toMatchObject({ error: { code: "failed" } }));
+  expect(close).not.toHaveBeenCalled();
+});
+
+test("checks have their own limit and deadline, and can be cancelled", async () => {
+  vi.useFakeTimers();
+  const signals: AbortSignal[] = [];
+  const { messages, send } = setup(
+    {
+      browserRead: () => new Promise(() => {}),
+      visualCheck: (_params, signal) => {
+        signals.push(signal);
+        return new Promise(() => {});
+      },
+    },
+    false,
+    ["clientRequests", "visualChecks"],
+  );
+  send(...[0, 1, 2, 3].map((id) => check(id)), ...[4, 5, 6, 7].map((id) => request(id, "s" + id)));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(messages).toHaveLength(1);
+  send(check(8));
+  expect(messages.at(-1)).toMatchObject({ id: 8, error: { code: "limit_reached" } });
+  send(cancel(0));
+  expect(signals.map((signal) => signal.aborted)).toEqual([true, false, false, false]);
+  await vi.advanceTimersByTimeAsync(visualCheckDeadlineMs - 1);
+  expect(messages).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(messages.slice(2)).toEqual(
+    [1, 2, 3].map((id) => ({
+      type: "reply",
+      id,
+      error: { code: "timed_out", message: "The check of the visual timed out." },
+    })),
+  );
 });

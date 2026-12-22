@@ -36,7 +36,7 @@ const app = Object.assign(new EventEmitter(), {
   quit: () => {},
 });
 const endPages = vi.fn();
-vi.mock("./pages", () => ({ installPages: () => endPages }));
+vi.mock("./pages", () => ({ installPages: () => ({ clear: endPages }) }));
 const menu = vi.fn<typeof import("./desktop-entry").desktopEntry>();
 const installer = vi.fn<typeof import("./carried-server").installer>();
 vi.mock("./desktop-entry", () => ({ desktopEntry: menu }));

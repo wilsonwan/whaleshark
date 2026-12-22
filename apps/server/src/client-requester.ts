@@ -12,6 +12,11 @@ import {
   type BrowserReadParams,
   type BrowserReadResult,
   type Reply,
+  maxVisualChecks,
+  maxVisualReplyBytes,
+  visualCheckDeadlineMs,
+  type VisualCheckParams,
+  type VisualCheckResult,
 } from "@whaleshark/protocol";
 import type { Clock } from "./connection.ts";
 
@@ -23,10 +28,12 @@ export interface ClientRequester {
     dispatched?: () => void,
   ): Promise<BrowserActResult>;
   read(params: BrowserReadParams, signal: AbortSignal): Promise<BrowserReadResult>;
+  checkVisual?(params: VisualCheckParams, signal: AbortSignal): Promise<VisualCheckResult>;
 }
 
 interface Wait {
   session: string;
+  method: keyof typeof clientMethods;
   finish(): void;
   answer(reply: Reply, bytes: number): void;
 }
@@ -71,19 +78,35 @@ export class ClientRequests implements ClientRequester {
     );
   }
 
+  async checkVisual(input: VisualCheckParams, signal: AbortSignal): Promise<VisualCheckResult> {
+    return this.#request(
+      "visual.check",
+      input,
+      signal,
+      (value) => clientMethods["visual.check"].result.safeParse(value).data,
+    );
+  }
+
   #request<T>(
     method: keyof typeof clientMethods,
-    params: BrowserReadParams | BrowserActParams,
+    params: BrowserReadParams | BrowserActParams | VisualCheckParams,
     signal: AbortSignal,
     check: (value: unknown) => T | undefined,
     dispatched?: () => void,
   ): Promise<T> {
-    if (this.#closed || !this.features.includes("clientRequests") || signal.aborted)
+    const visual = method === "visual.check";
+    const feature = visual ? "visualChecks" : "clientRequests";
+    if (this.#closed || !this.features.includes(feature) || signal.aborted)
       throw new BrowserReadError();
+    const running = [...this.#pending.values()].filter(
+      (wait) => (wait.method === "visual.check") === visual,
+    );
     if (
-      this.#pending.size >= maxBrowserCalls ||
       this.#next > Number.MAX_SAFE_INTEGER ||
-      [...this.#pending.values()].some((wait) => wait.session === params.session)
+      (visual
+        ? running.length >= maxVisualChecks
+        : running.length >= maxBrowserCalls ||
+          running.some((wait) => wait.session === params.session))
     )
       throw new BrowserReadError("limit_reached");
     const id = this.#next++;
@@ -105,13 +128,14 @@ export class ClientRequests implements ClientRequester {
       const abort = () => cancel(new BrowserReadError());
       const timer = this.#clock.setTimeout(
         () => cancel(new BrowserReadError("timed_out")),
-        browserDeadlineMs,
+        visual ? visualCheckDeadlineMs : browserDeadlineMs,
       );
       this.#pending.set(id, {
         session: params.session,
+        method,
         finish,
         answer: (reply, size) => {
-          if (size > maxBrowserMessageBytes) return finish();
+          if (size > (visual ? maxVisualReplyBytes : maxBrowserMessageBytes)) return finish();
           if (reply.error) return finish(new BrowserReadError(readFailureCode(reply.error.code)));
           finish(undefined, check(reply.result));
         },

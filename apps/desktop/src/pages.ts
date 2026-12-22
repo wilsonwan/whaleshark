@@ -6,6 +6,7 @@ import {
 } from "@whaleshark/protocol";
 import { app, type BrowserWindow, type WebContents } from "electron";
 import { pageChannels } from "./page-channels";
+import { PageDrawing } from "./page-drawing";
 import { PageHealth } from "./page-health";
 import {
   hostPages,
@@ -18,6 +19,7 @@ import {
   styledPage,
   suppressLinks,
 } from "./page-view";
+import { isRecord } from "./record";
 import type { ServerIpc } from "./server-bridge";
 import type { MachineServers, Machines } from "./ssh/machines";
 import { claimed, shortcuts } from "./view-placement";
@@ -76,7 +78,15 @@ export function installPages(
   let prepared: ReturnType<typeof preparePages> | undefined;
   let partition: Awaited<ReturnType<typeof preparePages>>["partition"] | undefined;
   let style: VisualStyle | undefined;
+  /** The style of the scheme the app does not show now. */
+  let otherStyle: VisualStyle | undefined;
   const health = new PageHealth(() => app.getAppMetrics());
+  const ready = () => (prepared ??= preparePages());
+  const drawing = new PageDrawing(
+    ready,
+    (scheme) => (!scheme || scheme === style?.scheme ? style : otherStyle),
+    health,
+  );
   let bindings: ReturnType<typeof shortcuts> = [];
   let lastLoad = 0;
   const live = new Map<string, Live>();
@@ -172,6 +182,7 @@ export function installPages(
   );
   function clear() {
     for (const row of live.values()) end(row);
+    drawing.close();
   }
   const active = (id: string) => machines.list().some((m) => m.id === id && m.active);
   function connected(row: Live) {
@@ -212,7 +223,7 @@ export function installPages(
         message: "The app could not read the server's answer",
       });
     if (parsed.data.page.removed) return end(row, "removed");
-    const pages = await (prepared ??= preparePages()).catch(() => null);
+    const pages = await ready().catch(() => null);
     if (!current(row)) return;
     if (!pages) return end(row, "unsafe");
     if (!connected(row)) return end(row, "offline");
@@ -248,24 +259,27 @@ export function installPages(
     live.set(key.page, row);
     void load(row).catch(() => end(row, "stopped"));
   }
-  function restyle(value: unknown) {
+  function restyle(value: unknown, other: unknown) {
     const parsed = visualStyleSchema.safeParse(value);
     if (!parsed.success) return;
     const next = parsed.data;
     style = next;
+    otherStyle = isRecord(other)
+      ? visualStyleSchema.safeParse({ ...other, faces: next.faces }).data
+      : undefined;
     for (const row of live.values()) {
       ask(row, (contents) => showScheme(contents, next.scheme));
       ask(row, (contents) => restylePage(contents, next));
     }
   }
   for (const action of ["open", "close", "whole", "style", "shortcuts"] as const) {
-    ipc.on(pageChannels[action], (event, key, whole) => {
+    ipc.on(pageChannels[action], (event, key, more) => {
       if (win.isDestroyed() || !fromOwnPage(win, event)) return;
       if (action === "shortcuts") {
         bindings = shortcuts(key);
         return;
       }
-      if (action === "style") return restyle(key);
+      if (action === "style") return restyle(key, more);
       if (!valid(key)) return;
       if (action === "open") return open(key);
       const row = live.get(key.page);
@@ -277,7 +291,7 @@ export function installPages(
       )
         return;
       if (action === "close") return end(row);
-      row.whole = whole === true;
+      row.whole = more === true;
       if (row.ready) void fit(row);
     });
   }
@@ -299,5 +313,5 @@ export function installPages(
     unsubscribe();
     clear();
   });
-  return clear;
+  return { clear, draw: drawing.draw };
 }

@@ -17,6 +17,7 @@ import {
   privateFolderPath,
   type ControlPathResult,
 } from "./private-folder";
+import type { DrawVisual } from "../page-drawing";
 import type { Spawn } from "./run-limited";
 import { tailnetHint } from "./tailnet";
 
@@ -28,6 +29,7 @@ export interface SshLinkOptions {
   prompts?: AskpassServer;
   log: (line: string) => void;
   random?: () => number;
+  drawVisual?: DrawVisual;
   nextConnection?: () => number;
   /** Tests only, such as `-F <config>`. */
   extraArgs?: readonly string[];
@@ -105,6 +107,7 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
         app: options.app,
         log: options.log,
         random: options.random,
+        drawVisual: options.drawVisual,
         nextConnection: options.nextConnection,
         noHelloMessage: () => noAnswerMessage(entry().name),
       });

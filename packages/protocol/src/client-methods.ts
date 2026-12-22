@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { entityIdSchema } from "./directory.ts";
 import { jsonObject, safeCount, type ReplyError } from "./messages.ts";
+import { visualCheck } from "./visual-check.ts";
 
 export const maxBrowserMessageBytes = 16 * 1024;
 export const browserDeadlineMs = 15_000;
@@ -191,6 +192,7 @@ export const clientMethods = {
     params: z.strictObject({ ...share, input: browserActInput }),
     result: bounded.pipe(z.object({ ...metadata, changed: z.boolean() })),
   },
+  "visual.check": visualCheck,
 };
 export type BrowserActParams = z.output<(typeof clientMethods)["browser.act"]["params"]>;
 export type BrowserActResult = z.output<(typeof clientMethods)["browser.act"]["result"]>;

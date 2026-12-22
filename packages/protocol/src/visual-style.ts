@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+/** How much of a tall page the reply shows, and how much more it may have uncut, in CSS pixels. */
+export const replyCut = {
+  desktop: { height: 460, slack: 60 },
+  phone: { height: 400, slack: 60 },
+};
+
 /** The colours an app hands a page, taken from its own theme. Every app hands over all of them. */
 export const visualColours = [
   "--bg",

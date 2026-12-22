@@ -69,6 +69,7 @@ async function setup(clock = systemSessionClock) {
     terminals: () => terminals,
     sessions: () => ({
       turnRunning: unused,
+      findPage: unused,
       showPage: unused,
       addNotice: unused,
       setHold: unused,

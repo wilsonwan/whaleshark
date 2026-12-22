@@ -1,6 +1,7 @@
 import { visualBaseStyle, type VisualStyle } from "@whaleshark/protocol";
 import {
   app,
+  BaseWindow,
   protocol,
   session,
   WebContentsView,
@@ -123,6 +124,49 @@ function restrictContents(contents: WebContents) {
   contents.setWindowOpenHandler(() => ({ action: "deny" }));
 }
 
+/** Keeps the page's contents where they are, and off everything that is not its own. */
+export function restrictPage(contents: WebContents) {
+  restrictContents(contents);
+  contents.on("will-frame-navigate", (event) => event.preventDefault());
+  contents.on("will-navigate", (event) => event.preventDefault());
+  contents.on("will-redirect", (event) => event.preventDefault());
+}
+
+/** Electron reads this preference for every kind of contents, though its types leave it out. */
+const noPopups = { disablePopups: true };
+
+/**
+  Holds a page that nobody sees, at a size in CSS pixels. Its window is never shown, and gives the
+  page its `innerWidth` from the start, which Chromium does not do for a sandboxed page without one.
+*/
+export function unseenView(partition: Session, width: number, height: number) {
+  const view = new WebContentsView({
+    webPreferences: {
+      ...isolatedPreferences(partition),
+      ...noPopups,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      enablePreferredSizeMode: true,
+      offscreen: true,
+      transparent: true,
+    },
+  });
+  restrictPage(view.webContents);
+  const window = new BaseWindow({
+    show: false,
+    frame: false,
+    focusable: false,
+    skipTaskbar: true,
+    useContentSize: true,
+    width,
+    height,
+  });
+  window.contentView.addChildView(view);
+  view.setBounds({ x: 0, y: 0, width, height });
+  return { view, window };
+}
+
 export function isolatedView(partition: Session) {
   const view = new WebContentsView({
     webPreferences: {
@@ -156,7 +200,7 @@ export function hostPages(
     const given = preferences as Record<string, unknown>;
     for (const name of Object.keys(given)) delete given[name];
     Object.assign(given, isolatedPreferences(pages), {
-      disablePopups: true,
+      ...noPopups,
       enablePreferredSizeMode: true,
       transparent: true,
     });
@@ -164,10 +208,7 @@ export function hostPages(
     const created = (_event: unknown, contents: WebContents) => {
       if (contents.getType() !== "webview") return;
       stop();
-      restrictContents(contents);
-      contents.on("will-frame-navigate", (event) => event.preventDefault());
-      contents.on("will-navigate", (event) => event.preventDefault());
-      contents.on("will-redirect", (event) => event.preventDefault());
+      restrictPage(contents);
       bind(contents);
     };
     const stop = () => app.off("web-contents-created", created);
@@ -199,7 +240,7 @@ export function styledPage(
   });
 }
 
-async function inAppWorld(contents: WebContents, code: string): Promise<unknown> {
+export async function inAppWorld(contents: WebContents, code: string): Promise<unknown> {
   return contents.executeJavaScriptInIsolatedWorld(appWorld, [{ code }], false);
 }
 

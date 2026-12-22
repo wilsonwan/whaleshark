@@ -185,3 +185,55 @@ test("actions require both features, share the read slot and redact untrusted er
   reply({ type: "reply", id: 1, result: { url: result.url, title: "test", changed: false } });
   expect(sent.filter((message) => message.type === "request")).toHaveLength(2);
 });
+
+const page = { session: "s", page: "p", width: 360, pictureHeight: 1200 };
+const drawn = {
+  state: "drawn",
+  scheme: "light",
+  errors: [],
+  moreErrors: 0,
+  height: 300,
+  contentWidth: 360,
+  picture: "/9j/" + "A".repeat(400_000),
+} as const;
+
+test("a check of a visual takes a picture, up to its own limit", async () => {
+  const { requester, reply, sent } = setup(["visualChecks"]);
+  const check = () => requester.checkVisual!(page, new AbortController().signal);
+  const first = check();
+  expect(sent.at(-1)).toEqual({ type: "request", method: "visual.check", id: 0, params: page });
+  reply({ type: "reply", id: 0, result: drawn });
+  await expect(first).resolves.toEqual(drawn);
+  for (const [index, result] of [
+    { ...drawn, picture: "iVBORw0KGgo=" },
+    { ...drawn, picture: "/9j/" + "A".repeat(410_000) },
+    { ...drawn, other: "x".repeat(200_000) },
+  ].entries()) {
+    const call = check();
+    reply({ type: "reply", id: index + 1, result });
+    await expect(call).rejects.toMatchObject({ code: "browser_unavailable" });
+  }
+});
+
+test("checks of visuals do not share the browser's limits, and end sooner", async () => {
+  const { requester, read, clock, sent } = setup(["clientRequests", "visualChecks"]);
+  const { signal } = new AbortController();
+  const check = () => requester.checkVisual!(page, signal);
+  const reads = ["a", "b", "c", "d"].map((session) => read(session).catch(() => {}));
+  const checks = [check(), check(), check(), check()];
+  await expect(check()).rejects.toMatchObject({ code: "limit_reached" });
+  clock.advance(10_000);
+  for (const call of checks) await expect(call).rejects.toMatchObject({ code: "timed_out" });
+  expect(sent.at(-1)).toEqual({ type: "event", name: "browser.cancel", data: { id: 7 } });
+  expect(clock.pending).toBe(4);
+  clock.advance(5000);
+  await Promise.all(reads);
+});
+
+test("an app that did not offer it is never asked to check a visual", async () => {
+  const { requester, sent } = setup(["clientRequests"]);
+  await expect(requester.checkVisual!(page, new AbortController().signal)).rejects.toMatchObject({
+    code: "browser_unavailable",
+  });
+  expect(sent).toHaveLength(1);
+});

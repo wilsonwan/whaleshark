@@ -42,8 +42,11 @@ export class Guest extends EventEmitter {
   setVisualZoomLevelLimits = vi.fn(async () => {});
   insertCSS = vi.fn(async (_css: string, _options: unknown) => "reply");
   removeInsertedCSS = vi.fn(async (_key: string) => {});
+  loadURL = vi.fn(async (url: string) => {
+    this.url = url;
+  });
   executeJavaScriptInIsolatedWorld = vi.fn(
-    async (_world: number, _scripts: { code: string }[]) => {},
+    async (_world: number, _scripts: { code: string }[]): Promise<unknown> => undefined,
   );
   forcefullyCrashRenderer = vi.fn();
   close = vi.fn(() => {
@@ -51,22 +54,35 @@ export class Guest extends EventEmitter {
   });
   ran = () => this.executeJavaScriptInIsolatedWorld.mock.calls.map(([, [script]]) => script!.code);
 }
+/** The contents of every view made since the last `forgetPages`. */
+export const views: Guest[] = [];
 export const electron = {
   session: { fromPartition },
   protocol: { registerSchemesAsPrivileged: register },
   app,
-  WebContentsView: class {
-    webContents = new Guest();
-    setBackgroundColor = vi.fn();
+  BaseWindow: class {
+    contentView = { addChildView: vi.fn() };
+    destroy = vi.fn();
     readonly options: unknown;
     constructor(options: unknown) {
       this.options = options;
+    }
+  },
+  WebContentsView: class {
+    webContents = new Guest();
+    setBackgroundColor = vi.fn();
+    setBounds = vi.fn();
+    readonly options: unknown;
+    constructor(options: unknown) {
+      this.options = options;
+      views.push(this.webContents);
     }
   },
 };
 
 export function forgetPages() {
   guests.length = 0;
+  views.length = 0;
   app.removeAllListeners();
   partition.removeAllListeners();
   vi.clearAllMocks();

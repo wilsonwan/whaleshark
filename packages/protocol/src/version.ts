@@ -34,7 +34,8 @@ export const supportedFeatures: readonly string[] = [
  * also notifies when an automation's run fails, with a notification that names the automation in
  * place of a session. `session-links`: a session holds several pull requests and issues, with the
  * `links.*` methods and `links` in its directory entity. `phones`: it lets phones in with a code,
- * with the `phones.*` methods.
+ * with the `phones.*` methods. `visualChecks`: it may ask the client to draw a visual out of sight,
+ * with the client method `visual.check`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -50,6 +51,7 @@ export const serverFeatures: readonly string[] = [
   "automation-notifications",
   "session-links",
   "phones",
+  "visualChecks",
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

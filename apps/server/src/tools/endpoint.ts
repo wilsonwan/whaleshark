@@ -522,9 +522,15 @@ export class ToolsEndpoint {
             code: ErrorCode.InvalidParams,
           });
         }
-        return "error" in result
-          ? { content: [{ type: "text", text: result.error }], isError: true }
-          : { content: [{ type: "text", text: result.text }] };
+        if ("error" in result)
+          return { content: [{ type: "text", text: result.error }], isError: true };
+        const { text, picture } = result;
+        return {
+          content: [
+            { type: "text", text },
+            ...(picture ? [{ type: "image" as const, data: picture, mimeType: "image/jpeg" }] : []),
+          ],
+        };
       },
     );
     await server.connect(transport);

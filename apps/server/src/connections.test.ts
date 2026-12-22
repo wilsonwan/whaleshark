@@ -371,7 +371,7 @@ describe("the pool's total", () => {
   });
 
   test("an event sent to many connections is held once, and goes when the last has sent it", async () => {
-    const { pool, directory, logs, connect } = setupPool(64 * 1024);
+    const { pool, directory, logs, connect } = setupPool(128 * 1024);
     const sockets = await Promise.all(Array.from({ length: 200 }, () => connect()));
     let id = 1;
     const cursor = { epoch: directory.epoch, seq: directory.seq };
@@ -392,7 +392,7 @@ describe("the pool's total", () => {
     const event = sockets[0]?.received.at(-1);
     expect(event).toMatchObject({ type: "event", name: "directory.changed" });
     const size = encodeMessage(event as Message).length;
-    expect(200 * size).toBeGreaterThan(64 * 1024);
+    expect(200 * size).toBeGreaterThan(128 * 1024);
     expect(pool.heldBytes).toBe(size);
     expect(logs).toEqual([]);
     for (const socket of sockets.slice(1)) socket.send();

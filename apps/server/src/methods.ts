@@ -71,6 +71,7 @@ import { planForClient } from "./usage/plan-for-client.ts";
 import { PlanLimits } from "./usage/limits.ts";
 import { usageReport } from "./usage/report.ts";
 import { systemFiles } from "./files-system.ts";
+import { VisualChecks } from "./visual-checks.ts";
 import { worktreeFolder, Worktrees } from "./worktrees.ts";
 import { WorktreePresence, type PresenceFiles } from "./worktree-presence.ts";
 import { createTerminalHandlers } from "./terminals/handlers.ts";
@@ -110,6 +111,7 @@ export interface Call {
 export type Handlers = {
   connected?: (
     peer: Pick<Call, "transfers" | "sendEvent" | "requester"> & {
+      app?: string;
       forwards?: (open: NonNullable<ForwardCarrier["onOpen"]>) => void;
     },
   ) => () => void;
@@ -395,6 +397,7 @@ function serverHandlers(
   const sessionTools = parts.tools.serve({
     catalogue: catalogueOf(options.tools),
     browser: () => browser,
+    visuals: () => visuals,
     forge: () => toolForge,
     conversation: () => ({
       ...sessions.conversation(),
@@ -477,6 +480,7 @@ function serverHandlers(
     }),
   });
   const browser = new BrowserShares(sessions, sessionClock);
+  const visuals = new VisualChecks(sessionClock);
   const forwards = new PortForwards({
     sessions,
     clock: sessionClock,
@@ -802,9 +806,13 @@ function serverHandlers(
     ...createTerminalHandlers(terminals),
     connected: (peer) => {
       const disconnect = setups.connect(peer);
+      if (peer.requester) visuals.connect(peer.requester, peer.app ?? "");
       peer.forwards?.((open, request) => forwards.open(open, request));
       return () => {
-        if (peer.requester) browser.disconnect(peer.requester);
+        if (peer.requester) {
+          browser.disconnect(peer.requester);
+          visuals.disconnect(peer.requester);
+        }
         mcp.list.oauth.disconnect(peer.transfers);
         phones.disconnected(peer.transfers);
         disconnect();

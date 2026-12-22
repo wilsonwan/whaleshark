@@ -26,7 +26,8 @@ export interface DesktopPages {
   close(key: PageKey): void;
   /** Whether the page may use all its room and scroll. In the reply it may not. */
   whole(key: PageKey, whole: boolean): void;
-  style(style: VisualStyle): void;
+  /** Takes what the app shows, and the same in the other scheme for a page drawn out of sight. */
+  style(shown: VisualStyle, other: Omit<VisualStyle, "faces">): void;
   shortcuts(list: (KeyCombo & { code?: string; release?: boolean })[]): void;
   onChange(listener: (event: PageEvent) => void): () => void;
 }
@@ -43,7 +44,7 @@ export function readPages(raw: unknown): DesktopPages | undefined {
     open: (key) => pages.open(key),
     close: (key) => pages.close(key),
     whole: (key, whole) => pages.whole(key, whole),
-    style: (style) => pages.style(style),
+    style: (shown, other) => pages.style(shown, other),
     shortcuts: (list) => pages.shortcuts(list),
     onChange: (listener) => {
       const off = pages.onChange((event) => {

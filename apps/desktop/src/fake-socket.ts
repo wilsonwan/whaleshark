@@ -42,13 +42,13 @@ export class FakeSocket {
     for (const message of messages) this.events.data(encodeMessage(message));
   }
 
-  hello(protocol = protocolMajor, version = "2.0.0") {
+  hello(protocol = protocolMajor, version = "2.0.0", features: string[] = []) {
     this.accept();
     this.events.data(preamble);
     this.send({
       type: "hello",
       protocol,
-      features: [],
+      features,
       app: { name: "whaleshark-server", version },
     });
   }

@@ -18,7 +18,10 @@ import {
   type MethodSpec,
   type Params,
   type Result,
+  type VisualCheckParams,
+  type VisualCheckResult,
 } from "@whaleshark/protocol";
+import type { DrawVisual } from "./page-drawing";
 import {
   connectFailureState,
   describeState,
@@ -149,6 +152,7 @@ export interface ServerConnectionOptions {
   /** The app's machines share one, so a connection's number is unique across them. */
   nextConnection?: () => number;
   portForwardStreams?: boolean;
+  drawVisual?: DrawVisual;
   /** What an `unavailable` state says when the server sent no hello in time. */
   noHelloMessage?: () => string;
 }
@@ -675,10 +679,21 @@ export class ServerConnection {
     attempt?.client.close();
   }
 
+  async #checkVisual(
+    { client }: Attempt,
+    draw: DrawVisual,
+    { session, page, ...wanted }: VisualCheckParams,
+    signal: AbortSignal,
+  ): Promise<VisualCheckResult> {
+    const { html } = await client.call("pages.read", { session, page }, { signal });
+    return draw(html, wanted, signal);
+  }
+
   #connect(kind: AttemptKind = "background"): void {
     if (this.#closed || this.#attempt) return;
     this.#triedAt = Date.now();
     const browser = new BrowserShares();
+    const draw = this.#options.drawVisual;
     const attempt: Attempt = {
       browser,
       transfers: new Map(),
@@ -691,6 +706,7 @@ export class ServerConnection {
         app: this.#options.app,
         browserRead: browser.read,
         browserAct: browser.act,
+        visualCheck: draw && ((params, signal) => this.#checkVisual(attempt, draw, params, signal)),
         portForwardStreams: this.#options.portForwardStreams
           ? { schedule: (work) => setImmediate(work) }
           : undefined,

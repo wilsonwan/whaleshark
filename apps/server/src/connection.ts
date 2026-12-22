@@ -300,6 +300,7 @@ export class ServerConnection {
       );
       this.#disconnect = this.#handlers.connected?.({
         requester: this.#requester,
+        app: message.app.name,
         forwards: this.#features.includes("portForwardStreams")
           ? (onOpen) => {
               this.#streams = new ForwardStreams({

@@ -30,10 +30,11 @@ export const colourTokens: Record<keyof VisualStyle["colours"], string> = {
   "--chart-6": "--chart-6",
 };
 
-/** Reads what the app shows right now. The browser works out every colour, whatever its form. */
-function readStyle(): Omit<VisualStyle, "faces"> {
+/** Reads the app's own style. The browser works out every colour, whatever its form. */
+function readStyle(scheme: VisualStyle["scheme"]): Omit<VisualStyle, "faces"> {
   const probe = document.createElement("div");
   probe.className = "hidden rounded-row text-prose";
+  probe.style.colorScheme = scheme;
   document.body.append(probe);
   try {
     const computed = getComputedStyle(probe);
@@ -46,7 +47,7 @@ function readStyle(): Omit<VisualStyle, "faces"> {
     ) as VisualStyle["colours"];
     const textSize = Number.parseFloat(computed.fontSize);
     return {
-      scheme: showsDark(getAppearance().mode, systemDark()) ? "dark" : "light",
+      scheme,
       colours,
       font: root.getPropertyValue("--font-sans").trim(),
       mono: root.getPropertyValue("--font-mono").trim(),
@@ -65,14 +66,16 @@ export function sendStyle(desktop: DesktopPages) {
   let faces: VisualStyle["faces"] = [];
   const send = () => {
     const turn = ++latest;
-    const style = readStyle();
-    desktop.style({ ...style, faces });
+    const dark = showsDark(getAppearance().mode, systemDark());
+    const style = readStyle(dark ? "dark" : "light");
+    const other = readStyle(dark ? "light" : "dark");
+    desktop.style({ ...style, faces }, other);
     void Promise.all([facesOf(style.font), facesOf(style.mono)]).then(
       (found) => {
         const next = found.flat();
         if (turn !== latest || JSON.stringify(next) === JSON.stringify(faces)) return;
         faces = next;
-        desktop.style({ ...style, faces });
+        desktop.style({ ...style, faces }, other);
       },
       () => {},
     );

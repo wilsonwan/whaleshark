@@ -3,6 +3,7 @@ import { strict as assert } from "node:assert";
 import { EventEmitter } from "node:events";
 import { join } from "node:path";
 import { visualColours, type VisualStyle } from "@whaleshark/protocol";
+import { drawingSmoke } from "./page-drawing-smoke";
 import { pageChannels } from "./page-channels";
 import { pagePartition } from "./page-view";
 import { installPages } from "./pages";
@@ -54,7 +55,7 @@ export async function livePageSmoke() {
   const shell = win.webContents;
   const ipc = new EventEmitter();
   const connection = { state: "connected", machine: "local", connection: 1 };
-  const clear = installPages(
+  const { clear, draw } = installPages(
     { on: (channel, listener) => ipc.on(channel, listener), handle: () => {} },
     win,
     {
@@ -215,6 +216,10 @@ export async function livePageSmoke() {
   const hanging = await show("hanging");
   await report(hanging.load, "unresponsive");
   assert.equal(await run("1 + 1"), 2);
+
+  await drawingSmoke(draw, () =>
+    send("style", style("dark", "#102030"), style("light", "#f0e0d0")),
+  );
 
   clear();
   win.destroy();

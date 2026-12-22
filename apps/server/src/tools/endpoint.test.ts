@@ -255,6 +255,7 @@ test("a client that lists once sees exactly the offered tools on every connectio
     addNotice: vi.fn(),
     askForApproval: vi.fn(async () => ({ request: "request", allows: false })),
     askForSecret: vi.fn(),
+    findPage: vi.fn(),
     showPage: vi.fn(),
   };
   const change = vi.fn();
@@ -284,6 +285,7 @@ test("a client that lists once sees exactly the offered tools on every connectio
       "show_message",
       "keep_working",
       "show_page",
+      "check_page",
       "test_lookup",
       "test_wait",
       "test_turn_wait",
@@ -299,6 +301,7 @@ test("a client that lists once sees exactly the offered tools on every connectio
       "show_message",
       "keep_working",
       "show_page",
+      "check_page",
     ]);
     const notification = vi.fn();
     client.setNotificationHandler(ToolListChangedNotificationSchema, notification);

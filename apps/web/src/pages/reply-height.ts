@@ -1,7 +1,6 @@
-/** How much of a tall page the reply shows, in CSS pixels. */
-export const cutHeight = 460;
-/** How much more a page may have before it is cut at all. */
-export const cutSlack = 60;
+import { replyCut } from "@whaleshark/protocol";
+
+export const { height: cutHeight, slack: cutSlack } = replyCut.desktop;
 const minHeight = 24;
 
 export const isCut = (content: number) => content > cutHeight + cutSlack;
