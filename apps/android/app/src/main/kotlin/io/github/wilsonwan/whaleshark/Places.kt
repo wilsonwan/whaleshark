@@ -1,33 +1,51 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 
-internal enum class Place(val label: String, val icon: ImageVector) {
+/** The [tab] is the name under the icon where the whole [label] is too long. */
+internal enum class Place(val label: String, val icon: ImageVector, val tab: String = label) {
     SESSIONS("Sessions", LineIcons.messagesSquare),
     FORGE("Forge", LineIcons.anvil),
     BOTS("Bots", LineIcons.bot),
     USAGE("Usage", LineIcons.chartColumn),
-    AUTOMATIONS("Automations", LineIcons.calendarClock),
+    AUTOMATIONS("Automations", LineIcons.calendarClock, "Automate"),
 }
 
-internal val railWidth = 72.dp
+internal val railWidth = 84.dp
 
 /**
  * What every tab stands in. The [listWidth] is the width of the list beside a detail, and null in a
@@ -45,33 +63,68 @@ internal class Frame(
 }
 
 @Composable
-private fun PlaceItem(place: Place, frame: Frame, modifier: Modifier) {
+private fun PlaceItem(place: Place, frame: Frame, label: TextStyle, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val here = place == frame.place
+    val presses = remember { MutableInteractionSource() }
+    val fill by
+        animateColorAsState(
+            if (here) colors.surfaceContainerHigh else colors.surfaceContainerHigh.copy(alpha = 0f),
+            tween(if (here) TAB_IN else TAB_OUT),
+        )
     Box(
         modifier
-            .height(touchTarget)
-            .selectable(here, role = Role.Tab) { frame.go(place) }
-            .testTag("place-$place"),
+            .selectable(here, presses, null, role = Role.Tab) { frame.go(place) }
+            .testTag("place-$place")
+            .semantics { contentDescription = place.label },
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier.size(54.dp, 34.dp)
-                .background(
-                    if (here) colors.surfaceContainerHighest else Color.Transparent,
-                    CircleShape,
-                ),
-            contentAlignment = Alignment.Center,
+        Column(
+            Modifier.widthIn(max = tabWidth)
+                .fillMaxWidth()
+                .heightIn(min = 54.dp)
+                .clip(tabShape)
+                .drawBehind { drawRect(fill) }
+                .indication(presses, ripple())
+                .padding(horizontal = tabInset, vertical = 5.dp)
+                .clearAndSetSemantics {},
+            Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+            Alignment.CenterHorizontally,
         ) {
-            Icon(
-                place.icon,
-                contentDescription = place.label,
-                Modifier.size(iconSize),
-                tint = if (here) colors.onSurface else colors.onSurfaceVariant,
+            val tint = if (here) colors.onSurface else colors.onSurfaceVariant
+            Icon(place.icon, contentDescription = null, Modifier.size(iconSize), tint = tint)
+            Text(
+                place.tab,
+                color = tint,
+                fontWeight = if (here) FontWeight.SemiBold else FontWeight.Normal,
+                softWrap = false,
+                maxLines = 1,
+                style = label,
             )
         }
     }
 }
+
+/** One size for the names of all tabs, at which the longest fits in [width]. */
+@Composable
+private fun tabLabel(places: List<Place>, width: Dp): TextStyle {
+    val style = MaterialTheme.typography.labelMedium
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(places, width, style, measurer, density) {
+        val bold = style.copy(fontWeight = FontWeight.SemiBold)
+        val widest = places.maxOf { measurer.measure(it.tab, bold).size.width }
+        val room = with(density) { (minOf(width, tabWidth) - tabInset * 2).toPx() }
+        val scale = (room / widest).coerceAtMost(1f)
+        style.copy(fontSize = style.fontSize * scale, lineHeight = style.lineHeight * scale)
+    }
+}
+
+private val tabInset = 3.dp
+private val tabWidth = 74.dp
+private val tabShape = RoundedCornerShape(27.dp)
+private const val TAB_IN = 150
+private const val TAB_OUT = 100
 
 /**
  * The tabs along the lower edge of a narrow window. It keeps clear of the system bars below it; the
@@ -79,9 +132,12 @@ private fun PlaceItem(place: Place, frame: Frame, modifier: Modifier) {
  */
 @Composable
 internal fun PlaceBar(frame: Frame, modifier: Modifier = Modifier) {
-    Row(
+    val line = LocalLookColors.current.boxLine
+    val places = LocalReading.current.places
+    BoxWithConstraints(
         modifier
             .fillMaxWidth()
+            .pointerInput(Unit) { detectTapGestures {} }
             .background(MaterialTheme.colorScheme.surfaceBright)
             .windowInsetsPadding(
                 WindowInsets.systemBars
@@ -89,27 +145,35 @@ internal fun PlaceBar(frame: Frame, modifier: Modifier = Modifier) {
                     .only(WindowInsetsSides.Bottom)
             )
             .testTag("places")
-            .padding(4.dp)
+            .drawBehind { drawRect(line, size = Size(size.width, 1.dp.toPx())) }
+            .padding(horizontal = 4.dp, vertical = 4.dp)
     ) {
-        for (place in LocalReading.current.places) PlaceItem(place, frame, Modifier.weight(1f))
+        val label = tabLabel(places, maxWidth / places.size)
+        Row { for (place in places) PlaceItem(place, frame, label, Modifier.weight(1f)) }
     }
 }
 
 @Composable
 internal fun PlaceRail(frame: Frame) {
+    val places = LocalReading.current.places
+    val label = tabLabel(places, tabWidth)
     Column(
         Modifier.width(railWidth)
             .fillMaxHeight()
             .opens(frame.sheet)
             .testTag("places")
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(rememberScrollState())
+            .bottomInset(),
         Arrangement.spacedBy(8.dp),
         Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.heightIn(min = headerHeight), contentAlignment = Alignment.Center) {
-            MenuButton(frame)
-        }
-        for (place in LocalReading.current.places) PlaceItem(place, frame, Modifier.fillMaxWidth())
+        Box(Modifier.padding(top = 2.dp, bottom = 4.dp)) { MenuButton(frame) }
+        for (place in places) PlaceItem(
+            place,
+            frame,
+            label,
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        )
     }
 }
 
@@ -125,48 +189,83 @@ internal fun MenuButton(frame: Frame) {
     }
 }
 
-/** The first page of a tab, with the way to the side sheet. */
+/**
+ * The first page of a tab, with the way to the side sheet. The [switch] keeps its place at the top
+ * of the sheet while the rest scrolls. Pulling the content down does the [refresh]. The [bottom]
+ * keeps its place at the lower edge while pages change, and is given the height it may grow to.
+ */
 @Composable
 internal fun TabPage(
     frame: Frame,
     actions: List<HeaderAction> = emptyList(),
     title: String = frame.place.label,
     search: HeaderSearch? = null,
+    state: TitleState = rememberTitleState(),
+    refresh: Refresh? = null,
+    switch: (@Composable () -> Unit)? = null,
+    bottom: (@Composable (room: Dp) -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val narrow = LocalGround.current == Ground.SHEET
     val gestures =
         if (frame.wide && frame.place == Place.SESSIONS) Modifier else Modifier.opens(frame.sheet)
-    Column(Modifier.fillMaxSize().then(gestures)) {
-        Header(
-            title,
-            actions = actions,
-            search = search,
-            leading = if (frame.wide) null else ({ MenuButton(frame) }),
-        )
-        Panel(content = content)
+    val pull = remember { PullState() }
+    val scroll = Modifier.topScroll(state.takeIf { narrow && search == null }, pull, refresh)
+    val body: @Composable ColumnScope.() -> Unit = {
+        switch?.invoke()
+        PullArea(pull, refresh, Modifier.weight(1f).fillMaxWidth().then(scroll)) {
+            Column(content = content)
+        }
     }
+    if (narrow)
+        TopPage(
+            title,
+            state,
+            { MenuButton(frame) },
+            { HeaderActions(actions) },
+            search,
+            gestures,
+            bottom,
+            body,
+        )
+    else
+        PageGround(
+            { Header(title, actions = actions, search = search, large = true) },
+            gestures,
+            bottom,
+            body,
+        )
 }
 
-/** A list and what was chosen from it, with the line between them on a fold in the middle. */
+/**
+ * A list and what was chosen from it, with the line between them on a fold in the middle. While
+ * nothing is chosen, [empty] stands in its place.
+ */
 @Composable
 internal fun Panes(
     listWidth: Dp?,
     list: @Composable () -> Unit,
     detail: (@Composable () -> Unit)?,
+    empty: @Composable () -> Unit = { Page(null, null) {} },
 ) {
-    Row(Modifier.fillMaxSize()) {
-        if (listWidth != null) Box(Modifier.width(listWidth).padding(end = paneGap)) { list() }
-        Box(Modifier.weight(1f).padding(start = if (listWidth == null) 0.dp else paneGap)) {
-            when {
-                detail != null -> detail()
-                listWidth == null -> list()
-                else -> Page(null, null) {}
-            }
+    if (listWidth == null) (detail ?: list)()
+    else
+        Row(Modifier.fillMaxSize()) {
+            ListGround(Modifier.width(listWidth)) { list() }
+            Box(Modifier.weight(1f)) { (detail ?: empty)() }
         }
+}
+
+/** The left side of a wide window, up to the fold. */
+@Composable
+internal fun ListGround(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalGround provides Ground.LIST) {
+        Box(modifier.padding(end = paneGap / 2)) { content() }
     }
 }
 
-internal val paneGap = 3.dp
+/** The room between a list and the card beside it, with the fold in it. */
+internal val paneGap = 8.dp
 
 @Composable
 internal fun Quiet(icon: ImageVector, text: String, modifier: Modifier = Modifier) {

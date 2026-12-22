@@ -133,6 +133,8 @@ export interface TimelineOptions {
    * `scrub` replaces. It runs on a copy, so that the timeline keeps the whole text.
    */
   withhold?: (content: ItemContent) => ItemContent;
+  /** Told each reported item it took, whole, before the item is stored. */
+  taken?: (key: string, content: ItemContent, added: boolean) => void;
 }
 
 export interface CommittedBatch {
@@ -255,6 +257,7 @@ export class Timeline {
     }
     entry.outputPending = outputPending && isCompletedCommand(content);
     this.#keys.set(key, entry);
+    this.#options.taken?.(key, entry.content, true);
     this.#mark(entry, now);
     return undefined;
   }
@@ -329,6 +332,7 @@ export class Timeline {
     entry.content = this.#withDuration(content, entry.time, now);
     entry.open = isOpen(entry.content);
     entry.size = jsonBytes(entry.content);
+    this.#options.taken?.(key, entry.content, false);
     if (tracked && !this.#keys.has(key) && tracked.seq !== undefined) {
       const item = { id: tracked.id, seq: tracked.seq, time: tracked.time };
       this.commit(() => this.rewrite(item, entry.content, now));

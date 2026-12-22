@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="look_page_light">#EBEEF4</color>
+    <color name="look_page_dark">#090B0F</color>
+    <color name="look_sheet_light">#FFFFFF</color>
+    <color name="look_sheet_dark">#15181F</color>
+    <color name="look_sheet_line_light">#00FFFFFF</color>
+    <color name="look_sheet_line_dark">#2B313C</color>
+    <color name="look_button_light">#DBE1EB</color>
+    <color name="look_button_dark">#262C37</color>
+    <color name="look_quiet_light">#E2E7EF</color>
+    <color name="look_quiet_dark">#2D3440</color>
+    <color name="look_raised_light">#FFFFFF</color>
+    <color name="look_raised_dark">#2D3440</color>
+    <color name="look_box_light">#F7F8FB</color>
+    <color name="look_box_dark">#1C212A</color>
+    <color name="look_box_line_light">#E3E7EE</color>
+    <color name="look_box_line_dark">#2B313C</color>
+</resources>

@@ -99,20 +99,19 @@ internal fun OpeningSession(
                     nextRequest,
                     inert.takeIf { machine.sessions != null },
                 )
-            Column {
-                CompositionLocalProvider(LocalStaticHeader provides true) {
-                    Header(
-                        row?.title ?: "Session",
-                        back = inert.takeIf { showBack },
-                        leading = listToggle,
-                        actions = actions.items,
-                        menu =
-                            if (row == null) emptyList()
-                            else listOf(MenuEntry("Details", LineIcons.info, act = inert)),
-                        detail = row?.let { { Place(row, machine.name, connected) } },
-                    )
+            CompositionLocalProvider(LocalStaticHeader provides true) {
+                Page(
+                    row?.title ?: "Session",
+                    back = inert.takeIf { showBack },
+                    leading = listToggle,
+                    actions = actions.items,
+                    menu =
+                        if (row == null) emptyList()
+                        else listOf(MenuEntry("Details", LineIcons.info, act = inert)),
+                    detail = row?.let { { Place(row, machine.name, connected) } },
+                ) {
+                    if (connected) LoadingConversation(row?.waitingRequest?.kind)
                 }
-                Panel { if (connected) LoadingConversation(row?.waitingRequest?.kind) }
             }
         }
     }

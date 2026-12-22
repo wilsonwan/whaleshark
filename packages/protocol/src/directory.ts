@@ -319,6 +319,27 @@ export const sessionHoldSchema = z.object({
 
 export type SessionHold = z.output<typeof sessionHoldSchema>;
 
+/** The longest text of a session's `line`, in characters. */
+export const maxSessionLineLength = 160;
+
+/**
+ * What is going on in a session: `request` is what it asks of the person, `step` what the agent
+ * does now, and `answer` how the agent's last answer starts, or why the last turn failed. The text
+ * is one line of plain text.
+ */
+export const sessionLineSchema = z.object({
+  kind: z.enum(["request", "step", "answer"]),
+  text: boundedText(maxSessionLineLength),
+});
+
+export type SessionLine = z.output<typeof sessionLineSchema>;
+
+/** A session's line as a client reads it: null when this version does not know its kind. */
+export const sessionLineReadSchema = z.unknown().transform((line): SessionLine | null => {
+  const known = sessionLineSchema.safeParse(line);
+  return known.success ? known.data : null;
+});
+
 /** The longest branch a session's worktree names, in UTF-8 bytes. */
 export const maxWorktreeBranchBytes = 255;
 
@@ -432,6 +453,8 @@ export const entityKinds = {
          * one. Absent while there is none, and from older servers.
          */
         suggestion: promptSuggestionSchema.optional(),
+        /** Null while there is nothing to say. Absent from older servers: read as null. */
+        line: sessionLineReadSchema.optional(),
         /** Absent from older servers. */
         queue: sessionQueueSchema.optional(),
         /**
