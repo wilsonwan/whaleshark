@@ -1,5 +1,6 @@
 import { browserAnnounce, browserCancel } from "./client-methods.ts";
 import { setupMethods, setupEvents } from "./agent-setup.ts";
+import { linkMethods } from "./links.ts";
 import { pullRequestMethods } from "./pull-requests.ts";
 import { forgeMethods } from "./forge.ts";
 import { favoritesMethods } from "./favorites.ts";
@@ -333,6 +334,7 @@ export const methods = {
   /** Pushes the current branch to the branch of the same name on its remote. */
   "git.push": { params: gitTargetParamsSchema, result: gitPushResultSchema },
   ...pullRequestMethods,
+  ...linkMethods,
   ...forgeMethods,
   "forge.account": {
     params: z.object({ forge: z.literal("github"), refresh: z.boolean().optional() }),

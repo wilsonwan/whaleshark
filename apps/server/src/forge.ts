@@ -82,6 +82,35 @@ export interface PullRequest {
   checks: Checks;
 }
 
+export interface PullStack {
+  number: number;
+  size: number;
+  base: string;
+  /** Bottom first. */
+  entries: { number: number; open: boolean }[];
+}
+
+/** An absent field was not read. */
+export interface PullDetails {
+  mergeable?: ForgePullRequestSummary["mergeable"];
+  review?: ForgePullRequestSummary["review"];
+  reviewRequested?: boolean;
+  fromFork?: boolean;
+  stack?: PullStack | null;
+}
+
+export interface ForgeItem {
+  repository: ForgeRepository;
+  number: number;
+}
+
+export type ItemReading =
+  | { kind: "pullRequest"; pull: PullRequest; details: PullDetails }
+  | {
+      kind: "issue";
+      issue: { number: number; url: string | null; title: string; state: "open" | "closed" };
+    };
+
 export interface NewPullRequest {
   head: string;
   base: string;
@@ -331,6 +360,16 @@ export interface Forge {
   listChoices(repository: ForgeRepository, request: ForgeRequest): Promise<Result<"forge.choices">>;
   id: ParsedParams<"forge.account">["forge"];
   repositoryOf(remoteUrl: string): ForgeRepository | null;
+  /** The issue or pull request a web address names. */
+  itemOf(url: string): ForgeItem | null;
+  /**
+   * Reads issues and pull requests together. The answer has the order of `items`, with the error
+   * of each one that could not be read.
+   */
+  readItems(
+    items: readonly ForgeItem[],
+    request: ForgeRequest,
+  ): Promise<(ItemReading | MethodError)[]>;
   account(request: ForgeRequest, refresh?: boolean): Promise<Account>;
   findPullRequest(
     repository: ForgeRepository,
@@ -389,6 +428,17 @@ export class Forges {
     const provider = this.#options.forges.find((entry) => entry.id === forge);
     if (!provider) throw new MethodError(errorCode.notOnForge, this.#options.notOnForge);
     return provider;
+  }
+
+  itemOf(url: string) {
+    for (const forge of this.#options.forges) {
+      const item = forge.itemOf(url);
+      if (item) return { forge, ...item };
+    }
+    throw new MethodError(
+      errorCode.invalidParams,
+      "This is not the address of an issue or a pull request.",
+    );
   }
 
   request(folders: readonly string[] = []): ForgeRequest {

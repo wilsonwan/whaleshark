@@ -1,8 +1,10 @@
 import { errorCode, forgeFilePathSchema } from "@whaleshark/protocol";
 import type { ForgeRepository, ForgeRequest } from "./forge.ts";
 import { hasFooter } from "./forge-bodies.ts";
-import { address, pathOf, pullRequest, record } from "./forge-github-fields.ts";
+import { address, pathOf, record } from "./forge-github-fields.ts";
+import { detailFields, pullDetails } from "./forge-github-items.ts";
 import {
+  basicPull,
   checkBucket,
   checkCounts,
   count,
@@ -34,8 +36,10 @@ const location = "$owner:String!, $name:String!, $after:String";
 const repo = "repository(owner:$owner,name:$name)";
 const metadata = "id author {login} createdAt";
 const stateQuery = `query Watch(${location},$number:Int!){
+ viewer { login }
  ${repo} { nameWithOwner pullRequest(number:$number){
  number state isDraft title url headRefName baseRefName headRefOid
+ ${detailFields}
  commits(last:1){nodes{commit{oid statusCheckRollup{${contexts}}}}}
  comments(last:50){totalCount nodes{${metadata}}}
  reviews(last:50,states:[APPROVED,CHANGES_REQUESTED,COMMENTED,DISMISSED]){
@@ -88,23 +92,11 @@ export async function readWatch(
     if (!sameRepository(repository, value)) invalid();
     return value;
   }
-  const data = record(
-    checked(await query(stateQuery, { owner, name, number, after: null })).pullRequest ?? missing(),
-  );
+  const answer = await query(stateQuery, { owner, name, number, after: null });
+  const data = record(checked(answer).pullRequest ?? missing());
   if (data.number !== number || !["OPEN", "CLOSED", "MERGED"].includes(String(data.state)))
     invalid();
-  const fields = pullRequest(
-    {
-      ...data,
-      state: data.state === "OPEN" ? "open" : "closed",
-      merged_at: data.state === "MERGED" ? "merged" : null,
-      draft: data.isDraft,
-      html_url: data.url,
-      head: { ref: data.headRefName, sha: data.headRefOid },
-      base: { ref: data.baseRefName },
-    },
-    request.scrub,
-  );
+  const fields = basicPull(data, request.scrub);
   if (clean(fields.headCommit) !== fields.headCommit) invalid();
   if (fields.url && clean(fields.url) !== fields.url) fields.url = null;
   const rollup = checkCounts(data);
@@ -254,6 +246,7 @@ export async function readWatch(
     }
   const result = {
     pull,
+    details: pullDetails(data, answer.viewer),
     checks: kept,
     comments,
     more,

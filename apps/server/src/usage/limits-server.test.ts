@@ -126,7 +126,7 @@ test("the previous database is backed up with usage intact and no continues sche
       });
       expect(db.prepare("SELECT input FROM usage").get()?.input).toBe(42);
       expect(db.prepare("SELECT * FROM word_list_terms").get()).toEqual(term);
-      expect(db.prepare("SELECT * FROM session_pull_requests").get()).toEqual(link);
+      expect(db.prepare("SELECT * FROM session_pull_requests").get()).toMatchObject(link!);
       if (file === path)
         expect(db.prepare("SELECT continue_at,continue_count FROM sessions").all()).toEqual([
           { continue_at: null, continue_count: 0 },

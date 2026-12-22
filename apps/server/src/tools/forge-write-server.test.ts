@@ -22,15 +22,7 @@ import {
   account,
 } from "../forge-read-test-support.ts";
 import { token } from "../forge-test-support.ts";
-import {
-  prepare,
-  none,
-  sha,
-  pulls,
-  pull as linked,
-  open,
-  closed as closedLookup,
-} from "../pull-request-test-support.ts";
+import { prepare, none, sha, pulls, pull as linked, open } from "../pull-request-test-support.ts";
 import {
   start,
   connect,
@@ -181,7 +173,7 @@ test.each(["merge", "deny", "head", "lost"])(
 );
 
 test("one review, exact replacements, duplicate, both creation warnings, footers and failed jobs", async () => {
-  const { gh, send, finish, result, replies } = await scene();
+  const { gh, send, finish, result, replies, peer, session } = await scene();
   gh.answer(none, { ...replies, ["POST " + other + "/sub_issues"]: { status: 403, code: 1 } });
   await send("write");
   await finish();
@@ -214,6 +206,42 @@ test("one review, exact replacements, duplicate, both creation warnings, footers
     null,
   ]);
   expect(posted.at(-1)?.endpoint).toMatch(/rerun-failed-jobs$/);
+  expect((await peer.client.call("links.list", { session })).issues).toMatchObject([
+    { title: restIssue.title, linkedBy: "created" },
+  ]);
+});
+
+test("an agent links an issue by address and unlinks a watched pull request, which says so", async () => {
+  const { gh, peer, session, send, finish, result, replies, get } = await scene();
+  gh.answer(none, {
+    ...replies,
+    [open()]: { json: [linked] },
+    [pulls + "/42"]: { json: linked },
+    "repos/acme/widget/issues/7": {
+      json: { number: 7, title: "Login expires", html_url: null, state: "open" },
+    },
+    Watch: watchState(),
+  });
+  await peer.client.call("pullRequests.refresh", { session });
+  await peer.client.call("pullRequests.watch", {
+    session,
+    repository: { ...repository, forge: "github" },
+    number: 42,
+    on: true,
+  });
+  await send("unlink");
+  await finish();
+  expect(result("issue_link")).toContain('"title":"Login expires"');
+  expect(result("pull_request_unlink")).toContain("not_found:");
+  expect(await get()).toBeNull();
+  expect(await peer.client.call("links.list", { session })).toMatchObject({
+    pulls: [],
+    issues: [{ number: 7, linkedBy: "tool" }],
+  });
+  expect(await timeline(peer, session)).toContainEqual(
+    expect.objectContaining({ text: "Stopped watching #42: the agent unlinked it." }),
+  );
+  expect(changes(gh)).toEqual([]);
 });
 
 test.each(["create", "changed"])("branch links without publishing (%s)", async (action) => {
@@ -235,10 +263,7 @@ test.each(["create", "changed"])("branch links without publishing (%s)", async (
   if (action === "create") {
     expect(output).toContain('"created":true');
     expect(await get()).toMatchObject({ number: 42, linkedBy: "branch" });
-    await vi.waitFor(
-      () => expect(gh.api().some((call) => call.args[1] === pulls + "/42")).toBe(true),
-      { timeout: 10000 },
-    );
+    await vi.waitFor(() => expect(gh.items().length > 0).toBe(true), { timeout: 10000 });
   } else {
     expect(output).toContain("accepted");
     expect(await get()).toBeNull();
@@ -246,57 +271,48 @@ test.each(["create", "changed"])("branch links without publishing (%s)", async (
   expect(changes(gh)).toHaveLength(1);
 });
 
-test("an explicit link replaces a pending lookup, refreshes by number and survives later misses", async () => {
+test("an explicit link adds to a pending lookup, and both are read again by number", async () => {
   const { gh, peer, session, send, finish, result, replies, run, get } = await scene();
   const refresh = () => peer.client.call("pullRequests.refresh", { session, force: true });
+  const linkedNumbers = async () =>
+    (await peer.client.call("links.list", { session })).pulls
+      .map(({ number }) => number)
+      .toSorted((a, b) => a - b);
+  const branchPull = { ...linked, number: 71 };
+  const other = { ...linked, head: { ...linked.head, ref: "other" } };
   gh.answer(none, {
     ...replies,
-    [open()]: { json: [{ ...linked, number: 71 }], wait: "file" },
-    [pulls + "/42"]: { code: 1, status: 404 },
+    [open()]: { json: [branchPull], wait: "file" },
+    [pulls + "/42"]: { json: other },
+    [pulls + "/71"]: { json: branchPull },
   });
   const pending = refresh();
   await gh.waitFor(1);
   await send("link");
   await finish();
   expect(result("pull_request_link")).toContain('"linkedBy":"tool"');
-  gh.release();
-  expect((await pending).pullRequest?.number).toBe(42);
-  await vi.waitFor(
-    () => expect(gh.api().some((call) => call.args[1] === pulls + "/42")).toBe(true),
-    { timeout: 10000 },
-  );
   expect(await get()).toMatchObject({ number: 42, linkedBy: "tool" });
+  gh.release();
+  expect((await pending).pullRequest).toMatchObject({ number: 71, linkedBy: "branch" });
+  expect(await linkedNumbers()).toEqual([42, 71]);
   run("switch", "-c", "elsewhere");
-  const closed = { ...linked, state: "closed" };
-  gh.answer(none, { ...replies, [pulls + "/42"]: { json: closed } });
-  expect((await refresh()).pullRequest).toMatchObject({ state: "closed", number: 42 });
-  gh.answer(none, {
+  const found = { ...linked, number: 72, head: { ...linked.head, ref: "elsewhere" } };
+  const later = {
     ...replies,
-    [open("elsewhere")]: { json: [] },
-    [closedLookup("elsewhere")]: {
-      json: [],
-    },
-  });
-  expect((await refresh()).pullRequest).toMatchObject({ number: 42 });
-  gh.answer(none, {
-    ...replies,
-    [open("elsewhere")]: {
-      json: [{ ...linked, number: 72, head: { ...linked.head, ref: "elsewhere" } }],
-    },
-  });
+    [open("elsewhere")]: { json: [found] },
+    [pulls + "/42"]: { json: { ...other, state: "closed" } },
+    [pulls + "/71"]: { json: branchPull },
+    [pulls + "/72"]: { json: found },
+  };
+  gh.answer(none, later);
   expect((await refresh()).pullRequest).toMatchObject({ number: 72, linkedBy: "branch" });
+  expect(await linkedNumbers()).toEqual([42, 71, 72]);
   const from = peer.events.length;
-  gh.answer(none, {
-    ...replies,
-    [pulls + "/72"]: {
-      json: { ...linked, number: 72, head: { ...linked.head, ref: "elsewhere" } },
-    },
-  });
   await refresh();
   expect(peer.events.slice(from).filter((event) => event.name === "directory.changed")).toEqual([]);
 });
 
-test("given secrets stay out of writes, the link, its forced refresh, the timeline, storage and logs", async () => {
+test("given secrets stay out of writes, the link, the timeline, storage and logs", async () => {
   const { server, peer, session, gh, send, finish, replies, result, get } = await scene();
   const given = "private-test-value-373";
   gh.answer(none, {
@@ -312,7 +328,6 @@ test("given secrets stay out of writes, the link, its forced refresh, the timeli
     answer: { kind: "secret", value: given },
   });
   await finish();
-  await server.waitForLog(/pullRequests.refresh .*\(force\) ended with ok/);
   expect(changes(gh)).toEqual([]);
   expect(result("pull_request_link")).toContain("[secret]");
   expect((await get())?.title).toBe("[secret]");

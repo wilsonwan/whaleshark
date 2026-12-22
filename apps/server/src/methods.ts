@@ -502,6 +502,7 @@ function serverHandlers(
     log: parts.log,
     fail: parts.fail,
   });
+  sessions.onStartedFrom = (session) => pullRequests.after(session, "turn");
   const writes = forgeWrites(forges);
   const pullWrites = forgePullWrites(forges, parts.db, pullRequests);
   const watches = new Watches({
@@ -521,6 +522,8 @@ function serverHandlers(
     ...pullWrites,
     destination: (session: string, signal: AbortSignal) => toolDestination(forges, session, signal),
     link: pullRequests.linkFromTool.bind(pullRequests),
+    unlink: pullRequests.unlinkFromTool.bind(pullRequests),
+    linkIssue: pullRequests.linkIssueFromTool.bind(pullRequests),
     create: pullRequests.createFromTool.bind(pullRequests),
   };
   const worktrees = new Worktrees({
@@ -877,6 +880,11 @@ function serverHandlers(
       if (params.target.session) pullRequests.after(params.target.session, "push");
       return result;
     },
+    "links.list": (params) => pullRequests.list(params),
+    "links.refresh": (params) => pullRequests.refreshLinks(params),
+    "links.get": (params) => pullRequests.getLink(params),
+    "links.add": (params) => pullRequests.addLink(params),
+    "links.remove": (params) => pullRequests.removeLink(params),
     "pullRequests.watch": (params) => watches.change(params),
     "pullRequests.get": (params) => pullRequests.get(params),
     "pullRequests.refresh": (params) => pullRequests.refresh(params),
