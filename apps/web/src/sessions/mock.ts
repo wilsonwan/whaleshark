@@ -7,6 +7,7 @@ import { mockUsage } from "../usage/mock-usage";
 import { canRun } from "../new-session/choose";
 import { noSwitchMode, switchBlock, switchMode } from "./agent-switch";
 import { mockClones } from "./mock-clones";
+import { mockLinks } from "./mock-links";
 import { mockWorktrees } from "./mock-worktrees";
 import { machineSettingsError } from "./worktree-actions";
 import { mockSetup, sampleSetup } from "../agents/mock";
@@ -27,6 +28,7 @@ import {
   type Attachment,
   type KeptWorktrees,
   type ProjectRemoval,
+  type SessionLinks,
 } from "@whaleshark/protocol";
 import { agentRunning } from "./current";
 import {
@@ -147,6 +149,7 @@ export interface SampleSet {
   queues?: Readonly<Record<string, readonly QueueEntry[]>>;
   /** The folders the folder browser lists. An empty home folder when missing. */
   folders?: FolderTree;
+  links?: Readonly<Record<string, SessionLinks>>;
   /** The machine's settings: the sample settings when missing, none when null, as from an older server. */
   settings?: MachineSettings | null;
 }
@@ -165,6 +168,8 @@ export interface MockSource extends SessionSource {
     repository: import("../git/source").PullRequestReading["repository"],
   ): void;
   setPullRequest(session: string, pullRequest: Session["pullRequest"]): void;
+  /** Gives a session several pull requests and issues, as a server with that feature would. */
+  setLinks(session: string, links: SessionLinks): void;
   remove(ids: { projects?: readonly string[]; sessions?: readonly string[] }): void;
   /**
     Writes an item into a session's timeline as one row: a new item, or a new version of the
@@ -527,6 +532,9 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
 
   const find = (id: string) => state.sessions.find((candidate) => candidate.id === id);
   const findAny = (id: string) => find(id) ?? hidden.get(id);
+  const linked = mockLinks(findAny, (session) => publish({ sessions: [session] }));
+  for (const [session, links] of Object.entries(sample.links ?? {}))
+    linked.setLinks(session, links);
 
   const trees = mockWorktrees(
     sample.bases,
@@ -1845,11 +1853,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       const row = find(session);
       if (!row) return refusal("Session not found.", "not_found");
       if (row.archivedAt !== null) return refusal("Session archived.", "session_archived");
-      const link = row.pullRequest;
+      const several = linked.holds({ session, number, on, repository });
+      const link = several ?? row.pullRequest;
       const stored = repositories.get(session);
       if (
         link?.number !== number ||
-        (stored !== undefined && stored !== keyForRepository(repository))
+        (!several && stored !== undefined && stored !== keyForRepository(repository))
       )
         return refusal("The link changed.", "forge_conflict");
       if (link.state === "merged" || link.state === "closed")
@@ -1865,9 +1874,13 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
             lastWakeAt: null,
           }
         : null;
-      publish({ sessions: [{ ...row, pullRequest: { ...link, watch } }] });
+      if (several) linked.setWatch({ session, number, on, repository }, watch);
+      else if (row.pullRequest)
+        publish({ sessions: [{ ...row, pullRequest: { ...row.pullRequest, watch } }] });
       return Promise.resolve(ok({ watch }));
     },
+    links: linked.links,
+    setLinks: linked.setLinks,
     setGitLink(id, summary, repository) {
       const session = findAny(id);
       if (!session) return;

@@ -1,7 +1,7 @@
 import { maxTitleLength } from "@whaleshark/protocol";
 import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { linkColors } from "../ui/github";
-import { pullRequestDescription, pullRequestIcons } from "./PullRequestChip";
+import { pullRequestLook } from "./PullRequestChip";
 import {
   Check,
   CircleAlert,
@@ -223,9 +223,9 @@ function TitleLine({
 }
 
 function Details({ session, branch, time }: { session: Session; branch?: string; time: string }) {
-  const pr = session.pullRequest;
-  const Pull = pr && pullRequestIcons[pr.state];
-  const issue = useIssueLink(session);
+  const pull = pullRequestLook(session);
+  const startedFrom = useIssueLink(session);
+  const issue = session.links ? null : startedFrom;
   const Issue =
     issue?.state === "open" ? CircleDot : issue?.state === "completed" ? CircleCheck : CircleOff;
   const link =
@@ -248,9 +248,10 @@ function Details({ session, branch, time }: { session: Session; branch?: string;
           <Issue />#{issue.number}
         </span>
       )}
-      {pr && Pull && (
-        <span title={pullRequestDescription(pr)} className={cx(link, linkColors[pr.state])}>
-          <Pull data-icon={pr.state} />#{pr.number}
+      {pull && (
+        <span title={pull.description} className={cx(link, pull.color)}>
+          <pull.Icon data-icon={pull.icon} />
+          {pull.text}
         </span>
       )}
       <span className="min-w-6 shrink-0 text-right text-subtle">{time}</span>
@@ -296,6 +297,7 @@ export function SessionRow({
   keys,
 }: SessionRowProps) {
   const descriptionId = useId();
+  const pulls = pullRequestLook(session)?.description;
   const count = subagents && !subagents.open ? `${subagents.count} subagents running` : null;
   const launcher = useOrigin(session.parent ? null : session.startedBy, session.project);
   const started = launcher && `Started by ${launcher.name}`;
@@ -347,7 +349,7 @@ export function SessionRow({
       data-row-id={session.id}
       aria-label={rowName(session, project) + (selected ? ", selected" : "")}
       aria-describedby={
-        machine || session.pullRequest || tree || started || subagents ? descriptionId : undefined
+        machine || pulls || tree || started || subagents ? descriptionId : undefined
       }
       aria-current={current ? "page" : undefined}
       tabIndex={tabbable ? 0 : -1}
@@ -394,10 +396,10 @@ export function SessionRow({
         )}
       </TitleLine>
       <Details session={session} branch={branch} time={rowTime(session, section, now)} />
-      {machine || session.pullRequest || tree || started || subagents ? (
+      {machine || pulls || tree || started || subagents ? (
         <span id={descriptionId} className="sr-only">
           {[
-            session.pullRequest && pullRequestDescription(session.pullRequest),
+            pulls,
             tree,
             started,
             count,

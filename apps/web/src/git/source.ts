@@ -17,7 +17,10 @@ import {
 import type { Outcome } from "../sessions/project-actions";
 
 export type Account = Result<"forge.account">;
-export type PullRequestReading = Result<"pullRequests.get">;
+export type PullRequestReading = Result<"pullRequests.get"> & {
+  /** Whether a new pull request joins the session's others instead of replacing one. */
+  several?: boolean;
+};
 export type Comparison = Omit<Params<"pullRequests.generate">, "session">;
 export type Suggestion = Result<"pullRequests.generate">;
 export type PublishFields = Omit<Params<"pullRequests.publish">, "session">;

@@ -1,3 +1,4 @@
+import { linksDescription } from "../links/words";
 import { Check, Circle, CircleDot, Copy, Eye } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { contextLevel, contextPercent, ringShare } from "../agent-line/context";
@@ -231,18 +232,22 @@ function StartedBlock({ session, schedule }: { session: Session; schedule: strin
 const pullStates = { open: "Open", draft: "Draft", merged: "Merged", closed: "Closed" };
 
 function LinkedBlock({ session }: { session: Session }) {
-  const link = session.pullRequest;
-  if (!link) return null;
+  const { pullRequest: link, links } = session;
+  const several = links && links.pulls > 1;
+  if (!link && !several) return null;
   return (
     <Block block="linked">
       <p className="text-small">
-        Pull request #{link.number}, {pullStates[link.state]}.{" "}
+        {several
+          ? linksDescription(links)
+          : `Pull request #${link!.number}, ${pullStates[link!.state]}`}
+        .{" "}
         <button
           type="button"
           className="text-accent hover:underline"
           onClick={() => showToolsTab("pull-request")}
         >
-          Show the pull request
+          {several ? "Show the pull requests" : "Show the pull request"}
         </button>
       </p>
     </Block>
