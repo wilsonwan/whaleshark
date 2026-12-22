@@ -175,34 +175,9 @@ jobs:
       - uses: ./.github/actions/install
         with:
           cache: "false"
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      - uses: ./.github/actions/android
         with:
-          distribution: temurin
-          java-version: "21"
-      - run: node scripts/check-gradle-wrapper.ts
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        continue-on-error: true
-        with:
-          path: |
-            ~/.gradle/wrapper/dists
-            !~/.gradle/wrapper/dists/**/*.lck
-            ~/.gradle/caches/modules-2/files-*
-            ~/.gradle/caches/modules-2/metadata-*
-          key: android-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/gradle/libs.versions.toml', 'apps/android/gradle/verification-metadata.xml', 'apps/android/**/*.gradle.kts', 'apps/android/gradle.properties') }}-
-          restore-keys: android-${{ runner.os }}-${{ runner.arch }}-
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        continue-on-error: true
-        with:
-          path: |
-            ~/.gradle/caches/build-cache-*
-            !~/.gradle/caches/build-cache-*/*.lock
-            !~/.gradle/caches/build-cache-*/gc.properties
-            ~/.gradle/caches/*/transforms
-            !~/.gradle/caches/*/transforms/**/*.lock
-            !~/.gradle/caches/*/transforms/**/gc.properties
-          key: android-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/gradle/libs.versions.toml', 'apps/android/gradle/verification-metadata.xml', 'apps/android/**/*.gradle.kts', 'apps/android/gradle.properties') }}-
-          restore-keys: android-build-${{ runner.os }}-${{ runner.arch }}-
-      - run: node scripts/android-sdk.ts
+          build-cache: release
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: server-release${{ inputs.nightly && '-nightly' || '' }}

@@ -3,6 +3,7 @@ import { expect, test } from "vite-plus/test";
 
 const workflow = readFileSync(".github/workflows/android-release.yml", "utf8");
 const ci = readFileSync(".github/workflows/check.yml", "utf8");
+const prepare = readFileSync(".github/actions/android/action.yml", "utf8");
 const [header, ...steps] = workflow.trimEnd().split("\n      - ");
 const secrets = [
   "ANDROID_RELEASE_KEYSTORE",
@@ -78,7 +79,7 @@ test("release steps use the same pinned actions as CI and only call repository s
       }
       if (command.includes("download-artifact"))
         expect(readFileSync(".github/workflows/release-build.yml", "utf8")).toContain(command);
-      else expect(ci).toContain(command);
+      else expect(ci + prepare).toContain(command);
     } else {
       expect(command).toMatch(/^run: node scripts\/[\w-]+\.ts(?: [\w./-]+)*$/);
       commands.push(command.slice("run: node scripts/".length));
@@ -147,7 +148,7 @@ test("only the verified APK, checksum and private mapping are uploaded", () => {
 });
 
 test("the Android check proves signing and always removes its test files", () => {
-  expect(ci).toContain(`      - run: node scripts/android-ci.ts
+  expect(ci).toContain(`      - run: node scripts/android-ci.ts release
       - run: node scripts/android-release.ts check
       - run: node scripts/android-release.ts clean
         if: always()`);

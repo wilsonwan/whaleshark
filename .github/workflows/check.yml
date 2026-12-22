@@ -245,76 +245,124 @@ jobs:
           path: apps/server/dist/bundle/whaleshark-server-*-linux-arm64.tar.gz
           retention-days: 7
           if-no-files-found: error
-  android:
-    name: Android
+  android-tests:
+    name: "Android: app tests"
     needs: changes
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/install
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      - uses: ./.github/actions/android
+        id: android
         with:
-          distribution: temurin
-          java-version: "21"
-      - run: node scripts/check-gradle-wrapper.ts
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: gradle
+          build-cache: tests
+      - run: node scripts/android-ci.ts snapshot
+        id: snapshot
         continue-on-error: true
-        with:
-          path: &android-downloads |
-            ~/.gradle/wrapper/dists
-            !~/.gradle/wrapper/dists/**/*.lck
-            ~/.gradle/caches/modules-2/files-*
-            ~/.gradle/caches/modules-2/metadata-*
-          key: android-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/gradle/libs.versions.toml', 'apps/android/gradle/verification-metadata.xml', 'apps/android/**/*.gradle.kts', 'apps/android/gradle.properties') }}-
-          restore-keys: android-${{ runner.os }}-${{ runner.arch }}-
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: gradle-build
+      - run: node scripts/android-ci.ts tests
+      - run: node scripts/android-ci.ts added
+        if: always() && steps.snapshot.outcome == 'success'
+        id: added
+        continue-on-error: true
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && steps.added.outputs.build == 'true'
         continue-on-error: true
         with:
           path: &android-build |
             ~/.gradle/caches/build-cache-*
             !~/.gradle/caches/build-cache-*/*.lock
             !~/.gradle/caches/build-cache-*/gc.properties
-            ~/.gradle/caches/*/transforms
-            !~/.gradle/caches/*/transforms/**/*.lock
-            !~/.gradle/caches/*/transforms/**/gc.properties
-          key: android-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/gradle/libs.versions.toml', 'apps/android/gradle/verification-metadata.xml', 'apps/android/**/*.gradle.kts', 'apps/android/gradle.properties') }}-
-          restore-keys: android-build-${{ runner.os }}-${{ runner.arch }}-
-      - run: node scripts/android-sdk.ts
+          key: ${{ steps.android.outputs.build-key }}${{ github.run_id }}-${{ github.run_attempt }}
+  android-lint:
+    name: "Android: lint and debug app"
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - uses: ./.github/actions/android
+        id: android
+        with:
+          build-cache: lint
       - run: node scripts/android-ci.ts snapshot
         id: snapshot
         continue-on-error: true
-      - run: node scripts/android-ci.ts
-      - run: node scripts/android-release.ts check
-      - run: node scripts/android-release.ts clean
-        if: always()
-      - run: node scripts/android-ci.ts downloads
+      - run: node scripts/android-ci.ts lint
+      - run: node scripts/android-ci.ts added
         if: always() && steps.snapshot.outcome == 'success'
-        id: downloads
+        id: added
         continue-on-error: true
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: always() && steps.downloads.outputs.changed == 'true'
+        if: always() && steps.added.outputs.downloads == 'true'
         continue-on-error: true
         with:
-          path: *android-downloads
-          key: ${{ steps.gradle.outputs.cache-primary-key }}${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ~/.gradle/wrapper/dists
+            !~/.gradle/wrapper/dists/**/*.lck
+            ~/.gradle/caches/modules-2/files-*
+            ~/.gradle/caches/modules-2/metadata-*
+          key: ${{ steps.android.outputs.downloads-key }}${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: always() && steps.downloads.outputs.build_changed == 'true'
+        if: steps.android.outputs.libraries-hit != 'true'
+        continue-on-error: true
+        with:
+          path: |
+            ~/.gradle/caches/*/transforms
+            !~/.gradle/caches/*/transforms/**/*.lock
+            !~/.gradle/caches/*/transforms/**/gc.properties
+          key: ${{ steps.android.outputs.libraries-key }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && steps.added.outputs.build == 'true'
         continue-on-error: true
         with:
           path: *android-build
-          key: ${{ steps.gradle-build.outputs.cache-primary-key }}${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ steps.android.outputs.build-key }}${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: whaleshark-android-debug
           path: apps/android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
           if-no-files-found: error
+  android-release:
+    name: "Android: release build"
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - uses: ./.github/actions/android
+        id: android
+        with:
+          build-cache: release
+      - run: node scripts/android-ci.ts snapshot
+        id: snapshot
+        continue-on-error: true
+      - run: node scripts/android-ci.ts release
+      - run: node scripts/android-release.ts check
+      - run: node scripts/android-release.ts clean
+        if: always()
+      - run: node scripts/android-ci.ts added
+        if: always() && steps.snapshot.outcome == 'success'
+        id: added
+        continue-on-error: true
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && steps.added.outputs.build == 'true'
+        continue-on-error: true
+        with:
+          path: *android-build
+          key: ${{ steps.android.outputs.build-key }}${{ github.run_id }}-${{ github.run_attempt }}
   release-dry-run:
     name: "Release rehearsal: stable"
     needs: changes
@@ -343,7 +391,9 @@ jobs:
         package,
         package-windows,
         bundle-arm64,
-        android,
+        android-tests,
+        android-lint,
+        android-release,
         release-dry-run,
         release-dry-run-nightly,
       ]
