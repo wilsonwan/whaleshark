@@ -110,7 +110,6 @@ internal fun InfoRow(title: String, value: String, tag: String) {
 @Composable
 internal fun AppearancePage(back: (() -> Unit)?) {
     val phone = LocalPhoneSettings.current
-    val icon = LocalSessionIcon.current
     Page("Appearance", back, Modifier.testTag("appearance")) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             Group("Theme", "System follows the light or dark setting of this phone.")
@@ -120,17 +119,6 @@ internal fun AppearancePage(back: (() -> Unit)?) {
                 Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
             ) {
                 phone.choose(Theme.entries[it])
-            }
-            Group(
-                "Icon in session lists",
-                "The icon in front of each session: its project's or its agent's.",
-            )
-            Segments(
-                SessionIcon.entries.map { Segment(it.label, "session-icon-$it") },
-                SessionIcon.entries.indexOf(icon.value),
-                Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-            ) {
-                icon.choose(SessionIcon.entries[it])
             }
             Group("Sessions")
             SwitchRow(

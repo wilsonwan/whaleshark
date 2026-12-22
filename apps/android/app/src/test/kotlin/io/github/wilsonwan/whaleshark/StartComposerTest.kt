@@ -70,8 +70,7 @@ class StartComposerTest : ShellFixture() {
     fun newSessionKeepsTheListAndFormAcrossWidthsAndBack() = runTest {
         val fake = openList(200)
         testScheduler.runCurrent()
-        tap("filter")
-        tap("project-p")
+        filterBy("project-p")
         tag("sessions").performScrollToKey("m/s70")
         fun place() =
             tag("session-s70").getUnclippedBoundsInRoot().top -
@@ -376,8 +375,7 @@ class StartComposerTest : ShellFixture() {
         fake.connect()
         supply(fake)
         openSavedMachine()
-        tap("filter")
-        tap("project-b")
+        filterBy("project-b")
         tap("new-session")
         testScheduler.runCurrent()
         tap("new-project")

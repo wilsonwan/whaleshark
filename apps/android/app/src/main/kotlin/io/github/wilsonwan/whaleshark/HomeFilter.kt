@@ -1,135 +1,111 @@
 package io.github.wilsonwan.whaleshark
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
-import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
-import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import io.github.wilsonwan.whaleshark.theme.rowCorner
 
 internal fun DirectorySnapshot.archivedCount() =
     entities.values.firstNotNullOfOrNull { (it.data as? EntityData.Machine)?.archivedSessions }
 
 @Composable
-internal fun SectionHeading(text: String, modifier: Modifier = Modifier, count: Int? = null) {
-    Row(
-        modifier.padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 6.dp).semantics(
-            mergeDescendants = true
-        ) {
+internal fun SectionHeading(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        modifier.padding(start = 24.dp, top = 20.dp, end = 24.dp, bottom = 8.dp).semantics {
             heading()
         },
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodyMedium,
+    )
+}
+
+/** A group that is one line until the person opens it in place. */
+@Composable
+internal fun FoldedHeading(
+    text: String,
+    count: Int,
+    open: Boolean,
+    tag: String,
+    toggle: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .padding(top = 8.dp)
+            .clip(RoundedCornerShape(rowCorner))
+            .clickable(role = Role.Button, onClick = toggle)
+            .heightIn(min = touchTarget)
+            .testTag(tag)
+            .semantics {
+                heading()
+                stateDescription = if (open) "Expanded" else "Collapsed"
+            }
+            .padding(horizontal = 16.dp),
+        Arrangement.spacedBy(8.dp),
+        Alignment.CenterVertically,
     ) {
+        val quiet = MaterialTheme.colorScheme.onSurfaceVariant
         Text(
             text,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.titleSmall,
+            Modifier.weight(1f),
+            color = quiet,
+            style = MaterialTheme.typography.bodyMedium,
         )
-        if (count != null) {
-            val colors = LocalWhalesharkColors.current
-            Box(
-                Modifier.background(colors[ColorTokens.statusApprBadgeBg], CircleShape)
-                    .sizeIn(minWidth = 20.dp, minHeight = 20.dp)
-                    .padding(horizontal = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    "$count",
-                    Modifier.testTag("waiting-count"),
-                    color = colors[ColorTokens.statusApprBadgeFg],
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-        }
+        Text("$count", color = quiet, style = MaterialTheme.typography.bodyMedium)
+        RowEnd(if (open) LineIcons.chevronDown else LineIcons.chevronRight)
     }
 }
 
+/** What the search looks through: everything, one connection, or one project. */
 @Composable
-internal fun FilterSheet(
+internal fun SearchChips(
     sources: List<HomeSource>,
     filter: HomeFilter,
     change: (HomeFilter) -> Unit,
-    archives: (String) -> Unit,
-    close: () -> Unit,
 ) {
     val several = sources.size > 1
-    val shown = sources.filter {
-        filter.connection == null || it.id == filter.connection
-    }
-    fun choose(next: HomeFilter) {
-        change(next)
-        close()
-    }
-    Sheet("Filter sessions", close) {
-        LazyColumn(
-            Modifier.weight(1f, fill = false).testTag("filter-options"),
-            contentPadding = PaddingValues(vertical = 8.dp),
-        ) {
-            item {
-                val count = shown.sumOf { it.directory.archivedCount() ?: 0 }
-                NavRow(
-                    "Archived sessions" + if (count > 0) " ($count)" else "",
-                    "archives",
-                    LineIcons.archive,
-                    enabled = shown.any { it.sessions != null },
-                ) {
-                    close()
-                    (shown.find { it.connected != null } ?: shown.find { it.sessions != null })
-                        ?.let { archives(it.id) }
-                }
+    HeaderChip("All", "filter-all", !filter.active) { change(HomeFilter()) }
+    if (several)
+        for (source in sources) key(source.id) {
+            HeaderChip(
+                source.name,
+                "filter-${source.id}",
+                filter.connection == source.id,
+                { ConnectionIcon(source.icon) },
+            ) {
+                change(HomeFilter(source.id))
             }
-            if (several) {
-                item { SectionHeading("Connection") }
-                item {
-                    Option("All connections", "all-connections", filter.connection == null) {
-                        choose(filter.copy(connection = null, project = null))
-                    }
-                }
-                items(sources, { "connection/${it.id}" }) { source ->
-                    Option(
-                        source.name,
-                        "filter-${source.id}",
-                        filter.connection == source.id,
-                        detail = source.trouble?.let { "Not up to date" },
-                    ) {
-                        choose(filter.copy(connection = source.id, project = null))
-                    }
-                }
-            }
-            item { SectionHeading("Project") }
-            item {
-                val count = shown.sumOf { it.directory.projectList(null).chosen.count }
-                Option("All projects ($count)", "all-projects", filter.project == null) {
-                    choose(filter.copy(project = null))
-                }
-            }
-            for (source in shown) items(
-                source.directory.projectList(null).projects.filter { it.id != null },
-                { "project/${source.id}/${it.id}" },
-            ) { project ->
-                Option(
-                    project.label,
+        }
+    for (source in sources) {
+        if (filter.connection != null && filter.connection != source.id) continue
+        for (project in source.directory.projectList(null).projects) {
+            val own = ProjectFilter(source.id, project.id ?: continue)
+            key(own) {
+                HeaderChip(
+                    project.name,
                     "project-${project.id}",
-                    filter.project == ProjectFilter(source.id, checkNotNull(project.id)),
-                    detail = source.name.takeIf { several },
+                    filter.project == own,
+                    label = if (several) "${project.name}, on ${source.name}" else project.name,
                 ) {
-                    choose(
-                        filter.copy(project = ProjectFilter(source.id, checkNotNull(project.id)))
-                    )
+                    change(filter.copy(project = own))
                 }
             }
         }

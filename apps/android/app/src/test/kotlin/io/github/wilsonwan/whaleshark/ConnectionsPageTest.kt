@@ -22,7 +22,7 @@ class ConnectionsPageTest : ShellFixture() {
         file().write(listOf(alpha, beta), alpha, mapOf(alpha.addresses.single() to app.offered))
         val current = shell
         runBlocking { current.load() }
-        awaitTag("filter")
+        awaitTag("search")
     }
 
     private fun openConnections() {

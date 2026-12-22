@@ -35,11 +35,11 @@ class ArchivePaneTest : ConversationFixture() {
         val entry = MachineEntry("m", "office", "sam", listOf(Address("work.example", 22)))
         SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(listOf(entry))
         app.shell.load()
-        tap("filter")
+        tap("search")
         tap("project-p")
-        tap("filter")
-        tag("archives").assertTextEquals("Archived sessions")
-        tap("archives")
+        tap("session-search-close")
+        tap("side-sheet-open")
+        tap("manage-archives")
     }
 
     @Test

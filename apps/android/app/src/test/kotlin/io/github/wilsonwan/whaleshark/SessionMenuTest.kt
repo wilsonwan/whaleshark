@@ -123,14 +123,14 @@ class SessionMenuTest : ShellFixture() {
 
     @Test
     @Config(qualifiers = "w400dp-h400dp")
-    fun longFailureLeavesTheFilterAndListReachableAndCanBeDismissed() = runTest {
+    fun longFailureLeavesTheSearchAndListReachableAndCanBeDismissed() = runTest {
         val fake = openList()
         fake.change(FakeMachine.session("s1").sessionData { put("title", "t".repeat(100)) })
         testScheduler.runCurrent()
         fake.failNext("sessions.pin", "not_found", "x".repeat(300))
         more("s1")
         choose("Pin")
-        tag("filter").assertHeightIsAtLeast(48.dp).assertIsDisplayed()
+        tag("search").assertHeightIsAtLeast(48.dp).assertIsDisplayed()
         tag("sessions").assertHeightIsAtLeast(48.dp).assertIsDisplayed().performScrollToKey("m/s1")
         tag("session-s1").assertIsDisplayed()
         tag("dismiss-row-failure").performClick()
@@ -155,9 +155,8 @@ class SessionMenuTest : ShellFixture() {
         choose("Cancel")
         more("s2")
         choose("Archive")
-        tap("filter")
-        tag("archives").assertTextEquals("Archived sessions (1)")
-        tap("archives")
+        tap("side-sheet-open")
+        tag("manage-archives").assertTextEquals("Archived sessions", "1").performClick()
         testScheduler.runCurrent()
         tag("session-s2").performTouchInput { longClick() }
         text("Pin").assertDoesNotExist()
@@ -176,7 +175,7 @@ class SessionMenuTest : ShellFixture() {
         testScheduler.runCurrent()
         text("No archived sessions.").assertExists()
         tap("back")
-        tap("filter")
-        tag("archives").assertTextEquals("Archived sessions")
+        tap("side-sheet-open")
+        tag("manage-archives").assertTextEquals("Archived sessions")
     }
 }
