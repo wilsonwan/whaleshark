@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import android.app.Application
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
@@ -30,7 +31,7 @@ class ReadyFirstTest {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = ScriptedApp::class)
+@Config(application = Application::class)
 class StartSettingTest {
     private val app
         get() = RuntimeEnvironment.getApplication()
