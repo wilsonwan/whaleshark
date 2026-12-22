@@ -266,7 +266,7 @@ export function useSuggestions(
           role="listbox"
           id={id}
           aria-label={word.kind}
-          className="floating-layer fixed z-50 overflow-y-auto rounded-md p-1 text-ui wrap-anywhere"
+          className="floating-layer fixed z-50 overflow-y-auto rounded-card p-1 text-ui wrap-anywhere"
         >
           {message && (
             <div role="status" className="p-2 text-small">
@@ -279,7 +279,7 @@ export function useSuggestions(
               key={i}
               id={`${id}-${i}`}
               aria-selected={i === active}
-              className="cursor-pointer rounded-sm px-2 py-1 hover:bg-hover aria-selected:bg-accent-soft aria-selected:font-medium"
+              className="cursor-pointer rounded-mark px-2 py-1 hover:bg-hover aria-selected:bg-accent-soft aria-selected:font-medium"
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => pick(row)}
             >

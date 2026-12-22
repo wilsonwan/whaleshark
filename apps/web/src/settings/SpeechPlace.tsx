@@ -1,15 +1,14 @@
 import { localMachine } from "../desktop/server";
 import { unavailableLines } from "../dictation/display";
 import {
-  chooseSpeechMachine,
   speechMachine,
-  useSpeechChoices,
   useSpeechMachines,
   useSpeechStatuses,
   type SpeechMachine,
 } from "../dictation/place";
 import type { DictationStatus } from "../dictation/source";
 import { ConnectionIcon } from "../machines/ConnectionIcon";
+import { useSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { useSource } from "../sessions/data";
 import { RadioGroup } from "../ui/RadioGroup";
 import { SettingsGroup } from "./SettingsGroup";
@@ -30,8 +29,8 @@ function stateLine(status: DictationStatus): string {
 export function useSpeechPlace() {
   const machines = useSpeechMachines();
   const statuses = useSpeechStatuses(machines);
-  const choices = useSpeechChoices();
-  const runsOn = speechMachine(choices, machines);
+  const [chosen] = useSavedSetting("dictation.computer");
+  const runsOn = speechMachine(chosen, machines);
   const scope = useSource().machineId ?? localMachine;
   const shown = machines.find((machine) => machine.id === (runsOn ?? scope)) ?? machines[0];
   return { machines, statuses, runsOn, shown };
@@ -62,7 +61,7 @@ export function SpeechMachineGroup({
         aria-label="Run dictation on"
         className="gap-0 py-0.5 [&>label]:w-full [&>label]:px-3.5 [&>label]:py-1.5"
         value={runsOn}
-        onValueChange={chooseSpeechMachine}
+        onValueChange={(machine) => writeSavedSetting("dictation.computer", machine)}
         options={machines.map((machine, index) => {
           const status = statuses[index]!;
           return {
@@ -70,7 +69,7 @@ export function SpeechMachineGroup({
             disabled: status.status === "available" && !status.engines,
             label: (
               <span className="flex min-w-0 items-center gap-2">
-                <ConnectionIcon machine={machine.id} />
+                <ConnectionIcon machine={machine.id} className="size-4 shrink-0 stroke-[1.75]" />
                 <span className="truncate font-medium">{machine.name}</span>
                 {machine.local && <span className="text-muted">This computer</span>}
               </span>

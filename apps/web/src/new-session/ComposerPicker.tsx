@@ -47,9 +47,9 @@ function agentName(agent: Agent) {
 }
 
 const iconButton =
-  "grid size-8 shrink-0 place-items-center rounded-md hover:bg-hover aria-pressed:bg-accent-soft aria-pressed:text-accent disabled:opacity-40 [&_svg]:size-4";
+  "grid size-8 shrink-0 place-items-center rounded-row hover:bg-hover aria-pressed:bg-accent-soft aria-pressed:text-accent disabled:opacity-40 [&_svg]:size-4";
 const rowButton =
-  "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-hover aria-pressed:bg-accent-soft aria-pressed:text-accent disabled:opacity-45";
+  "flex min-w-0 flex-1 items-center gap-2 rounded-row px-2 py-2 text-left hover:bg-hover aria-pressed:bg-accent-soft aria-pressed:text-accent disabled:opacity-45";
 
 const navigable = "button[data-model-stop]:not(:disabled)";
 
@@ -268,7 +268,7 @@ export function ComposerPicker({
     return (
       <div
         key={JSON.stringify([item.agent, item.model])}
-        className={cx("flex items-center rounded-md", selected && "bg-accent-soft")}
+        className={cx("flex items-center rounded-row", selected && "bg-accent-soft")}
       >
         <button
           data-model-stop
@@ -340,7 +340,7 @@ export function ComposerPicker({
           .join(" ")}
         title={provider ? `${displayTitle} · ${provider}` : undefined}
         className={cx(
-          "ml-auto flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-small hover:bg-hover data-popup-open:bg-hover",
+          "ml-auto flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-row px-2 text-small hover:bg-hover data-popup-open:bg-hover",
           apiSelected && "max-w-64!",
         )}
       >
@@ -369,7 +369,7 @@ export function ComposerPicker({
                 ? (search.current ?? true)
                 : true
             }
-            className="floating-layer flex max-h-[min(24rem,var(--available-height))] w-[min(492px,var(--available-width))] flex-col overflow-hidden rounded-xl text-small"
+            className="floating-layer flex max-h-[min(24rem,var(--available-height))] w-[min(492px,var(--available-width))] flex-col overflow-hidden rounded-card text-small"
           >
             <div className="flex min-h-0 flex-1">
               <div
@@ -440,7 +440,7 @@ export function ComposerPicker({
                       {!canRun(item) && (
                         <TriangleAlert
                           aria-label={states[item.state]}
-                          className="absolute -right-2 -bottom-1.5 size-3! fill-appr-badge-fg text-surface"
+                          className="absolute -right-2 -bottom-1.5 size-3! fill-appr-badge-fg text-fill"
                         />
                       )}
                     </span>
@@ -543,7 +543,7 @@ export function ComposerPicker({
                                 data-model-stop
                                 aria-expanded={isOpen(section)}
                                 aria-label={`${section.provider}, ${section.rows.length} ${section.rows.length === 1 ? "model" : "models"}`}
-                                className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-meta font-medium text-muted hover:bg-hover"
+                                className="flex w-full min-w-0 items-center gap-1.5 rounded-row px-2 py-1.5 text-left text-meta font-medium text-muted hover:bg-hover"
                                 onClick={() =>
                                   keepSections({ [section.provider!]: !isOpen(section) })
                                 }
@@ -599,7 +599,7 @@ export function ComposerPicker({
                   aria-pressed={ultracode}
                   disabled={disabled}
                   title="Ultracode requires Claude Code Workflows and a supported model"
-                  className="ml-auto h-7 rounded-md border border-line-strong px-2 text-small font-medium hover:bg-hover aria-pressed:bg-active disabled:opacity-45"
+                  className="ml-auto h-7 rounded-full bg-control px-3 text-small font-medium hover:bg-control-hover aria-pressed:bg-chosen disabled:opacity-45"
                   onClick={toggleUltracode}
                 >
                   <span className={ultracode ? "ultracode-shimmer" : undefined}>Ultracode</span>
@@ -636,7 +636,7 @@ export function ComposerPicker({
                     <Popover.Positioner side="top" align="end" sideOffset={6} className="z-50">
                       <Popover.Popup
                         aria-label="Permissions"
-                        className="floating-layer max-h-(--available-height) overflow-auto rounded-lg p-1 text-small"
+                        className="floating-layer max-h-(--available-height) overflow-auto rounded-card p-1 text-small"
                       >
                         {modeItems(agent.modes ?? []).map((item) => (
                           <button
@@ -759,7 +759,7 @@ function EffortSlider({
       </span>
       <Slider.Control
         className={cx(
-          "flex h-8 min-w-0 flex-1 touch-none items-center rounded-md px-1.5 select-none",
+          "flex h-8 min-w-0 flex-1 touch-none items-center rounded-row px-1.5 select-none",
           unset && "has-focus-visible:outline-2 has-focus-visible:outline-accent",
         )}
       >
@@ -824,7 +824,7 @@ function EffortSlider({
               return item ? item.label + (item.value === standard ? ", default" : "") : "";
             }}
             className={cx(
-              "size-4.5 rounded-full border border-accent bg-elevated has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent",
+              "size-4.5 rounded-full border border-accent bg-float has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent",
               preview === null &&
                 "motion-safe:transition-[inset-inline-start] duration-150 ease-out",
               untouched && "pointer-events-none",

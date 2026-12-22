@@ -164,7 +164,7 @@ internal class Widgets(
 
     private fun frame(layout: Int, title: String, known: Known<*>, empty: Int) =
         RemoteViews(context.packageName, layout).apply {
-            tint(android.R.id.background, "setBackgroundTintList", ColorTokens.bgSurface)
+            tint(android.R.id.background, "setBackgroundTintList", ColorTokens.bgFill)
             setTextViewText(R.id.widget_title, title)
             color(R.id.widget_title, "setTextColor", ColorTokens.textPrimary)
             setTextViewText(

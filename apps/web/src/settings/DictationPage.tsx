@@ -1,4 +1,3 @@
-import { Button as BaseButton } from "@base-ui/react/button";
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { Tooltip as BaseTooltip } from "@base-ui/react/tooltip";
@@ -16,10 +15,7 @@ import {
   shortcutModes,
   unavailableLines,
 } from "../dictation/display";
-import { loadMicrophone, saveMicrophone } from "../dictation/microphone";
-import { setSendRecordings, useSendRecordings } from "../dictation/send-recordings";
 import { Select, type SelectItem } from "../ui/SearchSelect";
-import { useShortcutMode } from "../dictation/shortcut-mode";
 import {
   DictationProvider,
   useDictation,
@@ -31,7 +27,7 @@ import { inSentence } from "../machines/name";
 import type { Outcome } from "../sessions/project-actions";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
-import { cx, disabledLook } from "../ui/classes";
+import { cx, radioDotLook, radioLook } from "../ui/classes";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { KeyHint } from "../ui/KeyHint";
 import { SegmentedControl } from "../ui/SegmentedControl";
@@ -40,11 +36,12 @@ import { Revealed } from "../ui/Revealed";
 import { Tooltip } from "../ui/Tooltip";
 import { providerLabel, Transcription } from "./Transcription";
 import { SpeechMachineGroup, useSpeechPlace } from "./SpeechPlace";
-import { chooseSpeechUse, shownProvider, speechEngine, useSpeechChoices } from "../dictation/place";
+import { chooseSpeechUse, shownProvider, speechEngine, useSpeechUse } from "../dictation/place";
 import { localMachine } from "../desktop/server";
 import { openSettings } from "../shell/overlays";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 import { getModelSetting, settingNameMark } from "./reveal";
+import { useSavedSetting } from "../saved-settings/store";
 
 const deviceLabels: Record<DictationDevice, string> = { auto: "Auto", gpu: "GPU", cpu: "CPU" };
 const deviceOptions = dictationDevices.map((device) => ({
@@ -116,14 +113,12 @@ function OptionsGroup({ children }: { children?: ReactNode }) {
 }
 
 function SendRecordingsRow() {
-  const on = useSendRecordings();
+  const [on, setOn] = useSavedSetting("dictation.sendRecordings");
   return (
     <SettingsRow
       name="Send recordings as they are"
       description="For models that can hear. Others still get text."
-      control={(id) => (
-        <Switch aria-labelledby={id} checked={on} onCheckedChange={setSendRecordings} />
-      )}
+      control={(id) => <Switch aria-labelledby={id} checked={on} onCheckedChange={setOn} />}
     />
   );
 }
@@ -185,9 +180,9 @@ function DictationControls({
   }
 
   const downloading = state.models.find((model) => model.download.state === "downloading");
-  const use = useSpeechChoices().uses[machineId];
+  const use = useSpeechUse(machineId);
   const { cloud } = state;
-  const onCloud = !!cloud && !!use?.cloud;
+  const onCloud = !!cloud && use.cloud;
   const provider = cloud && providerLabel(shownProvider(use, cloud));
   const reach =
     !cloud || !onCloud
@@ -393,7 +388,7 @@ function DeviceStatus({
 
 function MicrophoneRow() {
   const { microphone } = useDictationSource();
-  const [chosen, choose] = useState(loadMicrophone);
+  const [chosen, choose] = useSavedSetting("dictation.microphone");
   const [inputs, setInputs] = useState<SelectItem<string>[]>();
   useEffect(() => {
     let generation = 0;
@@ -425,10 +420,7 @@ function MicrophoneRow() {
           className="max-w-60"
           items={[{ value: "", label: "System default" }, ...(inputs ?? [])]}
           value={missing || !inputs ? "" : chosen}
-          onValueChange={(next) => {
-            choose(next);
-            saveMicrophone(next);
-          }}
+          onValueChange={choose}
         />
       )}
     />
@@ -436,7 +428,7 @@ function MicrophoneRow() {
 }
 
 function ShortcutRow() {
-  const [mode, setMode] = useShortcutMode();
+  const [mode, setMode] = useSavedSetting("dictation.shortcut");
   return (
     <SettingsRow
       name="Shortcut mode"
@@ -541,15 +533,8 @@ function ModelRow({
     <tr className="align-top">
       <td className="px-3.5 py-2">
         <span className="flex items-center gap-2">
-          <Radio.Root
-            value={model.id}
-            aria-labelledby={nameId}
-            className={cx(
-              "flex size-3.5 shrink-0 items-center justify-center rounded-full border border-line-strong bg-elevated",
-              "transition-colors data-checked:border-accent",
-            )}
-          >
-            <Radio.Indicator className="size-1.5 rounded-full bg-accent data-unchecked:hidden" />
+          <Radio.Root value={model.id} aria-labelledby={nameId} className={radioLook}>
+            <Radio.Indicator className={radioDotLook} />
           </Radio.Root>
           <span className="flex min-w-0 flex-col items-start gap-1">
             <span id={nameId} className="font-medium">
@@ -571,21 +556,16 @@ function ModelRow({
         <span className="flex flex-col items-start gap-1.5">
           <DownloadState model={model} />
           <WhyDisabled reason={blockedBy}>
-            <BaseButton
+            <Button
+              size="small"
               ref={buttonRef}
               aria-label={label}
               disabled={blockedBy !== null || pending}
               focusableWhenDisabled
               onClick={onAction}
-              className={cx(
-                "inline-flex items-center rounded-md border border-line-strong bg-elevated px-2.75 py-1.25",
-                "text-small font-medium whitespace-nowrap text-primary transition-colors select-none",
-                "not-data-disabled:hover:bg-hover",
-                disabledLook,
-              )}
             >
               {text}
-            </BaseButton>
+            </Button>
           </WhyDisabled>
           <span role="alert" className="text-error [overflow-wrap:anywhere] empty:hidden">
             {failure}
@@ -602,7 +582,7 @@ function WhyDisabled({ reason, children }: { reason: string | null; children: Re
       <BaseTooltip.Trigger render={children} />
       <BaseTooltip.Portal>
         <BaseTooltip.Positioner side="bottom" sideOffset={6} className="z-50">
-          <BaseTooltip.Popup className="floating-layer max-w-80 rounded-md px-2 py-1 text-small">
+          <BaseTooltip.Popup className="floating-layer max-w-80 rounded-card px-2 py-1 text-small">
             {reason}
           </BaseTooltip.Popup>
         </BaseTooltip.Positioner>

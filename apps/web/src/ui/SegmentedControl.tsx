@@ -45,7 +45,7 @@ export function SegmentedControl<Value extends string>({
       }}
       disabled={disabled}
       className={cx(
-        "inline-flex max-w-full min-w-0 items-center gap-0.5 rounded-md border border-line bg-surface p-0.5",
+        "inline-flex max-w-full min-w-0 items-center gap-0.5 rounded-full bg-control p-0.75",
         disabledLook,
         className,
       )}
@@ -56,10 +56,10 @@ export function SegmentedControl<Value extends string>({
           value={option.value}
           disabled={option.disabled}
           className={cx(
-            "inline-flex h-6 max-w-60 min-w-0 items-center gap-1.5 rounded-sm border border-transparent px-2.5",
+            "inline-flex h-7 max-w-60 min-w-0 items-center gap-1.5 rounded-full px-3",
             "text-small font-medium whitespace-nowrap text-muted transition-colors select-none",
             "not-data-disabled:hover:text-primary",
-            "data-pressed:border-line data-pressed:bg-elevated data-pressed:text-primary",
+            "data-pressed:bg-control-chosen data-pressed:text-primary",
             inlineIcon,
             !disabled && disabledLook,
           )}

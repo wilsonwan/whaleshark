@@ -41,12 +41,12 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <section aria-label={title} className="rounded-xl bg-elevated">
+    <section aria-label={title} className="rounded-card bg-fill">
       <button
         type="button"
         aria-expanded={open}
         onClick={onToggle}
-        className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-hover"
+        className="flex w-full items-center gap-3 rounded-card px-4 py-3 text-left hover:bg-hover"
       >
         <span
           aria-hidden

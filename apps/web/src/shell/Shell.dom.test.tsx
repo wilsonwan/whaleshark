@@ -1,14 +1,14 @@
+import { readSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { goBack } from "../history/history";
-import { getLayout, layoutStorageKey } from "../layout/layout";
+import { getLayout } from "../layout/layout";
 import { createMockSource } from "../sessions/mock";
 import type { Session } from "../sessions/model";
 import { fakeDesktopWindow, newSessionView, renderApp } from "../test/app";
 import { openSession, showGitTab, startGit } from "../test/git";
 import { flush, liveSource, result, sessionEntity, type FakeServer } from "../test/server";
 import { project, session } from "../test/sessions";
-import { sidebarEntriesKey } from "./sidebar-entries";
 import {
   arrangementFor,
   closeToolTab,
@@ -258,9 +258,9 @@ describe("window controls", () => {
 });
 
 describe("dragging a resize handle", () => {
-  function layoutWrites(setItem: { mock: { calls: unknown[][] } }) {
+  function widthWrites(setItem: { mock: { calls: unknown[][] } }) {
     return setItem.mock.calls
-      .filter(([key]) => key === layoutStorageKey)
+      .filter(([key]) => key === "whaleshark.setting.tools.width")
       .map(([, value]) => JSON.parse(value as string));
   }
 
@@ -270,9 +270,7 @@ describe("dragging a resize handle", () => {
     fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 296 });
     fireEvent.pointerMove(handle, { pointerId: 1, clientX: 360 });
     fireEvent.pointerUp(handle, { pointerId: 1, clientX: 360 });
-    expect(JSON.parse(localStorage.getItem(layoutStorageKey)!)).toMatchObject({
-      sidebarWidth: 360,
-    });
+    expect(readSavedSetting("sidebar.width")).toBe(360);
     fireEvent.keyDown(handle, { key: "ArrowLeft" });
     expect(handle.getAttribute("aria-valuenow")).toBe("344");
     fireEvent.doubleClick(handle);
@@ -291,9 +289,9 @@ describe("dragging a resize handle", () => {
     expect(handle.getAttribute("aria-valuenow")).toBe("744");
     fireEvent.pointerMove(handle, { pointerId: 1, clientX: 900 });
     expect(handle.getAttribute("aria-valuenow")).toBe("540");
-    expect(layoutWrites(setItem)).toEqual([]);
+    expect(widthWrites(setItem)).toEqual([]);
     fireEvent.pointerUp(handle, { pointerId: 1, clientX: 900 });
-    expect(layoutWrites(setItem)).toEqual([expect.objectContaining({ toolsWidth: 540 })]);
+    expect(widthWrites(setItem)).toEqual([{ value: 540 }]);
     expect(document.documentElement.dataset.resizing).toBeUndefined();
     setItem.mockRestore();
     fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 760 });
@@ -334,11 +332,8 @@ describe("sidebar entries", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(pages()).toEqual(["Forge", "Automations"]);
-    expect(JSON.parse(localStorage.getItem(sidebarEntriesKey)!)).toEqual([
-      { id: "forge", shown: true },
-      { id: "automations", shown: true },
-      { id: "bots", shown: false },
-    ]);
+    expect(readSavedSetting("sidebar.order")).toEqual(["forge", "automations", "bots"]);
+    expect(readSavedSetting("sidebar.bots")).toBe(false);
   });
 });
 

@@ -1,10 +1,10 @@
+import { writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { readDesktop } from "../desktop/desktop";
 import { showView } from "../history/history";
 import { getLayout } from "../layout/layout";
 import { createMockSource } from "../sessions/mock";
-import { setAppearance } from "../theme/appearance";
 import { renderApp } from "../test/app";
 import { openSession } from "../test/git";
 import { project, session } from "../test/sessions";
@@ -397,9 +397,9 @@ test("a change of the app's look reaches pages at once, without a new load", asy
   await loaded(1);
   await show();
   const scheme = () => (desktop.style.mock.calls.at(-1)![0] as { scheme: string }).scheme;
-  act(() => setAppearance({ mode: "dark" }));
+  act(() => writeSavedSetting("theme", "dark"));
   expect(scheme()).toBe("dark");
-  act(() => setAppearance({ mode: "light" }));
+  act(() => writeSavedSetting("theme", "light"));
   expect(scheme()).toBe("light");
   expect(desktop.open).toHaveBeenCalledOnce();
 });

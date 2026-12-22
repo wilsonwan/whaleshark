@@ -53,7 +53,7 @@ export function CompactionLine({ item }: { item: Compaction }) {
       ) : null}
     </>
   );
-  const rowClass = "flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-1.5 text-ui";
+  const rowClass = "flex h-7 w-full min-w-0 items-center gap-2 rounded-row px-1.5 text-ui";
 
   return (
     <article className="-mx-1.5 min-w-0">

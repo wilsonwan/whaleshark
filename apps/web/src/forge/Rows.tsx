@@ -102,7 +102,7 @@ function SessionOn({ id, target }: { id: string; target?: WatchTarget }) {
       <button
         type="button"
         disabled={!session}
-        className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-small hover:bg-hover disabled:opacity-60"
+        className="flex min-w-0 items-center gap-2 rounded-row px-1 py-0.5 text-left text-small hover:bg-hover disabled:opacity-60"
         onClick={() => {
           if (source && session) openSession(source, session);
         }}

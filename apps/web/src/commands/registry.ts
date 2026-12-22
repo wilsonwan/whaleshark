@@ -50,7 +50,7 @@ import {
 } from "../history/history";
 import { capabilitiesOf } from "../new-session/agents";
 import { newSessionKey } from "../new-session/memory";
-import { getAppearance, setAppearance } from "../theme/appearance";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import {
   canCreate,
   canClose,
@@ -289,22 +289,22 @@ export const commands: readonly Command[] = [
     id: "appearance.light",
     title: "Use light mode",
     words: ["theme", "colour", "color", "appearance"],
-    available: () => getAppearance().mode !== "light",
-    run: () => setAppearance({ mode: "light" }),
+    available: () => readSavedSetting("theme") !== "light",
+    run: () => writeSavedSetting("theme", "light"),
   },
   {
     id: "appearance.dark",
     title: "Use dark mode",
     words: ["theme", "colour", "color", "appearance"],
-    available: () => getAppearance().mode !== "dark",
-    run: () => setAppearance({ mode: "dark" }),
+    available: () => readSavedSetting("theme") !== "dark",
+    run: () => writeSavedSetting("theme", "dark"),
   },
   {
     id: "appearance.system",
     title: "Use the system colour scheme",
     words: ["theme", "mode", "color", "appearance", "automatic"],
-    available: () => getAppearance().mode !== "system",
-    run: () => setAppearance({ mode: "system" }),
+    available: () => readSavedSetting("theme") !== "system",
+    run: () => writeSavedSetting("theme", "system"),
   },
   {
     id: "session.moveToWorktree",

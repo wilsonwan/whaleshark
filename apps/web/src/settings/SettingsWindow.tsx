@@ -238,9 +238,9 @@ function SettingsSidebar({ page }: { page: SettingsPage }) {
   return (
     <nav
       aria-label="Settings pages"
-      className="flex w-[224px] shrink-0 flex-col gap-2 overflow-hidden  bg-surface px-2.5 py-1.5"
+      className="flex w-[224px] shrink-0 flex-col gap-2 overflow-hidden rounded-l-dialog bg-window px-3 py-3.5"
     >
-      <label className="flex h-8 shrink-0 items-center gap-2 rounded-lg border border-line bg-elevated px-2.5 text-small text-muted focus-within:border-accent-border">
+      <label className="flex h-8.5 shrink-0 items-center gap-2 rounded-full bg-control px-3.5 text-ui text-muted has-focus-visible:outline-2 has-focus-visible:outline-accent">
         <Search aria-hidden className="size-3.5 shrink-0" />
         <input
           type="search"
@@ -276,7 +276,7 @@ function SettingsSidebar({ page }: { page: SettingsPage }) {
             className={cx("flex flex-col", !category.title && "border-t border-line pt-2")}
           >
             {category.title && (
-              <h2 className="px-2.5 pb-1 text-micro text-subtle uppercase">{category.title}</h2>
+              <h2 className="px-2.5 pb-1 text-small text-muted">{category.title}</h2>
             )}
             <ul className="flex flex-col gap-0.5">
               {category.pages.map((entry) => (
@@ -285,12 +285,12 @@ function SettingsSidebar({ page }: { page: SettingsPage }) {
                     aria-current={entry.id === page ? "page" : undefined}
                     onClick={() => showSettingsPage(entry.id)}
                     className={cx(
-                      "flex h-7.5 w-full items-center gap-2 rounded-md border border-transparent px-2.5",
-                      "text-left text-ui text-muted transition-colors select-none hover:text-primary",
-                      "aria-[current=page]:border-line aria-[current=page]:bg-active aria-[current=page]:text-primary",
+                      "flex h-8.5 w-full items-center gap-2.5 rounded-row px-2.5",
+                      "text-left text-ui text-muted transition-colors select-none hover:bg-hover hover:text-primary",
+                      "aria-[current=page]:bg-chosen aria-[current=page]:text-primary",
                     )}
                   >
-                    <entry.icon aria-hidden className="size-3.5 shrink-0 stroke-[1.75]" />
+                    <entry.icon aria-hidden className="size-4 shrink-0 stroke-[1.75]" />
                     <span className="min-w-0 truncate">{entry.title}</span>
                   </Button>
                   {items.some((item) => item.page === entry.id) && (
@@ -301,7 +301,7 @@ function SettingsSidebar({ page }: { page: SettingsPage }) {
                           <li key={item.name}>
                             <Button
                               onClick={() => openSetting(item)}
-                              className="flex min-h-7 w-full items-center rounded-md py-1 pr-2.5 pl-5 text-left text-small text-muted hover:bg-hover hover:text-primary"
+                              className="flex min-h-7 w-full items-center rounded-row py-1 pr-2.5 pl-5 text-left text-small text-muted hover:bg-hover hover:text-primary"
                             >
                               {item.name}
                             </Button>

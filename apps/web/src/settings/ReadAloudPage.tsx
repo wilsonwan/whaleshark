@@ -1,7 +1,8 @@
 import { useState, useSyncExternalStore } from "react";
 import { downloadPercent, formatSize } from "../dictation/display";
 import { useMachines } from "../machines/context";
-import { changeChoice, deviceVoice, speeds, useReadAloudChoice } from "../read-aloud/choice";
+import { deviceVoice, speeds } from "../read-aloud/choice";
+import { useSavedSetting } from "../saved-settings/store";
 import { usePlayerState, useReadAloud } from "../read-aloud/context";
 import { useDeviceVoices, voiceFor } from "../read-aloud/device";
 import { speedLabel } from "../read-aloud/PlayerBar";
@@ -31,7 +32,11 @@ function useStatus(source: ReadAloudSource | undefined): ReadAloudStatus | undef
 export function ReadAloudPage() {
   const tools = useReadAloud();
   const { machines } = useMachines();
-  const choice = useReadAloudChoice();
+  const [chosenFrom, setFrom] = useSavedSetting("readAloud.from");
+  const [modelVoice, setModelVoice] = useSavedSetting("readAloud.modelVoice");
+  const [ownVoice, setOwnVoice] = useSavedSetting("readAloud.deviceVoice");
+  const [speed, setSpeed] = useSavedSetting("readAloud.speed");
+  const [skipCode, setSkipCode] = useSavedSetting("readAloud.skipCode");
   const deviceVoices = useDeviceVoices();
   const player = usePlayerState();
   const connections = machines
@@ -45,8 +50,8 @@ export function ReadAloudPage() {
     })),
     ...(deviceVoices.length ? [{ value: deviceVoice, label: "This device's voice" }] : []),
   ];
-  const from = fromItems.some((item) => item.value === choice.from)
-    ? choice.from
+  const from = fromItems.some((item) => item.value === chosenFrom)
+    ? chosenFrom
     : fromItems[0]?.value;
   const source = from && from !== deviceVoice ? tools?.sourceFor(from) : undefined;
   const status = useStatus(source);
@@ -65,8 +70,8 @@ export function ReadAloudPage() {
         })) ?? []);
   const voice =
     from === deviceVoice
-      ? (voiceFor(deviceVoices, choice.deviceVoice)?.voiceURI ?? null)
-      : (choice.modelVoice ?? voiceItems[0]?.value ?? null);
+      ? (voiceFor(deviceVoices, ownVoice)?.voiceURI ?? null)
+      : (modelVoice ?? voiceItems[0]?.value ?? null);
   const ready = from === deviceVoice ? voice !== null : state?.model.download.state === "ready";
   const sampling = player?.target?.item === sampleTarget.item;
   const playing = sampling && player?.status !== "idle";
@@ -89,7 +94,7 @@ export function ReadAloudPage() {
               items={fromItems}
               value={from ?? null}
               disabled={!fromItems.length}
-              onValueChange={(value) => changeChoice({ from: value })}
+              onValueChange={setFrom}
               className="w-64"
             />
           )}
@@ -108,9 +113,7 @@ export function ReadAloudPage() {
               items={voiceItems}
               value={voice}
               disabled={!voiceItems.length}
-              onValueChange={(value) =>
-                changeChoice(from === deviceVoice ? { deviceVoice: value } : { modelVoice: value })
-              }
+              onValueChange={from === deviceVoice ? setOwnVoice : setModelVoice}
               className="w-64"
             />
           )}
@@ -121,8 +124,8 @@ export function ReadAloudPage() {
             <Select
               aria-labelledby={id}
               items={speedItems}
-              value={String(choice.speed)}
-              onValueChange={(value) => changeChoice({ speed: Number(value) })}
+              value={String(speed)}
+              onValueChange={(value) => setSpeed(Number(value))}
               className="w-24"
             />
           )}
@@ -131,11 +134,7 @@ export function ReadAloudPage() {
           name="Skip code blocks"
           description="Code blocks are passed over. Code inside a sentence is still read."
           control={(id) => (
-            <Switch
-              aria-labelledby={id}
-              checked={choice.skipCode}
-              onCheckedChange={(skipCode) => changeChoice({ skipCode })}
-            />
+            <Switch aria-labelledby={id} checked={skipCode} onCheckedChange={setSkipCode} />
           )}
         />
         <SettingsRow
@@ -152,7 +151,7 @@ export function ReadAloudPage() {
                   units: [{ text: sampleText, leaf: 0 }],
                   from,
                   voice,
-                  speed: choice.speed,
+                  speed,
                 });
               }}
             >

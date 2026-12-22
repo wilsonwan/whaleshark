@@ -17,26 +17,6 @@ export interface Microphone {
   ): Promise<() => Promise<void>>;
 }
 
-export const microphoneKey = "whaleshark.dictation.microphone";
-
-export function loadMicrophone() {
-  try {
-    const id = globalThis.localStorage?.getItem(microphoneKey);
-    if (typeof id === "string" && id.length <= 512) return id;
-  } catch {
-    return "";
-  }
-  return "";
-}
-
-export function saveMicrophone(id: string) {
-  try {
-    globalThis.localStorage?.setItem(microphoneKey, id);
-  } catch {
-    return;
-  }
-}
-
 function audioContext() {
   try {
     return new AudioContext({ sampleRate: sampleRateHz });

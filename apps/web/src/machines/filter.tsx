@@ -38,7 +38,7 @@ export function FilterNotice({ onEnd }: { onEnd: () => void }) {
     <div
       role="group"
       aria-label="Sessions shown"
-      className="mx-3 mb-2 flex shrink-0 items-center gap-2 rounded-md bg-elevated py-1 pr-1 pl-2 text-small text-muted"
+      className="mx-3 mb-2 flex shrink-0 items-center gap-2 rounded-row bg-fill py-1 pr-1 pl-2 text-small text-muted"
     >
       <ConnectionIcon machine={machine.id} className="size-3.5 shrink-0 stroke-[1.75]" />
       <span className="min-w-0 flex-1 truncate">

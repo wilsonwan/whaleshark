@@ -15,7 +15,6 @@ import {
 } from "lucide-react";
 import { AgentMark } from "../agent-line/AgentMark";
 import { ProjectIcon } from "../projects/ProjectIcon";
-import { useRowIcon } from "./row-icon";
 import { useIssueLink } from "./issue-link";
 import { useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { machineDescription, directorySummary } from "../connection/status";
@@ -32,6 +31,7 @@ import type { SelectKey } from "./selection";
 import { useOrigin } from "./Origin";
 import { displayTitle, newSessionTitle } from "./title";
 import { sinceText, untilText } from "./time";
+import { useSavedSetting } from "../saved-settings/store";
 
 export { newSessionTitle, titleBound } from "./title";
 
@@ -122,7 +122,7 @@ function StateDisplay({
     <span
       title={waiting ? waitingText(session, waiting) : stateText(session)}
       className={cx(
-        "ml-auto flex shrink-0 items-center gap-1 rounded-sm text-meta font-medium transition-[color,background-color,box-shadow]",
+        "ml-auto flex shrink-0 items-center gap-1 rounded-mark text-meta font-medium transition-[color,background-color,box-shadow]",
         kind && "bg-appr-badge ring-2 ring-appr-badge",
         color,
       )}
@@ -153,7 +153,7 @@ const rowBase =
   "flex w-full min-w-0 flex-col gap-1 rounded-(--sidebar-radius) px-(--sidebar-pad) py-2.5 text-left transition-colors outline-offset-[-2px]";
 function rowLook(current: boolean, selected = false) {
   if (selected) return "bg-accent-soft shadow-[inset_0_0_0_1px_var(--accent-border)]";
-  return current ? "bg-active shadow-[0_1px_5px_rgb(0_0_0/0.08)]" : "group-hover/card:bg-hover";
+  return current ? "bg-chosen shadow-[0_1px_5px_rgb(0_0_0/0.08)]" : "group-hover/card:bg-hover";
 }
 
 function ProjectLine({
@@ -165,7 +165,7 @@ function ProjectLine({
   project: string;
   machine?: SourceMachine;
 }) {
-  const lead = useRowIcon();
+  const [lead] = useSavedSetting("sidebar.icon");
   return (
     <span className="flex w-full items-center text-meta text-muted">
       <span className="me-(--sidebar-gap) flex w-(--sidebar-icon) shrink-0 items-center justify-center">
@@ -488,7 +488,7 @@ export function RenamingRow({
             }
           }}
           onBlur={() => finish(true)}
-          className="-my-px h-5 min-w-0 flex-1 rounded-sm border border-line-strong bg-elevated px-1 text-ui font-medium text-primary outline-none"
+          className="-my-px h-5 min-w-0 flex-1 rounded-mark border border-line-strong bg-control px-1 text-ui font-medium text-primary outline-none"
         />
       </TitleLine>
       <Details session={session} branch={branch} time={rowTime(session, section, now)} />

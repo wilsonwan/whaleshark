@@ -327,7 +327,7 @@ export default function Screen({
         <div
           ref={element}
           data-terminal=""
-          className="h-full w-full bg-canvas font-code text-code text-primary"
+          className="h-full w-full bg-sheet font-code text-code text-primary"
         />
         {menu
           ? createPortal(

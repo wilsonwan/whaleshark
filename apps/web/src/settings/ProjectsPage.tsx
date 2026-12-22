@@ -338,7 +338,7 @@ function NameField({
           }
         }}
         onBlur={() => void save(true)}
-        className="-my-px h-6 min-w-0 rounded-sm border border-line-strong bg-elevated px-1 text-ui font-medium text-primary outline-none"
+        className="-my-px h-6 min-w-0 rounded-mark border border-line-strong bg-control px-1 text-ui font-medium text-primary outline-none"
       />
       <p
         id={failureId}

@@ -1,5 +1,6 @@
 import {
   maxDictationEndMessageLength,
+  savedSettings,
   type CloudProvider,
   type DictationModel,
 } from "@whaleshark/protocol";
@@ -62,7 +63,7 @@ export function deviceLine({ engine, gpu, using }: MachineDictation): DeviceLine
   return { text: "Starts when you dictate.", error: false, canRetryGpu: false };
 }
 
-export const shortcutModes = ["auto", "toggle", "hold"] as const;
+export const shortcutModes = savedSettings["dictation.shortcut"].values;
 export type ShortcutMode = (typeof shortcutModes)[number];
 
 export const shortcutModeLabels: Record<ShortcutMode, string> = {

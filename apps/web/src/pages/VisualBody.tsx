@@ -62,7 +62,7 @@ export function VisualBody({
       <div
         role="status"
         className={cx(
-          "flex min-h-11 items-center gap-2.5 rounded-lg bg-surface-2 px-3 py-1.5 text-muted",
+          "flex min-h-11 items-center gap-2.5 rounded-card bg-fill-strong px-3 py-1.5 text-muted",
           className,
         )}
       >
@@ -96,7 +96,7 @@ function Room({ visuals, visual, place }: { visuals: Visuals; visual: Visual; pl
       <div
         aria-hidden
         className={cx(
-          "pointer-events-none absolute inset-0 rounded-lg bg-surface transition-opacity duration-(--motion-panel)",
+          "pointer-events-none absolute inset-0 rounded-card bg-fill transition-opacity duration-(--motion-panel)",
           shown && "opacity-0",
         )}
       />

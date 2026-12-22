@@ -296,7 +296,7 @@ export function PullRequestSection({
       ref={section}
       tabIndex={-1}
       aria-label="Pull request"
-      className="mx-3 mt-2 flex flex-col items-start gap-1.5 rounded-lg bg-surface px-2 py-2 text-small wrap-anywhere"
+      className="mx-3 mt-2 flex flex-col items-start gap-1.5 rounded-card bg-fill px-2 py-2 text-small wrap-anywhere"
     >
       {link && inForge ? null : link ? (
         <PullRequestSummary

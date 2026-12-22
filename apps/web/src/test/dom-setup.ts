@@ -4,6 +4,7 @@ import { resetDrafts } from "../composer/drafts";
 import { forgetConversation } from "../conversation/VoiceConversation";
 import { resetComposerFocus } from "../composer/focus";
 import { forgetAllProjectsAnswers } from "../forge/AllList";
+import { resetSavedSettings } from "../saved-settings/store";
 import { resetToolTabs } from "../shell/tool-tabs";
 import { setToolsWide } from "../shell/tools-wide";
 
@@ -11,6 +12,7 @@ afterEach(() => {
   cleanup();
   resetDrafts();
   localStorage.clear();
+  resetSavedSettings();
   resetComposerFocus();
   resetToolTabs();
   forgetAllProjectsAnswers();

@@ -6,7 +6,8 @@ import type { Session } from "../sessions/model";
 import { openSession } from "../sessions/open";
 import type { DesktopNotifications } from "./desktop";
 import { automationLines, display, lines } from "./display";
-import { notificationSettings } from "./settings";
+import { readSavedSetting, watchSavedSettings } from "../saved-settings/store";
+import { notificationChoices, notificationSupport } from "./settings";
 
 function stillOpen(session: Session | undefined, request: string | undefined): session is Session {
   return (
@@ -32,8 +33,8 @@ export function watchNotifications(
   openKey: () => string | undefined,
   missing: () => void,
 ) {
-  const settings = notificationSettings(desktop);
-  let badgeEnabled = settings.get().preferences.badge;
+  const support = notificationSupport(desktop);
+  let badgeEnabled = readSavedSetting("notify.badge");
   const followed = new Map<string, Followed>();
   const shown = new Map<string, { request: string | undefined }>();
   let focused: boolean | undefined;
@@ -47,7 +48,7 @@ export function watchNotifications(
     const write = { count };
     badge = write;
     void desktop.setBadge(count).then((badgeSupported) => {
-      if (!stopped && badge === write) settings.reportSupport({ badgeSupported });
+      if (!stopped && badge === write) support.report({ badgeSupported });
     });
   }
 
@@ -93,7 +94,7 @@ export function watchNotifications(
     item: Notification,
     first: boolean,
   ) {
-    const choice = display(item, !!focused, false, first, settings.get().preferences);
+    const choice = display(item, !!focused, false, first, notificationChoices());
     const entry = followed.get(machine);
     if (!choice || !entry) return;
     const source = entry.source.forMachine?.(machine) ?? entry.source;
@@ -110,7 +111,7 @@ export function watchNotifications(
   function receive(machine: string, item: Notification, first: boolean) {
     if (item.schedule !== undefined) return receiveAutomation(machine, item.schedule, item, first);
     const key = machine + "/" + item.session;
-    const choice = display(item, !!focused, openKey() === key, first, settings.get().preferences);
+    const choice = display(item, !!focused, openKey() === key, first, notificationChoices());
     if (!choice) return;
     const { source, session } = resolve(key);
     const request = item.cause === "needs-you" ? item.request?.id : undefined;
@@ -215,8 +216,8 @@ export function watchNotifications(
       if (session) openSession(source, session);
       else missing();
     }),
-    settings.subscribe(() => {
-      const enabled = settings.get().preferences.badge;
+    watchSavedSettings(["notify.badge"], () => {
+      const enabled = readSavedSetting("notify.badge");
       if (enabled === badgeEnabled) return;
       badgeEnabled = enabled;
       updateBadge();
@@ -233,7 +234,7 @@ export function watchNotifications(
     if (stopped) return;
     focused ??= initial;
     supported = available;
-    settings.reportSupport({ supported });
+    support.report({ supported });
     refresh();
   });
 

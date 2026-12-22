@@ -19,7 +19,7 @@ export function ProjectIcon({
     () => source.projectIcon(project),
   );
   const [broken, setBroken] = useState<string | null>(null);
-  const box = cx(size, "shrink-0 rounded-sm");
+  const box = cx(size, "shrink-0 rounded-mark");
   if (url !== null && url !== broken)
     return (
       <img

@@ -91,7 +91,7 @@ internal fun PhoneKeyScreen(keys: PhoneKeys, back: (() -> Unit)?) {
                 val qr = remember(line) { keyQr(line) }
                 val colors = LocalWhalesharkColors.current
                 val (ink, paper) =
-                    listOf(colors[ColorTokens.textPrimary], colors[ColorTokens.bgCanvas]).sortedBy {
+                    listOf(colors[ColorTokens.textPrimary], colors[ColorTokens.bgSheet]).sortedBy {
                         it.luminance()
                     }
                 Canvas(

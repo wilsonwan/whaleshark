@@ -58,7 +58,7 @@ function Question({ offer, added }: { offer: Offer; added: (list: string) => voi
   return (
     <section
       aria-label="Word list suggestion"
-      className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-elevated px-3 py-1.5 text-small"
+      className="flex flex-wrap items-center gap-2 rounded-card bg-fill px-3 py-1.5 text-small"
       onKeyDown={(event) => {
         if (event.key === "Escape" && !event.defaultPrevented) {
           event.stopPropagation();

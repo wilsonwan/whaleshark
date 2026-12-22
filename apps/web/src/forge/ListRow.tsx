@@ -106,7 +106,7 @@ function Tags({ row }: { row: ForgeIssueSummary | Pull }) {
       {row.labels.map((label) => (
         <span
           key={label.name}
-          className="max-w-40 truncate rounded-sm bg-surface-2 px-1.25 text-meta"
+          className="max-w-40 truncate rounded-mark bg-fill-strong px-1.25 text-meta"
           title={label.description ?? undefined}
         >
           <Revealed controls text={label.name} />
@@ -378,7 +378,7 @@ function RowSession({ id }: { id: string }) {
       disabled={!session}
       title={session ? "Session: " + title : "Session not available here"}
       className={
-        "grid size-7 shrink-0 place-items-center rounded-md hover:bg-hover disabled:opacity-50 " +
+        "grid size-7 shrink-0 place-items-center rounded-row hover:bg-hover disabled:opacity-50 " +
         linkColors.open
       }
       onClick={() => {

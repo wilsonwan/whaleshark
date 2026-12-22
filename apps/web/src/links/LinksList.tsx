@@ -103,13 +103,13 @@ function Row({
   onOpen: () => void;
 }) {
   return (
-    <div className="flex items-start gap-1 rounded-md px-1 hover:bg-hover">
+    <div className="flex items-start gap-1 rounded-row px-1 hover:bg-hover">
       <button
         type="button"
         data-link={itemKey}
         aria-label={name}
         onClick={onOpen}
-        className="flex min-w-0 flex-1 items-start gap-2 rounded-md px-1 py-1.5 text-left"
+        className="flex min-w-0 flex-1 items-start gap-2 rounded-row px-1 py-1.5 text-left"
       >
         <span className="mt-0.5 shrink-0 [&_svg]:size-4">{icon}</span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -454,7 +454,7 @@ export function LinksList({
               ));
             const missing = whole.size - pulls.length;
             return (
-              <li key={stack} className="rounded-lg border border-line bg-surface py-1">
+              <li key={stack} className="rounded-card bg-fill py-1">
                 <p className="px-2 pb-0.5 text-meta text-muted">
                   Stack of {whole.size}
                   {missing > 0 && `, ${missing} not linked`}
@@ -498,7 +498,7 @@ export function LinksList({
       {removed && (
         <div
           role="status"
-          className="mx-2 flex items-center justify-between rounded-md bg-elevated px-2 py-1 text-small"
+          className="mx-2 flex items-center justify-between rounded-row bg-fill px-2 py-1 text-small"
         >
           <span>Unlinked #{removed.item.number}.</span>
           <Button disabled={disabled} onClick={() => void undo(removed)}>

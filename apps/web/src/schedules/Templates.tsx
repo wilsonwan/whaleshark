@@ -26,7 +26,7 @@ export function TemplateGrid({ choose }: { choose: (draft: Draft) => void }) {
         <li key={template.id} className="flex">
           <button
             type="button"
-            className="flex min-w-0 flex-1 flex-col items-start gap-1 rounded-lg border border-line bg-surface p-3 text-left hover:bg-hover focus-visible:outline-line-strong"
+            className="flex min-w-0 flex-1 flex-col items-start gap-1 rounded-card bg-fill p-3 text-left hover:bg-hover focus-visible:outline-line-strong"
             onClick={() => choose(draftOf(template))}
           >
             <span className="font-medium">{template.name}</span>

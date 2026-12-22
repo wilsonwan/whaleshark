@@ -130,10 +130,7 @@ export function Run({
       </p>
 
       {run.jobsMore > 0 && <p>{run.jobsMore} more jobs omitted.</p>}
-      <ul
-        aria-label="Jobs"
-        className="flex flex-col divide-y divide-line rounded-lg border border-line bg-surface"
-      >
+      <ul aria-label="Jobs" className="flex flex-col divide-y divide-line rounded-card bg-fill">
         {jobs.map((j) => (
           <JobRow key={j.id} job={j} selectJob={selectJob} />
         ))}

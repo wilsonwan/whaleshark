@@ -15,7 +15,7 @@ export function Review({ value }: { value: McpDefinition }) {
   const command = t.kind === "command";
   const secrets = command ? t.secretEnv : t.secretHeaders;
   return (
-    <div className="flex flex-col gap-1 rounded-md border border-line bg-surface p-3 text-small wrap-anywhere">
+    <div className="flex flex-col gap-1 rounded-row bg-fill p-3 text-small wrap-anywhere">
       <strong>
         {name} · Default {enabled ? "On" : "Off"}
       </strong>

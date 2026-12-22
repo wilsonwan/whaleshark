@@ -32,7 +32,7 @@ export function SubagentLine({ item }: { item: SubagentItem }) {
       <DisclosureButton
         ref={disclosure}
         {...trigger}
-        className="flex min-w-0 items-start gap-2 rounded-md px-1.5 py-1 text-ui [&>svg]:mt-0.5"
+        className="flex min-w-0 items-start gap-2 rounded-row px-1.5 py-1 text-ui [&>svg]:mt-0.5"
       >
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-2">

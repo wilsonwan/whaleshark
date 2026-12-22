@@ -1,4 +1,5 @@
-import { storedChoice } from "../ui/stored-choice";
+import { savedSettings } from "@whaleshark/protocol";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import type { Fields, Tab } from "./navigation";
 
 export const showLabels = {
@@ -9,17 +10,12 @@ export const showLabels = {
 };
 export type Show = keyof typeof showLabels;
 
-const choices = {
-  pullRequests: storedChoice("whaleshark.forgeShow.pullRequests", [
-    "needs-review",
-    "mine",
-    "assigned",
-    "everything",
-  ]),
-  issues: storedChoice("whaleshark.forgeShow.issues", ["assigned", "mine", "everything"]),
+const shows = {
+  pullRequests: savedSettings["forge.pullRequests"],
+  issues: savedSettings["forge.issues"],
 };
-type Listed = keyof typeof choices;
-const listed = (tab: Tab): tab is Listed => tab in choices;
+type Listed = keyof typeof shows;
+const listed = (tab: Tab): tab is Listed => tab in shows;
 
 const people = ["review", "author", "assignee"] as const;
 const showFields: Record<Show, Fields> = {
@@ -29,12 +25,8 @@ const showFields: Record<Show, Fields> = {
   everything: {},
 };
 
-export function showsFor(tab: Tab): Show[] {
-  return tab === "pullRequests"
-    ? ["needs-review", "mine", "assigned", "everything"]
-    : tab === "issues"
-      ? ["assigned", "mine", "everything"]
-      : [];
+export function showsFor(tab: Tab): readonly Show[] {
+  return listed(tab) ? shows[tab].values : [];
 }
 
 /** The choice the fields amount to, or undefined when the filters ask for someone else. */
@@ -57,11 +49,11 @@ export function withShow(fields: Fields, show: Show): Fields {
 
 export function rememberShow(tab: Tab, show: Show) {
   if (!listed(tab)) return;
-  const choice = choices[tab] as { set: (value: Show) => void };
-  if (showsFor(tab).includes(show)) choice.set(show);
+  const allowed = shows[tab].read(show);
+  if (allowed) writeSavedSetting(`forge.${tab}`, allowed);
 }
 
 export function defaultFields(tab: Tab): Fields {
   if (!listed(tab)) return {};
-  return withShow({ state: "open", sort: "updated" }, choices[tab].read());
+  return withShow({ state: "open", sort: "updated" }, readSavedSetting(`forge.${tab}`));
 }

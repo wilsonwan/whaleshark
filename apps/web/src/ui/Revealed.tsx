@@ -29,7 +29,7 @@ function HiddenMark({ character }: { character: string }) {
   return (
     <span
       data-hidden-character={codePointName(character)}
-      className="inline-block rounded-sm bg-surface-2 px-0.5 font-code text-muted [unicode-bidi:isolate] before:content-[attr(data-hidden-character)]"
+      className="inline-block rounded-mark bg-fill-strong px-0.5 font-code text-muted [unicode-bidi:isolate] before:content-[attr(data-hidden-character)]"
     >
       {character}
     </span>

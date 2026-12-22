@@ -1,4 +1,3 @@
-import { useFetchBeforeWorktree } from "../worktrees/fetch-before-start";
 import { useEffect, useMemo } from "react";
 import { machineOf } from "../composer/drafts";
 import { plainText } from "../git/paths";
@@ -9,6 +8,7 @@ import { Checkbox } from "../ui/Checkbox";
 import { BasePicker, BasesStatus, basesFailure, useBases } from "../worktrees/Bases";
 
 import { remember, useMemory, type WorktreeChoice } from "./memory";
+import { useSavedSetting } from "../saved-settings/store";
 
 export function offered(bases: Bases, base: Base) {
   if (base.kind === "current") return bases.current.commit !== null;
@@ -65,7 +65,7 @@ export function useWorktreeChoice(
   const checked = choice?.checked ?? byDefault ?? false;
   const selected =
     choice?.base && bases && offered(bases, choice.base) ? choice.base : bases?.default;
-  const fetchBeforeWorktree = useFetchBeforeWorktree();
+  const [fetchBeforeWorktree] = useSavedSetting("newSession.fetchFirst");
   const base = selected?.kind === "remote" ? { ...selected, fetch: fetchBeforeWorktree } : selected;
   const worktree = checked && base ? { base } : undefined;
   const error = worktree && startFailure(worktree);

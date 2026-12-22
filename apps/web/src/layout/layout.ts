@@ -1,9 +1,15 @@
+import { savedSettings, type SavedSettingName } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
+import { readSavedSetting, watchSavedSettings, writeSavedSetting } from "../saved-settings/store";
 
-export const sidebarWidths = { default: 296, min: 220 } as const;
+const limitsOf = ({ initial, min }: { initial: number; min: number }) => ({
+  default: initial,
+  min,
+});
+export const sidebarWidths = limitsOf(savedSettings["sidebar.width"]);
 export const centreMinWidth = 400;
-export const toolsWidths = { default: 680, min: 320 } as const;
-export const bottomHeights = { default: 240, min: 120 } as const;
+export const toolsWidths = limitsOf(savedSettings["tools.width"]);
+export const bottomHeights = limitsOf(savedSettings["bottom.height"]);
 export const aboveBottomMinHeight = 200;
 /** How far a resize handle moves for one arrow key. */
 export const handleStep = 16;
@@ -11,16 +17,20 @@ export const handleStep = 16;
 export const drawers = ["snoozed", "archived"] as const;
 export type Drawer = (typeof drawers)[number];
 
-export interface LayoutState {
+/** The panes a window shows. The next window starts with those of the last change. */
+export interface OpenPanes {
   sidebar: boolean;
-  sidebarWidth: number;
   tools: boolean;
   bottom: boolean;
+  drawer: Drawer | null;
+}
+
+export interface LayoutState extends OpenPanes {
+  sidebarWidth: number;
   /** The width the user left the tools pane at. */
   toolsWidth: number;
   /** The height the user left the bottom pane at. */
   bottomHeight: number;
-  drawer: Drawer | null;
 }
 
 export interface WindowSize {
@@ -39,6 +49,13 @@ export const defaultLayout: LayoutState = Object.freeze({
 });
 
 export const layoutStorageKey = "whaleshark.layout";
+
+const sizeNames = [
+  "sidebar.width",
+  "tools.width",
+  "bottom.height",
+] as const satisfies readonly SavedSettingName[];
+type SizeName = (typeof sizeNames)[number];
 
 export function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), Math.max(min, max));
@@ -113,58 +130,65 @@ export function withTools(state: LayoutState, shown: boolean, window: WindowSize
   return { ...state, tools: shown, sidebar: hideSidebar ? false : state.sidebar };
 }
 
-function size(value: unknown, fallback: number, min: number) {
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-  return Math.max(Math.round(value), min);
-}
-
 function flag(value: unknown, fallback: boolean) {
   return typeof value === "boolean" ? value : fallback;
 }
 
-/** Reads a stored layout. Anything missing or malformed falls back to its default. */
-export function parseLayout(raw: string | null | undefined): LayoutState {
-  let stored: unknown;
+function fieldsOf(raw: string | null): Record<string, unknown> {
   try {
-    stored = raw ? JSON.parse(raw) : undefined;
+    const stored: unknown = JSON.parse(raw ?? "null");
+    return typeof stored === "object" && stored !== null ? { ...stored } : {};
   } catch {
-    stored = undefined;
+    return {};
   }
-  const record: Record<string, unknown> =
-    typeof stored === "object" && stored !== null ? (stored as Record<string, unknown>) : {};
+}
+
+/** Reads the stored panes. Anything missing or malformed falls back to its default. */
+export function parsePanes(raw: string | null): OpenPanes {
+  const { sidebar, tools, bottom, drawer } = fieldsOf(raw);
   return {
-    sidebar: flag(record.sidebar, defaultLayout.sidebar),
-    tools: flag(record.tools, defaultLayout.tools),
-    bottom: flag(record.bottom, defaultLayout.bottom),
-    sidebarWidth: size(record.sidebarWidth, defaultLayout.sidebarWidth, sidebarWidths.min),
-    toolsWidth: size(record.toolsWidth, defaultLayout.toolsWidth, toolsWidths.min),
-    bottomHeight: size(record.bottomHeight, defaultLayout.bottomHeight, bottomHeights.min),
-    drawer: drawers.find((drawer) => drawer === record.drawer) ?? null,
+    sidebar: flag(sidebar, defaultLayout.sidebar),
+    tools: flag(tools, defaultLayout.tools),
+    bottom: flag(bottom, defaultLayout.bottom),
+    drawer: drawers.find((known) => known === drawer) ?? null,
   };
 }
 
-function storage(): Storage | undefined {
+function storedPanes(): string | null {
   try {
-    return globalThis.localStorage ?? undefined;
+    return localStorage.getItem(layoutStorageKey);
   } catch {
-    return undefined;
+    return null;
   }
 }
 
-function load(): LayoutState {
+function savedSizes() {
+  return {
+    sidebarWidth: readSavedSetting("sidebar.width"),
+    toolsWidth: readSavedSetting("tools.width"),
+    bottomHeight: readSavedSetting("bottom.height"),
+  };
+}
+
+function saveSize(name: SizeName, size: number) {
+  if (size !== readSavedSetting(name)) writeSavedSetting(name, size);
+}
+
+/** An earlier version keeps the sizes under the same key, so what else is stored there stays. */
+function savePanes({ sidebar, tools, bottom, drawer }: OpenPanes) {
+  const panes = { ...fieldsOf(storedPanes()), sidebar, tools, bottom, drawer };
   try {
-    return parseLayout(storage()?.getItem(layoutStorageKey));
+    localStorage.setItem(layoutStorageKey, JSON.stringify(panes));
   } catch {
-    return { ...defaultLayout };
+    return;
   }
 }
 
 function save(state: LayoutState) {
-  try {
-    storage()?.setItem(layoutStorageKey, JSON.stringify(state));
-  } catch {
-    return;
-  }
+  savePanes(state);
+  saveSize("sidebar.width", state.sidebarWidth);
+  saveSize("tools.width", state.toolsWidth);
+  saveSize("bottom.height", state.bottomHeight);
 }
 
 function currentWindowSize(): WindowSize {
@@ -178,7 +202,7 @@ export interface LayoutSnapshot {
 
 let snapshot: LayoutSnapshot = { state: { ...defaultLayout }, window: { width: 0, height: 0 } };
 const listeners = new Set<() => void>();
-let detachResize: (() => void) | undefined;
+let detach: (() => void) | undefined;
 
 function publish(next: LayoutSnapshot) {
   snapshot = next;
@@ -204,16 +228,25 @@ function onResize() {
   publish({ state, window });
 }
 
-/** Restores the stored layout and follows the window's size. Call it once, before the first render. */
+function followSizes() {
+  const state = { ...snapshot.state, ...savedSizes() };
+  if (!same(state, snapshot.state)) publish({ ...snapshot, state });
+}
+
+/** Restores the stored layout and follows the window's size and the saved sizes. Call it once, before the first render. */
 export function initLayout() {
-  detachResize?.();
+  detach?.();
   const window = currentWindowSize();
-  const stored = load();
+  const stored = { ...parsePanes(storedPanes()), ...savedSizes() };
   const state = fitLayout(stored, window);
   if (state !== stored) save(state);
   snapshot = { state, window };
   globalThis.addEventListener?.("resize", onResize);
-  detachResize = () => globalThis.removeEventListener?.("resize", onResize);
+  const stopSizes = watchSavedSettings(sizeNames, followSizes);
+  detach = () => {
+    globalThis.removeEventListener?.("resize", onResize);
+    stopSizes();
+  };
 }
 
 export function getLayout(): LayoutSnapshot {

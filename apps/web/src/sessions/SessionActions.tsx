@@ -39,8 +39,8 @@ export function SessionActions({
       {enabled && mounted && (
         <div
           className={
-            "quick-actions absolute top-1 right-1.5 hidden h-7 items-center rounded-md text-meta text-muted [&_svg]:size-3.5 " +
-            (active ? "bg-active" : "bg-hover")
+            "quick-actions absolute top-1 right-1.5 hidden h-7 items-center rounded-row text-meta text-muted [&_svg]:size-3.5 " +
+            (active ? "bg-chosen" : "bg-hover")
           }
         >
           <Menu
@@ -50,7 +50,7 @@ export function SessionActions({
             trigger={
               <button
                 type="button"
-                className="grid h-7 w-[22px] place-items-center rounded-md hover:bg-surface-2 hover:text-primary"
+                className="grid h-7 w-[22px] place-items-center rounded-row hover:bg-fill-strong hover:text-primary"
                 aria-label="Snooze"
                 title="Snooze"
                 disabled={busy}
@@ -71,7 +71,7 @@ export function SessionActions({
           </Menu>
           <button
             type="button"
-            className="flex h-7 items-center gap-1 rounded-md px-1 hover:bg-surface-2 hover:text-primary disabled:opacity-45"
+            className="flex h-7 items-center gap-1 rounded-row px-1 hover:bg-fill-strong hover:text-primary disabled:opacity-45"
             disabled={busy || !canArchive}
             title={canArchive ? undefined : "Wait for the session to finish before archiving"}
             onClick={archive}

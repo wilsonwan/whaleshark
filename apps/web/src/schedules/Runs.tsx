@@ -93,7 +93,7 @@ export function Runs({
   return (
     <section
       aria-label="Run history"
-      className="min-w-0 flex-[1_1_18rem] overflow-y-auto rounded-lg bg-surface p-2"
+      className="min-w-0 flex-[1_1_18rem] overflow-y-auto rounded-card bg-fill p-2"
     >
       <h2 className="truncate px-2 py-1.5 font-medium">
         Runs
@@ -108,7 +108,7 @@ export function Runs({
         <div
           key={run.id}
           className={
-            " rounded-md px-2 py-1.5 text-small wrap-anywhere hover:bg-hover " +
+            " rounded-row px-2 py-1.5 text-small wrap-anywhere hover:bg-hover " +
             (run.outcome === "no-work" ? "text-subtle" : "")
           }
         >

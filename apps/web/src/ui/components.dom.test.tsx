@@ -8,7 +8,9 @@ import { Dialog, DialogClose } from "./Dialog";
 import { IconButton } from "./IconButton";
 import { Input } from "./Input";
 import { Menu, MenuCheckboxItem, MenuItem, MenuSeparator } from "./Menu";
+import { NeedsYouCard } from "./NeedsYouCard";
 import { RadioGroup } from "./RadioGroup";
+import { Row } from "./Row";
 import { ScrollArea } from "./ScrollArea";
 import { SegmentedControl } from "./SegmentedControl";
 import { Select as SearchSelect } from "./SearchSelect";
@@ -400,5 +402,67 @@ describe("Scroll area", () => {
     expect(screen.getAllByRole("region").map((region) => region.textContent)).toEqual(["Rows"]);
     expect(screen.getByRole("region", { name: "Sessions" })).toBeTruthy();
     expect(document.querySelectorAll("[aria-label]")).toHaveLength(1);
+  });
+});
+
+describe("Row", () => {
+  test("is one button named by its title, and a control at its end works apart from it", async () => {
+    const open = vi.fn();
+    const archive = vi.fn();
+    const user = setup(
+      <Row
+        title="Fix the test"
+        detail="Wants to push"
+        chosen
+        onClick={open}
+        end={<IconButton label="Archive" icon={<Settings />} onClick={archive} />}
+      />,
+    );
+    const row = screen.getByRole("button", { name: "Fix the test", current: true });
+    expect(row.getAttribute("aria-describedby")).toBe(screen.getByText("Wants to push").id);
+    await user.click(screen.getByRole("button", { name: "Archive" }));
+    expect(archive).toHaveBeenCalledOnce();
+    expect(open).not.toHaveBeenCalled();
+    await user.click(row);
+    expect(open).toHaveBeenCalledOnce();
+  });
+
+  test("is no button without an action, and does nothing when disabled", async () => {
+    const open = vi.fn();
+    const user = setup(
+      <>
+        <Row title="Only shown" />
+        <Row title="Off" disabled onClick={open} />
+      </>,
+    );
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Off" }));
+    expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe("NeedsYouCard", () => {
+  test("folds to its title from the keyboard and keeps what was typed", async () => {
+    const folded = vi.fn();
+    const user = setup(
+      <NeedsYouCard
+        icon={<Settings />}
+        title="Which name?"
+        actions={<Button>Send</Button>}
+        onOpenChange={folded}
+      >
+        <Input aria-label="Name" />
+      </NeedsYouCard>,
+    );
+    expect(screen.getByRole("region", { name: "Which name?" })).toBeTruthy();
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "basket");
+    const title = screen.getByRole("button", { name: "Which name?", expanded: true });
+    title.focus();
+    await user.keyboard("{Enter}");
+    expect(folded).toHaveBeenLastCalledWith(false);
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("textbox", { name: "Name" })).toHaveProperty("value", "basket");
   });
 });

@@ -58,7 +58,7 @@ export function DictationBar({ bar, dismiss }: { bar?: Bar; dismiss: () => void 
       {bar && (
         <section
           aria-label="Dictation"
-          className="flex flex-col gap-1 rounded-md border border-line bg-elevated px-3 py-1.5 text-small"
+          className="flex flex-col gap-1 rounded-card bg-fill px-3 py-1.5 text-small"
         >
           <div className="flex items-center gap-2">
             <span

@@ -1,3 +1,4 @@
+import { writeSavedSetting } from "../saved-settings/store";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi, beforeEach, describe } from "vite-plus/test";
 import { resetOverlays } from "../shell/overlays";
@@ -31,7 +32,6 @@ import {
   sessionEntity,
   machine as machineEntity,
 } from "../test/server";
-import { chooseSpeechMachine } from "../dictation/place";
 import { createWorkspace } from "./workspace";
 import { type Entity } from "@whaleshark/protocol";
 import { type Desktop } from "../desktop/desktop";
@@ -58,7 +58,7 @@ async function search(user: ReturnType<typeof renderApp>["user"], query: string)
 }
 
 test("the palette limits the sidebar to one connection without leaving a conversation or moving its recording, and the sidebar ends it", async () => {
-  chooseSpeechMachine(build);
+  writeSavedSetting("dictation.computer", build);
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
   await machinesConnected(workspace.source, 2);

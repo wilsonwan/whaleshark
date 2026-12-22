@@ -129,7 +129,7 @@ function Excerpt({ job }: { job: string }) {
   return (
     <pre
       aria-label="End of the log"
-      className="ml-5.5 max-h-48 overflow-auto rounded-md bg-surface-2 px-3 py-2 font-code text-code"
+      className="ml-5.5 max-h-48 overflow-auto rounded-row bg-fill-strong px-3 py-2 font-code text-code"
     >
       {lines.map((line) => (
         <div key={line.line} className="flex gap-3">
@@ -329,7 +329,7 @@ export function StatusCard({
     <div
       aria-label="Status"
       role="group"
-      className="flex flex-col divide-y divide-line rounded-lg border border-line bg-surface"
+      className="flex flex-col divide-y divide-line rounded-card bg-fill"
     >
       <Checks checks={pull.checks} repository={repository} />
       <Review pull={pull} asked={asked} />

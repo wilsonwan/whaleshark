@@ -110,8 +110,8 @@ export function ConnectionHelp({
             key={step.id}
             aria-label={`${step.label}: ${outcomeNames[step.state.outcome]}`}
             className={cx(
-              "flex gap-2.5 rounded-md px-2 py-1.5",
-              step.state.outcome === "failed" && "bg-surface-2",
+              "flex gap-2.5 rounded-row px-2 py-1.5",
+              step.state.outcome === "failed" && "bg-fill-strong",
             )}
           >
             <span aria-hidden className="mt-0.5 flex shrink-0 [&_svg]:size-4">

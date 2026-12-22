@@ -58,8 +58,8 @@ export function NextRequest({
         if (opened.current) onOpen?.();
       }}
       className={cx(
-        "group flex min-w-0 shrink-0 items-center gap-1.5 rounded-md bg-appr text-small font-medium text-appr-badge-fg transition-colors select-none",
-        "hover:bg-appr-badge active:inset-ring active:inset-ring-appr-border",
+        "group flex min-w-0 shrink-0 items-center gap-1.5 rounded-row bg-appr-badge text-small font-medium text-appr-badge-fg transition-colors select-none",
+        "hover:inset-ring active:inset-ring inset-ring-appr-border",
         compact ? "h-7 px-1.5" : "mx-(--sidebar-inset) mb-1.5 h-(--sidebar-row) px-(--sidebar-pad)",
       )}
     >
@@ -68,10 +68,7 @@ export function NextRequest({
         className={cx("shrink-0", compact ? "size-4" : "me-1 size-(--sidebar-icon)")}
       />
       <span className={cx("truncate", compact && "@max-[760px]:hidden")}>Next request</span>
-      <span
-        id={countId}
-        className="ml-auto min-w-4 shrink-0 rounded-full bg-appr-badge px-1.5 text-meta"
-      >
+      <span id={countId} className="ml-auto min-w-4 shrink-0 rounded-full px-1.5 text-meta">
         {total} <span className="sr-only">{description}</span>
       </span>
       {!compact && (

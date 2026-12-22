@@ -44,7 +44,7 @@ export function Jobs({ session }: { session: string }) {
           <Elapsed start={t.createdAt} />
           <button
             type="button"
-            className="flex items-center gap-1 rounded px-1.5 py-1 hover:bg-hover hover:text-error"
+            className="flex items-center gap-1 rounded-mark px-1.5 py-1 hover:bg-hover hover:text-error"
             aria-label={"Stop " + t.job}
             onClick={() => void list.close(t, true)}
           >

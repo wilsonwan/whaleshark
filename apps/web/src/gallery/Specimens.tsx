@@ -14,7 +14,7 @@ import {
   Sun,
   Trash2,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
@@ -23,8 +23,13 @@ import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { KeyHint } from "../ui/KeyHint";
 import { Menu, MenuCheckboxItem, MenuGroup, MenuItem, MenuSeparator } from "../ui/Menu";
+import { NeedsYouCard } from "../ui/NeedsYouCard";
+import { Popover } from "../ui/Popover";
 import { RadioGroup } from "../ui/RadioGroup";
+import { Row } from "../ui/Row";
 import { ScrollArea } from "../ui/ScrollArea";
+import { Select as SearchSelect } from "../ui/SearchSelect";
+import { SectionHeading } from "../ui/SectionHeading";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Select } from "../ui/Select";
 import { Switch } from "../ui/Switch";
@@ -39,6 +44,7 @@ export const componentNames = [
   "Icon button",
   "Input",
   "Select",
+  "Search select",
   "Checkbox",
   "Radio group",
   "Switch",
@@ -46,10 +52,14 @@ export const componentNames = [
   "Tabs",
   "Tooltip",
   "Menu",
+  "Popover",
   "Dialog",
   "Badge",
   "Key hint",
   "Scroll area",
+  "Row",
+  "Section heading",
+  "Card that needs the owner",
 ] as const;
 
 type ComponentName = (typeof componentNames)[number];
@@ -59,7 +69,7 @@ function Specimen({ name, children }: { name: ComponentName; children: ReactNode
   return (
     <section
       aria-labelledby={id}
-      className="flex flex-col gap-4 rounded-lg border border-line bg-canvas p-4"
+      className="flex flex-col gap-4 rounded-sheet border border-line bg-sheet p-4"
     >
       <h3 id={id} className="text-ui font-semibold">
         {name}
@@ -127,6 +137,16 @@ export function Specimens() {
         <Example label="Default">
           <Button>Commit</Button>
           <Button variant="primary">Update PR</Button>
+          <Button variant="danger">Delete</Button>
+        </Example>
+        <Example label="Small">
+          <Button size="small">Commit</Button>
+          <Button size="small" variant="primary" icon={<Check />}>
+            Update PR
+          </Button>
+          <Button size="small" variant="danger">
+            Delete
+          </Button>
         </Example>
         <Example label="With icon">
           <Button icon={<Plus />}>New session</Button>
@@ -138,6 +158,9 @@ export function Specimens() {
           <Button disabled>Commit</Button>
           <Button variant="primary" disabled>
             Update PR
+          </Button>
+          <Button variant="danger" disabled>
+            Delete
           </Button>
         </Example>
         <Example label="Long label">
@@ -152,9 +175,9 @@ export function Specimens() {
           <IconButton label="Settings" icon={<Settings />} />
           <IconButton label="New folder" icon={<FolderPlus />} />
         </Example>
-        <Example label="Bordered">
-          <IconButton variant="bordered" label="Edit" icon={<Pencil />} />
-          <IconButton variant="bordered" label="Copy" icon={<Copy />} />
+        <Example label="Filled">
+          <IconButton variant="filled" label="Edit" icon={<Pencil />} />
+          <IconButton variant="filled" label="Copy" icon={<Copy />} />
         </Example>
         <Example label="Pressed and not pressed">
           <IconButton label="Sidebar" icon={<PanelLeft />} defaultPressed />
@@ -162,7 +185,7 @@ export function Specimens() {
         </Example>
         <Example label="Disabled">
           <IconButton label="Archive" icon={<Archive />} disabled />
-          <IconButton variant="bordered" label="Delete" icon={<Trash2 />} disabled />
+          <IconButton variant="filled" label="Delete" icon={<Trash2 />} disabled />
           <IconButton label="Sidebar" icon={<PanelLeft />} defaultPressed disabled />
         </Example>
         <Example label="Long label">
@@ -222,6 +245,33 @@ export function Specimens() {
           <Narrow>
             <Select aria-label="Long select" items={permissionItems} defaultValue="long" />
           </Narrow>
+        </Example>
+      </Specimen>
+
+      <Specimen name="Search select">
+        <Example label="Selected">
+          <div className="w-52">
+            <SearchSelect aria-label="Search fonts" items={fontItems} defaultValue="geist" />
+          </div>
+        </Example>
+        <Example label="Placeholder">
+          <div className="w-52">
+            <SearchSelect
+              aria-label="Search modes"
+              items={permissionItems}
+              placeholder="Choose a mode"
+            />
+          </div>
+        </Example>
+        <Example label="Disabled">
+          <div className="w-52">
+            <SearchSelect
+              aria-label="Disabled search select"
+              items={fontItems}
+              defaultValue="inter"
+              disabled
+            />
+          </div>
         </Example>
       </Specimen>
 
@@ -285,6 +335,9 @@ export function Specimens() {
         <Example label="Off and on">
           <Switch label="Clean-up by model" />
           <Switch label="Automatic sweep" defaultChecked />
+        </Example>
+        <Example label="Mixed">
+          <Switch label="Several values" mixed />
         </Example>
         <Example label="Disabled">
           <Switch label="Off" disabled />
@@ -384,7 +437,7 @@ export function Specimens() {
           </Tooltip>
         </Example>
         <Example label="On an icon button">
-          <IconButton variant="bordered" label="Open settings" icon={<Settings />} />
+          <IconButton variant="filled" label="Open settings" icon={<Settings />} />
         </Example>
         <Example label="Long label">
           <Tooltip content={longLabel}>
@@ -418,6 +471,12 @@ export function Specimens() {
           <Menu trigger={<Button disabled>Session</Button>}>
             <MenuItem>Rename</MenuItem>
           </Menu>
+        </Example>
+      </Specimen>
+
+      <Specimen name="Popover">
+        <Example label="Default">
+          <PopoverSample />
         </Example>
       </Specimen>
 
@@ -486,15 +545,12 @@ export function Specimens() {
 
       <Specimen name="Scroll area">
         <Example label="Vertical">
-          <ScrollArea
-            aria-label="Sessions"
-            className="h-48 w-72 rounded-lg border border-line bg-surface"
-          >
+          <ScrollArea aria-label="Sessions" className="h-48 w-72 rounded-card bg-fill">
             <ul className="flex flex-col p-1">
               {sessions.map((session) => (
                 <li
                   key={session}
-                  className="truncate rounded-sm px-2 py-1.5 text-ui hover:bg-hover"
+                  className="truncate rounded-mark px-2 py-1.5 text-ui hover:bg-hover"
                 >
                   {session}
                 </li>
@@ -503,14 +559,111 @@ export function Specimens() {
           </ScrollArea>
         </Example>
       </Specimen>
+
+      <Specimen name="Row">
+        <Example label="Pressable, chosen and disabled">
+          <div className="w-80 max-w-full">
+            <Row icon={<GitBranch />} title="Load pictures as you scroll" onClick={noop} />
+            <Row
+              icon={<GitBranch />}
+              title="Speed up the order list"
+              detail="#90 · shop-api"
+              end="5h"
+              chosen
+              onClick={noop}
+            />
+            <Row icon={<GitBranch />} title="Rename the basket" disabled onClick={noop} />
+          </div>
+        </Example>
+        <Example label="With a control">
+          <div className="w-80 max-w-full">
+            <Row
+              title="Fast mode"
+              detail="Quicker answers"
+              end={<Switch aria-label="Fast mode" />}
+            />
+            <Row
+              title={longLabel}
+              detail={longLabel}
+              end={<IconButton label="Archive the row" icon={<Archive />} />}
+              onClick={noop}
+            />
+          </div>
+        </Example>
+        <Example label="On the window's background">
+          <div className="w-80 max-w-full rounded-card bg-window p-2">
+            <Row title="Fix the flaky sign-in test" detail="Wants to run git push" onClick={noop} />
+            <Row title="Add order export" detail="Making exports stream" chosen onClick={noop} />
+          </div>
+        </Example>
+      </Specimen>
+
+      <Specimen name="Section heading">
+        <Example label="Plain, and with something at the end">
+          <div className="w-80 max-w-full">
+            <SectionHeading level={4}>Needs you</SectionHeading>
+            <SectionHeading level={4} end="6">
+              Yours
+            </SectionHeading>
+            <SectionHeading level={4}>{longLabel}</SectionHeading>
+          </div>
+        </Example>
+      </Specimen>
+
+      <Specimen name="Card that needs the owner">
+        <Example label="Open">
+          <CommandCard title="Run this command?" />
+        </Example>
+        <Example label="Folded">
+          <CommandCard title="Run this other command?" defaultOpen={false} />
+        </Example>
+        <Example label="Long title">
+          <CommandCard title={longLabel} />
+        </Example>
+      </Specimen>
     </div>
   );
 }
 
 function PanelText({ children }: { children: ReactNode }) {
+  return <p className="rounded-row bg-fill px-3 py-2 font-code text-code text-muted">{children}</p>;
+}
+
+function noop() {}
+
+function PopoverSample() {
+  const [open, setOpen] = useState(false);
   return (
-    <p className="rounded-md border border-line bg-surface px-3 py-2 font-code text-code text-muted">
-      {children}
-    </p>
+    <Popover
+      trigger={<Button>Open popover</Button>}
+      label="Clean-up"
+      open={open}
+      onOpenChange={setOpen}
+    >
+      <Switch label="Automatic sweep" />
+      <p className="text-small text-muted">Merged worktrees are removed after a week.</p>
+    </Popover>
+  );
+}
+
+function CommandCard({ title, defaultOpen }: { title: string; defaultOpen?: boolean }) {
+  return (
+    <NeedsYouCard
+      className="w-110"
+      icon={<SquareTerminal />}
+      title={title}
+      defaultOpen={defaultOpen}
+      actions={
+        <>
+          <Button>Deny</Button>
+          <Button variant="primary">Allow once</Button>
+        </>
+      }
+    >
+      <pre className="rounded-row bg-control px-3 py-2 font-code text-code whitespace-pre-wrap">
+        git push -u origin fix-sign-in-test
+      </pre>
+      <p className="text-small text-muted">Push the branch so the PR can be opened</p>
+    </NeedsYouCard>
   );
 }

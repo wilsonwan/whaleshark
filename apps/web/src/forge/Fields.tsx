@@ -11,6 +11,7 @@ import { filterFor } from "./Filters";
 import { repositoryKey } from "./navigation";
 import { useRead } from "./reads";
 import type { Reply } from "./source";
+import { cx, fieldLook } from "../ui/classes";
 
 function Remaining({ text, limit }: { text: string; limit: number }) {
   const left = limit - Array.from(text).length;
@@ -194,7 +195,7 @@ export function BodyField({
           <label>
             {label}
             <textarea
-              className="w-full rounded-md border border-line bg-elevated p-2"
+              className={cx(fieldLook, "w-full px-3 py-2")}
               rows={5}
               aria-label={label}
               readOnly={readOnly}

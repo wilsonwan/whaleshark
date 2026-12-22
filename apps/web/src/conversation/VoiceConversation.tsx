@@ -5,7 +5,7 @@ import { localMachine } from "../desktop/server";
 import { unavailableLines } from "../dictation/display";
 import { useSpeechTarget, type SpeechEngine, type SpeechTarget } from "../dictation/place";
 import { useDictationSource, type DictationSource } from "../dictation/source";
-import { useReadAloudChoice } from "../read-aloud/choice";
+import { useSavedSetting } from "../saved-settings/store";
 import { useReadAloud } from "../read-aloud/context";
 import { useVoiceReady } from "../read-aloud/ReadAloudButton";
 import { agentRunning } from "../sessions/current";
@@ -124,8 +124,8 @@ export function ConversationButton({ session }: { session: Session }) {
   const source = useSource();
   const speech = useSpeechTarget(source.machineId ?? localMachine);
   const tools = useReadAloud();
-  const choice = useReadAloudChoice();
-  const voiceReady = useVoiceReady(tools?.sourceFor(choice.from), choice.from);
+  const [from] = useSavedSetting("readAloud.from");
+  const voiceReady = useVoiceReady(tools?.sourceFor(from), from);
   if (!tools) return null;
   return (
     <IconButton
@@ -372,7 +372,7 @@ function Panel({
       ref={panel}
       aria-label="Voice conversation"
       data-phase={state.ended ? "ended" : state.paused ? "paused" : state.phase}
-      className="flex items-center gap-2 rounded-md border border-line bg-elevated px-3 py-1 text-small"
+      className="flex items-center gap-2 rounded-card bg-fill px-3 py-1 text-small"
     >
       <span aria-live="polite" className="flex min-w-0 flex-1 items-center gap-2">
         <span className="shrink-0 font-medium">{label}</span>

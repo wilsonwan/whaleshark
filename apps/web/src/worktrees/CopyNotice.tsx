@@ -26,7 +26,7 @@ export function CopyReport({ copied, dismiss }: { copied: Copied; dismiss?: () =
   return (
     <div
       aria-live="polite"
-      className="mb-2 max-h-40 overflow-auto rounded-md border border-line p-2 text-small wrap-anywhere"
+      className="mb-2 max-h-40 overflow-auto rounded-row border border-line p-2 text-small wrap-anywhere"
     >
       <div className="flex items-center justify-between gap-2">
         <p>

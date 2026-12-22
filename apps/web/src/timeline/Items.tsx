@@ -66,7 +66,7 @@ function UserMessageView({ item, now }: { item: UserMessage; now: number }) {
       aria-label={automatic ?? (sender ? `Message from ${sender.name}` : "You")}
       className="group flex flex-col items-end gap-1"
     >
-      <div className="max-w-[85%] min-w-0 rounded-2xl bg-user-msg px-3.5 py-2.5">
+      <div className="max-w-[85%] min-w-0 rounded-card bg-user-msg px-3.5 py-2.5">
         {automatic && (
           <p className="text-meta text-muted">{scheduled ? schedule.line : automatic}</p>
         )}
@@ -114,7 +114,7 @@ function MessageMeta({ item, now }: { item: UserMessage | AgentMessage; now: num
           title="Copy message"
           aria-label={status === "copied" ? "Copied" : "Copy message"}
           onClick={() => void copy()}
-          className="rounded p-1 hover:bg-hover hover:text-primary [@media(hover:hover)]:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+          className="rounded-mark p-1 hover:bg-hover hover:text-primary [@media(hover:hover)]:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
         >
           {status === "copied" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
         </button>
@@ -127,7 +127,7 @@ function MessageMeta({ item, now }: { item: UserMessage | AgentMessage; now: num
           type="button"
           title="Quote reply"
           aria-label="Quote reply"
-          className="rounded p-1 hover:bg-hover hover:text-primary [@media(hover:hover)]:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+          className="rounded-mark p-1 hover:bg-hover hover:text-primary [@media(hover:hover)]:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
           onMouseDown={(event) => event.preventDefault()}
           onClick={(event) => {
             const article = event.currentTarget.closest("article");
@@ -258,7 +258,7 @@ export const TimelineEntry = memo(function TimelineEntry({
         <div
           role="note"
           aria-label="Session notice"
-          className="min-w-0 rounded-md border-l-2 border-line-strong bg-surface px-3 py-2"
+          className="min-w-0 rounded-row border-l-2 border-line-strong bg-fill px-3 py-2"
         >
           <Markdown text={item.text} reveal />
         </div>
@@ -276,7 +276,7 @@ export const TimelineEntry = memo(function TimelineEntry({
       data-seq={item.seq}
       data-target={target ? "" : undefined}
       className={cx(
-        "min-w-0 rounded-lg outline-2 outline-offset-4 outline-transparent transition-[outline-color] duration-(--motion-panel)",
+        "min-w-0 rounded-card outline-2 outline-offset-4 outline-transparent transition-[outline-color] duration-(--motion-panel)",
         tight && "-mt-[12px]",
         target && "outline-accent-border",
       )}

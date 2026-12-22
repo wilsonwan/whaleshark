@@ -141,9 +141,9 @@ describe("an approval", () => {
     expect(region.querySelector("pre")?.textContent).toBe(command);
     expect(buttonNames(region)).toEqual(["Deny", "Approve once", "Approve for session"]);
     const approve = within(region).getByRole("button", { name: "Approve once" });
-    expect(approve.className).toContain("bg-btn-primary");
+    expect(approve.className).toContain("bg-accent");
     expect(within(region).getByRole("button", { name: "Deny" }).className).not.toContain(
-      "bg-btn-primary",
+      "bg-accent",
     );
     await user.click(within(region).getByRole("button", { name: "Approve for session" }));
     expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "approval", choice: "always" });
@@ -228,7 +228,7 @@ describe("hidden characters", () => {
       ).toBeTruthy();
       expect(buttonNames(trustRegion)).toEqual(["Trust", "Don't trust"]);
       const trustButton = within(trustRegion).getByRole("button", { name: "Trust" });
-      expect(trustButton.className).toContain("bg-btn-primary");
+      expect(trustButton.className).toContain("bg-accent");
       await trust.user.click(trustButton);
       expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "trust", trusted: true });
       cleanup();

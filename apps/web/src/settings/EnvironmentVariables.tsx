@@ -183,7 +183,7 @@ export function EnvironmentVariables({
         <form
           aria-label={draft.editing ? `Change ${draft.editing.name}` : "New variable"}
           onSubmit={(event) => void submit(event)}
-          className="flex flex-col gap-2 rounded-md border border-line p-2"
+          className="flex flex-col gap-2 rounded-row border border-line p-2"
         >
           <div className="flex flex-wrap items-end gap-2">
             <label className="flex min-w-40 flex-1 flex-col gap-1 text-small">
