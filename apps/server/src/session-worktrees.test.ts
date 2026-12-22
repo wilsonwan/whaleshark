@@ -599,6 +599,28 @@ describe("worktrees at start-up", () => {
     expect(scene.logs.filter((line) => line.includes(root))).toEqual([]);
   });
 
+  test("a roll-back that cannot read the branch keeps its record, and the next start-up deletes the branch", async () => {
+    const first = await open();
+    const made = join(root, "made");
+    const record = makeCreating(first, { folder: made, branch: "ws/made", commit: head(repo) });
+    const bin = join(root, "bin");
+    writeGitWrapper(bin, env, `case " $* " in *" refs/heads/ws/made^{commit} "*) exit 128;; esac`);
+    const failing = await open({
+      db: first.db,
+      environment: { ...env, PATH: pathWith(env, bin) },
+    });
+    await failing.recovered;
+    expect(failing.logs).toContain(
+      `Could not roll back the worktree ${record}, so it is tried again at the next start: ${errorCode.gitFailed}`,
+    );
+    expect(rows(failing, "worktrees")).toMatchObject([{ id: record, state: "creating" }]);
+    expect(branches()).toEqual(["main", "ws/made"]);
+    const scene = await open({ db: first.db });
+    await scene.recovered;
+    expect(rows(scene, "worktrees")).toEqual([]);
+    expect(branches()).toEqual(["main"]);
+  });
+
   test("a roll-back that fails at start-up is tried again at the next", async () => {
     const first = await open();
     const made = join(root, "made");
