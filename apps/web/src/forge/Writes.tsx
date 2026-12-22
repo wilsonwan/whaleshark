@@ -10,7 +10,7 @@ import { ItemEdits, Slot } from "./ItemFrame";
 import { formKey } from "./keys";
 import type { ForgeIssue } from "@whaleshark/protocol";
 import { showView } from "../history/history";
-import type { Outcome } from "../sessions/project-actions";
+import type { Outcome } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Revealed } from "../ui/Revealed";

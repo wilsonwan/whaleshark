@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { noCapabilities, type Agent } from "../sessions/data";
+import { noCapabilities, type Agent } from "../sessions";
 import { startingChoice, type AgentChoice } from "./starting";
 
 const agent = (id: string, state: Agent["state"] = "ready"): Agent => ({

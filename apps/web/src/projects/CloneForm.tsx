@@ -18,9 +18,17 @@ import { showView } from "../history/history";
 import { ready as connected } from "../sessions/merged-source";
 import { chooseTarget } from "../new-session/start";
 import { memoryFor, newSessionKey, remember, useMemory } from "../new-session/memory";
-import { checkClone, unknownClone, type Clone, type CloneInput } from "../sessions/clones";
-import { useClones, useConnection, useSource, useSourceState } from "../sessions/data";
-import type { Failure } from "../sessions/project-actions";
+import {
+  checkClone,
+  unknownClone,
+  type Clone,
+  type CloneInput,
+  useClones,
+  useConnection,
+  useSource,
+  useSourceState,
+  type Failure,
+} from "../sessions";
 import {
   closeAddProject,
   closeForNewSession,

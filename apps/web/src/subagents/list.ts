@@ -1,8 +1,13 @@
 import { useEffect, useState } from "react";
 import { agentRunning } from "../sessions/current";
-import { useSource, useSourceState, type SessionSource } from "../sessions/data";
-import { byLastActivity, type Session } from "../sessions/model";
-import { families } from "../sessions/subagents";
+import {
+  useSource,
+  useSourceState,
+  type SessionSource,
+  byLastActivity,
+  type Session,
+  families,
+} from "../sessions";
 import { openFeed, type Feed, type FeedView } from "../timeline/feed";
 import { emptyTimeline } from "../timeline/merge";
 import type { SubagentItem } from "../timeline/model";

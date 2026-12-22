@@ -1,4 +1,4 @@
-import type { Session } from "../sessions/model";
+import type { Session } from "../sessions";
 import { showToolsTab } from "../shell/tools-tab";
 import { subagentCounts, useSubagents } from "./list";
 

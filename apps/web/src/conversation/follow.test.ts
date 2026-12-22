@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import type { SessionSource } from "../sessions/data";
+import type { SessionSource } from "../sessions";
 import { session } from "../test/sessions";
 import { follow } from "./VoiceConversation";
 

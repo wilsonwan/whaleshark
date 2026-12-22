@@ -14,7 +14,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import type { Outcome } from "../sessions/project-actions";
+import type { Outcome } from "../sessions";
 
 export type Account = Result<"forge.account">;
 export type PullRequestReading = Result<"pullRequests.get"> & {

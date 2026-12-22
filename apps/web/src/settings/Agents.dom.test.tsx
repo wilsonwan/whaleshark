@@ -9,9 +9,10 @@ import {
   type Agent,
   type Model,
   type SourceState,
-} from "../sessions/data";
+  failed,
+  type Outcome,
+} from "../sessions";
 import { createMockSource, sampleSettings, type MockSource } from "../sessions/mock";
-import { failed, type Outcome } from "../sessions/project-actions";
 import { openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { liveSource, onLocal, result } from "../test/server";

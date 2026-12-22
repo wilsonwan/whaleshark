@@ -1,5 +1,5 @@
 import { openedSession } from "../sessions/current";
-import type { Session } from "../sessions/model";
+import type { Session } from "../sessions";
 
 type Command = (session: Session, run: boolean) => boolean;
 let command: Command | undefined;

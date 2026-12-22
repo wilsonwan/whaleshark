@@ -1,7 +1,7 @@
 import { writeSavedSetting } from "../saved-settings/store";
 import { FitAddon } from "@xterm/addon-fit";
 import { connectedState, fakeServer, result } from "../test/server";
-import type { ConnectionStatus } from "../sessions/data";
+import type { ConnectionStatus } from "../sessions";
 import { record } from "./test-data";
 import { tooMuchPaste } from "./input";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";

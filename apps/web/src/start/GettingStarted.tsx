@@ -12,7 +12,7 @@ import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import { canRun } from "../new-session/choose";
 import { newSessionKey } from "../composer/drafts";
 import { selectTarget } from "../new-session/memory";
-import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions/data";
+import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions";
 import { NewSessionAgentSetting } from "../settings/NewSessionAgent";
 import { SettingsGroup } from "../settings/SettingsGroup";
 import { openAddProject } from "../shell/overlays";

@@ -2,7 +2,7 @@ import { TriangleAlert } from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { plainText } from "../git/paths";
 import { inSentence, useNoticeMachine } from "../machines/name";
-import { useConnection } from "../sessions/data";
+import { useConnection } from "../sessions";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import type { Place, Visual, Visuals } from "./visuals";

@@ -6,7 +6,7 @@ import {
   wordListMethods,
   type WordListTerm,
 } from "@whaleshark/protocol";
-import { failed, ok, type Outcome } from "../sessions/project-actions";
+import { failed, ok, type Outcome } from "../sessions";
 import type { DictationSource } from "./source";
 import { wordListCache } from "./word-list-cache";
 

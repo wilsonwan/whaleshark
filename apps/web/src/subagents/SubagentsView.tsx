@@ -1,9 +1,6 @@
 import { useMemo, useRef } from "react";
-import { useConnection, useSource } from "../sessions/data";
-import type { Session } from "../sessions/model";
-import { openSession } from "../sessions/open";
+import { useConnection, useSource, type Session, openSession, sessionTitle } from "../sessions";
 import { stateText } from "../sessions/SessionRow";
-import { sessionTitle } from "../sessions/subagents";
 import { StopSubagent } from "../timeline/StopSubagent";
 import { SubagentLine, SubagentStopContext } from "../timeline/SubagentLine";
 import { useFeed, useSubagentStop } from "../timeline/use-feed";

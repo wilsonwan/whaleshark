@@ -6,7 +6,7 @@ import { isFavorite, useModelFavorites } from "../new-session/favorites";
 import { listAgents } from "../new-session/agents";
 import { listModels, useModelList } from "../new-session/models";
 import { openAllLimit } from "../new-session/model-sections";
-import { useSource, useSourceState, type Agent, type Model } from "../sessions/data";
+import { useSource, useSourceState, type Agent, type Model } from "../sessions";
 import { agentPreferences } from "../settings/machine-settings";
 import type { SettingState } from "../settings/setting";
 import { Badge } from "../ui/Badge";

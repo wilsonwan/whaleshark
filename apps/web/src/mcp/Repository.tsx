@@ -1,9 +1,8 @@
 import { maxMcpServers, type McpDefinition } from "@whaleshark/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
 import { inSentence } from "../machines/name";
-import { useSource, useSourceState, useConnection } from "../sessions/data";
+import { useSource, useSourceState, useConnection, type Project } from "../sessions";
 import { ready } from "../sessions/merged-source";
-import type { Project } from "../sessions/model";
 import { Button } from "../ui/Button";
 import { Actions } from "./Actions";
 import { current, markLost, useChanges } from "./changes";

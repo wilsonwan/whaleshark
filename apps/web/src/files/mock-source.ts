@@ -14,7 +14,7 @@ import {
 } from "@whaleshark/protocol";
 import { sampleGitRepositories } from "../git/sample-repositories";
 import { sampleMatches } from "../sessions/mock-inputs";
-import { failed, ok, type Failure } from "../sessions/project-actions";
+import { failed, ok, type Failure } from "../sessions";
 import { validPath, validQuery, type FileEntry, type FilesSource, type SearchLine } from "./source";
 
 type Sample =

@@ -2,7 +2,7 @@ import type { MethodName, Params, Result } from "@whaleshark/protocol";
 import { wordListCache } from "./word-list-cache";
 import { browserMicrophone } from "./microphone";
 import type { DesktopServer, ServerEventMessage, ServerState } from "../desktop/server";
-import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
+import { appFailures, failed, ok, type Outcome } from "../sessions";
 import type {
   DictationEvent,
   DictationListener,

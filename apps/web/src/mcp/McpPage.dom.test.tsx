@@ -7,9 +7,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import type { Result } from "@whaleshark/protocol";
-import { SourceProvider, type SessionSource } from "../sessions/data";
+import { SourceProvider, type SessionSource, failed, ok, type Outcome } from "../sessions";
 import { createMockSource } from "../sessions/mock";
-import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { project } from "../test/sessions";
 import { deferred } from "../test/agents";
 import { connectedState, liveSource, onLocal, result } from "../test/server";

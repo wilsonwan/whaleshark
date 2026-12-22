@@ -8,7 +8,7 @@ import {
 import { chosenModel } from "../agent-line/choices";
 import type { RequestOutcome } from "../desktop/server";
 import { useState, useSyncExternalStore } from "react";
-import type { ConnectionStatus, SessionSource } from "../sessions/data";
+import type { ConnectionStatus, SessionSource } from "../sessions";
 
 type Method = "favorites.add" | "favorites.remove";
 type Request = <M extends Method>(method: M, params: Params<M>) => Promise<RequestOutcome<M>>;

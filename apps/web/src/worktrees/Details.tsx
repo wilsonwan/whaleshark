@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { PathText } from "../git/PathText";
-import { useSource, type WorktreeDetails } from "../sessions/data";
-import type { Outcome } from "../sessions/project-actions";
+import { useSource, type WorktreeDetails, type Outcome } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 

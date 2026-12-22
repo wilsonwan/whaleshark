@@ -3,7 +3,7 @@ import type { AgentLimits, LimitWindow } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import { readOutcome } from "../desktop/server";
 import { createMockSource, sampleAgents } from "../sessions/mock";
-import { appFailures, failed, ok } from "../sessions/project-actions";
+import { appFailures, failed, ok } from "../sessions";
 import { agent, liveSource, result, sessionEntity } from "../test/server";
 import { project, session, T0 } from "../test/sessions";
 

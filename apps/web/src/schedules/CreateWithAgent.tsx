@@ -5,7 +5,7 @@ import { useListAgentsWhenShown, useOfferedAgents } from "../new-session/agents"
 import { startingProject } from "../new-session/choose";
 import { memoryFor, newMachine } from "../new-session/memory";
 import { proposalBlocked, proposeMessage, replacesMessage } from "../new-session/propose";
-import { useSource, useSourceState } from "../sessions/data";
+import { useSource, useSourceState } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Select } from "../ui/Select";

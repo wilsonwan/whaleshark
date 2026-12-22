@@ -2,7 +2,7 @@ import { forgetTarget, newMachine, returnToWritten } from "../new-session/memory
 import { dropMachineUploads } from "../composer/drafts";
 import { currentView, getHistory, showView, subscribeHistory } from "../history/history";
 import { abandonStart } from "../new-session/start";
-import type { SessionSource } from "../sessions/data";
+import type { SessionSource } from "../sessions";
 
 export function keepConversations(source: SessionSource): () => void {
   if (source.forMachine) {

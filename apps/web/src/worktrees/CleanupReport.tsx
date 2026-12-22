@@ -1,12 +1,7 @@
 import { maxTitleLength } from "@whaleshark/protocol";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
-import {
-  projectName,
-  useSourceState,
-  type CleanupPlan,
-  type CleanupResult,
-} from "../sessions/data";
+import { projectName, useSourceState, type CleanupPlan, type CleanupResult } from "../sessions";
 import { Checkbox } from "../ui/Checkbox";
 
 type Proposal = CleanupPlan["proposed"][number];

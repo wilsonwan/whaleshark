@@ -21,10 +21,10 @@ import {
   useSessionReference,
   useSource,
   useSourceState,
-} from "../sessions/data";
+  agoText,
+} from "../sessions";
 import { useMinuteClock } from "../sessions/SessionLists";
 import { states } from "../sessions/SessionRow";
-import { agoText } from "../sessions/time";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem } from "../ui/Menu";
 import { Revealed } from "../ui/Revealed";

@@ -1,5 +1,5 @@
 import { errorCode, type PullRequestSummary } from "@whaleshark/protocol";
-import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
+import { appFailures, failed, ok, type Outcome } from "../sessions";
 import {
   commit,
   createRepository,

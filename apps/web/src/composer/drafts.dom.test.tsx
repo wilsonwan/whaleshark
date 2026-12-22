@@ -1,7 +1,7 @@
 import { act, screen, within } from "@testing-library/react";
 import { pendingAttachmentKeepMs, type Attachment } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
-import { ok, type Outcome } from "../sessions/project-actions";
+import { ok, type Outcome } from "../sessions";
 import { agentWith, allCapabilities, deferred, openSession, startApp } from "../test/agents";
 import { session } from "../test/sessions";
 import { mostSavedCharacters, mostSavedDrafts, savedPlaces, uncheckedGrowth } from "./draft-store";

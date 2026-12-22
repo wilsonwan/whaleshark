@@ -1,6 +1,6 @@
 import { checkedSource, type Verify } from "./identity";
 import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
-import type { Failure, Outcome } from "../sessions/project-actions";
+import type { Failure, Outcome } from "../sessions";
 import { Problem, problemText } from "./Problem";
 import type { ForgeSource } from "./source";
 import type { ForgeView } from "./navigation";

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { currentView, getHistory } from "../history/history";
 import { updateLayout, withSidebar } from "../layout/layout";
 import type { MachinesStore } from "../machines/store";
-import { useSource } from "../sessions/data";
+import { useSource } from "../sessions";
 import type { DesktopNotifications } from "./desktop";
 import { watchNotifications } from "./watch";
 

@@ -9,7 +9,7 @@ import {
   type MachineSettings,
   type SessionSource,
   type SourceMachine,
-} from "../sessions/data";
+} from "../sessions";
 
 let choice: string | null = null;
 const listeners = new Set<() => void>();

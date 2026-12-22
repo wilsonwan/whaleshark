@@ -1,6 +1,6 @@
 import { errorCode, type Params, type Result } from "@whaleshark/protocol";
 import type { DesktopServer } from "../desktop/server";
-import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
+import { appFailures, failed, ok, type Outcome } from "../sessions";
 import { validPath, validQuery, type FilesSource } from "./source";
 
 export function createFilesServerSource(server: DesktopServer): FilesSource {

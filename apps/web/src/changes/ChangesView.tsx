@@ -18,7 +18,7 @@ import { createQueue } from "../git/queue";
 import { plainText, splitPath } from "../git/paths";
 import { useGitSource, type BaseFiles, type DiffRequest, type GitDiff } from "../git/source";
 import { shownHunks } from "../requests/model";
-import type { Session } from "../sessions/model";
+import type { Session } from "../sessions";
 import { pathInside, useSessionFolder } from "../timeline/session-folder";
 import { useEarlier, useFeed } from "../timeline/use-feed";
 import { Button } from "../ui/Button";

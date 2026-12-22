@@ -7,7 +7,7 @@ import {
   type Result,
 } from "@whaleshark/protocol";
 import type { DesktopServer } from "../desktop/server";
-import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
+import { appFailures, failed, ok, type Outcome } from "../sessions";
 
 export type Size = Pick<Terminal, "cols" | "rows">;
 export type Snapshot = Pick<Result<"terminals.attach">, "offset" | "snapshotBytes">;

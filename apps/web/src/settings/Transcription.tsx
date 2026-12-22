@@ -10,7 +10,7 @@ import { chooseSpeechUse, shownProvider, useSpeechUse } from "../dictation/place
 import { useCloudActions } from "../dictation/cloud-actions";
 import { dictationMessage, downloadPercent, providerNames } from "../dictation/display";
 import { useDictationSource, type CloudSettings } from "../dictation/source";
-import type { Outcome } from "../sessions/project-actions";
+import type { Outcome } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";

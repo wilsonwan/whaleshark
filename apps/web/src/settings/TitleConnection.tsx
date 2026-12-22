@@ -7,7 +7,7 @@ import {
 } from "@whaleshark/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { plainText } from "../git/paths";
-import type { SessionSource } from "../sessions/data";
+import type { SessionSource } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";

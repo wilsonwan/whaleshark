@@ -28,12 +28,13 @@ import {
   type SessionSource,
   projectName,
   type SourceState,
-} from "../sessions/data";
+  agoText,
+  openSession,
+  matchingSessions,
+  type SessionMatch,
+} from "../sessions";
 import { openedSession } from "../sessions/current";
-import { agoText } from "../sessions/time";
-import { openSession } from "../sessions/open";
 import { newSessionTitle, TitleText } from "../sessions/SessionRow";
-import { matchingSessions, type SessionMatch } from "../sessions/search";
 import { closePalette, focusAfterClose, useOverlays } from "../shell/overlays";
 import { Badge } from "../ui/Badge";
 import { cx } from "../ui/classes";

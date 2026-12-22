@@ -5,7 +5,7 @@ import { useContext, useLayoutEffect, useMemo, useState, useRef } from "react";
 import { ForgePicker } from "./ListParts";
 import { currentView, getHistory, replaceView, showView, viewVisit } from "../history/history";
 import { connectionSummary } from "../connection";
-import { useConnection, useSource, useSourceState, type ConnectionStatus } from "../sessions/data";
+import { useConnection, useSource, useSourceState, type ConnectionStatus } from "../sessions";
 import { ready } from "../sessions/merged-source";
 import { Revealed } from "../ui/Revealed";
 import { Select } from "../ui/SearchSelect";

@@ -1,8 +1,7 @@
 import type { ProjectRemoval } from "@whaleshark/protocol";
 import { useEffect, useRef, useState } from "react";
 import { PathText } from "../git/PathText";
-import { useSource, useSourceState } from "../sessions/data";
-import type { Project, Session } from "../sessions/model";
+import { useSource, useSourceState, type Project, type Session } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { keptLine, removalLines, sameRemoval } from "./removal";

@@ -1,6 +1,6 @@
 import { draftFor, newSessionKey, type Draft } from "../composer/drafts";
 import { showView } from "../history/history";
-import type { SessionSource } from "../sessions/data";
+import type { SessionSource } from "../sessions";
 import { getMemory, memoryFor, remember, selectTarget, type WorktreeChoice } from "./memory";
 
 /** Why the New session view cannot take another message now, or nothing when it can. */

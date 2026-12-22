@@ -9,7 +9,7 @@ import type {
 } from "@whaleshark/protocol";
 import type { DesktopServer, ServerEventMessage, ServerState } from "../desktop/server";
 import type { Reached } from "../machines/interface";
-import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
+import { appFailures, failed, ok, type Outcome } from "../sessions";
 
 export const phonesFeature = "phones";
 /** The server scans its own host keys and asks its SSH server before it answers. */

@@ -13,8 +13,10 @@ import {
   type Copied,
   type ConnectionStatus,
   type SessionSource,
-} from "../sessions/data";
-import { appFailures, expiredAttachmentText, type Failure } from "../sessions/project-actions";
+  appFailures,
+  expiredAttachmentText,
+  type Failure,
+} from "../sessions";
 import {
   readDraft,
   savedPlaces,

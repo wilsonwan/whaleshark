@@ -11,10 +11,11 @@ import {
   type ConnectionStatus,
   type MoveResult,
   type SessionSource,
-} from "../sessions/data";
-import { folderOwner, type Session } from "../sessions/model";
-import type { Failure } from "../sessions/project-actions";
-import { displayTitle } from "../sessions/title";
+  folderOwner,
+  type Session,
+  type Failure,
+  displayTitle,
+} from "../sessions";
 import { paletteInvoker } from "../shell/overlays";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";

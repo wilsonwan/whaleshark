@@ -11,7 +11,7 @@ import { chooseSpeechUse, readSpeechUse } from "../dictation/place";
 import type { UnavailableReason, DictationSource } from "../dictation/source";
 import { createWorkspace } from "../machines/workspace";
 import { deferred, done } from "../test/agents";
-import { failed, type Outcome } from "../sessions/project-actions";
+import { failed, type Outcome } from "../sessions";
 import { closeSettings, openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { hoverForTooltip } from "../test/tooltip";

@@ -1,4 +1,4 @@
-import { folderOwner, type Session } from "../sessions/model";
+import { folderOwner, type Session } from "../sessions";
 
 export type GoneWorktree = "missing" | "removed";
 

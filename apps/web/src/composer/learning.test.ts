@@ -1,5 +1,5 @@
 import { createMockDictationSource } from "../dictation/mock-source";
-import { ok } from "../sessions/project-actions";
+import { ok } from "../sessions";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { corrections, editSpans, moveSpans } from "./spans";
 import {

@@ -1,5 +1,5 @@
 import { errorCode } from "@whaleshark/protocol";
-import { failed, ok, type Failure, type Outcome } from "../sessions/project-actions";
+import { failed, ok, type Failure, type Outcome } from "../sessions";
 import { countLines, hunksBetween } from "./line-diff";
 import type {
   DiffRequest,

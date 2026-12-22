@@ -1,7 +1,7 @@
 import { commandBindings, nativeCommand } from "../commands/native";
 import { plainText } from "../git/paths";
 import { getLayout, subscribeLayout, updateLayout, withTools } from "../layout/layout";
-import type { SessionSource } from "../sessions/data";
+import type { SessionSource } from "../sessions";
 import {
   getToolsTab,
   selectToolsTab,

@@ -1,4 +1,4 @@
-import type { SessionSource } from "../sessions/data";
+import type { SessionSource } from "../sessions";
 import type { DesktopBrowser, Row, Target, View } from "./desktop";
 
 export function sampleBrowser(source: SessionSource) {

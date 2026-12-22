@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, type RefObject } from "react";
-import type { Outcome } from "../sessions/project-actions";
+import type { Outcome } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Revealed } from "../ui/Revealed";

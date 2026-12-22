@@ -2,7 +2,7 @@ import { Clock } from "lucide-react";
 import { ArrowDown, ArrowUp, Download, GitBranch, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { agentRunning } from "../sessions/current";
-import type { Session } from "../sessions/model";
+import type { Session } from "../sessions";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { ScrollArea } from "../ui/ScrollArea";

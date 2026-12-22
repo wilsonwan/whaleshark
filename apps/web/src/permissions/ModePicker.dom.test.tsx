@@ -1,10 +1,8 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { showView } from "../history/history";
-import type { Agent } from "../sessions/data";
+import { type Agent, ok, type Outcome, type Session } from "../sessions";
 import { createMockSource, sampleAgents, type MockOptions } from "../sessions/mock";
-import { ok, type Outcome } from "../sessions/project-actions";
-import type { Session } from "../sessions/model";
 import { renderApp } from "../test/app";
 import { approvalRequest } from "../test/requests";
 import {

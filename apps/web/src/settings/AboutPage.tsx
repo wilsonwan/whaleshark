@@ -7,7 +7,7 @@ import { openPage, repository } from "../help/links";
 import { openLogs, useLogsFailure } from "../help/logs";
 import { detailsText } from "../help/report";
 import { useMachineName } from "../machines/name";
-import { useConnection, useSourceState } from "../sessions/data";
+import { useConnection, useSourceState } from "../sessions";
 import { closeSettings, showSettingsPage } from "../shell/overlays";
 import { openGettingStarted } from "../start";
 import { Button } from "../ui/Button";

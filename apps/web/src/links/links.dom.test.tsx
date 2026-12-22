@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import { createMockForgeSource } from "../forge/mock-source";
 import { currentView, getHistory } from "../history/history";
 import { sampleLinks } from "../sessions/sample-links";
-import { failed } from "../sessions/project-actions";
+import { failed } from "../sessions";
 import { openSession, repositoryOf, showPullRequestTab, startGit } from "../test/git";
 import { updateLayout, withTools } from "../layout/layout";
 import { restoreRealTimers } from "../test/timers";

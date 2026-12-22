@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { terminalInputSchema } from "@whaleshark/protocol";
-import { failed, ok, type Outcome } from "../sessions/project-actions";
+import { failed, ok, type Outcome } from "../sessions";
 import { fitsPaste, inputQueue } from "./input";
 import { output } from "./output";
 import { record } from "./test-data";

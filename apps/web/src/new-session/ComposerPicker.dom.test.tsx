@@ -14,8 +14,7 @@ import { renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
 import { showView } from "../history/history";
 import { createMockSource, sampleSettings } from "../sessions/mock";
-import type { Session } from "../sessions/model";
-import { noCapabilities, type Agent, type Model } from "../sessions/data";
+import { type Session, noCapabilities, type Agent, type Model } from "../sessions";
 
 test("searches, favorites and starts with the selected model, effort, speed and permissions", async () => {
   const agents: Agent[] = ["codex", "pi", "antigravity"].map((id) => ({

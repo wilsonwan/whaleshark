@@ -24,9 +24,8 @@ import {
   type Ref,
 } from "react";
 import { flushSync } from "react-dom";
-import { useConnection, useSource } from "../sessions/data";
+import { useConnection, useSource, type Session } from "../sessions";
 import { SubagentStopContext } from "./SubagentLine";
-import type { Session } from "../sessions/model";
 import { distanceFromEnd, nextFollowing, type FollowInput } from "./follow";
 import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
 import { TimelineEntry, WorkingIndicator } from "./Items";

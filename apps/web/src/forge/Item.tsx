@@ -1,5 +1,4 @@
-import { rememberIssue } from "../sessions/issue-link";
-import { ok } from "../sessions/project-actions";
+import { rememberIssue, ok, agoText } from "../sessions";
 import { Writes } from "./Writes";
 import { confirmSeen, isConfirmedSeen, rememberSeen } from "./seen";
 import { createdNotices } from "./work";
@@ -25,7 +24,6 @@ import { Revealed } from "../ui/Revealed";
 import { registerActions, repositoryKey, setShownNumber, showListOf } from "./navigation";
 import { ForgeContext, useForge, useRead } from "./reads";
 import { date, SessionsOn } from "./Rows";
-import { agoText } from "../sessions/time";
 import { IconButton } from "../ui/IconButton";
 import { ArrowLeft, Plus } from "lucide-react";
 import {

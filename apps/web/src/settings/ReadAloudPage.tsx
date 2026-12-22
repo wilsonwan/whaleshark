@@ -14,7 +14,7 @@ import {
   type ReadAloudStatus,
 } from "../read-aloud";
 import { useSavedSetting } from "../saved-settings/store";
-import type { Outcome } from "../sessions/project-actions";
+import type { Outcome } from "../sessions";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import { Select, type SelectItem } from "../ui/Select";

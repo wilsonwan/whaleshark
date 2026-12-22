@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { commandById } from "../commands/registry";
-import type { Agent, Model } from "../sessions/data";
+import { type Agent, type Model, failed, ok, type Outcome } from "../sessions";
 import {
   agentWith,
   allCapabilities,
@@ -26,7 +26,6 @@ import {
   pickerName,
 } from "../test/composer-picker";
 import { needing, session, T0 } from "../test/sessions";
-import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { listAgents } from "../new-session/agents";
 import { contextLevel, contextPercent, ringShare } from "./context";
 

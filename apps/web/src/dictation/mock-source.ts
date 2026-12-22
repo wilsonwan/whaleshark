@@ -10,7 +10,7 @@ import {
   type DictationModel,
   type ModelDownload,
 } from "@whaleshark/protocol";
-import { failed, ok, type Outcome } from "../sessions/project-actions";
+import { failed, ok, type Outcome } from "../sessions";
 import type {
   CloudSettings,
   DictationEvent,

@@ -8,7 +8,7 @@ import {
   type scheduleMethods,
 } from "@whaleshark/protocol";
 import type { RequestOutcome } from "../desktop/server";
-import type { ConnectionStatus } from "../sessions/data";
+import type { ConnectionStatus } from "../sessions";
 
 type Method = keyof typeof scheduleMethods;
 type Request = <M extends Method>(method: M, params: Params<M>) => Promise<RequestOutcome<M>>;

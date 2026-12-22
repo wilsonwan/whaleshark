@@ -1,6 +1,4 @@
-import type { SessionSource } from "../sessions/data";
-import type { Project } from "../sessions/model";
-import { failed, type Outcome } from "../sessions/project-actions";
+import { type SessionSource, type Project, failed, type Outcome } from "../sessions";
 import type { filterFor } from "./Filters";
 import { repositoryKey } from "./navigation";
 import type { Reply } from "./source";

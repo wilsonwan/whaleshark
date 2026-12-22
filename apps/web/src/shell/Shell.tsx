@@ -60,7 +60,7 @@ import {
   SourceProvider,
   type SessionSource,
   useSourceState,
-} from "../sessions/data";
+} from "../sessions";
 import { TitleText } from "../sessions/SessionRow";
 import { SessionLists } from "../sessions/SessionLists";
 import { SessionMenu } from "../sessions/SessionMenu";

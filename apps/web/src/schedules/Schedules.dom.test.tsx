@@ -1,11 +1,10 @@
 import { writeSavedSetting } from "../saved-settings/store";
 import { agentWith } from "../test/agents";
-import { ok } from "../sessions/project-actions";
 import { sampleBases } from "../sessions/mock-worktrees";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Schedule } from "@whaleshark/protocol";
-import { SourceProvider } from "../sessions/data";
+import { ok, SourceProvider } from "../sessions";
 import { TooltipProvider } from "../ui/Tooltip";
 import { Editor } from "./Editor";
 import { test, expect, vi } from "vite-plus/test";

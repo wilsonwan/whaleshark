@@ -3,7 +3,7 @@ import { ConnectionHelp } from "./ConnectionHelp";
 import { localMachine, type ServerState } from "../desktop/server";
 import { useMachines, useMachinesStore } from "../machines/context";
 import { inSentence, useMachineName, useNoticeMachine } from "../machines/name";
-import { useConnection, useSource } from "../sessions/data";
+import { useConnection, useSource } from "../sessions";
 import { Button } from "../ui/Button";
 import { offer, ServerSetup, SetupMessage, useSetupResult, useSetupRows } from "./ServerSetup";
 import { noticeText, sideToUpdate, type NoticeText } from "./status";

@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { noCapabilities } from "../sessions/data";
-import type { Agent, AgentState } from "../sessions/data";
+import { noCapabilities, type Agent, type AgentState } from "../sessions";
 import { project } from "../test/sessions";
 import { startingAgent, startingProject } from "./choose";
 

@@ -6,7 +6,13 @@ import {
 import type { Workspace } from "./machines/workspace";
 import { SpeechSourcesContext } from "./dictation/place";
 import { DictationProvider } from "./dictation/source";
-import { splitId } from "./sessions/whole-id";
+import {
+  splitId,
+  SourceProvider,
+  type SessionSource,
+  type SourceChange,
+  type SourceState,
+} from "./sessions";
 import { TerminalProvider, type TerminalSource } from "./terminals";
 import { CSPProvider } from "@base-ui/react/csp-provider";
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore, useState } from "react";
@@ -36,12 +42,6 @@ import { abandonStart } from "./new-session/start";
 import { AddProjectDialog } from "./projects/AddProjectDialog";
 import { setCommandSource } from "./sessions/current";
 import { ready } from "./sessions/merged-source";
-import {
-  SourceProvider,
-  type SessionSource,
-  type SourceChange,
-  type SourceState,
-} from "./sessions/data";
 import { ownScope, useScopeChoice } from "./settings/scope";
 import { SettingsWindow } from "./settings/SettingsWindow";
 import { ReadAloudProvider, deviceSpeech, createPlayer, webAudioOutput } from "./read-aloud";

@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { plainText } from "../git/paths";
-import { useSource } from "../sessions/data";
-import type { Project } from "../sessions/model";
+import { useSource, type Project } from "../sessions";
 import { EnvironmentVariables } from "./EnvironmentVariables";
 
 export function ProjectVariables({ project, offline }: { project: Project; offline: boolean }) {

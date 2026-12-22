@@ -1,4 +1,4 @@
-import type { Copied } from "../sessions/data";
+import type { Copied } from "../sessions";
 import { useDraft } from "../composer/drafts";
 import { PathText } from "../git/PathText";
 import { Button } from "../ui/Button";

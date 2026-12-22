@@ -1,7 +1,7 @@
 import { LoaderCircle } from "lucide-react";
 import type { RefObject } from "react";
 import type { ModelList } from "../new-session/models";
-import type { Model } from "../sessions/data";
+import type { Model } from "../sessions";
 import { Button } from "../ui/Button";
 import { cut } from "../ui/cut";
 import { Revealed } from "../ui/Revealed";

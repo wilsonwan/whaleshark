@@ -4,7 +4,7 @@ import {
   methods,
   type ForgeIssue,
 } from "@whaleshark/protocol";
-import type { Outcome } from "../sessions/project-actions";
+import type { Outcome } from "../sessions";
 import type { ForgeSource, Reply, Request } from "./source";
 
 export type Form =

@@ -1,4 +1,4 @@
-import type { Model } from "../sessions/data";
+import type { Model } from "../sessions";
 import { Button } from "../ui/Button";
 
 /** Says that the chosen model cannot hear the attached recording, and offers to make it text. */

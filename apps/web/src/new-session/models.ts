@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
-import { useConnection, type Model, type SessionSource } from "../sessions/data";
+import { useConnection, type Model, type SessionSource } from "../sessions";
 
 export type ModelList =
   | { status: "loading" }

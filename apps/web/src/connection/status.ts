@@ -1,7 +1,7 @@
 import type { NeedsPersonReason, ServerState } from "../desktop/server";
 import type { MachineSummary } from "../machines/interface";
 import { inSentence } from "../machines/name";
-import type { ConnectionStatus } from "../sessions/data";
+import type { ConnectionStatus } from "../sessions";
 
 export type ConnectionTone = "sample" | "off" | "connected" | "trying" | "failed";
 
@@ -139,7 +139,7 @@ export function sideToUpdate(serverProtocol: number, appProtocol: number): "serv
   return serverProtocol < appProtocol ? "server" : "app";
 }
 
-export function directorySummary(machine: import("../sessions/data").SourceMachine): Summary {
+export function directorySummary(machine: import("../sessions").SourceMachine): Summary {
   if (!machine.active) return { text: "Not connected", tone: "off" };
   const status = machine.connection;
   if (status.source === "sample") return { text: "Connected", tone: "connected" };
@@ -151,7 +151,7 @@ export function directorySummary(machine: import("../sessions/data").SourceMachi
   return stateSummary(status.state);
 }
 
-export function machineDescription(machine: import("../sessions/data").SourceMachine) {
+export function machineDescription(machine: import("../sessions").SourceMachine) {
   const summary = directorySummary(machine);
   return (
     "On " +
@@ -164,7 +164,7 @@ export function machineDescription(machine: import("../sessions/data").SourceMac
 }
 
 /** Where a row's connection is: its name, and its state while it is not connected. */
-export function machinePlace(machine: import("../sessions/data").SourceMachine) {
+export function machinePlace(machine: import("../sessions").SourceMachine) {
   return directorySummary(machine).tone === "connected"
     ? "On " + inSentence(machine.name)
     : machineDescription(machine);
@@ -179,7 +179,7 @@ const severity = [
   "connecting",
   "connected",
 ];
-export function allSummary(machines: readonly import("../sessions/data").SourceMachine[]): Summary {
+export function allSummary(machines: readonly import("../sessions").SourceMachine[]): Summary {
   let worst = severity.length;
   let summary: Summary = { text: "Not connected", tone: "off" };
   for (const machine of machines) {

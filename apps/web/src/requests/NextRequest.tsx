@@ -2,7 +2,7 @@ import { Button } from "@base-ui/react/button";
 import { ArrowRight, BellDot } from "lucide-react";
 import { useId, useLayoutEffect, useMemo, useRef } from "react";
 import { currentView, useHistory } from "../history/history";
-import { useConnection, useSourceState } from "../sessions/data";
+import { useConnection, useSourceState } from "../sessions";
 import { cx } from "../ui/classes";
 import { count } from "../ui/count";
 import { openNextRequest, requestPanel, waitingSessions } from "./navigation";

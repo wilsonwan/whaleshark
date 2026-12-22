@@ -8,7 +8,7 @@ import {
   useSource,
   type Agent,
   type SessionSource,
-} from "../sessions/data";
+} from "../sessions";
 import { MachineCaption } from "../settings/MachineCaption";
 import { useScope } from "../settings/scope";
 import { SettingsGroup, SettingsPageBody } from "../settings/SettingsGroup";

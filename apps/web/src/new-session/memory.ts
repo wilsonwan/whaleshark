@@ -1,7 +1,6 @@
-import { splitId } from "../sessions/whole-id";
+import { splitId, type Base, type SessionSource } from "../sessions";
 import { draftFor, lastNewSession, newSessionKey } from "../composer/drafts";
 import type { PermissionMode } from "../permissions";
-import type { Base, SessionSource } from "../sessions/data";
 import { useSyncExternalStore } from "react";
 
 export { newSessionKey };

@@ -12,7 +12,7 @@ import {
   type Action,
   type Bridge,
 } from "./source";
-import { failed, ok } from "../sessions/project-actions";
+import { failed, ok } from "../sessions";
 
 test("sync distinguishes missing, empty, populated and reset, and writes only to the reviewed connection", async () => {
   const { source, fake } = await liveSource();

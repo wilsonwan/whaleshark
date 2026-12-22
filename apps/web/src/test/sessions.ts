@@ -1,7 +1,7 @@
 import { vi } from "vite-plus/test";
 import type { Request } from "../requests/model";
 import type { ItemDraft } from "../sessions/mock";
-import type { Project, RequestKind, Session, SessionState } from "../sessions/model";
+import type { Project, RequestKind, Session, SessionState } from "../sessions";
 import { requestOf } from "./requests";
 
 export const minute = 60_000;

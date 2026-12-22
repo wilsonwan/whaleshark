@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { maxMcpSwitches, type McpServer, type McpSwitch } from "@whaleshark/protocol";
-import type { Agent } from "../sessions/data";
-import type { Project } from "../sessions/model";
+import type { Agent, Project } from "../sessions";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Switch } from "../ui/Switch";
 import { Text } from "./Review";

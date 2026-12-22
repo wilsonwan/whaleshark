@@ -1,5 +1,5 @@
 import { LinkedItems } from "../links/LinkedItems";
-import type { Session } from "../sessions/model";
+import type { Session } from "../sessions";
 import { MainPullRequest } from "./MainPullRequest";
 
 export function PullRequestView({ session, branch }: { session: Session; branch?: string }) {

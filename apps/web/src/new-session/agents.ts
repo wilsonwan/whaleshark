@@ -8,7 +8,7 @@ import {
   type Agent,
   type AgentCapabilities,
   type SessionSource,
-} from "../sessions/data";
+} from "../sessions";
 
 export type AgentList =
   | { status: "loading" }

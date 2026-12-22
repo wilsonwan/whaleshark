@@ -1,7 +1,6 @@
 import { methods, type McpServer, type McpSwitch, type Params } from "@whaleshark/protocol";
 import { validMachine, type RequestOutcome } from "../desktop/server";
-import type { ConnectionStatus } from "../sessions/data";
-import { failed, ok, type Outcome } from "../sessions/project-actions";
+import { type ConnectionStatus, failed, ok, type Outcome } from "../sessions";
 
 export interface Directory {
   servers: McpServer[];

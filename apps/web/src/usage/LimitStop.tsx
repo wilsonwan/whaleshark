@@ -1,4 +1,4 @@
-import type { Session } from "../sessions/model";
+import type { Session } from "../sessions";
 import { useMinuteClock } from "../sessions/SessionLists";
 import { messageTime } from "../timeline/time";
 

@@ -15,11 +15,8 @@ import {
 import { useContext } from "react";
 import { PullTools } from "./PullActions";
 import { Watch, type WatchTarget } from "../git/Watch";
-import { useSessionReference } from "../sessions/data";
-import { openSession } from "../sessions/open";
-import { displayTitle } from "../sessions/title";
+import { useSessionReference, openSession, displayTitle, agoText } from "../sessions";
 import { Revealed } from "../ui/Revealed";
-import { agoText } from "../sessions/time";
 import type { Row } from "./navigation";
 
 export function rowName(row: Row) {

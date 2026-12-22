@@ -9,7 +9,7 @@ import {
   watchSavedSettings,
   writeSavedSetting,
 } from "../saved-settings/store";
-import { useSource, useSourceState } from "../sessions/data";
+import { useSource, useSourceState } from "../sessions";
 import { unavailableLines } from "./display";
 import {
   useDictationSource,

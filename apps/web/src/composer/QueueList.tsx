@@ -1,7 +1,6 @@
-import { OriginLine, useOrigin } from "../sessions/Origin";
+import { OriginLine, useOrigin, type QueueEntry } from "../sessions";
 import { Pencil, Send, X } from "lucide-react";
 import { useId } from "react";
-import type { QueueEntry } from "../sessions/data";
 import { cut } from "../ui/cut";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";

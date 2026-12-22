@@ -6,8 +6,7 @@ import {
   maxMessageAttachmentBytes,
   maxMessageAttachments,
 } from "@whaleshark/protocol";
-import type { AgentCapabilities, SessionSource } from "../sessions/data";
-import { appFailures } from "../sessions/project-actions";
+import { type AgentCapabilities, type SessionSource, appFailures } from "../sessions";
 import { cut } from "../ui/cut";
 import { machineOf, usableChips, type Chip, type Draft, type FileInfo } from "./drafts";
 

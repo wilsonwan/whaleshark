@@ -1,9 +1,14 @@
 import { sessionDraft } from "../composer/drafts";
 import { knownAgent, useAgentList, useKnownAgent } from "../new-session/agents";
-import { families, type Families } from "../sessions/subagents";
+import {
+  families,
+  type Families,
+  actionState,
+  useSource,
+  useSourceState,
+  type Session,
+} from "../sessions";
 import { useState } from "react";
-import { actionState, useSource, useSourceState } from "../sessions/data";
-import type { Session } from "../sessions/model";
 import type { SelectItem } from "../ui/Select";
 import { useSelectAction } from "../ui/useSelectAction";
 import {

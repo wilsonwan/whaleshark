@@ -1,7 +1,7 @@
 import { Button } from "@base-ui/react/button";
 import { Server } from "lucide-react";
 import { useMachines, useMachinesStore } from "../machines/context";
-import { useConnection } from "../sessions/data";
+import { useConnection } from "../sessions";
 import { openSettings } from "../shell/overlays";
 import { cx } from "../ui/classes";
 import { Tooltip } from "../ui/Tooltip";

@@ -2,7 +2,7 @@ import { X } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { dictationMessage } from "../dictation/display";
 import { useDictationSource } from "../dictation/source";
-import { useSource, useSourceState } from "../sessions/data";
+import { useSource, useSourceState } from "../sessions";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";

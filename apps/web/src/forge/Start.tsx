@@ -4,7 +4,7 @@ import { ChevronDown } from "lucide-react";
 import { draftFor, isCurrentDraft, machineOf, newSessionKey } from "../composer/drafts";
 import { memoryFor } from "../new-session/memory";
 import { proposalBlocked, proposeMessage, replacesMessage } from "../new-session/propose";
-import { useSource } from "../sessions/data";
+import { useSource } from "../sessions";
 import { Dialog } from "../ui/Dialog";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem } from "../ui/Menu";

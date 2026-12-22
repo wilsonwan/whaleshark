@@ -1,6 +1,6 @@
 import { overlayOpen } from "../shell/overlays";
 import { moveDialogOpen } from "../worktrees/move-command";
-import { failed } from "../sessions/project-actions";
+import { failed } from "../sessions";
 import { useEffectEvent, useReducer, useLayoutEffect, useRef, useState } from "react";
 import { plainText } from "../git/paths";
 import { Button } from "../ui/Button";

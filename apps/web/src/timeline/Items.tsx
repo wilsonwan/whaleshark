@@ -1,7 +1,7 @@
 import { QuoteContext, selectedMessage } from "../composer/quote";
 import { useScheduleLabel } from "../schedules/Links";
 import { LimitStop } from "../usage";
-import { OriginLine, useOrigin } from "../sessions/Origin";
+import { OriginLine, useOrigin } from "../sessions";
 import type { SessionHold } from "@whaleshark/protocol";
 import { Revealed } from "../ui/Revealed";
 import { VisualItem } from "../pages/VisualItem";

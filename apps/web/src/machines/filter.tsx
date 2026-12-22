@@ -1,5 +1,5 @@
 import type { Command } from "../commands/registry";
-import { useSourceState, type SourceState } from "../sessions/data";
+import { useSourceState, type SourceState } from "../sessions";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import { ConnectionIcon } from "./ConnectionIcon";

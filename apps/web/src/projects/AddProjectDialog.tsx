@@ -14,11 +14,18 @@ import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
 import { CloneForm } from "./CloneForm";
 import { Tabs } from "../ui/Tabs";
-import { SourceProvider, useSource, useSourceState, useConnection } from "../sessions/data";
+import {
+  SourceProvider,
+  useSource,
+  useSourceState,
+  useConnection,
+  entryPath,
+  type FolderEntry,
+  type FolderListing,
+} from "../sessions";
 import { ready } from "../sessions/merged-source";
 import { MachineChoice } from "../machines/MachineChoice";
 import { useMachineName } from "../machines/name";
-import { entryPath, type FolderEntry, type FolderListing } from "../sessions/project-actions";
 import {
   clearCloneReview,
   closeAddProject,

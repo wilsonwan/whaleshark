@@ -23,10 +23,12 @@ import {
   useSourceState,
   type Delivery,
   type QueueEntry,
-} from "../sessions/data";
-import type { Session } from "../sessions/model";
+  type Session,
+  splitId,
+  families,
+  runningBelow,
+} from "../sessions";
 import { IconButton } from "../ui/IconButton";
-import { splitId } from "../sessions/whole-id";
 import { learn } from "./learning";
 import { corrections, spanLimit, type Span } from "./spans";
 import { Suggestion } from "./Suggestion";
@@ -44,7 +46,6 @@ import { blockedBy } from "./attachments";
 import { worktreeBlock } from "./worktree-block";
 import { MessageField, SendButton, type SendLabel } from "./MessageField";
 import { useQueue } from "./queue";
-import { families, runningBelow } from "../sessions/subagents";
 import { StopDialog } from "./StopDialog";
 import {
   ConversationButton,

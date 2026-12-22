@@ -45,7 +45,7 @@ import {
   useSourceState,
   type Model,
   type StartRequest,
-} from "../sessions/data";
+} from "../sessions";
 import { Button } from "../ui/Button";
 import { KeyHint } from "../ui/KeyHint";
 import { Select } from "../ui/Select";

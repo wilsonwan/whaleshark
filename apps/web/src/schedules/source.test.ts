@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { flush, result } from "../test/server";
-import { timelineItem } from "../sessions/server-items";
+import { timelineItem } from "../sessions";
 import { connected, id, run, sample, setup, summary } from "./fixtures";
 import { mergeRuns, uncertain, updateAdvice } from "./source";
 const signal = new AbortController().signal;

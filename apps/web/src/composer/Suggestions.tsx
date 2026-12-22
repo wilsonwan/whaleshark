@@ -15,8 +15,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { useSource } from "../sessions/data";
-import type { Outcome } from "../sessions/project-actions";
+import { useSource, type Outcome } from "../sessions";
 import { Revealed } from "../ui/Revealed";
 
 type Word = { kind: "Commands" | "Files"; start: number; end: number; query: string };

@@ -8,7 +8,7 @@ import type {
   TurnEnd,
   UserMessage,
 } from "../timeline/model";
-import type { TimelineListener } from "../sessions/data";
+import type { TimelineListener } from "../sessions";
 import { T0 } from "./sessions";
 
 /*
