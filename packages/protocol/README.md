@@ -2139,14 +2139,24 @@ it. Full schedules can include `check`, either null or
 `{ script, sha256, approved }`. The server hashes the exact UTF-8 bytes,
 including line endings. Directory entries contain no check details.
 
-A person's new text is approved. An agent's text waits for a person to
-review the whole script, including hidden characters. Saving identical
-text preserves approval. To approve, send only `id`, `approveScript: true`
-and `scriptSha256` (64 lowercase hex digits) to `schedules.update`.
-Mixed edits or an incomplete pair give `invalid_params`. A changed or
-removed script gives `conflict`. Repeating approval is safe. Until then,
-timed runs are skipped and `runNow` gives `not_allowed`. Each run uses
-the script and approval it had when claimed.
+A script runs from the moment the schedule has it, whoever made the
+schedule. The server always sends `approved` as true. An older server
+can send false: it skips timed runs and answers `runNow` with
+`not_allowed` until the script is approved, so a client says that the
+server needs an update. An older client can still send only `id`,
+`approveScript: true` and `scriptSha256` (64 lowercase hex digits) to
+`schedules.update`. That returns the schedule unchanged, or gives
+`conflict` when the script has changed or is gone. Mixed edits or an
+incomplete pair give `invalid_params`. Each run uses the script it had
+when claimed.
+
+An agent makes and changes its own schedules with `schedule_create`,
+`schedule_update`, `schedule_run_now` and `schedule_delete`. In the modes
+`ask` and `accept-edits` the server asks a person with an `approval`
+request for each. In `auto` it asks when the action makes a script run:
+creating one, changing it, its time or the switch that starts it, or
+running it now. The request's `input` shows when it runs, where, the
+whole script and the message. In `full-access` it does not ask.
 
 The user's shell runs the text with `-c` in the project for a new session
 or the session folder for a follow-up. It receives `WHALESHARK_SCHEDULE`

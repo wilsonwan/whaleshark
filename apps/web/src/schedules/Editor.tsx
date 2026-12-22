@@ -25,6 +25,7 @@ import { BasePicker, BasesStatus, useBases } from "../worktrees/Bases";
 import { check, localZone, preserve, type Definition, type Field, type Time } from "./form";
 import { whole } from "./Links";
 import { dayText } from "./timing";
+import { oldScriptAdvice } from "./source";
 
 /** What a new automation starts with, from a template or a copy. */
 export interface Draft {
@@ -204,14 +205,14 @@ export function hidden(text: string) {
     );
   });
 }
-export function ScriptText({ text }: { text: string }) {
+function ScriptText({ text }: { text: string }) {
   return (
     <pre className="font-code whitespace-pre-wrap wrap-anywhere">
       <Revealed text={text} controls />
     </pre>
   );
 }
-export const scriptRule =
+const scriptRule =
   "Exit 0 runs the automation with the script's output added to the prompt. Exit 1 skips this run. Anything else counts as failed.";
 
 export function Editor({
@@ -569,18 +570,8 @@ export function Editor({
                     <ScriptText text={text} />
                   </>
                 )}
-                {text !== original?.check?.script ? (
-                  <p className="text-small text-muted">
-                    {draft?.script && text === draft.script
-                      ? "The script must be approved before it runs. Saving approves it, so read it first."
-                      : "Saving approves this script."}
-                  </p>
-                ) : (
-                  !original.check.approved && (
-                    <p className="text-small text-muted">
-                      This script still needs a review. Saving will not approve it.
-                    </p>
-                  )
+                {original?.check?.approved === false && text === original.check.script && (
+                  <p className="text-small text-muted">{oldScriptAdvice}</p>
                 )}
               </>
             )}

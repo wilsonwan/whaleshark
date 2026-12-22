@@ -703,11 +703,12 @@ test.each(["create", "resume", "no tools", "empty", "refused"])(
         : {
             ...grant(),
             preAllowed: kind === "empty" ? [] : ["show_message", "terminal_read", "ask_for_secret"],
+            asksPerson: kind === "empty" ? [] : ["schedule_create"],
           };
     const allows =
       kind === "refused"
         ? []
-        : (tools?.preAllowed ?? []).map((name) => ({
+        : [...(tools?.preAllowed ?? []), ...(tools?.asksPerson ?? [])].map((name) => ({
             action: "whaleshark_" + name,
             resource: "*",
             effect: "allow",
@@ -776,7 +777,7 @@ test.each(["create", "resume", "no tools", "empty", "refused"])(
       expect(writes.slice(initial)).toEqual(initial ? [expected, expected] : [expected]);
       if (mode !== "full-access") {
         const rules = writes.at(-1)!;
-        for (const name of ["show_message", "ask_for_secret"])
+        for (const name of ["show_message", "ask_for_secret", "schedule_create"])
           expect(effect(rules, "whaleshark_" + name, "*")).toBe(allows.length ? "allow" : "ask");
         for (const name of [
           "whaleshark_terminal_create",

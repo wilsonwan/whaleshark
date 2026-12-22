@@ -25,7 +25,7 @@ export const sample: Schedule = {
       zone: "Europe/London",
     },
   },
-  check: { script: "\t# \u202e\u200b\u001b\r\nexit 1\n", sha256: "b".repeat(64), approved: false },
+  check: { script: "\t# \u202e\u200b\u001b\r\nexit 1\n", sha256: "b".repeat(64), approved: true },
 };
 export function summary(seq = 1, key = id): Row {
   return {
