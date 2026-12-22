@@ -42,17 +42,10 @@ internal val conversationText: TextStyle
         MaterialTheme.typography.bodyLarge.copy(
             fontSize = 16.5.sp,
             lineHeight = 24.75.sp,
-            letterSpacing = 0.sp,
         )
 
 internal val quietText: TextStyle
-    @Composable
-    get() =
-        MaterialTheme.typography.bodyMedium.copy(
-            fontSize = 14.5.sp,
-            lineHeight = 20.sp,
-            letterSpacing = 0.sp,
-        )
+    @Composable @ReadOnlyComposable get() = MaterialTheme.typography.bodyMedium
 
 /** One grey line between the messages that opens what stands behind it. */
 @Composable

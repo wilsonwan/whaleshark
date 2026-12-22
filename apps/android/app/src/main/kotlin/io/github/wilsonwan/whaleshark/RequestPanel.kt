@@ -34,17 +34,24 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
 private val roomForForm = 220.dp
 private val tallestSubject = 220.dp
 internal val requestEdge = 1.5.dp
+
+internal val requestEdgeColor
+    @Composable
+    get() =
+        LocalWhalesharkColors.current.let {
+            lerp(it[ColorTokens.statusApprBorder], it[ColorTokens.statusApprBadgeFg], 0.25f)
+        }
 
 internal fun requestHeading(kind: String?) =
     when (kind) {
@@ -126,46 +133,48 @@ internal fun RequestPanel(ask: Ask, room: Dp, collapse: () -> Unit) {
             }
             .guarded(guard),
         boxShape,
-        MaterialTheme.colorScheme.surfaceContainer,
+        LocalLookColors.current.box,
         border =
             BorderStroke(
                 requestEdge + 1.5.dp * highlight.value,
-                lerp(colors[ColorTokens.statusApprBorder], amber, highlight.value),
+                lerp(requestEdgeColor, amber, highlight.value),
             ),
     ) {
-        Column {
-            RequestTop(ask, amber, announce, collapse)
-            val scroll = rememberScrollState()
-            Column(
-                Modifier.weight(1f, fill = false)
-                    .fillMaxWidth()
-                    .testTag("request-body")
-                    .requestScrollBar(scroll, amber)
-                    .verticalScroll(scroll)
-                    .padding(start = 18.dp, end = 18.dp, bottom = 12.dp),
-                Arrangement.spacedBy(12.dp),
-            ) {
-                val read = ask.read
-                if (request == null) Text(NEWER_REQUEST)
-                else if (live != null) {
-                    if (read == null && request.failure == null) Text("Loading the request…")
-                    if (read is SessionResult.Failure) {
-                        MessageLine(read.message)
-                        if (read.message != NEWER_REQUEST)
-                            Action("Try again", "retry-request") { request.retry(live) }
+        OnBox {
+            Column {
+                RequestTop(ask, amber, announce, collapse)
+                val scroll = rememberScrollState()
+                Column(
+                    Modifier.weight(1f, fill = false)
+                        .fillMaxWidth()
+                        .testTag("request-body")
+                        .requestScrollBar(scroll, amber)
+                        .verticalScroll(scroll)
+                        .padding(start = 18.dp, end = 18.dp, bottom = 12.dp),
+                    Arrangement.spacedBy(12.dp),
+                ) {
+                    val read = ask.read
+                    if (request == null) Text(NEWER_REQUEST)
+                    else if (live != null) {
+                        if (read == null && request.failure == null) Text("Loading the request…")
+                        if (read is SessionResult.Failure) {
+                            MessageLine(read.message)
+                            if (read.message != NEWER_REQUEST)
+                                Action("Try again", "retry-request") { request.retry(live) }
+                        }
+                        if (details != null) RequestBody(details, request)
                     }
-                    if (details != null) RequestBody(details, request)
+                    if (guard.covered)
+                        MessageLine("Another app covers this request. Close it to answer.")
+                    if (!fixed) Buttons()
+                    if (request?.sheet == null) request?.failure?.let { MessageLine(it) }
                 }
-                if (guard.covered)
-                    MessageLine("Another app covers this request. Close it to answer.")
-                if (!fixed) Buttons()
-                if (request?.sheet == null) request?.failure?.let { MessageLine(it) }
-            }
-            if (request?.busy == true && details != null)
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (fixed) {
-                if (scroll.canScrollForward) HorizontalDivider()
-                Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { Buttons() }
+                if (request?.busy == true && details != null)
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (fixed) {
+                    if (scroll.canScrollForward) HorizontalDivider()
+                    Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { Buttons() }
+                }
             }
         }
     }
@@ -238,13 +247,7 @@ private fun RequestTop(ask: Ask, color: Color, announce: Boolean, collapse: () -
 }
 
 private val requestTitle
-    @Composable
-    get() =
-        MaterialTheme.typography.titleMedium.copy(
-            fontSize = 17.sp,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = 0.sp,
-        )
+    @Composable get() = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
 
 /** The line above the message box that a collapsed request leaves. */
 @Composable
@@ -411,7 +414,7 @@ private fun ButtonPair(content: @Composable () -> Unit) {
         val row =
             half >= touchTarget.roundToPx() &&
                 buttons.all {
-                    it.minIntrinsicWidth(Constraints.Infinity) <= half
+                    it.maxIntrinsicWidth(Constraints.Infinity) <= half
                 }
         val width = if (row) half else bounds.maxWidth
         val height = if (row) buttons.maxOf { it.maxIntrinsicHeight(width) } else 0
@@ -526,7 +529,10 @@ private fun ApprovalButtons(
                 else -> "${text.text}, denies"
             }
         val tag = "choice-${choices.indexOf(choice)}"
-        val named = modifier.semantics { contentDescription = name }
+        val named = modifier.semantics {
+            contentDescription = name
+            if (!choice.allows) traversalIndex = 1f
+        }
         val words: @Composable RowScope.() -> Unit = {
             Text(
                 text,

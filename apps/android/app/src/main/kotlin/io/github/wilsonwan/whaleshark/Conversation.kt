@@ -92,7 +92,7 @@ private fun LazyListState.nearBottom(threshold: Int): Boolean {
     val info = layoutInfo
     val last = info.visibleItemsInfo.lastOrNull() ?: return true
     return last.index >= info.totalItemsCount - 2 &&
-        last.offset + last.size - info.viewportEndOffset <= threshold
+        last.offset + last.size - (info.viewportEndOffset - info.afterContentPadding) <= threshold
 }
 
 @Composable
@@ -247,7 +247,7 @@ internal fun Conversation(
     val sent = controls?.sent
     val arriving = remember(rows, sent) { sent?.let { rows.lastOrNull(it::isIn)?.key } }
     LaunchedEffect(arriving) {
-        if (arriving != null && !page.snapshot.detached) list.requestScrollToItem(counted(page))
+        if (arriving != null && !near) controls?.sent = null
     }
     LaunchedEffect(near, state.cursor?.epoch, state.appended) {
         if (near) seen = state.appended

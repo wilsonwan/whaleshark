@@ -54,7 +54,6 @@ class PickerRotationTest : ConversationFixture() {
         settle()
         tap("attach")
         tap("attach-source")
-        tap("attach-file")
         val request = shadowOf(compose.activity).nextStartedActivityForResult
         assertEquals(Intent.ACTION_OPEN_DOCUMENT, request.intent.action)
         compose.activityRule.scenario.recreate()
@@ -95,7 +94,7 @@ class PickerRotationTest : ConversationFixture() {
         val fake = open(0) { capabilities("files") }
         val provider = PickProvider()
         provider.install(compose.activity.application)
-        for (tag in listOf("attach", "attach-source", "attach-file")) {
+        for (tag in listOf("attach", "attach-source")) {
             await(hasTestTag(tag))
             compose.onNodeWithTag(tag).performClick()
         }

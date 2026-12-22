@@ -137,9 +137,9 @@ class AttachButtonTest : ActivityResultRegistryOwner {
     fun filesOnlyAllowsSeveralDocumentsAndNoCamera() {
         show(images = false)
         tap("attach")
+        tap("attach-source")
         compose.onNodeWithTag("attach-camera").assertDoesNotExist()
         compose.onNodeWithTag("attach-photo").assertDoesNotExist()
-        tap("attach-file")
         assertEquals(
             listOf("*/*"),
             launches.single().getStringArrayExtra(Intent.EXTRA_MIME_TYPES)?.toList(),
@@ -156,6 +156,7 @@ class AttachButtonTest : ActivityResultRegistryOwner {
     fun rechecksBeforeOpeningAndDropsResultsAfterTargetChange() {
         show()
         tap("attach")
+        tap("attach-source")
         current = false
         tap("attach-file")
         assertTrue(launches.isEmpty())

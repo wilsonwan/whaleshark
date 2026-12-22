@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.ModeEnforcer
 import io.github.wilsonwan.whaleshark.protocol.OfferedMode
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 
 @Composable
 internal fun PermissionSheet(choices: AgentChoices, close: () -> Unit) =
@@ -79,7 +80,7 @@ private fun PermissionRow(
     Row(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(top, top, bottom, bottom))
-            .background(if (selected) colors.primaryContainer else colors.surfaceContainer)
+            .background(if (selected) colors.primaryContainer else LocalLookColors.current.box)
             .selectable(selected, enabled, Role.RadioButton, onClick = choose)
             .testTag("sheet-mode-$wire")
             .padding(horizontal = 16.dp, vertical = 12.dp),

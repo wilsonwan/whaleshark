@@ -44,7 +44,10 @@ class QueueControlsTest : ConversationFixture() {
         await(hasContentDescription("Follow-up: first"))
         message.performTextReplacement("second")
         val alternatives = send.fetchSemanticsNode().config[SemanticsActions.CustomActions]
-        assertEquals(listOf("Send now", "Send when done", "Stop the agent"), alternatives.map { it.label })
+        assertEquals(
+            listOf("Send now", "Send when done", "Stop the agent"),
+            alternatives.map { it.label },
+        )
         val alternative = alternatives[1]
         compose.runOnIdle { assertTrue(alternative.action()) }
         settle()

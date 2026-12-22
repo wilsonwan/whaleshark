@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
@@ -65,19 +66,18 @@ internal fun OpeningSession(
     ) {
         Box {
             val inert = {}
-            Column {
-                CompositionLocalProvider(LocalStaticHeader provides true) {
-                    Header(
-                        row?.title ?: "Session",
-                        back = inert.takeIf { showBack },
-                        leading = listToggle,
-                        menu =
-                            if (row == null) emptyList()
-                            else listOf(MenuEntry("Details", LineIcons.info, act = inert)),
-                        detail = row?.let { { Place(row, place, connected) } },
-                    )
+            CompositionLocalProvider(LocalStaticHeader provides true) {
+                Page(
+                    row?.title ?: "Session",
+                    back = inert.takeIf { showBack },
+                    leading = listToggle,
+                    menu =
+                        if (row == null) emptyList()
+                        else listOf(MenuEntry("Details", LineIcons.info, act = inert)),
+                    detail = row?.let { { Place(row, place, connected) } },
+                ) {
+                    if (connected) LoadingConversation(row?.waitingRequest?.kind)
                 }
-                Panel { if (connected) LoadingConversation(row?.waitingRequest?.kind) }
             }
         }
     }
@@ -175,6 +175,42 @@ private fun ConversationBody(
     val controls = sessions?.composer?.takeIf { selected && it.id == id && it.epoch == epoch }
     val agent = target?.let { it.machine.agents.agent(it.connection, it.row.session.agent) }
     val openFiles = files?.takeIf { sessions != null }
+    val connection = linked?.takeIf { connected }
+    val summary = row?.waitingRequest
+    val request = controls?.request?.takeIf { it.summary == summary }
+    val loading =
+        selected &&
+            summary != null &&
+            connection != null &&
+            (request == null ||
+                !request.closed && request.failure == null && request.details(connection) == null)
+    val box: @Composable (Dp) -> Unit = { room ->
+        if (row != null && controls != null)
+            key(controls) {
+                val session = row.session
+                val name = row.agentName(sessions.agents)
+                if (summary?.kind == "secret" && request != null)
+                    key(request) { SecretSheet(request, connection, name, row.project, machine) }
+                val store = sessions.timeline.collectAsState().value
+                val open = openRequests(store?.takeIf { it.session == id })
+                val asked =
+                    session.state == SessionState.NEEDS_YOU &&
+                        connection != null &&
+                        !loading &&
+                        request?.closed != true &&
+                        (session.request == null || request != null)
+                Composer(
+                    controls,
+                    session,
+                    machine,
+                    connection,
+                    room,
+                    if (asked) Ask(request, connection, name, open) else null,
+                ) {
+                    store?.snapshot?.value?.items?.lastOrNull()?.seq ?: 0
+                }
+            }
+    }
     Page(
         row?.title ?: "Session",
         back?.let {
@@ -218,6 +254,7 @@ private fun ConversationBody(
         },
         leading = listToggle,
         detail = row?.let { { Place(row, machine.takeIf { several }, connected) } },
+        bottom = box,
     ) {
         if (sessions != null) RowFailure(sessions.rowActions)
         step?.let { chosen ->
@@ -260,61 +297,16 @@ private fun ConversationBody(
             ContextSheet(controls, target.connection, agent, target.row.session)
         if (details && row != null)
             DetailsSheet(row, machine, row.agentName(sessions?.agents)) { details = false }
-        BoxWithConstraints(Modifier.weight(1f)) {
-            val connection =
-                (sessions?.link?.state?.collectAsState()?.value as? MachineState.Connected)
-                    ?.takeIf { connected }
-            val paneHeight = maxHeight
-            val summary = row?.waitingRequest
-            val request = controls?.request?.takeIf { it.summary == summary }
-            val loading =
-                selected &&
-                    summary != null &&
-                    connection != null &&
-                    (request == null ||
-                        !request.closed &&
-                            request.failure == null &&
-                            request.details(connection) == null)
-            Column {
-                if (loading) LoadingConversation(summary.kind)
-                ConversationHistory(
-                    row,
-                    directory,
-                    id,
-                    machine,
-                    connected,
-                    sessions,
-                    showLoading = selected && summary == null,
-                )
-                if (row != null && controls != null)
-                    key(controls) {
-                        val session = row.session
-                        val name = row.agentName(sessions.agents)
-                        if (summary?.kind == "secret" && request != null)
-                            key(request) {
-                                SecretSheet(request, connection, name, row.project, machine)
-                            }
-                        val store = sessions.timeline.collectAsState().value
-                        val open = openRequests(store?.takeIf { it.session == id })
-                        val asked =
-                            session.state == SessionState.NEEDS_YOU &&
-                                connection != null &&
-                                !loading &&
-                                request?.closed != true &&
-                                (session.request == null || request != null)
-                        Composer(
-                            controls,
-                            session,
-                            machine,
-                            connection,
-                            paneHeight,
-                            if (asked) Ask(request, connection, name, open) else null,
-                        ) {
-                            store?.snapshot?.value?.items?.lastOrNull()?.seq ?: 0
-                        }
-                    }
-            }
-        }
+        if (loading) LoadingConversation(summary.kind)
+        ConversationHistory(
+            row,
+            directory,
+            id,
+            machine,
+            connected,
+            sessions,
+            showLoading = selected && summary == null,
+        )
     }
 }
 

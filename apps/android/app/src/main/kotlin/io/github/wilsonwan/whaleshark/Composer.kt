@@ -126,6 +126,7 @@ internal fun Composer(
             warning?.let { MessageLine(it) }
             offline?.let { MessageLine(it) }
             controls.failure?.let { MessageLine(it) }
+            controls.request?.takeIf { it.closed }?.failure?.let { MessageLine(it) }
             for (error in controls.input.attachmentErrors) MessageLine(revealHidden(error).text)
             problem?.let { MessageLine(it) }
             if (connection != null) AgentFailures(controls.machine, connection, agent)
@@ -171,7 +172,7 @@ internal fun Composer(
                             session.archivedAt == null
                     )
                         TalkButton(controls, connection)
-                    if (session.running && (action == null || !something))
+                    if (session.running && (action == null || !draft.sendable))
                         StopButton(connection != null && !stopping, stop)
                     else if (action != null && something) {
                         val disabled =

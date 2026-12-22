@@ -244,7 +244,9 @@ class ConversationHistoryTest : ConversationFixture() {
                 .getUnclippedBoundsInRoot()
         val list = timeline.getUnclippedBoundsInRoot()
         assertTrue(control.top >= list.top && control.right <= list.right)
-        assertTrue(control.bottom <= compose.onNodeWithTag("message").getUnclippedBoundsInRoot().top)
+        assertTrue(
+            control.bottom <= compose.onNodeWithTag("message").getUnclippedBoundsInRoot().top
+        )
         fun checkBadge(label: String) {
             val badge = compose.onNodeWithTag("jump-badge", useUnmergedTree = true)
             val bounds = badge.getUnclippedBoundsInRoot()

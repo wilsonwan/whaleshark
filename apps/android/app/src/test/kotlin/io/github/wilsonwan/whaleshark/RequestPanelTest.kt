@@ -15,6 +15,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
@@ -71,6 +72,8 @@ class RequestPanelTest : ConversationFixture() {
 
     @Test
     fun equalLabelsSpeakTheirEffectsAndTheHeadingTakesFocusFirst() = runTest {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        compose.activityRule.scenario.recreate()
         val machine = open(0)
         machine.showRequest(
             1,
@@ -163,8 +166,7 @@ class RequestPanelTest : ConversationFixture() {
                         LiveRegionMode.Polite,
                     )
                 )
-            for (field in listOf("reason", "command")) panelText("$field$spoken")
-                .assertExists()
+            for (field in listOf("reason", "command")) panelText("$field$spoken").assertExists()
             tag("dismiss-request").assertDoesNotExist()
             tag("choice-0")
                 .assertIsNotFocused()

@@ -1052,7 +1052,7 @@ class ShellTest : ShellFixture() {
         tag("home").assertDoesNotExist()
         tag("message").assertTextContains("keep this draft")
         assertEquals(
-            tag("places").getUnclippedBoundsInRoot().right,
+            tag("places").getUnclippedBoundsInRoot().right + paneGap / 2,
             composer.getUnclippedBoundsInRoot().left,
         )
         toggle.assertContentDescriptionEquals("Show session list").performClick()
@@ -1108,7 +1108,7 @@ class ShellTest : ShellFixture() {
         grip.performTouchInput { swipe(center, center + Offset(70.dp.toPx(), 0f), 250) }
         val expanded = left()
         assertTrue(expanded > before + 40.dp)
-        val collapsed = tag("places").getUnclippedBoundsInRoot().right
+        val collapsed = tag("places").getUnclippedBoundsInRoot().right + paneGap / 2
         val toggle = tag("toggle-session-list")
         compose.mainClock.autoAdvance = false
         try {

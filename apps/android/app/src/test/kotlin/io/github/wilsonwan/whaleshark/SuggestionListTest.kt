@@ -268,6 +268,7 @@ class SuggestionListTest : ConversationFixture() {
         compose.showRequest()
         tag("written-0").performScrollTo().performClick().assertIsFocused().performTextInput("@a")
         tag("suggestions").assertDoesNotExist()
+        compose.collapseRequest()
         message.assertTextContains("@f")
     }
 }

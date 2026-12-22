@@ -27,12 +27,10 @@ class UploadControlsTest : ConversationFixture() {
         settle()
         await(hasText("Waiting for uploads"))
         val send = compose.onNodeWithTag("send")
-        send.assertDoesNotExist()
         compose.onNodeWithTag("choice-0").assertIsEnabled()
         compose.collapseRequest()
-        send.assertIsNotEnabled()
-        val alternatives = send.fetchSemanticsNode().config[SemanticsActions.CustomActions]
-        assertTrue("Stop the agent" in alternatives.map { it.label })
+        send.assertDoesNotExist()
+        compose.onNodeWithTag("stop").assertIsEnabled()
         compose
             .onNode(hasText("ahidden character U+202E") and hasText("Uploading 1 B of 1 B"))
             .assert(polite)

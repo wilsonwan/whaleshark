@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -53,6 +52,7 @@ internal data class HomeFilter(
 /** Kept above the list, which moves to another place in the window when the phone unfolds. */
 internal class HomeView(
     val listState: LazyListState,
+    val title: TitleState,
     filtering: MutableState<Boolean>,
     snoozed: MutableState<Boolean>,
     search: MutableState<String?>,
@@ -62,15 +62,21 @@ internal class HomeView(
 
     /** Null while there is no search. */
     var search by search
+
+    fun toTop() {
+        listState.requestScrollToItem(0)
+        title.expand()
+    }
 }
 
 @Composable
 internal fun rememberHomeView(): HomeView {
     val listState = rememberLazyListState()
+    val title = rememberTitleState()
     val filtering = rememberSaveable { mutableStateOf(false) }
     val snoozed = rememberSaveable { mutableStateOf(false) }
     val search = rememberSaveable { mutableStateOf<String?>(null) }
-    return remember(listState) { HomeView(listState, filtering, snoozed, search) }
+    return remember(listState) { HomeView(listState, title, filtering, snoozed, search) }
 }
 
 internal class HomeActions(
@@ -189,77 +195,73 @@ internal fun HomePane(
                     view.search = null
                 }
             },
+        state = view.title,
+        bottom = start?.let { it.open },
     ) {
-        BoxWithConstraints(Modifier.weight(1f)) {
-            val room = maxHeight
-            Column {
-                Box(Modifier.weight(1f)) {
-                    Column(if (composing) Modifier.clearAndSetSemantics {} else Modifier) {
-                        for (source in sources) key(source.id) {
-                            RowFailure(source.sessions?.rowActions)
-                        }
-                        FilterChips(sources, filter, actions.filter)
-                        notice()
-                        if (opening) SlimText("Opening the session…")
-                        Box(Modifier.weight(1f).testTag("home")) {
-                            if (list.all.isEmpty())
-                                HomeEmpty(shown, filter, search.orEmpty().trim(), actions)
-                            else
-                                LazyColumn(
-                                    Modifier.fillMaxSize().testTag("sessions"),
-                                    state = view.listState,
-                                    contentPadding = PaddingValues(bottom = 12.dp),
+        Box(Modifier.weight(1f)) {
+            Column(if (composing) Modifier.clearAndSetSemantics {} else Modifier) {
+                for (source in sources) key(source.id) {
+                    RowFailure(source.sessions?.rowActions)
+                }
+                FilterChips(sources, filter, actions.filter)
+                notice()
+                if (opening) SlimText("Opening the session…")
+                Box(Modifier.weight(1f).testTag("home")) {
+                    if (list.all.isEmpty())
+                        HomeEmpty(shown, filter, search.orEmpty().trim(), actions)
+                    else
+                        LazyColumn(
+                            Modifier.fillMaxSize().testTag("sessions"),
+                            state = view.listState,
+                            contentPadding = PaddingValues(bottom = 12.dp),
+                        ) {
+                            val item: @Composable (HomeRow) -> Unit = { row ->
+                                val source = byId.getValue(row.connection)
+                                SessionItem(
+                                    row.row,
+                                    source,
+                                    now,
+                                    selected == row.key,
+                                    several,
                                 ) {
-                                    val item: @Composable (HomeRow) -> Unit = { row ->
-                                        val source = byId.getValue(row.connection)
-                                        SessionItem(
-                                            row.row,
-                                            source,
-                                            now,
-                                            selected == row.key,
-                                            several,
-                                        ) {
-                                            actions.open(source.id, it)
-                                        }
-                                    }
-                                    fun group(
-                                        title: String,
-                                        rows: List<HomeRow>,
-                                        count: Int? = null,
-                                    ) {
-                                        if (rows.isEmpty()) return
-                                        item(contentType = "section") {
-                                            SectionHeading(title, count = count)
-                                        }
-                                        items(rows, { it.key }, { "session" }) { item(it) }
-                                    }
-                                    group("Needs you", list.waiting, list.waiting.size)
-                                    group("Recent", list.recent)
-                                    if (list.snoozed.isNotEmpty() && !search.isNullOrBlank())
-                                        group("Snoozed", list.snoozed)
-                                    else if (list.snoozed.isNotEmpty()) {
-                                        item(contentType = "section") {
-                                            SnoozedHeading(list.snoozed.size, view.snoozed) {
-                                                view.snoozed = !view.snoozed
-                                            }
-                                        }
-                                        if (view.snoozed)
-                                            items(list.snoozed, { it.key }, { "session" }) {
-                                                item(it)
-                                            }
+                                    actions.open(source.id, it)
+                                }
+                            }
+                            fun group(
+                                title: String,
+                                rows: List<HomeRow>,
+                                count: Int? = null,
+                            ) {
+                                if (rows.isEmpty()) return
+                                item(contentType = "section") {
+                                    SectionHeading(title, count = count)
+                                }
+                                items(rows, { it.key }, { "session" }) { item(it) }
+                            }
+                            group("Needs you", list.waiting, list.waiting.size)
+                            group("Recent", list.recent)
+                            if (list.snoozed.isNotEmpty() && !search.isNullOrBlank())
+                                group("Snoozed", list.snoozed)
+                            else if (list.snoozed.isNotEmpty()) {
+                                item(contentType = "section") {
+                                    SnoozedHeading(list.snoozed.size, view.snoozed) {
+                                        view.snoozed = !view.snoozed
                                     }
                                 }
-                            SessionAnnouncements(list, view.listState, selected)
+                                if (view.snoozed)
+                                    items(list.snoozed, { it.key }, { "session" }) {
+                                        item(it)
+                                    }
+                            }
                         }
-                    }
-                    if (start != null)
-                        Shade(composing) {
-                            focus.clearFocus()
-                            start.toggle(false)
-                        }
+                    SessionAnnouncements(list, view.listState, selected)
                 }
-                start?.open?.invoke(room)
             }
+            if (start != null)
+                Shade(composing) {
+                    focus.clearFocus()
+                    start.toggle(false)
+                }
         }
     }
     if (view.filtering)

@@ -388,7 +388,10 @@ class ConversationTest {
             return results.single().lineCount
         }
         assertEquals(8, lineCount())
-        assertTrue(text(value).fetchSemanticsNode().boundsInRoot.height <= with(compose.density) { 220.dp.toPx() })
+        assertTrue(
+            text(value).fetchSemanticsNode().boundsInRoot.height <=
+                with(compose.density) { 220.dp.toPx() }
+        )
         text("Show all").performClick()
         text("Show all").assertDoesNotExist()
         assertEquals(13, lineCount())
@@ -519,7 +522,7 @@ class ConversationTest {
                 "cmd" ->
                     if (content is ItemContent.ToolRun) {
                         await(hasText("output$spoken"))
-                        text("Exit 5").assertExists()
+                        compose.onAllNodesWithText("Exit 5").assertCountEquals(2)
                         compose
                             .onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
                             .performSemanticsAction(SemanticsActions.OnLongClick)

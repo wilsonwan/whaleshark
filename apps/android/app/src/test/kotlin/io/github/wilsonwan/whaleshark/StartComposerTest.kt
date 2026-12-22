@@ -73,7 +73,10 @@ class StartComposerTest : ShellFixture() {
         tap("filter")
         tap("project-p")
         tag("sessions").performScrollToKey("m/s70")
-        val before = tag("session-s70").getUnclippedBoundsInRoot().top
+        fun place() =
+            tag("session-s70").getUnclippedBoundsInRoot().top -
+                tag("sessions").getUnclippedBoundsInRoot().top
+        val before = place()
         tag("new-session")
             .assertContentDescriptionEquals("Start a session")
             .assertHeightIsAtLeast(48.dp)
@@ -94,7 +97,7 @@ class StartComposerTest : ShellFixture() {
             )
             .assertExists()
         message.performTextReplacement("\ufeff\u00a0")
-        tag("start").assertDoesNotExist()
+        tag("start").assertIsNotEnabled()
         val long = (1..30).joinToString("\n")
         message.performTextReplacement(long)
         val height = message.getUnclippedBoundsInRoot().let { it.bottom - it.top }
@@ -124,7 +127,7 @@ class StartComposerTest : ShellFixture() {
         tag("new-project").assertIsDisplayed()
         tag("model").assertDoesNotExist()
         tag("chip-project").assertContentDescriptionEquals("Remove filter: Demo")
-        assertEquals(before, tag("session-s70").getUnclippedBoundsInRoot().top)
+        assertEquals(before, place())
         tag("new-session").assertDoesNotExist()
         tap("session-s70")
         tap("new-session")

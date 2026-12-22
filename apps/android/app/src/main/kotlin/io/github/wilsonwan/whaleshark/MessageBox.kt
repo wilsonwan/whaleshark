@@ -78,9 +78,8 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
-import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
-import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -145,79 +144,78 @@ internal fun MessageBox(
     Surface(
         modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
         shape = boxShape,
-        color = colors.surfaceContainer,
+        color = LocalLookColors.current.box,
         border =
             if (input.draft.attempted != null) BorderStroke(1.dp, colors.error)
-            else if (waiting != null)
-                BorderStroke(
-                    requestEdge,
-                    LocalWhalesharkColors.current[ColorTokens.statusApprBorder],
-                )
-            else BorderStroke(1.dp, colors.outlineVariant),
+            else if (waiting != null) BorderStroke(requestEdge, requestEdgeColor)
+            else BorderStroke(1.dp, LocalLookColors.current.boxLine),
     ) {
-        Column {
-            waiting?.invoke()
-            DraftAttachments(input, input.draft, busy || recording)
-            Layout({
-                DraftField(
-                    input,
-                    Modifier.heightIn(max = minOf(limit, room * PANE_SHARE))
-                        .then(if (grown) Modifier else Modifier.widen(12.dp)),
-                    enabled,
-                    if (recording) owner.listening() else placeholder,
-                    recording || (launcher && busy),
-                    focus,
-                    left,
-                    prediction.takeUnless { recording },
-                    activate,
-                    launcher,
-                )
-                Box(Modifier.padding(messageControlPadding).zIndex(1f)) {
-                    if (recording) CancelDictation(owner)
-                    else Plus(input, attachable, busy, permissions, activate.takeIf { launcher })
-                }
-                Row(
-                    Modifier.padding(messageControlPadding).zIndex(1f),
-                    Arrangement.End,
-                    Alignment.CenterVertically,
-                ) {
-                    if (recording) RecordingLevel(owner, Modifier.weight(1f))
-                    else if (grown)
-                        Row(
-                            Modifier.weight(1f).graphicsLayer { alpha = growth.share },
-                            verticalAlignment = Alignment.CenterVertically,
-                            content = middle,
-                        )
-                    if (dictate != null) Dictate(owner, dictate, activate)
-                    if (!recording) actions()
-                }
-            }) { (field, start, end), constraints ->
-                val width = constraints.maxWidth
-                val loose = Constraints(maxWidth = width)
-                val lead = start.measure(loose)
-                if (grown) {
-                    val text = field.measure(Constraints.fixedWidth(width))
-                    val rest = end.measure(Constraints.fixedWidth(width - lead.width))
-                    val row = maxOf(lead.height, rest.height)
-                    val height = growth.height(text.height + row)
-                    layout(width, height) {
-                        text.placeRelative((lead.width * (1f - growth.share)).roundToInt(), 0)
-                        lead.placeRelative(0, height - row)
-                        rest.placeRelative(lead.width, height - row)
+        OnBox {
+            Column {
+                waiting?.invoke()
+                DraftAttachments(input, input.draft, busy || recording)
+                Layout({
+                    DraftField(
+                        input,
+                        Modifier.heightIn(max = minOf(limit, room * PANE_SHARE))
+                            .then(if (grown) Modifier else Modifier.widen(12.dp)),
+                        enabled,
+                        if (recording) owner.listening() else placeholder,
+                        recording || (launcher && busy),
+                        focus,
+                        left,
+                        prediction.takeUnless { recording },
+                        activate,
+                        launcher,
+                    )
+                    Box(Modifier.padding(messageControlPadding).zIndex(1f)) {
+                        if (recording) CancelDictation(owner)
+                        else
+                            Plus(input, attachable, busy, permissions, activate.takeIf { launcher })
                     }
-                } else {
-                    val rest = end.measure(loose)
-                    val text =
-                        field.measure(
-                            Constraints.fixedWidth(
-                                (width - lead.width - rest.width).coerceAtLeast(0)
+                    Row(
+                        Modifier.padding(messageControlPadding).zIndex(1f),
+                        Arrangement.End,
+                        Alignment.CenterVertically,
+                    ) {
+                        if (recording) RecordingLevel(owner, Modifier.weight(1f))
+                        else if (grown)
+                            Row(
+                                Modifier.weight(1f).graphicsLayer { alpha = growth.share },
+                                verticalAlignment = Alignment.CenterVertically,
+                                content = middle,
                             )
-                        )
-                    val height = growth.height(maxOf(text.height, lead.height, rest.height))
-                    layout(width, height) {
-                        lead.placeRelative(0, height - lead.height)
-                        text.placeRelative((lead.width * growth.share).roundToInt(), 0)
-                        rest.placeRelative(lead.width + text.width, height - rest.height)
+                        if (dictate != null) Dictate(owner, dictate, activate)
+                        if (!recording) actions()
+                    }
+                }) { (field, start, end), constraints ->
+                    val width = constraints.maxWidth
+                    val loose = Constraints(maxWidth = width)
+                    val lead = start.measure(loose)
+                    if (grown) {
+                        val text = field.measure(Constraints.fixedWidth(width))
+                        val rest = end.measure(Constraints.fixedWidth(width - lead.width))
+                        val row = maxOf(lead.height, rest.height)
+                        val height = growth.height(text.height + row)
+                        layout(width, height) {
+                            text.placeRelative((lead.width * (1f - growth.share)).roundToInt(), 0)
+                            lead.placeRelative(0, height - row)
+                            rest.placeRelative(lead.width, height - row)
+                        }
+                    } else {
+                        val rest = end.measure(loose)
+                        val text =
+                            field.measure(
+                                Constraints.fixedWidth(
+                                    (width - lead.width - rest.width).coerceAtLeast(0)
+                                )
+                            )
+                        val height = growth.height(maxOf(text.height, lead.height, rest.height))
+                        layout(width, height) {
+                            lead.placeRelative(0, height - lead.height)
+                            text.placeRelative((lead.width * growth.share).roundToInt(), 0)
+                            rest.placeRelative(lead.width + text.width, height - rest.height)
+                        }
                     }
                 }
             }
@@ -261,6 +259,16 @@ private fun Plus(
         }
         PlusMenu(menu, { menu = it }, permissions = permissions)
     } else PlusButton("attach-off", enabled = false) {}
+}
+
+/** Gives what stands in the box fills that can be told from it in both themes. */
+@Composable
+internal fun OnBox(content: @Composable () -> Unit) {
+    val quiet = LocalLookColors.current.quiet
+    MaterialTheme(
+        MaterialTheme.colorScheme.copy(surfaceContainer = quiet, surfaceContainerHighest = quiet),
+        content = content,
+    )
 }
 
 /** A round button of the box, with the full touch target around it. */

@@ -313,7 +313,7 @@ class NextRequestTest : ShellFixture() {
         tag("timeline-loading").assertDoesNotExist()
         tag("choice-0").assertIsDisplayed()
         compose
-            .onNode(hasText("Run a command") and hasAnyAncestor(hasTestTag("request")))
+            .onNode(hasText("Run tests") and hasAnyAncestor(hasTestTag("request")))
             .assert(
                 SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
             )

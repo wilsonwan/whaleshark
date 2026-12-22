@@ -35,6 +35,7 @@ internal fun StepsSheet(row: ConversationRow, close: () -> Unit) {
                     }
                 }
             }
+            item { Spacer(Modifier.height(0.dp)) }
         }
     }
 }
