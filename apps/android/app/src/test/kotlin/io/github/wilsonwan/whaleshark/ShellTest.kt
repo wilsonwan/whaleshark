@@ -333,6 +333,12 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
         }
     }
 
+    internal fun filterBy(vararg chips: String) {
+        tap("search")
+        for (chip in chips) tag(chip).performScrollTo().performClick()
+        tap("session-search-close")
+    }
+
     internal fun openConnection(id: String = "m") {
         tap("side-sheet-open")
         tap("open-$id")
@@ -357,7 +363,7 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
         val current = shell
         SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(listOf(entry))
         runBlocking { current.load() }
-        awaitTag("filter")
+        awaitTag("search")
         return entry
     }
 
@@ -384,7 +390,7 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
         fake.connect()
         supply(fake)
         openSavedMachine()
-        awaitTag("session-s1")
+        awaitTag("sessions")
         return fake
     }
 
@@ -862,7 +868,7 @@ class ShellTest : ShellFixture() {
         val b = a.copy(id = "b", name = "Beta")
         file.write(listOf(b, a))
         runBlocking { current.load() }
-        awaitTag("filter")
+        awaitTag("search")
         tap("side-sheet-open")
         awaitTag("fix-a")
         assertTrue(
@@ -1142,7 +1148,7 @@ class ShellTest : ShellFixture() {
         }
         tag("toggle-session-list").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
         tag("new-session").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
-        tag("filter").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+        tag("search").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
         tag("session-s1").assertIsSelected()
         tag("conversation").assertWidthIsAtLeast(264.dp)
     }
@@ -1280,7 +1286,7 @@ class ShellTest : ShellFixture() {
             )
         compose
             .onNodeWithText(
-                "In the background: waithidden character U+200B",
+                "Demo · In the background: waithidden character U+200B",
                 useUnmergedTree = true,
             )
             .assertExists()
@@ -1293,11 +1299,13 @@ class ShellTest : ShellFixture() {
     @Test
     fun sessionOfflineAndReset() = runTest {
         val fake = openList()
-        tap("filter")
-        tag("project-p").assertTextEquals("Demo (2)")
-        tag("all-projects").assertTextEquals("All projects (2)")
+        tap("search")
+        tag("project-p").assertTextEquals("Demo").assertIsNotSelected()
+        tag("filter-all").assertTextEquals("All").assertIsSelected()
         assertControls()
         tap("project-p")
+        tag("project-p").assertIsSelected()
+        tap("session-search-close")
         fake.drop()
         tag("side-sheet-open").assert(hasStateDescription("A connection needs attention"))
         tap("session-s2")
@@ -1395,8 +1403,7 @@ class ShellTest : ShellFixture() {
     @Test
     fun sessionWaitsForTheReplacementDirectoryAndKeepsTheFilterUntilReset() = runTest {
         val first = openList()
-        tap("filter")
-        tap("project-p")
+        filterBy("project-p")
         tap("session-s1")
         tag("conversation").assertIsDisplayed()
         testScheduler.runCurrent()
@@ -1465,10 +1472,7 @@ class ShellTest : ShellFixture() {
         SavedMachines(app.noBackupFilesDir, app.engine.knownHosts)
             .write(listOf(office, office.copy(id = "n", name = "other")))
         shell.load()
-        tap("filter")
-        tap("filter-m")
-        tap("filter")
-        tag("project-empty").performClick()
+        filterBy("filter-m", "project-empty")
         compose.onNodeWithText("No sessions in Demo.").assertExists()
         tag("session-s").assertDoesNotExist()
         fake.change(project("Renamed"))

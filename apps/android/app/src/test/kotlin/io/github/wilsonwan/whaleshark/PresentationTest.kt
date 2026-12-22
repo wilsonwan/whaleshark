@@ -100,6 +100,48 @@ class PresentationTest {
         }
 
     @Test
+    fun aRowSaysTheLineOfTheServerAndOtherwiseWhatTheAppKnows() {
+        fun row(session: EntityData.Session) = SessionRow("s", session, "app")
+        val told = SessionLine(SessionLineKind.REQUEST, "Wants to run\ngit push")
+        val waiting = session(SessionState.NEEDS_YOU, kind = "approval")
+        assertEquals("Wants to run git push", row(waiting.copy(line = told)).sentence)
+        assertEquals(
+            "\u2068New session\u2069, app, agent, Needs you: Approval, Wants to run\ngit push",
+            row(waiting.copy(line = told)).label("agent"),
+        )
+        for ((kind, words) in
+            mapOf(
+                "approval" to "Asks for an approval",
+                "question" to "Has a question for you",
+                "trust" to "Asks if you trust the project",
+                "secret" to "Asks for a secret",
+                "other" to "Needs you",
+                null to "Needs you",
+            )) assertEquals(words, row(session(SessionState.NEEDS_YOU, kind = kind)).sentence)
+        assertEquals("Failed", row(session(SessionState.ERROR)).sentence)
+        val working = session(SessionState.WORKING)
+        assertNull(row(working).sentence)
+        assertEquals(
+            "In the background: a build",
+            row(working.copy(hold = SessionHold("a build", 1))).sentence,
+        )
+        for (quiet in
+            listOf(SessionState.DONE, SessionState.IDLE, SessionState.STOPPED)) assertNull(
+            row(session(quiet)).sentence
+        )
+    }
+
+    @Test
+    fun aRowHasOneMark() {
+        fun mark(state: SessionState, unread: Boolean = false) =
+            SessionRow("s", session(state).copy(unread = unread), "app").mark
+        assertEquals(RowMark.NEEDS_YOU, mark(SessionState.NEEDS_YOU, true))
+        assertEquals(RowMark.WORKING, mark(SessionState.WORKING, true))
+        assertEquals(RowMark.NEW, mark(SessionState.ERROR, true))
+        assertEquals(RowMark.TIME, mark(SessionState.DONE))
+    }
+
+    @Test
     fun orderedByActivityThenId() {
         val title = "😀".repeat(200)
         val directory =

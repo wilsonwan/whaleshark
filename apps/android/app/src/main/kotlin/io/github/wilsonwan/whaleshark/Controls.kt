@@ -345,6 +345,44 @@ internal fun ChoiceChip(
     }
 }
 
+/** One of several choices in the header, under the search field. */
+@Composable
+internal fun HeaderChip(
+    text: String,
+    tag: String,
+    selected: Boolean,
+    icon: (@Composable () -> Unit)? = null,
+    label: String = text,
+    choose: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        Modifier.sizeIn(touchTarget, touchTarget)
+            .clip(CircleShape)
+            .selectable(selected, role = Role.RadioButton, onClick = choose)
+            .testTag(tag)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = if (selected) colors.primary else fillColor(),
+            contentColor = if (selected) colors.onPrimary else colors.onSurface,
+        ) {
+            Row(
+                Modifier.heightIn(min = 38.dp).padding(horizontal = 14.dp, vertical = 4.dp),
+                Arrangement.spacedBy(6.dp),
+                Alignment.CenterVertically,
+            ) {
+                ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+                    icon?.invoke()
+                    PillText(text)
+                }
+            }
+        }
+    }
+}
+
 internal class Segment(val text: String, val tag: String, val icon: ImageVector? = null)
 
 /**

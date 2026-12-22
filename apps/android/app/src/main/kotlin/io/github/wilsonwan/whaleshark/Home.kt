@@ -1,7 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -20,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -53,11 +53,12 @@ internal data class HomeFilter(
 internal class HomeView(
     val listState: LazyListState,
     val title: TitleState,
-    filtering: MutableState<Boolean>,
+    earlier: MutableState<Boolean?>,
     snoozed: MutableState<Boolean>,
     search: MutableState<String?>,
 ) {
-    var filtering by filtering
+    /** Null until the person opens or closes it, or until it opened as the only group. */
+    var earlier by earlier
     var snoozed by snoozed
 
     /** Null while there is no search. */
@@ -73,19 +74,19 @@ internal class HomeView(
 internal fun rememberHomeView(): HomeView {
     val listState = rememberLazyListState()
     val title = rememberTitleState()
-    val filtering = rememberSaveable { mutableStateOf(false) }
+    val earlier = rememberSaveable { mutableStateOf<Boolean?>(null) }
     val snoozed = rememberSaveable { mutableStateOf(false) }
     val search = rememberSaveable { mutableStateOf<String?>(null) }
-    return remember(listState) { HomeView(listState, title, filtering, snoozed, search) }
+    return remember(listState) { HomeView(listState, title, earlier, snoozed, search) }
 }
 
 internal class HomeActions(
     val open: (connection: String, session: String) -> Unit,
     val filter: (HomeFilter) -> Unit,
-    val archives: (String) -> Unit,
     val addProject: (String) -> Unit,
     val start: Starter?,
     val newSession: (() -> Unit)? = null,
+    val refresh: Refresh? = null,
 )
 
 /** [open] draws the new-session composer in the available height. */
@@ -144,7 +145,7 @@ internal fun HomePane(
     currentTime: () -> Long = System::currentTimeMillis,
 ) {
     val now = sessionClock(sources, currentTime)
-    val start = actions.start.takeIf { view.search == null }
+    val start = actions.start.takeIf { view.search == null || it?.opened == true || !typing() }
     val composing = start?.opened == true
     val focus = LocalFocusManager.current
     val several = sources.size > 1
@@ -164,7 +165,12 @@ internal fun HomePane(
     val search = view.search
     val list = remember(rows, now, search) { homeList(rows, now, search.orEmpty()) }
     val byId = sources.associateBy { it.id }
-    StayAtTop(view.listState, (list.waiting + list.recent).firstOrNull()?.key)
+    val onlyEarlier = list.waiting.isEmpty() && list.recent.isEmpty() && list.earlier.isNotEmpty()
+    val whole = search == null && !filter.active && sources.all { it.directory.cursor != null }
+    SideEffect(onlyEarlier, whole) {
+        if (onlyEarlier && whole && view.earlier == null) view.earlier = true
+    }
+    StayAtTop(view.listState, list.all.firstOrNull()?.key)
     TabPage(
         frame,
         listOfNotNull(
@@ -177,9 +183,6 @@ internal fun HomePane(
                     view.search = ""
                 }
             else null,
-            HeaderAction(LineIcons.funnel, "Filter", "filter", active = filter.active) {
-                view.filtering = true
-            },
         ),
         search =
             search?.let {
@@ -191,11 +194,18 @@ internal fun HomePane(
                         view.search = text
                         view.listState.requestScrollToItem(0)
                     },
+                    chips = {
+                        SearchChips(sources, filter) {
+                            actions.filter(it)
+                            view.listState.requestScrollToItem(0)
+                        }
+                    },
                 ) {
                     view.search = null
                 }
             },
         state = view.title,
+        refresh = actions.refresh,
         bottom = start?.let { it.open },
     ) {
         Box(Modifier.weight(1f)) {
@@ -203,7 +213,7 @@ internal fun HomePane(
                 for (source in sources) key(source.id) {
                     RowFailure(source.sessions?.rowActions)
                 }
-                FilterChips(sources, filter, actions.filter)
+                if (search == null) FilterChips(sources, filter, actions.filter)
                 notice()
                 if (opening) SlimText("Opening the session…")
                 Box(Modifier.weight(1f).testTag("home")) {
@@ -211,47 +221,57 @@ internal fun HomePane(
                         HomeEmpty(shown, filter, search.orEmpty().trim(), actions)
                     else
                         LazyColumn(
-                            Modifier.fillMaxSize().testTag("sessions"),
+                            Modifier.fillMaxSize().testTag("sessions").refreshes(actions.refresh),
                             state = view.listState,
-                            contentPadding = PaddingValues(bottom = 12.dp),
+                            contentPadding = PaddingValues(top = 8.dp, bottom = 12.dp),
                         ) {
-                            val item: @Composable (HomeRow) -> Unit = { row ->
-                                val source = byId.getValue(row.connection)
-                                SessionItem(
-                                    row.row,
-                                    source,
-                                    now,
-                                    selected == row.key,
-                                    several,
-                                ) {
-                                    actions.open(source.id, it)
+                            fun rows(rows: List<HomeRow>) =
+                                items(rows, { it.key }, { "session" }) { row ->
+                                    val source = byId.getValue(row.connection)
+                                    SessionItem(
+                                        row.row,
+                                        source,
+                                        now,
+                                        selected == row.key,
+                                        several,
+                                    ) {
+                                        actions.open(source.id, it)
+                                    }
                                 }
+                            fun group(title: String, rows: List<HomeRow>) {
+                                if (rows.isEmpty()) return
+                                item(contentType = "section") { SectionHeading(title) }
+                                rows(rows)
                             }
-                            fun group(
+                            fun folded(
                                 title: String,
+                                tag: String,
                                 rows: List<HomeRow>,
-                                count: Int? = null,
+                                open: Boolean,
+                                toggle: () -> Unit,
                             ) {
                                 if (rows.isEmpty()) return
-                                item(contentType = "section") {
-                                    SectionHeading(title, count = count)
+                                item(contentType = "fold") {
+                                    FoldedHeading(title, rows.size, open, tag, toggle)
                                 }
-                                items(rows, { it.key }, { "session" }) { item(it) }
+                                if (open) rows(rows)
                             }
-                            group("Needs you", list.waiting, list.waiting.size)
-                            group("Recent", list.recent)
-                            if (list.snoozed.isNotEmpty() && !search.isNullOrBlank())
-                                group("Snoozed", list.snoozed)
-                            else if (list.snoozed.isNotEmpty()) {
-                                item(contentType = "section") {
-                                    SnoozedHeading(list.snoozed.size, view.snoozed) {
+                            if (search != null) rows(list.all)
+                            else {
+                                group("Needs you", list.waiting)
+                                if (filter.project != null) {
+                                    group("Recent", list.recent + list.earlier)
+                                    group("Snoozed", list.snoozed)
+                                } else {
+                                    group("Recent", list.recent)
+                                    val open = view.earlier ?: onlyEarlier
+                                    folded("Earlier", "earlier", list.earlier, open) {
+                                        view.earlier = !open
+                                    }
+                                    folded("Snoozed", "snoozed", list.snoozed, view.snoozed) {
                                         view.snoozed = !view.snoozed
                                     }
                                 }
-                                if (view.snoozed)
-                                    items(list.snoozed, { it.key }, { "session" }) {
-                                        item(it)
-                                    }
                             }
                         }
                     SessionAnnouncements(list, view.listState, selected)
@@ -264,18 +284,14 @@ internal fun HomePane(
                 }
         }
     }
-    if (view.filtering)
-        FilterSheet(
-            sources,
-            filter,
-            {
-                actions.filter(it)
-                view.listState.requestScrollToItem(0)
-            },
-            actions.archives,
-        ) {
-            view.filtering = false
-        }
+}
+
+@Composable
+private fun typing(): Boolean {
+    val density = LocalDensity.current
+    val keyboard = WindowInsets.ime
+    val open by remember(density, keyboard) { derivedStateOf { keyboard.getBottom(density) > 0 } }
+    return open
 }
 
 /** The list holds on to its first visible row, which would hide one that comes above it. */
@@ -371,39 +387,6 @@ private fun FilterChips(
 
 private fun ProjectFilter.name(sources: List<HomeSource>) =
     sources.find { it.id == connection }?.directory?.projectList(project)?.chosen?.name
-
-@Composable
-private fun SnoozedHeading(count: Int, open: Boolean, toggle: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clickable(role = Role.Button, onClick = toggle)
-            .testTag("snoozed")
-            .semantics {
-                heading()
-                stateDescription = if (open) "Expanded" else "Collapsed"
-            }
-            .padding(horizontal = 20.dp),
-        Arrangement.spacedBy(8.dp),
-        Alignment.CenterVertically,
-    ) {
-        CompositionLocalProvider(
-            LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant
-        ) {
-            Icon(LineIcons.moon, contentDescription = null, Modifier.size(18.dp))
-            Text(
-                "Snoozed ($count)",
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.titleSmall,
-            )
-            Icon(
-                if (open) LineIcons.chevronDown else LineIcons.chevronRight,
-                contentDescription = null,
-                Modifier.size(18.dp),
-            )
-        }
-    }
-}
 
 @Composable
 private fun HomeEmpty(

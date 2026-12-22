@@ -228,7 +228,7 @@ class SuggestionListTest : ConversationFixture() {
         val entry = MachineEntry("m", "desk", "dev", listOf(Address("desk.example", 22)))
         SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(listOf(entry))
         app.shell.load()
-        await(hasTestTag("filter"))
+        await(hasTestTag("search"))
         await(hasTestTag("session-s"))
         tag("session-s").performClick()
         settle()

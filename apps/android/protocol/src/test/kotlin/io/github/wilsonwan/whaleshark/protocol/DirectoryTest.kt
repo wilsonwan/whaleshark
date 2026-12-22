@@ -210,6 +210,26 @@ class DirectoryTest {
     }
 
     @Test
+    fun readsTheLineOfASessionAndLeavesOutOneItDoesNotKnow() {
+        fun line(json: String) = readSession(""","line":$json""").line
+        val long = "a".repeat(160)
+        for (kind in SessionLineKind.entries) assertEquals(
+            SessionLine(kind, long),
+            line("""{"kind":"${kind.wire}","text":"$long"}"""),
+        )
+        assertEquals(null, readSession().line)
+        for (unknown in
+            listOf(
+                "null",
+                "3",
+                """{"kind":"later","text":"a"}""",
+                """{"kind":"step"}""",
+                """{"kind":"step","text":""}""",
+                """{"kind":"step","text":"${long}a"}""",
+            )) assertEquals(null, line(unknown))
+    }
+
+    @Test
     fun aSessionRequestMayBeNullButNoOtherOptionalField() {
         assertEquals(null, readSession(""","request":null""").request)
         assertLeftOut(session(""","mode":null"""))
