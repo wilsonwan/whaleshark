@@ -78,9 +78,9 @@ test("a code is shown, the phone asks, and Let in connects it", async () => {
     first.getByText("Open Whaleshark on the phone, choose Add a machine and scan this code."),
   ).toBeTruthy();
   expect(readPairingQr(first.getByRole("img"))?.data).toBe(code.text);
-  expect(
-    first.getByRole("link", { name: "How to connect your phone" }).getAttribute("href"),
-  ).toBe(guideLink("docs/connect-your-phone.md"));
+  expect(first.getByRole("link", { name: "How to connect your phone" }).getAttribute("href")).toBe(
+    guideLink("docs/connect-your-phone.md"),
+  );
 
   await change({ state: "asked", name: "Pixel 11", number: "042917" });
   const question = dialog("Let this phone in?");

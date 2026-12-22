@@ -16,13 +16,17 @@ network, or both must use [Tailscale](connect-a-computer.md#from-outside-your-ho
 2. Fill in **User** and **Host**. Leave **Port** at 22.
 3. Press **Add**.
 
-**With a code**, when the desktop app runs on that Linux computer:
+**With a code**, when you also have the desktop app and it is connected to that computer:
 
-1. On the computer, open **Settings**, then **Connections**, and press **Pair Android device…**.
-2. On the phone, press **Scan the code** or **Scan a QR code**.
-3. Press **Add**.
+1. In the desktop app, open **Settings**, then **Connections**, and press **Add a phone** at that
+   computer.
+2. On the phone, press **Scan the code** or **Scan a QR code**. No camera? Open **Details** in the
+   desktop app, press **Copy as text**, and choose **Paste a code** on the phone.
+3. On the phone, press **Add**.
 
-The code holds the address and the user name. It does not let the phone in. The next step does.
+The code works for five minutes. If the desktop app asks **Let this phone in?**, press **Let in** only
+when the phone shows the same number. The phone app of today does not ask yet, so go on with the
+next step.
 
 ## 2. Let the phone in
 

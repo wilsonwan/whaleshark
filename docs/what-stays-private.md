@@ -7,6 +7,7 @@ your own computers.
 
 - Your sessions, projects and settings are kept on the computer with the server, in the folder
   `~/.whaleshark`.
+- The text of a message you did not send stays on the device you wrote it on.
 - The apps reach another computer only over SSH, which encrypts what they send.
 - The private half of the phone's key stays on the phone.
 - Whaleshark collects no usage statistics and sends no crash reports.

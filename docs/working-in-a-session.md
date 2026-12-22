@@ -9,6 +9,8 @@ Press **New session**, choose a project, write what you want, and press **Send**
 should be and what must stay as it is.
 
 - Press Shift+Enter for a new line.
+- A message you did not send stays in the box, also after you close the app. You can write while the
+  computer is not connected, and press **Send** when it is back.
 - Type `@` to name a file, or `/` for a command of the agent.
 - Use **Attach files or images** to add a picture or a file.
 - Press **Dictate** to speak instead of type. The first time, you download a speech model.
