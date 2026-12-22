@@ -1,0 +1,43 @@
+{
+  "phone": {
+    "id": "0123456789abcdef0123456789abcdef",
+    "publicKey": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+    "line": "restrict,command=\"sh -c 'WHALESHARK_PHONE=0123456789abcdef0123456789abcdef; export WHALESHARK_PHONE; exec \\\"$SHELL\\\" -c \\\"$SSH_ORIGINAL_COMMAND\\\"'\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB whaleshark-phone-0123456789abcdef0123456789abcdef"
+  },
+  "added": [
+    { "name": "no file", "before": null, "after": "PHONE\n" },
+    { "name": "an empty file", "before": "", "after": "PHONE\n" },
+    { "name": "one key", "before": "ssh-rsa AAAA me\n", "after": "ssh-rsa AAAA me\nPHONE\n" },
+    {
+      "name": "no final newline",
+      "before": "ssh-rsa AAAA me",
+      "after": "ssh-rsa AAAA me\nPHONE"
+    },
+    {
+      "name": "comments, order, blank lines and spaces",
+      "before": "# mine\n\n  ssh-rsa BBBB b \t\nssh-rsa AAAA a\n\n",
+      "after": "# mine\n\n  ssh-rsa BBBB b \t\nssh-rsa AAAA a\n\nPHONE\n"
+    },
+    {
+      "name": "Windows line ends",
+      "before": "ssh-rsa AAAA a\r\nssh-rsa BBBB b\r\n",
+      "after": "ssh-rsa AAAA a\r\nssh-rsa BBBB b\r\nPHONE\n"
+    },
+    {
+      "name": "bytes that are not UTF-8",
+      "before": "ssh-rsa AAAA caf\u00e9\u00ff\u0080\u0000\n",
+      "after": "ssh-rsa AAAA caf\u00e9\u00ff\u0080\u0000\nPHONE\n"
+    }
+  ],
+  "notOurs": [
+    "# PHONE",
+    " PHONE",
+    "PHONE ",
+    "PHONE\r",
+    "PHONE and me",
+    "environment=\"A=B\",PHONE",
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB",
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB whaleshark-phone-0123456789abcdef0123456789abcdef",
+    "restrict,command=\"true\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB whaleshark-phone-0123456789abcdef0123456789abcdef"
+  ]
+}

@@ -2,6 +2,7 @@ import { connect, type Socket } from "node:net";
 import type { Readable, Writable } from "node:stream";
 import { parseArgs } from "node:util";
 import { exitCode } from "./exit.ts";
+import { phoneGreeting, phoneIdPattern } from "./phones/greeting.ts";
 import { maxSocketPathBytes, resolveDataDir, socketPathFor } from "./paths.ts";
 
 export type Connection =
@@ -110,6 +111,8 @@ export async function runAttach(args: readonly string[]): Promise<void> {
     return;
   }
   socket = connection.socket;
+  const phone = process.env.WHALESHARK_PHONE ?? "";
+  if (phoneIdPattern.test(phone)) socket.write(phoneGreeting(phone));
   await relay(socket, process.stdin, process.stdout);
   process.exit(0);
 }
