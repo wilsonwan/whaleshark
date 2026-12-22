@@ -333,6 +333,7 @@ describe("requests, modes, trust and settings", () => {
       agentAnswerScope: "started",
       agentPreferences: {},
       promptSuggestions: true,
+      keepAwake: true,
       newSessionAgent: null,
       titleWriter: null,
       titleApi: null,
@@ -522,6 +523,7 @@ describe("requests, modes, trust and settings", () => {
       agentAnswerScope: "started",
       agentPreferences: {},
       promptSuggestions: true,
+      keepAwake: true,
       defaultPermissionMode: "ask",
       defaultProjectTrust: "ask",
     });
@@ -546,6 +548,7 @@ describe("requests, modes, trust and settings", () => {
       agentAnswerScope: "started",
       agentPreferences: {},
       promptSuggestions: true,
+      keepAwake: true,
       defaultPermissionMode: "ask",
       defaultProjectTrust: "trusted",
     });

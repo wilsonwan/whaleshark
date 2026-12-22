@@ -35,6 +35,9 @@ import kotlinx.serialization.json.JsonObject
 private val NOT_INSTALLED_CHECK = 5.minutes
 private val LASTING_CONNECTION = 60.seconds
 
+/** The least time between a failed attempt and the one that coming to the foreground makes. */
+private val FOREGROUND_PAUSE = 2.seconds
+
 class AppVisibility internal constructor(val visible: Boolean)
 
 class NotConnectedException : Exception("Not connected")
@@ -118,7 +121,7 @@ internal constructor(
         class Rest(
             val state: MachineState,
             val wait: Duration = Duration.INFINITE,
-            val endsOnNetworkChange: Boolean = false,
+            val waitsForNetwork: Boolean = false,
             val waitsForPerson: Boolean = false,
             val target: VerifiedTarget? = null,
         ) : Step
@@ -298,7 +301,7 @@ internal constructor(
 
     /**
      * A connection whose server then leaves a `ping` without a reply for 10 seconds is replaced at
-     * once.
+     * once. A wait to reconnect ends, 2 seconds after the last attempt at the earliest.
      */
     fun foreground() = tell(Command.Foreground)
 
@@ -353,6 +356,8 @@ internal constructor(
     private suspend fun rest(rest: Step.Rest): Step = coroutineScope {
         publish(rest.state, rest.target)
         val wait = launch { delay(rest.wait) }
+        val pause = launch { delay(FOREGROUND_PAUSE) }
+        var foreground = false
         var next: Step? = null
         while (next == null) {
             next = select {
@@ -364,15 +369,20 @@ internal constructor(
                             Step.Attempt(person = false).takeIf { rest.state == MachineState.Idle }
                         Command.Close -> idle().takeUnless { rest.waitsForPerson }
                         Command.NetworkChanged ->
-                            Step.Attempt(person = false).takeIf { rest.endsOnNetworkChange }
-                        Command.Foreground -> null
+                            Step.Attempt(person = false).takeIf { rest.waitsForNetwork }
+                        Command.Foreground -> {
+                            foreground = rest.waitsForNetwork
+                            null
+                        }
                     }
                 }
                 wait.onJoin { Step.Attempt(person = false) }
+                if (foreground) pause.onJoin { Step.Attempt(person = false) }
             }
         }
         evidence = null
         wait.cancel()
+        pause.cancel()
         next
     }
 
@@ -443,7 +453,7 @@ internal constructor(
         fun retry(state: (nextAttemptAt: Long) -> MachineState): Step {
             val wait = backOff.nextWait()
             return if (retryAtOnce) Step.Attempt(person = false)
-            else Step.Rest(state(timeAfter(wait)), wait, endsOnNetworkChange = true)
+            else Step.Rest(state(timeAfter(wait)), wait, waitsForNetwork = true)
         }
         return when (outcome) {
             is Outcome.Refused ->

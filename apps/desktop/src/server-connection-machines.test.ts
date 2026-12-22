@@ -2,6 +2,8 @@ import { protocolMajor } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { FakeSocket } from "./fake-socket";
 import {
+  checkGapMs,
+  checkTimeoutMs,
   localBackoff,
   notInstalledRecheckMs,
   ServerConnection,
@@ -255,6 +257,121 @@ describe("a failure only a person can fix", () => {
     await settle();
     connection.retry();
     expect(sockets).toHaveLength(2);
+  });
+
+  describe("a check", () => {
+    const pings = (socket: FakeSocket) =>
+      socket.requests().filter((message) => message.method === "ping");
+    const answer = (socket: FakeSocket) =>
+      socket.send({ type: "reply", id: pings(socket).at(-1)!.id, result: {} });
+
+    async function open() {
+      const made = setup({ machine: "m", backoff: sshBackoff });
+      made.connection.start();
+      made.last().hello();
+      await settle();
+      return made;
+    }
+
+    test("leaves a connection that answers", async () => {
+      const { connection, sockets, last } = await open();
+      connection.check(true);
+      expect(pings(last())).toHaveLength(1);
+      answer(last());
+      await vi.advanceTimersByTimeAsync(checkTimeoutMs * 2);
+      expect(last().closed).toBe(false);
+      expect(sockets).toHaveLength(1);
+    });
+
+    test("leaves a connection as long as something else comes before the answer", async () => {
+      const { connection, last } = await open();
+      connection.check(true);
+      for (let i = 0; i < 3; i++) {
+        last().send({ type: "event", name: "later", data: {} });
+        await vi.advanceTimersByTimeAsync(checkTimeoutMs);
+        expect(last().closed).toBe(false);
+      }
+      await vi.advanceTimersByTimeAsync(checkTimeoutMs);
+      expect(last().closed).toBe(true);
+    });
+
+    test("replaces a connection that says nothing", async () => {
+      const { connection, sockets, last } = await open();
+      connection.check(true);
+      await vi.advanceTimersByTimeAsync(checkTimeoutMs - 1);
+      expect(sockets[0]!.closed).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sockets[0]!.closed).toBe(true);
+      await vi.advanceTimersByTimeAsync(sshBackoff.firstWaitMs);
+      expect(sockets).toHaveLength(2);
+      last().hello();
+      await settle();
+      expect(connection.state).toMatchObject({ state: "connected", connection: 2 });
+    });
+
+    test("asks once however often the app comes to the front", async () => {
+      const { connection, last } = await open();
+      for (let i = 0; i < 20; i++) connection.check(false);
+      answer(last());
+      await settle();
+      connection.check(false);
+      expect(pings(last())).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(checkGapMs);
+      connection.check(false);
+      expect(pings(last())).toHaveLength(2);
+    });
+
+    test("ends a long wait, with a pause between the attempts it asks for", async () => {
+      const { connection, sockets, fail } = setup({ machine: "m", backoff: sshBackoff });
+      connection.start();
+      for (const wait of [1, 2, 4, 8, 16]) {
+        fail(unavailable());
+        await vi.advanceTimersByTimeAsync(wait * 1000);
+      }
+      fail(unavailable());
+      expect(sockets).toHaveLength(6);
+      for (let i = 0; i < 20; i++) connection.check(false);
+      expect(sockets).toHaveLength(6);
+      await vi.advanceTimersByTimeAsync(checkGapMs);
+      expect(sockets).toHaveLength(7);
+      fail(unavailable());
+      await vi.advanceTimersByTimeAsync(checkGapMs * 2);
+      expect(sockets).toHaveLength(7);
+      connection.check(false);
+      expect(sockets).toHaveLength(8);
+    });
+
+    test("after a wake the waits begin again at the shortest", async () => {
+      const { connection, sockets, fail } = setup({ machine: "m", backoff: sshBackoff });
+      connection.start();
+      for (const wait of [1, 2, 4, 8]) {
+        fail(unavailable());
+        await vi.advanceTimersByTimeAsync(wait * 1000);
+      }
+      fail(unavailable());
+      await vi.advanceTimersByTimeAsync(checkGapMs);
+      connection.check(true);
+      expect(sockets).toHaveLength(6);
+      fail(unavailable());
+      await vi.advanceTimersByTimeAsync(sshBackoff.firstWaitMs);
+      expect(sockets).toHaveLength(7);
+    });
+
+    test("never asks a person again, and starts nothing that is stopped", async () => {
+      const { connection, sockets, fail } = setup({ machine: "m", backoff: sshBackoff });
+      connection.check(true);
+      expect(sockets).toHaveLength(0);
+      connection.start();
+      connection.check(true);
+      expect(sockets).toHaveLength(1);
+      fail(needsPerson);
+      await vi.advanceTimersByTimeAsync(checkGapMs);
+      connection.check(true);
+      connection.stop();
+      connection.check(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(sockets).toHaveLength(1);
+    });
   });
 
   test("a retry during a wait attempts now and the waits start again", async () => {

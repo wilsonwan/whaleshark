@@ -279,6 +279,18 @@ internal fun NewSessionsPage(
                 }
             }
         }
+        settings.keepAwake?.let {
+            Group("Power")
+            SwitchRow(
+                "Keep awake while an agent works",
+                "keep-awake",
+                it,
+                "The computer does not go to sleep by itself until every agent is done or waits for you. Closing the lid, choosing Sleep and a low battery still put it to sleep.",
+                enabled = enabled,
+            ) { on ->
+                writer.save(SettingsChange(keepAwake = on))
+            }
+        }
         settings.promptSuggestions?.let {
             Group("Composer")
             SwitchRow(

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import { platformFor, type Platform } from "../platform";
 import { FakeSocket } from "../fake-socket";
 import {
+  checkTimeoutMs,
   ServerConnection,
   connectionNumbers,
   sshBackoff,
@@ -84,6 +85,7 @@ function setup(options: Options = {}) {
   const gate = { refresh: vi.fn(async () => ({ ok: true as const })) };
   const entriesSeen: MachineEntry[] = [];
   let online = true;
+  let network = "192.0.2.7";
   const registry = new MachineRegistry({
     local:
       options.platform?.localServer === false
@@ -97,6 +99,7 @@ function setup(options: Options = {}) {
     },
     describe: async (entry) => ({ user: "u", hostname: entry.host, port: 22 }),
     online: () => online,
+    network: () => network,
     pollMs: onlinePollMs,
   });
   const pageStates: ConnectionState[] = [];
@@ -125,6 +128,7 @@ function setup(options: Options = {}) {
     changes,
     entriesSeen,
     setOnline: (value: boolean) => (online = value),
+    join: (value: string) => (network = value),
     saved: () =>
       JSON.parse(
         new MachineStore(folder).path &&
@@ -712,6 +716,31 @@ describe("connect, disconnect and Try again", () => {
 });
 
 describe("the network coming back", () => {
+  const pings = (t: ReturnType<typeof setup>, machineId: string) =>
+    t
+      .last(machineId)
+      .requests()
+      .filter((message) => message.method === "ping").length;
+
+  test("checks every open connection, also when the computer joins another network", async () => {
+    const t = setup({ entries: [machine(1), machine(2)] });
+    await connected(t, id(1));
+    await connected(t, id(2));
+    await vi.advanceTimersByTimeAsync(onlinePollMs * 3);
+    expect(pings(t, id(1))).toBe(0);
+    t.join("198.51.100.4");
+    await vi.advanceTimersByTimeAsync(onlinePollMs * 3);
+    expect([pings(t, id(1)), pings(t, id(2))]).toEqual([1, 1]);
+    await vi.advanceTimersByTimeAsync(checkTimeoutMs + sshBackoff.firstWaitMs);
+    expect(t.count(id(1))).toBe(2);
+    await connected(t, id(1));
+    t.setOnline(false);
+    await vi.advanceTimersByTimeAsync(onlinePollMs);
+    t.setOnline(true);
+    await vi.advanceTimersByTimeAsync(onlinePollMs);
+    expect(pings(t, id(1))).toBe(1);
+  });
+
   const fail = (t: ReturnType<typeof setup>, machineId: string) =>
     t
       .last(machineId)

@@ -48,6 +48,7 @@ test("the export holds the major, the limits, the states and every example of ev
     maxEpochLength: 100,
     maxMachineNameLength: 255,
     maxMachineIconLength: 32,
+    maxAwakeProblemLength: 32,
     maxDisplayNameLength: 64,
     maxProjectNameLength: 100,
     maxPathLength: 4096,

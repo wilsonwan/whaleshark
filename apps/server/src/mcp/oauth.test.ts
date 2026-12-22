@@ -120,7 +120,12 @@ beforeEach(async () => {
         throw error;
       },
       onStop: (stop) => stops.push(stop),
-      machine: { start: vi.fn(), setArchivedSessions: vi.fn(), setDisplay: vi.fn() },
+      machine: {
+        start: vi.fn(),
+        setArchivedSessions: vi.fn(),
+        setDisplay: vi.fn(),
+        setAwakeProblem: vi.fn(),
+      },
       tools: {
         containsToken: (text) => endpoint.containsToken(text),
         serve: (options) => {

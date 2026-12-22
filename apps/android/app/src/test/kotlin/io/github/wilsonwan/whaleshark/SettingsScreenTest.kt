@@ -169,14 +169,27 @@ class SettingsScreenTest : ShellFixture() {
     }
 
     @Test
+    fun keepingAwakeIsAServerSwitch() = runTest {
+        val fake = connected(FakeMachine.settings())
+        openSettings("new-sessions")
+        settle()
+        tag("keep-awake").assertIsOn()
+        tap("keep-awake")
+        settle()
+        tag("keep-awake").assertIsOff()
+        assertEquals(JsonObject(mapOf("keepAwake" to JsonPrimitive(false))), fake.lastChange())
+    }
+
+    @Test
     fun anOlderServerHasNoSuggestionSwitch() = runTest {
         val current = FakeMachine.settings()
-        val older = current.getValue("data").jsonObject - "promptSuggestions"
+        val older = current.getValue("data").jsonObject - "promptSuggestions" - "keepAwake"
         connected(JsonObject(current + ("data" to JsonObject(older))))
         openSettings("new-sessions")
         settle()
         tag("default-mode").assertExists()
         tag("prompt-suggestions").assertDoesNotExist()
+        tag("keep-awake").assertDoesNotExist()
     }
 
     private fun api(kind: String) = buildJsonObject {

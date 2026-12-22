@@ -55,6 +55,7 @@ export const settingsItems: readonly SettingsItem[] = [
       "title writer connection kind address key check model OpenAI-compatible Anthropic OpenRouter local",
   },
   { page: "sessions", name: "Default permission mode", terms: "mode" },
+  { page: "sessions", name: "Keep awake while an agent works", terms: "sleep suspend power" },
   { page: "sessions", name: "Continue after the limit resets", terms: "usage" },
   { page: "sessions", name: "Snooze until the limit resets", terms: "usage" },
   { page: "sessions", name: "Suggest next prompt", terms: "composer prediction tab" },

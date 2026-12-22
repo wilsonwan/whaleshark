@@ -3,7 +3,12 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { hostname } from "node:os";
-import { maxMachineNameLength, type MachineEntity, type MachineIcon } from "@whaleshark/protocol";
+import {
+  maxMachineNameLength,
+  type AwakeProblem,
+  type MachineEntity,
+  type MachineIcon,
+} from "@whaleshark/protocol";
 import type { Directory } from "./directory.ts";
 import { quote } from "./log.ts";
 import { detectMachineIcon } from "./machine-icon.ts";
@@ -116,6 +121,7 @@ export class Machine {
   #icon: MachineIcon | "" = "";
   #detectedIcon: MachineIcon | undefined;
   #archivedSessions: number | undefined;
+  #awakeProblem: AwakeProblem | undefined;
 
   constructor(options: MachineOptions) {
     this.#options = options;
@@ -187,6 +193,14 @@ export class Machine {
     this.#put(this.#hostName);
   }
 
+  setAwakeProblem(problem: AwakeProblem | undefined): void {
+    if (this.#hostName === undefined)
+      throw new Error("Start the machine before saying what it cannot do");
+    if (problem === this.#awakeProblem) return;
+    this.#awakeProblem = problem;
+    this.#put(this.#hostName);
+  }
+
   #read(): string | undefined {
     try {
       return this.#options.readHostName();
@@ -213,6 +227,7 @@ export class Machine {
         icon: this.#icon,
         ...(this.#detectedIcon && { detectedIcon: this.#detectedIcon }),
         ...(this.#archivedSessions !== undefined && { archivedSessions: this.#archivedSessions }),
+        ...(this.#awakeProblem && { awakeProblem: this.#awakeProblem }),
       },
     }) as MachineEntity;
   }

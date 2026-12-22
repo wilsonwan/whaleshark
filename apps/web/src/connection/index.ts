@@ -5,6 +5,7 @@ export { NewerServerNotice } from "./NewerServerNotice";
 export { ServerSetup, SetupMessage, SetupProvider, useDesktop } from "./ServerSetup";
 export {
   allSummary,
+  awakeProblemText,
   connectionSummary,
   type ConnectionTone,
   directorySummary,
