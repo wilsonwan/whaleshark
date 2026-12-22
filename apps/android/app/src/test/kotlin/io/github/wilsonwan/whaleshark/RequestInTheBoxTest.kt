@@ -5,8 +5,10 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.wilsonwan.whaleshark.protocol.Question
 import io.github.wilsonwan.whaleshark.protocol.RequestDetails
@@ -15,6 +17,7 @@ import io.github.wilsonwan.whaleshark.sessions.Turn
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.annotation.Config
 
 class RequestInTheBoxTest : ConversationFixture() {
     private fun tag(name: String) = compose.onNodeWithTag(name)
@@ -144,6 +147,25 @@ class RequestInTheBoxTest : ConversationFixture() {
         for (word in listOf("Allow", "Deny")) compose
             .onNode(hasText(word, substring = true) and hasClickAction())
             .assertDoesNotExist()
+    }
+
+    @Test
+    @Config(fontScale = 2f)
+    fun aRequestPutAwayWrapsLargeText() = runTest {
+        open(3) { play("s", Turn.APPROVAL) }
+        settle()
+        compose.collapseRequest()
+        val words =
+            compose.onNode(
+                hasText("Wants to", substring = true) and
+                    hasAnyAncestor(hasTestTag("request-line")),
+                useUnmergedTree = true,
+            )
+        val layouts = mutableListOf<TextLayoutResult>()
+        words.performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            assertTrue(it(layouts))
+        }
+        assertFalse(layouts.single().hasVisualOverflow)
     }
 
     @Test

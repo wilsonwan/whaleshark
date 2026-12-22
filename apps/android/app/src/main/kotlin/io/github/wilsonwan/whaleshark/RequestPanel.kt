@@ -495,9 +495,10 @@ private fun RequestButtons(
                     "send-answer",
                     disabled == null,
                     main = true,
-                    Modifier.semantics {
-                        if (disabled != null) stateDescription = disabled
-                    },
+                    modifier =
+                        Modifier.semantics {
+                            if (disabled != null) stateDescription = disabled
+                        },
                 ) {
                     submit(answer)
                 }
@@ -511,8 +512,8 @@ private fun AnswerButton(
     text: String,
     tag: String,
     enabled: Boolean,
-    main: Boolean = false,
     modifier: Modifier = Modifier,
+    main: Boolean = false,
     choose: () -> Unit,
 ) =
     Action(
