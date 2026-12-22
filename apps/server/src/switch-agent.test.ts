@@ -118,6 +118,7 @@ test("closing revokes the old grant and commits one switch before the directory 
   expect(h.record(session)).toEqual({
     ...before,
     agent: "other",
+    earlierAgents: [{ id: "test", name: "Test agent" }],
     mode: "accept-edits",
     model: null,
     thinkingLevel: null,
@@ -297,7 +298,10 @@ test("a second pending switch replaces the first, and synchronous completion con
   const h = scene();
   const session = h.start();
   await h.change(session);
+  expect(h.data(session)?.earlierAgents).toEqual([{ id: "test", name: h.adapter.name }]);
   await h.change(session, "test");
+  expect(h.data(session)?.earlierAgents).toEqual([{ id: "other", name: "Other agent" }]);
+  expect(h.record(session).earlierAgents).toEqual(h.data(session)?.earlierAgents);
   expect(h.record(session).pendingHandover).toBe(2);
   const open = h.adapter.open.bind(h.adapter);
   h.adapter.open = async (options) => {

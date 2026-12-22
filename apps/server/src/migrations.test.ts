@@ -245,6 +245,31 @@ test("back up the preceding schema before retaining terminal jobs", async () => 
   ]);
 });
 
+test("migration 37 names the last three agents each session had before its present one", () => {
+  const db = databaseAt(36);
+  db.exec(`
+    INSERT INTO projects (id, name, path) VALUES ('p', 'api', '/project');
+    INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq)
+      VALUES ('s', 'p', 'now', '', 'idle', 1, 1, 0), ('plain', 'p', 'now', '', 'idle', 1, 1, 0);
+  `);
+  const add = db.prepare(
+    "INSERT INTO timeline_items (session_id, seq, id, rev, open, body) VALUES ('s', ?, ?, ?, 0, ?)",
+  );
+  for (const [index, id] of ["a", "b", "now", "c", "a", "d"].entries()) {
+    const body = { kind: "agent-switch", from: { id, name: id.toUpperCase() } };
+    add.run(index + 1, `i${index}`, index + 1, JSON.stringify(body));
+  }
+  upgrade(db, 36);
+  onTestFinished(() => db.close());
+  const store = new SessionStore(db);
+  expect(store.session("s")?.earlierAgents).toEqual([
+    { id: "d", name: "D" },
+    { id: "a", name: "A" },
+    { id: "c", name: "C" },
+  ]);
+  expect(store.session("plain")).not.toHaveProperty("earlierAgents");
+});
+
 describe("migration 34", () => {
   function before() {
     const db = databaseAt(33);
