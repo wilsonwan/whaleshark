@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
@@ -48,7 +49,8 @@ internal fun Group(title: String, caption: String? = null) {
         Text(
             title,
             Modifier.semantics { heading() },
-            color = MaterialTheme.colorScheme.primary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.Normal,
             style = MaterialTheme.typography.titleSmall,
         )
         if (caption != null) Caption(caption)
@@ -97,14 +99,11 @@ internal fun SwitchRow(
 
 @Composable
 internal fun InfoRow(title: String, value: String, tag: String) {
-    Column(Modifier.fillMaxWidth().testTag(tag).padding(horizontal = 20.dp, vertical = 12.dp)) {
-        Text(title, style = MaterialTheme.typography.bodyLarge)
-        Text(
-            value,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-    }
+    RowText(
+        title,
+        Modifier.fillMaxWidth().testTag(tag).padding(horizontal = 20.dp, vertical = 12.dp),
+        value = value,
+    )
 }
 
 @Composable
@@ -226,7 +225,7 @@ internal fun NewSessionsPage(
             NavRow(
                 "Agent and model",
                 "preset",
-                presetText(sessions, settings.newSessionAgent),
+                value = presetText(sessions, settings.newSessionAgent),
                 enabled = enabled,
             ) {
                 sheet = "preset"
@@ -241,7 +240,7 @@ internal fun NewSessionsPage(
         NavRow(
             "Default permission mode",
             "default-mode",
-            settings.defaultPermissionMode.modeName(),
+            value = settings.defaultPermissionMode.modeName(),
             enabled = enabled,
         ) {
             sheet = "mode"
@@ -249,7 +248,7 @@ internal fun NewSessionsPage(
         NavRow(
             "Default project trust",
             "default-trust",
-            trustNames.getValue(settings.defaultProjectTrust),
+            value = trustNames.getValue(settings.defaultProjectTrust),
             enabled = enabled,
         ) {
             sheet = "trust"
@@ -486,7 +485,7 @@ internal fun WorktreesPage(
             NavRow(
                 "Branch names",
                 "branch-naming",
-                branchNames.getValue(naming),
+                value = branchNames.getValue(naming),
                 enabled = enabled,
             ) {
                 sheet = "naming"
@@ -528,7 +527,8 @@ internal fun WorktreesPage(
             NavRow(
                 "Propose worktrees not used for",
                 "idle-days",
-                "$days days. Inactivity alone never causes automatic removal.",
+                "Inactivity alone never causes automatic removal.",
+                "$days days",
                 enabled = enabled,
             ) {
                 sheet = "idle"

@@ -41,9 +41,11 @@ class MachinesScreenTest {
         compose.waitUntil(10000) {
             (compose.activity.application as WhalesharkApp).shell.machines.value != null
         }
-        compose.onNodeWithText("Getting started").assertIsDisplayed()
-        compose.onNodeWithTag("start-add").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("start-later").performScrollTo().performClick()
+        compose.onNodeWithText("Connect your computer").assertIsDisplayed()
+        for (tag in listOf("start-scan", "start-add")) compose
+            .onNodeWithTag(tag)
+            .assertIsDisplayed()
+        compose.onNodeWithTag("start-later").performClick()
         compose.onNodeWithText("Welcome to Whaleshark").assertIsDisplayed()
         for (tag in listOf("add", "start-scan")) compose
             .onNodeWithTag(tag)

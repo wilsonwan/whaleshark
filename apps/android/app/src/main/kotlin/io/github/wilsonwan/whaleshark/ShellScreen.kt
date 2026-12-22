@@ -259,7 +259,8 @@ internal fun ShellScreen(shell: Shell) {
                 addState == AddState.Idle &&
                 opening == null &&
                 watch.connectedOnce &&
-                watch.setup?.shown == false
+                watch.setup?.shown == false &&
+                (activity.application as WhalesharkApp).start.finished == true
         if (ready) SideEffect { over = NOTIFICATION_SETUP }
     }
     val archived = machines?.find { it.sessions?.archives?.showing == true }
@@ -496,16 +497,14 @@ internal fun ShellScreen(shell: Shell) {
                             }
                         }
                     val latestStarter = rememberUpdatedState(starter)
-                    val gettingStarted = showsGettingStarted(all)
+                    val gettingStarted by rememberUpdatedState(showsGettingStarted(all))
                     val home: @Composable (Frame) -> Unit = { homeFrame ->
                         val showing = archived
                         if (gettingStarted)
-                            TabPage(homeFrame) {
-                                GettingStarted(all, { show("add") }, { show("scan") }) {
-                                    page,
-                                    connection ->
-                                    show(page, connection = connection)
-                                }
+                            GettingStarted(all, activity?.let { startNotices(it) }, !wide) {
+                                page,
+                                connection ->
+                                show(page, connection = connection)
                             }
                         else if (all.isEmpty())
                             TabPage(homeFrame) { StartScreen({ show("add") }, { show("scan") }) }
@@ -584,7 +583,7 @@ internal fun ShellScreen(shell: Shell) {
                                     if (activity != null)
                                         UpdateLine((activity.application as WhalesharkApp).updates)
                                     if (activity != null)
-                                        NotificationLine(activity) { event ->
+                                        RefusalLine(activity.watch) { event ->
                                             refusal = event
                                             show("notifications")
                                         }
@@ -608,6 +607,7 @@ internal fun ShellScreen(shell: Shell) {
                             pages.getOrNull(1),
                             about,
                             all.size,
+                            activity?.notifications?.allowed,
                             { pages = emptyList() },
                         ) { next ->
                             refusal = null
@@ -656,7 +656,13 @@ internal fun ShellScreen(shell: Shell) {
                     fun placed(route: String) =
                         !wide &&
                             showsPlaces(route, fullScreenSessions) &&
+                            !(gettingStarted && route == "home") &&
                             !(composing && (route == "home" || route.startsWith("archive/")))
+                    @Composable
+                    fun groundOf(route: String) =
+                        if (gettingStarted && !wide && route == "home")
+                            MaterialTheme.colorScheme.surfaceBright
+                        else MaterialTheme.colorScheme.surfaceDim
                     var barHeight by remember { mutableStateOf(0.dp) }
                     val density = LocalDensity.current
                     fun move(from: Scene<String>, to: Scene<String>, forward: Boolean) =
@@ -749,7 +755,7 @@ internal fun ShellScreen(shell: Shell) {
                     ) {
                         Column(
                             Modifier.fillMaxSize()
-                                .background(MaterialTheme.colorScheme.surfaceDim)
+                                .background(groundOf(stack.last()))
                                 .windowInsetsPadding(
                                     WindowInsets.safeDrawing.only(
                                         WindowInsetsSides.Top + WindowInsetsSides.Horizontal
@@ -825,9 +831,7 @@ internal fun ShellScreen(shell: Shell) {
                                                 val currentStack = latestStack.value
                                                 Box(
                                                     Modifier.fillMaxSize()
-                                                        .background(
-                                                            MaterialTheme.colorScheme.surfaceDim
-                                                        )
+                                                        .background(groundOf(route))
                                                         .then(
                                                             if (placed(route))
                                                                 Modifier.padding(bottom = barHeight)

@@ -66,6 +66,7 @@ export const lucideIcons = {
   pencil: "pencil",
   pin: "pin",
   play: "play",
+  plug: "plug",
   plus: "plus",
   refreshCw: "refresh-cw",
   scanLine: "scan-line",

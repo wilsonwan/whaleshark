@@ -25,11 +25,13 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.pageTitle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -431,13 +433,12 @@ internal fun StartScreen(add: () -> Unit, scan: () -> Unit) {
         Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         Alignment.CenterHorizontally,
     ) {
-        Icon(
-            LineIcons.messagesSquare,
-            contentDescription = null,
-            Modifier.size(48.dp),
-            tint = MaterialTheme.colorScheme.primary,
+        AppArt(120.dp)
+        Text(
+            "Welcome to Whaleshark",
+            style = pageTitle.copy(fontSize = 26.sp, lineHeight = 32.sp),
+            textAlign = TextAlign.Center,
         )
-        Text("Welcome to Whaleshark", style = MaterialTheme.typography.headlineSmall)
         Text(
             "Connect this phone to the computer your agents run on, to follow and steer their sessions from here.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,

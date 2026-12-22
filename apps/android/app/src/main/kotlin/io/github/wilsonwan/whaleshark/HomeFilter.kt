@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
@@ -26,10 +27,10 @@ internal fun DirectorySnapshot.archivedCount() =
     entities.values.firstNotNullOfOrNull { (it.data as? EntityData.Machine)?.archivedSessions }
 
 @Composable
-internal fun SectionHeading(text: String, modifier: Modifier = Modifier) {
+internal fun SectionHeading(text: String, modifier: Modifier = Modifier, side: Dp = 24.dp) {
     Text(
         text,
-        modifier.padding(start = 24.dp, top = 20.dp, end = 24.dp, bottom = 8.dp).semantics {
+        modifier.padding(start = side, top = 20.dp, end = side, bottom = 8.dp).semantics {
             heading()
         },
         color = MaterialTheme.colorScheme.onSurfaceVariant,

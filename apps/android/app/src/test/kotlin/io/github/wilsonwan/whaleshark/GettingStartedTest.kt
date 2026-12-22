@@ -4,8 +4,11 @@ import android.app.Application
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -82,27 +85,110 @@ class StartSettingTest {
 }
 
 class GettingStartedShellTest : ShellFixture() {
+    private val off = NotificationState(false, false, false, false, false, "other")
+
+    private fun notifications(state: NotificationState) {
+        compose.activity.readNotifications = { state }
+        compose.runOnUiThread { compose.activity.refreshNotifications() }
+        compose.waitForIdle()
+    }
+
+    private suspend fun TestScope.connected(vararg entities: JsonObject): FakeMachine {
+        val fake = FakeMachine(backgroundScope, entities.toList())
+        fake.connect()
+        supply(fake)
+        openSavedMachine()
+        compose.runOnIdle { app.start.reopen() }
+        awaitTag("getting-started")
+        return fake
+    }
+
+    private fun TestScope.settle() =
+        repeat(4) {
+            compose.waitForIdle()
+            testScheduler.runCurrent()
+        }
+
     @Test
     fun aFreshPhoneOpensOnGettingStartedUntilItIsSetAside() {
         compose.runOnIdle { app.start.reopen() }
         awaitTag("getting-started")
-        tag("start-step-1").assertTextContains("Add a connection", substring = true)
+        tag("start-step-1").assertTextEquals("Connect your computer")
+        compose.onNodeWithContentDescription("Step 1 of 4").assertExists()
         tag("start-add").assertExists()
         tag("start-scan").assertExists()
-        tag("start-done").assertIsNotEnabled()
-        tag("start-later").performScrollTo().performClick()
+        tag("start-next").assertDoesNotExist()
+        tag("places").assertDoesNotExist()
+        tag("start-later").performClick()
         awaitTag("add")
+        tag("places").assertIsDisplayed()
         assertEquals(true, app.start.finished)
     }
 
     @Test
-    fun withAConnectionTheFirstStepIsTickedAndTheAgentsShow() {
+    fun eachStepIsShownByItselfAndBackGoesToTheOneBefore() = runTest {
+        connected(FakeMachine.project())
+        compose.onNodeWithText("office is added.").assertExists()
+        tap("start-next")
+        settle()
+        tag("start-step-1").assertDoesNotExist()
+        tag("start-step-2").assertExists()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        tag("start-step-1").assertExists()
+        assertEquals(false, app.start.finished)
+    }
+
+    @Test
+    fun aConnectionThatIsOffIsOpenedFromTheStepOfTheAgents() {
         openSavedMachine()
         compose.runOnIdle { app.start.reopen() }
         awaitTag("getting-started")
-        tag("start-step-1").assertTextContains("is added", substring = true)
-        tag("start-step-2").assertExists()
-        tag("start-step-3").performScrollTo().assertExists()
+        tap("start-next")
+        tag("start-next").assertDoesNotExist()
+        tap("start-connection")
+        awaitTag("connection")
+    }
+
+    @Test
+    fun theFirstProjectLeadsToTheChoiceAboutNotifications() = runTest {
+        notifications(off)
+        val fake = connected()
+        compose.runOnIdle { app.start.step = StartStep.PROJECT }
+        settle()
+        tag("start-project").assertExists()
+        fake.change(FakeMachine.project())
+        settle()
+        tag("start-step-4").assertExists()
+        tap("start-notify")
+        assertTrue(app.watch.explain.value)
+        tap("skip-notifications")
+        notifications(off.copy(allowed = true, granted = true))
+        tag("start-notify").assertDoesNotExist()
+        tag("start-background").assertExists()
+        notifications(off.copy(allowed = true, granted = true, exempt = true))
+        tag("start-background").assertDoesNotExist()
+        compose.onNodeWithText("sleep", substring = true).assertDoesNotExist()
+        notifications(NotificationState(true, true, false, true, false, "samsung"))
+        compose.onNodeWithText("sleep", substring = true).assertExists()
+        tag("start-done").assertTextEquals("Start").performClick()
+        awaitTag("home")
+        assertEquals(true, app.start.finished)
+    }
+
+    @Test
+    fun notificationsCanWaitWithoutBeingAskedForAgain() = runTest {
+        notifications(off)
+        connected(FakeMachine.project())
+        compose.runOnIdle { app.watch.updateSetup { copy(shown = false) } }
+        compose.runOnIdle { app.start.step = StartStep.NOTIFICATIONS }
+        settle()
+        tag("finish-setup").assertDoesNotExist()
+        tag("start-done").assertTextEquals("Not now").performClick()
+        settle()
+        assertTrue(app.watch.setup!!.shown)
+        tag("finish-setup").assertDoesNotExist()
+        awaitTag("home")
     }
 
     @Test
@@ -119,7 +205,7 @@ class GettingStartedShellTest : ShellFixture() {
         openSavedMachine()
         compose.runOnIdle { app.start.reopen() }
         awaitTag("getting-started")
-        tag("start-later").performScrollTo().performClick()
+        tag("start-later").performClick()
         compose.waitForIdle()
         assertEquals(false, app.start.backToSessions)
         openSettings("agents")

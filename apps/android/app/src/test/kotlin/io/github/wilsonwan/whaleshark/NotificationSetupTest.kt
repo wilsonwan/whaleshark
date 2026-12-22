@@ -204,7 +204,6 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
         assertFalse(owner.explain.value)
         click("finish-setup")
         awaitTag("session-s1")
-        awaitTag("notification-setup")
         assertEquals(0, app.watchStarts)
         fake.drop()
         fake.connect()
@@ -213,31 +212,25 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
     }
 
     @Test
-    fun skipAndCardFollowEligibleWorkAndNotNowIsPermanent() = runTest {
+    fun skipIsPermanentAndTheSessionListDoesNotAskAgain() = runTest {
         resume(off)
         val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project(), session("idle")))
         fake.connect()
         load(fake)
         awaitTag("skip-setup")
         click("skip-setup")
-        tag("notification-setup").assertDoesNotExist()
         fake.change(session("working"))
-        awaitTag("notification-setup")
-        resume(off.copy(allowed = true, granted = true, exempt = true))
-        tag("notification-setup").assertDoesNotExist()
-        resume(off.copy(allowed = true, granted = true))
-        tap("notification-setup")
-        awaitTag("allow-background")
-        back()
-        resume(off.copy(exempt = true))
-        tap("hide-setup")
+        awaitTag("session-s1")
+        compose.onNodeWithText("not set up", substring = true).assertDoesNotExist()
         app.watchWall = System.currentTimeMillis() + 365L * 86400000
         owner.refresh()
         scenario.recreate()
         awaitTag("search")
-        tag("notification-setup").assertDoesNotExist()
+        tag("skip-setup").assertDoesNotExist()
         assertTrue(owner.watching)
-        assertTrue(owner.setup!!.hidden)
+        back()
+        menu()
+        tag("allow-background").assertExists()
     }
 
     @Test
@@ -477,16 +470,15 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
     }
 
     @Test
-    fun notNowSurvivesProcessRestart() = runTest {
+    fun skipSurvivesProcessRestart() = runTest {
         resume(off)
         val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project(), session("working")))
         fake.connect()
         load(fake)
         awaitTag("skip-setup")
         click("skip-setup")
-        tap("hide-setup")
         compose.waitForIdle()
-        afterRestart { assertTrue(it.setup!!.hidden) }
+        afterRestart { assertTrue(it.setup!!.shown) }
     }
 
     @Test

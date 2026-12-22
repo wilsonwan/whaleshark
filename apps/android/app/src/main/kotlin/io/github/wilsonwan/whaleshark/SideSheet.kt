@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -34,10 +35,12 @@ import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.theme.sheetCorner
 
 private const val WINDOW_SHARE = 0.87f
-private val widest = 340.dp
+private val widest = 344.dp
 private val fling = 400.dp
 private const val PAGE_SHIFT = 0.09f
 private const val PAGE_SHRINK = 0.06f
@@ -112,11 +115,12 @@ internal fun rememberSideSheet() =
 internal fun Modifier.opens(sheet: SideSheetState, swipeLeft: (() -> Unit)? = null): Modifier {
     val fast = with(LocalDensity.current) { fling.toPx() }
     val distance = with(LocalDensity.current) { 48.dp.toPx() }
+    val mirrored = LocalLayoutDirection.current == LayoutDirection.Rtl
     var moved by remember { mutableFloatStateOf(0f) }
     return draggable(
         rememberDraggableState {
             moved += it
-            sheet.drag(it)
+            sheet.drag(if (mirrored) -it else it)
         },
         Orientation.Horizontal,
         onDragStarted = {
@@ -124,8 +128,9 @@ internal fun Modifier.opens(sheet: SideSheetState, swipeLeft: (() -> Unit)? = nu
             sheet.start()
         },
         onDragStopped = {
-            sheet.release(it, fast)
-            if (!sheet.open && moved < -distance) swipeLeft?.invoke()
+            val sign = if (mirrored) -1 else 1
+            sheet.release(it * sign, fast)
+            if (!sheet.open && moved * sign < -distance) swipeLeft?.invoke()
         },
     )
 }
@@ -141,18 +146,19 @@ internal fun SideSheet(
     val moves = !wide && ValueAnimator.areAnimatorsEnabled()
     val width = minOf(LocalWindowInfo.current.containerDpSize.width * WINDOW_SHARE, widest)
     val pixels = with(LocalDensity.current) { width.toPx() }
+    val side = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
     SideEffect { state.width = pixels }
     LaunchedEffect(state.open, state.dragged, state.releases) { if (!state.dragged) state.settle() }
     Box(
         Modifier.fillMaxSize()
             .graphicsLayer {
                 if (!moves || state.position == 0f) return@graphicsLayer
-                transformOrigin = TransformOrigin(0f, 0.5f)
-                translationX = size.width * PAGE_SHIFT * state.position
+                transformOrigin = TransformOrigin(if (side == 1) 0f else 1f, 0.5f)
+                translationX = side * size.width * PAGE_SHIFT * state.position
                 val scale = 1 - PAGE_SHRINK * state.position
                 scaleX = scale
                 scaleY = scale
-                shape = RoundedCornerShape(30.dp * state.position)
+                shape = RoundedCornerShape(sheetCorner * state.position)
                 clip = true
             }
             .then(
@@ -186,7 +192,7 @@ internal fun SideSheet(
         Surface(
             Modifier.width(width)
                 .fillMaxHeight()
-                .graphicsLayer { translationX = (state.position - 1) * size.width }
+                .graphicsLayer { translationX = side * (state.position - 1) * size.width }
                 .testTag("side-sheet")
                 .pointerInput(Unit) { detectTapGestures {} }
                 .semantics {
@@ -199,7 +205,7 @@ internal fun SideSheet(
                 }
                 .focusRequester(focus)
                 .focusGroup(),
-            RoundedCornerShape(topEnd = 30.dp, bottomEnd = 30.dp),
+            RoundedCornerShape(topEnd = sheetCorner, bottomEnd = sheetCorner),
             colors.surfaceBright,
             colors.onSurface,
         ) {
