@@ -34,6 +34,8 @@ import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
+import io.github.wilsonwan.whaleshark.protocol.ForgeTab
+import io.github.wilsonwan.whaleshark.protocol.LinkedKind
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.MainScope
 
@@ -141,7 +143,25 @@ internal fun ShellScreen(shell: Shell) {
         watch?.screen(screen)
         onDispose { watch?.screen(null) }
     }
+    fun leaveLinks() = machines?.forEach { it.sessions?.links?.close() }
+    fun openLink(machine: Machine, link: LinkVisit) {
+        val sessions = machine.sessions ?: return
+        val data = sessions.link.directory.snapshot.value.session(link.session)?.data
+        val project = (data as? EntityData.Session)?.project ?: return
+        val tab = if (link.kind == LinkedKind.PULL) ForgeTab.PULLS else ForgeTab.ISSUES
+        val forge = sessions.forge
+        pending = null
+        subject = machine.entry.id
+        pages = emptyList()
+        place = Place.FORGE
+        fun show() {
+            forge.open(project, tab, "${link.number}")
+            sessions.links.visiting = true
+        }
+        forge.store?.leaving(::show) ?: show()
+    }
     fun openSession(machine: Machine, id: String) {
+        leaveLinks()
         pending = null
         over = null
         composing = false
@@ -166,6 +186,7 @@ internal fun ShellScreen(shell: Shell) {
     fun go(next: Place) {
         pending = null
         if (next == place && next == Place.SESSIONS && pages.isEmpty()) homeView.toTop()
+        leaveLinks()
         pages = emptyList()
         composing = false
         place = next
@@ -265,13 +286,22 @@ internal fun ShellScreen(shell: Shell) {
     }
     val archived = machines?.find { it.sessions?.archives?.showing == true }
     val page = pages.lastOrNull()
+    val visited = subjectMachine?.sessions?.takeIf { it.links.visiting }
     val back: () -> Unit = {
         pending = null
         when {
             page == "projects" && subjectMachine?.sessions?.projects?.back() == true -> Unit
             page != null -> pages = pages.dropLast(1)
+            place == Place.FORGE && visited?.forge?.onItem == true ->
+                visited.forge.store?.leaving {
+                    visited.links.visiting = false
+                    place = Place.SESSIONS
+                }
             place == Place.FORGE && subjectMachine?.sessions?.forge?.back() == true -> Unit
-            place != Place.SESSIONS -> place = Place.SESSIONS
+            place != Place.SESSIONS -> {
+                visited?.links?.visiting = false
+                place = Place.SESSIONS
+            }
             over != null -> over = null
             session != null -> session = null
             else -> archived?.sessions?.archives?.close()
@@ -988,6 +1018,10 @@ internal fun ShellScreen(shell: Shell) {
                                                                             openSession(it, id)
                                                                         }
                                                                     },
+                                                                    subjected
+                                                                        ?.sessions
+                                                                        ?.links
+                                                                        ?.visiting == true,
                                                                     side,
                                                                 )
                                                             }
@@ -1090,6 +1124,9 @@ internal fun ShellScreen(shell: Shell) {
                     }
                 }
             if (all != null) dialogs.Show(shell, all)
+            val conversation = session
+            if (currentMachine != null && conversation != null && bare())
+                SessionLinks(currentMachine, conversation) { openLink(currentMachine, it) }
             all?.find { it.entry.id == identified }?.let { IdentitySheet(it) { identified = null } }
             PromptDialogs(shell.prompts)
         }

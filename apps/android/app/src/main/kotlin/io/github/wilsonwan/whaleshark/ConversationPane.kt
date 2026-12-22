@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
+import io.github.wilsonwan.whaleshark.protocol.LinkedKind
 import io.github.wilsonwan.whaleshark.protocol.RequestOutcome
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.sessions.TimelineSnapshot
@@ -71,6 +72,7 @@ internal fun OpeningSession(
                     row?.title ?: "Session",
                     back = inert.takeIf { showBack },
                     leading = listToggle,
+                    actions = listOfNotNull(row?.linked?.let { linkedAction(it, inert) }),
                     menu =
                         if (row == null) emptyList()
                         else listOf(MenuEntry("Details", LineIcons.info, act = inert)),
@@ -184,6 +186,23 @@ private fun ConversationBody(
             connection != null &&
             (request == null ||
                 !request.closed && request.failure == null && request.details(connection) == null)
+    val links = sessions?.links
+    val keepsSeveral = links?.supported == true
+    val book =
+        if (sessions != null && row?.session?.links != null) rememberLinkBook(sessions, id)
+        else null
+    val only = row?.linked?.takeIf { it.pulls == 1L && it.issues == 0L }
+    fun openLinks() {
+        val single = book?.links?.pulls?.singleOrNull()
+        val number = row?.session?.pullRequest?.number
+        when {
+            links == null -> Unit
+            !keepsSeveral ->
+                if (number != null) links.chosen = LinkVisit(id, LinkedKind.PULL, number.toInt())
+            only != null && single != null -> links.visit(id, single)
+            else -> links.open(id)
+        }
+    }
     val box: @Composable (Dp) -> Unit = { room ->
         if (row != null && controls != null)
             key(controls) {
@@ -236,6 +255,12 @@ private fun ConversationBody(
             }
             if (target != null && agent != null && controls != null)
                 contextEntry(controls, agent, target.row.session, false)?.let(::add)
+            if (keepsSeveral && (row?.linked == null || only != null))
+                add(
+                    MenuEntry("Linked", LineIcons.gitPullRequest, tag = "menu-links") {
+                        links.open(id)
+                    }
+                )
             var divided = isNotEmpty()
             if (target != null)
                 for (action in target.row.session.choices(target.section)) {
@@ -252,6 +277,10 @@ private fun ConversationBody(
                 }
             if (row != null) add(MenuEntry("Details", LineIcons.info, divided) { details = true })
         },
+        actions =
+            listOfNotNull(
+                row?.linked?.takeIf { links != null }?.let { linkedAction(it, ::openLinks) }
+            ),
         leading = listToggle,
         detail = row?.let { { Place(row, machine.takeIf { several }, connected) } },
         bottom = box,

@@ -131,6 +131,16 @@ class SessionActions(
                 } ?: Failure("The forge request timed out.")
         }
 
+    suspend fun <T> links(connection: Connected, call: SessionCall<T>) =
+        withContext(dispatcher) {
+            require(call.method.name in setOf("links.list", "links.refresh", "links.get"))
+            kotlinx.coroutines.withTimeoutOrNull(
+                if (call.method.name == "links.refresh") 135_000L else 45_000L
+            ) {
+                client.call(call, writeOn = connection)
+            } ?: Failure("Reading what is linked timed out.")
+        }
+
     private val client = SessionClient(link, machine)
     private val dispatcher = worker.limitedParallelism(1)
     private val owner = scope + dispatcher
@@ -453,6 +463,13 @@ class SessionActions(
                     writeOn = connection,
                 )
             } ?: Failure("The watch request timed out.", replyLost = true)
+
+        suspend fun <T> changeLinks(call: SessionCall<T>): SessionResult<T> {
+            require(call.method.name in setOf("links.add", "links.remove"))
+            return kotlinx.coroutines.withTimeoutOrNull(45_000L) {
+                client.call(call, writeOn = connection)
+            } ?: Failure("The change to what is linked timed out.", replyLost = true)
+        }
 
         suspend fun <T : ForgeChange> forgeWrite(call: SessionCall<T>): SessionResult<T> =
             kotlinx.coroutines.withTimeoutOrNull(45_000L) {

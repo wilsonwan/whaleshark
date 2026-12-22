@@ -113,8 +113,10 @@ internal fun Conversation(
     var page by remember(store) { mutableStateOf(Page(TimelineSnapshot())) }
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     val works = connected && session.state == SessionState.WORKING
+    val book = if (session.links == null) null else rememberLinkBook(machine, store.session)
+    val pulls = book?.links?.pulls.orEmpty()
     val counted by rememberUpdatedState { next: Page ->
-        next.rows.shown(connected, works).size + if (works) 1 else 0
+        next.rows.shown(connected, works).withLinks(pulls).size + if (works) 1 else 0
     }
     var following by rememberSaveable { mutableStateOf(true) }
     val near by
@@ -150,7 +152,14 @@ internal fun Conversation(
     }
     val displayed = page
     val state = displayed.snapshot
-    val rows = remember(displayed, connected, works) { displayed.rows.shown(connected, works) }
+    val rows =
+        remember(displayed, connected, works, pulls) {
+            displayed.rows.shown(connected, works).withLinks(pulls)
+        }
+    DisposableEffect(pulls) {
+        if (near && !page.snapshot.detached) list.requestScrollToItem(counted(page))
+        onDispose {}
+    }
     val end = rows.size + if (works) 1 else 0
     val lifecycle = LocalLifecycleOwner.current.lifecycle.currentStateFlow
     val window = LocalWindowInfo.current
@@ -273,7 +282,15 @@ internal fun Conversation(
                         if (row.key != arriving) Modifier
                         else Modifier.arrives(list, row.key) { controls?.sent = null }
                     ) {
-                        ConversationItem(row, agent, cache, openPage, open) {
+                        ConversationItem(
+                            row,
+                            agent,
+                            cache,
+                            openPage,
+                            open,
+                            book?.own,
+                            { machine.links.visit(store.session, it) },
+                        ) {
                             if (near && !page.snapshot.detached)
                                 list.requestScrollToItem(counted(page))
                         }
@@ -332,7 +349,9 @@ internal class Sent(text: String, private val after: Long) {
     private val text = text.trim()
 
     fun isIn(row: ConversationRow) =
-        row.item.seq > after && (row.item.content as? ItemContent.User)?.text?.trim() == text
+        row.part == RowPart.ITEM &&
+            row.item.seq > after &&
+            (row.item.content as? ItemContent.User)?.text?.trim() == text
 }
 
 private const val TRAVEL_TIME = 320

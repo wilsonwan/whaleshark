@@ -10,13 +10,14 @@ internal enum class RowPart {
     ITEM,
     STEPS,
     CHANGES,
+    LINKS,
     DAY,
 }
 
 /**
  * One line of the conversation. An unchanged row equals the one built from the snapshot before, so
  * that a new word redraws only the row it belongs to. The [steps] are those of a run of steps, or
- * the edits that changed files.
+ * the edits that changed files. The [pulls] are those the agent linked in one turn.
  */
 @Immutable
 internal data class ConversationRow(
@@ -25,6 +26,7 @@ internal data class ConversationRow(
     val key: String = item.id,
     val part: RowPart = RowPart.ITEM,
     val steps: List<TimelineItem> = emptyList(),
+    val pulls: List<PullLink> = emptyList(),
 )
 
 private fun stepsKey(id: String) = "steps-$id"
@@ -157,3 +159,47 @@ internal fun List<ConversationRow>.shown(
     val runsOnly = last?.part == RowPart.STEPS && last.steps.all { it.content.runs }
     return if (works && runsOnly) rows.dropLast(1) else rows
 }
+
+/** The words of [PullLink.linkedBy] for what the agent brought in, not the person or a stack. */
+private val agentLinks = setOf("tool", "created", "published", "branch")
+
+/**
+ * Puts one card with the [pulls] that the agent linked in a turn after what it did last before
+ * that. A pull request from before the first row has no card.
+ */
+internal fun List<ConversationRow>.withLinks(pulls: List<PullLink>): List<ConversationRow> {
+    val brought = pulls.filter { it.linkedBy in agentLinks }
+    if (brought.isEmpty() || isEmpty()) return this
+    val turns = indices.filter { index ->
+        index == 0 ||
+            this[index].part == RowPart.ITEM && this[index].item.content is ItemContent.User
+    }
+    val cards =
+        brought
+            .groupBy { pull -> turns.lastOrNull { this[it].item.time <= pull.linkedAt } }
+            .mapNotNull { (turn, linked) ->
+                if (turn == null) return@mapNotNull null
+                val end = turns.firstOrNull { it > turn } ?: size
+                val time = linked.maxOf { it.linkedAt }
+                val place = (turn until end).last { this[it].began <= time || it == turn }
+                val card =
+                    ConversationRow(
+                        this[turn].item,
+                        key = "links-${this[turn].item.id}",
+                        part = RowPart.LINKS,
+                        pulls = linked.sortedWith(compareBy({ it.linkedAt }, { it.number })),
+                    )
+                place to card
+            }
+            .toMap()
+    return flatMapIndexed { index, row -> listOfNotNull(row, cards[index]) }
+}
+
+/** When the last thing in the row began. A line of changed files closes its turn. */
+private val ConversationRow.began
+    get() =
+        when (part) {
+            RowPart.CHANGES -> Long.MAX_VALUE
+            RowPart.STEPS -> steps.last().time
+            else -> item.time
+        }

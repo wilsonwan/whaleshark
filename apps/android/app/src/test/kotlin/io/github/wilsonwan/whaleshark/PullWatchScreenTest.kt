@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.ScriptedLinks
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -138,9 +139,14 @@ class PullWatchScreenTest : ShellFixture() {
         compose.onNodeWithText("Could not change watching for #42. Changed.").assertDoesNotExist()
     }
 
-    private suspend fun TestScope.detail(ids: List<String>, rows: List<JsonObject>): FakeMachine {
+    private suspend fun TestScope.detail(
+        ids: List<String>,
+        rows: List<JsonObject>,
+        prepare: FakeMachine.() -> Unit = {},
+    ): FakeMachine {
         val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()) + rows)
         fake.forge.linked = ids
+        fake.prepare()
         fake.connect()
         supply(fake)
         openSavedMachine()
@@ -218,6 +224,33 @@ class PullWatchScreenTest : ShellFixture() {
         tag("watch-b").assertDoesNotExist()
         compose.onNodeWithText("New session. Stopped: merged.").assertExists()
         assertEquals(1, fake.params(watch).size)
+    }
+
+    @Test
+    fun anyLinkedPullCanBeWatchedNotOnlyTheMainOne() = runTest {
+        val fake =
+            detail(listOf("s", "b"), listOf(linkedRow(number = 7), linkedRow("b", number = 7))) {
+                val place =
+                    forge.example("pullRequest").getValue("repository").jsonObject.changed {
+                        put("host", "github.com")
+                    }
+                val main = ScriptedLinks.pull(7, repository = place)
+                sessionLinks(
+                    ScriptedLinks(listOf(main, ScriptedLinks.pull(42, repository = place)))
+                )
+                sessionLinks(ScriptedLinks(listOf(main)), "b")
+            }
+        settle()
+        tag("watch-b").assertDoesNotExist()
+        tag("watch-s").assertIsOff().assertIsEnabled().performClick()
+        settle()
+        assertEquals(JsonPrimitive(42), fake.params(watch).single()["number"])
+        tag("watch-s").assertIsOn()
+        fake.failNext(watch, "forge_conflict", "Changed.")
+        tag("watch-s").performClick()
+        settle()
+        compose.onNodeWithText("Could not change watching for #42. Changed.").assertExists()
+        tag("watch-s").assertIsOn()
     }
 
     @Test

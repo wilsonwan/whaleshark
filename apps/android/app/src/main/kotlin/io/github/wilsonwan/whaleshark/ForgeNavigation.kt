@@ -51,6 +51,20 @@ internal class ForgeNavigation(private val machine: MachineSessions) {
         return true
     }
 
+    /** Whether [back] would leave the item, with nothing of its own open. */
+    val onItem
+        get() =
+            store?.state?.value?.run {
+                item != null &&
+                    form == null &&
+                    question == null &&
+                    !full &&
+                    !leaving &&
+                    selection.log == null &&
+                    selection.path == null &&
+                    (selection.runId == null || tab != ForgeTab.PULLS)
+            } == true
+
     fun close() {
         creating = false
         store?.close()

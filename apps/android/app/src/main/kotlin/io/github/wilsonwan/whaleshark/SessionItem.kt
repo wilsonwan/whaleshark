@@ -41,7 +41,6 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
-import io.github.wilsonwan.whaleshark.protocol.SessionPull
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -186,7 +185,9 @@ private fun Headline(row: SessionRow, now: Long, stale: Boolean) {
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.bodyLarge,
         )
-        row.session.pullRequest?.let { PullMark(it, Modifier.padding(start = 12.dp)) }
+        row.linked
+            ?.takeUnless { it.issuesOnly }
+            ?.let { PullMark(it, Modifier.padding(start = 12.dp)) }
         EndMark(
             if (stale) RowMark.TIME else row.mark,
             ago(row.at, now),
@@ -195,17 +196,25 @@ private fun Headline(row: SessionRow, now: Long, stale: Boolean) {
     }
 }
 
-/** The pull request of a session, on its row. It is red while a check fails. */
+/** The pull requests of a session, on its row, with their count when there are several. */
 @Composable
-internal fun PullMark(pull: SessionPull, modifier: Modifier = Modifier) {
-    Icon(
-        LineIcons.gitPullRequest,
-        contentDescription = null,
-        modifier.size(16.dp).testTag("row-pull"),
-        tint =
-            if (pull.failed > 0) LocalWhalesharkColors.current[ColorTokens.statusError]
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+internal fun PullMark(linked: Linked, modifier: Modifier = Modifier) {
+    val tint = linked.tone.color()
+    Row(modifier, Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+        Icon(
+            linked.icon,
+            contentDescription = null,
+            Modifier.size(16.dp).testTag("row-pull"),
+            tint = tint,
+        )
+        if (linked.count > 1)
+            Text(
+                "${linked.count}",
+                Modifier.testTag("row-pulls"),
+                color = tint,
+                style = MaterialTheme.typography.bodySmall,
+            )
+    }
 }
 
 @Composable
