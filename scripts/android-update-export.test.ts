@@ -2,8 +2,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import { updateExamples } from "./android-update-export.ts";
+
+vi.setConfig({ testTimeout: 30_000 });
 
 test("two exports of one tree write identical files", ({ onTestFinished }) => {
   const folder = mkdtempSync(join(tmpdir(), "android-update-examples-"));

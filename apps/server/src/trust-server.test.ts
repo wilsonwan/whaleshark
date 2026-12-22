@@ -9,6 +9,7 @@ import {
   connect,
   directoryChanges,
   entityData,
+  firstAgentPid,
   root,
   known,
   start,
@@ -149,21 +150,21 @@ describe("on one server", () => {
     const from = client.events.length;
     await client.client.call("sessions.send", { session: working, text: "slow" });
     await waitForState(client, working, "working", from);
-    const [idlePid] = agentPids(server, idle);
-    const [workingPid] = agentPids(server, working);
+    const idlePid = await firstAgentPid(server, idle);
+    const workingPid = await firstAgentPid(server, working);
 
     await client.client.call("projects.setTrust", { project, trust: "untrusted" });
-    await waitUntilGone(idlePid as number);
-    expect(server.stderr()).toContain(
-      `Closed the agent of session ${idle}: the trust of its project changed`,
+    await waitUntilGone(idlePid);
+    await server.waitForLog(
+      new RegExp(`Closed the agent of session ${idle}: the trust of its project changed`),
     );
-    expect(isRunning(workingPid as number)).toBe(true);
+    expect(isRunning(workingPid)).toBe(true);
     expect(server.stderr()).not.toContain(`Closed the agent of session ${working}`);
 
     await client.client.call("sessions.stop", { session: working });
-    await waitUntilGone(workingPid as number);
-    expect(server.stderr()).toContain(
-      `Closed the agent of session ${working}: the trust of its project changed`,
+    await waitUntilGone(workingPid);
+    await server.waitForLog(
+      new RegExp(`Closed the agent of session ${working}: the trust of its project changed`),
     );
     expect(await turn(client, idle, "settings")).toBe("done");
     expect(await lastAgentText(client, idle)).toBe(
