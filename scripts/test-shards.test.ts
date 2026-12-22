@@ -1,56 +1,122 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { expect, test } from "vite-plus/test";
+import { load } from "./repository-yaml.ts";
 import {
   assignShards,
   ciMaxWorkers,
+  comparePaths,
   discoverTestFiles,
+  filesInArea,
   loadDurations,
   medianDuration,
+  normalizeTestPath,
   parseDurationsFromLog,
   parseShardSpec,
   resolveCiMaxWorkers,
   resolveWeights,
+  serverShards,
   shardTotals,
+  takeArea,
   updateDurationsFromLog,
 } from "./test-shards.ts";
 
-test("every real test file runs in exactly one shard, including files added after the table", () => {
-  const realFiles = discoverTestFiles();
-  expect(realFiles.length).toBeGreaterThan(100);
-  const durations = loadDurations();
-  const added = [
-    "apps/server/src/added-after-table.test.ts",
-    "apps/web/src/added-after-table.dom.test.tsx",
-    "scripts/added-after-table.test.ts",
-  ];
-  const withAdded = [...realFiles, ...added];
+const checkJobs = (
+  load(readFileSync(".github/workflows/check.yml", "utf8")) as {
+    jobs: Record<string, { name: string; if?: string; steps?: { run?: string }[] }>;
+  }
+).jobs;
 
-  for (const files of [realFiles, withAdded]) {
-    const shards = assignShards(files, durations, 2);
-    expect(shards).toHaveLength(2);
-    const seen = new Map<string, number>();
-    for (const shard of shards) {
-      for (const file of shard) seen.set(file, (seen.get(file) ?? 0) + 1);
-    }
-    expect(seen.size).toBe(files.length);
-    for (const file of files) {
-      expect(seen.get(file)).toBe(1);
-    }
+/** Each job of the pull request checks that runs `pnpm test`, with the files its command selects. */
+function testJobs(files: readonly string[]) {
+  return Object.values(checkJobs).flatMap(({ name, if: condition, steps = [] }) =>
+    steps
+      .filter(({ run }) => /^pnpm test( |$)/.test(run ?? ""))
+      .map(({ run }) => {
+        const { area, rest } = takeArea(run!.split(" ").slice(2));
+        const chosen = area ? filesInArea(files, area) : files;
+        if (rest.length === 0) return { name, condition, files: chosen };
+        expect(rest).toEqual([expect.stringMatching(/^--shard=\d+\/\d+$/)]);
+        const { index, count } = parseShardSpec(rest[0]!.slice("--shard=".length));
+        return {
+          name,
+          condition,
+          files: assignShards(chosen, loadDurations(), count)[index - 1]!,
+        };
+      }),
+  );
+}
+
+test("five jobs share the tests by area", () => {
+  const jobs = testJobs(discoverTestFiles());
+  expect(jobs.map(({ name }) => name)).toEqual([
+    "Tests: server 1 of 3",
+    "Tests: server 2 of 3",
+    "Tests: server 3 of 3",
+    "Tests: web",
+    "Tests: desktop, scripts and packages",
+  ]);
+  for (const { condition, files } of jobs) {
+    expect(condition).toBe("needs.changes.outputs.test == 'true'");
+    expect(files.length).toBeGreaterThan(0);
   }
 });
 
-test("committed duration table balances the two shards within 5%", () => {
-  const realFiles = discoverTestFiles();
+test("every test file runs in exactly one job, also a new file in a new folder", () => {
+  const files = discoverTestFiles();
+  const inRepository = globSync("**/*.test.{ts,tsx}", {
+    exclude: ["**/node_modules/**", "**/dist/**", "scripts/lint/fixtures/**"],
+  }).map((file) => normalizeTestPath(file));
+  expect(files).toEqual(inRepository.sort(comparePaths));
+
+  const all = [
+    ...files,
+    "apps/server/src/new-folder/new.test.ts",
+    "apps/web/src/new-folder/new.dom.test.tsx",
+    "apps/server-tools/src/new.test.ts",
+    "apps/new-app/src/new.test.ts",
+    "packages/new-package/src/new.test.ts",
+    "scripts/new-folder/new.test.ts",
+    "tests/new-folder/new.test.ts",
+  ];
+  expect(
+    testJobs(all)
+      .flatMap((job) => job.files)
+      .sort(comparePaths),
+  ).toEqual(all.sort(comparePaths));
+});
+
+test("Vitest selects the files of an area", () => {
+  const listed = execFileSync(
+    process.execPath,
+    [resolve("node_modules/vite-plus/bin/vp"), "test", "list", "--filesOnly"],
+    { encoding: "utf8", env: { ...process.env, WHALESHARK_TEST_AREA: "rest" } },
+  );
+  const files = stripVTControlCharacters(listed)
+    .split("\n")
+    .flatMap((line) => /(?:^|\s)(\S+\.test\.tsx?)$/.exec(line.trim())?.[1] ?? []);
+  expect(files.sort(comparePaths)).toEqual(filesInArea(discoverTestFiles(), "rest"));
+});
+
+test("an area is taken from the arguments and must be known", () => {
+  expect(takeArea(["--area=server", "--shard=1/3"])).toEqual({
+    area: "server",
+    rest: ["--shard=1/3"],
+  });
+  expect(takeArea(["file.test.ts"])).toEqual({ rest: ["file.test.ts"] });
+  expect(() => takeArea(["--area=desktop"])).toThrow("expected server, web, rest");
+});
+
+test("committed duration table balances the server shards within 5%", () => {
   const durations = loadDurations();
-  const shards = assignShards(realFiles, durations, 2);
-  const [first = 0, second = 0] = shardTotals(shards, durations);
-  expect(first).toBeGreaterThan(0);
-  expect(second).toBeGreaterThan(0);
-  const spread = Math.abs(first - second) / Math.max(first, second);
-  expect(spread).toBeLessThan(0.05);
+  const shards = assignShards(filesInArea(discoverTestFiles(), "server"), durations, serverShards);
+  const totals = shardTotals(shards, durations);
+  expect(totals).toHaveLength(3);
+  expect(Math.min(...totals)).toBeGreaterThan(0);
+  expect(1 - Math.min(...totals) / Math.max(...totals)).toBeLessThan(0.05);
 });
 
 test("unknown files use the median and removed or renamed table entries are ignored", () => {
