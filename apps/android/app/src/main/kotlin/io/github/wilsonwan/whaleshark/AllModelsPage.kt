@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -76,9 +77,10 @@ internal fun ColumnScope.AllModelsPage(
 ) {
     val query = search.text.toString().take(ProtocolLimits.MAX_MODEL_NAME_LENGTH)
     val stars = choices.stars
-    val shown = chip.takeIf { id ->
-        if (id == STARRED) stars != null else choices.offered.any { it.id == id }
-    } ?: choices.agent?.id
+    val shown =
+        chip.takeIf { id ->
+            if (id == STARRED) stars != null else choices.offered.any { it.id == id }
+        } ?: choices.agent?.id
     SheetSearch(search, "Search models", "model-search")
     if (query.isBlank()) AgentChips(choices, shown, stars != null, browse)
     stars?.failure?.let {
@@ -156,7 +158,11 @@ private fun AgentChip(
         CompositionLocalProvider(LocalContentColor provides ink) {
             Row(
                 Modifier.background(
-                        if (selected) colors.onSurface else LocalLookColors.current.group,
+                        when {
+                            !selected -> LocalLookColors.current.group
+                            problem != null -> colors.onSurfaceVariant
+                            else -> colors.onSurface
+                        },
                         CircleShape,
                     )
                     .heightIn(min = 42.dp)
@@ -164,7 +170,9 @@ private fun AgentChip(
                 Arrangement.spacedBy(8.dp),
                 Alignment.CenterVertically,
             ) {
-                Box(Modifier.alpha(if (problem == null) 1f else BLOCKED_ALPHA)) { mark() }
+                Box(Modifier.alpha(if (problem == null || selected) 1f else BLOCKED_ALPHA)) {
+                    mark()
+                }
                 Text(
                     revealHidden(name),
                     inlineContent = marks,
@@ -320,8 +328,7 @@ private fun ColumnScope.FoundModels(
         val keep = current?.takeIf { it.agent == agent.id }?.model
         choices.modelsOf(agent.id, keep).orEmpty().map { FoundModel(agent.id, it) }
     }
-    val found =
-        remember(models, query, favoured) { searchEveryAgent(models, query, favoured) }
+    val found = remember(models, query, favoured) { searchEveryAgent(models, query, favoured) }
     val connection = choices.connection
     val reads = searched.associateWith { agent ->
         connection?.let { choices.lists.current(it, agent.id) }
@@ -364,7 +371,7 @@ private fun ColumnScope.FoundModels(
 @Composable
 private fun ColumnScope.ResultList(
     tag: String,
-    content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
+    content: LazyListScope.() -> Unit,
 ) =
     LazyColumn(
         Modifier.weight(1f).fillMaxHeight().selectableGroup().testTag(tag),

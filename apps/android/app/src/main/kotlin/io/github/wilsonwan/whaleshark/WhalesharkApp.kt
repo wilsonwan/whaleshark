@@ -110,6 +110,8 @@ open class WhalesharkApp : Application() {
 
     private val drafts = Drafts()
     private val recentModels = RecentModels(scope, this)
+    internal val answers
+        get() = drafts.answers
 
     internal open fun createSessions(
         connection: MachineConnection,

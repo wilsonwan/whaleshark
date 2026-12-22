@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -34,6 +35,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -62,7 +64,7 @@ internal fun SheetHeader(
     leave: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconAction(icon, label, tag, onClick = leave)
@@ -78,7 +80,10 @@ internal fun SheetHeader(
 
 /** Rows of a sheet that belong together, on one fill. */
 @Composable
-internal fun SheetGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+internal fun SheetGroup(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Column(
         modifier.fillMaxWidth().clip(RoundedCornerShape(cardCorner)),
         Arrangement.spacedBy(2.dp),
@@ -116,7 +121,8 @@ internal fun Modifier.rowFill(plain: Boolean = false, active: Boolean = false): 
 
 /**
  * A row of a sheet: a name with a muted line under it. The [mark] is a short muted word after the
- * name. A selected row has its name in the accent colour and a check mark.
+ * name, and [aside] is at the end of the row, or under the name where there is no room for both. A
+ * selected row has its name in the accent colour and a check mark.
  */
 @Composable
 internal fun SheetRow(
@@ -130,6 +136,7 @@ internal fun SheetRow(
     detail: String? = null,
     detailLines: Int = Int.MAX_VALUE,
     icon: (@Composable () -> Unit)? = null,
+    aside: (@Composable () -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -140,7 +147,8 @@ internal fun SheetRow(
         if (plain) modifier.padding(horizontal = sheetMargin).clip(RoundedCornerShape(rowCorner))
         else modifier
     Row(
-        touch.modifier(base.fillMaxWidth(), source)
+        touch
+            .modifier(base.fillMaxWidth(), source)
             .testTag(tag)
             .rowFill(plain, pressed || focused)
             .heightIn(min = rowHeight)
@@ -150,34 +158,44 @@ internal fun SheetRow(
         Alignment.CenterVertically,
     ) {
         icon?.invoke()
-        Column(Modifier.weight(1f)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                CompositionLocalProvider(
-                    LocalContentColor provides if (selected) colors.primary else colors.onSurface
-                ) {
-                    ProvideTextStyle(
-                        MaterialTheme.typography.bodyLarge.copy(
-                            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal
-                        )
-                    ) {
-                        Box(Modifier.weight(1f, fill = false).alignByBaseline()) { Revealed(name) }
+        Beside(
+            Modifier.weight(1f),
+            {
+                Column {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CompositionLocalProvider(
+                            LocalContentColor provides
+                                if (selected) colors.primary else colors.onSurface
+                        ) {
+                            ProvideTextStyle(
+                                MaterialTheme.typography.bodyLarge.copy(
+                                    fontWeight =
+                                        if (selected) FontWeight.Medium else FontWeight.Normal
+                                )
+                            ) {
+                                Box(Modifier.alignByBaseline()) { Revealed(name) }
+                            }
+                        }
+                        if (mark != null)
+                            Text(
+                                mark,
+                                Modifier.alignByBaseline(),
+                                color = colors.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
                     }
+                    if (detail != null)
+                        CompositionLocalProvider(
+                            LocalContentColor provides colors.onSurfaceVariant
+                        ) {
+                            ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+                                Revealed(detail, detailLines)
+                            }
+                        }
                 }
-                if (mark != null)
-                    Text(
-                        mark,
-                        Modifier.alignByBaseline(),
-                        color = colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-            }
-            if (detail != null)
-                CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant) {
-                    ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
-                        Revealed(detail, detailLines)
-                    }
-                }
-        }
+            },
+            aside,
+        )
         if (selected)
             Icon(
                 LineIcons.check,
@@ -186,5 +204,41 @@ internal fun SheetRow(
                 tint = colors.primary,
             )
         trailing?.invoke(this)
+    }
+}
+
+/**
+ * Puts [aside] at the end of the line of [texts], or under them when both do not fit in one line.
+ */
+@Composable
+private fun Beside(
+    modifier: Modifier,
+    texts: @Composable () -> Unit,
+    aside: (@Composable () -> Unit)?,
+) {
+    if (aside == null) {
+        Box(modifier) { texts() }
+        return
+    }
+    Layout(listOf(texts, aside), modifier) { (first, second), constraints ->
+        val gap = 12.dp.roundToPx()
+        val width = constraints.maxWidth
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val end = second.single()
+        val wanted = first.single().maxIntrinsicWidth(constraints.maxHeight)
+        val besides = wanted + gap + end.maxIntrinsicWidth(constraints.maxHeight) <= width
+        val start = first.single().measure(loose)
+        val placed = end.measure(loose)
+        if (besides) {
+            val height = maxOf(start.height, placed.height)
+            layout(width, height) {
+                start.placeRelative(0, (height - start.height) / 2)
+                placed.placeRelative(width - placed.width, (height - placed.height) / 2)
+            }
+        } else
+            layout(width, start.height + placed.height) {
+                start.placeRelative(0, 0)
+                placed.placeRelative(0, start.height)
+            }
     }
 }

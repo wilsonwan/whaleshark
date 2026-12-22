@@ -41,9 +41,11 @@ internal class RecentModels(
             }
         val early = used
         loaded = true
-        used = early + stored.associate { (machine, models) ->
-            machine to newest(early[machine].orEmpty() + models)
-        }
+        used =
+            early +
+                stored.associate { (machine, models) ->
+                    machine to newest(early[machine].orEmpty() + models)
+                }
         early.keys.forEach(::save)
     }
 

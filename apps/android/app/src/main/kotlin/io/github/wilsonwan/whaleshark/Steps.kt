@@ -3,89 +3,92 @@ package io.github.wilsonwan.whaleshark
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
-private const val FEWEST_GROUPED = 4
+internal val ItemContent.isStep
+    get() = this is ItemContent.ToolRun || this is ItemContent.Thinking
 
-internal val ConversationRow.finishedStep
+internal val ItemContent.runs
     get() =
-        when (val content = item.content) {
-            is ItemContent.ToolRun -> content.status != ToolStatus.RUNNING
-            is ItemContent.Thinking -> !content.streaming
+        when (this) {
+            is ItemContent.ToolRun -> status == ToolStatus.RUNNING
+            is ItemContent.Thinking -> streaming
             else -> false
         }
 
-private fun stepsKey(id: String) = "steps-$id"
-
-/** A group keeps the key of [previousKeys] when an older page extends it at its start. */
-internal fun groupSteps(
-    rows: List<ConversationRow>,
-    previousKeys: Set<String> = emptySet(),
-): List<ConversationRow> = buildList {
-    var index = 0
-    while (index < rows.size) {
-        val start = index
-        while (index < rows.size && rows[index].finishedStep) index++
-        val steps = rows.subList(start, index)
-        if (steps.count { it.item.content is ItemContent.ToolRun } < FEWEST_GROUPED) addAll(steps)
-        else {
-            val anchor = steps.firstOrNull { stepsKey(it.key) in previousKeys } ?: steps.first()
-            add(
-                ConversationRow(
-                    anchor.item,
-                    key = stepsKey(anchor.key),
-                    steps = steps.map { ConversationRow(it.item, nested = true) },
-                )
-            )
-        }
-        if (index < rows.size) add(rows[index++])
-    }
-}
-
 private val Tool.kind
-    get() =
-        when (this) {
-            is Tool.Command -> 0
-            is Tool.Edit -> 1
-            is Tool.Read -> 2
-            is Tool.Search -> 3
-            is Tool.Fetch -> 4
-            is Tool.Other -> 5
-        }
+    get() = if (this is Tool.Other) "other" else this::class.simpleName
 
-private fun counted(tool: Tool, runs: List<Tool>): String {
+private fun counted(runs: List<Tool>): String {
     fun words(verb: String, one: String, many: String, count: Int = runs.size) =
-        "$verb $count ${if (count == 1) one else many}"
-    return when (tool) {
-        is Tool.Command -> words("ran", "command", "commands")
-        is Tool.Edit -> {
-            val edits = runs.filterIsInstance<Tool.Edit>()
-            val files = edits.flatMap { it.changes }.distinctBy { it.path }.size
-            words("edited", "file", "files", files + edits.sumOf { it.changesOmitted }.toInt())
-        }
+        if (count == 1) "$verb $one" else "$verb $count $many"
+    return when (runs.first()) {
+        is Tool.Command -> words("ran", "a command", "commands")
+        is Tool.Edit -> words("edited", "a file", "files", changedFiles(runs))
         is Tool.Read ->
             words(
                 "read",
-                "file",
+                "a file",
                 "files",
                 runs.filterIsInstance<Tool.Read>().distinctBy { it.path }.size,
             )
-        is Tool.Search -> words("searched", "time", "times")
-        is Tool.Fetch -> words("fetched", "page", "pages")
-        is Tool.Other -> words("used", "other tool", "other tools")
+        is Tool.Search -> words("searched", "once", "times")
+        is Tool.Fetch -> words("fetched", "a page", "pages")
+        is Tool.Other -> {
+            val name = runs.filterIsInstance<Tool.Other>().map { it.name }.distinct().singleOrNull()
+            if (name == null) words("used", "a tool", "other tools")
+            else "used ${name.oneLine()}" + if (runs.size == 1) "" else " ${runs.size} times"
+        }
     }
 }
 
-internal fun stepsLine(steps: List<ConversationRow>): ToolLine {
-    val runs = steps.mapNotNull { it.item.content as? ItemContent.ToolRun }
+private fun changedFiles(tools: List<Tool>): Int {
+    val edits = tools.filterIsInstance<Tool.Edit>()
+    val files = edits.flatMap { it.changes }.distinctBy { it.path }.size
+    return files + edits.sumOf { it.changesOmitted }.toInt()
+}
+
+/** What a run of steps did, in the order in which it first did each kind. */
+internal fun stepsLine(steps: List<TimelineItem>): ToolLine {
+    val finished = steps.filterNot { it.content.runs }.ifEmpty { steps }
+    val runs = finished.mapNotNull { it.content as? ItemContent.ToolRun }
+    if (runs.isEmpty()) return ToolLine("Thought", "", "")
+    val single = runs.singleOrNull()?.takeIf { it.status == ToolStatus.RUNNING }
+    if (single != null) return ToolLine(single.line().title, "", "")
     val title =
         runs
             .map { it.tool }
             .groupBy { it.kind }
-            .toSortedMap()
             .values
-            .joinToString(", ") { counted(it.first(), it) }
+            .joinToString(", ", transform = ::counted)
             .replaceFirstChar(Char::uppercase)
     val failed = runs.count { it.status == ToolStatus.FAILED }
     return ToolLine(title, "", if (failed > 0) "$failed failed" else "", problem = failed > 0)
+}
+
+/** What a turn changed. The line counts are null when some lines were left out. */
+internal data class ChangedFiles(val files: Int, val lines: LineCounts?) {
+    val title
+        get() = if (files == 1) "1 file changed" else "$files files changed"
+}
+
+internal val TimelineItem.edit
+    get() =
+        (content as? ItemContent.ToolRun)?.takeIf { it.status == ToolStatus.DONE }?.tool
+            as? Tool.Edit
+
+internal fun changedFiles(edits: List<TimelineItem>): ChangedFiles {
+    val tools = edits.mapNotNull { it.edit }
+    val changes = tools.flatMap { it.changes }
+    val whole =
+        tools.all { it.changesOmitted == 0L } &&
+            changes.all { it.hunks != null && !it.binary && it.linesOmitted == 0L }
+    fun count(kind: LineKind) = changes.sumOf { change ->
+        change.hunks.orEmpty().sumOf { hunk -> hunk.lines.count { it.kind == kind } }
+    }
+    return ChangedFiles(
+        changedFiles(tools),
+        if (whole) LineCounts(count(LineKind.ADDED).toLong(), count(LineKind.REMOVED).toLong())
+        else null,
+    )
 }
 
 internal val Tool.icon
@@ -98,3 +101,23 @@ internal val Tool.icon
             is Tool.Fetch -> LineIcons.globe
             is Tool.Other -> LineIcons.wrench
         }
+
+/** What the agent does now, and since when. */
+internal class Working(val words: String, val since: Long)
+
+internal fun working(items: List<TimelineItem>): Working? {
+    val last = items.lastOrNull() ?: return null
+    val turn = items.takeLastWhile {
+        it.content !is ItemContent.User && it.content !is ItemContent.TurnEnd
+    }
+    val asked = items.getOrNull(items.size - turn.size - 1) ?: turn.firstOrNull() ?: last
+    val step = turn.lastOrNull { it.content.runs }?.content
+    val words =
+        when {
+            step is ItemContent.ToolRun -> step.line().title
+            step is ItemContent.Thinking -> "Thinking"
+            (last.content as? ItemContent.Agent)?.streaming == true -> "Writing"
+            else -> "Working"
+        }
+    return Working(words, asked.time)
+}

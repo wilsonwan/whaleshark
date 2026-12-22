@@ -18,8 +18,7 @@ class RecentModelsTest {
     private val store
         get() = app.getSharedPreferences("recent-models", 0)
 
-    private fun used(model: String, agent: String = "fake") =
-        UsedModel(agent, model, "Name $model")
+    private fun used(model: String, agent: String = "fake") = UsedModel(agent, model, "Name $model")
 
     private fun wait(done: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 5000

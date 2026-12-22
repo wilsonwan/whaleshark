@@ -13,10 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,13 +109,12 @@ internal class Running(choices: AgentChoices) {
 @Composable
 internal fun ModelButton(
     choices: AgentChoices,
+    sheet: AgentSheetState,
     modifier: Modifier = Modifier,
-    sheet: MutableState<Boolean> = rememberSaveable { mutableStateOf(false) },
 ) {
     val colors = MaterialTheme.colorScheme
     val running = Running(choices)
     val agent = choices.agent
-    var open by sheet
     val enabled =
         if (choices.starting) !choices.busy && choices.agents.isNotEmpty()
         else
@@ -130,7 +126,7 @@ internal fun ModelButton(
     Row(
         modifier
             .clip(CircleShape)
-            .clickable(enabled, role = Role.Button) { open = true }
+            .clickable(enabled, role = Role.Button) { sheet.show() }
             .testTag("model")
             .clearAndSetSemantics {
                 role = Role.Button
@@ -147,7 +143,7 @@ internal fun ModelButton(
                         .joinToString(", ")
                 if (enabled)
                     onClick {
-                        open = true
+                        sheet.show()
                         true
                     }
                 else disabled()
@@ -181,7 +177,7 @@ internal fun ModelButton(
         if (fast) Icon(LineIcons.zap, contentDescription = null, Modifier.size(14.dp))
         if (choices.busy) RunningMark(size = 14.dp)
     }
-    if (open && (enabled || choices.busy)) AgentSheet(choices, running) { open = false }
+    if (sheet.open && (enabled || choices.busy)) AgentSheet(choices, running, sheet)
 }
 
 /** What a conversation needs to give its session to another agent. */

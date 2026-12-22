@@ -19,6 +19,9 @@ internal class ServerSettings(private val machine: MachineSessions) {
 
     var removedTitleKey by mutableStateOf<TitleEndpoint?>(null)
 
+    val presetSheet = AgentSheetState()
+    val titleSheet = AgentSheetState()
+
     private var saves by mutableIntStateOf(0)
     val saving: Boolean
         get() = saves > 0

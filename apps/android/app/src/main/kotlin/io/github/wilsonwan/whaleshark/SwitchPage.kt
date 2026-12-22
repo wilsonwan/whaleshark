@@ -40,9 +40,10 @@ internal fun ColumnScope.SwitchPage(
     val next = target.displayName.oneLine()
     val now = choices.agent?.displayName?.oneLine() ?: choices.agentId.orEmpty()
     val mode = switching.mode(target)
-    val model = choices.modelsOf(asked.agent, asked.model)?.find {
-        if (asked.model == null) it.default else it.id == asked.model
-    }
+    val model =
+        choices.modelsOf(asked.agent, asked.model)?.find {
+            if (asked.model == null) it.default else it.id == asked.model
+        }
     val start =
         listOfNotNull(
                 choices.nameOf(asked),
@@ -123,8 +124,7 @@ internal fun ColumnScope.SwitchPage(
                 "Switch",
                 "switch-agent",
                 Modifier.weight(1f),
-                enabled =
-                    switching.reason == null && mode != Switched.Refused && !switching.busy,
+                enabled = switching.reason == null && mode != Switched.Refused && !switching.busy,
                 look = Look.FILLED,
             ) {
                 switching.switch(target, asked.model)

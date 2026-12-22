@@ -756,4 +756,28 @@ class NewSessionTest {
         testScheduler.runCurrent()
         assertEquals("one", machine.choices().agent?.id)
     }
+
+    @Test
+    fun aNewSessionStartsWithTheModelSavedForItsAgentWhileItIsOffered() = runTest {
+        val saved = buildJsonObject { putJsonObject("fake") { put("startWith", "b") } }
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), FakeMachine.settings("agentPreferences" to saved)),
+                agents = catalogue(capable("fake", "models")),
+            )
+        fake.models["fake"] = fullList
+        fake.connect()
+        val machine = owner(fake)
+        assertEquals(ModelChoice("b"), machine.choices().choice)
+        machine.newSession.close()
+        fake.models["fake"] = listing(model("a", default = true))
+        fake.drop()
+        fake.connect()
+        testScheduler.runCurrent()
+        machine.newSession.open(null)
+        testScheduler.runCurrent()
+        assertEquals(ModelChoice(), machine.choices().choice)
+        assertFalse(machine.newSession.unavailable)
+    }
 }

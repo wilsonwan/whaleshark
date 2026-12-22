@@ -137,6 +137,29 @@ internal fun StartComposer(
     BackHandler(enabled = opened) {
         if (form.input.suggestions != null) form.input.dismiss() else close()
     }
+    val agentChoices =
+        AgentChoices(
+            sessions.models,
+            connection.takeIf { read is SessionResult.Success },
+            agent,
+            agent?.id,
+            choices.choice,
+            choices.mode?.wire,
+            busy = held,
+            modeBusy = held,
+            failure = null,
+            chooseModel = {
+                if (connection != null && agent != null)
+                    form.chooseModel(connection, agent.id, choices.choice, it)
+            },
+            chooseMode = { if (agent != null) form.chooseMode(agent, it) },
+            agents = agents.cached,
+            starting = true,
+            stars = sessions.stars.on(connection),
+            chooseOther = { form.chooseModelOf(it.agent, it.model) },
+            preferences = sessions.agentPreferences.current,
+        )
+    val permitting = rememberSaveable { mutableStateOf(false) }
     Column(
         Modifier.fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceBright)
@@ -206,37 +229,18 @@ internal fun StartComposer(
             busy = busy,
             focus = focus,
             left = close,
+            permissions = agentChoices.permissions { permitting.value = true },
             middle = {
-                ModelButton(
-                    AgentChoices(
-                        sessions.models,
-                        connection.takeIf { read is SessionResult.Success },
-                        agent,
-                        agent?.id,
-                        choices.choice,
-                        choices.mode?.wire,
-                        busy = held,
-                        modeBusy = held,
-                        failure = null,
-                        chooseModel = {
-                            if (connection != null && agent != null)
-                                form.chooseModel(connection, agent.id, choices.choice, it)
-                        },
-                        chooseMode = { if (agent != null) form.chooseMode(agent, it) },
-                        agents = agents.cached,
-                        starting = true,
-                        stars = sessions.stars.on(connection),
-                        chooseOther = { form.chooseModelOf(it.agent, it.model) },
-                        preferences = sessions.agentPreferences.current,
-                    )
-                )
+                ModelButton(agentChoices, form.modelSheet)
             },
         ) {
-            SendButton("Start", "start", disabled) {
-                if (options) start(choices) else actions.open()
-            }
+            if (draft.text.isNotBlank() || draft.chips.isNotEmpty() || draft.attempted != null)
+                SendButton("Start", "start", disabled) {
+                    if (options) start(choices) else actions.open()
+                }
         }
     }
+    if (permitting.value) PermissionSheet(agentChoices) { permitting.value = false }
 }
 
 internal const val START = "Start a session"

@@ -241,7 +241,7 @@ internal fun NewSessionsPage(
                 presetText(sessions, settings.newSessionAgent),
                 enabled = enabled,
             ) {
-                sheet = "preset"
+                writer.presetSheet.show()
             }
         settings.titleWriter?.let { titleWriter ->
             key(sessions) {
@@ -304,9 +304,10 @@ internal fun NewSessionsPage(
                 writer.save(SettingsChange(promptSuggestions = on))
             }
         }
+        if (writer.presetSheet.open)
+            PresetSheet(sessions, settings.newSessionAgent, writer.presetSheet)
         val close = { sheet = null }
         when (sheet) {
-            "preset" -> PresetSheet(sessions, settings.newSessionAgent, close)
             "mode" ->
                 Sheet("Default permission mode", close) {
                     Caption(
@@ -365,7 +366,7 @@ internal fun presetText(sessions: MachineSessions, preset: NewSessionAgent?): St
 internal fun PresetSheet(
     sessions: MachineSessions,
     preset: NewSessionAgent?,
-    close: () -> Unit,
+    sheet: AgentSheetState,
     titleWriter: TitleWriter? = null,
     api: TitleApi? = null,
 ) {
@@ -435,6 +436,7 @@ internal fun PresetSheet(
     AgentSheet(
         choices,
         Running(choices),
+        sheet,
         title = if (titles) "Title writer" else "Model",
         automatic =
             Automatic("The agent used last, or the first ready one", preset == null) {
@@ -449,7 +451,6 @@ internal fun PresetSheet(
                     }
                 }
             },
-        close = close,
     )
 }
 

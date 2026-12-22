@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
@@ -70,6 +72,8 @@ class RequestPanelTest : ConversationFixture() {
 
     @Test
     fun equalLabelsSpeakTheirEffectsAndTheHeadingTakesFocusFirst() = runTest {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        compose.activityRule.scenario.recreate()
         val machine = open(0)
         machine.showRequest(
             1,
@@ -84,7 +88,7 @@ class RequestPanelTest : ConversationFixture() {
             },
         )
         settle()
-        val heading = panelText("Approval needed")
+        val heading = panelText("Run a command")
         heading
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
             .performSemanticsAction(SemanticsActions.RequestFocus)
@@ -155,15 +159,14 @@ class RequestPanelTest : ConversationFixture() {
             machine.showRequest(size, approval)
             settle()
             tag("request").assertContentDescriptionEquals("Request from the agent")
-            panelText("Approval needed")
+            panelText("title$spoken")
                 .assert(
                     SemanticsMatcher.expectValue(
                         SemanticsProperties.LiveRegion,
                         LiveRegionMode.Polite,
                     )
                 )
-            for (field in listOf("title", "reason", "command")) panelText("$field$spoken")
-                .assertExists()
+            for (field in listOf("reason", "command")) panelText("$field$spoken").assertExists()
             tag("dismiss-request").assertDoesNotExist()
             tag("choice-0")
                 .assertIsNotFocused()
@@ -205,7 +208,7 @@ class RequestPanelTest : ConversationFixture() {
             details(44).changed { put("questions", JsonArray(listOf(first, questions[1]))) },
         )
         settle()
-        panelText("Question from the agent").assertExists()
+        panelText("Fake agent has 2 questions").assertExists()
         panelText("head$spoken").assertExists()
         tag("question-0").assertContentDescriptionEquals("question$spoken")
         tag("option-0-0")
@@ -281,7 +284,7 @@ class RequestPanelTest : ConversationFixture() {
         )
         settle()
         val height = tag("conversation").fetchSemanticsNode().size.height
-        assertTrue(tag("request").fetchSemanticsNode().size.height <= height / 2)
+        assertTrue(tag("request").fetchSemanticsNode().size.height <= height * 3 / 4)
         tag("written-0").assertDoesNotExist()
         tag("question-7").assertContentDescriptionEquals("group7")
         tag("option-7-15").performScrollTo().assertIsDisplayed().performClick()
@@ -303,7 +306,6 @@ class RequestPanelTest : ConversationFixture() {
                 },
             )
             settle()
-            panelText("Trust needed").assertExists()
             panelText("Trust this folder?").assertExists()
             panelText("folder$spoken").assertExists()
             panelText("why$spoken").assertExists()
@@ -356,7 +358,7 @@ class RequestPanelTest : ConversationFixture() {
         settle()
         panelText("Token$spoken").assertExists()
         panelText("Download$spoken").assertExists()
-        await(hasContentDescription("Token$spoken\nWaiting for you"))
+        tag("record").assertDoesNotExist()
         tag("give-secret").reach().performClick()
         await(hasTestTag("provide-secret"))
         for (word in listOf("Token$spoken", "Download$spoken")) compose
@@ -365,7 +367,7 @@ class RequestPanelTest : ConversationFixture() {
         tag("cancel-secret").performScrollTo().performClick()
         tag("decline-secret").reach().performClick()
         settle()
-        await(hasContentDescription("Token$spoken\nDeclined"))
+        await(hasContentDescription("Declined · Token$spoken"))
     }
 
     @Test
@@ -447,7 +449,7 @@ class RequestPanelTest : ConversationFixture() {
             if (seq == 39) {
                 val reason = panelText("Check the input").getUnclippedBoundsInRoot()
                 val tool = panelText("tool$spoken").getUnclippedBoundsInRoot()
-                assertTrue(reason.bottom <= tool.top)
+                assertTrue(tool.bottom <= reason.top)
             }
             compose.onNodeWithText("start$spoken", substring = true).assertExists()
             compose.onNodeWithText("…!", substring = true).performScrollTo().assertIsDisplayed()
@@ -477,13 +479,14 @@ class RequestPanelTest : ConversationFixture() {
         }
 
     @Test
-    fun aRoomyPhoneKeepsTwoApprovalsStacked() = runTest {
+    fun denyAndAllowStandSideBySide() = runTest {
         val machine = open(0)
         machine.showRequest(1, twoChoices())
         settle()
         val first = tag("choice-0").assertIsDisplayed().getUnclippedBoundsInRoot()
         val second = tag("choice-1").assertIsDisplayed().getUnclippedBoundsInRoot()
-        assertTrue(first.bottom <= second.top)
+        assertEquals(first.top, second.top)
+        assertTrue(second.right + 8.dp <= first.left)
         assertEquals(first.right - first.left, second.right - second.left)
     }
 
@@ -499,7 +502,10 @@ class RequestPanelTest : ConversationFixture() {
             activity.setContent {
                 WhalesharkTheme {
                     Box(Modifier.fillMaxWidth(0.5f)) {
-                        RequestPanel(sessions.composer?.request, sessions.connection, 224.dp)
+                        RequestPanel(
+                            Ask(sessions.composer?.request, sessions.connection, "Agent"),
+                            280.dp,
+                        ) {}
                     }
                 }
             }
@@ -526,7 +532,7 @@ class RequestPanelTest : ConversationFixture() {
         assertEquals(first.top, second.top)
         assertEquals(first.right - first.left, second.right - second.left)
         assertEquals(first.bottom - first.top, second.bottom - second.top)
-        assertTrue(first.right + 8.dp <= second.left)
+        assertTrue(second.right + 8.dp <= first.left)
         assertTrue(first.top >= command.bottom && second.bottom <= panel.bottom)
         val long = "Allow this command only for the current integration test run in this project"
         machine.showRequest(2, twoChoices(long))
@@ -554,10 +560,10 @@ class RequestPanelTest : ConversationFixture() {
         }
         assertTrue(layouts.single().lineCount > 10)
         assertFalse(layouts.single().didOverflowWidth)
-        val box = tag("message").getUnclippedBoundsInRoot()
+        val panel = tag("request").getUnclippedBoundsInRoot()
         for (i in 0..2) {
             tag("choice-$i").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
-            assertTrue(tag("choice-$i").getUnclippedBoundsInRoot().bottom <= box.top)
+            assertTrue(tag("choice-$i").getUnclippedBoundsInRoot().bottom <= panel.bottom)
         }
     }
 
@@ -567,24 +573,25 @@ class RequestPanelTest : ConversationFixture() {
         val machine = open(0)
         machine.showRequest(1, approval("pnpm test"))
         settle()
-        for (i in 0..2) tag("choice-$i").performScrollTo().assertIsDisplayed()
+        for (i in 0..2) tag("choice-$i").reach().assertIsDisplayed()
     }
 
     @Test
     @org.robolectric.annotation.Config(qualifiers = "w320dp-h700dp-mdpi")
-    fun aCompactQuestionKeepsButtonsVisibleUnlessLargeTextLeavesTooLittleFormSpace() = runTest {
+    fun aCompactQuestionKeepsButtonsVisibleUnlessThereIsTooLittleFormSpace() = runTest {
         val machine = open(0)
         machine.showRequest(1, details(44))
         settle()
         val request = checkNotNull(sessions.composer?.request)
         val scale = mutableFloatStateOf(1.3f)
+        val room = mutableStateOf(280.dp)
         val activity = compose.activity
         compose.runOnUiThread {
             activity.setContent {
                 val density = Density(LocalDensity.current.density, scale.floatValue)
                 CompositionLocalProvider(LocalDensity provides density) {
                     WhalesharkTheme(darkTheme = false) {
-                        RequestPanel(request, sessions.connection, 224.dp)
+                        RequestPanel(Ask(request, sessions.connection, "Agent"), room.value) {}
                     }
                 }
             }
@@ -607,6 +614,8 @@ class RequestPanelTest : ConversationFixture() {
         assertTrue(scrollBarContrast() > 0f)
         scale.floatValue = 2f
         tag("written-0").performScrollTo().assertIsDisplayed()
+        for (button in listOf(dismiss, send)) button.assert(!scrolls).assertIsDisplayed()
+        room.value = 220.dp
         dismiss.assert(scrolls).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         val labels = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
         compose.onNodeWithText("Dismiss", useUnmergedTree = true).performSemanticsAction(
@@ -618,7 +627,6 @@ class RequestPanelTest : ConversationFixture() {
         send.assert(scrolls).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         val before = dismiss.getUnclippedBoundsInRoot()
         val after = send.getUnclippedBoundsInRoot()
-        assertTrue(before.bottom <= after.top)
         assertEquals(before.right - before.left, after.right - after.left)
     }
 

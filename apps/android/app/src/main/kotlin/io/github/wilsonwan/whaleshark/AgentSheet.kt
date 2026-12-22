@@ -9,21 +9,15 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.text.input.clearText
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.listSaver
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.AgentState
@@ -33,32 +27,6 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 internal const val SHEET_CHANGE = 220
 private const val SLIDE_PART = 10
 private const val ALL_MODELS_PART = 0.84f
-
-private enum class SheetPage {
-    MODEL,
-    ALL,
-    PERMISSIONS,
-    SWITCH,
-}
-
-private fun saved(ref: ModelRef?) = listOf(ref?.agent, ref?.model)
-
-private fun restored(texts: List<String?>) = texts[0]?.let { ModelRef(it, texts[1]) }
-
-private val refSaver = listSaver<ModelRef?, String?>({ saved(it) }, { restored(it) })
-
-private val basisSaver =
-    listSaver<ShortListBasis, List<String?>>(
-        { basis ->
-            listOf(saved(basis.current), listOf("${basis.starred.size}")) +
-                (basis.starred + basis.recent).map { saved(it) }
-        },
-        { lists ->
-            val refs = lists.drop(2).mapNotNull { restored(it) }
-            val starred = checkNotNull(lists[1][0]).toInt()
-            ShortListBasis(restored(lists[0]), refs.take(starred), refs.drop(starred))
-        },
-    )
 
 private fun AnimatedContentTransitionScope<SheetPage>.turn(): ContentTransform {
     val direction =
@@ -78,31 +46,23 @@ private fun AnimatedContentTransitionScope<SheetPage>.turn(): ContentTransform {
 internal fun AgentSheet(
     choices: AgentChoices,
     running: Running,
+    state: AgentSheetState,
     title: String = "Model",
     automatic: Automatic? = null,
     options: (@Composable () -> Unit)? = null,
-    close: () -> Unit,
 ) {
+    val close = { state.close() }
     val lists = choices.lists
     val current = choices.current(running)
-    var page by rememberSaveable { mutableStateOf(SheetPage.MODEL) }
-    var askedOn by rememberSaveable { mutableStateOf(SheetPage.MODEL) }
-    var asked by rememberSaveable(stateSaver = refSaver) { mutableStateOf(null) }
-    var chip by rememberSaveable { mutableStateOf<String?>(null) }
-    var browsed by rememberSaveable { mutableStateOf(false) }
-    val search = rememberTextFieldState()
-    var kept by
-        rememberSaveable(stateSaver = basisSaver) {
-            mutableStateOf(choices.shortListBasis(current, lists.recent))
-        }
+    val page = state.page
     val busy = choices.busy || choices.switching?.busy == true
     val basis =
-        if (choices.outdated(kept, current, busy)) choices.shortListBasis(current, lists.recent)
-        else kept
-    LaunchedEffect(basis) { kept = basis }
+        state.basis?.takeUnless { choices.outdated(it, current, busy) }
+            ?: choices.shortListBasis(current, lists.recent)
+    LaunchedEffect(basis) { state.basis = basis }
 
     val read =
-        if (browsed) choices.offered.map { it.id }
+        if (state.browsed) choices.offered.map { it.id }
         else (basis.starred + basis.recent).map { it.agent }
     val wanted = read.filter(choices::usable).toSet()
     LaunchedEffect(lists, wanted) { lists.readAlso(wanted) }
@@ -110,7 +70,7 @@ internal fun AgentSheet(
 
     fun startWith(ref: ModelRef, before: ModelRef?) {
         val next = choices.shortListBasis(ref, lists.recent)
-        kept = next.copy(recent = listOfNotNull(before) + next.recent)
+        state.basis = next.copy(recent = listOfNotNull(before) + next.recent)
     }
     fun pick(ref: ModelRef) {
         if (busy) return
@@ -124,36 +84,36 @@ internal fun AgentSheet(
                     else choices.pick(model)
                 )
             !choices.usable(ref.agent) -> {
-                chip = ref.agent
+                state.chip = ref.agent
                 return
             }
             choices.starting -> choices.chooseOther(ref)
             choices.switching != null && ref.agent != choices.agentId -> {
-                asked = ref
-                askedOn = page
-                page = SheetPage.SWITCH
+                state.asked = ref
+                state.askedOn = page
+                state.page = SheetPage.SWITCH
                 return
             }
             else -> return
         }
         if (page == SheetPage.ALL) {
             startWith(ref, current)
-            page = SheetPage.MODEL
+            state.page = SheetPage.MODEL
         }
     }
     fun back() {
-        page = if (page == SheetPage.SWITCH) askedOn else SheetPage.MODEL
+        state.page = if (page == SheetPage.SWITCH) state.askedOn else SheetPage.MODEL
     }
     val target =
-        asked?.let { ref ->
+        state.asked?.let { ref ->
             choices.agents.find { it.id == ref.agent && it.state == AgentState.READY }
         }
     LaunchedEffect(page, choices.agentId, target == null) {
         if (page != SheetPage.SWITCH) return@LaunchedEffect
-        val ref = asked
+        val ref = state.asked
         if (ref != null && ref.agent == choices.agentId) {
-            startWith(ref, kept.current)
-            page = SheetPage.MODEL
+            startWith(ref, basis.current)
+            state.page = SheetPage.MODEL
         } else if (target == null) back()
     }
 
@@ -164,9 +124,7 @@ internal fun AgentSheet(
             Modifier.weight(1f, fill = false).fillMaxWidth(),
             transitionSpec = { turn() },
         ) { shown ->
-            Column(
-                if (shown == SheetPage.ALL) Modifier.windowPart(ALL_MODELS_PART) else Modifier
-            ) {
+            Column(if (shown == SheetPage.ALL) Modifier.windowPart(ALL_MODELS_PART) else Modifier) {
                 when (shown) {
                     SheetPage.MODEL -> {
                         SheetHeader(title, LineIcons.x, "Close", "close-sheet", close)
@@ -179,12 +137,12 @@ internal fun AgentSheet(
                             options,
                             { pick(it) },
                             all = {
-                                search.clearText()
-                                chip = choices.agent?.id
-                                browsed = true
-                                page = SheetPage.ALL
+                                state.search.clearText()
+                                state.chip = choices.agent?.id
+                                state.browsed = true
+                                state.page = SheetPage.ALL
                             },
-                            permissions = { page = SheetPage.PERMISSIONS },
+                            permissions = { state.page = SheetPage.PERMISSIONS },
                         )
                     }
                     SheetPage.ALL -> {
@@ -198,19 +156,28 @@ internal fun AgentSheet(
                         BusyLine(busy)
                         AllModelsPage(
                             choices,
-                            search,
-                            chip,
+                            state.search,
+                            state.chip,
                             basis.starred + basis.recent,
-                            { chip = it },
+                            { state.chip = it },
                             { pick(it) },
                             close,
                         )
                     }
-                    SheetPage.PERMISSIONS -> PermissionsPage(choices) { back() }
+                    SheetPage.PERMISSIONS -> {
+                        SheetHeader(
+                            "Permissions",
+                            LineIcons.arrowLeft,
+                            "Back",
+                            "permissions-back",
+                            { back() },
+                        )
+                        PermissionOptions(choices) { back() }
+                    }
                     SheetPage.SWITCH -> {
                         BusyLine(busy)
                         val switching = choices.switching
-                        val ref = asked
+                        val ref = state.asked
                         if (target != null && switching != null && ref != null)
                             SwitchPage(choices, switching, target, ref) { back() }
                     }

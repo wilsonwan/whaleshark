@@ -84,6 +84,8 @@ internal class ComposerState(
             live(connection)?.let { SuggestionTarget(FileTarget.Session(id), it.agent, epoch) }
         }
 
+    val modelSheet = AgentSheetState()
+
     private var pending by mutableStateOf(emptySet<Operation>())
 
     override val sending
@@ -105,6 +107,9 @@ internal class ComposerState(
     }
 
     var request by mutableStateOf<PendingRequest?>(null)
+
+    /** The message that travels from the box to its place in the conversation, or null. */
+    var sent by mutableStateOf<Sent?>(null)
 
     /** The voice conversation running in this session's message box, or null. */
     var conversation by mutableStateOf<VoiceConversation?>(null)

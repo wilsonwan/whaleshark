@@ -9,6 +9,8 @@ import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
 class SettingsScreenTest : ShellFixture() {
     private suspend fun TestScope.connected(
@@ -582,5 +584,52 @@ class SettingsScreenTest : ShellFixture() {
         tag("theme-DARK").assertIsSelected()
         val prefs = app.getSharedPreferences("phone", Context.MODE_PRIVATE)
         compose.waitUntil(5000) { prefs.getString("theme", null) == "DARK" }
+    }
+
+    @Test
+    fun aPresetThatIsNotSavedGoesBackToWhatItWas() = runTest {
+        val fake =
+            connected(FakeMachine.settings()) {
+                agents = catalogue(capable("fake", "models"))
+                models["fake"] = fullList
+            }
+        openSettings("new-sessions")
+        settle()
+        tap("preset")
+        settle()
+        fake.failNext("settings.update", "invalid_params", "Preset refused.")
+        tap("short-fake-b")
+        settle()
+        tag("preset-automatic").assertIsSelected()
+        tag("short-fake-b").assertIsNotSelected()
+        dismissSheet("Model")
+        settle()
+        tag("preset").assertTextContains("Automatic", substring = true)
+        text("Preset refused.").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h960dp")
+    fun foldingKeepsTheSheetOfThePresetOnAllModels() = runTest {
+        connected(FakeMachine.settings()) {
+            agents = catalogue(capable("fake", "models"), capable("other", "models"))
+            models["fake"] = fullList
+            models["other"] = listing(model("o"))
+        }
+        openSettings("new-sessions")
+        settle()
+        tap("preset")
+        settle()
+        tap("all-models")
+        settle()
+        tap("agent-other")
+        settle()
+        for (qualifiers in listOf("w752dp-h835dp", "w411dp-h960dp")) {
+            RuntimeEnvironment.setQualifiers(qualifiers)
+            compose.activityRule.scenario.recreate()
+            settle()
+            awaitTag("all-models-back")
+            tag("agent-other").assertIsSelected()
+        }
     }
 }

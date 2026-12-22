@@ -92,13 +92,15 @@ internal fun ThinkingRow(running: Running, enabled: Boolean, choose: (String) ->
     val typography = MaterialTheme.typography
     val texts: @Composable (Modifier, Boolean) -> Unit = { modifier, namesDefault ->
         Column(
-            modifier
-                .then(if (gone) Modifier.testTag("thinking-gone") else Modifier)
-                .semantics(mergeDescendants = true) {}
+            modifier.then(if (gone) Modifier.testTag("thinking-gone") else Modifier).semantics(
+                mergeDescendants = true
+            ) {}
         ) {
             Text(THINKING, style = typography.bodyLarge)
             Text(
-                revealHidden(if (namesDefault && at >= 0 && at == default) withDefault(name) else name),
+                revealHidden(
+                    if (namesDefault && at >= 0 && at == default) withDefault(name) else name
+                ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 inlineContent = marks,
                 style = typography.bodyMedium,
@@ -129,28 +131,31 @@ internal fun ThinkingRow(running: Running, enabled: Boolean, choose: (String) ->
         else
             BoxWithConstraints {
                 val density = LocalDensity.current
-                val fit = with(density) {
-                    val widest =
-                        widest(
-                            listOf(THINKING to typography.bodyLarge, name to typography.bodyMedium) +
-                                levels.map { it.name.oneLine() to typography.bodyMedium }
-                        )
-                    val marked =
-                        levels.getOrNull(default)?.let {
+                val fit =
+                    with(density) {
+                        val widest =
                             widest(
-                                listOf(withDefault(it.name.oneLine()) to typography.bodyMedium)
+                                listOf(
+                                    THINKING to typography.bodyLarge,
+                                    name to typography.bodyMedium,
+                                ) + levels.map { it.name.oneLine() to typography.bodyMedium }
                             )
-                        } ?: 0
-                    val gap = sliderGap.roundToPx()
-                    thinkingFit(
-                        room = constraints.maxWidth,
-                        full = maxOf(widest, marked) + gap,
-                        short = widest + gap,
-                        stops = levels.size,
-                        wide = sliderWidth.roundToPx(),
-                        narrowest = narrowestStop.roundToPx(),
-                    )
-                }
+                        val marked =
+                            levels.getOrNull(default)?.let {
+                                widest(
+                                    listOf(withDefault(it.name.oneLine()) to typography.bodyMedium)
+                                )
+                            } ?: 0
+                        val gap = sliderGap.roundToPx()
+                        thinkingFit(
+                            room = constraints.maxWidth,
+                            full = maxOf(widest, marked) + gap,
+                            short = widest + gap,
+                            stops = levels.size,
+                            wide = sliderWidth.roundToPx(),
+                            narrowest = narrowestStop.roundToPx(),
+                        )
+                    }
                 val slider: @Composable (Modifier) -> Unit = { modifier ->
                     LevelSlider(
                         levels,
@@ -322,7 +327,11 @@ private fun LevelSlider(
         }
         if (at >= 0) {
             val middle = Offset(x(thumb), center.y)
-            drawCircle(if (focused) colors.onSurface else look.group, knob + thumbGap.toPx(), middle)
+            drawCircle(
+                if (focused) colors.onSurface else look.group,
+                knob + thumbGap.toPx(),
+                middle,
+            )
             drawCircle(colors.primary, knob, middle)
         }
     }

@@ -1196,11 +1196,11 @@ class ShellTest : ShellFixture() {
         compose.waitForIdle()
         testScheduler.runCurrent()
         tag("message").assertTextContains("one")
-        fun rotate() {
+        fun rotate(written: String, field: String = "message") {
             compose.activityRule.scenario.recreate()
-            awaitTag("message")
+            awaitTag(field)
             testScheduler.runCurrent()
-            tag("message").assertTextContains("one")
+            tag(field).assertTextContains(written)
         }
         for (method in listOf("sessions.setMode", "sessions.send", "sessions.stop")) {
             val gate = fake.hold(method)
@@ -1212,6 +1212,8 @@ class ShellTest : ShellFixture() {
                     else -> {
                         fake.play("s1", Turn.QUESTION)
                         testScheduler.runCurrent()
+                        compose.collapseRequest()
+                        tag("message").performTextReplacement("")
                         "stop"
                     }
                 }
@@ -1222,24 +1224,24 @@ class ShellTest : ShellFixture() {
             tap(button)
             if (button == "sheet-mode") tap("sheet-mode-auto")
             testScheduler.runCurrent()
-            rotate()
+            rotate(if (button == "stop") "" else "one")
             tag(button).assertIsNotEnabled()
             gate.complete(Unit)
             testScheduler.runCurrent()
             assertEquals(1, fake.params(method).size)
             if (button == "sheet-mode") dismissSheet("Model")
         }
+        compose.showRequest()
         tag("written-0").performTextReplacement("half written")
-        rotate()
-        tag("written-0").assertTextContains("half written")
+        rotate("half written", "written-0")
         compose
-            .onNodeWithText("Question from the agent")
+            .onNodeWithText("Fake agent has a question")
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
         val answer = fake.hold("sessions.answer")
         fake.failNext("sessions.answer", "internal", "echoed")
         tap("send-answer")
         testScheduler.runCurrent()
-        rotate()
+        rotate("half written", "written-0")
         tag("send-answer").assertIsNotEnabled()
         tag("dismiss-request").assertIsNotEnabled()
         tag("written-0").assertIsNotEnabled()
@@ -1324,7 +1326,7 @@ class ShellTest : ShellFixture() {
         testScheduler.runCurrent()
         val polite =
             SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
-        compose.onNodeWithText("Question from the agent").assert(polite)
+        compose.onNodeWithText("Fake agent has a question").assert(polite)
         compose.onAllNodes(polite).assertCountEquals(1)
         fake.play("s2", Turn.TRUST)
         testScheduler.runCurrent()
@@ -1533,13 +1535,13 @@ class ShellTest : ShellFixture() {
             }
         }
         compose.onNodeWithText("New session").assertIsDisplayed()
-        compose.onNodeWithText("office · $project").assertIsDisplayed()
+        compose.onNodeWithText(project).assertIsDisplayed()
         val long = "😀".repeat(200)
         for (state in SessionState.entries) {
             compose.runOnIdle { data.value = session(state, title = long + "more") }
             compose.onNodeWithText(long).assertIsDisplayed()
             compose
-                .onNodeWithText("office · $project")
+                .onNodeWithText(project)
                 .assert(
                     SemanticsMatcher.expectValue(
                         SemanticsProperties.StateDescription,

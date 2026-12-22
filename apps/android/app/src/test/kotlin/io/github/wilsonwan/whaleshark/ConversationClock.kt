@@ -1,5 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
+import android.view.MotionEvent
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -35,4 +37,23 @@ internal fun ComposeTestRule.awaitNodes(matcher: SemanticsMatcher, count: Int? =
         val expected = if (count == null) "at least one node" else "exactly $count nodes"
         throw AssertionError("Expected $expected matching ${matcher.description}", timeout)
     }
+}
+
+/** Puts the open request away, so that the message box is there. */
+internal fun ComposeTestRule.collapseRequest() {
+    onNodeWithTag("request-top").performClick()
+    onNodeWithTag("request").assertDoesNotExist()
+}
+
+internal fun ComposeTestRule.showRequest() {
+    onNodeWithTag("request-line").performClick()
+    onNodeWithTag("request").assertExists()
+}
+
+/** Closes the open menu the way a tap beside it does. */
+internal fun ComposeTestRule.closeMenu() {
+    val root = onNode(isPopup()).fetchSemanticsNode().root as ViewRootForTest
+    val outside = MotionEvent.obtain(0, 0, MotionEvent.ACTION_OUTSIDE, 0f, 0f, 0)
+    runOnUiThread { root.view.rootView.dispatchTouchEvent(outside) }
+    onNode(isPopup()).assertDoesNotExist()
 }

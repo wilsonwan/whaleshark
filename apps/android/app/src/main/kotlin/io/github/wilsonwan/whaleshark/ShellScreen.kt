@@ -390,7 +390,7 @@ internal fun ShellScreen(shell: Shell) {
                         rememberUpdatedState(
                             if (opened == null && (!wide || !bare() || pending != null)) null
                             else
-                                nextRequestAction(
+                                nextRequest(
                                     sources,
                                     currentMachine,
                                     opened,
@@ -870,7 +870,9 @@ internal fun ShellScreen(shell: Shell) {
                                                                 current,
                                                                 replacement,
                                                                 !wide,
-                                                                nextRequest,
+                                                                current.name.takeIf {
+                                                                    all.size > 1
+                                                                },
                                                                 toggle,
                                                             )
                                                         route == "home" ||
@@ -882,13 +884,13 @@ internal fun ShellScreen(shell: Shell) {
                                                             )
                                                                 StartPane(
                                                                     currentStarter,
-                                                                    nextRequest,
+                                                                    nextRequest?.action,
                                                                     toggle,
                                                                 )
                                                             else if (wide)
                                                                 HomeHint(
                                                                     everyMachine.isEmpty(),
-                                                                    nextRequest.takeIf {
+                                                                    nextRequest?.action?.takeIf {
                                                                         session == null
                                                                     },
                                                                     toggle,
@@ -1031,6 +1033,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                     back.takeIf { !wide },
                                                                     nextRequest,
                                                                     toggle,
+                                                                    all.size > 1,
                                                                 ) {
                                                                     over = "files"
                                                                 }
@@ -1062,6 +1065,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                             back.takeIf { !wide },
                                                                             nextRequest,
                                                                             toggle,
+                                                                            all.size > 1,
                                                                         ) {
                                                                             over = "files"
                                                                         }

@@ -19,8 +19,19 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
 @Composable
-internal fun ColumnScope.PermissionsPage(choices: AgentChoices, back: () -> Unit) {
-    SheetHeader("Permissions", LineIcons.arrowLeft, "Back", "permissions-back", back)
+internal fun PermissionSheet(choices: AgentChoices, close: () -> Unit) =
+    Sheet("Permissions", close) {
+        PermissionOptions(choices, close)
+    }
+
+internal fun AgentChoices.permissions(open: () -> Unit): Permissions? =
+    mode
+        ?.takeIf { offers.isNotEmpty() }
+        ?.let { Permissions(it, !modeBusy && connection != null, open) }
+
+/** The modes to choose from. A choice goes [back] first. */
+@Composable
+internal fun ColumnScope.PermissionOptions(choices: AgentChoices, back: () -> Unit) {
     Column(
         Modifier.weight(1f, fill = false)
             .verticalScroll(rememberScrollState())
@@ -40,7 +51,7 @@ internal fun ColumnScope.PermissionsPage(choices: AgentChoices, back: () -> Unit
                     selected = holds,
                     detail =
                         listOfNotNull(
-                                wire.modeAction(),
+                                wire.modeMeaning(),
                                 "The agent enforces this mode."
                                     .takeIf { offer.enforcedBy == ModeEnforcer.AGENT },
                             )
@@ -77,11 +88,11 @@ internal fun String.modeIcon() =
         else -> LineIcons.shield
     }
 
-private fun String.modeAction() =
+private fun String.modeMeaning() =
     when (this) {
-        "ask" -> "Asks before every change and command"
-        "accept-edits" -> "Edits files, asks before commands"
-        "auto" -> "Asks when something looks risky"
-        "full-access" -> "Never asks first"
+        "ask" -> "You approve each command and edit"
+        "accept-edits" -> "Edits go through, commands ask first"
+        "auto" -> "The agent decides when to ask"
+        "full-access" -> "Nothing asks first"
         else -> null
     }

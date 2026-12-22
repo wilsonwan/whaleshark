@@ -13,6 +13,8 @@ internal fun duration(ms: Long): String {
     }
 }
 
+private const val SHORTEST_SHOWN = 1000L
+
 internal val FileChange.subject
     get() = if (oldPath != null) "$oldPath → $path" else path
 
@@ -64,7 +66,8 @@ internal fun ItemContent.ToolRun.line(): ToolLine {
                 }
             )
         }
-        if (status != ToolStatus.RUNNING) duration?.let { add(duration(it)) }
+        if (status != ToolStatus.RUNNING)
+            duration?.takeIf { it >= SHORTEST_SHOWN }?.let { add(duration(it)) }
     }
     val title =
         listOf(word, tool.subject { it.substringBefore('\n').removeSuffix("\r") })

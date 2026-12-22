@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -15,17 +16,16 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 
 /** The first row of the settings, which leaves the choice to the app. */
 internal class Automatic(val detail: String, val on: Boolean, val choose: () -> Unit)
@@ -34,8 +34,6 @@ internal const val NO_LONGER_OFFERED =
     "The chosen model or thinking level is no longer offered. Choose another."
 
 private const val LOGO_ALPHA = 0.8f
-private val logoSize = 20.dp
-private val logoGap = 8.dp
 
 /** The few models the person uses, and what the current one can be set to. */
 @Composable
@@ -73,13 +71,12 @@ internal fun ColumnScope.ModelPage(
                 "All models",
                 "all-models",
                 opens(choices.offered.isNotEmpty(), all),
-                trailing = {
+                aside = {
                     AgentLogos(
-                        choices.offered.filter { it.state == AgentState.READY }.map { it.id },
-                        Modifier.weight(1f, fill = false),
+                        choices.offered.filter { it.state == AgentState.READY }.map { it.id }
                     )
-                    RowEnd()
                 },
+                trailing = { RowEnd() },
             )
         }
         if (choices.switching == null || choices.agent?.id == choices.agentId)
@@ -151,21 +148,10 @@ private fun ListState(choices: AgentChoices) {
 
 /** As many of the logos as fit in one line. */
 @Composable
-private fun AgentLogos(agents: List<String>, modifier: Modifier) {
-    Layout(
-        { for (agent in agents) AgentIcon(agent, Modifier.alpha(LOGO_ALPHA), logoSize) },
-        modifier,
-    ) { measurables, constraints ->
-        val step = (logoSize + logoGap).roundToPx()
-        val logos =
-            measurables
-                .take((constraints.maxWidth + logoGap.roundToPx()) / step)
-                .map { it.measure(Constraints()) }
-        layout(maxOf(0, step * logos.size - logoGap.roundToPx()), logoSize.roundToPx()) {
-            logos.forEachIndexed { index, logo -> logo.placeRelative(step * index, 0) }
-        }
+private fun AgentLogos(agents: List<String>) =
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), maxLines = 1) {
+        for (agent in agents) AgentIcon(agent, Modifier.alpha(LOGO_ALPHA), 20.dp)
     }
-}
 
 @Composable
 private fun ModelSettings(choices: AgentChoices, running: Running, permissions: () -> Unit) {
@@ -208,16 +194,14 @@ private fun ModelSettings(choices: AgentChoices, running: Running, permissions: 
                 "sheet-mode",
                 opens(!choices.modeBusy && choices.connection != null, permissions),
                 icon = { ModeIcon(mode, MaterialTheme.colorScheme.onSurface) },
-                trailing = {
+                aside = {
                     Text(
                         mode.modeName(),
-                        Modifier.weight(1f, fill = false),
                         color = modeColor(mode) ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.End,
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    RowEnd()
                 },
+                trailing = { RowEnd() },
             )
     }
 }
@@ -236,5 +220,18 @@ private fun SwitchSetting(
         tag,
         toggles(checked, enabled, toggle),
         detail = line,
-        trailing = { Switch(checked, onCheckedChange = null, enabled = enabled) },
+        trailing = {
+            val muted = MaterialTheme.colorScheme.onSurfaceVariant
+            Switch(
+                checked,
+                onCheckedChange = null,
+                enabled = enabled,
+                colors =
+                    SwitchDefaults.colors(
+                        uncheckedThumbColor = muted,
+                        uncheckedBorderColor = muted,
+                        uncheckedTrackColor = LocalLookColors.current.quiet,
+                    ),
+            )
+        },
     )

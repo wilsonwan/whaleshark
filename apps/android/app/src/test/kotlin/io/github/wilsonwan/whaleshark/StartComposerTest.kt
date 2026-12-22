@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -86,15 +87,7 @@ class StartComposerTest : ShellFixture() {
         tag("places").assertDoesNotExist()
         tag("new-project").assertContentDescriptionEquals("Project: Demo")
         tag("model").assertContentDescriptionEquals("Agent and model")
-        tag("start")
-            .assertContentDescriptionEquals("Start")
-            .assertIsNotEnabled()
-            .assert(
-                SemanticsMatcher.expectValue(
-                    SemanticsProperties.StateDescription,
-                    "Enter a message.",
-                )
-            )
+        tag("start").assertDoesNotExist()
         assertControls()
         val message = tag("message")
         message.performClick()
@@ -461,7 +454,7 @@ class StartComposerTest : ShellFixture() {
         tag("new-session").assertIsNotFocused()
         tap("attach")
         testScheduler.runCurrent()
-        awaitTag("attach-file")
+        awaitTag("attach-source")
         tag("new-project").assertContentDescriptionEquals("Project: Demo")
     }
 
@@ -537,5 +530,91 @@ class StartComposerTest : ShellFixture() {
         awaitTag("conversation")
         assertEquals(JsonPrimitive("p1"), studio.params("sessions.start").single()["project"])
         assertTrue(attic.params("sessions.start").isEmpty())
+    }
+
+    private suspend fun TestScope.openWithModels(): FakeMachine {
+        val fake = openList()
+        fake.agents =
+            catalogue(
+                capable("fake", "models"),
+                capable("other", "models"),
+                agentEntry("out", state = "signed-out"),
+            )
+        fake.models["fake"] = fullList
+        fake.models["other"] = listing(model("o", default = true), model("p"))
+        fake.drop()
+        fake.connect()
+        flush()
+        return fake
+    }
+
+    private suspend fun TestScope.openAllModels() {
+        openWithModels()
+        tap("new-session")
+        flush()
+        inBox("model").performClick()
+        flush()
+        tap("all-models")
+        flush()
+    }
+
+    private fun TestScope.fold(qualifiers: String) {
+        RuntimeEnvironment.setQualifiers(qualifiers)
+        compose.activityRule.scenario.recreate()
+        flush()
+        awaitTag("all-models-back")
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h960dp")
+    fun foldingKeepsAllModelsItsChipAndItsSearch() = runTest {
+        openAllModels()
+        tap("agent-other")
+        flush()
+        fold("w752dp-h835dp")
+        tag("agent-other").assertIsSelected()
+        tag("model-id-p").assertExists()
+        tag("model-search").performTextInput("name p")
+        flush()
+        fold("w411dp-h960dp")
+        tag("model-search").assertTextContains("name p")
+        tag("found-other-p").assertExists()
+        tap("model-search-clear")
+        flush()
+        tag("agent-other").assertIsSelected()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h960dp")
+    fun foldingKeepsAllModelsOpenInAConversation() = runTest {
+        openWithModels()
+        tap("session-s1")
+        flush()
+        tap("message")
+        tap("model")
+        flush()
+        tap("all-models")
+        flush()
+        tag("agent-other").performClick()
+        flush()
+        fold("w752dp-h835dp")
+        tag("agent-other").assertIsSelected()
+        tag("model-search").performTextInput("name p")
+        flush()
+        fold("w411dp-h960dp")
+        tag("model-search").assertTextContains("name p")
+        tag("found-other-p").assertExists()
+    }
+
+    @Test
+    fun anAgentThatIsNotReadySaysWhyAndOpensItsPage() = runTest {
+        openAllModels()
+        tag("agent-out").performScrollTo().performClick()
+        flush()
+        compose.onNodeWithText("Agent out\nSIGNED_OUT").assertExists()
+        tap("open-agent")
+        flush()
+        awaitTag("agent-page")
+        tag("all-models-back").assertDoesNotExist()
     }
 }

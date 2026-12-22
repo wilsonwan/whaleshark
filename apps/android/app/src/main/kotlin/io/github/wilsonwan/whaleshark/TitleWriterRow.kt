@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.*
@@ -33,12 +32,12 @@ internal fun TitleWriterRow(
     enabled: Boolean,
     interrupted: (String) -> Unit,
 ) {
-    var open by rememberSaveable { mutableStateOf(false) }
+    val sheet = sessions.serverSettings.titleSheet
     val connection = sessions.connection
     var state by remember(connection, api) { mutableStateOf<SessionResult<TitleApiState>?>(null) }
     var editing by remember(sessions) { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
-    LaunchedEffect(connection, api, open, revision) {
+    LaunchedEffect(connection, api, sheet.open, revision) {
         if (connection != null) {
             state = sessions.actions.titleApi(connection)
             if ((state as? SessionResult.Success)?.value?.keySet == true)
@@ -62,7 +61,7 @@ internal fun TitleWriterRow(
             TitleWriter.Unknown -> "Unknown title writer"
             is TitleWriter.Chosen -> presetText(sessions, preset)
         }
-    NavRow("Title writer", "title-writer", value, enabled = enabled) { open = true }
+    NavRow("Title writer", "title-writer", value, enabled = enabled) { sheet.show() }
     val destination =
         when (writer) {
             TitleWriter.Api -> api?.address?.oneLine() ?: "the API address"
@@ -132,7 +131,7 @@ internal fun TitleWriterRow(
                 editing = false
             }
         }
-    if (open) PresetSheet(sessions, preset, { open = false }, writer, api)
+    if (sheet.open) PresetSheet(sessions, preset, sheet, writer, api)
 }
 
 @Composable

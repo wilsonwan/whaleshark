@@ -688,7 +688,7 @@ class ComposerRulesTest {
     }
 
     @Test
-    fun aPausedQuestionForgetsItsDraftOnDisconnectOrReplacement() = runTest {
+    fun aPausedQuestionKeepsItsDraftOverADisconnectButNotAReplacement() = runTest {
         open()
         machine.play("s", Turn.QUESTION)
         testScheduler.runCurrent()
@@ -702,7 +702,7 @@ class ComposerRulesTest {
         machine.connect()
         owner.selected.value = "s"
         testScheduler.runCurrent()
-        assertTrue(request.responses.single().written.empty)
+        assertEquals("unsent", request.responses.single().written.text)
         val previous = request
         pause()
         machine.play("s", Turn.QUESTION)

@@ -132,11 +132,12 @@ internal fun IconAction(
 internal fun Disc(
     enabled: Boolean,
     color: Color = MaterialTheme.colorScheme.primary,
+    size: Dp = 36.dp,
     content: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Box(
-        Modifier.size(36.dp)
+        Modifier.size(size)
             .background(if (enabled) color else colors.surfaceContainerHighest, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
