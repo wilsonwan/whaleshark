@@ -1,7 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import { day, hour, minute, needing, session, T0 } from "../test/sessions";
-import { arrangeList, type Grouping } from "./arrangement";
-import { orders, type Session } from "./model";
+import { arrangeList, foldTime, type Grouping } from "./arrangement";
+import { sessionOrder, type Session, type SortBy } from "./model";
 import { families, treeLines } from "./subagents";
 
 function arranged(
@@ -11,21 +11,32 @@ function arranged(
     openId = null,
     unfolded = [],
     expanded = [],
+    sort = "active",
+    needsYouFirst = true,
+    foldDays = 1,
   }: {
     grouping?: Grouping;
     openId?: string | null;
     unfolded?: string[];
     expanded?: string[];
+    sort?: SortBy;
+    needsYouFirst?: boolean;
+    foldDays?: number | "never";
   } = {},
 ) {
   const tree = families(sessions);
-  const lines = treeLines([...sessions].sort(orders.sessions), tree, new Set(expanded), openId);
-  return arrangeList(lines, tree, { grouping, now: T0, openId, unfolded: new Set(unfolded) }).map(
-    (entry) => {
-      if (entry.kind === "row") return entry.line.row?.id ?? entry.line.label;
-      return entry.kind === "heading" ? `[${entry.group}]` : `${entry.group} +${entry.count}`;
-    },
-  );
+  const lines = treeLines([...sessions].sort(sessionOrder(sort)), tree, new Set(expanded), openId);
+  return arrangeList(lines, tree, {
+    grouping,
+    needsYouFirst,
+    foldAfter: foldTime(foldDays),
+    now: T0,
+    openId,
+    unfolded: new Set(unfolded),
+  }).map((entry) => {
+    if (entry.kind === "row") return entry.line.row?.id ?? entry.line.label;
+    return entry.kind === "heading" ? `[${entry.group}]` : `${entry.group} +${entry.count}`;
+  });
 }
 
 const old = { lastActivity: T0 - 3 * day };
@@ -92,4 +103,70 @@ test("a quiet session stays while a subagent of it works or is open", () => {
   const done = [session("parent", old), session("child", { ...old, parent: "parent" })];
   expect(arranged(done)).toEqual(["recent +1"]);
   expect(arranged(done, { openId: "child" })).toEqual(["[recent]", "parent", "child"]);
+});
+
+test("grouped by state, what waits is first, then what works, is new, and the rest", () => {
+  const sessions = [
+    session("read", { lastActivity: T0 }),
+    session("quiet", old),
+    session("new", { lastActivity: T0 - minute, unread: true }),
+    session("held", { ...old, hold: { reason: "Building", until: T0 + hour } }),
+    session("working", { lastActivity: T0, state: "working" }),
+    needing("asks", "approval", T0, old),
+  ];
+  const groups = [
+    "[needs-you]",
+    "asks",
+    "[working]",
+    "working",
+    "held",
+    "[new]",
+    "new",
+    "[recent]",
+    "read",
+    "recent +1",
+  ];
+  expect(arranged(sessions, { grouping: "state" })).toEqual(groups);
+  expect(arranged(sessions, { grouping: "state", needsYouFirst: false })).toEqual(groups);
+});
+
+test("what waits stays in its place, and in view, when it is not to come first", () => {
+  const sessions = [
+    session("calm", { lastActivity: T0 }),
+    needing("asks", "approval", T0, old),
+    session("quiet", old),
+  ];
+  expect(arranged(sessions, { needsYouFirst: false })).toEqual([
+    "[recent]",
+    "calm",
+    "asks",
+    "recent +1",
+  ]);
+});
+
+test("the time to fold is a choice, and can be never", () => {
+  const sessions = [
+    session("two", { lastActivity: T0 - 2 * day }),
+    session("five", { lastActivity: T0 - 5 * day }),
+  ];
+  expect(arranged(sessions, { foldDays: 3 })).toEqual(["[recent]", "two", "recent +1"]);
+  expect(arranged(sessions, { foldDays: "never" })).toEqual(["[recent]", "two", "five"]);
+});
+
+test("the list sorts by activity, age or name, with pinned sessions first", () => {
+  const at = (created: number, lastActivity: number, title: string) => ({
+    created,
+    lastActivity: T0 - lastActivity,
+    title,
+  });
+  const sessions = [
+    session("a", at(1, 1, "Step 10")),
+    session("b", at(3, 3, "step 2")),
+    session("c", at(2, 2, "Alpha")),
+    session("pinned", { ...at(0, 4, "Zeta"), pinnedAt: T0 }),
+  ];
+  const sorted = (sort: SortBy) => arranged(sessions, { sort }).slice(1);
+  expect(sorted("active")).toEqual(["pinned", "a", "c", "b"]);
+  expect(sorted("newest")).toEqual(["pinned", "b", "c", "a"]);
+  expect(sorted("name")).toEqual(["pinned", "c", "b", "a"]);
 });

@@ -1,3 +1,4 @@
+import { displayTitle } from "./title";
 import type {
   AgentVariable,
   LinksSummary,
@@ -73,6 +74,7 @@ interface SessionFields {
   pinnedAt: number | null;
   snoozedUntil: number | null;
   archivedAt: number | null;
+  created: number;
   /** When the user last sent it a message, or when it was created. */
   lastActivity: number;
   /** Empty, at version 0, when the source does not say. */
@@ -163,6 +165,23 @@ export const orders: Record<Section, (a: Session, b: Session) => number> = {
   snoozed: (a, b) => (a.snoozedUntil ?? 0) - (b.snoozedUntil ?? 0) || byId(a, b),
   archived: (a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0) || byId(b, a),
 };
+
+export type SortBy = "active" | "newest" | "name";
+
+const sorts: Record<SortBy, (a: Session, b: Session) => number> = {
+  active: orders.sessions,
+  newest: (a, b) => b.created - a.created,
+  name: (a, b) =>
+    displayTitle(a.title).localeCompare(displayTitle(b.title), undefined, { numeric: true }),
+};
+
+/** Pinned sessions come first, in their own order, however the rest is sorted. */
+export function sessionOrder(sort: SortBy) {
+  return (a: Session, b: Session) =>
+    a.pinnedAt === null && b.pinnedAt === null
+      ? sorts[sort](a, b) || orders.sessions(a, b)
+      : orders.sessions(a, b);
+}
 
 export function arrange(sessions: readonly Session[], now: number): Arranged {
   const arranged: Arranged = { "needs-you": [], sessions: [], snoozed: [], archived: [] };

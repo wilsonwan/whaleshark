@@ -123,7 +123,11 @@ export const savedSettings = {
   "sidebar.forge": everywhere(yesNo(true)),
   "sidebar.bots": everywhere(yesNo(true)),
   "sidebar.automations": everywhere(yesNo(true)),
-  "sidebar.grouping": everywhere(oneOf(["none", "project", "machine"], "none")),
+  "sidebar.grouping": everywhere(oneOf(["none", "state", "project", "machine"], "none")),
+  "sidebar.sort": everywhere(oneOf(["active", "newest", "name"], "active")),
+  /** For how many days a session is quiet before it folds away. */
+  "sidebar.foldAfter": everywhere(oneOf([1, 3, 7, "never"], 1)),
+  "sidebar.needsYouFirst": everywhere(yesNo(true)),
   "sidebar.width": onDevice(pixels(220, 296)),
   "tools.width": onDevice(pixels(320, 680)),
   "bottom.height": onDevice(pixels(120, 240)),

@@ -104,6 +104,7 @@ describe("sessions", () => {
       pinnedAt: null,
       snoozedUntil: null,
       archivedAt: null,
+      created: 100,
       lastActivity: 200,
       queue: { count: 0, version: 0 },
       model: null,

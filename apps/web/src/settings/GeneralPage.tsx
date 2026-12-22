@@ -1,4 +1,4 @@
-import { useSavedSetting } from "../saved-settings/store";
+import { useSavedSetting } from "../saved-settings";
 import { Monitor, Moon, Sun } from "lucide-react";
 import {
   codeFontLabels,
@@ -20,12 +20,6 @@ import { confirmations, type Confirmation } from "./confirmations";
 import { Select } from "../ui/SearchSelect";
 import { SidebarEntriesSetting } from "./SidebarEntriesSetting";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
-
-const groupingItems = [
-  { value: "none", label: "None" },
-  { value: "project", label: "Project" },
-  { value: "machine", label: "Connection" },
-] as const;
 
 const modeIcons = { system: <Monitor />, light: <Sun />, dark: <Moon /> };
 const modeOptions = modes.map((mode) => ({
@@ -55,7 +49,6 @@ export function GeneralPage() {
   const [messageSize, setMessageSize] = useSavedSetting("messageTextSize");
   const [codeSize, setCodeSize] = useSavedSetting("codeTextSize");
   const [codeFont, setCodeFont] = useSavedSetting("codeFont");
-  const [grouping, setGrouping] = useSavedSetting("sidebar.grouping");
   return (
     <SettingsPageBody>
       <SettingsGroup title="Appearance">
@@ -138,19 +131,6 @@ export function GeneralPage() {
       </SettingsGroup>
       <SettingsGroup title="Sidebar">
         <SidebarEntriesSetting />
-        <SettingsRow
-          name="Group sessions by"
-          description="Organise the sidebar below pinned sessions."
-          control={(id) => (
-            <Select
-              aria-labelledby={id}
-              className="w-56"
-              items={groupingItems}
-              value={grouping}
-              onValueChange={setGrouping}
-            />
-          )}
-        />
       </SettingsGroup>
       <SettingsGroup title="Confirmations">
         {(Object.keys(confirmations) as Confirmation[]).map((confirmation) => (

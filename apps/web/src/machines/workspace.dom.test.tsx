@@ -1,4 +1,4 @@
-import { writeSavedSetting } from "../saved-settings/store";
+import { writeSavedSetting } from "../saved-settings";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi, beforeEach, describe } from "vite-plus/test";
 import { resetOverlays } from "../shell/overlays";
@@ -115,11 +115,29 @@ test("the palette limits the sidebar to one connection without leaving a convers
   const connections = within(await screen.findByRole("dialog", { name: "Connections" }));
   expect(connections.queryByText("Local")).toBeNull();
   await user.keyboard("{Escape}");
-  await user.click(button("Show sessions from all connections"));
+  await user.click(button("Show all"));
   await waitFor(() => expect(notice()).toBeNull());
   expect(row(id)).toBeTruthy();
   expect(view()).toEqual({ kind: "session", id });
   expect(document.activeElement).toBe(button("Search"));
+});
+
+test("the computers in the filter window and the switch to one connection are one choice", async () => {
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace });
+  await machinesConnected(workspace.source, 2);
+  const choose = vi.spyOn(workspace.store!.desktop, "choose");
+  act(() => workspace.store!.desktop.choose(build));
+  await waitFor(() => expect(notice()?.textContent).toContain("Only build-linux"));
+  await user.click(button("Sort and filter"));
+  const computers = within(await screen.findByRole("group", { name: "Computers" }));
+  const pressed = () =>
+    computers.getAllByRole("button", { pressed: true }).map((computer) => computer.textContent);
+  expect(pressed()).toEqual(["build-linux"]);
+  await user.click(computers.getByRole("button", { name: "vps-eu" }));
+  await waitFor(() => expect(notice()?.textContent).toContain("Only build-linux, vps-eu"));
+  expect(choose).toHaveBeenLastCalledWith(null);
+  expect(pressed()).toEqual(["build-linux", "vps-eu"]);
 });
 
 test("without several connections there is nothing to choose", async () => {
