@@ -42,7 +42,6 @@ open class WhalesharkApp : Application() {
     internal lateinit var captures: Deferred<File>
     internal lateinit var shell: Shell
     internal lateinit var watch: WatchOwner
-    internal lateinit var sessionIcon: SessionIconSetting
     internal lateinit var phone: PhoneSettings
     internal lateinit var reading: ReadingSettings
     internal lateinit var voice: VoiceSettings
@@ -109,6 +108,8 @@ open class WhalesharkApp : Application() {
     ): ServerPanel = MachineServerPanel(connection, setup, scope)
 
     private val drafts = Drafts()
+    internal val answers
+        get() = drafts.answers
 
     internal open fun createSessions(
         connection: MachineConnection,
@@ -163,8 +164,6 @@ open class WhalesharkApp : Application() {
         scope.launch { lock.load() }
         Shortcuts(this).follow(scope, shell.machines, lock.settings)
         widgets.follow(shell.machines)
-        sessionIcon = SessionIconSetting(scope, this)
-        scope.launch { sessionIcon.load() }
     }
 
     override fun onTerminate() {

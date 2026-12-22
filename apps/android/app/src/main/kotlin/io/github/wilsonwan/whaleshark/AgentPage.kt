@@ -338,7 +338,7 @@ private fun DragHandle(name: String, canMove: (Int) -> Boolean, move: (Int) -> U
             Modifier.size(20.dp).clickable { menu = true },
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        DropdownMenu(menu, { menu = false }) {
+        RoundMenu(menu, { menu = false }) {
             DropdownMenuItem(
                 text = { Text("Move up") },
                 onClick = {

@@ -57,6 +57,7 @@ internal class Draft(
 }
 
 internal class Drafts {
+    val answers = HalfAnswers()
     val forge = io.github.wilsonwan.whaleshark.forge.ForgeWork()
     private var entries by mutableStateOf<Map<DraftKey, Draft>>(emptyMap())
     val warnings = mutableStateMapOf<DraftKey, String>()
@@ -122,6 +123,7 @@ internal class Drafts {
     operator fun get(key: DraftKey) = entries[key] ?: empty
 
     fun removeMachine(id: String) {
+        answers.removeMachine(id)
         entries
             .filterKeys { it.machine == id }
             .values

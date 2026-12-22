@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 import io.github.wilsonwan.whaleshark.theme.agentMarks
 
 internal val touchTarget = 48.dp
@@ -84,7 +85,7 @@ internal fun Action(
             enabled,
             colors =
                 ButtonDefaults.buttonColors(
-                    containerColor = colors.surfaceContainerHighest,
+                    containerColor = fillColor(),
                     contentColor = color,
                 ),
             contentPadding = buttonPadding,
@@ -131,11 +132,12 @@ internal fun IconAction(
 internal fun Disc(
     enabled: Boolean,
     color: Color = MaterialTheme.colorScheme.primary,
+    size: Dp = 36.dp,
     content: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Box(
-        Modifier.size(36.dp)
+        Modifier.size(size)
             .background(if (enabled) color else colors.surfaceContainerHighest, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
@@ -343,6 +345,44 @@ internal fun ChoiceChip(
     }
 }
 
+/** One of several choices in the header, under the search field. */
+@Composable
+internal fun HeaderChip(
+    text: String,
+    tag: String,
+    selected: Boolean,
+    icon: (@Composable () -> Unit)? = null,
+    label: String = text,
+    choose: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        Modifier.sizeIn(touchTarget, touchTarget)
+            .clip(CircleShape)
+            .selectable(selected, role = Role.RadioButton, onClick = choose)
+            .testTag(tag)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = if (selected) colors.primary else fillColor(),
+            contentColor = if (selected) colors.onPrimary else colors.onSurface,
+        ) {
+            Row(
+                Modifier.heightIn(min = 38.dp).padding(horizontal = 14.dp, vertical = 4.dp),
+                Arrangement.spacedBy(6.dp),
+                Alignment.CenterVertically,
+            ) {
+                ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+                    icon?.invoke()
+                    PillText(text)
+                }
+            }
+        }
+    }
+}
+
 internal class Segment(val text: String, val tag: String, val icon: ImageVector? = null)
 
 /**
@@ -364,7 +404,7 @@ internal fun Segments(
         modifier
             .fillMaxWidth()
             .background(
-                if (quiet) Color.Transparent else colors.surfaceContainerHighest,
+                if (quiet) Color.Transparent else fillColor(),
                 CircleShape,
             )
             .height(IntrinsicSize.Min)
@@ -382,8 +422,13 @@ internal fun Segments(
                     .selectable(holds, enabled, Role.RadioButton) { choose(index) }
                     .testTag(segment.tag),
                 CircleShape,
-                if (holds) colors.primaryContainer else Color.Transparent,
+                when {
+                    !holds -> Color.Transparent
+                    quiet -> fillColor()
+                    else -> LocalLookColors.current.raised
+                },
                 if (holds) colors.onSurface else colors.onSurfaceVariant,
+                shadowElevation = if (holds && !quiet) 1.dp else 0.dp,
             ) {
                 Row(
                     Modifier.padding(horizontal = 10.dp, vertical = 6.dp),

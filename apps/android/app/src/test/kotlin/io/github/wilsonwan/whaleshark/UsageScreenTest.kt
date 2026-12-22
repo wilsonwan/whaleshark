@@ -293,7 +293,7 @@ class UsageScreenTest : ShellFixture() {
         SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(entries)
         val current = shell
         runBlocking { current.load() }
-        awaitTag("filter")
+        awaitTag("search")
         tap("place-USAGE")
         settle()
         total("$5.00")

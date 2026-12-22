@@ -192,7 +192,7 @@ class WatchServiceTest : ShellFixture() {
         owner.tap(Opening(NoticeDestination("m", "missing")))
         compose.onNodeWithText("This session no longer exists.").assertExists()
         owner.tap(Opening(NoticeDestination("gone", "s1")))
-        awaitTag("filter")
+        awaitTag("search")
     }
 
     @Test

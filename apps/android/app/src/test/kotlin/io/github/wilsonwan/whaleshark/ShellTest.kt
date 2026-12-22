@@ -333,6 +333,12 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
         }
     }
 
+    internal fun filterBy(vararg chips: String) {
+        tap("search")
+        for (chip in chips) tag(chip).performScrollTo().performClick()
+        tap("session-search-close")
+    }
+
     internal fun openConnection(id: String = "m") {
         tap("side-sheet-open")
         tap("open-$id")
@@ -357,7 +363,7 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
         val current = shell
         SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(listOf(entry))
         runBlocking { current.load() }
-        awaitTag("filter")
+        awaitTag("search")
         return entry
     }
 
@@ -384,7 +390,7 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
         fake.connect()
         supply(fake)
         openSavedMachine()
-        awaitTag("session-s1")
+        awaitTag("sessions")
         return fake
     }
 
@@ -862,7 +868,7 @@ class ShellTest : ShellFixture() {
         val b = a.copy(id = "b", name = "Beta")
         file.write(listOf(b, a))
         runBlocking { current.load() }
-        awaitTag("filter")
+        awaitTag("search")
         tap("side-sheet-open")
         awaitTag("fix-a")
         assertTrue(
@@ -1052,7 +1058,7 @@ class ShellTest : ShellFixture() {
         tag("home").assertDoesNotExist()
         tag("message").assertTextContains("keep this draft")
         assertEquals(
-            tag("places").getUnclippedBoundsInRoot().right,
+            tag("places").getUnclippedBoundsInRoot().right + paneGap / 2,
             composer.getUnclippedBoundsInRoot().left,
         )
         toggle.assertContentDescriptionEquals("Show session list").performClick()
@@ -1108,7 +1114,7 @@ class ShellTest : ShellFixture() {
         grip.performTouchInput { swipe(center, center + Offset(70.dp.toPx(), 0f), 250) }
         val expanded = left()
         assertTrue(expanded > before + 40.dp)
-        val collapsed = tag("places").getUnclippedBoundsInRoot().right
+        val collapsed = tag("places").getUnclippedBoundsInRoot().right + paneGap / 2
         val toggle = tag("toggle-session-list")
         compose.mainClock.autoAdvance = false
         try {
@@ -1142,7 +1148,7 @@ class ShellTest : ShellFixture() {
         }
         tag("toggle-session-list").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
         tag("new-session").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
-        tag("filter").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+        tag("search").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
         tag("session-s1").assertIsSelected()
         tag("conversation").assertWidthIsAtLeast(264.dp)
     }
@@ -1196,11 +1202,11 @@ class ShellTest : ShellFixture() {
         compose.waitForIdle()
         testScheduler.runCurrent()
         tag("message").assertTextContains("one")
-        fun rotate() {
+        fun rotate(written: String, field: String = "message") {
             compose.activityRule.scenario.recreate()
-            awaitTag("message")
+            awaitTag(field)
             testScheduler.runCurrent()
-            tag("message").assertTextContains("one")
+            tag(field).assertTextContains(written)
         }
         for (method in listOf("sessions.setMode", "sessions.send", "sessions.stop")) {
             val gate = fake.hold(method)
@@ -1212,6 +1218,8 @@ class ShellTest : ShellFixture() {
                     else -> {
                         fake.play("s1", Turn.QUESTION)
                         testScheduler.runCurrent()
+                        compose.collapseRequest()
+                        tag("message").performTextReplacement("")
                         "stop"
                     }
                 }
@@ -1222,24 +1230,24 @@ class ShellTest : ShellFixture() {
             tap(button)
             if (button == "sheet-mode") tap("sheet-mode-auto")
             testScheduler.runCurrent()
-            rotate()
+            rotate(if (button == "stop") "" else "one")
             tag(button).assertIsNotEnabled()
             gate.complete(Unit)
             testScheduler.runCurrent()
             assertEquals(1, fake.params(method).size)
             if (button == "sheet-mode") dismissSheet("Agent and model")
         }
+        compose.showRequest()
         tag("written-0").performTextReplacement("half written")
-        rotate()
-        tag("written-0").assertTextContains("half written")
+        rotate("half written", "written-0")
         compose
-            .onNodeWithText("Question from the agent")
+            .onNodeWithText("Fake agent has a question")
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
         val answer = fake.hold("sessions.answer")
         fake.failNext("sessions.answer", "internal", "echoed")
         tap("send-answer")
         testScheduler.runCurrent()
-        rotate()
+        rotate("half written", "written-0")
         tag("send-answer").assertIsNotEnabled()
         tag("dismiss-request").assertIsNotEnabled()
         tag("written-0").assertIsNotEnabled()
@@ -1278,7 +1286,7 @@ class ShellTest : ShellFixture() {
             )
         compose
             .onNodeWithText(
-                "In the background: waithidden character U+200B",
+                "Demo · In the background: waithidden character U+200B",
                 useUnmergedTree = true,
             )
             .assertExists()
@@ -1291,11 +1299,13 @@ class ShellTest : ShellFixture() {
     @Test
     fun sessionOfflineAndReset() = runTest {
         val fake = openList()
-        tap("filter")
-        tag("project-p").assertTextEquals("Demo (2)")
-        tag("all-projects").assertTextEquals("All projects (2)")
+        tap("search")
+        tag("project-p").assertTextEquals("Demo").assertIsNotSelected()
+        tag("filter-all").assertTextEquals("All").assertIsSelected()
         assertControls()
         tap("project-p")
+        tag("project-p").assertIsSelected()
+        tap("session-search-close")
         fake.drop()
         tag("side-sheet-open").assert(hasStateDescription("A connection needs attention"))
         tap("session-s2")
@@ -1324,7 +1334,7 @@ class ShellTest : ShellFixture() {
         testScheduler.runCurrent()
         val polite =
             SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
-        compose.onNodeWithText("Question from the agent").assert(polite)
+        compose.onNodeWithText("Fake agent has a question").assert(polite)
         compose.onAllNodes(polite).assertCountEquals(1)
         fake.play("s2", Turn.TRUST)
         testScheduler.runCurrent()
@@ -1393,8 +1403,7 @@ class ShellTest : ShellFixture() {
     @Test
     fun sessionWaitsForTheReplacementDirectoryAndKeepsTheFilterUntilReset() = runTest {
         val first = openList()
-        tap("filter")
-        tap("project-p")
+        filterBy("project-p")
         tap("session-s1")
         tag("conversation").assertIsDisplayed()
         testScheduler.runCurrent()
@@ -1463,10 +1472,7 @@ class ShellTest : ShellFixture() {
         SavedMachines(app.noBackupFilesDir, app.engine.knownHosts)
             .write(listOf(office, office.copy(id = "n", name = "other")))
         shell.load()
-        tap("filter")
-        tap("filter-m")
-        tap("filter")
-        tag("project-empty").performClick()
+        filterBy("filter-m", "project-empty")
         compose.onNodeWithText("No sessions in Demo.").assertExists()
         tag("session-s").assertDoesNotExist()
         fake.change(project("Renamed"))
@@ -1533,13 +1539,13 @@ class ShellTest : ShellFixture() {
             }
         }
         compose.onNodeWithText("New session").assertIsDisplayed()
-        compose.onNodeWithText("office · $project").assertIsDisplayed()
+        compose.onNodeWithText(project).assertIsDisplayed()
         val long = "😀".repeat(200)
         for (state in SessionState.entries) {
             compose.runOnIdle { data.value = session(state, title = long + "more") }
             compose.onNodeWithText(long).assertIsDisplayed()
             compose
-                .onNodeWithText("office · $project")
+                .onNodeWithText(project)
                 .assert(
                     SemanticsMatcher.expectValue(
                         SemanticsProperties.StateDescription,
@@ -1548,7 +1554,7 @@ class ShellTest : ShellFixture() {
                 )
         }
         compose.openDetails()
-        compose.onNodeWithText(project).assertIsDisplayed()
+        compose.onAllNodesWithText(project).assertCountEquals(2).onLast().assertIsDisplayed()
         compose.onNodeWithText("office").assertIsDisplayed()
         compose.onNodeWithText("agent").assertIsDisplayed()
         val date =

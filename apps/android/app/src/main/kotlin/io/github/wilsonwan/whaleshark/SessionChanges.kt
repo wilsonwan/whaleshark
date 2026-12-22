@@ -40,7 +40,7 @@ internal val GitEntry.isNew
 
 /** The session's changes since its last commit, as Git sees them. */
 internal class SessionChanges(private val machine: MachineSessions, val session: String) {
-    var showing by mutableStateOf(true)
+    var showing by mutableStateOf(machine.filesShowChanges)
 
     var status by mutableStateOf<GitStatus?>(null)
         private set

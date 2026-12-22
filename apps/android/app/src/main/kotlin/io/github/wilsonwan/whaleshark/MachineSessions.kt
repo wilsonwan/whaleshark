@@ -80,6 +80,9 @@ internal class MachineSessions(
 
     /** Each session's dismissed prediction, by the turn it came with. */
     val dismissedPredictions = mutableStateMapOf<String, String>()
+    /** Which of the two lists the page with the files opens on. */
+    var filesShowChanges = true
+
     var composer by mutableStateOf<ComposerState?>(null)
         private set
 
@@ -134,7 +137,6 @@ internal class MachineSessions(
                 val epoch = snapshot.cursor?.epoch
                 fun session(key: String) = snapshot.session(key)?.data as? EntityData.Session
                 composers.entries.removeAll { (key, controls) ->
-                    controls.request?.discardIfDisconnected(state as? Connected)
                     val row = session(key)
                     val summary = row?.request?.takeIf { row.state == SessionState.NEEDS_YOU }
                     val removed = controls.epoch != epoch || row == null && key != id
@@ -163,7 +165,7 @@ internal class MachineSessions(
                 val controls =
                     if (id != null && row != null && epoch != null) composerFor(id, epoch) else null
                 if (composer !== controls) {
-                    composer?.request?.pause(state as? Connected)
+                    composer?.request?.leave()
                     composer?.input?.focus(false)
                 }
                 if (controls != null && controls.contextFor != row?.agent)

@@ -73,7 +73,7 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
         val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
         fake.connect()
         load(fake, "192.168.1.2")
-        awaitTag("filter")
+        awaitTag("search")
         assertNull(shell.machines.value!!.single().sessions)
         assertFalse(owner.connectedOnce)
         openSettings("notifications")
@@ -234,7 +234,7 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
         app.watchWall = System.currentTimeMillis() + 365L * 86400000
         owner.refresh()
         scenario.recreate()
-        awaitTag("filter")
+        awaitTag("search")
         tag("notification-setup").assertDoesNotExist()
         assertTrue(owner.watching)
         assertTrue(owner.setup!!.hidden)

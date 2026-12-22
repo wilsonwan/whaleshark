@@ -70,10 +70,12 @@ class StartComposerTest : ShellFixture() {
     fun newSessionKeepsTheListAndFormAcrossWidthsAndBack() = runTest {
         val fake = openList(200)
         testScheduler.runCurrent()
-        tap("filter")
-        tap("project-p")
+        filterBy("project-p")
         tag("sessions").performScrollToKey("m/s70")
-        val before = tag("session-s70").getUnclippedBoundsInRoot().top
+        fun place() =
+            tag("session-s70").getUnclippedBoundsInRoot().top -
+                tag("sessions").getUnclippedBoundsInRoot().top
+        val before = place()
         tag("new-session")
             .assertContentDescriptionEquals("Start a session")
             .assertHeightIsAtLeast(48.dp)
@@ -83,15 +85,7 @@ class StartComposerTest : ShellFixture() {
         tag("places").assertDoesNotExist()
         tag("new-project").assertContentDescriptionEquals("Project: Demo")
         tag("model").assertContentDescriptionEquals("Agent and model")
-        tag("start")
-            .assertContentDescriptionEquals("Start")
-            .assertIsNotEnabled()
-            .assert(
-                SemanticsMatcher.expectValue(
-                    SemanticsProperties.StateDescription,
-                    "Enter a message.",
-                )
-            )
+        tag("start").assertDoesNotExist()
         assertControls()
         val message = tag("message")
         message.performClick()
@@ -132,7 +126,7 @@ class StartComposerTest : ShellFixture() {
         tag("new-project").assertIsDisplayed()
         tag("model").assertDoesNotExist()
         tag("chip-project").assertContentDescriptionEquals("Remove filter: Demo")
-        assertEquals(before, tag("session-s70").getUnclippedBoundsInRoot().top)
+        assertEquals(before, place())
         tag("new-session").assertDoesNotExist()
         tap("session-s70")
         tap("new-session")
@@ -373,8 +367,7 @@ class StartComposerTest : ShellFixture() {
         fake.connect()
         supply(fake)
         openSavedMachine()
-        tap("filter")
-        tap("project-b")
+        filterBy("project-b")
         tap("new-session")
         testScheduler.runCurrent()
         tap("new-project")
@@ -452,7 +445,7 @@ class StartComposerTest : ShellFixture() {
         tag("new-session").assertIsNotFocused()
         tap("attach")
         testScheduler.runCurrent()
-        awaitTag("attach-file")
+        awaitTag("attach-source")
         tag("new-project").assertContentDescriptionEquals("Project: Demo")
     }
 

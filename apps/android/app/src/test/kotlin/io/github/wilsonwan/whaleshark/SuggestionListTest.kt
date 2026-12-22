@@ -228,7 +228,7 @@ class SuggestionListTest : ConversationFixture() {
         val entry = MachineEntry("m", "desk", "dev", listOf(Address("desk.example", 22)))
         SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(listOf(entry))
         app.shell.load()
-        await(hasTestTag("filter"))
+        await(hasTestTag("search"))
         await(hasTestTag("session-s"))
         tag("session-s").performClick()
         settle()
@@ -255,6 +255,8 @@ class SuggestionListTest : ConversationFixture() {
                 capabilities("commands")
                 play("s", Turn.QUESTION)
             }
+        await(hasTestTag("written-0"))
+        compose.collapseRequest()
         fake.failNext("sessions.commands", "unsupported", "No commands yet")
         message.performClick().performTextInput("/")
         settle()
@@ -263,9 +265,10 @@ class SuggestionListTest : ConversationFixture() {
         message.performTextReplacement("@f")
         settle()
         text("Cannot list this folder").assertExists()
-        await(hasTestTag("written-0"))
+        compose.showRequest()
         tag("written-0").performScrollTo().performClick().assertIsFocused().performTextInput("@a")
         tag("suggestions").assertDoesNotExist()
+        compose.collapseRequest()
         message.assertTextContains("@f")
     }
 }

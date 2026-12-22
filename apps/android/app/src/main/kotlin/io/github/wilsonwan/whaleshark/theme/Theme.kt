@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark.theme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 
@@ -11,8 +12,18 @@ fun WhalesharkTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    CompositionLocalProvider(LocalWhalesharkColors provides WhalesharkColors(darkTheme)) {
-        MaterialExpressiveTheme(colorScheme = tokenColorScheme(darkTheme), content = content)
+    val look = lookColors(darkTheme)
+    CompositionLocalProvider(
+        LocalWhalesharkColors provides WhalesharkColors(darkTheme),
+        LocalLookColors provides look,
+    ) {
+        MaterialExpressiveTheme(
+            colorScheme = tokenColorScheme(darkTheme).with(look),
+            motionScheme = MotionScheme.standard(),
+            shapes = lookShapes,
+            typography = lookTypography,
+            content = content,
+        )
     }
 }
 

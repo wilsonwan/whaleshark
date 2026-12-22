@@ -141,10 +141,10 @@ internal fun Dictate(owner: Dictated, connection: Connected, activate: (() -> Un
         contentAlignment = Alignment.Center,
     ) {
         if (owner.dictating)
-            Disc(enabled) {
+            Disc(enabled, size = 40.dp) {
                 Icon(LineIcons.check, contentDescription = null, Modifier.size(20.dp))
             }
-        else MicrophoneIcon(enabled)
+        else QuietDisc { MicrophoneIcon(enabled) }
     }
     if (denied) {
         AlertDialog(
@@ -168,7 +168,7 @@ internal fun Dictate(owner: Dictated, connection: Connected, activate: (() -> Un
 
 @Composable
 private fun MicrophoneIcon(enabled: Boolean) {
-    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    val color = LocalContentColor.current
     Icon(
         LineIcons.mic,
         contentDescription = null,
