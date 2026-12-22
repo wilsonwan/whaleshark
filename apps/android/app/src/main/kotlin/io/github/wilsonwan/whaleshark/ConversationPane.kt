@@ -72,6 +72,7 @@ internal fun OpeningSession(
                     row?.title ?: "Session",
                     back = inert.takeIf { showBack },
                     leading = listToggle,
+                    actions = listOfNotNull(row?.linked?.let { linkedAction(it, inert) }),
                     menu =
                         if (row == null) emptyList()
                         else listOf(MenuEntry("Details", LineIcons.info, act = inert)),
@@ -278,11 +279,7 @@ private fun ConversationBody(
         },
         actions =
             listOfNotNull(
-                row?.linked
-                    ?.takeIf { links != null }
-                    ?.let { linked ->
-                        HeaderAction("links") { shape -> LinkedButton(linked, shape, ::openLinks) }
-                    }
+                row?.linked?.takeIf { links != null }?.let { linkedAction(it, ::openLinks) }
             ),
         leading = listToggle,
         detail = row?.let { { Place(row, machine.takeIf { several }, connected) } },

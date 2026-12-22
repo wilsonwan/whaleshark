@@ -5,12 +5,12 @@ import kotlinx.serialization.json.*
 /** The feature of a server that keeps several pull requests and issues for a session. */
 const val SESSION_LINKS = "session-links"
 
-private const val MAX_LINKS = 1000
+private const val MAX_LINKS = 50
 private const val MAX_WORD_LENGTH = 32
-private const val MAX_HOST_LENGTH = 255
-private const val MAX_STACK_ID_LENGTH = 1000
+private const val MAX_HOST_LENGTH = 253
+private const val MAX_STACK_ID_LENGTH = 500
 private const val MAX_LINK_ADDRESS_LENGTH = 2000
-private const val MAX_PROBLEM_LENGTH = 4000
+private const val MAX_PROBLEM_LENGTH = 2000
 
 /** How urgent a link is, or the most urgent link of a session. */
 enum class LinkState(val wire: String) {
@@ -132,8 +132,7 @@ data class LinkProblem(val key: LinkKey?, val code: String, val message: String)
 
 data class RefreshedLinks(val links: Links, val problems: List<LinkProblem>)
 
-/** [pullRequest] is null when the forge could not be read. */
-data class LinkReading(val link: PullLink, val pullRequest: LinkedPull?)
+data class LinkReading(val link: PullLink, val pullRequest: LinkedPull)
 
 /** [added] is null for a kind this version does not know. */
 data class AddedLink(val added: LinkKey?, val links: Links)
@@ -233,14 +232,14 @@ object SessionLinks {
         SessionMethod("links.refresh") { f ->
             RefreshedLinks(
                 readLinks(f),
-                f.list("problems", max = MAX_LINKS) { it.problem() },
+                f.list("problems", max = MAX_LINKS * 2) { it.problem() },
             )
         }
     val get =
         SessionMethod("links.get") { f ->
             LinkReading(
                 readPull(f.fields("link")),
-                f.orNull("pullRequest") { _, _ -> f.fields("pullRequest").linkedPull() },
+                f.fields("pullRequest").linkedPull(),
             )
         }
     val add =

@@ -40,14 +40,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.theme.*
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.drop
 
 private const val UNDO_TIME = 6000L
 private val rowIcon = 22.dp
-private val rowStart = 18.dp
+private val rowStart = 16.dp
 private val rowGap = 3.dp
 private val innerCorner = CornerSize(6.dp)
 private val outerCorner = CornerSize(cardCorner)
@@ -58,6 +58,9 @@ internal class LinkedView(val session: String) {
     val list = LazyListState()
     val field = TextFieldState()
     var entering by mutableStateOf(false)
+
+    /** What was last sent to be linked. A refusal is about this and goes when the text changes. */
+    var tried by mutableStateOf("")
 }
 
 private val LinkStatus.image: ImageVector
@@ -104,7 +107,7 @@ internal fun LinkFacts(
     val title = remember(link.title) { forgeLine(link.title) }
     Row(
         modifier.heightIn(min = 64.dp).padding(start = rowStart, top = 10.dp, bottom = 10.dp),
-        Arrangement.spacedBy(16.dp),
+        Arrangement.spacedBy(14.dp),
         Alignment.CenterVertically,
     ) {
         Icon(status.image, contentDescription = null, Modifier.size(rowIcon), tint = tone)
@@ -112,7 +115,7 @@ internal fun LinkFacts(
             Text(
                 title,
                 inlineContent = marks,
-                maxLines = 2,
+                maxLines = 4,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyLarge,
             )
@@ -234,8 +237,9 @@ internal fun LinkedSheet(
     dismiss: () -> Unit,
 ) {
     val book = rememberLinkBook(machine, view.session)
-    val online = machine.connection != null
-    LaunchedEffect(book, machine.connection) { book.refresh(force = false) }
+    val connection = machine.link.state.collectAsState().value as? Connected
+    val online = connection != null
+    LaunchedEffect(book, connection) { book.refresh(force = false) }
     val close = {
         book.settleNotes()
         dismiss()
@@ -459,7 +463,7 @@ private fun LinkMenu(
         open = false
         act()
     }
-    Box(Modifier.padding(horizontal = 4.dp)) {
+    Box(Modifier.padding(end = 2.dp)) {
         IconAction(
             LineIcons.ellipsisVertical,
             "More for #${link.number}",
@@ -503,12 +507,10 @@ private fun AddLink(book: LinkBook, view: LinkedView, online: Boolean) {
     val focus = remember { FocusRequester() }
     val field = view.field
     LaunchedEffect(Unit) { focus.requestFocus() }
-    LaunchedEffect(book, field) {
-        snapshotFlow { field.text.toString() }.drop(1).collect { book.dismissAddFailure() }
-    }
     fun add() {
         if (!online || field.text.isBlank()) return
-        book.add(field.text.toString()) {
+        view.tried = field.text.toString()
+        book.add(view.tried) {
             field.clearText()
             view.entering = false
         }
@@ -563,18 +565,24 @@ private fun AddLink(book: LinkBook, view: LinkedView, online: Boolean) {
                 }
             }
         }
-        book.addFailure?.let {
-            Box(Modifier.padding(start = 20.dp, top = 6.dp, end = 20.dp).testTag("link-failure")) {
-                MessageLine(it.shortenPulls())
+        book.addFailure
+            ?.takeIf { field.text.contentEquals(view.tried) }
+            ?.let {
+                Box(
+                    Modifier.padding(start = 20.dp, top = 6.dp, end = 20.dp).testTag("link-failure")
+                ) {
+                    MessageLine(it.shortenPulls())
+                }
             }
-        }
     }
 }
 
 /** The way from a conversation to its links: the icon and count of the list, as a button. */
+internal fun linkedAction(linked: Linked, open: () -> Unit) =
+    HeaderAction("links") { shape -> LinkedButton(linked, shape, open) }
+
 @Composable
-internal fun LinkedButton(linked: Linked, shape: Shape, open: () -> Unit) {
-    val tint = linked.tone.color()
+private fun LinkedButton(linked: Linked, shape: Shape, open: () -> Unit) {
     HeaderSurface(
         open,
         Modifier.height(touchTarget).widthIn(min = touchTarget),
@@ -585,14 +593,19 @@ internal fun LinkedButton(linked: Linked, shape: Shape, open: () -> Unit) {
         enabled = true,
         shape,
         fillColor(),
-        tint,
+        MaterialTheme.colorScheme.onSurface,
     ) {
         Row(
             Modifier.padding(horizontal = if (linked.count > 1) 12.dp else 0.dp),
             Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
             Alignment.CenterVertically,
         ) {
-            Icon(linked.icon, contentDescription = null, Modifier.size(iconSize))
+            Icon(
+                linked.icon,
+                contentDescription = null,
+                Modifier.size(iconSize),
+                tint = linked.tone.color(),
+            )
             if (linked.count > 1)
                 Text("${linked.count}", style = MaterialTheme.typography.labelLarge)
         }

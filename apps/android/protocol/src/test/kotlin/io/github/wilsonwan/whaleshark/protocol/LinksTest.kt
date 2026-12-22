@@ -144,9 +144,15 @@ class LinksTest {
             1,
             SessionLinks.remove.result(JsonObject(mapOf("links" to links()))).issues.size,
         )
-        assertNull(
-            SessionLinks.get.result(json("""{"link":$pull,"pullRequest":null}""")).pullRequest
-        )
+    }
+
+    @Test
+    fun everyExampleOfTheServerIsRead() {
+        for (method in with(SessionLinks) { listOf(list, refresh, get, add, remove) }) {
+            val examples = ExportedExamples.table("methods").obj(method.name).objects("result")
+            assertTrue(examples.isNotEmpty())
+            examples.forEach { method.result(it) }
+        }
     }
 
     @Test
