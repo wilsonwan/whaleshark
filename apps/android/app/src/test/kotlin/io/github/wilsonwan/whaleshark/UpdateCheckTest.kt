@@ -33,12 +33,12 @@ class ReleaseVersionTest {
 
     @Test
     fun newerComparesEachPartAsANumber() {
-        assertTrue(newer("0.10.0", "0.9.9"))
-        assertTrue(newer("1.0.0", "0.99.99"))
-        assertFalse(newer("1.0.0", "1.0.0"))
-        assertFalse(newer("0.9.0", "0.10.0"))
-        assertFalse(newer("2.0.0", "1.0.0-debug"))
-        assertFalse(newer("2.0", "1.0.0"))
+        assertTrue(newerRelease("0.10.0", "0.9.9"))
+        assertTrue(newerRelease("1.0.0", "0.99.99"))
+        assertFalse(newerRelease("1.0.0", "1.0.0"))
+        assertFalse(newerRelease("0.9.0", "0.10.0"))
+        assertFalse(newerRelease("2.0.0", "1.0.0-debug"))
+        assertFalse(newerRelease("2.0", "1.0.0"))
     }
 
     @Test

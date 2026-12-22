@@ -43,13 +43,19 @@ internal constructor(
     private val machine: MachineConnection,
     owner: CoroutineScope,
     private val release: ServerRelease?,
+    private val gone: suspend (url: String) -> Boolean = { false },
     private val permitted: (VerifiedTarget) -> Boolean = { true },
 ) {
+    /**
+     * [gone] says whether the server archive at a URL is no longer published, after a download of
+     * it failed.
+     */
     constructor(
         machine: MachineConnection,
         owner: CoroutineScope,
+        gone: suspend (url: String) -> Boolean = { false },
         permitted: (VerifiedTarget) -> Boolean = { true },
-    ) : this(machine, owner, CarriedServerRelease.release, permitted = permitted)
+    ) : this(machine, owner, CarriedServerRelease.release, gone, permitted)
 
     private val scope =
         CoroutineScope(owner.coroutineContext + SupervisorJob(owner.coroutineContext[Job]))
@@ -346,7 +352,7 @@ internal constructor(
                                 (progress.changedHostKeys + connection.changedHostKeys).distinct()
                         )
                     }
-                    SetupRunner(connection, name, release) { step ->
+                    SetupRunner(connection, name, release, gone) { step ->
                             if (job.isActive && !refreshing) running.update { it.copy(step = step) }
                         }
                         .block()

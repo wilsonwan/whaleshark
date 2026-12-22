@@ -75,6 +75,8 @@ private fun notesIn(reply: ByteArray, version: String): String {
     return (body as? JsonPrimitive)?.takeIf { it.isString }?.content ?: throw Unreadable()
 }
 
+private fun published(version: String) = ReleaseChannel.of(version).publishes(version)
+
 /** Reads the published notes of [version], the running one, from the project's public releases. */
 internal class ReleaseNotes(
     val version: String,
@@ -82,7 +84,7 @@ internal class ReleaseNotes(
 ) {
     /** A build that was never released is answered without a request. */
     suspend fun read(): NotesReply {
-        if (!release(version)) return NotesReply.Failed(NotesFailure.DEVELOPMENT)
+        if (!published(version)) return NotesReply.Failed(NotesFailure.DEVELOPMENT)
         return try {
             withTimeoutOrNull(NOTES_TIME) { ask() } ?: NotesReply.Failed(NotesFailure.OFFLINE)
         } catch (_: Unreadable) {
@@ -178,7 +180,7 @@ internal fun WhatsNewPage(back: () -> Unit) {
                         reply = null
                         attempt++
                     }
-                val released = failure?.released ?: release(notes.version)
+                val released = failure?.released ?: published(notes.version)
                 Action(
                     if (released) "Open the release page" else "Open the releases page",
                     "notes-release",

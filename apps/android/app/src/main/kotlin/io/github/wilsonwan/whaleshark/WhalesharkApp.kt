@@ -55,21 +55,27 @@ open class WhalesharkApp : Application() {
     internal val lock by lazy { AppLock(this, scope, changed = ::lockChanged) }
     internal val updates by lazy { createUpdates(scope) }
 
-    internal open fun createUpdates(scope: CoroutineScope): Updates {
-        val running = BuildConfig.VERSION_NAME.removeSuffix("-debug")
-        return Updates(this, scope, running, installer = { createInstall(scope, running) })
-    }
+    private val buildVersion = BuildConfig.VERSION_NAME.removeSuffix("-debug")
+
+    internal open fun createUpdates(scope: CoroutineScope) =
+        Updates(this, scope, buildVersion, installer = { createInstall(scope, buildVersion) })
 
     internal val releaseNotes by lazy { createReleaseNotes() }
 
     internal open fun createReleaseNotes() = ReleaseNotes(BuildConfig.VERSION_NAME)
 
     private fun createInstall(scope: CoroutineScope, running: String): UpdateInstall? {
-        val key = releaseKey(assets) ?: return null
+        val channel = ReleaseChannel.of(running)
+        val key = releaseKey(assets, channel) ?: return null
         val files = ReleaseFiles(running, key)
         val store = { getSharedPreferences("updates", MODE_PRIVATE) }
-        return UpdateInstall(scope, files, PhoneInstaller(this), store, ::occupied)
+        return UpdateInstall(scope, files, PhoneInstaller(this, channel), store, ::occupied)
     }
+
+    private fun archiveGone(): suspend (String) -> Boolean =
+        if (ReleaseChannel.of(buildVersion) == ReleaseChannel.NIGHTLY)
+            ReleaseArchives(buildVersion)::gone
+        else { _ -> false }
 
     private fun occupied() = shell.machines.value.orEmpty().any { it.sessions?.occupied == true }
 
@@ -142,6 +148,7 @@ open class WhalesharkApp : Application() {
                 ::createSessions,
                 ::createServerPanel,
                 drafts::removeMachine,
+                archiveGone(),
             ) {
                 Build.VERSION.SDK_INT < 37 ||
                     checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) ==
@@ -196,6 +203,7 @@ internal class Shell(
     private val createSessions: (MachineConnection, MutableStateFlow<String?>) -> MachineSessions,
     private val createServerPanel: (MachineConnection, MachineSetup) -> ServerPanel,
     private val removeDrafts: (String) -> Unit,
+    private val archiveGone: suspend (url: String) -> Boolean,
     private val allowed: () -> Boolean,
 ) {
     private val connections
@@ -268,7 +276,7 @@ internal class Shell(
                     if (connection === old?.connection && entry == old?.entry) old.setup
                     else
                         connection?.let { link ->
-                            MachineSetup(link, scope) { target ->
+                            MachineSetup(link, scope, archiveGone) { target ->
                                 val allowedEntry = entry.reachable(Build.VERSION.SDK_INT, allowed())
                                 target.address in allowedEntry?.addresses.orEmpty()
                             }

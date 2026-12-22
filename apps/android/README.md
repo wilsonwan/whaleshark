@@ -18,6 +18,15 @@ installs the APK only when it matches that list and is a newer build of the same
 signing certificate. The public key for this is `apps/desktop/release-key.pub`, packed in the APK. A
 build without the key, and every debug build, offers only the release page.
 
+Whaleshark Nightly is a separate app with its own updates. It learns of the newest nightly from
+`nightly.json` in the `nightly-feed` pre-release, and moves only to a newer nightly. That file is not
+trusted: the update must pass the same checks, with `apps/desktop/nightly-key.pub` as the key, and
+its version code must be the one that belongs to its version. The stable app accepts neither that key
+nor a nightly.
+
+Old nightlies are removed after a while, with their server archives. A nightly app whose archive is
+gone cannot install a server until you update it.
+
 ## Report a problem
 
 **Settings → About → Report a problem** fills in a new GitHub issue in your browser, where you check

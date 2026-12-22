@@ -60,12 +60,13 @@ abstract class SetupFixture {
         owner: MachineConnection = machine,
         required: VerifiedTarget? = null,
         release: ServerRelease? = fixtureRelease,
+        gone: suspend (String) -> Boolean = { false },
         progress: (Step) -> Unit = {},
         block: suspend SetupRunner.() -> T,
     ): T {
         val result =
             owner.withSetup(false, required) { setup ->
-                SetupRunner(setup, "box", release, progress).block()
+                SetupRunner(setup, "box", release, gone, progress).block()
             }
         return (result as SetupResult.Completed).value
     }

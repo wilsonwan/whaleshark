@@ -18,10 +18,12 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 
-/** The key this build trusts, or null for a build that cannot check releases. */
-internal fun releaseKey(assets: AssetManager): ReleaseKey? =
+/** The key of [channel] that this build carries, or null for a build that cannot check releases. */
+internal fun releaseKey(assets: AssetManager, channel: ReleaseChannel): ReleaseKey? =
     try {
-        assets.open("release-key.pub").use { ReleaseKey.read(it.readBytes().decodeToString()) }
+        assets.open(channel.keyFile).use {
+            ReleaseKey.read(it.readBytes().decodeToString(), channel)
+        }
     } catch (_: IOException) {
         null
     }
@@ -36,11 +38,15 @@ internal data class AppIdentity(
     val code: Long,
     val signers: Set<Signature>,
 ) {
-    /** Whether this app can replace [running] as the [offered] version. */
-    fun updates(running: AppIdentity, offered: String) =
+    /**
+     * Whether this app can replace [running] as the [offered] version, whose build has the version
+     * code [expected] when that is known.
+     */
+    fun updates(running: AppIdentity, offered: String, expected: Long? = null) =
         name == running.name &&
             version == offered &&
             code > running.code &&
+            (expected == null || code == expected) &&
             signers.isNotEmpty() &&
             signers == running.signers
 }
@@ -53,7 +59,10 @@ private fun PackageInfo.identity() =
         signingInfo?.apkContentsSigners.orEmpty().toSet(),
     )
 
-internal class PhoneInstaller(private val context: Context) : PackageInstalls {
+internal class PhoneInstaller(
+    private val context: Context,
+    private val channel: ReleaseChannel = ReleaseChannel.STABLE,
+) : PackageInstalls {
     private val packages = context.packageManager
     private val installer
         get() = packages.packageInstaller
@@ -91,7 +100,8 @@ internal class PhoneInstaller(private val context: Context) : PackageInstalls {
         val flags = PackageManager.GET_SIGNING_CERTIFICATES
         val found = packages.getPackageArchiveInfo(apk.path, flags)?.identity()
         val running = packages.getPackageInfo(context.packageName, flags).identity()
-        if (found?.updates(running, version) != true) throw UpdateFailure(UpdateProblem.WRONG_APP)
+        if (found?.updates(running, version, channel.code(version)) != true)
+            throw UpdateFailure(UpdateProblem.WRONG_APP)
         val size = apk.length()
         val session = create(size)
         try {

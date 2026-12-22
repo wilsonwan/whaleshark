@@ -38,3 +38,23 @@ test("the examples hold good and bad cases that the desktop app tells apart", ()
   expect(size("at the size limit")).toBe(4096);
   expect(size("over the size limit")).toBe(4097);
 });
+
+test("the nightly examples hold what a nightly build accepts and refuses", () => {
+  const { nightlySignatures, nightlyVersions, nightlyOrder } = updateExamples();
+  expect(nightlySignatures.filter(({ ok }) => ok).map(({ name }) => name)).toEqual([
+    "nightly",
+    "nightly with carriage returns",
+  ]);
+  expect(nightlySignatures.some(({ kind, ok }) => kind === "stable" && ok)).toBe(false);
+  expect(nightlyVersions.filter(({ nightly }) => nightly)).toEqual([
+    { version: "1.2.3-nightly.20261222.1", nightly: true, code: 26122201 },
+    { version: "0.0.1-nightly.20261222.99", nightly: true, code: 26122299 },
+    { version: "999.999.999-nightly.20991231.1", nightly: true, code: 99123101 },
+    { version: "0.0.1-nightly.20240229.1", nightly: true, code: 24022901 },
+  ]);
+  const newer = (version: string, running: string) =>
+    nightlyOrder.find((pair) => pair.version === version && pair.running === running)?.newer;
+  expect(newer("0.0.1-nightly.20261222.10", "0.0.1-nightly.20261222.2")).toBe(true);
+  expect(newer("0.0.2-nightly.20261201.1", "0.0.1-nightly.20270101.1")).toBe(true);
+  expect(newer("0.0.1-nightly.20261222.1", "0.0.1-nightly.20261222.1")).toBe(false);
+});

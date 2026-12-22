@@ -12,6 +12,7 @@ final class SetupFixture {
         var stage = new Script("stage ", "");
         var install = new Script("install ", "");
         var file = new ReleaseFile("test", 42, "", "", stage, install, install);
-        return new MachineSetup(machine, scope, new ServerRelease("2.0.0", file, file), target -> true);
+        var release = new ServerRelease("2.0.0", file, file);
+        return new MachineSetup(machine, scope, release, (url, next) -> false, target -> true);
     }
 }
