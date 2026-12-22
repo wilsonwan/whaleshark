@@ -182,7 +182,7 @@ private fun Headline(row: SessionRow, now: Long, stale: Boolean) {
             row.title,
             Modifier.weight(1f),
             fontWeight = if (calls) FontWeight.Medium else FontWeight.Normal,
-            maxLines = 1,
+            maxLines = rowLines(),
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.bodyLarge,
         )
@@ -271,7 +271,7 @@ private fun Sentence(row: SessionRow, connection: String?, stale: Boolean) {
         text,
         color = quiet,
         inlineContent = marks,
-        maxLines = 1,
+        maxLines = rowLines(),
         overflow = TextOverflow.Ellipsis,
         style = MaterialTheme.typography.bodyMedium,
     )

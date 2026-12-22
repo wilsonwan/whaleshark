@@ -2,7 +2,6 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.collectAsState
-import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -106,7 +105,7 @@ class ForgeScreenTest : ShellFixture() {
     @Test
     fun filtersSummaryAndBack() = runTest {
         val fake = browser()
-        tap("forge-filters")
+        openForgeFilters()
         flush()
         tap("author-me")
         tap("apply-filters")
@@ -123,62 +122,82 @@ class ForgeScreenTest : ShellFixture() {
         loaded("forge-title")
         tap("back")
         tag("forge-row-1001").assertIsFocused()
-        tag("forge-chosen").assertTextEquals("Other")
+        tag("forge-chosen").assertContentDescriptionEquals("Remove filter: Other")
         systemBack()
         tag("home").assertExists()
     }
 
-    private fun filterColour() =
-        tag("forge-filters").captureToImage().toPixelMap().let { it[it.width / 2, 8] }
-
     @Test
-    fun theProjectIsAFilterOnEveryTab() = runTest {
+    fun theProjectIsAChipOnEveryTab() = runTest {
         val fake = browser()
         for (tab in listOf("PULLS", "ISSUES", "RUNS")) {
             tap("forge-$tab")
             flush()
-            tag("forge-chosen").assertTextEquals("Other")
-            tap("forge-filters")
-            tag("filter-project").assertTextContains("Other")
-            tap("cancel-filters")
+            tag("forge-chosen").assertContentDescriptionEquals("Remove filter: Other")
+            tap("forge-search-open")
+            tag("forge-project-a/b").assertIsSelected()
+            tag("forge-project-all").assertIsNotSelected()
+            tap("forge-search-close")
         }
         tap("forge-PULLS")
         flush()
-        val chosen = filterColour()
-
-        tap("forge-filters")
-        tap("filter-project")
-        tag("forge-project-a/b").assertIsSelected()
-        tap("forge-project-p")
-        tag("filter-project").assertTextContains("Demo")
-        tap("cancel-filters")
-        flush()
-        tag("forge-chosen").assertTextEquals("Other")
-
         val before = fake.params("forge.pullRequests").size
-        tap("forge-filters")
-        tap("filter-project")
+        tap("forge-search-open")
+        tag("forge-filters").assertIsNotSelected()
         tap("forge-project-p")
+        tag("forge-project-p").assertIsSelected()
+        openForgeFilters()
         tap("author-me")
         tap("apply-filters")
         flush()
-        tag("forge-chosen").assertTextEquals("Demo")
-        for (call in fake.params("forge.pullRequests").drop(before)) {
-            assertEquals("p", call.getValue("target").jsonObject["project"]?.jsonPrimitive?.content)
-            assertEquals(JsonPrimitive("@me"), call.getValue("filter").jsonObject["author"])
-        }
-
-        tap("forge-filters")
+        tag("forge-filters").assertIsSelected()
+        assertControls()
+        val calls = fake.params("forge.pullRequests").drop(before)
+        for (call in calls) assertEquals(
+            "p",
+            call.getValue("target").jsonObject["project"]?.jsonPrimitive?.content,
+        )
+        assertEquals(
+            JsonPrimitive("@me"),
+            calls.last().getValue("filter").jsonObject["author"],
+        )
+        tap("forge-search-close")
+        tag("forge-chosen").assertContentDescriptionEquals("Remove filter: Demo")
+        tap("forge-filtered")
         tap("clear-filters")
-        tag("filter-project").assertTextContains("All projects")
         tap("apply-filters")
         flush()
+        tag("forge-filtered").assertDoesNotExist()
+        tap("forge-chosen")
+        flush()
         tag("forge-chosen").assertDoesNotExist()
-        assertNotEquals(chosen, filterColour())
+        tap("forge-search-open")
+        tag("forge-project-all").assertIsSelected()
     }
 
     @Test
-    fun suggestionsFollowTheProjectChosenInTheSheet() = runTest {
+    fun theSearchNarrowsTheLoadedRuns() = runTest {
+        val fake = browser()
+        tap("forge-RUNS")
+        flush()
+        loaded("forge-row-1001")
+        val calls = fake.params("forge.runs").size
+        tap("forge-search-open")
+        tag("forge-search").assertContentDescriptionEquals("Search runs")
+        tag("forge-search").performTextReplacement("no such run")
+        flush()
+        tag("forge-row-1001").assertDoesNotExist()
+        compose.onNodeWithText("No loaded run has “no such run” in it.").assertExists()
+        tag("forge-search").performTextReplacement("1001")
+        flush()
+        assertEquals(calls, fake.params("forge.runs").size)
+        tap("forge-search-close")
+        flush()
+        tag("forge-row-1001").assertExists()
+    }
+
+    @Test
+    fun suggestionsFollowTheChosenProject() = runTest {
         val fake = browser()
         fun labelled(name: String): JsonObject {
             val choices = fake.forge.example("choices")
@@ -191,19 +210,21 @@ class ForgeScreenTest : ShellFixture() {
         }
         val before = fake.params("forge.choices").size
         fake.forge.enqueue("choices", labelled("of-other"), labelled("of-demo"))
-        tap("forge-filters")
+        openForgeFilters()
         flush()
         tag("suggest-Label 1-0").performScrollTo().assertContentDescriptionEquals("of-other")
         val held = fake.hold("forge.choices")
-        tag("filter-project").performScrollTo().performClick()
+        tap("cancel-filters")
         tap("forge-project-p")
+        openForgeFilters()
         flush()
         tag("suggest-Label 1-0").assertDoesNotExist()
         held.complete(Unit)
         flush()
         tag("suggest-Label 1-0").performScrollTo().assertContentDescriptionEquals("of-demo")
-        tag("filter-project").performScrollTo().performClick()
+        tap("cancel-filters")
         tap("forge-project-all")
+        openForgeFilters()
         flush()
         tag("suggest-Label 1-0").assertDoesNotExist()
         assertEquals(
@@ -330,7 +351,7 @@ class ForgeScreenTest : ShellFixture() {
         val fake = browser()
         tap("forge-RUNS")
         flush()
-        tap("forge-filters")
+        openForgeFilters()
         tag("field-Branch").performTextReplacement("release/v1")
         tag("field-PR number").performTextReplacement("41")
         tag("apply-filters").assertIsNotEnabled()
@@ -406,7 +427,7 @@ class ForgeScreenTest : ShellFixture() {
                 put("labels", labels.changed { put("items", JsonArray(listOf(entry))) })
             },
         )
-        tap("forge-filters")
+        openForgeFilters()
         flush()
         tag("suggest-Label 1-0").performScrollTo().performClick()
         tag("field-Label 1").assertTextContains(revealHidden(label).text)
@@ -694,7 +715,7 @@ class ForgeScreenTest : ShellFixture() {
     @Config(qualifiers = "w599dp-h1000dp")
     fun theFilterSheetStaysOpenWhenTheScreenTurns() = runTest {
         browser()
-        tap("forge-filters")
+        openForgeFilters()
         awaitTag("filter-fields")
         RuntimeEnvironment.setQualifiers("w1000dp-h599dp")
         compose.activityRule.scenario.recreate()
@@ -930,7 +951,7 @@ class ForgeScreenTest : ShellFixture() {
     @Test
     fun backOnTheFilterSheetKeepsTheEdits() = runTest {
         val fake = browser()
-        tap("forge-filters")
+        openForgeFilters()
         flush()
         tag("filter-Sort-created").performScrollTo().performClick()
         compose.runOnUiThread {
@@ -950,7 +971,7 @@ class ForgeScreenTest : ShellFixture() {
     @Test
     fun clearingTheFirstLabelLeavesTheSecondInItsField() = runTest {
         val fake = browser()
-        tap("forge-filters")
+        openForgeFilters()
         flush()
         tag("field-Label 1").performScrollTo().performTextReplacement("one")
         tag("field-Label 2").performScrollTo().performTextReplacement("two")

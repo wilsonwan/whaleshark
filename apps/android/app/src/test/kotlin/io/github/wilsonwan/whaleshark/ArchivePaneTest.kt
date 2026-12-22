@@ -83,6 +83,7 @@ class ArchivePaneTest : ConversationFixture() {
                 ),
             )
         browse(fake)
+        tap("archive-search")
         tag("archive-query").performTextReplacement("absent")
         settle()
         await(hasText("No matches."))
@@ -115,6 +116,9 @@ class ArchivePaneTest : ConversationFixture() {
         assertTrue(fake.params("sessions.archive").isEmpty())
         tap("back")
         await(hasText("No matches."))
+        tap("archive-query-close")
+        settle()
+        await(hasText("No archived sessions."))
         tap("back")
         tag("chip-project").assertContentDescriptionEquals("Remove filter: Demo")
         await(hasTestTag("session-s"))

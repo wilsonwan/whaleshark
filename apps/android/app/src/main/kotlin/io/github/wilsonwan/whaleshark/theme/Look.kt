@@ -104,6 +104,7 @@ val rowCorner = 20.dp
 
 internal val lookShapes =
     Shapes(
+        extraSmall = RoundedCornerShape(14.dp),
         medium = RoundedCornerShape(rowCorner),
         large = RoundedCornerShape(cardCorner),
         extraLarge = RoundedCornerShape(sheetCorner),

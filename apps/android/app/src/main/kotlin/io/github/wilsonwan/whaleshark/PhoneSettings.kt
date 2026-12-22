@@ -51,6 +51,7 @@ internal class PhoneSettings(
         val (fetch, theme, fullScreen) =
             withContext(Dispatchers.IO) {
                 store()?.let {
+                    if (it.contains(FORMER_ICON)) it.edit { remove(FORMER_ICON) }
                     Triple(
                         it.getBoolean(FETCH, true),
                         it.getString(THEME, null),
@@ -86,6 +87,8 @@ internal class PhoneSettings(
     }
 
     private companion object {
+        /** A choice that earlier versions stored. */
+        const val FORMER_ICON = "session-icon"
         const val FETCH = "fetch-before-worktree"
         const val FULL_SCREEN_SESSIONS = "full-screen-sessions"
         const val THEME = "theme"

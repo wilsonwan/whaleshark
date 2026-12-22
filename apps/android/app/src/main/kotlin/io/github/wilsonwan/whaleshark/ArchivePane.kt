@@ -5,9 +5,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 @Composable
 internal fun ArchivePane(
@@ -33,21 +35,38 @@ internal fun ArchivePane(
                     archives.older()
             }
     }
-    Page("Archived sessions", archives::close) {
+    var searching by rememberSaveable { mutableStateOf(archives.text.isNotEmpty()) }
+    Page(
+        "Archived sessions",
+        archives::close,
+        actions =
+            listOf(
+                HeaderAction(LineIcons.search, "Search archived sessions", "archive-search") {
+                    searching = true
+                }
+            ),
+        search =
+            if (searching)
+                HeaderSearch(
+                    archives.text,
+                    "Search archived sessions",
+                    "archive-query",
+                    archives::edit,
+                ) {
+                    archives.edit("")
+                    searching = false
+                }
+            else null,
+    ) {
         choose()
         RowFailure(machine.rowActions)
-        OutlinedTextField(
-            archives.text,
-            archives::edit,
-            label = { Text("Search archived sessions") },
-            singleLine = true,
-            modifier =
-                Modifier.fillMaxWidth()
-                    .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 4.dp)
-                    .testTag("archive-query"),
-        )
-        if (connection == null) Text("Not connected to $name.")
-        LazyColumn(state = state, modifier = Modifier.testTag("archived-list")) {
+        if (connection == null)
+            Text("Not connected to $name.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+        LazyColumn(
+            state = state,
+            contentPadding = PaddingValues(vertical = 12.dp),
+            modifier = Modifier.testTag("archived-list"),
+        ) {
             if (archives.newer)
                 item {
                     Action(
@@ -72,9 +91,10 @@ internal fun ArchivePane(
                         archives.paused || rows.isEmpty() && archives.more ->
                             Action("Load more", "more-archives", onClick = archives::older)
                         rows.isEmpty() ->
-                            Text(
+                            Quiet(
+                                LineIcons.archive,
                                 if (archives.query == null) "No archived sessions."
-                                else "No matches."
+                                else "No matches.",
                             )
                     }
                 }
