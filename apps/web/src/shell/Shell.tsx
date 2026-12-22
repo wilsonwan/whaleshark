@@ -668,11 +668,12 @@ export function Shell({
               fill={toolsWide}
               sheet
             >
-              <TopBar desktop={desktop}>
-                <div className="flex-1" />
-                {tools ? cluster : null}
-              </TopBar>
-              <ToolsPane session={shown?.session ?? null} shown={tools} />
+              <ToolsPane
+                session={shown?.session ?? null}
+                shown={tools}
+                desktop={desktop}
+                controls={tools ? cluster : null}
+              />
             </Region>
           </div>
         </div>

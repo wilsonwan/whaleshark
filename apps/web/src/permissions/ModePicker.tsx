@@ -1,6 +1,7 @@
 import { sessionDraft } from "../composer/drafts";
 import { knownAgent, useAgentList, useKnownAgent } from "../new-session/agents";
 import { families, type Families } from "../sessions/subagents";
+import { useState } from "react";
 import { actionState, useSource, useSourceState } from "../sessions/data";
 import type { Session } from "../sessions/model";
 import type { SelectItem } from "../ui/Select";
@@ -41,6 +42,7 @@ export function useSessionMode(session: Session) {
   const source = useSource();
   const { reload } = useAgentList(source);
   const { busy: switching, run } = useSelectAction();
+  const [next, setNext] = useState<{ session: string; mode: PermissionMode }>();
   const offered = useKnownAgent(source, session.agent)?.modes ?? null;
 
   const limit = ceiling(families(useSourceState()?.sessions), session.id);
@@ -65,6 +67,7 @@ export function useSessionMode(session: Session) {
       reload();
       return;
     }
+    setNext({ session: session.id, mode: next });
     void run(() => source.setMode(session.id, next)).then((outcome) => {
       if (outcome.ok) return;
       draft.update({ failure: outcome.failure.message });
@@ -72,5 +75,11 @@ export function useSessionMode(session: Session) {
     });
   };
 
-  return { mode: offered?.length ? mode : null, refusal, choose, switching };
+  return {
+    mode: offered?.length ? mode : null,
+    next: switching && next?.session === session.id ? next.mode : undefined,
+    refusal,
+    choose,
+    switching,
+  };
 }

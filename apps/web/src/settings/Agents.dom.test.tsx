@@ -635,7 +635,7 @@ describe("Agents and agent tools", () => {
       expect(page.queryByRole("button", { name: "Use automatic" })).toBeNull();
       await user.click(trigger);
       expect(popup().queryByRole("button", { name: "Ultracode" })).toBeNull();
-      expect(popup().queryByRole("button", { name: "Permission mode" })).toBeNull();
+      expect(popup().queryByRole("group", { name: "Permissions" })).toBeNull();
       await user.click(popup().getByRole("button", { name: "Opus Default" }));
       expect(update).toHaveBeenLastCalledWith({
         newSessionAgent: { agent: "claudecode", model: "opus", thinkingLevel: null, fast: false },

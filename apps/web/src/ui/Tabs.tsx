@@ -1,6 +1,10 @@
 import { Tabs as BaseTabs } from "@base-ui/react/tabs";
-import { Fragment, type HTMLAttributes, type ReactNode } from "react";
+import { ChevronsRight } from "lucide-react";
+import { useState, type HTMLAttributes, type ReactNode } from "react";
 import { cx, disabledLook, inlineIcon } from "./classes";
+import { IconButton } from "./IconButton";
+import { Menu, MenuItem } from "./Menu";
+import { useFittingTabs } from "./useFittingTabs";
 
 export interface TabItem<Value extends string> {
   value: Value;
@@ -28,6 +32,16 @@ export interface TabsProps<Value extends string> {
   className?: string;
   /** Shown after the tabs, inside the tab list. */
   end?: ReactNode;
+  /** Makes the tabs a bar of one line: those that do not fit go into a menu at its end. */
+  bar?: {
+    className?: string;
+    /** Whether the empty part of the bar drags the window. */
+    drags: boolean;
+    /** Shown right after the tabs. */
+    beside?: ReactNode;
+    /** Shown at the end of the bar. */
+    end: ReactNode;
+  };
 }
 
 export function Tabs<Value extends string>({
@@ -37,21 +51,36 @@ export function Tabs<Value extends string>({
   onValueChange,
   className,
   end,
+  bar,
   ...aria
 }: TabsProps<Value>) {
-  return (
-    <BaseTabs.Root
-      value={value}
-      defaultValue={defaultValue ?? tabs[0]?.value}
-      onValueChange={(next) => {
-        const chosen = tabs.find((tab) => tab.value === next);
-        if (chosen) onValueChange?.(chosen.value);
-      }}
-      className={cx("flex min-w-0 flex-col gap-3", className)}
+  const [uncontrolled, setUncontrolled] = useState(defaultValue ?? tabs[0]?.value);
+  const selected = value ?? uncontrolled;
+  const fitting = useFittingTabs(
+    tabs.map((tab) => tab.value),
+    tabs.findIndex((tab) => tab.value === selected),
+    bar !== undefined,
+  );
+  const choose = (next: Value) => {
+    setUncontrolled(next);
+    onValueChange?.(next);
+  };
+  const rest = tabs.filter((_, index) => !fitting.shown[index]);
+  const list = (
+    <BaseTabs.List
+      {...aria}
+      className={cx("flex min-w-0 items-center gap-1", !bar && "max-w-full")}
     >
-      <BaseTabs.List {...aria} className="flex max-w-full min-w-0 items-center gap-1">
-        {tabs.map((tab) => (
-          <Fragment key={tab.value}>
+      {tabs.map((tab, index) =>
+        fitting.shown[index] ? (
+          <span
+            key={tab.value}
+            data-tab-slot={fitting.keys[index]}
+            className={cx(
+              "flex min-w-0 items-center gap-1",
+              bar && tab.value !== selected && "shrink-0",
+            )}
+          >
             <BaseTabs.Tab
               aria-label={tab.name}
               title={tab.title}
@@ -71,10 +100,52 @@ export function Tabs<Value extends string>({
               <span className="min-w-0 truncate">{tab.label}</span>
             </BaseTabs.Tab>
             {tab.after}
-          </Fragment>
-        ))}
-        {end}
-      </BaseTabs.List>
+          </span>
+        ) : null,
+      )}
+      {end}
+    </BaseTabs.List>
+  );
+  return (
+    <BaseTabs.Root
+      value={selected}
+      onValueChange={(next) => {
+        const chosen = tabs.find((tab) => tab.value === next);
+        if (chosen) choose(chosen.value);
+      }}
+      className={cx("flex min-w-0 flex-col gap-3", className)}
+    >
+      {bar ? (
+        <div
+          data-drag-region={bar.drags ? "" : undefined}
+          className={cx("flex shrink-0 items-center gap-1", bar.className)}
+        >
+          <div ref={fitting.bar} className="flex min-w-0 flex-1 items-center gap-1">
+            {list}
+            {rest.length > 0 && (
+              <Menu trigger={<IconButton label="More tabs" icon={<ChevronsRight />} />}>
+                {rest.map((tab) => (
+                  <MenuItem
+                    key={tab.value}
+                    icon={tab.icon}
+                    title={tab.title}
+                    disabled={tab.disabled}
+                    onClick={() => choose(tab.value)}
+                  >
+                    {tab.label}
+                  </MenuItem>
+                ))}
+              </Menu>
+            )}
+            <div ref={fitting.beside} className="flex shrink-0">
+              {bar.beside}
+            </div>
+          </div>
+          {bar.end}
+        </div>
+      ) : (
+        list
+      )}
       {tabs.map((tab) =>
         tab.panel === undefined ? null : (
           <BaseTabs.Panel key={tab.value} value={tab.value} className="min-w-0 text-ui">
