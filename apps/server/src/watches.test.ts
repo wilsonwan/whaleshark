@@ -191,7 +191,8 @@ test("logs and comments are bounded, quoted, scrubbed and removed in priority or
     });
   }
   for (let i = 0; i < 12; i++) w.events.push(comment(String(i), 1, "hello\r\nsecret " + token));
-  const render = () => message(w, 42, logs, (s) => s.replaceAll("secret", "***"));
+  const render = () =>
+    message(w, { number: 42, repository }, logs, (s) => s.replaceAll("secret", "***"));
   const text = render();
   expect(text.match(/> Check failed:/g)).toHaveLength(23);
   expect(text.match(/Last 40 lines/g)).toHaveLength(3);
@@ -428,7 +429,7 @@ test("job tails limit both the records scrubbed and the physical lines quoted", 
     })),
   });
   const seen: string[] = [];
-  const text = message(w, 42, logs, (s) => {
+  const text = message(w, { number: 42, repository }, logs, (s) => {
     seen.push(s);
     return s;
   });

@@ -360,6 +360,13 @@ export type StartOutcome =
   | { outcome: "not-started"; failure: Failure }
   | { outcome: "not-sent"; session: string; copied?: Copied; failure: Failure };
 
+export type LinkMethod =
+  | "links.list"
+  | "links.refresh"
+  | "links.get"
+  | "links.add"
+  | "links.remove";
+
 export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   forge: (project: string) => import("../forge/source").RoutedForge;
   schedules?: import("../schedules/source").Schedules;
@@ -371,6 +378,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   repoMcp?: (target: Target, project: string) => Promise<Outcome<Result<"mcp.repoFiles">>>;
   currentMcp?: (target: Target, project?: string) => boolean;
   watch: (params: Params<"pullRequests.watch">) => Promise<Outcome<Result<"pullRequests.watch">>>;
+  /** For a session that has `links`. */
+  links: <M extends LinkMethod>(method: M, params: Params<M>) => Promise<Outcome<Result<M>>>;
   reloadDirectory?: () => void;
   canSignInMcp?: boolean;
   forMachine?: (id: string) => SessionSource;

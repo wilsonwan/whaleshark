@@ -1,5 +1,14 @@
+import type { DatabaseSync } from "node:sqlite";
 import { connection, date, pull, repo } from "./forge-read-test-support.ts";
+import { LinkStore } from "./link-store.ts";
 import { sha } from "./pull-request-test-support.ts";
+import { getWatch } from "./watch-state.ts";
+
+export function watchIn(db: DatabaseSync, session: string) {
+  const [link] = new LinkStore(db).pulls(session);
+  return link && getWatch(db, link.id);
+}
+
 export const failedRun = {
   __typename: "CheckRun",
   id: "check",

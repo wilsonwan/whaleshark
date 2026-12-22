@@ -23,7 +23,26 @@ import {
   type GitWriteSlots,
 } from "./git-write.ts";
 import { writeResolver, type ToolWrite } from "./forge-write.ts";
-import type { PullRequest } from "./forge.ts";
+import type { ItemReading, PullRequest } from "./forge.ts";
+import {
+  isOpen,
+  linkId,
+  ofBranch,
+  repositoryId,
+  type LinkKey,
+  type LinkKind,
+} from "./link-state.ts";
+import {
+  linkOf,
+  listedLinks,
+  newIssue,
+  newPull,
+  problemOf,
+  sessionLink,
+  type LinkProblem,
+} from "./link-results.ts";
+import { pullKey, pullPlace, type NewPullLink } from "./link-store.ts";
+import { layerBelow } from "./stack-base.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import type { Sessions } from "./sessions.ts";
@@ -31,7 +50,17 @@ import type { SessionClock } from "./timeline.ts";
 
 interface Options {
   dataDir: string;
-  sessions: Pick<Sessions, "pullRequestWriter" | "givenBase" | "pullRequest" | "link">;
+  sessions: Pick<
+    Sessions,
+    | "pullRequestWriter"
+    | "givenBase"
+    | "pullRequest"
+    | "links"
+    | "saveLinks"
+    | "removeLink"
+    | "setCheckout"
+    | "addNotice"
+  >;
   forges: Forges;
   writer: GitWriter;
   slots: GitWriteSlots;
@@ -52,18 +81,32 @@ type Publish = ParsedParams<"pullRequests.publish">;
 type Destination = Awaited<ReturnType<Forges["forTarget"]>>;
 type Recovery = Pick<Destination, "forge" | "repository"> & { head: string };
 const refreshIntervalMs = 15_000;
-const priority = { turn: 0, client: 1, force: 2, push: 3, publish: 4 };
+const priority = { turn: 0, client: 1, force: 2, change: 3, push: 4, publish: 5 };
 type Reason = keyof typeof priority;
 
 type LinkFilter = { clean: ToolTarget["clean"]; scrub: ToolWrite["scrub"] };
+interface Refreshed {
+  reading: Reading;
+  problems: LinkProblem[];
+}
 interface Refresh {
   reason: Reason;
-  result: Promise<Reading>;
+  result: Promise<Refreshed>;
+  /** Links to read although they are merged or closed: every one, or these. */
+  ended: "all" | Set<string>;
   recovery?: Recovery;
   replaced?: boolean;
   filter?: LinkFilter;
   next?: Refresh;
 }
+type RefreshOptions = Partial<Pick<Refresh, "ended" | "recovery" | "filter">>;
+type Status = Awaited<ReturnType<typeof readStatus>>["repository"];
+type Wanted = LinkKey & {
+  kind?: LinkKind;
+  linkedBy: string;
+  linkedAt: number;
+  fallback?: NewPullLink;
+};
 
 const messages: Record<string, string> = {
   [errorCode.worktreeMissing]: "The session's worktree is missing.",
@@ -79,12 +122,18 @@ function failure(error: unknown, prefix = ""): MethodError {
   return new MethodError(error.code, prefix + (messages[error.code] ?? error.message));
 }
 
+type LinkPlace = Pick<LinkKey, "forge" | "repository">;
+
+function isLink(key: LinkKey) {
+  return (link: NewPullLink) => linkId(pullKey(link)) === linkId(key);
+}
+
 export class PullRequests {
   #options: Options;
-  watchReading?: (id: string) => Pick<Reading, "watch" | "linkedRepository">;
-  onRefresh?: (id: string) => void;
-  async beforeWatch(id: string, signal: AbortSignal) {
-    const current = this.#running.get(id);
+  watchOf?: (link: number) => Reading["watch"];
+  onRefresh?: (session: string) => void;
+  async beforeWatch(link: { id: number; session: string }, signal: AbortSignal) {
+    const current = this.#running.get(link.session);
     if (current)
       await untilAborted(
         (current.next ?? current).result.catch((error: unknown) => {
@@ -93,12 +142,21 @@ export class PullRequests {
         signal,
       );
     signal.throwIfAborted();
-    this.watchRead(id);
+    this.watchRead(link);
   }
-  watchRead(id: string) {
-    this.#last.delete(id);
-    this.#last.set(id, this.#options.clock.now());
+  watchRead({ id }: { id: number }) {
+    this.#touch(this.#lastWatch, id);
   }
+  #touch<T>(times: Map<T, number>, key: T) {
+    const now = this.#options.clock.now();
+    for (const [old, end] of times) {
+      if (now - end < refreshIntervalMs) break;
+      times.delete(old);
+    }
+    times.delete(key);
+    times.set(key, now);
+  }
+  #lastWatch = new Map<number, number>();
   #generating = new Map<string, { params: Generate; result: Promise<Proposal> }>();
   #publishing = new Set<string>();
   #running = new Map<string, Refresh>();
@@ -110,38 +168,52 @@ export class PullRequests {
 
   async get({ session }: ParsedParams<"pullRequests.get">) {
     try {
-      return await this.#read(session);
+      return (await this.#read(session)).reading;
     } catch (error) {
       throw failure(error);
     }
   }
 
-  refresh({ session, force }: ParsedParams<"pullRequests.refresh">) {
-    return this.#schedule(session, force ? "force" : "client");
+  async refresh({ session, force }: ParsedParams<"pullRequests.refresh">) {
+    const { reading, problems } = await this.#asked(session, force);
+    const main = this.#options.sessions.pullRequest(session);
+    const problem = problems.find(
+      ({ item }) => !item || (main && linkId(item) === linkId(pullKey(main))),
+    );
+    if (problem) throw failure(problem.error);
+    return reading;
   }
 
-  after(
-    session: string,
-    reason: "turn" | "push" | "publish" | "force",
-    recovery?: Recovery,
-    filter?: LinkFilter,
-  ) {
+  #asked(session: string, force?: boolean) {
+    return this.#schedule(session, force ? "force" : "client", force ? { ended: "all" } : {});
+  }
+
+  /** Reads the links of a session again after the app changed one of them on the forge. */
+  changed(session: string, key: LinkKey) {
+    return this.#schedule(session, "change", { ended: new Set([linkId(key)]) });
+  }
+
+  after(session: string, reason: "turn" | "push" | "publish" | "change", options?: RefreshOptions) {
     const { forges, fail } = this.#options;
     if (forges.stopped) return;
-    void this.#schedule(session, reason, recovery, filter).catch((error: unknown) => {
+    void this.#schedule(session, reason, options).catch((error: unknown) => {
       if (!(error instanceof MethodError) && !forges.stopped) fail(error);
     });
   }
 
-  #schedule(session: string, reason: Reason, recovery?: Recovery, filter?: LinkFilter) {
+  #schedule(session: string, reason: Reason, options: RefreshOptions = {}) {
+    const { ended = new Set(), recovery, filter } = options;
     const current = this.#running.get(session);
     if (current?.next) {
-      if (priority[reason] > priority[current.next.reason]) current.next.reason = reason;
+      const { next } = current;
+      if (priority[reason] > priority[next.reason]) next.reason = reason;
+      next.ended =
+        ended === "all" || next.ended === "all" ? "all" : new Set([...next.ended, ...ended]);
       if (reason === "publish" || filter) {
-        current.next.recovery = recovery;
-        current.next.filter = filter;
+        next.recovery = recovery;
+        next.filter = filter;
       }
-      return current.next.result;
+      return next.result;
     }
     const run = async () => {
       this.#running.set(session, refresh);
@@ -155,6 +227,7 @@ export class PullRequests {
     };
     const refresh: Refresh = {
       reason,
+      ended,
       recovery,
       filter,
       result: current ? current.result.then(run, run) : Promise.resolve().then(run),
@@ -164,29 +237,287 @@ export class PullRequests {
     return refresh.result;
   }
 
-  async #suggest(session: string, location: ForgeLocation, remote: string) {
+  async #suggest(
+    session: string,
+    location: ForgeLocation & { branch?: string | null },
+    { remote, forge, repository }: { remote: string } & Partial<Destination>,
+  ) {
     const given = this.#options.sessions.givenBase(session);
-    if (given?.kind === "remote" && given.remote === remote) return given.branch;
-    const branch = await remoteHead(location.run, location.repository.root, remote);
-    return pullRequestBranchSchema.safeParse(branch).success ? branch : null;
+    const branch =
+      given?.kind === "remote" && given.remote === remote
+        ? given.branch
+        : await remoteHead(location.run, location.repository.root, remote);
+    const base = pullRequestBranchSchema.safeParse(branch).success ? branch : null;
+    if (!forge || !repository || !location.branch) return base;
+    const id = repositoryId(forge.id, repository);
+    const pulls = this.#options.sessions.links
+      .pulls(session)
+      .filter(
+        (link) =>
+          isOpen(link.pullRequest) &&
+          !link.details.fromFork &&
+          repositoryId(link.forge, link.repository) === id,
+      )
+      .map(({ pullRequest: { head, base } }) => ({ head, base }));
+    return (await layerBelow(location, remote, location.branch, pulls, base)) ?? base;
   }
 
-  async linkFromTool(params: ToolTarget, pull: PullRequest, linkedBy: "tool" | "branch" = "tool") {
-    const { forge, repo, request } = await writeResolver(this.#options.forges)(params);
+  list({ session }: ParsedParams<"links.list">): Result<"links.list"> {
+    const { sessions } = this.#options;
+    sessions.givenBase(session);
+    return listedLinks(sessions.links, session, (id) => this.watchOf?.(id) ?? null);
+  }
+
+  async refreshLinks({
+    session,
+    force,
+  }: ParsedParams<"links.refresh">): Promise<Result<"links.refresh">> {
+    const { problems } = await this.#asked(session, force);
+    return {
+      ...this.list({ session }),
+      problems: problems.flatMap((problem) => problemOf(problem, failure(problem.error))),
+    };
+  }
+
+  getLink({ session, repository, number }: ParsedParams<"links.get">): Result<"links.get"> {
+    const { sessions } = this.#options;
+    const { pulls } = this.list({ session });
+    const key = { forge: repository.forge, repository, number };
+    const link = pulls.find((pull) => linkId(linkOf(pull)) === linkId(key));
+    const stored = sessions.links.pull(session, key);
+    if (!link || !stored)
+      throw new MethodError(errorCode.notFound, "This pull request is not linked to the session.");
+    return { link, pullRequest: stored.pullRequest };
+  }
+
+  async addLink(params: ParsedParams<"links.add">): Promise<Result<"links.add">> {
+    const { forges, sessions } = this.#options;
+    const { session, number, repository, url } = params;
+    sessions.givenBase(session);
+    try {
+      const request = forges.request();
+      const item =
+        url !== undefined
+          ? forges.itemOf(url)
+          : repository
+            ? { forge: forges.provider(repository.forge), repository }
+            : await forges.forTarget({ session }, request);
+      const { forge } = item;
+      const key = {
+        forge: forge.id,
+        repository: item.repository,
+        number: "number" in item ? item.number : number!,
+      };
+      const added = await this.#linkNamed(session, forge, key, "person", request);
+      return {
+        added: sessionLink(added.kind, key),
+        links: this.list({ session }),
+      };
+    } catch (error) {
+      throw failure(error);
+    }
+  }
+
+  removeLink({
+    session,
+    kind,
+    repository,
+    number,
+  }: ParsedParams<"links.remove">): Result<"links.remove"> {
+    this.#options.sessions.removeLink(session, kind, {
+      forge: repository.forge,
+      repository,
+      number,
+    });
+    return { links: this.list({ session }) };
+  }
+
+  async #linkNamed(
+    session: string,
+    forge: Destination["forge"],
+    key: LinkKey,
+    linkedBy: string,
+    request: ForgeRequest,
+    options: { kind?: LinkKind; clean?: ToolTarget["clean"] } = {},
+  ): Promise<ItemReading> {
+    const [reading] = await forge.readItems([key], request);
+    request.signal.throwIfAborted();
+    if (!reading || reading instanceof MethodError)
+      throw reading ?? new MethodError(errorCode.notFound, "Missing item.");
+    if (options.kind && reading.kind !== options.kind)
+      throw new MethodError(
+        errorCode.notFound,
+        `#${key.number} is ${reading.kind === "issue" ? "an issue" : "a pull request"}.`,
+      );
+    const now = this.#options.clock.now();
+    const wanted = { ...key, linkedBy, linkedAt: now };
+    const { sessions } = this.#options;
+    if (reading.kind === "issue") {
+      sessions.saveLinks(session, { issues: [newIssue(wanted, reading.issue, now)] }, "named");
+      return reading;
+    }
+    sessions.saveLinks(session, { pulls: [newPull(wanted, reading, now, options.clean)] }, "named");
+    await this.#linkLayers(session, [{ key, reading }], request, options.clean).catch(
+      (error: unknown) => {
+        if (!(error instanceof MethodError)) throw error;
+      },
+    );
+    return reading;
+  }
+
+  /** Links the open layers of the stacks the readings name. */
+  async #linkLayers(
+    session: string,
+    readings: { key: LinkKey; reading: ItemReading }[],
+    request: ForgeRequest,
+    clean?: ToolTarget["clean"],
+  ) {
+    const { sessions, forges, clock } = this.#options;
+    const layers = new Map<string, LinkKey>();
+    for (const { key, reading } of readings) {
+      if (reading.kind !== "pullRequest" || reading.details.fromFork) continue;
+      for (const { number, open } of reading.details.stack?.entries ?? []) {
+        const layer = { ...key, number };
+        if (open && sessions.links.open(session, "pullRequest", layer))
+          layers.set(linkId(layer), layer);
+      }
+    }
+    const wanted = [...layers.values()].map((layer) => ({
+      ...layer,
+      linkedBy: "stack",
+      linkedAt: clock.now(),
+    }));
+    const { pulls } = await this.#readWanted(forges, wanted, request, clean);
+    if (pulls.length) sessions.saveLinks(session, { pulls }, "found");
+  }
+
+  async #readWanted(
+    forges: Forges,
+    wanted: Wanted[],
+    request: ForgeRequest,
+    clean?: ToolTarget["clean"],
+  ) {
+    const now = () => this.#options.clock.now();
+    const pulls: NewPullLink[] = [];
+    const issues: ReturnType<typeof newIssue>[] = [];
+    const readings: { key: LinkKey; reading: ItemReading }[] = [];
+    const problems: LinkProblem[] = [];
+    for (const id of new Set(wanted.map(({ forge }) => forge))) {
+      const items = wanted.filter(({ forge }) => forge === id);
+      const answers = await forges.provider(id).readItems(items, request);
+      for (const [index, item] of items.entries()) {
+        const reading = answers[index]!;
+        try {
+          if (reading instanceof MethodError) throw reading;
+          if (item.kind && item.kind !== reading.kind)
+            throw new MethodError(errorCode.notFound, "The forge has another item there.");
+          if (reading.kind === "issue") issues.push(newIssue(item, reading.issue, now()));
+          else pulls.push(newPull(item, reading, now(), clean));
+          readings.push({ key: item, reading });
+        } catch (error) {
+          if (!(error instanceof MethodError)) throw error;
+          if (item.fallback) pulls.push(item.fallback);
+          else problems.push({ item, kind: item.kind ?? "pullRequest", error });
+        }
+      }
+    }
+    return { pulls, issues, readings, problems };
+  }
+
+  /** The pull request exists by now, so a session without room keeps it unlinked. */
+  #keep(session: string, link: NewPullLink) {
+    const { sessions, log } = this.#options;
+    try {
+      sessions.saveLinks(session, { pulls: [link] }, "named");
+    } catch (error) {
+      if (!(error instanceof MethodError) || error.code !== errorCode.limitReached) throw error;
+      log(`Session ${quote(session, 200)} has no room to link its new pull request`);
+    }
+  }
+
+  async linkFromTool(params: ToolTarget, kind: LinkKind, input: { number?: number; url?: string }) {
+    const { forges } = this.#options;
+    const { session } = params.target;
+    const { forge, repo, request } = await writeResolver(forges)(params);
+    const item = input.url === undefined ? { forge, repository: repo } : forges.itemOf(input.url);
+    const number = "number" in item ? item.number : input.number!;
+    const key = { forge: item.forge.id, repository: item.repository, number };
+    params.tool.checkSecrets(key);
+    const { clean, tool } = params;
+    const reading = await this.#linkNamed(session, item.forge, key, "tool", request, {
+      kind,
+      clean,
+    });
+    request.signal.throwIfAborted();
+    const { title, state } =
+      reading.kind === "issue" ? reading.issue : { ...reading.pull, ...clean(reading.pull) };
+    return { number, title: tool.scrub(title), state, linkedBy: "tool" };
+  }
+
+  async unlinkFromTool(
+    params: ToolTarget,
+    kind: LinkKind,
+    input: { number?: number; url?: string },
+  ) {
+    const { forges, sessions } = this.#options;
+    const { session } = params.target;
+    const { forge, repo, request } = await writeResolver(forges)(params);
+    const linked: LinkKey[] =
+      kind === "issue"
+        ? sessions.links.issues(session)
+        : sessions.links.pulls(session).map(pullKey);
+    const named = input.url === undefined ? undefined : forges.itemOf(input.url);
+    const number = named?.number ?? input.number!;
+    const own = linkId({
+      forge: (named?.forge ?? forge).id,
+      repository: named?.repository ?? repo,
+      number,
+    });
+    const same = linked.filter((link) => link.number === number);
+    const key =
+      same.find((link) => linkId(link) === own) ??
+      (named || same.length !== 1 ? undefined : same[0]);
+    if (!key) throw new MethodError(errorCode.notFound, "This is not linked to the session.");
+    request.signal.throwIfAborted();
+    const pull = kind === "pullRequest" ? sessions.links.pull(session, key) : undefined;
+    const watch = pull && this.watchOf?.(pull.id);
+    sessions.removeLink(session, kind, key);
+    if (watch?.on)
+      sessions.addNotice(session, `Stopped watching #${number}: the agent unlinked it.`);
+    return { number, unlinked: true };
+  }
+
+  linkIssueFromTool(
+    { target: { session }, repository, tool }: Pick<ToolTarget, "target" | "repository" | "tool">,
+    issue: { number: number; url: string | null; title: string; state: "open" | "closed" },
+  ) {
+    const { sessions, clock, forges } = this.#options;
+    const now = clock.now();
+    const { host } = tool.checkout;
+    const { owner, name } = repository;
+    const key = {
+      forge: forges.provider(repository.forge).id,
+      repository: { host, owner, name },
+      number: issue.number,
+      linkedBy: "created",
+      linkedAt: now,
+    };
+    sessions.saveLinks(session, { issues: [newIssue(key, issue, now)] }, "found");
+  }
+
+  #linkCreated(
+    params: ToolTarget,
+    forge: string,
+    repository: LinkKey["repository"],
+    pull: PullRequest,
+  ) {
     const { session } = params.target;
     const now = this.#options.clock.now();
-    const pullRequest = { ...params.clean(pull), linkedBy, checkedAt: now };
-    request.signal.throwIfAborted();
-    this.#options.sessions.link(session, {
-      forge: forge.id,
-      repository: repo,
-      linkedAt: now,
-      pullRequest,
-    });
+    const pullRequest = { ...params.clean(pull), linkedBy: "branch", checkedAt: now };
+    this.#keep(session, { forge, repository, linkedAt: now, pullRequest });
     const running = this.#running.get(session);
     if (running) running.replaced = true;
-    if (!request.signal.aborted)
-      this.after(session, "force", undefined, { clean: params.clean, scrub: params.tool.scrub });
+    this.after(session, "change", { filter: { clean: params.clean, scrub: params.tool.scrub } });
     return pullRequest;
   }
 
@@ -205,7 +536,11 @@ export class PullRequests {
     if (!head) throw new MethodError(errorCode.noBranch, "HEAD is not on a branch.");
     const base =
       input.base ??
-      (await this.#suggest(params.target.session, location, remote)) ??
+      (await this.#suggest(
+        params.target.session,
+        { ...location, branch: head },
+        { forge, repository: repo, remote },
+      )) ??
       (await forge.defaultBranch(repo, request));
     request.signal.throwIfAborted();
     if (
@@ -224,18 +559,20 @@ export class PullRequests {
     if (!existing) params.tool.outcome.status = "accepted";
     request.signal.throwIfAborted();
     if (pull.head !== head) throw new MethodError(errorCode.forgeConflict, "The head changed.");
-    const linked = await this.linkFromTool(params, pull, "branch");
+    await writeResolver(this.#options.forges)(params);
+    request.signal.throwIfAborted();
+    const linked = this.#linkCreated(params, forge.id, repo, pull);
     return { number: linked.number, url: linked.url, created: !existing };
   }
 
-  async #read(session: string, refresh?: Refresh): Promise<Reading> {
-    const { sessions, forges, clock } = this.#options;
+  async #read(session: string, refresh?: Refresh): Promise<Refreshed> {
+    const { sessions, forges } = this.#options;
     const request = forges.request();
     request.signal.throwIfAborted();
     const location = await forges.locate({ session }, request);
-    const { branch, upstream } = (
-      await readStatus(location.run, location.folder, location.repository)
-    ).repository;
+    const status = (await readStatus(location.run, location.folder, location.repository))
+      .repository;
+    const { branch, upstream } = status;
     let target: Destination | undefined;
     let remote: string | undefined;
     try {
@@ -245,102 +582,189 @@ export class PullRequests {
       if (error instanceof UnsupportedRemote) remote = error.remote;
       else if (!(error instanceof MethodError) || error.code !== errorCode.noRemote) throw error;
     }
-    const suggestedBase = remote ? await this.#suggest(session, location, remote) : null;
-    const repository = target
-      ? { forge: target.forge.id, owner: target.repository.owner, name: target.repository.name }
+    const at = target && { forge: target.forge.id, repository: target.repository };
+    sessions.setCheckout(session, { branch, ...at });
+    const problems = refresh
+      ? await this.#refresh(session, refresh, {
+          location,
+          status,
+          target,
+          startedAt: request.startedAt,
+        })
+      : [];
+    const suggestedBase = remote
+      ? await this.#suggest(session, { ...location, branch }, { ...target, remote })
       : null;
-    const stored = sessions.pullRequest(session);
-    const pull = stored?.pullRequest;
-    const result = {
-      ...this.watchReading?.(session),
-      branch,
-      upstream: upstream !== null,
-      repository,
-      suggestedBase,
-      pullRequest: pull ?? null,
+    const main = sessions.pullRequest(session);
+    const named = ({ forge, repository: { owner, name } }: LinkPlace) => ({
+      forge: forges.provider(forge).id,
+      owner,
+      name,
+    });
+    return {
+      problems,
+      reading: {
+        linkedRepository: main ? named(main) : null,
+        watch: main ? (this.watchOf?.(main.id) ?? null) : null,
+        branch,
+        upstream: upstream !== null,
+        repository: at ? named(at) : null,
+        suggestedBase,
+        pullRequest: main?.pullRequest ?? null,
+      },
     };
-    if (!refresh) return result;
-    const last = this.#last.get(session);
-    if (
-      priority[refresh.reason] <= priority.client &&
+  }
+
+  async #refresh(
+    session: string,
+    refresh: Refresh,
+    scene: {
+      location: ForgeLocation;
+      status: Status;
+      target: Destination | undefined;
+      startedAt: number;
+    },
+  ): Promise<LinkProblem[]> {
+    const { sessions, forges } = this.#options;
+    const { links } = sessions;
+    const { location, target } = scene;
+    const recent = (last: number | undefined) =>
       last !== undefined &&
-      request.startedAt - last < refreshIntervalMs
-    )
-      return result;
-
-    const useNumber =
-      pull &&
-      (pull.state === "open" || pull.state === "draft" || branch === null || pull.head === branch);
-    if (!stored && refresh.reason === "turn") {
-      if (!branch || !target) return result;
-      if (!upstream) return result;
-      const remote = await configValue(location, `branch.${branch}.remote`);
-      if (!remote || remote === ".") return result;
-      if (remote !== target.remote) await forges.forRemote(location, remote);
+      priority[refresh.reason] <= priority.client &&
+      scene.startedAt - last < refreshIntervalMs;
+    if (recent(this.#last.get(session))) return [];
+    const problems: LinkProblem[] = [];
+    const read = forges.request(location.folders);
+    read.scrub = refresh.filter?.scrub;
+    const found = await this.#find(session, refresh, scene, read).catch((error: unknown) => {
+      if (!(error instanceof MethodError)) throw error;
+      problems.push({ error });
+      return undefined;
+    });
+    const wants = (key: LinkKey, open: boolean) =>
+      open || refresh.ended === "all" || refresh.ended.has(linkId(key));
+    const wanted: Wanted[] = [
+      ...links
+        .pulls(session)
+        .filter(
+          (link) =>
+            wants(pullKey(link), isOpen(link.pullRequest)) && !recent(this.#lastWatch.get(link.id)),
+        )
+        .map((link) => ({
+          ...pullKey(link),
+          kind: "pullRequest" as const,
+          linkedBy: link.pullRequest.linkedBy,
+          linkedAt: link.linkedAt,
+        })),
+      ...links
+        .issues(session)
+        .filter((issue) => wants(issue, issue.state === "open"))
+        .map((issue) => ({ ...issue, kind: "issue" as const })),
+    ];
+    const started = target && links.startedFrom(session);
+    const known = wanted.length;
+    if (found)
+      wanted.push({
+        ...pullKey(found),
+        kind: "pullRequest",
+        linkedBy: found.pullRequest.linkedBy,
+        linkedAt: found.linkedAt,
+        fallback: found,
+      });
+    const from = started && {
+      forge: target.forge.id,
+      repository: target.repository,
+      number: started.number,
+      kind: started.kind,
+      linkedBy: "started",
+      linkedAt: started.created,
+    };
+    if (from) wanted.push(from);
+    if (!wanted.length) {
+      if (problems[0]) throw problems[0].error;
+      return [];
     }
-
     try {
-      this.onRefresh?.(session);
-      const read = forges.request(location.folders);
-      read.scrub = refresh.filter?.scrub;
-      let link: Parameters<Sessions["link"]>[1];
-      if (stored && useNumber && !refresh.recovery) {
-        const { forge, repository, linkedAt, pullRequest } = stored;
-        const fresh = await forges
-          .provider(forge)
-          .readPullRequest(repository, pullRequest.number, read);
-        if (refresh.filter && fresh.number !== pullRequest.number)
-          throw new MethodError(errorCode.notFound, "Missing pull request.");
-        link = {
-          forge,
-          repository,
-          linkedAt,
-          pullRequest: { ...fresh, linkedBy: pullRequest.linkedBy, checkedAt: clock.now() },
-        };
-      } else {
-        const lookup = refresh.recovery ?? (target && branch ? { ...target, head: branch } : null);
-        if (!lookup) return result;
-        const { forge, repository, head } = lookup;
-        const found = await forge.findPullRequest(repository, head, read);
-        if (!found || (refresh.recovery && (found.state === "closed" || found.state === "merged")))
-          return {
-            ...result,
-            ...this.watchReading?.(session),
-            pullRequest: sessions.pullRequest(session)?.pullRequest ?? null,
-          };
-        if (!refresh.recovery) {
-          const current = await forges.locate({ session }, forges.request());
-          if ((await forges.branch(current)) !== head) return this.#read(session);
-        }
-        const now = clock.now();
-        link = {
-          forge: forge.id,
-          repository,
-          linkedAt: now,
-          pullRequest: { ...found, linkedBy: "branch", checkedAt: now },
-        };
+      if (known) this.onRefresh?.(session);
+      const clean = refresh.filter?.clean;
+      const answers = await this.#readWanted(forges, wanted, read, clean);
+      read.signal.throwIfAborted();
+      if (refresh.replaced) return [];
+      const { pulls, issues, readings } = answers;
+      sessions.saveLinks(session, { pulls, issues }, "update");
+      const branch = found && (await forges.branch(location));
+      const mode = refresh.recovery ? "named" : "found";
+      if (found && (refresh.recovery || branch === found.pullRequest.head))
+        sessions.saveLinks(session, { pulls: pulls.filter(isLink(pullKey(found))) }, mode);
+      if (from) {
+        sessions.saveLinks(
+          session,
+          {
+            pulls: pulls.filter(isLink(from)),
+            issues: issues.filter((i) => linkId(i) === linkId(from)),
+          },
+          "found",
+        );
+        const problem = answers.problems.find(({ item }) => item === from);
+        if (!problem || problem.error.code === errorCode.notFound) links.startedFromLinked(session);
       }
-      if (refresh.replaced)
-        return {
-          ...result,
-          ...this.watchReading?.(session),
-          pullRequest: sessions.pullRequest(session)?.pullRequest ?? null,
-        };
-      if (refresh.filter) {
-        const { linkedBy, checkedAt } = link.pullRequest;
-        link.pullRequest = { ...refresh.filter.clean(link.pullRequest), linkedBy, checkedAt };
-      }
-      sessions.link(session, link);
-      return { ...result, ...this.watchReading?.(session), pullRequest: link.pullRequest };
+      await this.#linkLayers(session, readings, read, clean);
+      problems.push(...answers.problems.filter(({ item }) => item !== from));
+      if (!pulls.length && !issues.length && problems[0]) throw problems[0].error;
+      return problems;
     } finally {
-      const now = clock.now();
-      for (const [id, end] of this.#last) {
-        if (now - end < refreshIntervalMs) break;
-        this.#last.delete(id);
-      }
-      this.#last.delete(session);
-      this.#last.set(session, now);
+      this.#touch(this.#last, session);
     }
+  }
+
+  /** Looks for the pull request of the checked out branch when none is linked. */
+  async #find(
+    session: string,
+    { reason, recovery }: Refresh,
+    {
+      location,
+      status: { branch, upstream },
+      target,
+    }: {
+      location: ForgeLocation;
+      status: Status;
+      target: Destination | undefined;
+    },
+    request: ForgeRequest,
+  ): Promise<NewPullLink | undefined> {
+    const { sessions, forges, clock } = this.#options;
+    const pulls = sessions.links.pulls(session).map(pullPlace);
+    const lookup = recovery ?? (target && branch ? { ...target, head: branch } : undefined);
+    if (!lookup) return undefined;
+    if (!recovery) {
+      const checkout = { branch, forge: lookup.forge.id, repository: lookup.repository };
+      if (pulls.some((pull) => ofBranch(pull, checkout))) return undefined;
+      if (
+        pulls.length &&
+        branch === (await remoteHead(location.run, location.repository.root, target!.remote))
+      )
+        return undefined;
+      if (!pulls.length && reason === "turn") {
+        if (!upstream) return undefined;
+        const remote = await configValue(location, `branch.${branch}.remote`);
+        if (!remote || remote === ".") return undefined;
+        if (remote !== target!.remote) await forges.forRemote(location, remote);
+      }
+    }
+    const { forge, repository, head } = lookup;
+    const pull = await forge
+      .findPullRequest(repository, head, request)
+      .finally(() => this.#touch(this.#last, session));
+    if (!pull || (recovery && !isOpen(pull))) return undefined;
+    const now = clock.now();
+    const key = { forge: forge.id, repository, number: pull.number };
+    if (!recovery && !sessions.links.open(session, "pullRequest", key)) return undefined;
+    return {
+      forge: forge.id,
+      repository,
+      linkedAt: now,
+      pullRequest: { ...pull, linkedBy: "branch", checkedAt: now },
+    };
   }
 
   async generate(params: Generate): Promise<Proposal> {
@@ -427,7 +851,8 @@ export class PullRequests {
         throw error;
       });
     const { remote } = target;
-    let base = params.base ?? (await this.#suggest(session, location, remote));
+    const place = target instanceof UnsupportedRemote ? { remote } : target;
+    let base = params.base ?? (await this.#suggest(session, { ...location, branch }, place));
     if (!base) {
       if (target instanceof UnsupportedRemote) throw target;
       base = await target.forge.defaultBranch(target.repository, {
@@ -458,7 +883,7 @@ export class PullRequests {
 
   async #publish(params: Publish): Promise<Result<"pullRequests.publish">> {
     const { session, commit, title, body, draft } = params;
-    const { writer, slots, forges, sessions, clock } = this.#options;
+    const { writer, slots, forges, clock } = this.#options;
     const request = forges.request();
     let id: string | undefined;
     let pushed = false;
@@ -476,7 +901,13 @@ export class PullRequests {
           { ...location, branch: head },
           request,
         );
-        const suggestion = params.base ?? (await this.#suggest(session, location, remote));
+        const suggestion =
+          params.base ??
+          (await this.#suggest(
+            session,
+            { ...location, branch: head },
+            { forge, repository, remote },
+          ));
         const account = await forge.account(step(), true);
         if (account.state !== "signed-in")
           throw new MethodError(
@@ -537,7 +968,7 @@ export class PullRequests {
       recovery = undefined;
       const checkedAt = clock.now();
       const pullRequest = { ...pull, linkedBy: "published", checkedAt };
-      sessions.link(session, { forge: forge.id, repository, linkedAt: checkedAt, pullRequest });
+      this.#keep(session, { forge: forge.id, repository, linkedAt: checkedAt, pullRequest });
       const running = this.#running.get(session);
       if (running) running.replaced = true;
       return { created: !existing, ...(id ? { commit: id } : {}), pushed: git.result, pullRequest };
@@ -549,7 +980,7 @@ export class PullRequests {
           : "";
       throw failure(error, prefix);
     } finally {
-      if (id || pushed) this.after(session, "publish", recovery);
+      if (id || pushed) this.after(session, "publish", { recovery });
     }
   }
 

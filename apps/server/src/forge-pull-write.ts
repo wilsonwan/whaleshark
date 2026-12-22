@@ -1,6 +1,7 @@
 import type { ParsedParams } from "@whaleshark/protocol";
 import type { DatabaseSync } from "node:sqlite";
 import type { Forges, UnlinkedPull } from "./forge.ts";
+import type { LinkKey } from "./link-state.ts";
 import { linkedSessions } from "./forge-read.ts";
 import { writeResolver, type ToolWrite } from "./forge-write.ts";
 import type { PullRequests } from "./pull-requests.ts";
@@ -8,16 +9,14 @@ import type { PullRequests } from "./pull-requests.ts";
 export function forgePullWrites(
   forges: Forges,
   db: DatabaseSync,
-  pullRequests: Pick<PullRequests, "refresh">,
+  pullRequests: Pick<PullRequests, "changed">,
 ) {
   const resolve = writeResolver(forges);
   const links = linkedSessions(db);
-  async function refresh(sessions: string[]) {
+  async function refresh(sessions: string[], key: LinkKey) {
     for (let i = 0; i < sessions.length && !forges.stopped; i += 4) {
       await Promise.allSettled(
-        sessions
-          .slice(i, i + 4)
-          .map(async (session) => pullRequests.refresh({ session, force: true })),
+        sessions.slice(i, i + 4).map(async (session) => pullRequests.changed(session, key)),
       );
     }
   }
@@ -33,7 +32,7 @@ export function forgePullWrites(
       const ids = links
         .all(forge.id, repo.host, repo.owner, repo.name, number, force ? -1 : 10)
         .map((row) => String(row.session_id));
-      if (force) void refresh(ids);
+      if (force) void refresh(ids, { forge: forge.id, repository: repo, number });
       return ids.slice(0, 10);
     }
     function summary(pull: UnlinkedPull, force: boolean) {

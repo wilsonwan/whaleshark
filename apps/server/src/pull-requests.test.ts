@@ -10,8 +10,8 @@ import { join } from "node:path";
 import type { ParsedParams } from "@whaleshark/protocol";
 import { onTestFinished, expect, test, vi } from "vite-plus/test";
 import { job, path } from "./forge-runs-test-support.ts";
-import { state, failedRun, failedStatus } from "./watch-test-support.ts";
-import { getWatch } from "./watch-state.ts";
+import { state, failedRun, failedStatus, watchIn } from "./watch-test-support.ts";
+
 import { Directory } from "./directory.ts";
 import { token } from "./forge-test-support.ts";
 import { write } from "./git-test-support.ts";
@@ -132,7 +132,7 @@ test("an initial failure wakes with the verified job tail and preserves link and
     [endpoint + "/logs"]: { status: 200, stdout: "first\nlast " + token },
   });
   expect(await watch()).toMatchObject({ watch: { state: "on", by: "person", pending: 1 } });
-  await vi.waitFor(() => expect(getWatch(db, session)?.wakes).toBe(1), { timeout: 10000 });
+  await vi.waitFor(() => expect(watchIn(db, session)?.wakes).toBe(1), { timeout: 10000 });
   expect(range.mock.calls[0]?.slice(2, 4)).toEqual([-40, 40]);
   const user = (await items()).find((i) => i.kind === "user");
   expect(user).toMatchObject({
@@ -169,15 +169,15 @@ test("a working session queues a single wake which only its own turn releases", 
   const [entry] = await queue();
   expect(entry?.text).toContain("Check failed: publish");
   expect(entry).not.toHaveProperty("from");
-  expect(getWatch(db, session)?.last?.entry).toBe(entry?.id);
+  expect(watchIn(db, session)?.last?.entry).toBe(entry?.id);
   agent.report({ type: "turn-ended", outcome: "done" });
-  await vi.waitFor(() => expect(getWatch(db, session)?.last?.turn).toBeDefined());
+  await vi.waitFor(() => expect(watchIn(db, session)?.last?.turn).toBeDefined());
   expect(await queue()).toHaveLength(0);
   expect((await items()).at(-1)).toMatchObject({ automatic: "watch", automaticId: "42" });
   agent.report({ type: "turn-ended", outcome: "done" });
-  expect(getWatch(db, session)?.last?.turn).toBeUndefined();
+  expect(watchIn(db, session)?.last?.turn).toBeUndefined();
   await handlers["sessions.send"]({ session, text: "try again" }, call);
-  expect(getWatch(db, session)?.wakes).toBe(0);
+  expect(watchIn(db, session)?.wakes).toBe(0);
 });
 test("watch start checks identity, stops on refresh and refuses a closed pull", async () => {
   const { handlers, call, session, gh, responses, watch, refresh, items } = await linked();
@@ -207,7 +207,7 @@ test("the 21st concurrent watch is refused until a paused watch is turned off", 
   const ids = [session];
   for (let i = 1; i <= 20; i++) {
     const id = await start();
-    store.link(id, store.pullRequest(session)!);
+    store.links.savePull(id, store.links.main(session)!, "named");
     ids.push(id);
   }
   gh.answer(none, { ...responses, Watch: { status: 503, json: { message: "busy" } } });
@@ -215,7 +215,7 @@ test("the 21st concurrent watch is refused until a paused watch is turned off", 
   await expect(watch(true, ids[20])).rejects.toMatchObject({ code: "limit_reached" });
   const results = await Promise.all(running);
   expect(results.every((r) => r.watch?.state === "paused")).toBe(true);
-  expect(new Set(ids.slice(0, 20).map((id) => getWatch(db, id)!.offset)).size).toBe(20);
+  expect(new Set(ids.slice(0, 20).map((id) => watchIn(db, id)!.offset)).size).toBe(20);
   await expect(watch(true, ids[20])).rejects.toMatchObject({ code: "limit_reached" });
   await watch(false);
   expect((await watch(true, ids[20])).watch?.state).toBe("paused");
@@ -233,7 +233,7 @@ test("a signed-out pause is kept until the retry, then an immediate merged resul
   expect(gh.calls()).toHaveLength(calls);
   gh.answer(none, { ...responses, Watch: state([], { state: "MERGED" }) });
   clock.advance(1);
-  await vi.waitFor(() => expect(getWatch(db, session)?.stopped).toBe("merged"), { timeout: 10000 });
+  await vi.waitFor(() => expect(watchIn(db, session)?.stopped).toBe("merged"), { timeout: 10000 });
   expect((await items()).filter((i) => i.kind === "notice")).toHaveLength(2);
 });
 test("get reads only Git and storage, including the worktree base when its remote matches", async () => {
@@ -318,7 +318,7 @@ test("an open link follows its original repository until merged on a different b
   expect((await refresh(true)).pullRequest).toEqual(last.pullRequest);
   run("remote", "set-url", "origin", "git@github.com:acme/widget.git");
   run("switch", "-c", "next");
-  gh.answer({ json: [] });
+  gh.answer({ json: [] }, { [pulls + "/42"]: { json: ended } });
   expect((await refresh(true)).pullRequest).toEqual(last.pullRequest);
   expect(directory.seq).toBe(before + 3);
   gh.answer(none, {
@@ -340,16 +340,16 @@ test("a forced burst shares one queued refresh and the interval starts at comple
   gh.release();
   await Promise.all([first, ...rest]);
   expect(logs.filter((line) => line.startsWith("pullRequests.refresh"))).toHaveLength(2);
-  const calls = 6;
+  const calls = 5;
   expect(gh.api()).toHaveLength(calls);
   clock.advance(14999);
   await refresh();
   expect(gh.api()).toHaveLength(calls);
   clock.advance(1);
   await refresh();
-  expect(gh.api()).toHaveLength(calls + 3);
+  expect(gh.api()).toHaveLength(calls + 1);
   await refresh(true);
-  expect(gh.api()).toHaveLength(calls + 6);
+  expect(gh.api()).toHaveLength(calls + 2);
 });
 test("an absent pull request leaves no link and a missing forge reports its error", async () => {
   const { gh, refresh, get, run } = await setup(false);
@@ -454,8 +454,8 @@ test("an existing open draft pull request is reused unchanged", async () => {
   });
   expect(run("status", "--short")).toBe("?? other");
   await wait();
-  expect(gh.api().filter((c) => c.input)).toEqual([]);
-  expect(gh.api().filter((c) => c.args[1] === pulls + "/42")).toHaveLength(1);
+  expect(gh.api().filter((c) => c.input)).toEqual(gh.items());
+  expect(gh.items()).toHaveLength(2);
 });
 test("a pre-commit failure exposes no diagnostic and never pushes or opens", async () => {
   const { publish, logs, remote, gh } = await setup();
@@ -697,7 +697,7 @@ test("a job tail with a multiline given value is scrubbed as one log", async () 
     [endpoint + "/logs"]: { status: 200, stdout: "before\n" + value + "\nafter" },
   });
   await watch();
-  await vi.waitFor(() => expect(getWatch(db, session)?.wakes).toBe(1), { timeout: 10000 });
+  await vi.waitFor(() => expect(watchIn(db, session)?.wakes).toBe(1), { timeout: 10000 });
   const text = (await handlers["sessions.queue"]({ session }, call)).entries[0]!.text;
   expect(text.includes("sample-")).toBe(false);
   expect(text).toContain("> before\n> [secret]\n> [secret]\n> after");
@@ -724,10 +724,10 @@ test("the watch timer skips slow and missed checks, realigns after jumps and cle
   const before = clock.pending;
   gh.answer(none, { ...responses, Watch: state() });
   await watch();
-  const offset = getWatch(db, session)!.offset;
+  const offset = watchIn(db, session)!.offset;
   const due = (offset || 60) * 1000;
   const reads = () => gh.api().filter((c) => c.input.includes("query Watch(")).length;
-  const title = () => store.pullRequest(session)?.pullRequest.title;
+  const title = () => store.links.main(session)?.pullRequest.title;
   const wait = { timeout: 10000 };
   gh.answer(none, { ...responses, Watch: { ...state([], { title: "slow" }), wait: "file" } });
   clock.advance(due - 1);
@@ -767,14 +767,14 @@ test("a queued wake survives a restart, waits for success and drains once in the
   gh.answer(none, { ...responses, Watch: state([failedStatus]) });
   await watch();
   expect(store.session(session)).toMatchObject({ unread: { by: "user" }, snoozedUntil: null });
-  const entry = getWatch(db, session)!.last!.entry!;
+  const entry = watchIn(db, session)!.last!.entry!;
   expect(store.queue(session)).toMatchObject([{ id: entry, watch: "42" }]);
   expect(store.queue(session)[0]).not.toHaveProperty("origin");
   await close();
   const { handlers: after, agent } = restart(h);
   expect((await after["sessions.queue"]({ session }, call)).entries).toMatchObject([{ id: entry }]);
   expect(agent.opened).toHaveLength(0);
-  expect(getWatch(db, session)?.last?.entry).toBe(entry);
+  expect(watchIn(db, session)?.last?.entry).toBe(entry);
   await after["sessions.setMode"]({ session, mode: "accept-edits" }, call);
   await after["sessions.send"]({ session, text: "resume" }, call);
   await vi.waitFor(() => expect(agent.opened[0]?.turns).toEqual(["resume"]));
@@ -782,7 +782,7 @@ test("a queued wake survives a restart, waits for success and drains once in the
   await vi.waitFor(() => expect(agent.opened[0]?.turns).toHaveLength(2));
   expect(agent.opened[0]!.options.mode).toBe("accept-edits");
   expect(store.queue(session)).toHaveLength(0);
-  expect(getWatch(db, session)?.last?.turn).toBeDefined();
+  expect(watchIn(db, session)?.last?.turn).toBeDefined();
   const users = (await after["timeline.fetch"]({ session }, call)).items.filter(
     (i) => i.kind === "user" && i.automatic === "watch",
   );
