@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { readClaudeLimits } from "./claude-code-limits.ts";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -34,6 +35,7 @@ describe("claudeCodeModel", () => {
         supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
       }),
       false,
+      plainText,
     );
     expect(model).toEqual({
       id: "claude-x",
@@ -54,7 +56,7 @@ describe("claudeCodeModel", () => {
   });
 
   test("a default model says so, an empty description is null, and a model with no levels has none", () => {
-    expect(claudeCodeModel(row({ description: "" }), true)).toEqual({
+    expect(claudeCodeModel(row({ description: "" }), true, plainText)).toEqual({
       id: "claude-x",
       name: "Claude X",
       description: null,
@@ -73,7 +75,9 @@ describe("claudeCodeModel", () => {
       "",
       "low",
     ] as ModelInfo["supportedEffortLevels"];
-    expect(claudeCodeModel(row({ supportedEffortLevels: levels }), false).thinkingLevels).toEqual([
+    expect(
+      claudeCodeModel(row({ supportedEffortLevels: levels }), false, plainText).thinkingLevels,
+    ).toEqual([
       { id: "high", name: "High" },
       { id: "ultra", name: "ultra" },
       { id: "low", name: "Low" },
@@ -85,6 +89,7 @@ describe("claudeCodeModel", () => {
     const model = claudeCodeModel(
       row({ supportedEffortLevels: levels as ModelInfo["supportedEffortLevels"] }),
       false,
+      plainText,
     );
     expect(model.thinkingLevels).toHaveLength(maxThinkingLevels);
     expect(agentModelSchema.safeParse(model).success).toBe(true);
@@ -93,7 +98,7 @@ describe("claudeCodeModel", () => {
   test("a long name and description are cut to the protocol's lengths, and control characters in them become spaces", () => {
     const name = "n".repeat(maxModelNameLength + 10);
     const description = "d".repeat(maxModelDescriptionLength + 10);
-    const model = claudeCodeModel(row({ displayName: name, description }), false);
+    const model = claudeCodeModel(row({ displayName: name, description }), false, plainText);
     expect(model).toMatchObject({
       name: cutString(name, maxModelNameLength),
       description: cutString(description, maxModelDescriptionLength),
@@ -103,19 +108,20 @@ describe("claudeCodeModel", () => {
       claudeCodeModel(
         row({ displayName: "Claude\u001b[31m X\u0085", description: "one\ntwo" }),
         false,
+        plainText,
       ),
     ).toMatchObject({ name: "Claude [31m X ", description: "one two" });
   });
 
   test("a value that breaks the id rule is passed on as it is, for the server to drop", () => {
-    const model = claudeCodeModel(row({ value: "has space" }), false);
+    const model = claudeCodeModel(row({ value: "has space" }), false, plainText);
     expect(model.id).toBe("has space");
     expect(agentModelSchema.safeParse(model).success).toBe(false);
   });
 
   test(`at most ${maxModels} rows are read`, () => {
     const list = Array.from({ length: maxModels + 5 }, (_, index) => row({ value: `m${index}` }));
-    const models = claudeCodeModels(list);
+    const models = claudeCodeModels(list, plainText);
     expect(models).toHaveLength(maxModels);
     expect(models.at(-1)?.id).toBe(`m${maxModels - 1}`);
   });
@@ -127,7 +133,9 @@ describe("the default model of a listing", () => {
   const wide = row({ value: "opus[1m]", resolvedModel: "claude-opus-5-5[1m]" });
   const sonnet = row({ value: "sonnet", resolvedModel: "claude-sonnet-5-5" });
   const listed = (...list: ModelInfo[]) =>
-    claudeCodeModels(list).map((model) => `${String(model.id)}${model.default ? " *" : ""}`);
+    claudeCodeModels(list, plainText).map(
+      (model) => `${String(model.id)}${model.default ? " *" : ""}`,
+    );
 
   test("the default entry is left out, and the model it resolves to, or a model listed by that id, is the default, the same context window first", () => {
     expect(listed(pointer("claude-opus-5-5"), opus, sonnet)).toEqual(["opus *", "sonnet"]);
@@ -155,7 +163,7 @@ describe("what Claude Code says is in effect", () => {
     row({ value: "haiku", resolvedModel: "claude-haiku-4-5" }),
   ];
   const listed = (levels: Record<string, string>, model?: string) =>
-    claudeCodeModels(list, { model, levels: new Map(Object.entries(levels)) }).map(
+    claudeCodeModels(list, plainText, { model, levels: new Map(Object.entries(levels)) }).map(
       ({ id, default: isDefault, defaultThinkingLevel }) => [id, isDefault, defaultThinkingLevel],
     );
 
@@ -194,6 +202,7 @@ describe("listClaudeCodeModels", () => {
     const pids: number[] = [];
     const read = (...flags: StandInFlag[]) =>
       readClaudeLimits({
+        clean: plainText,
         program: standIn(standInVersion, ...flags),
         env: { HOME: home, PATH: process.env.PATH ?? "" },
         parent: root,
@@ -230,6 +239,7 @@ describe("listClaudeCodeModels", () => {
     const controller = new AbortController();
     const pids: number[] = [];
     const reading = readClaudeLimits({
+      clean: plainText,
       program: standIn(standInVersion, "mute"),
       env: { HOME: home, PATH: process.env.PATH ?? "" },
       parent: root,
@@ -246,6 +256,7 @@ describe("listClaudeCodeModels", () => {
   function list(signal: AbortSignal, ...flags: StandInFlag[]) {
     const pids: number[] = [];
     const listing = listClaudeCodeModels({
+      clean: plainText,
       program: standIn(standInVersion, ...flags),
       env: { PATH: process.env.PATH ?? "", HOME: home },
       signal,
@@ -260,7 +271,9 @@ describe("listClaudeCodeModels", () => {
     expect(await listing).toEqual(
       standInModels
         .slice(1)
-        .map((info) => claudeCodeModel(info as ModelInfo, info.value === "stand-in-large")),
+        .map((info) =>
+          claudeCodeModel(info as ModelInfo, info.value === "stand-in-large", plainText),
+        ),
     );
     expect(pids).toHaveLength(1);
     expect(isRunning(pids[0] as number)).toBe(false);
@@ -315,6 +328,7 @@ describe("listClaudeCodeModels", () => {
       });`,
     );
     const models = await listClaudeCodeModels({
+      clean: plainText,
       program: { command: process.execPath, args: [script] },
       env: { PATH: process.env.PATH ?? "", HOME: home },
       signal: new AbortController().signal,

@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -4512,6 +4513,7 @@ describe("usage recorded in the session's event order", () => {
 
   function usageMapping(report: (event: AdapterEvent) => void, refusal?: string) {
     return new ClaudeCodeMapping({
+      clean: plainText,
       report,
       init: () => refusal,
       drop: () => {},

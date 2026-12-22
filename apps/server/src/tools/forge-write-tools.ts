@@ -17,11 +17,9 @@ import * as schema from "./forge-write-input.ts";
 import { maxBodyBytes } from "./relay-buffers.ts";
 import { fitText } from "./session-results.ts";
 
-type LinkTarget = Parameters<ForgeTools["create"]>[0];
-type Destination = Omit<LinkTarget, "clean">;
+type Destination = Parameters<ForgeTools["create"]>[0];
 interface Context {
   forge: ForgeTools;
-  clean: LinkTarget["clean"];
   destination: Destination;
   result: ForgeResults;
   sessions: ToolSessions;
@@ -113,30 +111,8 @@ function write<Input extends object>(
             },
           },
         };
-        const clean: LinkTarget["clean"] = (pull) => {
-          const { number, state, head, base, headCommit, checks } = pull;
-          if (unsafe({ number, head, base, headCommit }, scrub)) unavailable();
-          return {
-            number,
-            state,
-            head,
-            base,
-            headCommit,
-            title: Array.from(scrub(pull.title)).slice(0, 300).join(""),
-            url: result.address(pull.url).url ?? null,
-            checks: {
-              ...checks,
-              items: checks.items.map(({ name, state, url, run, job }) => ({
-                name: Array.from(scrub(name)).slice(0, 200).join(""),
-                state,
-                url: result.address(url).url ?? null,
-                ...(run && job && result.exact(run) && result.exact(job) && { run, job }),
-              })),
-            },
-          };
-        };
         const value = await run(
-          { forge, destination, result, sessions, clean, partial: (code) => logDetail?.(code) },
+          { forge, destination, result, sessions, partial: (code) => logDetail?.(code) },
           input,
         );
         signal.throwIfAborted();
@@ -263,7 +239,7 @@ function linkTool(kind: keyof typeof linkWords) {
     "Link " + item,
     `Link this session to ${item} by number in this repository or by url. Earlier links stay.`,
     schema.link,
-    ({ forge, destination, clean }, input) => forge.link({ ...destination, clean }, kind, input),
+    ({ forge, destination }, input) => forge.link(destination, kind, input),
   );
 }
 
@@ -274,7 +250,7 @@ function unlinkTool(kind: keyof typeof linkWords) {
     "Unlink " + item,
     `Remove ${item} from this session's links by number or url. It stays on the forge.`,
     schema.link,
-    ({ forge, destination, clean }, input) => forge.unlink({ ...destination, clean }, kind, input),
+    ({ forge, destination }, input) => forge.unlink(destination, kind, input),
   );
 }
 
@@ -286,21 +262,18 @@ export const forgeWriteTools = [
     "Create a pull request",
     "Open or reuse a pull request for the already pushed current branch. Draft defaults to false.",
     schema.create,
-    async ({ forge, destination, result, clean }, { title, body, base, draft = false }) => {
+    async ({ forge, destination, result }, { title, body, base, draft = false }) => {
       if (
         !result.exact(destination.tool.checkout.branch) &&
         destination.tool.checkout.branch !== null
       )
         unavailable();
-      const { number, url, created } = await forge.create(
-        { ...destination, clean },
-        {
-          title: title.trim(),
-          body,
-          base,
-          draft,
-        },
-      );
+      const { number, url, created } = await forge.create(destination, {
+        title: title.trim(),
+        body,
+        base,
+        draft,
+      });
       const value = { number, url: result.address(url).url, created };
       return encodedBytes(value) <= maxResultBytes ? value : { number, created };
     },

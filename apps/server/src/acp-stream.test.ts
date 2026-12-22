@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { RequestError } from "@agentclientprotocol/sdk";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import {
@@ -40,6 +41,7 @@ function harness(options: Partial<AcpLinkOptions> = {}): Harness {
     link: undefined as unknown as AcpLink,
   };
   made.link = new AcpLink({
+    clean: plainText,
     write: (text, written) => {
       made.written.push(text);
       written("written");

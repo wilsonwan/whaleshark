@@ -5,14 +5,14 @@ import type { AdapterOpenOptions, CheckOptions } from "./adapter.ts";
 import type { CodexOptions } from "./codex.ts";
 import { isolatedCodex, requestTimeoutMs } from "./codex-models.ts";
 import { isFields, type Fields } from "./codex-rpc.ts";
-import { cutString } from "./item-size.ts";
+import type { TextCleaner } from "./clean-text.ts";
 import type { SessionClock } from "./timeline.ts";
 import { resolveReset } from "./usage/continuations.ts";
 import { nextLimitObservation, normaliseLimits } from "./usage/limits.ts";
 
-function display(value: unknown) {
+function display(value: unknown, clean: TextCleaner) {
   return typeof value === "string" && value.trim()
-    ? structuredClone(cutString(value, maxLimitText).replace(/\p{Cc}/gu, " "))
+    ? structuredClone(clean.line(value, maxLimitText))
     : null;
 }
 
@@ -20,12 +20,12 @@ function count(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-function windowsOf(snapshot: Fields, fallback = "codex") {
+function windowsOf(snapshot: Fields, clean: TextCleaner, fallback = "codex") {
   const key = snapshot.limitId ?? fallback;
   if (typeof key !== "string" || !key) return [];
   const suffix =
     key === "codex" ? "" : "-" + createHash("sha256").update(key, "utf16le").digest("base64url");
-  const scope = display(snapshot.limitName) ?? (suffix ? display(key) : null);
+  const scope = display(snapshot.limitName, clean) ?? (suffix ? display(key, clean) : null);
   const windows: LimitWindow[] = [];
   for (const kind of ["primary", "secondary"] as const) {
     const data = snapshot[kind];
@@ -53,7 +53,7 @@ function windowsOf(snapshot: Fields, fallback = "codex") {
   return windows;
 }
 
-export function codexLimits(reply: unknown): Limits {
+export function codexLimits(reply: unknown, clean: TextCleaner): Limits {
   if (
     !isFields(reply) ||
     !isFields(reply.rateLimits) ||
@@ -61,10 +61,10 @@ export function codexLimits(reply: unknown): Limits {
   )
     throw new Error("Codex returned an unreadable plan");
   const windows = new Map<string, LimitWindow>();
-  let plan = display(reply.rateLimits.planType);
+  let plan = display(reply.rateLimits.planType, clean);
   function include(snapshot: Fields, key?: string) {
-    plan ??= display(snapshot.planType);
-    for (const window of windowsOf(snapshot, key)) {
+    plan ??= display(snapshot.planType, clean);
+    for (const window of windowsOf(snapshot, clean, key)) {
       if (windows.size === maxLimitWindows) break;
       if (!windows.has(window.id)) windows.set(window.id, window);
     }
@@ -119,7 +119,7 @@ export function codexAccount(locate: CodexOptions["locate"], clock: SessionClock
         if (
           !isFields(status) ||
           planAccount(email, status.accountId).account?.key !== accountKey ||
-          !codexLimits(status).banked
+          !codexLimits(status, check.clean).banked
         )
           throw new Error("The reset is no longer available for this account.");
       }
@@ -146,7 +146,7 @@ export function codexAccount(locate: CodexOptions["locate"], clock: SessionClock
       }).catch(() => {
         throw new Error("Codex could not read the plan limits");
       });
-      return { ...codexLimits(reply), observed, ...(account && { account }) };
+      return { ...codexLimits(reply, check.clean), observed, ...(account && { account }) };
     },
     async spendReset(check: CheckOptions, accountKey?: string) {
       const { reply } = await request(
@@ -180,19 +180,22 @@ function fill(window: LimitWindow, previous?: LimitWindow): LimitWindow {
 
 export class CodexLimits {
   #clock: SessionClock;
-  #sink: Pick<AdapterOpenOptions, "report" | "latestLimits">;
+  #sink: Pick<AdapterOpenOptions, "report" | "latestLimits" | "clean">;
   #pending = new Map<string, { window: LimitWindow; order: number; published?: LimitWindow }>();
   #timer?: unknown;
   #next = 0;
 
-  constructor(clock: SessionClock, sink: Pick<AdapterOpenOptions, "report" | "latestLimits">) {
+  constructor(
+    clock: SessionClock,
+    sink: Pick<AdapterOpenOptions, "report" | "latestLimits" | "clean">,
+  ) {
     this.#clock = clock;
     this.#sink = sink;
   }
 
   update(params: unknown) {
     if (!isFields(params) || !isFields(params.rateLimits)) return;
-    const windows = windowsOf(params.rateLimits);
+    const windows = windowsOf(params.rateLimits, this.#sink.clean);
     if (!windows.length) return;
     const latest = this.#sink.latestLimits?.();
     for (const window of windows) {
@@ -207,7 +210,7 @@ export class CodexLimits {
     }
     if (this.#timer !== undefined) return;
     const delay = this.#next - this.#clock.now();
-    if (delay <= 0) this.#flush(display(params.rateLimits.planType));
+    if (delay <= 0) this.#flush(display(params.rateLimits.planType, this.#sink.clean));
     else this.#timer = this.#clock.setTimeout(() => this.#flush(null), delay);
   }
 

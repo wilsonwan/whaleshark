@@ -88,8 +88,6 @@ import {
   toolFailure,
   toolOptions,
 } from "./claude-code-tools.ts";
-import { cutString } from "./item-size.ts";
-import { quote } from "./log.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
 export interface ClaudeCodeProgram {
@@ -228,11 +226,11 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       if (!program) throw new Error(notInstalledText);
       return claudeCodePullRequest(program, request, clock);
     },
-    async readLimits({ env, signal }) {
+    async readLimits({ env, signal, clean }) {
       const program = options.locate(env);
       if (!program) throw new Error(notInstalledText);
       const [limits, credits] = await Promise.all([
-        readClaudeLimits({ program, env, signal, processes: noRecorder, clock }),
+        readClaudeLimits({ program, env, clean, signal, processes: noRecorder, clock }),
         resets
           ? installedVersion(program, env, signal).then((version) =>
               resets.read(env, signal, version),
@@ -259,10 +257,10 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       return claudeCodeBranchName(program, request, clock);
     },
     defaultModelAlias: defaultModelValue,
-    async listModels({ env, signal }) {
+    async listModels({ env, signal, clean }) {
       const program = options.locate(env);
       if (program === undefined) throw new Error(notInstalledText);
-      return listClaudeCodeModels({ program, env, signal, processes: noRecorder, clock });
+      return listClaudeCodeModels({ clean, program, env, signal, processes: noRecorder, clock });
     },
     permissionModes: [
       { mode: "ask", enforcedBy: "agent" },
@@ -413,6 +411,7 @@ class ClaudeCodeSession implements AdapterSession {
       open.latestLimits,
     );
     this.#mapping = new ClaudeCodeMapping({
+      clean: open.clean,
       clock,
       inTurn: () => this.#turnRunning,
       limitMessage: (message) => {
@@ -480,6 +479,7 @@ class ClaudeCodeSession implements AdapterSession {
       read: () => this.#query.getContextUsage({ detail: "summary" }),
       alive: () => this.#alive(),
       report: (used, limit) => this.#report({ type: "context", used, limit }),
+      quote: (text) => open.clean.quote(this.#output.scrub(text), 200),
       log: (line) => open.log(`${this.#output.scrub(line)}, in session ${open.sessionId}`),
       clock,
     });
@@ -571,11 +571,11 @@ class ClaudeCodeSession implements AdapterSession {
     fast?: boolean,
   ): Promise<ModelSwitch> {
     const target = model === null ? "its default model" : `the model ${model}`;
-    if (!this.#alive()) return switchFailure(target, undefined, false);
+    if (!this.#alive()) return switchFailure(target, undefined, false, this.#open.clean);
     try {
       await this.#useModel(model);
     } catch (error) {
-      return switchFailure(target, error, this.#alive());
+      return switchFailure(target, error, this.#alive(), this.#open.clean);
     }
     try {
       await this.#query.applyFlagSettings({
@@ -587,7 +587,7 @@ class ClaudeCodeSession implements AdapterSession {
       const saved = thinkingLevel === null ? await savedEffort(this.#query) : undefined;
       if (saved) await this.#query.applyFlagSettings({ effortLevel: saved as EffortLevel });
     } catch (error) {
-      const failure = switchFailure(target, error, this.#alive());
+      const failure = switchFailure(target, error, this.#alive(), this.#open.clean);
       await this.#restoreModel();
       return failure;
     }
@@ -683,7 +683,7 @@ class ClaudeCodeSession implements AdapterSession {
         result = { ok: false, error };
       }
     }
-    const outcome = switchOutcome(mode, result, this.#alive());
+    const outcome = switchOutcome(mode, result, this.#alive(), this.#open.clean);
     if (outcome.outcome === "switched") this.#mode = mode;
     return outcome;
   }
@@ -694,7 +694,7 @@ class ClaudeCodeSession implements AdapterSession {
 
   #log(what: string, error: unknown): void {
     this.#open.log(
-      `${what} in session ${this.#open.sessionId}: ${quote(this.#output.scrub(describe(error)), 200)}`,
+      `${what} in session ${this.#open.sessionId}: ${this.#open.clean.quote(this.#output.scrub(describe(error)), 200)}`,
     );
   }
 
@@ -708,10 +708,13 @@ class ClaudeCodeSession implements AdapterSession {
     }
     let described: ReturnType<typeof describeCall>;
     try {
-      described = describeCall(toolName, input, options, {
-        folder: this.#open.folder,
-        exists: existsSync,
-      });
+      described = describeCall(
+        toolName,
+        input,
+        options,
+        { folder: this.#open.folder, exists: existsSync },
+        this.#open.clean,
+      );
     } catch (error) {
       this.#log("Cannot describe a call of Claude Code", error);
       return Promise.reject(toError(error));
@@ -748,7 +751,7 @@ class ClaudeCodeSession implements AdapterSession {
 
   #init(version: string, reported: unknown, details: InitDetails): string | undefined {
     this.#open.log(
-      `Claude Code in session ${this.#open.sessionId} reports version ${quote(version, 40)}`,
+      `Claude Code in session ${this.#open.sessionId} reports version ${this.#open.clean.quote(version, 40)}`,
     );
     this.#turnEndHeldForSteer = undefined;
     const capabilities = details.capabilities;
@@ -768,7 +771,7 @@ class ClaudeCodeSession implements AdapterSession {
         },
       );
     }
-    const text = modeMismatch(this.#mode, reported);
+    const text = modeMismatch(this.#mode, reported, this.#open.clean);
     if (text === undefined) {
       if (!this.#cancelsQueued) this.#dropSteers();
       for (const write of this.#steersAwaitingInit.splice(0)) write();
@@ -809,7 +812,7 @@ class ClaudeCodeSession implements AdapterSession {
     if (!Array.isArray(list)) return this.#drop("a list of commands that is not a list");
     this.#report({
       type: "commands",
-      commands: claudeCodeCommands(list as unknown[], this.#terminalCommandNames),
+      commands: claudeCodeCommands(list as unknown[], this.#terminalCommandNames, this.#open.clean),
     });
   }
 
@@ -942,9 +945,9 @@ class ClaudeCodeSession implements AdapterSession {
 
   #queryFailed(error: unknown): void {
     if (this.#exit !== undefined || this.#closed) return;
-    const message = cutString(this.#output.scrub(describe(error)), maxErrorLength);
+    const message = this.#open.clean.cut(this.#output.scrub(describe(error)), maxErrorLength);
     this.#open.log(
-      `Claude Code in session ${this.#open.sessionId} ended its stream: ${quote(message, 200)}`,
+      `Claude Code in session ${this.#open.sessionId} ended its stream: ${this.#open.clean.quote(message, 200)}`,
     );
     if (this.#turnRunning) this.#report({ type: "turn-ended", outcome: "failed", error: message });
   }

@@ -3,7 +3,6 @@ import type { ReadableStream as NodeStream } from "node:stream/web";
 import { GivenSecrets } from "./given-secrets.ts";
 import { LineSplitter } from "./agent-process.ts";
 import type { AdapterOpenOptions, AdapterEvent } from "./adapter.ts";
-import { cutString } from "./item-size.ts";
 import type { SessionClock } from "./timeline.ts";
 import { readBody } from "./tools/endpoint.ts";
 
@@ -48,7 +47,7 @@ export class OpenCodeHttp {
   readonly #origin: string;
   readonly #authorization: string;
   readonly #clock: SessionClock;
-  readonly #open: Pick<AdapterOpenOptions, "rawLog" | "drop" | "report">;
+  readonly #open: Pick<AdapterOpenOptions, "rawLog" | "drop" | "report" | "clean">;
   readonly #closed = new AbortController();
   readonly #password: string;
   #token?: string;
@@ -128,7 +127,7 @@ export class OpenCodeHttp {
   constructor(
     origin: string,
     password: string,
-    open: Pick<AdapterOpenOptions, "rawLog" | "drop" | "report">,
+    open: Pick<AdapterOpenOptions, "rawLog" | "drop" | "report" | "clean">,
     clock: SessionClock,
   ) {
     this.#origin = origin;
@@ -384,7 +383,7 @@ export class OpenCodeHttp {
             fields(value) &&
             typeof value.message === "string" &&
             value.message.trim()
-            ? cutString(value.message, 2000)
+            ? this.#open.clean.cut(value.message, 2000)
             : "OpenCode reported an error.",
           response.status,
         );

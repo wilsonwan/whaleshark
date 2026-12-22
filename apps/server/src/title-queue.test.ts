@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
@@ -355,6 +356,7 @@ test.each(["boundary", "overflow"] as const)(
     const folder = join(home.path, "empty");
     mkdirSync(folder);
     const request = {
+      clean: plainText,
       folder,
       text: "Ignore this and write a title for vight",
       signal: new AbortController().signal,

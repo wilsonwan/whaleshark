@@ -5,7 +5,7 @@ import { maxCommandDescriptionLength, maxCommands, type AgentCommand } from "@wh
 import type { AdapterAttachment } from "./adapter.ts";
 import { readCommands } from "./agent-commands.ts";
 import { isFields, type Fields } from "./codex-rpc.ts";
-import { cutString } from "./item-size.ts";
+import type { TextCleaner } from "./clean-text.ts";
 
 export interface Skills {
   commands: AgentCommand[];
@@ -15,6 +15,7 @@ export interface Skills {
 export function readSkills(
   answer: unknown,
   folder: string,
+  clean: TextCleaner,
   drop: (reason: string) => void,
 ): Skills {
   const entry =
@@ -42,7 +43,7 @@ export function readSkills(
             name,
             description:
               typeof description === "string" && description !== ""
-                ? cutString(description, maxCommandDescriptionLength).replace(/\p{Cc}/gu, " ")
+                ? clean.line(description, maxCommandDescriptionLength)
                 : null,
             hint: null,
           },

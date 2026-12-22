@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { randomBytes } from "node:crypto";
 import { expect, test, vi } from "vite-plus/test";
 import { AcpTools } from "./acp-tools.ts";
@@ -35,6 +36,7 @@ function setup(hooks = toolsHooks) {
   expect(tools.servers(true)).toHaveLength(1);
   const events: AdapterEvent[] = [];
   const sink = {
+    clean: plainText,
     name: hooks.name,
     report: (event: AdapterEvent) => events.push(event),
     log: vi.fn(),

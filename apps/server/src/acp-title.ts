@@ -47,6 +47,7 @@ export function titleOperation(
     const useDefault = options.model !== undefined && level === null;
     const selection = new AcpModels(
       { ...hooks, defaults: undefined, ...(useDefault && { sessionModelDefaults: true }) },
+      options.clean,
       () => {},
     );
     let active: string | undefined;
@@ -63,7 +64,7 @@ export function titleOperation(
       if (params.sessionId !== active) return true;
       if (update.sessionUpdate === "config_option_update") {
         if (prompting) {
-          const current = modelOptions(update);
+          const current = modelOptions(update, options.clean);
           return (
             !current?.ambiguous &&
             current?.current?.id === model &&
@@ -114,7 +115,7 @@ export function titleOperation(
         const reply = await ask("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
         prompting = false;
         if (!isObject(reply) || reply.stopReason !== "end_turn") throw new Error();
-        return result;
+        return options.clean.whole(result, { cut: !remaining });
       },
       { setup, folder: options.folder, processes: options.processes, onUpdate },
     );

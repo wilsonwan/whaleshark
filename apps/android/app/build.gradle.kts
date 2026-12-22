@@ -249,11 +249,19 @@ dependencies {
 val examples =
     project(":protocol").layout.buildDirectory.dir("generated/testResources/protocolExamples")
 
+val hiddenCharacterRule =
+    providers
+        .fileContents(rootProject.layout.projectDirectory.file("../../packages/protocol/README.md"))
+        .asText
+        .map { text ->
+            text.lines().single {
+                it.contains("each bidirectional control and zero-width character")
+            }
+        }
+
 tasks.withType<Test>().configureEach {
     inputs.files(robolectricAndroidAll)
-    inputs
-        .file(rootProject.file("../../packages/protocol/README.md"))
-        .withPathSensitivity(PathSensitivity.NONE)
+    systemProperty("whaleshark.hiddenCharacterRule", hiddenCharacterRule.get())
     inputs
         .files(
             rootProject.fileTree(rootProject.layout.projectDirectory) {

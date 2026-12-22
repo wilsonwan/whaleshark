@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
@@ -15,6 +16,7 @@ test("a retry notification rejects the title even when a result follows", async 
   const adapter = claudeCodeAdapter({ locate: () => standIn(standInVersion, "title-retry") });
   await expect(
     adapter.title?.({
+      clean: plainText,
       text: "First",
       folder: home.path,
       env: { HOME: home.path, PATH: process.env.PATH ?? "" },
@@ -34,6 +36,7 @@ test("Claude Code checks the title choice before a single isolated prompt", asyn
   const starts = vi.spyOn(processes, "add");
   const write = (model: string) =>
     adapter.title!({
+      clean: plainText,
       text: "First",
       model,
       thinkingLevel: "medium",
@@ -70,6 +73,7 @@ test("Claude Code validates and cleans a piece in one private process", async ({
   const starts = vi.spyOn(processes, "add");
   expect(
     await adapter.cleanUp!({
+      clean: plainText,
       text: "try vight now",
       model: "stand-in-large",
       thinkingLevel: "low",
@@ -109,6 +113,7 @@ test("a missing program fails the title without an agent check", async () => {
   });
   await expect(
     adapter.title?.({
+      clean: plainText,
       text: "First",
       folder: "/nonexistent",
       env: {},
@@ -127,6 +132,7 @@ test("a branch name is the answer to the given instructions, as it is", async ({
   const adapter = claudeCodeAdapter({ locate: () => standIn(standInVersion, "title-normal") });
   expect(
     await adapter.branchName?.({
+      clean: plainText,
       text: "First",
       instructions: "Name the task described in a branch",
       folder: home.path,

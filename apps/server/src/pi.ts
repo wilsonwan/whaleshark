@@ -6,7 +6,6 @@ import { listPiModels, piDefaults } from "./pi-models.ts";
 import type { AgentAdapter, AdapterOpenOptions, AdapterSession } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { killGraceMs, killProcessGroup, startAgentProcess } from "./agent-process.ts";
-import { quote } from "./log.ts";
 import { PiConversation } from "./pi-conversation.ts";
 import { checkPi, installedPi, piArguments, piVersion, type PiProgram } from "./pi-program.ts";
 import { PiLines } from "./pi-rpc.ts";
@@ -81,7 +80,7 @@ export function piAdapter(
       if (checked.state !== "ready") throw new Error(checked.message);
       const { program, version } = checked;
       open.log(
-        `Starting Pi ${version} at ${quote(program.command, 1024)} for session ${open.sessionId}`,
+        `Starting Pi ${version} at ${open.clean.quote(program.command, 1024)} for session ${open.sessionId}`,
       );
       return startPi(open, program, clock);
     },
@@ -138,7 +137,13 @@ async function startPi(
     process.stdin,
     clock,
     () => void close(),
-    (model) => piDefaults(program, { env: open.env, signal: controller.signal }, clock, model),
+    (model) =>
+      piDefaults(
+        program,
+        { env: open.env, clean: open.clean, signal: controller.signal },
+        clock,
+        model,
+      ),
     tools && {
       output: output!,
       release: tools.release,

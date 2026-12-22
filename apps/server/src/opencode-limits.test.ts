@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
@@ -132,7 +133,11 @@ test.each(["exact", "stdout", "stderr", "fail", "malformed"])(
   async (scenario) => {
     const { adapter, env } = setup(scenario);
     reply(scenario === "malformed" ? { budgets: "private" } : plan);
-    const result = adapter.readLimits!({ env, signal: new AbortController().signal });
+    const result = adapter.readLimits!({
+      clean: plainText,
+      env,
+      signal: new AbortController().signal,
+    });
     if (scenario === "exact") await expect(result).resolves.toMatchObject({ plan: "OpenCode Go" });
     else await expect(result).rejects.toThrow("OpenCode could not read the plan limits.");
     cleaned();
@@ -142,20 +147,20 @@ test.each(["exact", "stdout", "stderr", "fail", "malformed"])(
 test("a descendant without inherited pipes ends before the read settles", async () => {
   reply(plan);
   const { adapter, env } = setup("orphan");
-  await adapter.readLimits!({ env, signal: new AbortController().signal });
+  await adapter.readLimits!({ clean: plainText, env, signal: new AbortController().signal });
   expect(reads()[0].descendant).toBeGreaterThan(1);
   cleaned();
 });
 
 test("abort before launch and spawn failure give a safe diagnostic", async () => {
   const { adapter, env } = setup();
-  await expect(adapter.readLimits!({ env, signal: AbortSignal.abort() })).rejects.toThrow(
-    /^OpenCode /,
-  );
+  await expect(
+    adapter.readLimits!({ clean: plainText, env, signal: AbortSignal.abort() }),
+  ).rejects.toThrow(/^OpenCode /);
   for (const program of [undefined, { command: join(home, "private"), args: [] }]) {
     const missing = openCodeAdapter({ locate: () => program });
     await expect(
-      missing.readLimits!({ env, signal: new AbortController().signal }),
+      missing.readLimits!({ clean: plainText, env, signal: new AbortController().signal }),
     ).rejects.toThrow(/^OpenCode (?!.*private)/);
   }
   expect(existsSync(join(home, "limit-reads"))).toBe(false);

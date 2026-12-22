@@ -1,3 +1,4 @@
+import { plainText } from "../apps/server/src/clean-text.ts";
 import { modelOptions } from "../apps/server/src/acp-models.ts";
 import { reportFailure } from "./check-failure.ts";
 import { lstat } from "node:fs/promises";
@@ -369,7 +370,7 @@ function copilotSession(entries: readonly AcpLogged[], mode: PermissionMode = "a
       )
         safe = false;
       if (method === "session/set_config_option") {
-        const state = modelOptions(settings);
+        const state = modelOptions(settings, plainText);
         if (
           state &&
           (params.configId === state.modelId ||

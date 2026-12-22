@@ -786,7 +786,7 @@ describe("usage and limits on one server", () => {
   });
 
   test.each([
-    { script: "usage idle", state: "error", input: 20, cost: 6 },
+    { script: "usage idle", state: "error", input: 31, cost: 6 },
     { script: "usage cost", state: "error", input: 0, cost: 250000 },
   ])("$script keeps the last figures before settlement", async ({ script, state, input, cost }) => {
     const { client, session } = await conversation();

@@ -1,5 +1,6 @@
 import type {
   AgentVariable,
+  LinksSummary,
   SessionEntity,
   PullRequestSummary,
   SessionHold,
@@ -84,6 +85,8 @@ interface SessionFields {
   hold: SessionHold | null;
   worktree: { branch: string; state: WorktreeState } | null;
   pullRequest: PullRequestSummary | null;
+  /** Absent when its server keeps only one pull request for a session. */
+  links?: LinksSummary;
 }
 
 export type Session = SessionFields &

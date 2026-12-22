@@ -1,5 +1,5 @@
 import type { Result, SessionPullLink } from "@whaleshark/protocol";
-import type { ItemReading, PullRequest } from "./forge.ts";
+import type { ItemReading } from "./forge.ts";
 import {
   inOrder,
   isReady,
@@ -26,14 +26,13 @@ export function newPull(
   { forge, repository, linkedBy, linkedAt }: Origin,
   { pull, details }: Extract<ItemReading, { kind: "pullRequest" }>,
   checkedAt: number,
-  clean: (pull: PullRequest) => PullRequest = (pull) => pull,
 ): NewPullLink {
   return {
     forge,
     repository,
     linkedAt,
     details,
-    pullRequest: { ...clean(pull), linkedBy, checkedAt },
+    pullRequest: { ...pull, linkedBy, checkedAt },
   };
 }
 

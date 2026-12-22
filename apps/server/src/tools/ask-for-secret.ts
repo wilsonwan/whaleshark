@@ -24,9 +24,5 @@ export const askForSecret = defineTool({
   askFirst: false,
   needsTurn: true,
   run: ({ session, input, sessions, signal }) =>
-    sessions.askForSecret(
-      session,
-      { label: input.label.replace(/\p{Cc}/gu, " "), reason: input.reason ?? null },
-      signal,
-    ),
+    sessions.askForSecret(session, { label: input.label, reason: input.reason ?? null }, signal),
 });

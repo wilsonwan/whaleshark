@@ -6,7 +6,7 @@ import { Writable } from "node:stream";
 import { expect, test, vi } from "vite-plus/test";
 import { runAndroidChecks } from "./android-ci.ts";
 
-test("the Android check caches downloads, Gradle build cache and transforms while release stays uncached", () => {
+test("the Android check caches downloads, Gradle build cache and transforms while a real release stays uncached", () => {
   const ci = readFileSync(".github/workflows/check.yml", "utf8");
   const job = ci.split("\n  android:\n")[1].split("\n  release-dry-run:")[0];
   const restores = job.split("actions/cache/restore@");

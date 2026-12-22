@@ -1,29 +1,52 @@
 package io.github.wilsonwan.whaleshark
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight.Companion.Medium
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
-import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import io.github.wilsonwan.whaleshark.theme.pageTitle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -57,6 +80,9 @@ internal class StartSetting(
         save(true)
     }
 
+    /** Where the person is, or null until they went on from the first thing left to do. */
+    var step by mutableStateOf<StartStep?>(null)
+
     /** True once the page showed in this process, so that a first project does not end it. */
     var showing by mutableStateOf(false)
 
@@ -73,6 +99,7 @@ internal class StartSetting(
     fun reopen() {
         backToSessions = true
         showing = true
+        step = StartStep.CONNECT
         finished = false
         save(false)
     }
@@ -84,6 +111,13 @@ internal class StartSetting(
     private companion object {
         const val FINISHED = "finished"
     }
+}
+
+internal enum class StartStep {
+    CONNECT,
+    AGENTS,
+    PROJECT,
+    NOTIFICATIONS,
 }
 
 internal val LocalStart = staticCompositionLocalOf { StartSetting() }
@@ -109,11 +143,24 @@ internal fun showsGettingStarted(machines: List<Machine>): Boolean {
     return shows
 }
 
+/** What the choice about notifications needs to know, and what it does. */
+internal class StartNotices(
+    val allowed: Boolean,
+    /** False once Android no longer shows its question. */
+    val askable: Boolean,
+    val background: Boolean,
+    /** Samsung phones have lists of sleeping apps that Android does not tell about. */
+    val samsung: Boolean,
+    val ask: () -> Unit,
+    val allowBackground: () -> Unit,
+    val done: () -> Unit,
+)
+
 @Composable
 internal fun GettingStarted(
     machines: List<Machine>,
-    add: () -> Unit,
-    scan: () -> Unit,
+    notices: StartNotices?,
+    whole: Boolean,
     open: (page: String, connection: String?) -> Unit,
 ) {
     val setting = LocalStart.current
@@ -127,88 +174,250 @@ internal fun GettingStarted(
             ?.let(::readyFirst)
     val projects = machine?.let { key(it.entry.id) { it.projectNames() } }.orEmpty()
     val ready = listed.orEmpty().any { it.state == AgentState.READY }
-    Column(
-        Modifier.fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(vertical = 16.dp)
-            .testTag("getting-started")
-    ) {
-        Text(
-            "Getting started",
-            Modifier.padding(horizontal = 20.dp).semantics { heading() },
-            style = MaterialTheme.typography.headlineSmall,
-        )
-        Text(
-            "Three steps, and the agents on your computer are ready to take work from this phone.",
-            Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Step(1, "Add a connection", machine != null, machine?.let { "${it.name} is added" }) {
-            Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(8.dp)) {
-                Action("Add a connection", "start-add", look = Look.FILLED, onClick = add)
-                Action("Scan a code", "start-scan", onClick = scan)
-            }
-        }
-        Step(
-            2,
-            "Agents",
-            ready,
-            listed
-                ?.filter { it.state == AgentState.READY }
-                ?.joinToString { it.displayName }
-                ?.let {
-                    "Ready: $it"
+    val step = if (machine == null) StartStep.CONNECT else setting.step ?: StartStep.AGENTS
+    LaunchedEffect(machine == null) { if (machine == null) setting.step = null }
+    var missing by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(step, projects.isEmpty()) {
+        if (missing && step == StartStep.PROJECT && projects.isNotEmpty())
+            setting.step = StartStep.NOTIFICATIONS
+        missing = step == StartStep.PROJECT && projects.isEmpty()
+    }
+    fun go(by: Int) {
+        setting.step = StartStep.entries[step.ordinal + by]
+    }
+    BackHandler(whole && step != StartStep.CONNECT) { go(-1) }
+    val shown = machine?.entry?.id
+    when (step) {
+        StartStep.CONNECT ->
+            StepPage(
+                step,
+                "Connect your computer",
+                machine?.let { AnnotatedString("${it.name} is added.") }
+                    ?: buildAnnotatedString {
+                        append("On your computer, open Whaleshark, go to Settings and choose ")
+                        withStyle(
+                            SpanStyle(MaterialTheme.colorScheme.onSurface, fontWeight = Medium)
+                        ) {
+                            append("Pair Android device")
+                        }
+                        append(". Then scan the code it shows.")
+                    },
+                {
+                    if (machine == null)
+                        MainAction("Scan the code", "start-scan", LineIcons.scanLine) {
+                            open("scan", null)
+                        }
+                    else MainAction("Continue", "start-next") { go(1) }
                 },
-            open = machine != null,
-        ) {
-            when {
-                machine == null -> Unit
-                connection == null -> Line("Connect to ${machine.name} to see its agents.")
-                listed == null -> Line("Checking…")
-                listed.isEmpty() -> Line("No agents on ${machine.name}.")
-                else -> for (agent in listed) AgentLine(agent) { open("agents", machine.entry.id) }
+                {
+                    if (machine == null)
+                        QuietAction("Enter it by hand", "start-add") { open("add", null) }
+                    else QuietAction("Add another", "start-add") { open("add", null) }
+                },
+            )
+        StartStep.AGENTS ->
+            StepPage(
+                step,
+                "Check your agents",
+                AnnotatedString(
+                    when {
+                        connection == null -> "Connect to ${machine?.name} to see its agents."
+                        listed == null -> "Checking…"
+                        listed.isEmpty() -> "No agents on ${machine.name}."
+                        ready ->
+                            "These are on ${machine.name}. One that is ready is enough to start."
+                        else -> "Set up one of these on ${machine.name} to start."
+                    }
+                ),
+                {
+                    if (connection == null)
+                        MainAction("Open the connection", "start-connection") {
+                            open("connection", shown)
+                        }
+                    else MainAction("Continue", "start-next", enabled = ready) { go(1) }
+                },
+            ) {
+                for (agent in listed.orEmpty()) AgentLine(agent) { open("agents", shown) }
+                if (connection != null)
+                    Action("Default for new sessions", "start-default", look = Look.TONAL) {
+                        open("new-sessions", shown)
+                    }
             }
-            if (connection != null)
-                NavRow("Default for new sessions", "start-default", LineIcons.squarePen) {
-                    open("new-sessions", machine.entry.id)
-                }
-        }
-        Step(
-            3,
-            "First project",
-            projects.isNotEmpty(),
-            projects.firstOrNull(),
-            open = connection != null,
-        ) {
-            Action("Add a project", "start-project", look = Look.FILLED) {
-                open("projects", machine?.entry?.id)
+        StartStep.PROJECT ->
+            StepPage(
+                step,
+                "Add your first project",
+                AnnotatedString(
+                    projects.firstOrNull()?.let { "${it.oneLine()} is added." }
+                        ?: "Choose a folder on ${machine?.name}. Agents work in it when you start a session."
+                ),
+                {
+                    if (projects.isEmpty())
+                        MainAction("Add a project", "start-project", LineIcons.folder) {
+                            open("projects", shown)
+                        }
+                    else MainAction("Continue", "start-next") { go(1) }
+                },
+            )
+        StartStep.NOTIFICATIONS -> {
+            fun finish() {
+                notices?.done?.invoke()
+                setting.finish()
             }
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
-            Arrangement.spacedBy(8.dp),
-        ) {
-            Action("Set up later", "start-later", onClick = setting::finish)
-            Spacer(Modifier.weight(1f))
-            Action(
-                "Start",
-                "start-done",
-                enabled = ready && projects.isNotEmpty(),
-                look = Look.FILLED,
-                onClick = setting::finish,
+            val asks = notices != null && !notices.allowed && notices.askable
+            val background = notices != null && notices.allowed && !notices.background
+            StepPage(
+                step,
+                "Know when an agent needs you",
+                AnnotatedString(
+                    when {
+                        asks ->
+                            "Whaleshark can tell you when a session needs you or finishes, while the app is closed."
+                        background ->
+                            "Allow background use too. Without it, Android may cut the connection while the phone is idle, and notifications come late or not at all."
+                        notices?.allowed == false ->
+                            "Notifications are off. You can turn them on in Settings, under Notifications."
+                        notices?.samsung == true ->
+                            "Notifications are on. This phone may still put the app to sleep. Settings, under Notifications, tells you how to stop that."
+                        else -> "Notifications are on. You can change this in Settings."
+                    }
+                ),
+                {
+                    when {
+                        asks ->
+                            MainAction("Allow notifications", "start-notify", LineIcons.bell) {
+                                notices.ask()
+                            }
+                        background ->
+                            MainAction("Allow background use", "start-background") {
+                                notices.allowBackground()
+                            }
+                        else -> MainAction("Start", "start-done", onClick = ::finish)
+                    }
+                },
+                { if (asks || background) QuietAction("Not now", "start-done", ::finish) },
+                later = false,
             )
         }
     }
 }
 
 @Composable
-private fun Line(text: String) =
-    Text(
+private fun MainAction(
+    text: String,
+    tag: String,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) =
+    Action(
         text,
-        Modifier.padding(vertical = 4.dp),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.bodyMedium,
+        tag,
+        Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        enabled = enabled,
+        look = Look.FILLED,
+        icon = icon,
+        onClick = onClick,
     )
+
+@Composable
+private fun QuietAction(text: String, tag: String, onClick: () -> Unit) =
+    TextButton(
+        onClick,
+        Modifier.heightIn(min = touchTarget).testTag(tag),
+        colors =
+            ButtonDefaults.textButtonColors(
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            ),
+    ) {
+        Text(text)
+    }
+
+@Composable
+private fun StepPage(
+    step: StartStep,
+    title: String,
+    text: AnnotatedString,
+    main: @Composable () -> Unit,
+    quiet: @Composable () -> Unit = {},
+    later: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit = {},
+) {
+    val setting = LocalStart.current
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxSize().bottomInset().testTag("getting-started")) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val art = (maxHeight * ART_SHARE).coerceIn(72.dp, 176.dp)
+            Column(
+                Modifier.fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 32.dp),
+                Arrangement.spacedBy(12.dp),
+            ) {
+                AppArt(art, Modifier.align(Alignment.CenterHorizontally))
+                StepBar(step, Modifier.padding(vertical = 24.dp))
+                Text(
+                    title,
+                    Modifier.semantics { heading() }.testTag("start-step-${step.ordinal + 1}"),
+                    style = pageTitle.copy(fontSize = 26.sp, lineHeight = 32.sp),
+                )
+                Text(
+                    text,
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                content()
+            }
+        }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) {
+            main()
+            FlowRow(
+                Modifier.fillMaxWidth().heightIn(min = touchTarget),
+                Arrangement.SpaceEvenly,
+            ) {
+                quiet()
+                if (later) QuietAction("Set up later", "start-later", setting::finish)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StepBar(step: StartStep, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val steps = StartStep.entries.size
+    Row(
+        modifier.fillMaxWidth().clearAndSetSemantics {
+            contentDescription = "Step ${step.ordinal + 1} of $steps"
+        },
+        Arrangement.spacedBy(6.dp),
+    ) {
+        for (part in StartStep.entries) {
+            val fill by
+                animateColorAsState(
+                    if (part <= step) colors.primary else colors.surfaceContainerHigh,
+                    tween(200),
+                )
+            Box(Modifier.weight(1f).height(4.dp).background(fill, CircleShape))
+        }
+    }
+}
+
+/** The picture of the launcher icon, as much of it as a launcher shows. */
+@Composable
+internal fun AppArt(edge: Dp, modifier: Modifier = Modifier) =
+    Image(
+        painterResource(R.drawable.ic_launcher_picture),
+        contentDescription = null,
+        modifier.size(edge).clip(RoundedCornerShape(edge / 4)).scale(ICON_LAYER / ICON_MASK),
+    )
+
+/** An adaptive icon has layers of 108 dp, of which a launcher shows the middle 72 dp. */
+private const val ICON_LAYER = 108f
+private const val ICON_MASK = 72f
+
+private const val ART_SHARE = 0.32f
 
 @Composable
 private fun AgentLine(agent: Agent, setUp: () -> Unit) {
@@ -232,65 +441,7 @@ private fun AgentLine(agent: Agent, setUp: () -> Unit) {
     }
 }
 
-@Composable
-private fun Step(
-    number: Int,
-    title: String,
-    done: Boolean,
-    summary: String?,
-    open: Boolean = true,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    var expanded by remember(done) { mutableStateOf(!done) }
-    val colors = LocalWhalesharkColors.current
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
-        Row(
-            Modifier.fillMaxWidth()
-                .semantics(mergeDescendants = true) {
-                    stateDescription = if (done) "Done" else "Not done"
-                }
-                .testTag("start-step-$number")
-                .heightIn(min = 48.dp),
-            Arrangement.spacedBy(12.dp),
-            Alignment.CenterVertically,
-        ) {
-            if (done)
-                Icon(
-                    LineIcons.circleCheck,
-                    null,
-                    Modifier.size(28.dp),
-                    tint = colors[ColorTokens.statusDone],
-                )
-            else
-                Text(
-                    "$number",
-                    Modifier.width(28.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.titleLarge,
-                )
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                if (done && summary != null)
-                    Text(
-                        summary.oneLine(),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-            }
-            if (done)
-                IconAction(
-                    if (expanded) LineIcons.chevronDown else LineIcons.chevronRight,
-                    if (expanded) "Hide $title" else "Show $title",
-                    "start-toggle-$number",
-                ) {
-                    expanded = !expanded
-                }
-        }
-        if (open && (expanded || !done)) Column(Modifier.padding(start = 40.dp), content = content)
-    }
-}
-
-/** Brings Getting started back on Sessions, with the finished steps ticked. */
+/** Brings Getting started back on Sessions, from its first step. */
 @Composable
 internal fun StartAgainRow() {
     val setting = LocalStart.current

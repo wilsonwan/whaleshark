@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -38,6 +39,7 @@ function fixture(access = grant()) {
   const output = new CodexOutput(access.token);
   const notifications: unknown[] = [];
   const rpc = new CodexRpc({
+    clean: plainText,
     clock,
     write: (line) => sent.push(line),
     unreadBytes: () => 0,
@@ -255,6 +257,7 @@ async function open(mode?: string, reference?: string, access: AdapterTools = gr
   });
   const adapter = codexAdapter({ locate: () => codexStandIn(codexStandInVersion), clock });
   const session = await adapter.open({
+    clean: plainText,
     sessionId: "test",
     folder,
     env: { HOME: home },

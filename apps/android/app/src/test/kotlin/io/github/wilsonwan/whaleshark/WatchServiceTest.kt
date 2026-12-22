@@ -30,8 +30,8 @@ class WatchServiceTest : ShellFixture() {
 
     private fun openExplanation() {
         tag("skip-notifications").assertDoesNotExist()
-        awaitTag("notification-setup")
-        tap("notification-setup")
+        awaitTag("session-s1")
+        openSettings("notifications")
         awaitTag("request-notifications")
         tap("request-notifications")
         awaitTag("skip-notifications")

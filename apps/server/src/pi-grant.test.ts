@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -68,6 +69,7 @@ async function open(script: string, grant: AdapterTools | boolean = true) {
   const raw: string[] = [];
   const clock = new TestClock();
   const pi = await piAdapter(() => piStandIn(undefined, 0, script), clock).open({
+    clean: plainText,
     sessionId: "pi",
     folder: home,
     env: { HOME: home },

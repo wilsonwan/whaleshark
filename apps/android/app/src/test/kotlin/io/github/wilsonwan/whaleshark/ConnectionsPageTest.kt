@@ -138,6 +138,7 @@ class ConnectionsPageTest : ShellFixture() {
         openBoth()
         tap("side-sheet-open")
         tap("settings-open")
+        tap("settings-search-open")
         tag("settings-search").performTextInput("ssh connect")
         tap("settings-connections")
         tag("side-sheet").assertDoesNotExist()

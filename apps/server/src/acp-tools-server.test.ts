@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -246,6 +247,7 @@ async function direct(tools: AdapterTools, reference?: string) {
     locate: () => acpStandIn({ capabilities: ["http", "resume", "close"] }),
   });
   const session = await adapter.open({
+    clean: plainText,
     sessionId: "echo",
     reference,
     folder,

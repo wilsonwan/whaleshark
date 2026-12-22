@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { PassThrough } from "node:stream";
 import type { AdapterEvent, UsageSoFar } from "./adapter.ts";
 import { PiConversation } from "./pi-conversation.ts";
@@ -32,6 +33,7 @@ export function fixture(
   let closes = 0;
   const pi = new PiConversation(
     {
+      clean: plainText,
       reference,
       usageSoFar,
       ...choice,

@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { expect, test } from "vite-plus/test";
@@ -12,6 +13,7 @@ function fixture() {
   const drops: string[] = [];
   const logs: string[] = [];
   const turn = new PiTurn(2, {
+    clean: plainText,
     report: (event) => {
       if (event.type === "item-added" || event.type === "item-changed")
         itemContentSchema.parse(event.content);
@@ -223,6 +225,7 @@ test("a running turn holds cut tool fields under 24 MiB and no streamed output",
   let accepted = 0;
   const drops: string[] = [];
   const turn = new PiTurn(1, {
+    clean: plainText,
     report: (event) => {
       if (event.type === "item-added") {
         const parsed = itemContentSchema.parse(event.content);

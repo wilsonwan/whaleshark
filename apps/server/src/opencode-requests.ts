@@ -11,7 +11,8 @@ import {
   type RequestDetails,
 } from "@whaleshark/protocol";
 import type { AdapterOpenOptions } from "./adapter.ts";
-import { cutString, fitContent, jsonBytes, maxOtherStringLength } from "./item-size.ts";
+import { fitsText, maxCleanedLength, type TextCleaner } from "./clean-text.ts";
+import { jsonBytes } from "./item-size.ts";
 import { fields, OpenCodeError, type OpenCodeHttp } from "./opencode-http.ts";
 import type { OpenCodeTurn } from "./opencode-mapping.ts";
 import { toolResult, type Fields } from "./opencode-tools.ts";
@@ -31,16 +32,16 @@ type Pending = { key: string; path: string } & (
   | { kind: "form"; fields: Field[] }
 );
 
-function display(value: unknown) {
-  return typeof value === "string" ? value.replace(/\p{Cc}/gu, " ") : "";
+function display(value: unknown, clean: TextCleaner) {
+  return typeof value === "string" ? clean.line(value, maxCleanedLength) : "";
 }
 
-function exact(value: unknown, max = maxOtherStringLength): value is string {
-  return typeof value === "string" && cutString(value, max) === value;
+function exact(value: unknown, max?: number): value is string {
+  return typeof value === "string" && fitsText(value, max);
 }
 
-function fit(details: RequestDetails) {
-  const { content } = fitContent({
+function fit(details: RequestDetails, clean: TextCleaner) {
+  const content = clean.fit({
     kind: "request",
     request: "x".repeat(maxRequestIdLength),
     outcome: "open",
@@ -49,7 +50,11 @@ function fit(details: RequestDetails) {
   if (content.kind === "request") return content.details;
 }
 
-export function formDetails(form: Fields, record: { kind: "form"; key: string; path: string }) {
+export function formDetails(
+  form: Fields,
+  record: { kind: "form"; key: string; path: string },
+  clean: TextCleaner,
+) {
   if (!Array.isArray(form.fields) || !form.fields.length || form.fields.length > maxQuestions)
     return;
   const questions = [];
@@ -91,19 +96,24 @@ export function formDetails(form: Fields, record: { kind: "form"; key: string; p
     for (const option of choices) {
       if (
         !fields(option) ||
-        !exact(option.label, maxOptionLabelLength) ||
-        !option.label.trim() ||
-        display(option.label) !== option.label ||
+        typeof option.label !== "string" ||
         !exact(option.value) ||
-        option.value.includes("[hidden]") ||
-        values.some((v) => v.label === option.label)
+        option.value.includes("[hidden]")
       )
         return;
-      values.push({ label: option.label, value: option.value });
-      options.push({ label: option.label, description: display(option.description) || null });
+      const label = clean.whole(option.label);
+      if (
+        !exact(label, maxOptionLabelLength) ||
+        !label.trim() ||
+        /\p{Cc}/u.test(label) ||
+        values.some((v) => v.label === label)
+      )
+        return;
+      values.push({ label, value: option.value });
+      options.push({ label, description: display(option.description, clean) || null });
     }
-    const title = display(field.title);
-    const text = display(field.description) || title || display(field.key);
+    const title = display(field.title, clean);
+    const text = display(field.description, clean) || title || display(field.key, clean);
     questions.push({
       text,
       header: title && title !== text ? title : null,
@@ -114,7 +124,7 @@ export function formDetails(form: Fields, record: { kind: "form"; key: string; p
     retained.push({ key: field.key, list, minItems, maxItems, options: values });
   }
   if (jsonBytes({ ...record, fields: retained }) > maxItemBytes) return;
-  const details = fit({ kind: "question", questions });
+  const details = fit({ kind: "question", questions }, clean);
   if (details) return { details, fields: retained };
 }
 
@@ -138,8 +148,8 @@ export function formAnswer(mapping: Field[], answers: QuestionAnswer[]) {
   return Object.fromEntries(pairs);
 }
 
-export function approval(data: Fields, log: (line: string) => void) {
-  const action = display(data.action) || display(data.tool) || "Run a tool";
+export function approval(data: Fields, clean: TextCleaner, log: (line: string) => void) {
+  const action = display(data.action, clean) || display(data.tool, clean) || "Run a tool";
   const { resources, metadata } = data;
   if (
     !Array.isArray(resources) ||
@@ -155,10 +165,7 @@ export function approval(data: Fields, log: (line: string) => void) {
     subject = { kind: "command", command };
   } else if (fields(metadata) && Array.isArray(metadata.files) && metadata.files.length) {
     const edit = toolResult({ kind: "edit", changes: [], changesOmitted: 0 }, "", metadata, log);
-    if (
-      edit.kind !== "edit" ||
-      edit.changes.some((c) => !exact(c.path) || display(c.path) !== c.path)
-    )
+    if (edit.kind !== "edit" || edit.changes.some((c) => !exact(c.path) || /\p{Cc}/u.test(c.path)))
       return;
     const paths = new Set(edit.changes.map((c) => c.path));
     if (resources.every((r) => paths.has(r))) subject = edit;
@@ -168,16 +175,19 @@ export function approval(data: Fields, log: (line: string) => void) {
     if (!exact(input)) return;
     subject = { kind: "tool", name: action, input };
   }
-  const details = fit({
-    kind: "approval",
-    title: action,
-    reason: display(data.message) || null,
-    subject,
-    choices: [
-      { id: "once", label: "Allow once", allows: true },
-      { id: "reject", label: "Deny", allows: false },
-    ],
-  });
+  const details = fit(
+    {
+      kind: "approval",
+      title: action,
+      reason: display(data.message, clean) || null,
+      subject,
+      choices: [
+        { id: "once", label: "Allow once", allows: true },
+        { id: "reject", label: "Deny", allows: false },
+      ],
+    },
+    clean,
+  );
   if (
     details?.kind !== "approval" ||
     (details.subject.kind === "edit" && details.subject.changesOmitted)
@@ -191,7 +201,7 @@ export class OpenCodeRequests {
   #deliveries = new Set<Promise<void>>();
   #recovery = 0;
   #open = new Map<string, Pending>();
-  #sink: Pick<AdapterOpenOptions, "log" | "report" | "drop">;
+  #sink: Pick<AdapterOpenOptions, "log" | "report" | "drop" | "clean">;
   #http: OpenCodeHttp;
   #mapping: OpenCodeTurn;
   #failed: (error: unknown) => void;
@@ -271,13 +281,13 @@ export class OpenCodeRequests {
     const path = `/session/${session}/${token}`;
     let details: RequestDetails | undefined;
     if (kind === "form") {
-      const form = formDetails(data, { kind, key, path });
+      const form = formDetails(data, { kind, key, path }, this.#sink.clean);
       if (!form && !stopping) this.#notice();
       details = form?.details;
       this.#open.set(token, { kind, key, path, fields: form?.fields ?? [] });
     } else {
       try {
-        details = approval(data, this.#sink.log);
+        details = approval(data, this.#sink.clean, this.#sink.log);
       } catch {
         this.#sink.drop("a malformed OpenCode approval");
       }

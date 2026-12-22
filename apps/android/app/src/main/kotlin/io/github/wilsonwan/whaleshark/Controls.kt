@@ -8,6 +8,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 import io.github.wilsonwan.whaleshark.theme.agentMarks
+import io.github.wilsonwan.whaleshark.theme.rowCorner
 
 internal val touchTarget = 48.dp
 internal val iconSize = 22.dp
@@ -159,50 +161,77 @@ internal fun AgentIcon(agent: String, modifier: Modifier = Modifier, size: Dp = 
     )
 }
 
+/**
+ * A name with its value at the other end of the line, or under it where both do not fit. The value
+ * is what is chosen now, and the [detail] is a sentence under them.
+ */
+@Composable
+internal fun RowText(
+    title: String,
+    modifier: Modifier = Modifier,
+    detail: String? = null,
+    value: String? = null,
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(modifier) {
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            Arrangement.SpaceBetween,
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                title,
+                Modifier.padding(end = 12.dp),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            if (value != null)
+                Text(value, color = muted, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (detail != null)
+            Text(
+                detail,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                color = muted,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+    }
+}
+
 /** A row that opens a page or a sheet. */
 @Composable
 internal fun NavRow(
     title: String,
     tag: String,
     detail: String? = null,
+    value: String? = null,
     enabled: Boolean = true,
     selected: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
-    trailing: @Composable () -> Unit = { RowEnd() },
+    trailing: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
         Modifier.fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .clip(RoundedCornerShape(rowCorner))
             .clickable(enabled, role = Role.Button, onClick = onClick)
             .testTag(tag)
             .then(if (selected) Modifier.semantics { this.selected = true } else Modifier),
-        color = if (selected) colors.secondaryContainer else Color.Transparent,
+        color = if (selected) colors.surfaceBright else Color.Transparent,
         contentColor = if (enabled) colors.onSurface else colors.onSurfaceVariant,
     ) {
         Row(
-            Modifier.heightIn(min = 56.dp).padding(horizontal = 20.dp, vertical = 8.dp),
+            Modifier.heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 8.dp),
             Arrangement.spacedBy(16.dp),
             Alignment.CenterVertically,
         ) {
             if (leading != null) Box(Modifier.widthIn(min = 24.dp)) { leading() }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    title,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                if (detail != null)
-                    Text(
-                        detail,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        color = colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-            }
-            trailing()
+            RowText(title, Modifier.weight(1f), detail, value)
+            trailing?.invoke()
         }
     }
 }
@@ -212,19 +241,18 @@ internal fun NavRow(
     title: String,
     tag: String,
     icon: ImageVector,
-    detail: String? = null,
+    value: String? = null,
     enabled: Boolean = true,
     selected: Boolean = false,
-    trailing: @Composable () -> Unit = { RowEnd() },
     onClick: () -> Unit,
 ) =
     NavRow(
         title,
         tag,
-        detail,
-        enabled,
-        selected,
-        {
+        value = value,
+        enabled = enabled,
+        selected = selected,
+        leading = {
             Icon(
                 icon,
                 contentDescription = null,
@@ -232,8 +260,7 @@ internal fun NavRow(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         },
-        trailing,
-        onClick,
+        onClick = onClick,
     )
 
 @Composable
@@ -247,13 +274,25 @@ internal fun RowEnd(icon: ImageVector = LineIcons.chevronRight, description: Str
 }
 
 @Composable
-private fun Pill(selected: Boolean, enabled: Boolean, content: @Composable RowScope.() -> Unit) {
+private fun Pill(
+    selected: Boolean,
+    enabled: Boolean,
+    filled: Boolean = false,
+    content: @Composable RowScope.() -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     Surface(
         shape = CircleShape,
-        color = if (selected) colors.primaryContainer else Color.Transparent,
+        color =
+            when {
+                selected -> colors.primaryContainer
+                filled -> fillColor()
+                else -> Color.Transparent
+            },
         contentColor = if (enabled) colors.onSurface else colors.onSurfaceVariant,
-        border = BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant),
+        border =
+            if (filled) null
+            else BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant),
     ) {
         ProvideTextStyle(MaterialTheme.typography.labelLarge) {
             Row(
@@ -287,6 +326,7 @@ internal fun Chip(
     opens: Boolean = false,
     selected: Boolean = false,
     enabled: Boolean = true,
+    filled: Boolean = false,
     onClick: () -> Unit,
 ) {
     Box(
@@ -301,7 +341,7 @@ internal fun Chip(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Pill(selected, enabled) {
+        Pill(selected, enabled, filled) {
             icon?.invoke()
             PillText(text)
             val end = if (removes) LineIcons.x else LineIcons.chevronDown
@@ -353,13 +393,14 @@ internal fun HeaderChip(
     selected: Boolean,
     icon: (@Composable () -> Unit)? = null,
     label: String = text,
+    role: Role = Role.RadioButton,
     choose: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Box(
         Modifier.sizeIn(touchTarget, touchTarget)
             .clip(CircleShape)
-            .selectable(selected, role = Role.RadioButton, onClick = choose)
+            .selectable(selected, role = role, onClick = choose)
             .testTag(tag)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,

@@ -2,6 +2,7 @@ import { mkdtemp, opendir, rm, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import type { AgentAdapter } from "./adapter.ts";
+import { plainText } from "./clean-text.ts";
 import type { EnvironmentReader } from "./agent-environment.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import { agentEnvironment, type AgentVariablesReader } from "./variables.ts";
@@ -262,7 +263,7 @@ export class TitleQueue {
       if (!env || !this.#current(job)) return;
       const run =
         job.agent === undefined
-          ? { env, scrub: (text: string) => text }
+          ? { env, scrub: (text: string) => text, clean: plainText }
           : agentEnvironment(env, job.agent, variables);
       const folder = await mkdtemp(join(dataDir, folderPrefix));
       try {
@@ -272,7 +273,14 @@ export class TitleQueue {
           return;
         }
         answer = run.scrub(
-          await job.write({ text: job.text, env: run.env, signal, folder, processes }),
+          await job.write({
+            text: job.text,
+            env: run.env,
+            clean: run.clean,
+            signal,
+            folder,
+            processes,
+          }),
         );
       } finally {
         await rm(folder, { recursive: true, force: true });

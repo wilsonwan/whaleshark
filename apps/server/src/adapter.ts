@@ -15,6 +15,7 @@ import type {
 import type { AgentEnvironment } from "./agent-environment.ts";
 import type { OwnMcpServers } from "./mcp/configuration.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
+import type { TextCleaner } from "./clean-text.ts";
 
 export interface AgentAdapter {
   readonly setup?: {
@@ -110,6 +111,8 @@ export interface TitleOptions extends CheckOptions {
 
 export interface CheckOptions {
   env: AgentEnvironment;
+  /** Shortens every text of the agent that the result, an error or a log line holds. */
+  clean: TextCleaner;
   signal: AbortSignal;
 }
 
@@ -186,6 +189,8 @@ export interface AdapterOpenOptions {
   /** Writes a line to the raw log, for debugging only. */
   rawLog: (text: string) => void;
   log: (line: string) => void;
+  /** Shortens every text of the agent that the adapter reports or logs. */
+  clean: TextCleaner;
   env: AgentEnvironment;
   /** Given to every agent process the adapter starts, so that a killed server's are found. */
   processes: AgentProcessRecorder;

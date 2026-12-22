@@ -3,6 +3,7 @@ import type { QueueEntry } from "./data";
 import { contextLimit, sampleAgents, sampleSettings, type ItemDraft, type SampleSet } from "./mock";
 import type { ContextFigure, Project, Session, SessionState } from "./model";
 import { sampleFolderTree } from "./sample-folders";
+import { sampleLinks } from "./sample-links";
 import { sampleRequests, sampleScripts, sampleTimelines } from "./sample-timelines";
 
 const minute = 60_000;
@@ -428,6 +429,7 @@ export function sampleSet(start: number, machine?: string): SampleSet {
     queues: Object.fromEntries(Object.keys(queues).map((id) => [id, queueOf(id, start)])),
     settings: sampleSettings,
     scripts: sampleScripts(),
+    links: { s01: sampleLinks(start) },
     folders: sampleFolderTree(machine),
   };
 }

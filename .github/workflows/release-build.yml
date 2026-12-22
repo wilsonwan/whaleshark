@@ -83,11 +83,11 @@ jobs:
       - uses: ./.github/actions/install
         with:
           cache: "false"
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-server-x64${{ inputs.nightly && '-nightly' || '' }}
           path: x64
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-server-arm64${{ inputs.nightly && '-nightly' || '' }}
           path: arm64
@@ -115,7 +115,7 @@ jobs:
       - uses: ./.github/actions/install
         with:
           cache: "false"
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: server-release${{ inputs.nightly && '-nightly' || '' }}
           path: list
@@ -142,7 +142,7 @@ jobs:
       - uses: ./.github/actions/install
         with:
           cache: "false"
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: server-release${{ inputs.nightly && '-nightly' || '' }}
           path: list
@@ -173,8 +173,30 @@ jobs:
           distribution: temurin
           java-version: "21"
       - run: node scripts/check-gradle-wrapper.ts
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: |
+            ~/.gradle/wrapper/dists
+            !~/.gradle/wrapper/dists/**/*.lck
+            ~/.gradle/caches/modules-2/files-*
+            ~/.gradle/caches/modules-2/metadata-*
+          key: android-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/gradle/libs.versions.toml', 'apps/android/gradle/verification-metadata.xml', 'apps/android/**/*.gradle.kts', 'apps/android/gradle.properties') }}-
+          restore-keys: android-${{ runner.os }}-${{ runner.arch }}-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: |
+            ~/.gradle/caches/build-cache-*
+            !~/.gradle/caches/build-cache-*/*.lock
+            !~/.gradle/caches/build-cache-*/gc.properties
+            ~/.gradle/caches/*/transforms
+            !~/.gradle/caches/*/transforms/**/*.lock
+            !~/.gradle/caches/*/transforms/**/gc.properties
+          key: android-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/gradle/libs.versions.toml', 'apps/android/gradle/verification-metadata.xml', 'apps/android/**/*.gradle.kts', 'apps/android/gradle.properties') }}-
+          restore-keys: android-build-${{ runner.os }}-${{ runner.arch }}-
       - run: node scripts/android-sdk.ts
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: server-release${{ inputs.nightly && '-nightly' || '' }}
           path: ${{ runner.temp }}/server-release
@@ -205,27 +227,27 @@ jobs:
       - uses: ./.github/actions/install
         with:
           cache: "false"
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-linux${{ inputs.nightly && '-nightly' || '' }}
           path: incoming/linux
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-windows${{ inputs.nightly && '-nightly' || '' }}
           path: incoming/windows
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-server-x64${{ inputs.nightly && '-nightly' || '' }}
           path: incoming/x64
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-server-arm64${{ inputs.nightly && '-nightly' || '' }}
           path: incoming/arm64
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: server-release${{ inputs.nightly && '-nightly' || '' }}
           path: incoming/list
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-android-test${{ inputs.nightly && '-nightly' || '' }}
           path: incoming/android

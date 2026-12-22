@@ -6,7 +6,7 @@ import {
   type Question,
 } from "@whaleshark/protocol";
 import type { AdapterOpenOptions } from "./adapter.ts";
-import { cutString } from "./item-size.ts";
+import { fitsText, type TextCleaner } from "./clean-text.ts";
 import type { Fields, PiRpc } from "./pi-rpc.ts";
 import { maxOpenRequests } from "./requests.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -20,7 +20,7 @@ interface Pending {
   expires?: number;
 }
 
-function parse(record: Fields, log: (line: string) => void) {
+function parse(record: Fields, clean: TextCleaner, log: (line: string) => void) {
   const { method, title, message, prefill, placeholder, options } = record;
   if (typeof title !== "string" || !title) return;
   if (method === "input" && placeholder !== undefined && typeof placeholder !== "string") return;
@@ -31,9 +31,9 @@ function parse(record: Fields, log: (line: string) => void) {
     if (!Array.isArray(options) || !options.length || options.length > maxOptions) return;
     for (const value of options) {
       if (typeof value !== "string" || !value) return;
-      const cut = cutString(value, maxOptionLabelLength);
-      const label = cut.replace(/\p{Cc}/gu, " ");
-      if (cut !== value) log("Shortened a Pi extension option");
+      const label = clean.line(value, maxOptionLabelLength);
+      if (!fitsText(clean.whole(value), maxOptionLabelLength))
+        log("Shortened a Pi extension option");
       if (choices.has(label)) return;
       choices.set(label, { value });
     }
@@ -42,10 +42,9 @@ function parse(record: Fields, log: (line: string) => void) {
     choices.set("No", { confirmed: false });
   }
   const full = extra ? title + "\n" + extra : title;
-  const text = cutString(full, maxQuestionTextLength);
-  if (text !== full) log("Shortened a Pi extension question");
+  if (!fitsText(clean.whole(full), maxQuestionTextLength)) log("Shortened a Pi extension question");
   const question: Question = {
-    text: text.replace(/(?!\n)\p{Cc}/gu, " "),
+    text: clean.lines(full, maxQuestionTextLength),
     header: null,
     options: Array.from(choices.keys(), (label) => ({ label, description: null })),
     multiple: false,
@@ -59,9 +58,13 @@ export class PiDialogs {
   #next = 0;
   #rpc: PiRpc;
   #clock: SessionClock;
-  #output: Pick<AdapterOpenOptions, "log" | "report">;
+  #output: Pick<AdapterOpenOptions, "log" | "report" | "clean">;
 
-  constructor(rpc: PiRpc, clock: SessionClock, output: Pick<AdapterOpenOptions, "log" | "report">) {
+  constructor(
+    rpc: PiRpc,
+    clock: SessionClock,
+    output: Pick<AdapterOpenOptions, "log" | "report" | "clean">,
+  ) {
     this.#rpc = rpc;
     this.#clock = clock;
     this.#output = output;
@@ -77,7 +80,10 @@ export class PiDialogs {
     const timed = valid && timeout > 0 && record.method !== "editor";
     const expires = timed ? arrived + timeout : undefined;
     const parsed =
-      valid && allowed && this.#open.size < maxOpenRequests && parse(record, this.#output.log);
+      valid &&
+      allowed &&
+      this.#open.size < maxOpenRequests &&
+      parse(record, this.#output.clean, this.#output.log);
     if (!parsed) {
       this.#rpc.cancel(id, expires);
       this.#output.log("Cancelled a Pi extension question");

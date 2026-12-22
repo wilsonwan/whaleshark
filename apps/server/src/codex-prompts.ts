@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
 import {
   maxQuestions,
   maxOptions,
@@ -7,7 +6,8 @@ import {
   type ApprovalSubject,
   type RequestDetails,
 } from "@whaleshark/protocol";
-import { fitContent } from "./item-size.ts";
+import type { TextCleaner } from "./clean-text.ts";
+import { fitsContent } from "./item-size.ts";
 import {
   commandApproval,
   editApproval,
@@ -48,17 +48,16 @@ function escapeUnits(value: string) {
     .join("");
 }
 
-function visibleJson(value: unknown) {
-  return JSON.stringify(value).replace(
-    /[\p{Default_Ignorable_Code_Point}\p{Cf}\u2028\u2029]| (?=[ "])/gu,
-    escapeUnits,
-  );
+function visibleJson(value: unknown, clean: TextCleaner) {
+  return clean
+    .whole(JSON.stringify(value))
+    .replace(/[\p{Default_Ignorable_Code_Point}\p{Cf}\u2028\u2029]| (?=[ "])/gu, escapeUnits);
 }
 
-function scopeText(value: unknown) {
-  const raw = text(value);
+function scopeText(value: unknown, clean: TextCleaner) {
+  const raw = clean.whole(text(value));
   return /^[\s"]|\s$|[\\\p{Default_Ignorable_Code_Point}\p{Cf}\t\r\n\u2028\u2029]/u.test(raw)
-    ? visibleJson(raw)
+    ? visibleJson(raw, clean)
     : raw;
 }
 
@@ -177,20 +176,24 @@ function checked(details: RequestDetails, reply: Reply) {
     outcome: "open",
     details: parsed.data,
   } as const;
-  const { content } = fitContent(item);
-  if (content.kind !== "request" || !isDeepStrictEqual(content.details, details)) return;
-  return { details: content.details, reply };
+  return fitsContent(item) ? { details: parsed.data, reply } : undefined;
 }
 
-export function codexPrompt(method: string, params: Fields, child: boolean, edit?: Edit | null) {
+export function codexPrompt(
+  method: string,
+  params: Fields,
+  child: boolean,
+  clean: TextCleaner,
+  edit?: Edit | null,
+) {
   try {
     const prefix = child ? "From a subagent. " : "";
     if (method === userInput) return questions(params, prefix);
     const reasons: string[] = [];
-    if (params.reason != null) reasons.push(scopeText(params.reason));
-    if (params.cwd != null) reasons.push(`Working folder: ${scopeText(params.cwd)}`);
+    if (params.reason != null) reasons.push(scopeText(params.reason, clean));
+    if (params.cwd != null) reasons.push(`Working folder: ${scopeText(params.cwd, clean)}`);
     if (params.environmentId != null)
-      reasons.push(`Environment: ${scopeText(params.environmentId)}`);
+      reasons.push(`Environment: ${scopeText(params.environmentId, clean)}`);
     let title: string;
     let subject: ApprovalSubject;
     let decisions = ["accept", "decline"];
@@ -202,7 +205,7 @@ export function codexPrompt(method: string, params: Fields, child: boolean, edit
       subject =
         kind !== "writeStdin" && params.command != null
           ? { kind: "command", command: text(params.command) }
-          : { kind: "tool", name: kind, input: visibleJson(params) };
+          : { kind: "tool", name: kind, input: visibleJson(params, clean) };
       if (subject.kind === "command" && !subject.command.trim()) return;
       const network = params.networkApprovalContext;
       if (network != null) {
@@ -212,11 +215,11 @@ export function codexPrompt(method: string, params: Fields, child: boolean, edit
           !["http", "https", "socks5Tcp", "socks5Udp"].includes(text(network.protocol))
         )
           return;
-        reasons.push(`Network: ${text(network.protocol)} ${scopeText(network.host)}`);
+        reasons.push(`Network: ${text(network.protocol)} ${scopeText(network.host, clean)}`);
       }
       if (params.additionalPermissions != null) {
         grantOf(params.additionalPermissions);
-        reasons.push(`Additional permissions: ${visibleJson(params.additionalPermissions)}`);
+        reasons.push(`Additional permissions: ${visibleJson(params.additionalPermissions, clean)}`);
       }
       if (params.availableDecisions != null) {
         if (!Array.isArray(params.availableDecisions)) return;
@@ -239,20 +242,24 @@ export function codexPrompt(method: string, params: Fields, child: boolean, edit
       )
         return;
       if (params.grantRoot != null) {
-        const root = scopeText(params.grantRoot);
+        const root = scopeText(params.grantRoot, clean);
         if (!root) return;
         return {
           unsupported: `${prefix}Codex requests write access for the rest of this session under ${root}. Whaleshark cannot confirm the scope of this grant.`,
         };
       }
       if (edit && params.reason == null) decisions.push("acceptForSession");
-      subject = edit ?? { kind: "tool", name: "apply_patch", input: visibleJson(params) };
+      subject = edit ?? { kind: "tool", name: "apply_patch", input: visibleJson(params, clean) };
     } else if (method === permissionsApproval) {
       title = "Grant more permissions";
       if (!validPath(params.cwd)) return;
       grant = grantOf(params.permissions);
       decisions.push("acceptForSession");
-      subject = { kind: "tool", name: "permissions", input: visibleJson(params.permissions) };
+      subject = {
+        kind: "tool",
+        name: "permissions",
+        input: visibleJson(params.permissions, clean),
+      };
     } else return;
     const offered = choices
       .filter((c) => decisions.includes(c.decision))

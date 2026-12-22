@@ -20,7 +20,7 @@ const node = `uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce 
 const download = (
   name: string,
   path: string,
-) => `uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+) => `uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${name}
           path: ${path}`;
@@ -197,6 +197,19 @@ test("both cold native builds supply the one list to both desktop packages", () 
   }
 });
 
+const androidCaches = job(ci, "android")
+  .filter((step) => step.startsWith("uses: actions/cache/restore@"))
+  .map((step) => step.replace(/\n        id: [\w-]+/, "").replace(/ &android-[\w-]+/, ""));
+
+test("only the Android rehearsal of a pull request restores Gradle caches, and it saves none", () => {
+  expect(androidCaches).toHaveLength(2);
+  const rehearsal = job(build, "android-test");
+  expect(rehearsal[0]).toContain(pr);
+  expect(rehearsal.filter((step) => step.includes("actions/cache"))).toEqual(androidCaches);
+  expect(build.match(/actions\/cache\S*/g)).toHaveLength(androidCaches.length);
+  for (const text of [tag, sign]) expect(text).not.toContain("actions/cache");
+});
+
 test("the disposable signing path cleans up and stops after recording a draft", () => {
   const apk = "apps/android/app/build/outputs/apk/release/whaleshark-android-" + version + ".apk";
   expect(job(build, "android-test")).toEqual([
@@ -208,6 +221,7 @@ test("the disposable signing path cleans up and stops after recording a draft", 
           distribution: temurin
           java-version: "21"`,
     "run: node scripts/check-gradle-wrapper.ts",
+    ...androidCaches,
     "run: node scripts/android-sdk.ts",
     download("server-release" + suffix, "${{ runner.temp }}/server-release"),
     'run: node scripts/android-release.ts check\n        env:\n          SERVER_RELEASE: "true"',
