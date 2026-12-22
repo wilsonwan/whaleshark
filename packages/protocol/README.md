@@ -1033,6 +1033,8 @@ Replacing a page keeps its id and gives its item a new `rev`. A client showing t
 
 A page holds at most 4 MiB of UTF-8. The only control characters allowed are tab, line feed and carriage return. Even if every byte needs escaping, the HTML takes at most 8 MiB inside the JSON string, so the reply fits in one 16 MiB frame. Clients treat the HTML as untrusted and show it in a sandbox with no network access or navigation. Only the desktop runs scripts.
 
+To a person, a page is a visual. A client that shows it live puts a base style before the page's own HTML. The style takes the client's colours, fonts and text size, has no margin and no background, and sits in a cascade layer, so any rule of the page wins over it. It defines the variables `--bg`, `--surface`, `--text`, `--muted`, `--line`, `--accent`, `--on-accent`, `--accent-soft`, `--good`, `--warning`, `--bad`, `--chart-1` to `--chart-6`, `--font`, `--mono` and `--radius`. The names are part of the protocol: `src/visual-style.ts` holds them, and an agent's page can rely on every one.
+
 ## Fetching a timeline
 
 `timeline.fetch` reads a session's timeline, newest first, a page at a time. With no `before`, it returns the newest items; with `before`, the newest items whose `seq` is below it.

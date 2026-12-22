@@ -4,7 +4,7 @@ import { LimitStop } from "../usage/LimitStop";
 import { OriginLine, useOrigin } from "../sessions/Origin";
 import type { SessionHold } from "@whaleshark/protocol";
 import { Revealed } from "../ui/Revealed";
-import { PageCard } from "../pages/PageCard";
+import { VisualItem } from "../pages/VisualItem";
 import { AttachmentChips } from "../composer/AttachmentChips";
 import { uploaded } from "../composer/drafts";
 import {
@@ -265,7 +265,7 @@ export const TimelineEntry = memo(function TimelineEntry({
       );
       break;
     case "page":
-      content = <PageCard item={item} now={now} />;
+      content = <VisualItem item={item} />;
       break;
     case "unknown":
       content = <UnknownLine />;

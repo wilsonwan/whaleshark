@@ -76,6 +76,17 @@ export const colourTokenGroups: ReadonlyArray<{
     ],
   },
   {
+    group: "Charts",
+    tokens: [
+      ["--chart-1", "First series of a chart in a visual"],
+      ["--chart-2", "Second series"],
+      ["--chart-3", "Third series"],
+      ["--chart-4", "Fourth series"],
+      ["--chart-5", "Fifth series"],
+      ["--chart-6", "Sixth series"],
+    ],
+  },
+  {
     group: "Layers",
     tokens: [
       ["--shadow-float", "Shadow of floating layers"],

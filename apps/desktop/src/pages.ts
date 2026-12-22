@@ -1,10 +1,26 @@
-import { pagesReadParamsSchema, pagesReadResultSchema } from "@whaleshark/protocol";
-import type { BrowserWindow, Rectangle } from "electron";
+import {
+  pagesReadParamsSchema,
+  pagesReadResultSchema,
+  visualStyleSchema,
+  type VisualStyle,
+} from "@whaleshark/protocol";
+import { app, type BrowserWindow, type WebContents } from "electron";
 import { pageChannels } from "./page-channels";
-import { pageView, preparePages, suppressLinks } from "./page-view";
+import { PageHealth } from "./page-health";
+import {
+  hostPages,
+  preparePages,
+  replyStyle,
+  restylePage,
+  showScheme,
+  showScrolled,
+  showStart,
+  styledPage,
+  suppressLinks,
+} from "./page-view";
 import type { ServerIpc } from "./server-bridge";
 import type { MachineServers, Machines } from "./ssh/machines";
-import { placeView, shortcuts } from "./view-placement";
+import { claimed, shortcuts } from "./view-placement";
 import { fromOwnPage } from "./window-controls";
 
 interface PageKey {
@@ -17,12 +33,23 @@ interface PageKey {
 
 interface Live {
   key: PageKey;
-  view?: ReturnType<typeof placeView>;
-  rect: Rectangle | null;
+  title: string;
+  contents?: WebContents;
+  height: number;
+  /** Whether the page may use all its room and scroll, as it does outside the reply. */
+  whole: boolean;
+  replyStyle: Promise<string | undefined>;
   ready: boolean;
   connection?: number;
-  discard?: () => void;
+  prepare: () => void;
+  served?: ReturnType<Awaited<ReturnType<typeof preparePages>>["serve"]>;
+  unwatch?: () => void;
 }
+
+/** The most pages that run at once. */
+const maxLive = 6;
+/** In CSS pixels. */
+const maxHeight = 1_000_000;
 
 function valid(key: unknown): key is PageKey {
   if (!key || typeof key !== "object") return false;
@@ -47,6 +74,9 @@ export function installPages(
   machines: Pick<Machines, "onChange"> & { list(): { id: string; active: boolean }[] },
 ) {
   let prepared: ReturnType<typeof preparePages> | undefined;
+  let partition: Awaited<ReturnType<typeof preparePages>>["partition"] | undefined;
+  let style: VisualStyle | undefined;
+  const health = new PageHealth(() => app.getAppMetrics());
   let bindings: ReturnType<typeof shortcuts> = [];
   let lastLoad = 0;
   const live = new Map<string, Live>();
@@ -59,15 +89,89 @@ export function installPages(
     if (!current(row)) return;
     if (state) report(row, state, details);
     live.delete(row.key.page);
-    row.discard?.();
-    row.view?.end();
+    row.served?.discard();
+    row.prepare();
+    row.unwatch?.();
+    if (!row.contents || row.contents.isDestroyed()) return;
+    if (state === "unresponsive") row.contents.forcefullyCrashRenderer();
+    row.contents.close({ waitForBeforeUnload: false });
   }
+  /** What the app asks of a page can fail because the page is gone, which has its own report. */
+  function ask(row: Live, action: (contents: WebContents) => Promise<unknown>) {
+    const { contents } = row;
+    if (contents && !contents.isDestroyed()) void action(contents).catch(() => {});
+  }
+  function fit(row: Live) {
+    row.replyStyle = row.replyStyle
+      .then(async (applied) => {
+        const { contents } = row;
+        if (!contents || contents.isDestroyed() || row.whole === (applied === undefined))
+          return applied;
+        if (applied === undefined) {
+          await showStart(contents);
+          return await contents.insertCSS(replyStyle, { cssOrigin: "user" });
+        }
+        await contents.removeInsertedCSS(applied);
+        await showScrolled(contents);
+        return undefined;
+      })
+      .catch(() => undefined);
+    return row.replyStyle;
+  }
+  function attach(row: Live, contents: WebContents) {
+    row.contents = contents;
+    row.unwatch = health.watch(contents, (reason) => end(row, reason));
+    contents.on("will-frame-navigate", (event) => {
+      if (event.isMainFrame) end(row, "blocked");
+    });
+    contents.on("did-fail-load", (_event, _code, _message, address, main) => {
+      if (main) end(row, address !== row.served?.url ? "blocked" : "stopped");
+    });
+    contents.on("did-navigate", (_event, address) => {
+      if (address !== row.served?.url) return end(row, "blocked");
+      // A scheme set before the page has its renderer is lost.
+      void Promise.allSettled([style && showScheme(contents, style.scheme)]).then(row.prepare);
+    });
+    contents.on("render-process-gone", () => end(row, "stopped"));
+    contents.on("unresponsive", () => end(row, "unresponsive"));
+    contents.on("preferred-size-changed", (_event, size) => {
+      const height = Math.ceil(size.height / contents.getZoomFactor());
+      if (!Number.isFinite(height) || height < 0) return;
+      row.height = Math.min(height, maxHeight);
+      if (row.ready) report(row, "height", { height: row.height });
+    });
+    contents.on("before-input-event", (event, input) => {
+      const shortcut = claimed(input, bindings);
+      if (shortcut === undefined) return;
+      event.preventDefault();
+      if (input.type === "keyDown" && !input.isAutoRepeat) report(row, "shortcut", { shortcut });
+    });
+    contents.once("did-finish-load", () => {
+      void finish(row, contents).catch(() => end(row, "stopped"));
+    });
+  }
+  async function finish(row: Live, contents: WebContents) {
+    if (!current(row)) return;
+    await contents.setVisualZoomLevelLimits(1, 1);
+    await suppressLinks(contents);
+    if (style) await restylePage(contents, style);
+    await fit(row);
+    if (!current(row)) return;
+    if (!connected(row)) return end(row, "offline");
+    row.ready = true;
+    void fit(row);
+    report(row, "ready", { title: row.title, height: row.height });
+  }
+  hostPages(
+    win.webContents,
+    () => partition,
+    (url) => {
+      const row = [...live.values()].find((row) => row.served?.url === url && !row.contents);
+      return row && ((contents) => attach(row, contents));
+    },
+  );
   function clear() {
     for (const row of live.values()) end(row);
-  }
-  function touch(row: Live) {
-    live.delete(row.key.page);
-    live.set(row.key.page, row);
   }
   const active = (id: string) => machines.list().some((m) => m.id === id && m.active);
   function connected(row: Live) {
@@ -112,30 +216,13 @@ export function installPages(
     if (!current(row)) return;
     if (!pages) return end(row, "unsafe");
     if (!connected(row)) return end(row, "offline");
-    const view = pageView(pages.partition);
-    const wc = view.webContents;
-    row.view = placeView(
-      win,
-      view,
-      () => bindings,
-      (shortcut) => report(row, "shortcut", { shortcut }),
-    );
-    const { url, discard } = pages.serve(parsed.data.html);
-    row.discard = discard;
-    wc.on("did-fail-load", (_event, _code, _message, address, main) => {
-      if (main) end(row, address !== url ? "blocked" : "stopped");
+    partition = pages.partition;
+    const held = new Promise<void>((resolve) => {
+      row.prepare = resolve;
     });
-    wc.on("render-process-gone", () => end(row, "stopped"));
-    wc.on("unresponsive", () => end(row, "unresponsive"));
-    await wc.loadURL(url);
-    if (!current(row)) return;
-    await wc.setVisualZoomLevelLimits(1, 1);
-    await suppressLinks(wc);
-    if (!current(row)) return;
-    if (!connected(row)) return end(row, "offline");
-    row.ready = true;
-    row.view.place(row.rect);
-    report(row, "ready", { title: parsed.data.page.title });
+    row.served = pages.serve(styledPage(parsed.data.html, style, held));
+    row.title = parsed.data.page.title;
+    report(row, "attach", { url: row.served.url });
   }
   function open(key: PageKey) {
     if (!active(key.machine) || key.load <= lastLoad) return;
@@ -145,19 +232,40 @@ export function installPages(
     }
     const old = live.get(key.page);
     if (old) end(old);
-    const first = live.values().next().value;
-    if (live.size >= 4 && first) end(first, "evicted");
-    const row: Live = { key, ready: false, rect: null };
-    touch(row);
+    if (live.size >= maxLive) {
+      const rows = [...live.values()];
+      end(rows.find((row) => !row.whole) ?? rows[0]!, "evicted");
+    }
+    const row: Live = {
+      key,
+      title: "",
+      height: 0,
+      whole: false,
+      replyStyle: Promise.resolve(undefined),
+      ready: false,
+      prepare: () => {},
+    };
+    live.set(key.page, row);
     void load(row).catch(() => end(row, "stopped"));
   }
-  for (const action of ["open", "close", "place", "focus", "shortcuts"] as const) {
-    ipc.on(pageChannels[action], (event, key, rect) => {
+  function restyle(value: unknown) {
+    const parsed = visualStyleSchema.safeParse(value);
+    if (!parsed.success) return;
+    const next = parsed.data;
+    style = next;
+    for (const row of live.values()) {
+      ask(row, (contents) => showScheme(contents, next.scheme));
+      ask(row, (contents) => restylePage(contents, next));
+    }
+  }
+  for (const action of ["open", "close", "whole", "style", "shortcuts"] as const) {
+    ipc.on(pageChannels[action], (event, key, whole) => {
       if (win.isDestroyed() || !fromOwnPage(win, event)) return;
       if (action === "shortcuts") {
         bindings = shortcuts(key);
         return;
       }
+      if (action === "style") return restyle(key);
       if (!valid(key)) return;
       if (action === "open") return open(key);
       const row = live.get(key.page);
@@ -169,10 +277,8 @@ export function installPages(
       )
         return;
       if (action === "close") return end(row);
-      if (action === "focus") return row.view?.focus();
-      row.rect = rect && typeof rect === "object" ? (rect as Rectangle) : null;
-      if (row.rect) touch(row);
-      if (row.ready) row.view?.place(row.rect);
+      row.whole = whole === true;
+      if (row.ready) void fit(row);
     });
   }
   const unsubscribe = machines.onChange((list) => {

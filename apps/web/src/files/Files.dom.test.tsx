@@ -25,8 +25,8 @@ import type { SampleFolder } from "./mock-source";
 import { restoreRealTimers } from "../test/timers";
 
 describe("browsing", () => {
-  test("Files requires a session and returns from a page to the tree", async () => {
-    const { files, source } = setup({ a: { text: "A" } });
+  test("Files requires a session and returns from another tab to the tree", async () => {
+    const { files } = setup({ a: { text: "A" } });
     await shortcut("e");
     expect(screen.queryByRole("tree")).toBeNull();
     await showGitTab();
@@ -34,25 +34,11 @@ describe("browsing", () => {
     expect(screen.getByText("Open a session to see its files")).toBeTruthy();
     expect(files.list).not.toHaveBeenCalled();
     await openSession("s1");
-    act(() => {
-      source.write("s1", {
-        kind: "page",
-        id: "page",
-        page: "page",
-        title: "Chart",
-        time: 1,
-        size: 1,
-        removed: false,
-      });
-    });
-    await click(await screen.findByRole("button", { name: "Open page Chart" }));
-    expect(screen.getByText("Pages show in the desktop app.")).toBeTruthy();
+    await showGitTab();
     await shortcut("e");
-    expect(screen.queryByText("Pages show in the desktop app.")).toBeNull();
     expect(document.activeElement).toBe(item(/^a,/));
     await showGitTab();
     expect(screen.queryByRole("tree")).toBeNull();
-    await click(screen.getByRole("tab", { name: "Page: Chart" }));
     await click(screen.getByRole("tab", { name: "Files" }));
     expect(tree()).toBeTruthy();
   });

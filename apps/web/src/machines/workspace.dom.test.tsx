@@ -141,8 +141,8 @@ async function desktopApp() {
   const pages = {
     open: vi.fn(),
     close: vi.fn(),
-    place: vi.fn(),
-    focus: vi.fn(),
+    whole: vi.fn(),
+    style: vi.fn(),
     shortcuts: vi.fn(),
     onChange: () => () => {},
   };
@@ -378,9 +378,10 @@ test("the page provider and the terminal pane use the raw session suffix on its 
       }),
     ),
   );
-  await user.click(await screen.findByRole("button", { name: "Open page Chart" }));
-  expect(pages.open).toHaveBeenCalledWith(
-    expect.objectContaining({ machine: forgeId, session: raw, page: "page" }),
+  await waitFor(() =>
+    expect(pages.open).toHaveBeenCalledWith(
+      expect.objectContaining({ machine: forgeId, session: raw, page: "page" }),
+    ),
   );
 });
 
