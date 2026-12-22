@@ -59,6 +59,13 @@ internal class ModelLists(private val machine: MachineSessions) {
         val visit: Int = 0,
     )
 
+    /** The models last used on this connection, the newest first. */
+    val recent
+        get() = machine.recent
+
+    val machineId
+        get() = machine.machineId
+
     private var targets = emptySet<Target>()
     @Volatile private var source: Connected? = null
     private val pending = mutableMapOf<String, MutableSet<Target>>()

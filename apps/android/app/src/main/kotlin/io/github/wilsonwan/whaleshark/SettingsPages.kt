@@ -374,11 +374,9 @@ internal fun PresetSheet(
     val connection = sessions.connection
     LaunchedEffect(connection) { connection?.let { sessions.agents.refresh(it) } }
     val agents = sessions.agents.cached.filter { !titles || it.canWriteTitles }
-    var browsing by rememberSaveable { mutableStateOf(preset?.agent) }
-    var starting by rememberSaveable { mutableStateOf(false) }
     val agent =
         agents.find {
-            it.id == (browsing ?: preset?.agent) && (!titles || it.state == AgentState.READY)
+            it.id == preset?.agent && (!titles || it.state == AgentState.READY)
         } ?: agents.firstOrNull { it.state == AgentState.READY }
     val lists = sessions.models
     DisposableEffect(lists, agent?.id) { onDispose(agent?.let { lists.hold(it.id) } ?: {}) }
@@ -392,16 +390,6 @@ internal fun PresetSheet(
                 )
             else SettingsChange(newSessionAgent = next)
         )
-    LaunchedEffect(starting, agent, models) {
-        if (titles && starting && browsing != agent?.id) starting = false
-        else if (starting && agent != null && (!agent.models || models != null)) {
-            starting = false
-            val model = models?.let {
-                startingModel(it, sessions.agentPreferences.current?.get(agent.id))
-            }
-            save(NewSessionAgent(agent.id, model?.id, model?.defaultThinkingLevel))
-        }
-    }
     val mine = preset?.takeIf { it.agent == agent?.id }
     val choices =
         AgentChoices(
@@ -411,7 +399,7 @@ internal fun PresetSheet(
             agent?.id,
             mine?.let { ModelChoice(it.model, it.thinkingLevel, it.fast) } ?: ModelChoice(),
             mode = null,
-            busy = writer.saving || starting,
+            busy = writer.saving,
             modeBusy = true,
             failure = writer.failure.takeUnless { titles },
             chooseModel = { next ->
@@ -430,15 +418,10 @@ internal fun PresetSheet(
             chooseMode = {},
             agents = agents,
             starting = true,
-            chooseAgent = { id ->
-                browsing = id
-                starting = preset?.agent != id
-            },
             stars = sessions.stars.on(connection),
-            chooseFavorite = { favorite ->
-                browsing = favorite.agent
-                val model = offered(favorite.agent)?.find { it.id == favorite.model }
-                save(NewSessionAgent(favorite.agent, favorite.model, model?.defaultThinkingLevel))
+            chooseOther = { (id, wanted) ->
+                val model = ModelChoice(wanted).running(offered(id).orEmpty())
+                save(NewSessionAgent(id, model?.id ?: wanted, model?.defaultThinkingLevel))
             },
             speed = !titles,
             ultracode = false,
@@ -452,23 +435,20 @@ internal fun PresetSheet(
     AgentSheet(
         choices,
         Running(choices),
-        title = if (titles) "Title writer" else "Agent and model",
-        options = {
-            if (titleWriter != null) {
-                TitleOptions(titleWriter, api, writer.saving, writer.titleWriterFailure) {
-                    starting = false
-                    writer.save(SettingsChange(titleWriter = it))
-                }
-            } else
-                Option(
-                    "Automatic",
-                    "preset-automatic",
-                    preset == null,
-                    detail = "The agent used last, or the first ready one",
-                ) {
+        title = if (titles) "Title writer" else "Model",
+        automatic =
+            Automatic("The agent used last, or the first ready one", preset == null) {
                     writer.save(SettingsChange(clearNewSessionAgent = true))
                 }
-        },
+                .takeUnless { titles },
+        options =
+            titleWriter?.let {
+                {
+                    TitleOptions(it, api, writer.saving, writer.titleWriterFailure) { next ->
+                        writer.save(SettingsChange(titleWriter = next))
+                    }
+                }
+            },
         close = close,
     )
 }

@@ -62,6 +62,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     private var agentId by mutableStateOf<String?>(null)
     private var chosenMode by mutableStateOf<PermissionMode?>(null)
     private var chosen by mutableStateOf(ModelChoice())
+    private var savedModel = false
     var unavailable by mutableStateOf(false)
         private set
 
@@ -159,12 +160,13 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
             projectId = proposal?.second?.id ?: list.chosen.id ?: lastProject ?: newestProject()
             updateProjects(list.projects)
             agentId = lastAgent
-            resetModel()
+            resetModel(lastAgent)
             chosenMode = null
             if (lastAgent == null)
                 preset()?.let {
                     agentId = it.agent
                     chosen = ModelChoice(it.model, it.thinkingLevel, it.fast)
+                    savedModel = false
                 }
         }
         machine.connection?.let(agents::refresh)
@@ -227,13 +229,22 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         machine.models.observe()
     }
 
-    private fun resetModel() {
-        chosen = ModelChoice()
+    /** Starts [agent] with the model saved for it, until the person chooses. */
+    private fun resetModel(agent: String?) {
+        val saved = agent?.let { machine.agentPreferences.current?.get(it)?.startWith }
+        chosen = ModelChoice(saved)
+        savedModel = saved != null
         unavailable = false
     }
 
     fun checkModels(agent: String, models: List<AgentModel>) {
-        if (agentId == agent && !chosen.offeredBy(models)) unavailable = true
+        if (agentId != agent || chosen.offeredBy(models)) return
+        if (savedModel) dropSavedModel() else unavailable = true
+    }
+
+    private fun dropSavedModel() {
+        chosen = ModelChoice()
+        savedModel = false
     }
 
     fun chooseModel(
@@ -252,6 +263,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         )
             return
         chosen = choice
+        savedModel = false
         unavailable = false
     }
 
@@ -278,8 +290,9 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         val agent = readyAgent(list)
         if (agent?.id != agentId || agent?.offers().orEmpty().none { it.mode == chosenMode })
             chosenMode = null
-        if (agent?.id != agentId) resetModel()
-        if (agent?.models != true && chosen.model != null) unavailable = true
+        if (agent?.id != agentId) resetModel(agent?.id)
+        if (agent?.models != true && chosen.model != null)
+            if (savedModel) dropSavedModel() else unavailable = true
         agentId = agent?.id
         input.validate()
     }
@@ -293,27 +306,11 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         input.validate()
     }
 
-    fun chooseAgent(id: String) {
-        if (pending != null || agents.cached.none { it.id == id && it.state == AgentState.READY })
-            return
-        if (agentId != id) {
-            chosenMode = null
-            resetModel()
-            machine.agentPreferences.current?.get(id)?.startWith?.let {
-                chosen = ModelChoice(it)
-            }
-        }
-        agentId = id
-        input.validate()
-        lastAgent = id
-        machine.models.observe()
-    }
-
     /**
      * Chooses a model, or the agent's own default. It may belong to another agent whose models are
      * not read yet.
      */
-    fun chooseFavorite(agent: String, model: String?) {
+    fun chooseModelOf(agent: String, model: String?) {
         if (
             pending != null || agents.cached.none { it.id == agent && it.state == AgentState.READY }
         )
@@ -322,6 +319,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         agentId = agent
         lastAgent = agent
         chosen = ModelChoice(model)
+        savedModel = false
         unavailable = false
         machine.connection?.let { connection ->
             machine.models.offered(connection, agent)?.let { checkModels(agent, it) }

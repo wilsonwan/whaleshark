@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -143,19 +144,22 @@ internal fun TitleOptions(
     save: (TitleWriter) -> Unit,
 ) {
     failure?.let { Box(Modifier.padding(horizontal = 20.dp)) { MessageLine(it) } }
-    Option(SESSION_AGENT, "writer-session", writer == TitleWriter.Session, enabled = !busy) {
-        save(TitleWriter.Session)
+    SheetGroup(Modifier.selectableGroup()) {
+        SheetRow(
+            SESSION_AGENT,
+            "writer-session",
+            chooses(writer == TitleWriter.Session, !busy) { save(TitleWriter.Session) },
+            selected = writer == TitleWriter.Session,
+        )
+        if (api != null)
+            SheetRow(
+                "Model API",
+                "writer-api",
+                chooses(writer == TitleWriter.Api, !busy) { save(TitleWriter.Api) },
+                selected = writer == TitleWriter.Api,
+                detail = api.model.oneLine(),
+                detailLines = 2,
+            )
     }
-    if (api != null)
-        Option(
-            "Model API",
-            "writer-api",
-            writer == TitleWriter.Api,
-            enabled = !busy,
-            detail = api.model.oneLine(),
-            detailLines = 2,
-        ) {
-            save(TitleWriter.Api)
-        }
     Group("One agent for all sessions")
 }

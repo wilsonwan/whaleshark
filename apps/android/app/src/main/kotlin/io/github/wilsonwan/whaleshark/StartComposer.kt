@@ -225,9 +225,8 @@ internal fun StartComposer(
                         chooseMode = { if (agent != null) form.chooseMode(agent, it) },
                         agents = agents.cached,
                         starting = true,
-                        chooseAgent = form::chooseAgent,
                         stars = sessions.stars.on(connection),
-                        chooseFavorite = { form.chooseFavorite(it.agent, it.model) },
+                        chooseOther = { form.chooseModelOf(it.agent, it.model) },
                         preferences = sessions.agentPreferences.current,
                     )
                 )

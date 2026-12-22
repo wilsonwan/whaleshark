@@ -25,7 +25,7 @@ class StartComposerTest : ShellFixture() {
     private fun inModels(act: () -> Unit) {
         inBox("model").performClick()
         act()
-        dismissSheet("Agent and model")
+        dismissSheet("Model")
     }
 
     private fun chooseMode(mode: String) = inModels {
@@ -34,7 +34,7 @@ class StartComposerTest : ShellFixture() {
     }
 
     private fun assertMode(name: String) = inModels {
-        tag("sheet-mode").assertContentDescriptionEquals("Permission mode: $name")
+        tag("sheet-mode").assertTextEquals("Permissions", name)
     }
 
     @Test
@@ -348,9 +348,10 @@ class StartComposerTest : ShellFixture() {
         compose.onNodeWithText("Install it").assertExists()
         tag("start").assertIsNotEnabled()
         tap("model")
-        tag("agent-a").assertContentDescriptionEquals("Agent a").assert(state("Install it"))
+        tap("all-models")
+        tag("agent-a").assertTextEquals("Agent a").assert(state("Install it"))
         tap("agent-a")
-        compose.onNodeWithText("Agent a: Install it").assertIsDisplayed()
+        compose.onNodeWithText("Agent a\nInstall it").assertIsDisplayed()
     }
 
     @Test
@@ -383,6 +384,7 @@ class StartComposerTest : ShellFixture() {
         tap("new-project")
         tag("new-project-a").assertTextEquals("D", "Demo").performClick()
         tag("model").assert(state("Agent newer")).performClick()
+        tap("all-models")
         val reasons =
             mapOf(
                 "z" to "Install this",
@@ -390,18 +392,22 @@ class StartComposerTest : ShellFixture() {
                 "b" to "Please sign in",
                 "a" to "UNKNOWN",
             )
-        var top = 0.dp
+        var before = 0.dp
         for ((id, reason) in reasons) {
-            val node = tag("agent-$id").assert(state(reason)).performClick()
-            compose.onNodeWithText("Agent $id: $reason").assertIsDisplayed()
+            val node = tag("agent-$id").assert(state(reason)).performScrollTo().performClick()
+            compose.onNodeWithText("Agent $id\n$reason").assertIsDisplayed()
             node.assertHeightIsAtLeast(48.dp)
-            val next = node.getUnclippedBoundsInRoot().top
-            assertTrue(next > top)
-            top = next
+            val next = node.getUnclippedBoundsInRoot().left
+            compose.onNodeWithTag("agent-z").performScrollTo()
+            val start = compose.onNodeWithTag("agent-z").getUnclippedBoundsInRoot().left
+            val place = node.getUnclippedBoundsInRoot().left - start
+            assertTrue(id == "z" || place > before)
+            before = place
         }
-        tap("agent-older")
+        tag("agent-older").performScrollTo().performClick()
+        tap("model-default")
         tag("sheet-mode").assertDoesNotExist()
-        dismissSheet("Agent and model")
+        dismissSheet("Model")
         tag("message").performTextReplacement("go")
         testScheduler.runCurrent()
         tap("start")

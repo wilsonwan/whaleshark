@@ -15,37 +15,7 @@ internal fun modelSections(models: List<AgentModel>): List<ModelSection>? {
     return groups.map { ModelSection(it.key, it.value) }.sortedBy { it.provider != null }
 }
 
-private fun nameRank(text: String, query: String) =
-    when {
-        text == query -> 0
-        text.startsWith(query) -> 1
-        " $query" in text -> 2
-        query in text -> 3
-        else -> null
-    }
-
 private val spaces = Regex("\\s+")
-
-/**
- * The models that hold every word of the query in their name, provider or id. A match in the name
- * comes before one in the provider, and equal matches keep their order.
- */
-internal fun searchModels(models: List<AgentModel>, text: String): List<AgentModel> {
-    val query = text.trim().lowercase()
-    if (query.isEmpty()) return models
-    val words = query.split(spaces)
-    return models
-        .mapNotNull { model ->
-            val name = model.name.lowercase()
-            val provider = model.provider.orEmpty().lowercase()
-            val all = listOf(name, provider, model.id.lowercase())
-            if (words.any { word -> all.none { word in it } }) return@mapNotNull null
-            val inName = nameRank(name, query) ?: 4.takeIf { words.first() in name }
-            model to (inName ?: nameRank(provider, query)?.plus(5) ?: 9)
-        }
-        .sortedBy { it.second }
-        .map { it.first }
-}
 
 /** A model that a search over every agent goes through. */
 internal data class FoundModel(val agent: String, val model: AgentModel) {

@@ -125,9 +125,9 @@ class ModelStateTest {
         )
         val previous = connection
         val wait = fake.hold("agents.models")
-        form.chooseAgent("next")
+        form.chooseModelOf("next", null)
         testScheduler.runCurrent()
-        form.chooseAgent("none")
+        form.chooseModelOf("none", null)
         wait.complete(Unit)
         testScheduler.runCurrent()
         assertNull(owner.models.current(connection, "next"))
@@ -212,7 +212,7 @@ class ModelStateTest {
         open { models["next"] = listing(model("d", default = true), model("e")) }
         owner.models.readAlso(setOf("next"))
         testScheduler.runCurrent()
-        fun back() = fake.change(conversation())
+        suspend fun back() = fake.change(conversation())
         controls.switchAgent(connection, "fake", "next", "d")
         testScheduler.runCurrent()
         assertTrue(fake.params("sessions.setModel").isEmpty())
@@ -376,7 +376,7 @@ class ModelStateTest {
             models["next"] = fullList
         }
         openForm()
-        form.chooseAgent("next")
+        form.chooseModelOf("next", null)
         testScheduler.runCurrent()
         worker.paused = true
         controls.changeModel(connection, session, ModelChoice("b"))
@@ -579,7 +579,7 @@ class ModelStateTest {
         repeat(2) { form.start(connection, sent) }
         testScheduler.runCurrent()
         choose(ModelChoice())
-        form.chooseAgent("next")
+        form.chooseModelOf("next", null)
         form.edit("changed")
         assertSame(sent, choices)
         fake.failNext("sessions.send", "agent_unavailable", "not ready")
@@ -656,9 +656,9 @@ class ModelStateTest {
         open()
         openForm()
         choose(ModelChoice("a", "low"))
-        form.chooseAgent("next")
+        form.chooseModelOf("next", null)
         assertEquals(ModelChoice(), choices.choice)
-        form.chooseAgent("fake")
+        form.chooseModelOf("fake", null)
         testScheduler.runCurrent()
         choose(ModelChoice("a", "high"))
         assertEquals("high", choices.choice.level)

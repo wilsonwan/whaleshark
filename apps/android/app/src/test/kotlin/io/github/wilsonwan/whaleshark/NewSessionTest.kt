@@ -126,7 +126,7 @@ class NewSessionTest {
         assertEquals(PermissionMode.FULL_ACCESS, mode())
         form.chooseMode(machine.choices().agent!!, PermissionMode.ASK)
         val old = machine.choices()
-        form.chooseAgent("two")
+        form.chooseModelOf("two", null)
         assertEquals(PermissionMode.AUTO, mode())
         form.chooseMode(old.agent!!, PermissionMode.ASK)
         assertEquals(PermissionMode.AUTO, mode())
@@ -136,7 +136,7 @@ class NewSessionTest {
         assertEquals("two", machine.choices().agent?.id)
         refresh(first, agentEntry("two", "signed-out"))
         assertEquals("one", machine.choices().agent?.id)
-        form.chooseAgent("two")
+        form.chooseModelOf("two", null)
         assertEquals("one", machine.choices().agent?.id)
         assertTrue(fake.calls.none { it.method.startsWith("sessions.") })
     }
@@ -188,7 +188,7 @@ class NewSessionTest {
         assertEquals("b", machine.choices().project?.id)
         form.open("a")
         assertEquals("a", machine.choices().project?.id)
-        form.chooseAgent("a")
+        form.chooseModelOf("a", null)
         val other = FakeMachine(backgroundScope, entries, agents = agents)
         other.connect()
         val second = owner(other)
@@ -656,7 +656,7 @@ class NewSessionTest {
         val machine = owner(replies)
         val form = machine.newSession
         for (choice in listOf("none", "agent", "mode")) {
-            form.chooseAgent("b")
+            form.chooseModelOf("b", null)
             replies.list = catalogue(a, agentEntry("b", "signed-out"))
             machine.agents.refresh(machine.connection!!)
             testScheduler.runCurrent()
@@ -669,7 +669,7 @@ class NewSessionTest {
             val cached = machine.choices().agent!!
             assertEquals("a", cached.id)
             when (choice) {
-                "agent" -> form.chooseAgent("a")
+                "agent" -> form.chooseModelOf("a", null)
                 "mode" -> form.chooseMode(cached, PermissionMode.ASK)
             }
             gate.complete(Unit)
@@ -750,7 +750,7 @@ class NewSessionTest {
         val machine = owner(fake)
         assertEquals("two", machine.choices().agent?.id)
         assertEquals(ModelChoice("big", "high"), machine.choices().choice)
-        machine.newSession.chooseAgent("one")
+        machine.newSession.chooseModelOf("one", null)
         machine.tap()
         machine.newSession.open(null)
         testScheduler.runCurrent()

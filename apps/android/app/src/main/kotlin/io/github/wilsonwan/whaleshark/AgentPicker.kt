@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentPreference
-import io.github.wilsonwan.whaleshark.protocol.FavoriteModel
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -61,9 +60,9 @@ internal class AgentChoices(
     val chooseMode: (PermissionMode) -> Unit,
     val agents: List<Agent> = emptyList(),
     val starting: Boolean = false,
-    val chooseAgent: (String) -> Unit = {},
     val stars: Stars? = null,
-    val chooseFavorite: (FavoriteModel) -> Unit = {},
+    /** Chooses a model of another agent, and with it the agent. */
+    val chooseOther: (ModelRef) -> Unit = {},
     val switching: AgentSwitching? = null,
     val speed: Boolean = true,
     val ultracode: Boolean = true,
@@ -191,5 +190,5 @@ internal class AgentSwitching(
     val reason: String?,
     val mode: (Agent) -> Switched,
     val busy: Boolean,
-    val switch: (Agent) -> Unit,
+    val switch: (Agent, model: String?) -> Unit,
 )

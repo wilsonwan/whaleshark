@@ -8,7 +8,10 @@ class ModelSectionsTest {
     private fun row(name: String, provider: String? = null, description: String? = null) =
         AgentModel("$provider/$name", name, description, false, emptyList(), null, provider)
 
-    private fun List<AgentModel>.shown() = map { listOfNotNull(it.name, it.provider) }
+    private fun search(rows: List<AgentModel>, text: String) =
+        searchEveryAgent(rows.map { FoundModel("a", it) }, text, emptyList()).map { (_, model) ->
+            listOfNotNull(model.name, model.provider)
+        }
 
     @Test
     fun sectionsFollowTheListingAndModelsWithoutAProviderComeFirst() {
@@ -45,16 +48,15 @@ class ModelSectionsTest {
                 listOf("Great North", "One"),
                 listOf("Nine", "Northwind"),
             ),
-            searchModels(rows, " NORTH ").shown(),
+            search(rows, " NORTH "),
         )
     }
 
     @Test
     fun theWordsOfASearchCanBeSharedBetweenTheNameAndTheProvider() {
         val rows = listOf(row("North 5", "One"), row("North 5", "Two"), row("Nine", "Two"))
-        assertEquals(listOf(listOf("North 5", "Two")), searchModels(rows, "north  two").shown())
-        assertTrue(searchModels(rows, "north three").isEmpty())
-        assertEquals(rows, searchModels(rows, " "))
+        assertEquals(listOf(listOf("North 5", "Two")), search(rows, "north  two"))
+        assertTrue(search(rows, "north three").isEmpty())
     }
 
     @Test

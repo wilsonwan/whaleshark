@@ -79,6 +79,24 @@ internal fun AgentChoices.startLevel(agent: String, model: AgentModel): Thinking
     return model.thinkingLevels.find { it.id == (level ?: model.defaultThinkingLevel) }
 }
 
+/** The name of a model that its agent may not list, or not yet. */
+internal fun AgentChoices.nameOf(ref: ModelRef): String {
+    val listed = modelsOf(ref.agent, ref.model).orEmpty()
+    val name =
+        if (ref.model == null) listed.find { it.default }?.name ?: AGENT_DEFAULT
+        else
+            listed.find { it.id == ref.model }?.name
+                ?: stars?.models?.find { it.agent == ref.agent && it.model == ref.model }?.name
+                ?: lists.recent.find { it.agent == ref.agent && it.model == ref.model }?.name
+                ?: ref.model
+    return name.oneLine()
+}
+
+internal fun AgentChoices.agentName(agent: String) =
+    agents.find { it.id == agent }?.displayName?.oneLine() ?: agent.oneLine()
+
+internal const val ULTRACODE_LINE = "For big tasks: more agents at once"
+
 internal fun fastModeLine(agent: String?) =
     when (agent) {
         "claudecode" -> "Quicker answers, paid from usage credits"

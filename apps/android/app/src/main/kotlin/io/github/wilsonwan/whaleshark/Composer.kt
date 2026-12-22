@@ -160,9 +160,9 @@ internal fun Composer(
                                 },
                                 { session.switchMode(it.offers()) },
                                 controls.busy(Operation.AGENT),
-                            ) {
+                            ) { next, model ->
                                 if (connection != null)
-                                    controls.switchAgent(connection, session.agent, it.id)
+                                    controls.switchAgent(connection, session.agent, next.id, model)
                             },
                     ),
                     Modifier.weight(1f, fill = false),
