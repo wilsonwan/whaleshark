@@ -67,13 +67,13 @@ import { publicAttachment, type StoredAttachment } from "./attachments/store.ts"
 import { SessionCommands } from "./agent-commands.ts";
 import { chooseMode, type AgentModes } from "./agent-modes.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
-import type { AgentVariableValues } from "./variables.ts";
+import { scrubbedError, type AgentVariableValues } from "./variables.ts";
 import { describeExit } from "./agent-process.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
 import { Pages, type PageStorage } from "./pages/pages.ts";
 import type { PageInput } from "./tools/show-page.ts";
-import { GivenSecrets, maxGivenSecrets, type ScrubOptions } from "./given-secrets.ts";
+import { GivenSecrets, maxGivenSecrets, secretMark, type ScrubOptions } from "./given-secrets.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import type { RawLogWriter } from "./raw-log.ts";
@@ -2806,7 +2806,9 @@ export class Sessions implements ToolSessions {
           source ? "The agent could not switch model" : result.text,
         );
       if (result.outcome === "refused") {
-        throw change.refused(cutString(diagnostic(result.text), maxAgentTextLength));
+        throw change.refused(
+          cutString(live.secrets.scrubCut(diagnostic(result.text)), maxAgentTextLength),
+        );
       }
       change.store();
     } finally {
@@ -2861,7 +2863,7 @@ export class Sessions implements ToolSessions {
   }
 
   #switchFailed(live: Live, target: string, text: string): MethodError {
-    const cut = cutString(diagnostic(text), maxAgentTextLength);
+    const cut = cutString(live.secrets.scrubCut(diagnostic(text)), maxAgentTextLength);
     this.#options.log(
       `Could not switch session ${live.record.id} to ${target}: ${quote(cut, 256)}`,
     );
@@ -3003,8 +3005,9 @@ export class Sessions implements ToolSessions {
                 : session,
             (error: unknown) => {
               release();
+              const clean = scrubbedError(error, (text) => live.secrets.scrubCut(text));
               live.secrets.forget(generation);
-              throw error;
+              throw clean;
             },
           );
         live.opening = opening.then(
@@ -3141,7 +3144,12 @@ export class Sessions implements ToolSessions {
         if (!this.adapter(live.record.agent).capabilities.commands) {
           return this.#drop(live, "a list of commands from an agent that lists none");
         }
-        this.#commands.report(live.record.id, event.commands, (reason) => this.#drop(live, reason));
+        this.#commands.report(
+          live.record.id,
+          event.commands,
+          (reason) => this.#drop(live, reason),
+          (text) => live.secrets.scrubCut(text),
+        );
         return;
       }
       case "mode-refused": {
@@ -4216,7 +4224,9 @@ export class Sessions implements ToolSessions {
   }
 
   #reportPlan(live: Live, steps: unknown): void {
-    const read = reportedPlanSchema.safeParse(Array.isArray(steps) ? boundedPlan(steps) : steps);
+    const read = reportedPlanSchema.safeParse(
+      Array.isArray(steps) ? boundedPlan(steps, (text) => live.secrets.scrub(text)) : steps,
+    );
     if (!read.success) return this.#drop(live, "a plan that cannot be read");
     const plan = read.data;
     live.turn?.step.plan(plan);
@@ -4238,9 +4248,11 @@ export class Sessions implements ToolSessions {
     if (!this.#suggestsIn(live)) return;
     if (typeof reported !== "string")
       return this.#drop(live, "a prompt suggestion that is not text");
-    const text = reported.trim();
+    const text = live.secrets.scrub(reported).trim();
     const suggestion =
-      /[\p{L}\p{N}]/u.test(text) && promptSuggestionSchema.safeParse(text).success
+      /[\p{L}\p{N}]/u.test(text) &&
+      !text.includes(secretMark) &&
+      promptSuggestionSchema.safeParse(text).success
         ? text
         : undefined;
     const turn = live.turn;
@@ -4835,7 +4847,7 @@ export class Sessions implements ToolSessions {
       () => this.#guard(() => this.#endHold(live)),
       hold.until - this.#clock.now(),
     );
-    const reason = cutString(live.secrets.scrub(hold.reason), maxHoldReasonLength);
+    const reason = oneLine(live.secrets.scrub(hold.reason), maxHoldReasonLength);
     live.hold = { ...hold, reason, timer, adapterGeneration: live.generation };
     this.#cancelIdle(live);
     this.#put(live);

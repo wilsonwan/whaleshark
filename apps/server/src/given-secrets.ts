@@ -204,6 +204,16 @@ export class GivenSecrets {
   }
 
   /**
+   * As `scrub`, for a text that `cutString` may have cut already: the start of a held value before
+   * its `…` is left out.
+   */
+  scrubCut(text: string): string {
+    return text.endsWith("…")
+      ? `${this.scrub(text.slice(0, -1), { cut: true })}…`
+      : this.scrub(text);
+  }
+
+  /**
    * The content with every string in it scrubbed, except keys and fields that name a kind, a state
    * or an id.
    */

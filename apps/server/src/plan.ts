@@ -14,6 +14,8 @@ const states: Readonly<Record<string, PlanStep["state"]>> = {
   completed: "done",
 };
 
+const oneLine = (text: string) => text.replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim();
+
 function readSteps(list: unknown, textField: string): PlanStep[] | null {
   if (!Array.isArray(list)) return null;
   const steps: PlanStep[] = [];
@@ -23,24 +25,27 @@ function readSteps(list: unknown, textField: string): PlanStep[] | null {
     const text = entry[textField];
     const state = typeof entry.status === "string" ? states[entry.status] : undefined;
     if (typeof text !== "string" || state === undefined) return null;
-    const line = text.replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim();
-    if (line) steps.push({ text: line, state });
+    if (oneLine(text)) steps.push({ text, state });
   }
   return steps;
 }
 
 /**
-  Keeps the first `maxPlanSteps` steps, each cut to `maxPlanStepLength` characters, so that a plan
-  always fits the session's entry in the directory.
+  Keeps the first `maxPlanSteps` steps, each scrubbed, put on one line and cut to
+  `maxPlanStepLength` characters, so that a plan always fits the session's entry in the directory.
 */
-export function boundedPlan(steps: readonly PlanStep[]): PlanStep[] {
-  return steps
-    .slice(0, maxPlanSteps)
-    .map((step) => ({ text: cutString(step.text, maxPlanStepLength), state: step.state }));
+export function boundedPlan(
+  steps: readonly PlanStep[],
+  scrub: (text: string) => string,
+): PlanStep[] {
+  return steps.slice(0, maxPlanSteps).map((step) => ({
+    text: cutString(oneLine(scrub(step.text)), maxPlanStepLength),
+    state: step.state,
+  }));
 }
 
 function planEvent(steps: PlanStep[] | null): AdapterEvent | null {
-  return steps === null ? null : { type: "plan", steps: boundedPlan(steps) };
+  return steps === null ? null : { type: "plan", steps };
 }
 
 /** An ACP `plan` update, whose entries carry `content` and `status`. Null when it cannot be read. */
