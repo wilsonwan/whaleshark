@@ -3,10 +3,9 @@ import { parseArgs } from "node:util";
 import { ClientConnection, type PhoneAnswer } from "@whaleshark/protocol";
 import { z } from "zod";
 import { serverApp } from "../app.ts";
-import { connectSocket, errorLine } from "../attach.ts";
+import { connectSocket, errorLine, phoneIdPattern } from "../attach.ts";
 import { exitCode } from "../exit.ts";
 import { resolveDataDir, socketPathFor } from "../paths.ts";
-import { phoneIdPattern } from "./greeting.ts";
 
 /** The most a phone may send: its key and its name on one line. */
 export const maxAskBytes = 2048;

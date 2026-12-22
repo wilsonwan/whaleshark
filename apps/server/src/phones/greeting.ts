@@ -1,12 +1,7 @@
-/** Sent by `attach` before the client's own bytes, to name the phone whose key it ran with. */
-const prefix = Buffer.from("WHALESHARK-PHONE 1 ");
+import { phoneGreetingPrefix, phoneIdPattern } from "../attach.ts";
+
+const prefix = Buffer.from(phoneGreetingPrefix);
 const length = prefix.length + 33;
-
-export const phoneIdPattern = /^[0-9a-f]{32}$/;
-
-export function phoneGreeting(id: string): string {
-  return `${prefix.toString()}${id}\n`;
-}
 
 /** Takes the greeting off the front of a connection's bytes. */
 export class GreetingReader {

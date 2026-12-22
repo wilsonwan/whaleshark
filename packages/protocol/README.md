@@ -143,7 +143,7 @@ The server also treats any message of a known type other than `hello` before the
 - Each side sends its preamble and hello as soon as the connection is open, without waiting for the other's.
 - The protocol major version is `protocolMajor` in `src/version.ts`, starting at 1. There is no minor version.
 - Two peers can talk when their major versions are equal. Nothing else is compared. When they differ, the side that sees it sends `bye` with `incompatible` and closes. The peer has still received this side's hello, so it knows the other version and can offer an update.
-- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts. One that announces `project-icons` answers [`projects.icon`](#a-projects-icon). With `automation-notifications`, it also notifies about failed automation runs, see [Automation notifications](#automation-notifications). `favorites` says that the server keeps the starred models, see [Favorite models](#favorite-models). One that announces `read-aloud` reads text aloud, see [Read aloud](#read-aloud). One that announces `session-links` links several pull requests and issues to a session, see [Session links](#session-links). With `audio-attachments`, a client can send [recordings](#recordings).
+- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts. One that announces `project-icons` answers [`projects.icon`](#a-projects-icon). With `automation-notifications`, it also notifies about failed automation runs, see [Automation notifications](#automation-notifications). `favorites` says that the server keeps the starred models, see [Favorite models](#favorite-models). One that announces `read-aloud` reads text aloud, see [Read aloud](#read-aloud). One that announces `session-links` links several pull requests and issues to a session, see [Session links](#session-links). One that announces `phones` lets phones in with a code, see [Phones](#phones). With `audio-attachments`, a client can send [recordings](#recordings).
 
 ## Methods and events
 
@@ -190,12 +190,22 @@ The server also treats any message of a known type other than `hello` before the
 | `timeline.fetch`        | `session`: a session's id. `before`, optional: a `seq`, an integer of 1 or more.                  | `items` and `older`. See [Fetching a timeline](#fetching-a-timeline).                                                             |
 | `timeline.subscribe`    | `session`: a session's id. `cursor`, optional: `epoch` and `seq`.                                 | `epoch` and `seq`: the session's current cursor. `reset`, `items` and `older`. See [Following a timeline](#following-a-timeline). |
 | `timeline.unsubscribe`  | `session`: a session's id.                                                                        | An empty object.                                                                                                                  |
+| `phones.subscribe`      | None.                                                                                             | `phones`, the phones let in. See [Phones](#phones).                                                                               |
+| `phones.pair`           | `port` and `reached`, both optional.                                                              | A code for one phone, or why there is none. See [Phones](#phones).                                                                |
+| `phones.answer`         | `pairing`: the code's number. `letIn`: a boolean.                                                 | An empty object. See [Phones](#phones).                                                                                           |
+| `phones.cancel`         | `pairing`: the code's number.                                                                     | An empty object. See [Phones](#phones).                                                                                           |
+| `phones.remove`         | `id`: a phone's id.                                                                               | `keyElsewhere`: a boolean. See [Phones](#phones).                                                                                 |
+| `phones.ask`            | `pairing`: a secret id. `key` and `name` of the phone.                                            | `state`: `waiting` or `used`. See [Phones](#phones).                                                                              |
+| `phones.arrived`        | `oneTimeKey`: the public half of a code's key.                                                    | An empty object. See [Phones](#phones).                                                                                           |
 
 | Event               | Data                                                                                                                                     |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `directory.changed` | `epoch`: the directory's epoch. `previous`: the `seq` the receiver must hold. `seq`: the `seq` after. `entities`: an array.              |
 | `clones.changed`    | `clones`, the whole list as in `clones.subscribe`.                                                                                       |
 | `timeline.changed`  | `session`: the session's id. `epoch`. `previous`: the `seq` the receiver must hold. `seq`: the session's `seq` after. `items`: an array. |
+| `phones.changed`    | `phones`, the whole list as in `phones.subscribe`.                                                                                       |
+| `phones.pairing`    | `pairing` and `change`: what happened to a code this connection made.                                                                    |
+| `phones.answered`   | `answer`: what became of the phone that asked on this connection.                                                                        |
 
 The client connection checks each event's `data` against the event table in `src/methods.ts`. A known event whose `data` fails its schema, such as one with a value from a newer server, is dropped and the connection stays: the client reports it through `onUnreadableEvent`, and a client that follows what the event changes reads it again. For `directory.changed`, the client subscribes to the directory again. An event of a name it does not know is ignored.
 
@@ -1408,6 +1418,40 @@ The full link has `number`, nullable `url`, `title`, `state`, `head`, `base`, `h
 Publish checks the branch, Git state, remote, sign-in and base before writing. Optional `commit` has a `message` as for `git.commit` and a boolean `all`. When true, it stages all changes first. Otherwise it commits only the index. The commit and push share the folder's Git write slot. Another publish of the session gets `git_busy` until the first finishes. Publish reuses an open or draft pull request without editing it. The reply has `created`, the new `commit` id if any, `pushed` with the remote and branch as in `git.push`, and the full `pullRequest`. If a later step fails, the error message says which Git steps succeeded.
 
 A turn ending refreshes a session with links or one with an upstream on a forge. Refreshes run one at a time per session and concurrent requests share one follow-up. Within 15 seconds of completion the server returns the stored links. A user refresh with `force: true`, a successful session push and a publish bypass that interval. Background errors leave the session and its links unchanged. There is no polling.
+
+## Phones
+
+A server that announces the `phones` feature lets phones in to its computer over SSH.
+
+`phones.pair` makes a code that lets one phone ask. The server makes an Ed25519 key pair, puts the public half into the user's `~/.ssh/authorized_keys` and the private half into the code only. The line lets that key run one command, which asks to be let in, and has its own end time. Before it answers, the server checks that the SSH server takes the key.
+
+- `port` is the SSH server's port. The server looks for it when it is missing. `reached` holds the `host` and `port` where the client reached this computer over SSH and the host `keys` it was shown there. The address goes into the code only when one of the keys is this computer's.
+- `state: "code"` gives the number `pairing`, the computer's `name` and `user`, the code's `text`, its `addresses`, the addresses `omitted` to keep it small, and `expiresInMs`. The text holds a secret: a client shows it only while it asks for a phone.
+- `state: "unavailable"` gives a `reason`, an open word, a `message` for the person and sometimes a `command` to run on the server's computer.
+
+A code works for five minutes and one phone. It ends when a phone has asked, when `phones.cancel` or another `phones.pair` of the connection comes, and when the connection or the server ends. Its line is then removed. A server that starts removes the lines a crash left behind.
+
+The connection that made the code gets each change as a `phones.pairing` event. `asked` has the phone's `name` and a six-digit `number` that the phone shows too. `phones.answer` answers it, from that connection only. `let-in` follows when the phone's key is in the file, and `connected` when the phone then connects. `already` says that a phone which was let in before scanned the code. `expired`, `left` and `failed` end the code.
+
+The code's text is lines of ASCII, each ended by a line feed:
+
+```
+whaleshark-pair 1
+name studio
+user sam
+addr 192.168.1.20 22 ssh-ed25519 AAAAC3...
+once BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc
+```
+
+There are one to four `addr` lines, best first, with an address, a port and the host key to expect there. `once` holds the 32-byte private seed in base64 without padding. A reader ignores a line whose first word it does not know.
+
+A phone signs in with the `once` key and runs any command. Its input is one line of JSON of at most 2,048 bytes, with the raw 32-byte Ed25519 public `key` in base64 and a `name`. The output is lines of `WHALESHARK-PAIR 1` and a status: `waiting`, then `let-in`, `refused`, `closed`, `expired` or `failed`. `used`, `not-running` and `invalid` come instead of `waiting`. The phone leaves by ending its input. The number is the first four bytes, as a big-endian integer modulo 1,000,000, of the SHA-256 of `whaleshark-phone-number 1`, a line feed, the one-time public key and the phone's public key.
+
+`phones.ask` carries the phone's request from that command to the server, and `phones.answered` the answer. A phone that scans a code and gets in with its own key sends `phones.arrived`.
+
+The line of a phone that was let in starts with `restrict` and a forced command that names the phone in `WHALESHARK_PHONE` and then runs what the phone asked for. It does not depend on the server's program. `attach` tells the server the name.
+
+`phones.subscribe` lists the phones whose lines are in the file. Each has an `id`, a `name`, `addedAt`, `lastConnectedAt` (milliseconds since the epoch or null) and `connected`. `phones.remove` takes the phone's line away and ends the connections the server knows for it. `keyElsewhere` says that the same key is also on a line that Whaleshark did not write.
 
 ## Session links
 

@@ -20,6 +20,7 @@ describe("compatibility", () => {
       "read-aloud",
       "automation-notifications",
       "session-links",
+      "phones",
     ]);
   });
 
@@ -36,6 +37,7 @@ describe("compatibility", () => {
       "read-aloud",
       "automation-notifications",
       "session-links",
+      "phones",
     ]);
   });
 
@@ -62,6 +64,7 @@ describe("compatibility", () => {
       "read-aloud",
       "automation-notifications",
       "session-links",
+      "phones",
     ]);
   });
 

@@ -2,10 +2,11 @@ import { homedir, userInfo } from "node:os";
 import { mkdirSync, realpathSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
 import { temporaryFolder } from "../test-support.ts";
+import { phoneGreeting } from "../attach.ts";
 import { defaultDataDir } from "../paths.ts";
 import { firstTools } from "../tools/first-tools.ts";
 import { accountPhones } from "./account.ts";
-import { phoneGreeting, GreetingReader } from "./greeting.ts";
+import { GreetingReader } from "./greeting.ts";
 import { pairCommand, phoneProgram } from "./program.ts";
 
 const id = "a".repeat(32);
