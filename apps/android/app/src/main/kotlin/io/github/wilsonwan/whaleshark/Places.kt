@@ -300,3 +300,10 @@ internal fun Quiet(icon: ImageVector, text: String, modifier: Modifier = Modifie
         Text(text, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
     }
 }
+
+/** The most lines for a title or a sentence in a list. Large text wraps, as little of it fits. */
+@Composable
+@ReadOnlyComposable
+internal fun rowLines() = if (LocalDensity.current.fontScale > LARGE_TEXT) 3 else 1
+
+private const val LARGE_TEXT = 1.3f

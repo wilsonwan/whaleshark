@@ -168,7 +168,7 @@ internal fun ForgeItem(row: ForgeRow, project: String, now: Long, modifier: Modi
                     remember(row) { row.rowTitle() },
                     Modifier.weight(1f),
                     inlineContent = marks,
-                    maxLines = 1,
+                    maxLines = rowLines(),
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyLarge,
                 )
@@ -184,7 +184,7 @@ internal fun ForgeItem(row: ForgeRow, project: String, now: Long, modifier: Modi
                 Modifier.testTag("forge-line"),
                 inlineContent = marks,
                 color = colors.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = rowLines(),
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium,
             )
