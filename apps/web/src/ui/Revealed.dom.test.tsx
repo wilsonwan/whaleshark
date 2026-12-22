@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, describe, expect, test } from "vite-plus/test";
-import { highlight } from "../markdown/highlight";
+import { highlight } from "../markdown";
 import { hunk } from "../sessions/sample-tools";
 import { T0 } from "../test/sessions";
 import { agentItem, toolItem, userItem } from "../test/timeline";

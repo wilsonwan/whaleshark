@@ -1,5 +1,5 @@
 import { Layers } from "lucide-react";
-import { directorySummary } from "../connection/status";
+import { directorySummary } from "../connection";
 import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { inSentence, useMachineName } from "../machines/name";
 import { useSource } from "../sessions/data";

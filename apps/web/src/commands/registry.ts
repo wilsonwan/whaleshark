@@ -10,7 +10,7 @@ import { scheduleMachine } from "../sessions/current";
 import { moveAvailable, moveOpened } from "../worktrees/move-command";
 import { canCheck, check, downloadAction } from "../update/current";
 import { showToolsTab, toolsPaneFits } from "../shell/tools-tab";
-import { showFiles, searchFiles, refreshFiles, treeTarget, searchTarget } from "../files/context";
+import { showFiles, searchFiles, refreshFiles, treeTarget, searchTarget } from "../files";
 import { dictationShortcut } from "../dictation/display";
 import { canDictate, pressDictation, toggleDictation } from "../dictation/shortcut";
 import { agentPickerAvailable, openAgentPicker } from "../agent-line/picker";
@@ -60,7 +60,7 @@ import {
   switchTerminal,
   toggleTerminals,
   terminalFocus,
-} from "../terminals/context";
+} from "../terminals";
 import { toggleSidebar, toggleTools } from "../layout/layout";
 import { agentRunning, cleanupTarget, openedSession } from "../sessions/current";
 import {

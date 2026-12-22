@@ -1,5 +1,5 @@
 import { Lightbulb, Clock } from "lucide-react";
-import { Markdown } from "../markdown/Markdown";
+import { Markdown } from "../markdown";
 import { DisclosureButton, useDisclosure } from "./Disclosure";
 import type { Thinking } from "./model";
 

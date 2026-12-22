@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { useDesktop } from "../connection/ServerSetup";
-import { Markdown } from "../markdown/Markdown";
+import { useDesktop } from "../connection";
+import { Markdown } from "../markdown";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import type { NotesFailure, ReleaseNotes } from "./desktop";

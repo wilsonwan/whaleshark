@@ -10,8 +10,8 @@ import {
 } from "react";
 import type { Terminal } from "@whaleshark/protocol";
 import { machineOf } from "../composer/drafts";
-import { connectionSummary } from "../connection/status";
-import { connectionId } from "../files/context";
+import { connectionSummary } from "../connection";
+import { connectionId } from "../files";
 import { plainText } from "../git/paths";
 import { splitId } from "../sessions/whole-id";
 import { useSource, useConnection, useSourceState } from "../sessions/data";

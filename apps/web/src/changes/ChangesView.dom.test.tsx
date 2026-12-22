@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
-import type { FileChange } from "../diff/model";
+import type { FileChange } from "../diff";
 import { createMockGitSource } from "../git/mock-source";
 import { createMockSource } from "../sessions/mock";
 import { showToolsTab } from "../shell/tools-tab";

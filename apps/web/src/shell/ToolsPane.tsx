@@ -1,7 +1,7 @@
 import { Browser, BrowserLabel } from "../browser/Browser";
-import { ChangesView } from "../changes/ChangesView";
+import { ChangesView } from "../changes";
 import { DetailsView } from "../details/DetailsView";
-import { FilesView } from "../files/FilesView";
+import { FilesView } from "../files";
 import { Maximize2, Minimize2, Plus, X } from "lucide-react";
 import { plainText } from "../git/paths";
 import { useVisuals } from "../pages/context";
@@ -22,7 +22,7 @@ import { gitStoreFor, retireGitStore, setGitCommandSource, useGitDirectory } fro
 import { useGitSource } from "../git/source";
 import { useSourceState } from "../sessions/data";
 import { folderOwner, type Session } from "../sessions/model";
-import { SubagentsView } from "../subagents/SubagentsView";
+import { SubagentsView } from "../subagents";
 import { Tabs, type TabItem } from "../ui/Tabs";
 import { KeyHint } from "../ui/KeyHint";
 import { Menu, MenuItem } from "../ui/Menu";

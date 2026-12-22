@@ -17,7 +17,7 @@ import { AgentMark } from "../agent-line/AgentMark";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import { useIssueLink } from "./issue-link";
 import { useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
-import { machineDescription, directorySummary } from "../connection/status";
+import { machineDescription, directorySummary } from "../connection";
 import type { SourceMachine } from "./data";
 import { plainText } from "../git/paths";
 import { Tooltip } from "../ui/Tooltip";

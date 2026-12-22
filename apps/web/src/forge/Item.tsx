@@ -18,7 +18,7 @@ import {
 } from "react";
 import { githubAddress } from "../git/publish";
 import { showView } from "../history/history";
-import { Markdown } from "../markdown/Markdown";
+import { Markdown } from "../markdown";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";

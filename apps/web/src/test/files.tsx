@@ -5,7 +5,7 @@ import { renderApp } from "./app";
 import { openSession } from "./git";
 import { project, session } from "./sessions";
 import { createMockFilesSource, type SampleFolder } from "../files/mock-source";
-import type { FilesSource, FilesListResult, FilesReadResult } from "../files/source";
+import type { FilesSource, FilesListResult, FilesReadResult } from "../files";
 
 export function setup(data: SampleFolder = {}, overrides: Partial<FilesSource> = {}) {
   const source = createMockSource({

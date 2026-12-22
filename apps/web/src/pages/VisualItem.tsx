@@ -1,6 +1,6 @@
 import { Maximize2 } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
-import { useDesktop } from "../connection/ServerSetup";
+import { useDesktop } from "../connection";
 import { plainText } from "../git/paths";
 import { inSentence, useNoticeMachine } from "../machines/name";
 import type { PageItem } from "../timeline/model";

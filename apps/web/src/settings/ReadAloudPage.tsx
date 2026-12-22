@@ -1,12 +1,19 @@
 import { useState, useSyncExternalStore } from "react";
 import { downloadPercent, formatSize } from "../dictation/display";
 import { useMachines } from "../machines/context";
-import { deviceVoice, speeds } from "../read-aloud/choice";
+import {
+  deviceVoice,
+  speeds,
+  usePlayerState,
+  useReadAloud,
+  useDeviceVoices,
+  voiceFor,
+  speedLabel,
+  unavailableLines,
+  type ReadAloudSource,
+  type ReadAloudStatus,
+} from "../read-aloud";
 import { useSavedSetting } from "../saved-settings/store";
-import { usePlayerState, useReadAloud } from "../read-aloud/context";
-import { useDeviceVoices, voiceFor } from "../read-aloud/device";
-import { speedLabel } from "../read-aloud/PlayerBar";
-import { unavailableLines, type ReadAloudSource, type ReadAloudStatus } from "../read-aloud/source";
 import type { Outcome } from "../sessions/project-actions";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";

@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { parseMarkdown, type Block } from "../markdown/parse";
+import { parseMarkdown, type Block } from "../markdown";
 import { session, T0 } from "../test/sessions";
 import { itemListener } from "../test/timeline";
 import { bundledLanguages } from "shiki/langs";
-import { languageForPath } from "../diff/language";
-import { diffLength } from "../diff/model";
+import { languageForPath, diffLength } from "../diff";
 import {
   toolStatuses,
   type CommandTool,

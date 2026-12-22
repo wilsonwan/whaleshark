@@ -10,12 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  highlight,
-  highlightedNow,
-  type CodeToken,
-  type HighlightedCode,
-} from "../markdown/highlight";
+import { highlight, highlightedNow, type CodeToken, type HighlightedCode } from "../markdown";
 import { cx } from "../ui/classes";
 import { useKeepInPlace, useScrollRoot } from "../ui/keep-in-place";
 import { Revealed } from "../ui/Revealed";

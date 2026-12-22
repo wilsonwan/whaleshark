@@ -1,5 +1,5 @@
 import { useId, useRef, useLayoutEffect, useState } from "react";
-import { useDesktop } from "../connection/ServerSetup";
+import { useDesktop } from "../connection";
 import { focusWhenUncovered } from "../shell/overlays";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";

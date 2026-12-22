@@ -1,11 +1,10 @@
 import { Square, Terminal as TerminalIcon } from "lucide-react";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { machineOf } from "../composer/drafts";
-import { connectionId } from "../files/context";
+import { connectionId } from "../files";
 import { useConnection, useSource } from "../sessions/data";
 import { splitId } from "../sessions/whole-id";
-import { useTerminals } from "../terminals/context";
-import { terminalList } from "../terminals/list";
+import { useTerminals, terminalList } from "../terminals";
 import { Revealed } from "../ui/Revealed";
 import { formatDuration } from "./tools";
 

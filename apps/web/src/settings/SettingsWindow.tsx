@@ -45,7 +45,7 @@ import { ReadAloudPage } from "./ReadAloudPage";
 import { ConversationPage } from "./ConversationPage";
 import { AboutPage } from "./AboutPage";
 import { HelpDialogs } from "../help/HelpMenu";
-import { LicencesPage, OwnLicencePage } from "../licences/LicencesPage";
+import { LicencesPage, OwnLicencePage } from "../licences";
 import { GeneralPage } from "./GeneralPage";
 import { WorktreesPage } from "./MachineWorktrees";
 import { NotificationsPage } from "./NotificationsPage";

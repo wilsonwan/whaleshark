@@ -1,10 +1,16 @@
-import { ConnectionHelp } from "../connection/ConnectionHelp";
+import {
+  ConnectionHelp,
+  ServerSetup,
+  SetupMessage,
+  useDesktop,
+  connectionSummary,
+  machineSummary,
+  type Summary,
+} from "../connection";
 import { appVersionLabel } from "./app-version";
 import { protocolMajor } from "@whaleshark/protocol";
 import { Ellipsis } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { ServerSetup, SetupMessage, useDesktop } from "../connection/ServerSetup";
-import { connectionSummary, machineSummary, type Summary } from "../connection/status";
 import { localMachine, validMachine, type ServerState } from "../desktop/server";
 import { ConnectionDialog } from "../machines/ConnectionDialog";
 import { useMachines, useMachinesStore } from "../machines/context";
@@ -15,7 +21,7 @@ import { IdentityDialog } from "../machines/IdentityDialog";
 import { RemoveDialog } from "../machines/RemoveDialog";
 import { StateDot } from "../machines/StateDot";
 import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions/data";
-import { Phones } from "../phones/Phones";
+import { Phones } from "../phones";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";

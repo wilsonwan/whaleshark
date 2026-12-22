@@ -2,7 +2,7 @@ import { Clock, Monitor, Moon, Settings, Sun } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Command } from "../commands/registry";
 import { composerOf, focusComposer } from "../composer/focus";
-import { directorySummary } from "../connection/status";
+import { directorySummary } from "../connection";
 import { showView } from "../history/history";
 import { ConnectionIcon } from "../machines/ConnectionIcon";
 import type { MachinesStore } from "../machines/store";
@@ -15,7 +15,7 @@ import { snoozeChoices } from "../sessions/RowMenu";
 import { closePalette } from "../shell/overlays";
 import { openSetting, type SettingsItem } from "../settings/search";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
-import type { Mode } from "../theme/appearance";
+import type { Mode } from "../theme";
 import type { AutomationName } from "./automations";
 
 export type Step = "new-session" | "appearance" | "automation" | "connection" | "snooze";

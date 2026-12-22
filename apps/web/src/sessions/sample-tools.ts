@@ -1,4 +1,4 @@
-import type { FileChange, Hunk } from "../diff/model";
+import type { FileChange, Hunk } from "../diff";
 import type { Tool, ToolStatus } from "../timeline/model";
 import type { ItemDraft, ScriptItem } from "./mock";
 

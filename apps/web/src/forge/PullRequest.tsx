@@ -6,7 +6,7 @@ import { PullTools } from "./PullActions";
 import type { ForgePullRequest, ForgeThread } from "@whaleshark/protocol";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
-import { Markdown } from "../markdown/Markdown";
+import { Markdown } from "../markdown";
 import { Badge } from "../ui/Badge";
 import { Revealed } from "../ui/Revealed";
 import { Comments, Comment } from "./Comments";

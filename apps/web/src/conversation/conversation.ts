@@ -1,4 +1,4 @@
-import type { SpokenUnit } from "../read-aloud/speech";
+import type { SpokenUnit } from "../read-aloud";
 import type { Answer, Request } from "../requests/model";
 import { answerUnits, type ReadLength } from "./answer";
 import { askAgain, heardAnswer, spokenRequest, type VoiceAnswer } from "./requests";

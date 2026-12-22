@@ -1,7 +1,6 @@
-import { openFile } from "../files/context";
-import { workingPath } from "../files/git-path";
+import { openFile, workingPath } from "../files";
 import { FileDiff, FileText, Minus, Plus } from "lucide-react";
-import { showInChanges } from "../changes/reveal";
+import { showInChanges } from "../changes";
 import {
   useEffect,
   useMemo,

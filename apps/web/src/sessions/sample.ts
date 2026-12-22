@@ -1,4 +1,4 @@
-import type { PermissionMode } from "../permissions/modes";
+import type { PermissionMode } from "../permissions";
 import type { QueueEntry } from "./data";
 import { contextLimit, sampleAgents, sampleSettings, type ItemDraft, type SampleSet } from "./mock";
 import type { ContextFigure, Project, Session, SessionState } from "./model";

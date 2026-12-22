@@ -3,8 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { createMockDictationSource, sampleDictation } from "../dictation/mock-source";
 import type { Microphone } from "../dictation/microphone";
-import { deviceVoice } from "../read-aloud/choice";
-import { createPlayer } from "../read-aloud/player";
+import { deviceVoice, createPlayer } from "../read-aloud";
 import { showView } from "../history/history";
 import { createWorkspace } from "../machines/workspace";
 import { createMockSource } from "../sessions/mock";

@@ -1,5 +1,5 @@
 import { ArrowUpRight } from "lucide-react";
-import { useDesktop } from "../connection/ServerSetup";
+import { useDesktop } from "../connection";
 import { useCopy } from "../help/copy";
 import { openHelp } from "../help/dialogs";
 import { serverVersion, systemName, useFacts, versionText } from "../help/facts";
@@ -9,7 +9,7 @@ import { detailsText } from "../help/report";
 import { useMachineName } from "../machines/name";
 import { useConnection, useSourceState } from "../sessions/data";
 import { closeSettings, showSettingsPage } from "../shell/overlays";
-import { openGettingStarted } from "../start/progress";
+import { openGettingStarted } from "../start";
 import { Button } from "../ui/Button";
 import { UpdateSettings } from "../update/Updates";
 import { appVersionLabel } from "./app-version";

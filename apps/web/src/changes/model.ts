@@ -1,4 +1,4 @@
-import type { FileChange } from "../diff/model";
+import type { FileChange } from "../diff";
 import type { TimelineItem } from "../timeline/model";
 
 export const changeRanges = ["session", "turn", "uncommitted", "base"] as const;

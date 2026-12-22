@@ -1,6 +1,5 @@
 import { QuoteContext, selectedMessage } from "../composer/quote";
-import { ReadingSession } from "../read-aloud/context";
-import { ReadingFollower } from "../read-aloud/follow";
+import { ReadingSession, ReadingFollower } from "../read-aloud";
 import { useModelList } from "../new-session/models";
 import { composerOf } from "../composer/focus";
 import { sessionDraft } from "../composer/drafts";

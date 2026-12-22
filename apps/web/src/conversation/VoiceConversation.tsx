@@ -1,13 +1,12 @@
 import { AudioLines, Mic, MicOff, Pause, Play, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { useDesktop } from "../connection/ServerSetup";
+import { useDesktop } from "../connection";
 import { localMachine } from "../desktop/server";
 import { unavailableLines } from "../dictation/display";
 import { useSpeechTarget, type SpeechEngine, type SpeechTarget } from "../dictation/place";
 import { useDictationSource, type DictationSource } from "../dictation/source";
 import { useSavedSetting } from "../saved-settings/store";
-import { useReadAloud } from "../read-aloud/context";
-import { useVoiceReady } from "../read-aloud/ReadAloudButton";
+import { useReadAloud, useVoiceReady } from "../read-aloud";
 import { agentRunning } from "../sessions/current";
 import { useSource, type AgentCapabilities, type SessionSource } from "../sessions/data";
 import { worktreeBlock } from "../composer/worktree-block";
