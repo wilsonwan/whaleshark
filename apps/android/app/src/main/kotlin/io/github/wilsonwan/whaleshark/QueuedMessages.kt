@@ -53,7 +53,7 @@ private fun DraftAttachment(
             is ChipState.Uploading -> "Uploading ${fileSize(state.bytes)} of $size"
             is ChipState.Failed -> revealHidden(state.message).text
             is ChipState.Ready -> "$size · Attachment ready"
-            is ChipState.Gone -> "No longer on the computer. The message goes without it."
+            is ChipState.Gone -> "No longer on the computer"
         }
     val colors = MaterialTheme.colorScheme
     Surface(

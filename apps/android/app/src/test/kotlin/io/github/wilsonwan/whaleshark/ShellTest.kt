@@ -413,6 +413,7 @@ class ShellTest : ShellFixture() {
         compose.runOnIdle { app.drafts[key] = Draft("not sent yet") }
         val folder = File(app.noBackupFilesDir, "drafts")
         compose.waitUntil(10000) {
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
             shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
             folder.listFiles().orEmpty().any {
                 it.extension == "json" && "not sent yet" in it.readText()
