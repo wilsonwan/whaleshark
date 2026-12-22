@@ -271,24 +271,16 @@ internal fun RequestLine(ask: Ask, show: () -> Unit) {
             Modifier.size(20.dp),
             tint = LocalWhalesharkColors.current[ColorTokens.statusApprBadgeFg],
         )
-        Text(
-            remember(words) { revealHidden(words) },
-            Modifier.weight(1f, fill = detail.isEmpty()),
-            inlineContent = marks,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = quietText.copy(fontWeight = FontWeight.Medium),
-        )
-        if (detail.isNotEmpty())
-            Text(
-                remember(detail) { revealHidden(detail) },
-                Modifier.weight(1.4f),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                inlineContent = marks,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = if (ask.quotes) codeStyle(quietText) else quietText,
-            )
+        val limit = lineLimit
+        if (limit > 1)
+            Column(Modifier.weight(1f)) {
+                LineWords(words, Modifier, limit)
+                if (detail.isNotEmpty()) LineDetail(detail, ask.quotes, Modifier, limit)
+            }
+        else {
+            LineWords(words, Modifier.weight(1f, fill = detail.isEmpty()), limit)
+            if (detail.isNotEmpty()) LineDetail(detail, ask.quotes, Modifier.weight(1.4f), limit)
+        }
         if (ask.open > 1)
             Text(
                 "1 of ${ask.open}",
@@ -302,6 +294,29 @@ internal fun RequestLine(ask: Ask, show: () -> Unit) {
         )
     }
 }
+
+@Composable
+private fun LineWords(words: String, modifier: Modifier, limit: Int) =
+    Text(
+        remember(words) { revealHidden(words) },
+        modifier,
+        inlineContent = marks,
+        maxLines = limit,
+        overflow = TextOverflow.Ellipsis,
+        style = quietText.copy(fontWeight = FontWeight.Medium),
+    )
+
+@Composable
+private fun LineDetail(detail: String, quotes: Boolean, modifier: Modifier, limit: Int) =
+    Text(
+        remember(detail) { revealHidden(detail) },
+        modifier,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        inlineContent = marks,
+        maxLines = limit,
+        overflow = TextOverflow.Ellipsis,
+        style = if (quotes) codeStyle(quietText) else quietText,
+    )
 
 private val Ask.quotes
     get() = (details as? RequestDetails.Approval)?.subject is ApprovalSubject.Command
