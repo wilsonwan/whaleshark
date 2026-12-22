@@ -1,4 +1,5 @@
-import { validPort } from "../pairing/format";
+export const validPort = (value: unknown): value is number =>
+  Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 65535;
 
 export function bounded(text: unknown): text is string {
   return typeof text === "string" && text.length <= 4096 && Array.from(text).length <= 2048;

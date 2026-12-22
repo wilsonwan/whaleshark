@@ -20,6 +20,7 @@ export const supportedFeatures: readonly string[] = [
   "read-aloud",
   "automation-notifications",
   "session-links",
+  "phones",
 ];
 
 /**
@@ -32,7 +33,8 @@ export const supportedFeatures: readonly string[] = [
  * `read-aloud`: it reads text aloud with the `readAloud.*` methods. `automation-notifications`: it
  * also notifies when an automation's run fails, with a notification that names the automation in
  * place of a session. `session-links`: a session holds several pull requests and issues, with the
- * `links.*` methods and `links` in its directory entity.
+ * `links.*` methods and `links` in its directory entity. `phones`: it lets phones in with a code,
+ * with the `phones.*` methods.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -47,6 +49,7 @@ export const serverFeatures: readonly string[] = [
   "read-aloud",
   "automation-notifications",
   "session-links",
+  "phones",
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

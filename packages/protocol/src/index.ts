@@ -24,6 +24,7 @@ export * from "./pages.ts";
 export * from "./visual-style.ts";
 export * from "./paths.ts";
 export * from "./permissions.ts";
+export * from "./phones.ts";
 export * from "./projects.ts";
 export * from "./clones.ts";
 export * from "./links.ts";

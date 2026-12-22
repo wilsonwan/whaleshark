@@ -1,11 +1,10 @@
 import { createServer, type Server, type ServerOpts, type Socket } from "node:net";
 import { entityIdSchema, maxForwardStreams } from "@whaleshark/protocol";
-import { validPort } from "../pairing/format";
+import { address, validPort } from "./address";
 import type { Platform } from "../platform";
 import type { ServerConnection } from "../server-connection";
 import type { SshLinks } from "../ssh/link";
 import type { MachineRegistry } from "../ssh/machines";
-import { address } from "./address";
 import { appStream, sshStream, type Stream, type StreamStatus } from "./streams";
 
 export interface Target {

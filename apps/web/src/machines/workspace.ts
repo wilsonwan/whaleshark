@@ -89,6 +89,7 @@ function sampleMachines(desktopServer?: Desktop["server"], client = false) {
       for (const listener of listeners) listener(rows);
     },
     describe: async () => ({ error: "Sample data" }),
+    reached: async () => undefined,
     storeProblem: async () => null,
   };
   return desktop;

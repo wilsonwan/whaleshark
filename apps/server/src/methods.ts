@@ -65,6 +65,8 @@ import { Schedules } from "./schedules/schedules.ts";
 import { Settings } from "./settings.ts";
 import { TitleService } from "./title-api.ts";
 import { agentVariableOwners, projectVariableOwners, Variables } from "./variables.ts";
+import { phoneHandlers } from "./phones/handlers.ts";
+import type { PhonesOptions } from "./phones/phones.ts";
 import { planForClient } from "./usage/plan-for-client.ts";
 import { PlanLimits } from "./usage/limits.ts";
 import { usageReport } from "./usage/report.ts";
@@ -109,6 +111,11 @@ export type Handlers = {
       forwards?: (open: NonNullable<ForwardCarrier["onOpen"]>) => void;
     },
   ) => () => void;
+  /**
+   * Names the phone of a connection. Undefined when the phone may not connect, else what to call
+   * when the connection ended.
+   */
+  phoneConnected?: (id: string, cut: () => void) => (() => void) | undefined;
 } & {
   [M in MethodName]: (params: ParsedParams<M>, call: Call) => Result<M> | Promise<Result<M>>;
 };
@@ -167,6 +174,8 @@ export interface HandlerOptions {
   tools: readonly ToolEntry[];
   attachments?: { limits?: AttachmentLimits; write?: WriteBytes };
   presenceFiles?: PresenceFiles;
+  /** Where phones are let in. Without it the server lets none in, and touches no SSH file. */
+  phones?: Pick<PhonesOptions, "home" | "program" | "ssh" | "user">;
 }
 
 export function createProjectHandlers(
@@ -724,6 +733,17 @@ function serverHandlers(
     clock: sessionClock,
   });
   parts.directory.beforeSubscribe = mcp.refresh;
+  const phones = phoneHandlers(
+    options.phones && {
+      ...options.phones,
+      uid: parts.uid,
+      dataDir: parts.dataDir,
+      clock: sessionClock,
+      log: parts.log,
+      displayName: () => settings.values.displayName,
+    },
+  );
+  parts.onStop(async () => phones.stop());
   const dictation = createDictationHandlers(parts, { clock: sessionClock, ...options.dictation });
   dictation.useSessions(sessions);
   return {
@@ -740,6 +760,8 @@ function serverHandlers(
     },
     "clones.cancel": ({ clone }) => clones.cancel(clone),
     ...mcp.handlers,
+    ...phones.handlers,
+    ...(phones.connected ? { phoneConnected: phones.connected } : {}),
     ...dictation.handlers,
     "titleApi.state": () => titleApi.state(),
     "titleApi.setKey": (params) => titleApi.setKey(params),
@@ -753,6 +775,7 @@ function serverHandlers(
       return () => {
         if (peer.requester) browser.disconnect(peer.requester);
         mcp.list.oauth.disconnect(peer.transfers);
+        phones.disconnected(peer.transfers);
         disconnect();
       };
     },

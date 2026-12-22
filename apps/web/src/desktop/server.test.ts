@@ -288,6 +288,7 @@ function desktop(list: Promise<unknown> = Promise.resolve([])) {
     choose: vi.fn(),
     chosen: vi.fn(),
     describe: vi.fn(),
+    reached: vi.fn(),
     storeProblem: vi.fn(),
   };
   const checked = readDesktop({
@@ -973,14 +974,12 @@ test("a client has no implicit target before selection or after removal", async 
     microphoneDenied: denial,
     instance: { kind: "default" },
     carriedServer: { version: "1.0.0" },
-    pairing: { read: vi.fn(), cancel: vi.fn() },
     machines: fake.part,
     server: { ...raw, install: vi.fn() },
   });
   expect(api.platform).toBe("windows");
   expect(api.localServer).toBe(false);
   expect(api.carriedServer).toBeUndefined();
-  expect(api.pairing).toBeUndefined();
   expect(denial).not.toHaveBeenCalled();
   expect(await api.microphoneDenied!()).toBe(true);
   expect(denial).toHaveBeenCalledExactlyOnceWith();
