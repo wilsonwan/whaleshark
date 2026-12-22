@@ -352,13 +352,14 @@ internal fun HeaderChip(
     selected: Boolean,
     icon: (@Composable () -> Unit)? = null,
     label: String = text,
+    role: Role = Role.RadioButton,
     choose: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Box(
         Modifier.sizeIn(touchTarget, touchTarget)
             .clip(CircleShape)
-            .selectable(selected, role = Role.RadioButton, onClick = choose)
+            .selectable(selected, role = role, onClick = choose)
             .testTag(tag)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,

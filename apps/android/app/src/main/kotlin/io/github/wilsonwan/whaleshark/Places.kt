@@ -9,7 +9,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -35,6 +34,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
+import io.github.wilsonwan.whaleshark.theme.rowCorner
 
 /** The [tab] is the name under the icon where the whole [label] is too long. */
 internal enum class Place(val label: String, val icon: ImageVector, val tab: String = label) {
@@ -189,6 +189,17 @@ internal fun MenuButton(frame: Frame) {
     }
 }
 
+/** The room around a switch at the top of a sheet, clear of its round corners. */
+@Composable
+@ReadOnlyComposable
+internal fun switchRoom() =
+    PaddingValues(
+        start = 16.dp,
+        top = if (LocalGround.current == Ground.SHEET) 16.dp else 0.dp,
+        end = 16.dp,
+        bottom = 4.dp,
+    )
+
 /**
  * The first page of a tab, with the way to the side sheet. The [switch] keeps its place at the top
  * of the sheet while the rest scrolls. Pulling the content down does the [refresh]. The [bottom]
@@ -276,13 +287,13 @@ internal fun Quiet(icon: ImageVector, text: String, modifier: Modifier = Modifie
         Alignment.CenterHorizontally,
     ) {
         Box(
-            Modifier.size(72.dp).background(colors.surfaceContainer, CircleShape),
+            Modifier.size(64.dp).background(colors.surfaceContainer, RoundedCornerShape(rowCorner)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 icon,
                 contentDescription = null,
-                Modifier.size(32.dp),
+                Modifier.size(28.dp),
                 tint = colors.onSurfaceVariant,
             )
         }

@@ -245,18 +245,22 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
 
     internal fun openForgeProject(id: String) {
         tap("place-FORGE")
-        awaitTag("forge-filters")
+        awaitTag("forge-search-open")
         chooseForgeProject(id)
         compose.waitForIdle()
     }
 
     /** Narrows the forge list to the project [id], or to none of them with `all`. */
     internal fun chooseForgeProject(id: String) {
-        tap("forge-filters")
-        tap("filter-project")
-        awaitTag("forge-project-$id")
-        tap("forge-project-$id")
-        tap("apply-filters")
+        tap("forge-search-open")
+        tag("forge-project-$id").performScrollTo().performClick()
+        tap("forge-search-close")
+    }
+
+    internal fun openForgeFilters() {
+        if (compose.onAllNodesWithTag("forge-search-open").fetchSemanticsNodes().isNotEmpty())
+            tap("forge-search-open")
+        tag("forge-filters").performScrollTo().performClick()
     }
 
     /** Lets the fake connection and the screen answer each other twice over. */

@@ -933,36 +933,9 @@ internal fun ShellScreen(shell: Shell) {
                                                                     side,
                                                                 )
                                                         }
-                                                        route == "${Place.AUTOMATIONS}" ->
-                                                            Panes(
-                                                                routeFrame.listWidth,
-                                                                {
-                                                                    TabPage(routeFrame) {
-                                                                        Quiet(
-                                                                            routeFrame.place.icon,
-                                                                            "Coming soon",
-                                                                            Modifier
-                                                                                .fillMaxHeight(),
-                                                                        )
-                                                                    }
-                                                                },
-                                                                side,
-                                                            )
-                                                        route == "${Place.BOTS}" ->
-                                                            Panes(
-                                                                routeFrame.listWidth,
-                                                                {
-                                                                    TabPage(routeFrame) {
-                                                                        Quiet(
-                                                                            LineIcons.bot,
-                                                                            "Coming soon",
-                                                                            Modifier
-                                                                                .fillMaxHeight(),
-                                                                        )
-                                                                    }
-                                                                },
-                                                                side,
-                                                            )
+                                                        route == "${Place.AUTOMATIONS}" ||
+                                                            route == "${Place.BOTS}" ->
+                                                            ComingSoon(routeFrame, side)
                                                         route == "${Place.FORGE}" ->
                                                             key(subjected?.sessions) {
                                                                 ForgeScreen(
@@ -1110,6 +1083,14 @@ internal fun ShellScreen(shell: Shell) {
             PromptDialogs(shell.prompts)
         }
     }
+}
+
+@Composable
+private fun ComingSoon(frame: Frame, side: (@Composable () -> Unit)?) {
+    val page: @Composable () -> Unit = {
+        TabPage(frame) { Quiet(frame.place.icon, "Coming soon", Modifier.fillMaxHeight()) }
+    }
+    if (side == null) page() else Panes(frame.listWidth, page, side)
 }
 
 @Composable
