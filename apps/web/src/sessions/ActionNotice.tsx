@@ -5,7 +5,7 @@ import { IconButton } from "../ui/IconButton";
 import type { RowAction } from "./data";
 import type { Session } from "./model";
 import type { Outcome } from "./project-actions";
-import { newSessionTitle } from "./SessionRow";
+import { newSessionTitle } from "./title";
 
 /** How long a notice stays while neither the pointer nor the focus is inside it. */
 export const noticeTime = 15_000;

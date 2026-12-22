@@ -24,6 +24,32 @@ export function pullRequestDescription({ number, state, checks, failed, pending,
   return `pull request ${number}, ${state}, ${status[checks]}${suffix}`;
 }
 
+/** The colour of one linked pull request. An unknown urgency looks as if it were open. */
+export function linkedPullColor({ state, urgency }: { state: Summary["state"]; urgency: string }) {
+  if (state !== "open") return linkColors[state];
+  if (urgency === "running") return linkColors.draft;
+  return linkState(urgency)?.color ?? linkColors.open;
+}
+
+/** The colour of a session's pull requests in a list: only what ended, waits or fails stands out. */
+function markColor({ pullRequest: pr, links }: Pick<Session, "pullRequest" | "links">) {
+  const { state } = links ?? {};
+  if (state === "failed" || (pr?.checks === "failed" && pr.state === "open"))
+    return linkColors.closed;
+  if (state === "attention") return attentionColor;
+  if (state === "running" || pr?.checks === "pending") return linkColors.draft;
+  if (pr && !(links && links.pulls > 1)) return linkColors[pr.state];
+  return linkState(state ?? null)?.color ?? linkColors.draft;
+}
+
+/** One icon for all of a session's pull requests, with their number when there are several. */
+export function pullRequestMark(session: Pick<Session, "pullRequest" | "links">) {
+  const look = pullRequestLook(session);
+  if (!look) return null;
+  const count = session.links?.pulls ?? 1;
+  return { ...look, count: count > 1 ? count : null, color: markColor(session) };
+}
+
 const checkColors = {
   none: null,
   pending: "bg-muted",

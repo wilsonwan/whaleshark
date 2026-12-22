@@ -123,13 +123,15 @@ test("toggling the sidebar keeps keyboard focus on the single Next request contr
 
 test.each([true, false])(
   "losing the final wait while focused returns focus to a nearby control, sidebar shown %s",
-  (shown) => {
+  async (shown) => {
     const { source } = startApp({ sessions: [needing("a")] });
     if (!shown) act(toggleSidebar);
     act(() => button().focus());
     act(() => source.put({ sessions: [session("a")] }));
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: shown ? /^Session a,/ : "Sidebar" }),
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: shown ? /^Session a,/ : "Sidebar" }),
+      ),
     );
   },
 );

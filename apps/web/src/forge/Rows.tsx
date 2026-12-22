@@ -1,6 +1,6 @@
 import { linkColors } from "../ui/github";
 import { useMachineName } from "../machines/name";
-import { states } from "../sessions/SessionRow";
+import { states } from "../sessions";
 import {
   CircleDot,
   CircleCheck,

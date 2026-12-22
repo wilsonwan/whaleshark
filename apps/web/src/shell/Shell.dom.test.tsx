@@ -70,7 +70,7 @@ describe("regions", () => {
     const sidebar = region("Sidebar")!;
     expect(within(sidebar).getByText("Whaleshark")).toBeTruthy();
     const search = button("Search", sidebar);
-    expect(search.textContent).toContain("Ctrl+K");
+    expect(button("New session", sidebar).textContent).toContain("Ctrl+N");
     expect(search.getAttribute("aria-haspopup")).toBe("dialog");
     expect(button("Settings", sidebar)).toBeTruthy();
     expect(button("Help", sidebar)).toBeTruthy();
@@ -387,7 +387,7 @@ describe("read marks", () => {
   }
 
   const row = (title: string) => screen.getByRole("button", { name: new RegExp(`^${title},`) });
-  const unread = (title: string) => row(title).querySelector("[data-unread]") !== null;
+  const unread = (title: string) => row(title).querySelector('[data-mark="unread"]') !== null;
 
   describe("read marks while a session is shown", () => {
     test("opening an unread session marks it read, and a session that is not shown is never marked", async () => {
@@ -398,7 +398,11 @@ describe("read marks", () => {
       await user.click(row("Open"));
       expect(markRead).toHaveBeenCalledWith("a");
       await waitFor(() => expect(unread("Open")).toBe(false));
-      act(() => source.put({ sessions: [session("b", { title: "Other", unread: true })] }));
+      act(() =>
+        source.put({
+          sessions: [session("b", { title: "Other", unread: true })],
+        }),
+      );
       act(() => void source.write("b", { id: "u", kind: "user", text: "Hello", time: Date.now() }));
       act(() => {
         fireEvent.focus(window);

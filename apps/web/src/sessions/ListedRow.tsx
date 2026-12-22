@@ -1,9 +1,9 @@
 import { ChevronRight } from "lucide-react";
 import { memo } from "react";
 import type { SourceMachine } from "./data";
-import type { SummaryKind } from "../requests/model";
 import { cx } from "../ui/classes";
-import type { Section, Session } from "./model";
+import type { Section, Session, SummaryKind } from "./model";
+import type { SessionFacts } from "./session-facts";
 import type { SelectKey } from "./selection";
 import { SessionActions } from "./SessionActions";
 import { RenamingRow, SessionRow } from "./SessionRow";
@@ -17,6 +17,7 @@ export interface RowHandlers {
   focus: (session: Session, element: HTMLElement) => void;
   blur: (element: HTMLElement, next: EventTarget | null) => void;
   toggle: (session: Session, open: boolean, next: boolean) => void;
+  pin: (session: Session) => void;
   snooze: (session: Session, section: Section, until: number) => void;
   archive: (session: Session, section: Section) => void;
   open: (session: Session) => void;
@@ -52,11 +53,14 @@ export interface ListedRowProps {
   open: boolean;
   elsewhere: boolean;
   running: number;
+  below: number;
   waiting: SummaryKind | undefined;
   section: Section;
   project: string;
   machine: SourceMachine | undefined;
-  branch: string | undefined;
+  facts: SessionFacts | undefined;
+  worktree: Session["worktree"];
+  grouped: boolean;
   now: number;
   current: boolean;
   selected: boolean;
@@ -77,11 +81,14 @@ export const ListedRow = memo(function ListedRow({
   open,
   elsewhere,
   running,
+  below,
   waiting,
   section,
   project,
   machine,
-  branch,
+  facts,
+  worktree,
+  grouped,
   now,
   current,
   selected,
@@ -94,19 +101,21 @@ export const ListedRow = memo(function ListedRow({
 }: ListedRowProps) {
   const toggle = (next: boolean) => handlers.toggle(session, open, next);
   const common = {
-    branch,
     machine,
+    grouped,
+    compact: depth > 0,
     session,
     project,
     section,
     now,
     current,
-    subagents: expandable ? { open, elsewhere, count: running, waiting } : undefined,
+    subagents: expandable ? { open, elsewhere, count: running, total: below, waiting } : undefined,
   };
   return (
     <li
       style={{ paddingInlineStart: depth * levelIndent }}
-      className="relative flex min-w-0 items-center"
+      data-session={session.id}
+      className="session-item relative flex min-w-0 items-center"
       data-row-item=""
       onFocus={(event) => handlers.focus(session, event.target)}
       onBlur={(event) => handlers.blur(event.target, event.relatedTarget)}
@@ -128,6 +137,9 @@ export const ListedRow = memo(function ListedRow({
         active={current}
         busy={busy}
         canArchive={canArchive}
+        pinned={session.pinnedAt !== null}
+        pin={() => handlers.pin(session)}
+        puttable={section === "sessions"}
         snooze={(until) => handlers.snooze(session, section, until)}
         archive={() => handlers.archive(session, section)}
       >
@@ -140,6 +152,8 @@ export const ListedRow = memo(function ListedRow({
         ) : (
           <SessionRow
             {...common}
+            facts={facts}
+            worktree={worktree}
             selected={selected}
             tabbable={tabbable}
             onOpen={() => handlers.open(session)}

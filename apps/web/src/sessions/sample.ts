@@ -349,6 +349,28 @@ function queueOf(session: string, start: number): QueueEntry[] {
   }));
 }
 
+const lines: Readonly<Record<string, NonNullable<Session["line"]>>> = {
+  s01: { kind: "request", text: "Wants to run pnpm --filter ssh test" },
+  s02: { kind: "request", text: "Has 2 questions for you" },
+  s03: { kind: "request", text: "Needs the password of the signing key" },
+  s04: { kind: "request", text: "Asks whether to trust this folder" },
+  s05: { kind: "answer", text: "Everything on the list is done but the release notes." },
+  s06: { kind: "answer", text: "The spec has the four new endpoints, and the examples match." },
+  s07: { kind: "step", text: "Drawing only the lines in view" },
+  s08: { kind: "step", text: "Reading the tokenizer" },
+  s09: { kind: "answer", text: "Two reconnects can overlap, and I wrote a test that shows it." },
+  s10: { kind: "answer", text: "Reached the usage limit" },
+  s13: { kind: "answer", text: "The cache is found on every branch now." },
+};
+
+const earlierAgents: Readonly<Record<string, Session["earlierAgents"]>> = {
+  s06: [
+    { id: "codex", name: "Codex" },
+    { id: "opencode", name: "OpenCode" },
+  ],
+  s07: [{ id: "claudecode", name: "Claude Code" }],
+};
+
 const modeCycle: readonly PermissionMode[] = ["ask", "accept-edits", "auto", "full-access"];
 
 function agentAndMode(index: number): { agent: string; mode: PermissionMode } {
@@ -397,6 +419,8 @@ function build(
     hold: draft.id === "s11" ? { reason: "Waiting for the builds", until: start + hour } : null,
     worktree: draft.worktree ?? null,
     pullRequest: null,
+    ...(lines[draft.id] && { line: lines[draft.id] }),
+    ...(earlierAgents[draft.id] && { earlierAgents: earlierAgents[draft.id] }),
   };
   if (draft.state === "needs-you") {
     const [request, ago] = sampleRequests[draft.id]!;

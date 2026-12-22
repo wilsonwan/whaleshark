@@ -173,14 +173,6 @@ describe("General page", () => {
     expect(within(dialog).queryByText(/kept on this machine/)).toBeNull();
     const sidebar = within(dialog).getByRole("region", { name: "Sidebar" });
     expect(within(sidebar).getByRole("combobox", { name: "Group sessions by" })).toBeTruthy();
-    const icon = within(sidebar).getByRole("group", { name: "Icon in session lists" });
-    const pressed = () =>
-      within(icon)
-        .getAllByRole("button", { pressed: true })
-        .map((choice) => choice.textContent);
-    expect(pressed()).toEqual(["Project"]);
-    await user.click(within(icon).getByRole("button", { name: "Agent" }));
-    expect(pressed()).toEqual(["Agent"]);
     const group = within(dialog).getByRole("region", { name: "Confirmations" });
     expect(
       within(group)

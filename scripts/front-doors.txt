@@ -4,7 +4,6 @@ agent-line/AgentMark.tsx <- agents/SetupDialog.tsx
 agent-line/AgentMark.tsx <- new-session/ComposerPicker.tsx
 agent-line/AgentMark.tsx <- palette/CommandPalette.tsx
 agent-line/AgentMark.tsx <- schedules/SchedulesView.tsx
-agent-line/AgentMark.tsx <- sessions/SessionRow.tsx
 agent-line/AgentMark.tsx <- usage/AccountPlans.tsx
 agent-line/AgentMark.tsx <- usage/UsageCharts.tsx
 agent-line/choices.ts <- composer/hearing.ts
@@ -336,7 +335,6 @@ git/PathText.tsx <- projects/AddProjectDialog.tsx
 git/PathText.tsx <- projects/CloneForm.tsx
 git/PathText.tsx <- projects/Clones.tsx
 git/PathText.tsx <- projects/RemoveProjectDialog.tsx
-git/PathText.tsx <- sessions/SessionRow.tsx
 git/PathText.tsx <- settings/MachineWorktrees.tsx
 git/PathText.tsx <- settings/ProjectWorktrees.tsx
 git/PathText.tsx <- worktrees/Bases.tsx
@@ -557,7 +555,6 @@ machines/ConnectionDialog.tsx <- shell/Shell.tsx
 machines/ConnectionDialog.tsx <- start/GettingStarted.tsx
 machines/ConnectionIcon.tsx <- agent-line/AgentLine.tsx
 machines/ConnectionIcon.tsx <- palette/steps.tsx
-machines/ConnectionIcon.tsx <- sessions/SessionRow.tsx
 machines/ConnectionIcon.tsx <- settings/ConnectionsPage.tsx
 machines/ConnectionIcon.tsx <- settings/MachineCaption.tsx
 machines/ConnectionIcon.tsx <- settings/SpeechPlace.tsx
@@ -775,7 +772,6 @@ projects/ProjectIcon.tsx <- new-session/NewSessionView.tsx
 projects/ProjectIcon.tsx <- palette/steps.tsx
 projects/ProjectIcon.tsx <- schedules/Editor.tsx
 projects/ProjectIcon.tsx <- schedules/SchedulesView.tsx
-projects/ProjectIcon.tsx <- sessions/SessionRow.tsx
 projects/ProjectIcon.tsx <- settings/ProjectsPage.tsx
 projects/RemoveProjectDialog.tsx <- sessions/ProjectGroupHeading.tsx
 projects/RemoveProjectDialog.tsx <- settings/ProjectsPage.tsx
@@ -790,8 +786,6 @@ requests/model.ts <- conversation/conversation.test.ts
 requests/model.ts <- conversation/conversation.ts
 requests/model.ts <- conversation/requests.test.ts
 requests/model.ts <- conversation/requests.ts
-requests/model.ts <- sessions/ListedRow.tsx
-requests/model.ts <- sessions/SessionRow.tsx
 requests/model.ts <- sessions/data.ts
 requests/model.ts <- sessions/mock-agent.test.ts
 requests/model.ts <- sessions/mock-agent.ts
@@ -844,7 +838,6 @@ saved-settings/store.ts <- read-aloud/choice.ts
 saved-settings/store.ts <- schedules/Schedules.dom.test.tsx
 saved-settings/store.ts <- sessions/SessionLists.dom.test.tsx
 saved-settings/store.ts <- sessions/SessionLists.tsx
-saved-settings/store.ts <- sessions/SessionRow.tsx
 saved-settings/store.ts <- sessions/Subagents.dom.test.tsx
 saved-settings/store.ts <- settings/ConversationPage.tsx
 saved-settings/store.ts <- settings/DictationPage.tsx
@@ -875,19 +868,8 @@ schedules/source.ts <- sessions/data.ts
 schedules/source.ts <- sessions/server-source.ts
 sessions/ActionNotice.tsx <- worktrees/SessionWorktree.tsx
 sessions/RowMenu.tsx <- palette/steps.tsx
-sessions/SessionLists.tsx <- schedules/Runs.tsx
-sessions/SessionLists.tsx <- schedules/SchedulesView.tsx
 sessions/SessionLists.tsx <- shell/Shell.tsx
-sessions/SessionLists.tsx <- usage/LimitStop.tsx
-sessions/SessionLists.tsx <- usage/UsageWorkspace.tsx
 sessions/SessionMenu.tsx <- shell/Shell.tsx
-sessions/SessionRow.tsx <- forge/ListRow.tsx
-sessions/SessionRow.tsx <- forge/Rows.tsx
-sessions/SessionRow.tsx <- forge/StatusCard.tsx
-sessions/SessionRow.tsx <- palette/CommandPalette.tsx
-sessions/SessionRow.tsx <- schedules/SchedulesView.tsx
-sessions/SessionRow.tsx <- shell/Shell.tsx
-sessions/SessionRow.tsx <- subagents/SubagentsView.tsx
 sessions/agent-switch.ts <- agent-line/AgentPicker.tsx
 sessions/current.ts <- App.tsx
 sessions/current.ts <- agent-line/AgentLine.tsx

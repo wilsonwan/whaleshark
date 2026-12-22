@@ -109,7 +109,6 @@ export const savedSettings = {
   "sidebar.bots": everywhere(yesNo(true)),
   "sidebar.automations": everywhere(yesNo(true)),
   "sidebar.grouping": everywhere(oneOf(["none", "project", "machine"], "none")),
-  "sidebar.icon": everywhere(oneOf(["project", "agent"], "project")),
   "sidebar.width": onDevice(pixels(220, 296)),
   "tools.width": onDevice(pixels(320, 680)),
   "bottom.height": onDevice(pixels(120, 240)),
