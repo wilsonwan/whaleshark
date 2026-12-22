@@ -48,6 +48,8 @@ interface OpenRequestBase {
   id: string;
   seq: number;
   at: number;
+  /** What is asked, for the session's line. */
+  line: string;
   form: AnswerForm;
 }
 
