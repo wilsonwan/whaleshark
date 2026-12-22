@@ -92,7 +92,7 @@ export class TestSshd {
           "AllowTcpForwarding yes",
           "AllowAgentForwarding yes",
           "X11Forwarding yes",
-          "MaxStartups 100",
+          "MaxStartups 100:100:100",
           "Subsystem sftp internal-sftp",
         ].join("\n") + "\n",
       );
