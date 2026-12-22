@@ -334,6 +334,8 @@ describe("Notifications page", () => {
     return { ...view, notifications };
   }
 
+  const asked = () => screen.getByRole("switch", { name: "Show what is asked" });
+
   test("the selectors, Automation failed and the badge show defaults and remember each choice on reload", async () => {
     const { user, unmount } = await page();
     expect(kinds.map((kind) => select(kind).textContent)).toEqual([sound, sound, away, sound]);
@@ -354,6 +356,9 @@ describe("Notifications page", () => {
     await user.click(badge());
     await user.click(automation());
     expect(readSavedSetting("notify.automation")).toBe("off");
+    expect(asked().getAttribute("aria-checked")).toBe("true");
+    await user.click(asked());
+    expect(readSavedSetting("notify.asked")).toBe(false);
     unmount();
     await page();
     expect(kinds.map((kind) => select(kind).textContent)).toEqual(changed);
@@ -375,7 +380,7 @@ describe("Notifications page", () => {
     ])
       expect(within(dialog).getByText(text)).toBeTruthy();
     within(dialog).getByRole("button", { name: "Close" }).focus();
-    for (const control of [...kinds.map(select), automation(), badge(), send()]) {
+    for (const control of [...kinds.map(select), automation(), asked(), badge(), send()]) {
       await user.tab();
       expect(document.activeElement).toBe(control);
     }

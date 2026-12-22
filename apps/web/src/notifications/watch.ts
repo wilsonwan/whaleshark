@@ -2,6 +2,7 @@ import type { Notification } from "@whaleshark/protocol";
 import { showView, subscribeHistory } from "../history/history";
 import type { MachinesStore } from "../machines/store";
 import { projectName, type SessionSource, type Session, openSession } from "../sessions";
+import { type Asked, endedWith, readAsked } from "./asked";
 import type { DesktopNotifications } from "./desktop";
 import { automationLines, display, lines } from "./display";
 import { readSavedSetting, watchSavedSettings } from "../saved-settings/store";
@@ -16,6 +17,7 @@ function stillOpen(session: Session | undefined, request: string | undefined): s
 }
 
 const automationKey = "schedule:";
+export const maxReadMs = 2000;
 
 interface Followed {
   source: SessionSource;
@@ -86,6 +88,12 @@ export function watchNotifications(
     }
   }
 
+  /** The computer's name, or undefined where it says nothing new. */
+  function shownName(machine: string) {
+    if (readSavedSetting("notify.asked") && followed.size === 1) return;
+    return followed.get(machine)?.name;
+  }
+
   function receiveAutomation(
     machine: string,
     schedule: string,
@@ -100,7 +108,7 @@ export function watchNotifications(
     const { words, silent, urgency } = choice;
     void desktop.show({
       key: machine + "/" + automationKey + schedule,
-      ...automationLines(name, words, entry.name),
+      ...automationLines(name, words, shownName(machine)),
       silent,
       urgency,
     });
@@ -109,14 +117,12 @@ export function watchNotifications(
   function receive(machine: string, item: Notification, first: boolean) {
     if (item.schedule !== undefined) return receiveAutomation(machine, item.schedule, item, first);
     const key = machine + "/" + item.session;
-    const choice = display(item, !!focused, openKey() === key, first, notificationChoices());
+    const choose = () => display(item, !!focused, openKey() === key, first, notificationChoices());
+    const choice = choose();
     if (!choice) return;
     const { source, session } = resolve(key);
     const request = item.cause === "needs-you" ? item.request?.id : undefined;
     if (!source || !stillOpen(session, request)) return;
-    const { words, silent, urgency } = choice;
-    const name = followed.get(machine)!.name;
-    const project = projectName(source.getState(), session.project);
     shown.delete(key);
     if (shown.size >= 24) {
       const oldest = shown.keys().next().value!;
@@ -125,16 +131,28 @@ export function watchNotifications(
     }
     const delivery = { request };
     shown.set(key, delivery);
-    const retired = desktop.show({
-      key,
-      ...lines(session.title, words, name, project),
-      silent,
-      urgency,
-    });
     function forget() {
       if (shown.get(key) === delivery) shown.delete(key);
     }
-    void retired.then(forget, forget);
+    function show(asked?: Asked) {
+      if (shown.get(key) !== delivery) return;
+      const { source, session } = resolve(key);
+      const choice = choose();
+      if (!source || !session || !choice) return forget();
+      const { words, silent, urgency } = choice;
+      const project = projectName(source.getState(), session.project);
+      void desktop
+        .show({
+          key,
+          ...lines(session.title, asked ?? words, shownName(machine), project),
+          silent,
+          urgency,
+        })
+        .then(forget, forget);
+    }
+    if (!readSavedSetting("notify.asked")) show();
+    else if (request === undefined) show(endedWith(session, choice.words));
+    else void readAsked(source, session.id, request, maxReadMs).then(show);
   }
 
   const merged = new Map<SessionSource, () => void>();

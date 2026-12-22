@@ -183,6 +183,7 @@ export const savedSettings = {
   "notify.finished": onDevice(oneOf(alerts, "quiet-away")),
   "notify.failed": onDevice(oneOf(alerts, "sound")),
   "notify.automation": onDevice(oneOf(alerts, "sound")),
+  "notify.asked": onDevice(yesNo(true)),
   "notify.badge": onDevice(yesNo(true)),
 
   "shown.gettingStarted": onDevice(yesNo(false)),
