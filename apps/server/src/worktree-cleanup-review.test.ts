@@ -428,8 +428,12 @@ test("a pending terminal create behind the removal guard neither waits on itself
   scene.agent.failures.holdClose = new Promise((resolve) => {
     release = resolve;
   });
+  const closing = new Promise<void>((resolve) => {
+    scene.agent.failures.onClose = resolve;
+  });
   const removing = scene.call("worktrees.cleanUp", { plan, remove: [session], deleteBranches: [] });
-  await vi.waitFor(() => expect(scene.agent.last().closes).toBe(1));
+  await closing;
+  expect(scene.agent.last().closes).toBe(1);
   const terminals = scene.toolOptions.terminals!();
   const cancel = new AbortController();
   const pending = terminals

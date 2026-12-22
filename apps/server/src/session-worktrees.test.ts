@@ -583,7 +583,8 @@ describe("worktrees at start-up", () => {
       storeCreating(first, { folder: decoy, branch: "ws/decoy", commit: base }),
     );
     const scene = await open({ db: first.db });
-    await vi.waitFor(() => expect(rows(scene, "worktrees")).toEqual([]));
+    await scene.recovered;
+    expect(rows(scene, "worktrees")).toEqual([]);
     expect(worktreeList()).toEqual([repo]);
     expect(branches()).toEqual(["main", "ws/moved"]);
     expect(existsSync(made)).toBe(false);
@@ -603,15 +604,15 @@ describe("worktrees at start-up", () => {
     const made = join(root, "made");
     const record = makeCreating(first, { folder: made, branch: "ws/made", commit: head(repo) });
     const failing = await open({ db: first.db, environment: { ...env, PATH: join(root, "none") } });
-    await vi.waitFor(() =>
-      expect(failing.logs).toContain(
-        `Could not roll back the worktree ${record}, so it is tried again at the next start: ${errorCode.gitUnavailable}`,
-      ),
+    await failing.recovered;
+    expect(failing.logs).toContain(
+      `Could not roll back the worktree ${record}, so it is tried again at the next start: ${errorCode.gitUnavailable}`,
     );
     expect(rows(failing, "worktrees")).toMatchObject([{ state: "creating" }]);
     expect(existsSync(made)).toBe(true);
     const scene = await open({ db: first.db });
-    await vi.waitFor(() => expect(rows(scene, "worktrees")).toEqual([]));
+    await scene.recovered;
+    expect(rows(scene, "worktrees")).toEqual([]);
     expect(existsSync(made)).toBe(false);
     expect(branches()).toEqual(["main"]);
   });
@@ -623,21 +624,17 @@ describe("worktrees at start-up", () => {
     const away = join(root, "away");
     renameSync(repo, away);
     const second = await open({ db: first.db });
-    await vi.waitFor(() =>
-      expect(second.logs).toContain(
-        `Could not roll back the worktree ${record}, so it is tried again at the next start: ${errorCode.notFound}`,
-      ),
+    await second.recovered;
+    expect(second.logs).toContain(
+      `Could not roll back the worktree ${record}, so it is tried again at the next start: ${errorCode.notFound}`,
     );
     renameSync(away, repo);
     const id = await second.start({ hint: "Fix login" });
     const made = await second.details(id);
     write(made.folder, "work.txt", "work\n");
     const third = await open({ db: first.db });
-    await vi.waitFor(() =>
-      expect(third.logs).toContain(
-        `Rolled back the worktree ${record} that a start left unfinished`,
-      ),
-    );
+    await third.recovered;
+    expect(third.logs).toContain(`Rolled back the worktree ${record} that a start left unfinished`);
     expect(readFileSync(join(made.folder, "work.txt"), "utf8")).toBe("work\n");
     expect(branches()).toEqual(["main", made.branch]);
     expect({ folder: made.folder, branch: made.branch }).toEqual({
