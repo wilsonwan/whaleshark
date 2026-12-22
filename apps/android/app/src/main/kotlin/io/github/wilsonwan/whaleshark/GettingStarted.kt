@@ -192,13 +192,17 @@ internal fun GettingStarted(
                 "Connect your computer",
                 machine?.let { AnnotatedString("${it.name} is added.") }
                     ?: buildAnnotatedString {
-                        append("On your computer, open Whaleshark, go to Settings and choose ")
+                        append(
+                            "On your computer, open Whaleshark, go to Settings, Connections and choose "
+                        )
                         withStyle(
                             SpanStyle(MaterialTheme.colorScheme.onSurface, fontWeight = Medium)
                         ) {
-                            append("Pair Android device")
+                            append("Add a phone")
                         }
-                        append(". Then scan the code it shows.")
+                        append(". Then scan the code it shows.\n\n")
+                        append("No Whaleshark on it yet? Sign in with its address and password, ")
+                        append("and set it up from this phone.")
                     },
                 {
                     if (machine == null)
@@ -209,7 +213,7 @@ internal fun GettingStarted(
                 },
                 {
                     if (machine == null)
-                        QuietAction("Enter it by hand", "start-add") { open("add", null) }
+                        QuietAction("Use address and password", "start-add") { open("add", null) }
                     else QuietAction("Add another", "start-add") { open("add", null) }
                 },
             )

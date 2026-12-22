@@ -60,14 +60,14 @@ internal fun PhoneKeyScreen(keys: PhoneKeys, back: (() -> Unit)?) {
         ) {
             if (failed) {
                 Text(
-                    "The phone's key cannot be read. Make a new key, then add it to your computers again."
+                    "The phone's key cannot be read. Make a new key. Your computers must then let this phone in again."
                 )
                 Action("Make a new key", "replace") { confirm = true }
             }
             key?.let { phone ->
                 val line = phone.openSshLine
                 Text(
-                    "Add this line to ~/.ssh/authorized_keys on each computer you want to reach from this phone. Computers with Tailscale SSH need no key."
+                    "Scanning a code adds this key for you. To add it by hand, put this line in ~/.ssh/authorized_keys on the computer. Computers with Tailscale SSH need no key."
                 )
                 Text(line, Modifier.testTag("public-key"))
                 Text(phone.fingerprint)
@@ -116,7 +116,7 @@ internal fun PhoneKeyScreen(keys: PhoneKeys, back: (() -> Unit)?) {
     }
     if (confirm)
         Confirm(
-            "Make a new phone key? You will need to add it to your computers again.",
+            "Make a new phone key? Your computers must then let this phone in again.",
             "Make a new key",
             { confirm = false },
         ) {

@@ -57,6 +57,29 @@ private fun Field(
 private fun warning(address: Address) =
     "Forget the host key of ${address.host}? Only do this if you know the key of the computer changed, for example after a reinstall. Otherwise someone may be intercepting the connection."
 
+private sealed interface PastedCode {
+    class Rejected(val message: String) : PastedCode
+
+    class AsksToLetIn(val code: Pairing) : PastedCode
+
+    class StaysOnPage(val form: Form) : PastedCode
+}
+
+private fun pastedCode(text: String, saved: List<MachineEntry>): PastedCode {
+    if (!text.fits(MAX_CODE_BYTES)) return PastedCode.Rejected(oversizedMessage(text))
+    val read = runCatching { readCode(text) }
+    val code = read.getOrNull()
+    if (code?.once != null) {
+        if (saved.size < MAX_MACHINES || code.form.duplicate(saved) != null)
+            return PastedCode.AsksToLetIn(code)
+        code.once.forget()
+        return PastedCode.Rejected(FULL)
+    }
+    if (text.lineSequence().any { it.startsWith("once ") })
+        return PastedCode.Rejected(read.exceptionOrNull()?.message ?: NOT_PAIRING)
+    return PastedCode.StaysOnPage(code?.form ?: Form())
+}
+
 @Composable
 internal fun MachineForm(
     shell: Shell,
@@ -75,7 +98,7 @@ internal fun MachineForm(
     var form by
         rememberSaveable(stateSaver = formSaver) { mutableStateOf(old?.let(::Form) ?: Form()) }
     var text by rememberSaveable { mutableStateOf("") }
-    var oversized by rememberSaveable { mutableStateOf<String?>(null) }
+    var rejected by rememberSaveable { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var dialog by rememberSaveable { mutableStateOf<String?>(null) }
@@ -88,7 +111,17 @@ internal fun MachineForm(
                 error = "Could not read host keys."
             }
     }
-    val parsed = remember(text) { if (text.isEmpty()) null else runCatching { parsePairing(text) } }
+    var scanning by rememberSaveable { mutableStateOf(scan) }
+    val request by shell.lettingIn.request.collectAsState()
+    val asking = request
+    if (adding && asking != null) {
+        LetInPage(asking, shell.lettingIn::proceed, shell.lettingIn::stop) {
+            scanning = true
+            shell.lettingIn.stop()
+        }
+        return
+    }
+    val parsed = remember(text) { if (text.isEmpty()) null else runCatching { readCode(text) } }
     val code = parsed?.getOrNull()
     val duplicate = if (code != null) form.duplicate(all.map { it.entry }) else null
     val invalid = form.error()
@@ -96,18 +129,21 @@ internal fun MachineForm(
         !full &&
             !busy &&
             addState == AddState.Idle &&
-            oversized == null &&
+            rejected == null &&
             duplicate == null &&
             invalid == null &&
             (text.isEmpty() || code != null) &&
             (adding || known != null)
     fun paste(value: String) {
-        oversized = if (value.fits(MAX_CODE_BYTES)) null else oversizedMessage(value)
-        text = if (oversized != null) "" else value
-        form =
-            if (text.isEmpty()) Form()
-            else runCatching { parsePairing(text).form }.getOrDefault(Form())
+        val pasted = pastedCode(value, all.map { it.entry })
+        rejected = (pasted as? PastedCode.Rejected)?.message
+        text = if (pasted is PastedCode.StaysOnPage) value else ""
+        form = (pasted as? PastedCode.StaysOnPage)?.form ?: Form()
         error = null
+        if (pasted is PastedCode.AsksToLetIn) {
+            scanning = false
+            shell.lettingIn.start(pasted.code)
+        }
     }
     fun change(action: suspend () -> Unit) {
         if (busy) return
@@ -153,7 +189,7 @@ internal fun MachineForm(
         ) {
             if (full) Text(FULL)
             if (adding) {
-                Scanner(scan, ::paste)
+                Scanner(scanning, ::paste)
                 OutlinedTextField(
                     text,
                     ::paste,
@@ -161,11 +197,11 @@ internal fun MachineForm(
                     label = { Text("Paste a code") },
                     maxLines = 4,
                 )
-                oversized?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                rejected?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 parsed?.exceptionOrNull()?.message?.let {
                     Text(it, color = MaterialTheme.colorScheme.error)
                 }
-                if (text.isNotEmpty() || oversized != null)
+                if (text.isNotEmpty() || rejected != null)
                     Action("Enter by hand", "manual") { paste("") }
                 if (duplicate != null) {
                     Text(

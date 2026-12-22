@@ -249,6 +249,7 @@ object SessionMethods {
                 dictationConfigure,
                 dictationSetKey,
                 dictationConsent,
+                Phones.arrived,
                 notifications,
                 folders,
                 addProject,

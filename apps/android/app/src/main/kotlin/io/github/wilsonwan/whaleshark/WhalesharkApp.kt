@@ -9,13 +9,16 @@ import io.github.wilsonwan.whaleshark.connection.ConnectionLog
 import io.github.wilsonwan.whaleshark.connection.HostKey
 import io.github.wilsonwan.whaleshark.connection.MachineConnection
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.machines.Machines
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
+import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.sessions.ConnectionLink
 import io.github.wilsonwan.whaleshark.setup.MachineSetup
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -26,11 +29,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal const val LAN_REFUSED =
     "Whaleshark may not reach your local network. Allow it in the app's settings, or use the computer's tailnet address."
@@ -200,6 +206,9 @@ internal sealed interface AddState {
     data class Saved(val entry: MachineEntry) : AddState
 }
 
+/** How long a server keeps a code. */
+private val CODE_LIFETIME = 5.minutes
+
 internal data class ConfirmRemoval(val pins: Map<Address, HostKey>)
 
 internal class Shell(
@@ -361,7 +370,35 @@ internal class Shell(
             changes.withLock { known.forget(id, address) }
         }
 
-    fun add(form: Form, pins: Map<Address, HostKey>) {
+    val lettingIn =
+        LettingIn(scope, allowed, engine::askToLetIn) { code, already ->
+            val once = code.once?.publicKey?.takeIf { already }
+            val saved = code.form.duplicate(entries)
+            if (saved == null) add(code.form, code.pins, once)
+            else {
+                addState.value = AddState.Saved(saved)
+                if (once != null) tellArrived(saved.id, once)
+            }
+        }
+
+    private fun tellArrived(id: String, oneTimeKey: ByteArray) {
+        val connection = connections.get(id) ?: return
+        scope.launch {
+            withTimeoutOrNull(CODE_LIFETIME) {
+                val connected = connection.state.filterIsInstance<MachineState.Connected>().first()
+                if (Phones.FEATURE !in connected.features) return@withTimeoutOrNull
+                val call = Phones.arrived(oneTimeKey)
+                try {
+                    connection.call(call.method.name, call.params, connected)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    /** [arrived] is the one-time public key of a code that this phone did not need to get in. */
+    fun add(form: Form, pins: Map<Address, HostKey>, arrived: ByteArray? = null) {
         if (!addState.compareAndSet(AddState.Idle, AddState.Saving)) return
         scope.launch {
             try {
@@ -372,6 +409,7 @@ internal class Shell(
                     withContext(Dispatchers.IO) { file.write(updated, next, pins) }
                     publish(updated)
                     addState.value = AddState.Saved(next)
+                    if (arrived != null) tellArrived(next.id, arrived)
                 }
             } catch (e: CancellationException) {
                 throw e

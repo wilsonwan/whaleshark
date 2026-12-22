@@ -74,7 +74,7 @@ test("a code is shown, the phone asks, and Let in connects it", async () => {
   const { user, fake, asked, change, code } = await withCode();
   const first = dialog("Add a phone");
   expect(
-    first.getByText("Open Whaleshark on the phone, choose Add a machine and scan this code."),
+    first.getByText("Open Whaleshark on the phone, choose Add a connection and scan this code."),
   ).toBeTruthy();
   expect(readPairingQr(first.getByRole("img"))?.data).toBe(code.text);
 

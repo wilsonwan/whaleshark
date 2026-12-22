@@ -121,6 +121,9 @@ private fun readOnce(text: String): OneTimeKey? {
     }
 }
 
+/** Reads a code that may have lost its last line break on the way through another app. */
+internal fun readCode(text: String) = parsePairing(text.trimEnd() + "\n")
+
 internal fun parsePairing(text: String): Pairing {
     require(text.startsWith("whaleshark-pair")) { NOT_PAIRING }
     require(text.fits(MAX_CODE_BYTES)) { oversizedMessage(text) }

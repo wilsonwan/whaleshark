@@ -9,6 +9,7 @@ import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
+import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
@@ -59,7 +60,14 @@ internal class ProtocolSession(
         ClientConnection(
             carrier::write,
             appVersion,
-            listOf("dictation", "dictation-engines", "favorites", "project-icons", "session-links"),
+            listOf(
+                "dictation",
+                "dictation-engines",
+                "favorites",
+                Phones.FEATURE,
+                "project-icons",
+                "session-links",
+            ),
         )
     private val closedBecause = CompletableDeferred<SessionEnd>()
     private val checks = Channel<Unit>(Channel.CONFLATED)
