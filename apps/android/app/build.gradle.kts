@@ -271,8 +271,17 @@ val visualStyle =
         )
         .asText
 
+val appTestPart = providers.gradleProperty("whaleshark.appTestPart").map(String::toInt)
+
+fun partOfTestClass(fileName: String) =
+    fileName.removeSuffix(".class").substringBefore('$').hashCode().mod(2) + 1
+
 tasks.withType<Test>().configureEach {
     maxParallelForks = 2
+    appTestPart.orNull?.let { part ->
+        check(part in 1..2) { "whaleshark.appTestPart is 1 or 2." }
+        exclude { !it.isDirectory && partOfTestClass(it.name) != part }
+    }
     inputs.files(robolectricAndroidAll)
     systemProperty("whaleshark.visualStyle", visualStyle.get())
     systemProperty("whaleshark.hiddenCharacterRule", hiddenCharacterRule.get())
