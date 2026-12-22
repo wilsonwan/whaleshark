@@ -17,10 +17,6 @@ import { setAsksFirst } from "../settings/confirmations";
 import { restoreRealTimers } from "../test/timers";
 
 beforeEach(() => {
-  Object.defineProperty(Element.prototype, "getAnimations", {
-    configurable: true,
-    value: () => [],
-  });
   vi.stubGlobal("matchMedia", () => ({
     matches: false,
     addListener() {},
@@ -40,7 +36,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   restoreRealTimers();
-  Reflect.deleteProperty(Element.prototype, "getAnimations");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
