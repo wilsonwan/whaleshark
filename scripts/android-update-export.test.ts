@@ -1,5 +1,32 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { updateExamples } from "./android-update-export.ts";
+
+test("two exports of one tree write identical files", ({ onTestFinished }) => {
+  const folder = mkdtempSync(join(tmpdir(), "android-update-examples-"));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const [first, second] = ["first", "second"].map((name) => {
+    const path = join(folder, name, "update-examples.json");
+    execFileSync(process.execPath, ["scripts/android-update-examples.ts", path]);
+    return readFileSync(path);
+  });
+  expect(first.length).toBeGreaterThan(0);
+  expect(first.equals(second)).toBe(true);
+});
+
+test("no build trusts a key of the examples", () => {
+  const { lists, signatures, nightlySignatures } = updateExamples();
+  const body = (key: string) => key.split(" ")[1];
+  const examples = [...lists, ...signatures, ...nightlySignatures].map(({ key }) => body(key));
+  const trusted = ["apps/desktop/release-key.pub", "apps/desktop/nightly-key.pub"]
+    .filter((path) => existsSync(path))
+    .map((path) => body(readFileSync(path, "utf8")));
+  expect(trusted.length).toBeGreaterThan(0);
+  for (const key of trusted) expect(examples).not.toContain(key);
+});
 
 test("the examples hold good and bad cases that the desktop app tells apart", () => {
   const { lists, signatures } = updateExamples();
