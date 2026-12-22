@@ -105,6 +105,7 @@ const defaultSettings = {
   agentAnswerScope: "started",
   agentPreferences: {},
   promptSuggestions: true,
+  keepAwake: true,
 };
 
 const sessionCount = async (client: ProtocolClient) =>

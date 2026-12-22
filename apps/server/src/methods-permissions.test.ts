@@ -140,6 +140,7 @@ describe("settings.update", () => {
       agentAnswerScope: "started",
       agentPreferences: {},
       promptSuggestions: true,
+      keepAwake: true,
     });
     const seq = directory.seq;
     expect(await call("settings.update", { defaultPermissionMode: "accept-edits" })).toMatchObject({
@@ -166,6 +167,7 @@ describe("settings.update", () => {
       agentAnswerScope: "started",
       agentPreferences: {},
       promptSuggestions: true,
+      keepAwake: true,
     });
     expect(directory.seq).toBe(seq + 1);
     expect(logs).toContain("Set the setting defaultPermissionMode to accept-edits");
