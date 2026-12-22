@@ -48,7 +48,7 @@ choose another **Default permission mode**. On the phone, it is under **New sess
 Not every agent has every mode. Pi, for example, only has Full access. If your default is missing, a
 session starts in the nearest mode the agent has. Look at the mode before you send the first message.
 
-You can change the mode during a session. Press the agent and model, then **Permission mode**.
+You can change the mode during a session. Press the name of the agent and model.
 
 ## Trust
 

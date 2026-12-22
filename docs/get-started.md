@@ -41,7 +41,7 @@ The agent can change the files in this folder. Use Git, or keep a copy, so that 
 1. Press **New session** and choose your project.
 2. Choose how much the agent may do without asking. New sessions start in **Full access**, which
    means that it never asks. For a first try, choose **Ask for everything** if the agent has it.
-   The choice is **Permission mode**, next to the model.
+   To choose, press the name of the agent and model.
 3. Write what you want, for example: "Explain what this project does. Do not change anything."
 4. Press **Send**.
 5. If Whaleshark asks **Trust this folder?**, press **Trust** only if you know where the folder
