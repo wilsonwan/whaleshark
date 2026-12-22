@@ -1,0 +1,203 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.runtime.snapshots.Snapshot
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.*
+import java.io.File
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.*
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class KeptDraftsTest {
+    @get:Rule val phone = TemporaryFolder()
+
+    private val folder
+        get() = phone.root.resolve("drafts")
+
+    private val inSession = DraftKey("office", "s")
+    private val inNew = DraftKey("office", null)
+
+    private fun kept() =
+        folder.listFiles { file -> file.extension == "json" }.orEmpty().map(File::readText)
+
+    private fun load() = Drafts(DraftFiles { phone.root }).also { runBlocking { it.load() } }
+
+    private fun saveUntil(drafts: Drafts, done: () -> Boolean) = runBlocking {
+        val saving = launch { drafts.keep() }
+        withTimeout(5000) { while (!done()) delay(5) }
+        saving.cancelAndJoin()
+    }
+
+    private fun file(id: String) =
+        Attachment(id, AttachmentKind.FILE, "$id.txt", 12, "text/plain", null)
+
+    private fun TestScope.owner(link: MachineLink, drafts: Drafts) =
+        MachineSessions(
+                link,
+                "office",
+                backgroundScope,
+                MutableStateFlow(null),
+                StandardTestDispatcher(testScheduler),
+                drafts = drafts,
+            )
+            .also { testScheduler.runCurrent() }
+
+    @Test
+    fun theTextAndFilesOfEachPlaceComeBackAndGoWhenCleared() {
+        val drafts = load()
+        val other = DraftKey("home", "s")
+        drafts[inSession] = Draft("> quoted\n\n@src/a.kt", attachments = listOf(file("a")))
+        drafts[inNew] = Draft("new")
+        drafts[other] = Draft("elsewhere")
+        saveUntil(drafts) { kept().size == 3 }
+        val again = load()
+        assertEquals("> quoted\n\n@src/a.kt", again[inSession].text)
+        assertEquals(listOf(file("a")), again[inSession].attachments)
+        assertEquals("new", again[inNew].text)
+        assertEquals("elsewhere", again[other].text)
+        again[inSession] = Draft()
+        again.removeMachine("home")
+        saveUntil(again) { kept().size == 1 }
+        assertEquals("", load()[inSession].text)
+        assertEquals("", load()[other].text)
+        assertEquals("new", load()[inNew].text)
+    }
+
+    @Test
+    fun eachChangeIsSavedWhileTheAppRuns() {
+        val drafts = load()
+        drafts[inSession] = Draft("one")
+        runBlocking {
+            val saving = launch { drafts.keep() }
+            withTimeout(5000) { while (kept().none { "one" in it }) delay(5) }
+            drafts[inSession] = Draft("two")
+            Snapshot.sendApplyNotifications()
+            withTimeout(5000) { while (kept().none { "two" in it }) delay(5) }
+            saving.cancelAndJoin()
+        }
+        assertEquals(1, kept().size)
+    }
+
+    @Test
+    fun aKeyIsNeverWrittenAndThePersonIsTold() {
+        val key = "ghp_" + "a1B2".repeat(9)
+        val drafts = load()
+        drafts[inSession] = Draft("Use $key here")
+        saveUntil(drafts) { kept().isNotEmpty() }
+        assertFalse(key in kept().single())
+        assertEquals("Use $key here", drafts[inSession].text)
+        val again = load()
+        assertEquals("Use ghp_••••••••a1B2 here", again[inSession].text)
+        assertTrue(again.warnings.getValue(inSession).contains("was not kept"))
+        again[inSession] = Draft()
+        assertTrue(again.warnings.isEmpty())
+    }
+
+    @Test
+    fun aDamagedFileIsRemovedAndTheOthersAreRead() {
+        val drafts = load()
+        drafts[inSession] = Draft("fine")
+        saveUntil(drafts) { kept().size == 1 }
+        for ((name, text) in listOf("a.json" to "{", "b.json" to "{}", "c.json" to "[]")) folder
+            .resolve(name)
+            .writeText(text)
+        folder.resolve("draft1.tmp").writeText("half")
+        assertEquals("fine", load()[inSession].text)
+        assertEquals(1, folder.listFiles()!!.size)
+    }
+
+    @Test
+    fun whatWasTypedBeforeTheReadStays() {
+        val drafts = load()
+        drafts[inSession] = Draft("old")
+        saveUntil(drafts) { kept().size == 1 }
+        val early = Drafts(DraftFiles { phone.root })
+        early[inSession] = Draft("new")
+        runBlocking { early.load() }
+        assertEquals("new", early[inSession].text)
+        saveUntil(early) { kept().single().contains("new") }
+    }
+
+    @Test
+    fun aFileTheServerNoLongerKeepsDoesNotStopTheMessage() {
+        val old = SavedFile(file("old"), System.currentTimeMillis() - 61 * 60_000)
+        val fresh = SavedFile(file("fresh"), System.currentTimeMillis() - 30 * 60_000)
+        val draft = Draft("text", chips = listOf(old, fresh).map(::UploadChip))
+        assertEquals(listOf(true, false), draft.chips.map { it.gone })
+        assertEquals(listOf(file("fresh")), draft.attachments)
+        assertEquals("old.txt", draft.chips.first().name)
+        assertTrue(draft.sendable)
+        assertFalse(Draft("", chips = listOf(UploadChip(old))).sendable)
+    }
+
+    @Test
+    fun aRefusalMarksOnlyTheFileTheServerNames() {
+        val draft = Draft("text", attachments = listOf(file("a"), file("b")))
+        SessionResult.Failure("No session has the id \"s\"", ErrorCodes.NOT_FOUND).markLost(draft)
+        assertTrue(draft.chips.none { it.gone })
+        SessionResult.Failure("No attachment has the id \"b\"", ErrorCodes.NOT_FOUND)
+            .markLost(draft)
+        assertEquals(listOf(false, true), draft.chips.map { it.gone })
+    }
+
+    @Test
+    fun aDraftGoesWithTheProjectOfItsSessionAndStaysForAnArchivedOne() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s")))
+        fake.connect()
+        val drafts = Drafts()
+        owner(fake, drafts).selected.value = "s"
+        testScheduler.runCurrent()
+        val project = checkNotNull(drafts.origin(inSession)).project
+        val archived = DraftKey("office", "archived")
+        val deleted = DraftKey("office", "deleted")
+        val unknown = DraftKey("office", "unknown")
+        val elsewhere = DraftKey("home", "deleted")
+        for (key in listOf(inSession, archived, deleted, unknown, elsewhere)) drafts[key] =
+            Draft("keep")
+        drafts.belongsTo(archived, Origin(project))
+        drafts.belongsTo(deleted, Origin("gone"))
+        drafts.belongsTo(elsewhere, Origin("gone"))
+        drafts.dropDeleted("office", DirectorySnapshot(null, emptyMap()))
+        assertEquals("keep", drafts[deleted].text)
+        drafts.dropDeleted("office", fake.directory.snapshot.value)
+        assertEquals("", drafts[deleted].text)
+        for (key in listOf(inSession, archived, unknown, elsewhere)) assertEquals(
+            "keep",
+            drafts[key].text,
+        )
+    }
+
+    @Test
+    fun aNewSessionGoesOnWithItsProjectAndIssueAfterARestart() = runTest {
+        val rows = listOf(projectEntry("p", "First"), projectEntry("q", "Second"))
+        val fake = FakeMachine(backgroundScope, rows)
+        fake.connect()
+        val drafts = load()
+        val from = StartedFrom(false, 12)
+        val before = owner(fake, drafts)
+        assertTrue(before.newSession.propose("q", "Fix #12", from))
+        testScheduler.runCurrent()
+        saveUntil(drafts) { kept().singleOrNull()?.contains("12") == true }
+
+        val later = FakeMachine(backgroundScope, rows)
+        val after = owner(later, load())
+        after.newSession.open(null)
+        testScheduler.runCurrent()
+        assertEquals("office", after.drafts.newestStart())
+        later.connect()
+        testScheduler.runCurrent()
+        val snapshot = later.directory.snapshot.value
+        val choices = after.newSession.choices(snapshot, snapshot.projectList(null))
+        assertEquals("q", choices.project?.id)
+        assertEquals("Fix #12", choices.draft.text)
+        assertTrue(after.newSession.start(checkNotNull(after.connection), choices))
+        testScheduler.runCurrent()
+        val sent = later.params("sessions.start").single().toString()
+        assertTrue(sent, "12" in sent)
+    }
+}

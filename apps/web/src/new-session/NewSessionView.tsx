@@ -29,6 +29,7 @@ import { commandById } from "../commands/registry";
 import {
   clearNewSessionAttachments,
   readyFiles,
+  usableChips,
   useDraft,
   type Chip,
   type Draft,
@@ -153,14 +154,26 @@ export function NewSessionView() {
     state?.projects.filter((row) => !source.forMachine || row.machine === target?.id) ?? [];
   if (source.forMachine)
     projects.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-  const { draft: inputs, machine, chips, text, dictation } = useDraft(newSessionKey);
-  const available = startingProject(projects, rememberedProject);
+  const {
+    draft: inputs,
+    machine,
+    chips,
+    text,
+    dictation,
+    from,
+    base: proposedBase,
+  } = useDraft(newSessionKey);
+  const wantedProject = rememberedProject ?? inputs.project ?? null;
+  const available = startingProject(projects, wantedProject);
   const project =
-    source.forMachine && inputs.occupied && available !== rememberedProject ? null : available;
+    source.forMachine && inputs.occupied && available !== wantedProject ? null : available;
   const chosenProject = projects.find((row) => row.id === project);
   useLayoutEffect(() => {
     if (target && live && project && project !== rememberedProject) remember({ project });
   }, [target, live, project, rememberedProject]);
+  useLayoutEffect(() => {
+    if (project) inputs.belongsTo(project);
+  }, [inputs, project]);
   const agents = list.status === "listed" ? pickable(list.agents, rememberedAgent) : [];
   const preset = usePreset(source, list.status === "listed" ? list.agents : null);
   const choice = startingChoice(agents, { agent: rememberedAgent, pickedModel, prepared }, preset);
@@ -200,9 +213,15 @@ export function NewSessionView() {
     : null;
   const switchedNote = [modelNote, modeNote].filter(Boolean).join(" ") || null;
   const hears = !!chosenAgent?.capabilities.audio || !!running?.audio;
-  const reason = blockedBy(chips, chosenAgent && { ...chosenAgent.capabilities, audio: hears });
+  const offline = live || !target ? undefined : `${target.name} is not connected`;
+  const reason =
+    offline ?? blockedBy(chips, chosenAgent && { ...chosenAgent.capabilities, audio: hears });
   const deafChip = hears ? undefined : chips.find((chip) => chip.file.kind === "audio");
-  const tree = useWorktreeChoice(project, starting);
+  const tree = useWorktreeChoice(
+    project,
+    starting,
+    from && from.project === project ? (proposedBase ?? null) : undefined,
+  );
   const fast = !!(choice?.fast && modelEntry?.fast);
   const [ultraMachine, setUltraMachine] = useState<string | null>(null);
   const ultracode = agent === "claudecode" && machine === ultraMachine;
@@ -230,7 +249,7 @@ export function NewSessionView() {
     (!source.forMachine || !offersModels || models.status !== "loading") &&
     tree.ready &&
     !reason &&
-    (message !== "" || chips.length > 0) &&
+    (message !== "" || usableChips(chips).length > 0) &&
     project !== null &&
     agent !== null &&
     !starting;
@@ -243,7 +262,7 @@ export function NewSessionView() {
       project,
       agent,
       text: message,
-      ...(chips.length && { attachments: readyFiles(chips).map((file) => file.id) }),
+      ...(usableChips(chips).length && { attachments: readyFiles(chips).map((file) => file.id) }),
       mode,
       model,
       thinkingLevel: level,
@@ -312,7 +331,8 @@ export function NewSessionView() {
             }}
             onSend={() => send()}
             placeholder="Describe a task or ask a question"
-            readOnly={starting || !live || !!activeRecording(inputs)}
+            readOnly={starting || (!!source.forMachine && !target) || !!activeRecording(inputs)}
+            offline={offline}
             action={
               <>
                 {target && (

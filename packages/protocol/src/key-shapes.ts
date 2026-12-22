@@ -138,6 +138,14 @@ export function maskKey({ key, shape }: KeyMatch): string {
   return shape.prefix + maskDots + key.slice(-4);
 }
 
+/** The text with the mask in place of each key in it, wherever the key stands. */
+export function hideKeys(text: string): string {
+  return text.replace(/[A-Za-z0-9_-]+/g, (word) => {
+    const match = matchKey(word);
+    return match ? maskKey(match) : word;
+  });
+}
+
 const filler = "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0u1V2w3X4y5Z6";
 const fill = (prefix: string, length: number) => prefix + filler.slice(0, length);
 
@@ -181,4 +189,22 @@ export const keyShapeExamples: readonly {
   { text: "sk-" + "a".repeat(maxKeyLength), name: null, masked: null },
   { text: "hello world", name: null, masked: null },
   { text: "", name: null, masked: null },
+];
+
+/** Texts that hold keys, and what `hideKeys` makes of them. */
+export const hiddenKeyExamples: readonly { text: string; hidden: string }[] = [
+  {
+    text: `Use ${fill("sk-ant-api03-", 40)}, please`,
+    hidden: "Use sk-ant-••••••••s9T0, please",
+  },
+  { text: `export TOKEN="${fill("ghp_", 36)}"`, hidden: 'export TOKEN="ghp_••••••••q7R8"' },
+  {
+    text: `${fill("hf_", 34)}\n${fill("npm_", 36)}`,
+    hidden: "hf_••••••••P6q7\nnpm_••••••••q7R8",
+  },
+  {
+    text: "Read sk-short and 🦈 @src/key-shapes.ts",
+    hidden: "Read sk-short and 🦈 @src/key-shapes.ts",
+  },
+  { text: "", hidden: "" },
 ];

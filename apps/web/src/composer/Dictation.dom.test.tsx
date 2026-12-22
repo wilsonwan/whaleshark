@@ -667,7 +667,7 @@ test("only ordinary sends and an accepted write carry a private correction", asy
     const other = JSON.stringify([
       localStorage,
       sessionStorage,
-      writes.mock.calls,
+      writes.mock.calls.filter(([key]) => !key.startsWith("whaleshark.draft.")),
       ...[...logs, ...calls].map((spy) => spy.mock.calls),
     ]);
     for (const text of [marker, original]) expect(other).not.toContain(text);

@@ -111,7 +111,7 @@ class IssueProposalTest {
     @Test
     fun noSlotAttachmentsAndPendingStart() = runTest {
         val proposal = issue()
-        val slots = List(32) { DraftKey("other", "s$it") }
+        val slots = List(MOST_DRAFTS) { DraftKey("other", "s$it") }
         for (slot in slots) assertTrue(drafts.reserve(slot))
         proposal.prepare()
         testScheduler.runCurrent()

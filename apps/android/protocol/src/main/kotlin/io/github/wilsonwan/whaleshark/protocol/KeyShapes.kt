@@ -51,3 +51,9 @@ fun matchKey(text: String): KeyMatch? {
     val shape = keyShapes.firstOrNull { it.pattern.matches(key) } ?: return null
     return KeyMatch(key, shape)
 }
+
+private val keyWord = Regex("[A-Za-z0-9_-]+")
+
+/** The [text] with the mask in place of each key in it, wherever the key stands. */
+fun hideKeys(text: String) =
+    keyWord.replace(text) { word -> matchKey(word.value)?.masked ?: word.value }

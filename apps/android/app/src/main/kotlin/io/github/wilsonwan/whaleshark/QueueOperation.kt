@@ -15,6 +15,8 @@ internal fun Failure.sendFailure(draft: Draft) =
     when {
         code == ErrorCodes.QUEUE_FULL ->
             "The queue is full. Wait for a reply, or remove a queued message."
+        code == ErrorCodes.NOT_FOUND && lost(draft).isNotEmpty() ->
+            "An attachment is no longer on the computer. Attach it again, or send without it."
         code == ErrorCodes.NOT_FOUND && draft.attachments.isNotEmpty() ->
             "The session or an attachment was not found. Check the session and reattach missing files."
         else -> displayMessage()
@@ -27,6 +29,16 @@ private fun Failure.removalFailure() =
             "That message was already sent to the agent."
         else -> displayMessage()
     }
+
+private fun Failure.lost(draft: Draft) =
+    draft.chips.filter {
+        "No attachment has the id \"${it.ready?.id}\"" in message
+    }
+
+/** Marks the attachments of [draft] that the server said it does not have. */
+internal fun Failure.markLost(draft: Draft) {
+    if (code == ErrorCodes.NOT_FOUND) lost(draft).forEach(UploadChip::lose)
+}
 
 internal fun QueueEntry.asDraft() = Draft(text, attachments = attachments)
 
@@ -93,7 +105,10 @@ internal class QueueOperation(
             }
         when (sent) {
             is Success -> recovery = null
-            is Failure -> owner.failure = sent.sendFailure(message)
+            is Failure -> {
+                owner.failure = sent.sendFailure(message)
+                sent.markLost(message)
+            }
             null -> owner.failure = "The session changed. The message is in the draft."
         }
     }

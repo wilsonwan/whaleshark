@@ -107,7 +107,7 @@ open class WhalesharkApp : Application() {
         setup: MachineSetup,
     ): ServerPanel = MachineServerPanel(connection, setup, scope)
 
-    private val drafts = Drafts()
+    internal val drafts = Drafts(DraftFiles { noBackupFilesDir })
     private val recentModels = RecentModels(scope, this)
     internal val answers
         get() = drafts.answers
@@ -164,6 +164,8 @@ open class WhalesharkApp : Application() {
         watch = createWatch(scope)
         machines.onVisibility = watch::visibility
         scope.launch {
+            drafts.load()
+            launch { drafts.keep() }
             shell.load()
             start.load { !shell.machines.value.isNullOrEmpty() }
         }

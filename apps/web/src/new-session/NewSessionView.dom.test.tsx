@@ -28,11 +28,11 @@ import {
   effort,
 } from "../test/composer-picker";
 import { project, session } from "../test/sessions";
-import { draftFor, uploaded } from "../composer/drafts";
+import { draftFor, resetDrafts, uploaded } from "../composer/drafts";
 import { createWorkspace } from "../machines/workspace";
 import { sampleBases } from "../sessions/mock-worktrees";
 import { machinesConnected } from "../test/connections";
-import { newSessionKey } from "./memory";
+import { newSessionKey, remember } from "./memory";
 
 const allModes = permissionModes.map((mode) => ({ mode, enforcedBy: "agent" as const }));
 
@@ -539,6 +539,38 @@ describe("choosing a worktree", () => {
     await user.click(screen.getByText("Try again"));
     await user.click(checkbox());
     expect(picker()).toBeTruthy();
+  });
+  test("a pull request to work on keeps its project and branch after the app starts again", async () => {
+    const source = setup();
+    const base = { kind: "remote", remote: "origin", branch: "main" } as const;
+    const kept = draftFor(newSessionKey, "local");
+    kept.belongsTo("p1");
+    kept.update({
+      text: "Work on it",
+      from: { project: "p1", kind: "pullRequest", number: 7 },
+      base,
+    });
+    resetDrafts();
+    const start = vi.spyOn(source, "startSession").mockResolvedValue({
+      outcome: "not-started",
+      failure: { message: "Later" },
+    });
+    renderApp({ source });
+    expect((await screen.findByRole("combobox", { name: "Base" })).textContent).toContain(
+      "origin/main",
+    );
+    act(() => remember({ draft: "Work on it" }));
+    await waitFor(() => expect(send().disabled).toBe(false));
+    fireEvent.click(send());
+    await waitFor(() =>
+      expect(start).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          project: "p1",
+          from: { kind: "pullRequest", number: 7 },
+          worktree: { base: expect.objectContaining(base) },
+        }),
+      ),
+    );
   });
   test("fetch retry preserves every input except fetch, needs a press and goes away on edit", async () => {
     const source = setup(enabled());

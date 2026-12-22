@@ -1,5 +1,13 @@
 import { expect, test } from "vite-plus/test";
-import { envNameSchema, keyShapeExamples, keyShapes, maskKey, matchKey } from "./index.ts";
+import {
+  envNameSchema,
+  hiddenKeyExamples,
+  hideKeys,
+  keyShapeExamples,
+  keyShapes,
+  maskKey,
+  matchKey,
+} from "./index.ts";
 
 test("each example gets the name and mask it lists, or none", () => {
   for (const example of keyShapeExamples) {
@@ -36,4 +44,8 @@ test("the mask shows the prefix and the last four characters only", () => {
   expect(match.key).toBe(key);
   expect(maskKey(match)).toBe("sk-••••••••WXYZ");
   expect(maskKey(match)).not.toContain("0");
+});
+
+test("each key inside a text is masked and the rest stays", () => {
+  for (const { text, hidden } of hiddenKeyExamples) expect(hideKeys(text)).toBe(hidden);
 });

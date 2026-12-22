@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { machineOf } from "../composer/drafts";
 import { plainText } from "../git/paths";
 import { useSource, useConnection, type Base, type Bases } from "../sessions/data";
@@ -23,16 +23,28 @@ export function offered(bases: Bases, base: Base) {
   return (fallback.kind === "remote" && matches(fallback)) || bases.remote.some(matches);
 }
 
-export function useWorktreeChoice(project: string | null, starting: boolean) {
+/** `proposed` is the base an issue or a pull request gave, `null` for the usual one. */
+export function useWorktreeChoice(
+  project: string | null,
+  starting: boolean,
+  proposed?: Base | null,
+) {
   const source = useSource();
   const connection = useConnection();
   const machine = machineOf(connection);
   const { bases, failure, reload } = useBases(project, "new-session");
   const { choice: stored } = useMemory();
-  const choice =
+  const proposal = useMemo(
+    () =>
+      proposed === undefined
+        ? undefined
+        : { source, project, machine, checked: true, base: proposed },
+    [source, project, machine, proposed],
+  );
+  const choice: WorktreeChoice | undefined =
     stored?.source === source && stored.project === project && stored.machine === machine
       ? stored
-      : undefined;
+      : proposal;
   const byDefault = bases?.defaults.worktreeByDefault;
   useEffect(() => {
     if (byDefault && !choice) {
