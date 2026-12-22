@@ -1,6 +1,6 @@
 import { maxAgentTextLength, type PermissionMode } from "@whaleshark/protocol";
 import { CodexAnswerError, isFields, type Fields } from "./codex-rpc.ts";
-import { cutString } from "./item-size.ts";
+import type { TextCleaner } from "./clean-text.ts";
 
 const workspace = {
   type: "workspaceWrite",
@@ -49,6 +49,7 @@ export function accessMismatch(
   mode: PermissionMode,
   settings: Fields,
   sandbox: unknown,
+  clean: TextCleaner,
 ): string | undefined {
   const expected = turnAccess(mode);
   const actual = isFields(sandbox) ? sandbox : {};
@@ -66,7 +67,7 @@ export function accessMismatch(
         actual.excludeTmpdirEnvVar === true))
   )
     return undefined;
-  return cutString(
+  return clean.cut(
     `Codex did not confirm ${mode.replace("-", " ")}. It reported approval policy ${named(approvalPolicy)}, reviewer ${named(approvalsReviewer)} and sandbox ${named(actual.type)}. Whaleshark stopped it because the permissions did not match.`,
     maxAgentTextLength,
   );
@@ -77,17 +78,21 @@ function named(value: unknown): string {
   return typeof value === "string" && value.length <= 64 ? JSON.stringify(value) : "unknown";
 }
 
-export function modeError(error: unknown): string | undefined {
-  if (
-    !(error instanceof CodexAnswerError) ||
-    error.code !== -32600 ||
-    !/(?:not allowed|unavailable|unsupported|not supported|invalid|disallowed|requires?|must be|denied|restricted|forbidden|not permitted|allowed values|blocked|cannot|refus)/iu.test(
+export function isModeError(error: unknown): boolean {
+  return (
+    error instanceof CodexAnswerError &&
+    error.code === -32600 &&
+    /(?:not allowed|unavailable|unsupported|not supported|invalid|disallowed|requires?|must be|denied|restricted|forbidden|not permitted|allowed values|blocked|cannot|refus)/iu.test(
       error.message,
-    ) ||
-    !/\b(?:approval[_ ]?policy|approvals?[_ ]?reviewer|sandbox(?:[_ ]?(?:policy|mode))?|permission[_ ]?(?:mode|profile))\b/iu.test(
+    ) &&
+    /\b(?:approval[_ ]?policy|approvals?[_ ]?reviewer|sandbox(?:[_ ]?(?:policy|mode))?|permission[_ ]?(?:mode|profile))\b/iu.test(
       error.message,
     )
-  )
-    return undefined;
-  return cutString(error.message, maxAgentTextLength);
+  );
+}
+
+export function modeError(error: unknown, clean: TextCleaner): string | undefined {
+  return error instanceof CodexAnswerError && isModeError(error)
+    ? clean.cut(error.message, maxAgentTextLength)
+    : undefined;
 }

@@ -124,7 +124,7 @@ export class AgentChecks {
       const run = agentEnvironment(await environment(), adapter.id, variables);
       scrub = run.scrub;
       controller.signal.throwIfAborted();
-      return adapter.check({ env: run.env, signal: controller.signal });
+      return adapter.check({ env: run.env, clean: run.clean, signal: controller.signal });
     })();
     try {
       const check = await Promise.race([checked, timedOut]);

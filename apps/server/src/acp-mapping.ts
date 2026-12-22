@@ -23,18 +23,12 @@ import {
   type Fields,
   type ToolCallFields,
 } from "./acp-updates.ts";
-import {
-  cutString,
-  fitContent,
-  jsonBytes,
-  keepEnd,
-  maxContentBytes,
-  maxOtherStringLength,
-} from "./item-size.ts";
-import { quote } from "./log.ts";
+import { fitsText, type TextCleaner } from "./clean-text.ts";
+import { jsonBytes, maxContentBytes } from "./item-size.ts";
 import { acpPlan } from "./plan.ts";
 
 export interface AcpMappingSink {
+  clean: TextCleaner;
   report(event: AdapterEvent): void;
   /** The reason holds none of the agent's text. */
   drop(reason: string): void;
@@ -163,6 +157,7 @@ export class AcpMapping {
   #open: OpenText | null = null;
   #texts = 0;
   #notices = 0;
+  readonly #clean: TextCleaner;
   #tools = new Map<string, OpenCall>();
   #revision = 0;
   #finished = new Set<string>();
@@ -177,6 +172,7 @@ export class AcpMapping {
   ) {
     this.#hooks = hooks;
     this.#sink = sink;
+    this.#clean = sink.clean;
     this.#compactions = new AcpCompactions(sink);
   }
 
@@ -214,7 +210,7 @@ export class AcpMapping {
     const key = callKey(fields.id, childSession);
     const existing = this.#tools.get(key);
     if (this.#finished.has(key) || (!existing && this.#past.has(key))) return;
-    const stored = merge(existing, fields, this.#parseContent(fields, existing));
+    const stored = merge(existing, fields, this.#parseContent(fields, existing), this.#clean);
     const { call } = stored;
     if (call.status === "failed" || call.status === "completed") return;
     const tool = this.#toolOf(stored);
@@ -225,7 +221,9 @@ export class AcpMapping {
         !this.#past.has(key) &&
         (!existing || (!existing.reviewed && sameAction(existing, stored, fields))),
       meta: stored.meta,
-      subject: stored.obscured ? undefined : approvalSubject(call, tool, this.#hooks.commandField),
+      subject: stored.obscured
+        ? undefined
+        : approvalSubject(call, tool, this.#clean, this.#hooks.commandField),
     };
   }
 
@@ -378,13 +376,23 @@ export class AcpMapping {
       let room = maxTextUnitsPerItem - (this.#open?.text.length ?? 0);
       if (rest.length > room && isHighSurrogate(rest.charCodeAt(room - 1))) room--;
       if (room <= 0) {
-        this.#finishText();
+        rest = this.#splitText() + rest;
         continue;
       }
       const part = rest.slice(0, room);
       this.#addText(group, id, part === text ? part : ownString(part));
       rest = rest.slice(room);
     }
+  }
+
+  /** Finishes a full item. A secret that may have begun at its end moves to the next item whole. */
+  #splitText(): string {
+    const open = this.#open;
+    const held = open ? this.#clean.heldTail(open.text) : 0;
+    const moved = open && held > 0 && held < open.text.length ? open.text.slice(-held) : "";
+    if (open && moved) open.text = open.text.slice(0, -moved.length);
+    this.#finishText();
+    return moved;
   }
 
   #addText(group: Group, messageId: string | null, text: string): void {
@@ -423,7 +431,7 @@ export class AcpMapping {
   }
 
   #addNotice(text: string): void {
-    const cut = cutString(text, maxNoticeLength);
+    const cut = this.#clean.cut(text, maxNoticeLength);
     if (cut === "") return this.#sink.drop("a notice without text");
     this.#finishText();
     this.#sink.report({
@@ -461,7 +469,11 @@ export class AcpMapping {
     }
     const others = this.#kept - (existing?.size ?? 0);
     const room = this.#roomBeside(others);
-    const merged = cutCall(merge(existing, fields, this.#parseContent(fields, existing)), room);
+    const merged = cutCall(
+      merge(existing, fields, this.#parseContent(fields, existing), this.#clean),
+      room,
+      this.#clean,
+    );
     const same = existing && sameAction(existing, merged, fields);
     const trustOnly = permission === "trust" && (!existing || existing.trustOnly);
     if (permission && same && existing.trustOnly === trustOnly) {
@@ -503,7 +515,9 @@ export class AcpMapping {
     const { shown } = stored;
     let tool = mapped;
     if (shown && shown.kind !== "other" && shown.kind !== mapped.kind) tool = shown;
-    const content = toolContent(tool, stored.call.status, Math.min(room, maxContentBytes));
+    const content = toolContent(tool, stored.call.status, (content) =>
+      this.#clean.fit(content, Math.min(room, maxContentBytes)),
+    );
     if (stored.denied && (content.status === "failed" || final)) content.status = "declined";
     stored.shown = content.tool;
     stored.size += jsonBytes(content);
@@ -580,11 +594,11 @@ export class AcpMapping {
       }
     }
     if (unreadable) this.#sink.drop("tool call content that could not be read");
-    const fitted = { ...fitChanges(changes, omitted, maxContentBytes), emptyEdits };
+    const fitted = { ...fitChanges(changes, omitted, maxContentBytes, this.#clean), emptyEdits };
     if (parts.length === 0) return { text: null, textCut: false, ...fitted };
     const joined = parts.join("\n");
-    const kept = keepEnd(joined, maxContentBytes);
-    return { text: ownString(kept), textCut: kept.length < joined.length, ...fitted };
+    const kept = this.#clean.keepEnd(joined);
+    return { text: ownString(kept.text), textCut: kept.cut, ...fitted };
   }
 }
 
@@ -598,10 +612,11 @@ function wholeId(id: string): string {
   return `\0sha256 ${createHash("sha256").update(id, "utf16le").digest("hex")}`;
 }
 
-function fitChanges(changes: FileChange[], omitted: number, budget: number) {
+function fitChanges(changes: FileChange[], omitted: number, budget: number, clean: TextCleaner) {
   if (changes.length === 0) return { changes, omitted, changesBytes: 0 };
   const tool: Tool = { kind: "edit", changes, changesOmitted: omitted };
-  const fitted = toolContent(tool, "pending", budget).tool as typeof tool;
+  const fitted = toolContent(tool, "pending", (content) => clean.keepContent(content, budget))
+    .tool as typeof tool;
   return {
     changes: fitted.changes,
     omitted: fitted.changesOmitted,
@@ -621,20 +636,24 @@ const unitsOf = ({ call, changesBytes }: StoredCall): number =>
     ...Object.values(call.input),
   ].reduce((sum, text) => sum + (text?.length ?? 0), 0);
 
-function cutCall(stored: StoredCall, units: number): StoredCall {
+function cutCall(stored: StoredCall, units: number, clean: TextCleaner): StoredCall {
   const size = unitsOf(stored);
   if (size <= units) return { ...stored, size };
   const { call } = stored;
   const short = <T extends string | null>(text: T) =>
-    (text === null ? null : ownString(cutString(text, Math.floor(units / shortTextParts)))) as T;
-  const end = (text: string | null) =>
-    text === null ? null : ownString(keepEnd(text, Math.floor(units / longTextParts)));
+    (text === null ? null : ownString(clean.keep(text, Math.floor(units / shortTextParts)))) as T;
+  const end = (text: string | null) => {
+    if (text === null) return { text, cut: false };
+    const kept = clean.keepEnd(text, Math.floor(units / longTextParts));
+    return { text: ownString(kept.text), cut: kept.cut };
+  };
   const text = end(call.text);
   const json = end(call.output.json);
   const { changes, omitted, changesBytes } = fitChanges(
     [...call.changes],
     stored.changesOmitted,
     Math.floor(units / longTextParts),
+    clean,
   );
   const { input } = call;
   const cut: StoredCall = {
@@ -651,23 +670,19 @@ function cutCall(stored: StoredCall, units: number): StoredCall {
         query: short(input.query),
         url: short(input.url),
       },
-      output: { ...call.output, json },
-      text,
+      output: { ...call.output, json: json.text },
+      text: text.text,
       changes,
     },
-    textCut: stored.textCut || text?.length !== call.text?.length,
-    outputCut: stored.outputCut || json?.length !== call.output.json?.length,
+    textCut: stored.textCut || text.cut,
+    outputCut: stored.outputCut || json.cut,
     changesOmitted: omitted,
     changesBytes,
   };
   return { ...cut, size: unitsOf(cut) };
 }
 
-function own(text: string): string {
-  return ownString(cutString(text, maxOtherStringLength));
-}
-
-function parseInput(raw: unknown) {
+function parseInput(raw: unknown, own: (text: string) => string) {
   const fields = isObject(raw) ? raw : {};
   const command = fields.command;
   const joined =
@@ -690,14 +705,17 @@ function parseInput(raw: unknown) {
   };
 }
 
-function parseOutput(raw: unknown): { output: AcpToolCall["output"]; cut: boolean } {
+function parseOutput(
+  raw: unknown,
+  clean: TextCleaner,
+): { output: AcpToolCall["output"]; cut: boolean } {
   const fields = isObject(raw) ? raw : {};
   const code = fields.exitCode ?? fields.exit_code;
   const exitCode = Number.isSafeInteger(code) ? (code as number) : null;
   const text = raw === null ? undefined : JSON.stringify(raw);
   if (text === undefined) return { output: { json: null, exitCode }, cut: false };
-  const kept = keepEnd(text, maxContentBytes);
-  return { output: { json: ownString(kept), exitCode }, cut: kept.length < text.length };
+  const kept = clean.keepEnd(text);
+  return { output: { json: ownString(kept.text), exitCode }, cut: kept.cut };
 }
 
 function sameAction(before: StoredCall, after: StoredCall, fields: ToolCallFields): boolean {
@@ -719,10 +737,12 @@ function merge(
   existing: StoredCall | undefined,
   fields: ToolCallFields,
   content: ParsedContent | undefined,
+  clean: TextCleaner,
 ): StoredCall {
+  const own = (text: string) => ownString(clean.keep(text));
   const before = existing?.call;
-  const input = fields.rawInput === undefined ? undefined : parseInput(fields.rawInput);
-  const output = fields.rawOutput === undefined ? undefined : parseOutput(fields.rawOutput);
+  const input = fields.rawInput === undefined ? undefined : parseInput(fields.rawInput, own);
+  const output = fields.rawOutput === undefined ? undefined : parseOutput(fields.rawOutput, clean);
   const text = (value: string | undefined) => (value === undefined ? undefined : own(value));
   return {
     meta: { ...existing?.meta, ...fields.meta },
@@ -742,13 +762,13 @@ function merge(
     obscured:
       existing?.obscured ||
       input?.cut ||
-      (fields.title !== undefined && cutString(fields.title) !== fields.title) ||
-      (fields.path && cutString(fields.path) !== fields.path) ||
+      (fields.title !== undefined && !fitsText(fields.title)) ||
+      (fields.path && !fitsText(fields.path)) ||
       fields.content?.some(
         (part) =>
           isObject(part) &&
           part.type === "diff" &&
-          (typeof part.path !== "string" || cutString(part.path) !== part.path),
+          (typeof part.path !== "string" || !fitsText(part.path)),
       ),
     textCut: content?.textCut ?? existing?.textCut ?? false,
     outputCut: output?.cut ?? existing?.outputCut ?? false,
@@ -759,14 +779,20 @@ function merge(
   };
 }
 
-function toolContent(tool: Tool, status: ToolCallStatus, budget: number) {
-  const content = {
+type ToolContent = Extract<ItemContent, { kind: "tool" }>;
+
+function toolContent(
+  tool: Tool,
+  status: ToolCallStatus,
+  fit: (content: ToolContent) => ItemContent,
+) {
+  const content: ToolContent = {
     kind: "tool",
     tool,
     status: status === "completed" ? "done" : status === "failed" ? "failed" : "running",
     duration: null,
-  } as const;
-  return fitContent(content, budget).content as Extract<ItemContent, { kind: "tool" }>;
+  };
+  return fit(content) as ToolContent;
 }
 
 function quotedArgument(value: string) {
@@ -778,10 +804,12 @@ function quotedArgument(value: string) {
 function approvalSubject(
   call: AcpToolCall,
   tool: Tool,
+  clean: TextCleaner,
   commandField?: string,
 ): ApprovalSubject | undefined {
   const raw: unknown = call.input.json === null ? null : JSON.parse(call.input.json);
   const fields = isObject(raw) ? raw : {};
+  const argument = (value: string) => quotedArgument(clean.whole(value));
   if (tool.kind === "command") {
     if (!tool.command.trim()) return;
     if (!call.input.command) {
@@ -792,18 +820,18 @@ function approvalSubject(
       )
         return;
     }
-    let command = tool.command;
+    let command = clean.whole(tool.command);
     if (Array.isArray(fields.command)) {
       if (!fields.command.every((part) => typeof part === "string")) return;
-      command = fields.command.map(quotedArgument).join(" ");
+      command = fields.command.map(argument).join(" ");
     }
     if (fields.args !== undefined) {
       if (!Array.isArray(fields.args) || !fields.args.every((arg) => typeof arg === "string"))
         return;
-      command = [command, ...fields.args.map(quotedArgument)].join(" ");
+      command = [command, ...fields.args.map(argument)].join(" ");
     }
-    command = markedText(command);
-    if (cutString(command) !== command) return;
+    command = markedText(clean.whole(command));
+    if (!fitsText(command)) return;
     return { kind: "command", command };
   }
   if (tool.kind === "edit") {
@@ -811,18 +839,21 @@ function approvalSubject(
     for (const path of [fields.path, call.path]) {
       if (path != null && !tool.changes.some((change) => change.path === path)) return;
     }
-    const changes = tool.changes.map((change) => ({ ...change, path: markedText(change.path) }));
-    if (changes.some(({ path }) => !path.trim() || cutString(path) !== path)) return;
+    const changes = tool.changes.map((change) => ({
+      ...change,
+      path: markedText(clean.whole(change.path)),
+    }));
+    if (changes.some(({ path }) => !path.trim() || !fitsText(path))) return;
     return { kind: "edit", changes, changesOmitted: 0 };
   }
-  const name = markedText(call.name || call.title || call.kind || "");
+  const name = markedText(clean.whole(call.name || call.title || call.kind || ""));
   if (!name?.trim() || (!call.title.trim() && !call.name?.trim() && !call.path && !call.input.json))
     return;
   const original = call.input.json ?? (call.path ? JSON.stringify({ path: call.path }) : null);
-  const input = original === null ? null : markedText(original);
-  if (input && cutString(input) !== input) return;
-  if (!input && cutString(name, maxToolNameLength) !== name) return;
-  return { kind: "tool", name: cutString(name, maxToolNameLength), input };
+  const input = original === null ? null : markedText(clean.whole(original));
+  if (input && !fitsText(input)) return;
+  if (!input && !fitsText(name, maxToolNameLength)) return;
+  return { kind: "tool", name: clean.cut(name, maxToolNameLength), input };
 }
 
 function genericTool(stored: StoredCall): Tool {
@@ -887,6 +918,7 @@ export function promptAnswerEnd(
   answer:
     | { stopReason: unknown }
     | { error: { code: number; message: string }; limit?: { resetsAt: number | null } },
+  clean: TextCleaner,
   log: (line: string) => void,
 ): ReportedTurnEnd {
   if ("error" in answer) {
@@ -894,7 +926,7 @@ export function promptAnswerEnd(
     return {
       outcome: "failed",
       ...(answer.limit && { limit: answer.limit }),
-      error: code === -32000 ? acpTexts.signedOutTurn(name) : cutString(message, 2000),
+      error: code === -32000 ? acpTexts.signedOutTurn(name) : clean.cut(message, 2000),
     };
   }
   const reason = answer.stopReason as StopReason;
@@ -910,7 +942,9 @@ export function promptAnswerEnd(
     case "refusal":
       return { outcome: "failed", error: acpTexts.refusal(name) };
     default:
-      log(`the agent stopped a turn for a reason it did not name: ${quote(printable(reason), 64)}`);
+      log(
+        `the agent stopped a turn for a reason it did not name: ${clean.quote(printable(reason), 64)}`,
+      );
       return { outcome: "failed", error: acpTexts.unknownStopReason(name) };
   }
 }

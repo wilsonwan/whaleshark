@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -75,6 +76,7 @@ function setup() {
   const events: AdapterEvent[] = [];
   const clock = new TestClock();
   const open: AdapterOpenOptions = {
+    clean: plainText,
     env: {},
     folder: "/project",
     trusted: true,

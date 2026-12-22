@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -156,7 +157,11 @@ describe("the adapter's members", () => {
         expect(adapter).toHaveProperty("readLimits", expect.any(Function));
       else expect(adapter).not.toHaveProperty("readLimits");
       expect(adapter).not.toHaveProperty("spendReset");
-      const listing = adapter.listModels({ env: {}, signal: new AbortController().signal });
+      const listing = adapter.listModels({
+        clean: plainText,
+        env: {},
+        signal: new AbortController().signal,
+      });
       if (hooks === antigravity || hooks === copilot)
         await expect(listing).rejects.toThrow(/could not list/);
       else expect(await listing).toEqual([]);
@@ -177,7 +182,10 @@ describe("the check of Antigravity", () => {
 
   function checker(program: AcpProgram | undefined, clock = new TestClock()) {
     const adapter = acpAdapter(hooks, { locate: () => program, clock, versions: acpVersions });
-    return { clock, check: (abort = signal()) => adapter.check({ env: env(), signal: abort }) };
+    return {
+      clock,
+      check: (abort = signal()) => adapter.check({ clean: plainText, env: env(), signal: abort }),
+    };
   }
 
   const name = hooks.name;
@@ -496,7 +504,11 @@ test("Antigravity never runs cleanup after a listing close that times out", asyn
     clock,
     versions: acpVersions,
   });
-  const result = adapter.listModels({ env: env(), signal: new AbortController().signal });
+  const result = adapter.listModels({
+    clean: plainText,
+    env: env(),
+    signal: new AbortController().signal,
+  });
   await vi.waitFor(() => expect(existsSync(join(home, "closing"))).toBe(true), wait);
   clock.advance(2000);
   await expect(result).rejects.toThrow(/could not list/);
@@ -512,7 +524,11 @@ test.each(["record", "bad-id"])(
       clock,
       versions: acpVersions,
     });
-    const result = adapter.listModels({ env: env(), signal: new AbortController().signal });
+    const result = adapter.listModels({
+      clean: plainText,
+      env: env(),
+      signal: new AbortController().signal,
+    });
     const args = join(home, "cleanup-args");
     if (listing === "record") {
       expect(await result).toHaveLength(8);
@@ -534,7 +550,11 @@ test("Antigravity lists, confirms and keeps the selected model and level across 
   const run = await openWith(antigravity, {
     program: acpStandIn(),
   });
-  const models = await run.adapter.listModels({ env: env(), signal: new AbortController().signal });
+  const models = await run.adapter.listModels({
+    clean: plainText,
+    env: env(),
+    signal: new AbortController().signal,
+  });
   expect(models).toHaveLength(8);
   expect(models[0]).toMatchObject({
     id: "gemini-4-neon",

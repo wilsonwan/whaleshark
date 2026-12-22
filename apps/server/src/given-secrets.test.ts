@@ -303,3 +303,92 @@ test("a text that was cut already keeps no start of a value before its ellipsis"
   expect(secrets.scrubCut(`Use ${value}`)).toBe(`Use ${secretMark}`);
   expect(secrets.scrubCut("Read the code…")).toBe("Read the code…");
 });
+
+describe("a value on several lines of a diff", () => {
+  const spread = "-----BEGIN KEY-----\nabc\nMIIEpAIBAAKCAQEA\n-----END KEY-----";
+  const [begin, short, middle, end] = spread.split("\n") as [string, string, string, string];
+  type Row = [kind: "context" | "added" | "removed", text: string];
+  const texts = (secrets: GivenSecrets, rows: Row[]) => {
+    const lines = rows.map(([kind, text]) => ({ kind, text }));
+    const content = (each: typeof lines): ItemContent => ({
+      kind: "tool",
+      tool: {
+        kind: "edit",
+        changes: [
+          {
+            path: "key.pem",
+            change: "modified",
+            binary: false,
+            linesOmitted: 0,
+            hunks: [{ oldStart: 1, newStart: 1, lines: each }],
+          },
+        ],
+        changesOmitted: 0,
+      },
+      status: "done",
+      duration: null,
+    });
+    const once = secrets.scrubContent(content(lines));
+    expect(secrets.scrubContent(once)).toEqual(once);
+    if (once.kind !== "tool" || once.tool.kind !== "edit") throw new Error("Expected an edit");
+    const shown = once.tool.changes[0]?.hunks?.[0]?.lines ?? [];
+    expect(shown.map((line) => line.kind)).toEqual(rows.map(([kind]) => kind));
+    return shown.map((line) => line.text);
+  };
+
+  test("is replaced line by line in the old and in the new text", () => {
+    const rows: Row[] = [
+      ["context", "}"],
+      ["removed", begin],
+      ["added", "new"],
+      ["removed", short],
+      ["removed", middle],
+      ["removed", end + "\r"],
+      ["context", "after"],
+    ];
+    expect(texts(holding(spread), rows)).toEqual([
+      "}",
+      secretMark,
+      "new",
+      secretMark,
+      secretMark,
+      secretMark,
+      "after",
+    ]);
+  });
+
+  test("is replaced where a hunk starts or ends inside it, unless the part is short", () => {
+    const secrets = holding(spread);
+    expect(
+      texts(secrets, [
+        ["context", end],
+        ["added", "x"],
+        ["context", begin],
+      ]),
+    ).toEqual([secretMark, "x", secretMark]);
+    expect(
+      texts(holding("a long first line\n}"), [
+        ["context", "}"],
+        ["added", "x"],
+      ]),
+    ).toEqual(["}", "x"]);
+  });
+
+  test("leaves every other line as it is, and so does a value on one line", () => {
+    const rows: Row[] = [
+      ["context", "a\r"],
+      ["removed", ""],
+      ["added", "abc"],
+      ["context", ""],
+    ];
+    const plain = rows.map(([, text]) => text);
+    expect(texts(holding(spread), rows)).toEqual(plain);
+    expect(texts(holding(value), rows)).toEqual(plain);
+    expect(
+      texts(holding(value, spread), [
+        ["added", `x ${value}`],
+        ["removed", value],
+      ]),
+    ).toEqual([`x ${secretMark}`, secretMark]);
+  });
+});

@@ -1,3 +1,4 @@
+import { plainText } from "../apps/server/src/clean-text.ts";
 import { userInfo } from "node:os";
 import { readLoginShellEnvironment, userShell } from "../apps/server/src/agent-environment.ts";
 import { initializeParams, validateInitialize, locateProgram } from "../apps/server/src/acp.ts";
@@ -24,7 +25,7 @@ export async function agentSessionIds(
   if (!program) throw failed;
   return isolatedAcp(
     hooks,
-    { env, signal },
+    { clean: plainText, env, signal },
     clock,
     async () => program,
     initializeParams(hooks),

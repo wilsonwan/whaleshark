@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vite-plus/test";
@@ -83,6 +84,7 @@ describe("GitHub Copilot CLI", () => {
     const options = { program: program(["conversation", "resume", "delete", "close", "image"]) };
     const run = await openWith(hooks, options);
     const models = await run.adapter.listModels({
+      clean: plainText,
       env: env(),
       signal: new AbortController().signal,
     });
@@ -118,6 +120,7 @@ describe("GitHub Copilot CLI", () => {
     });
     expect(
       await adapter.check({
+        clean: plainText,
         env: { HOME: home, PATH: onPath },
         signal: new AbortController().signal,
       }),
@@ -451,7 +454,8 @@ describe("Grok Build", () => {
   test("the version is read from the Grok banner, and an old one fails the open", async () => {
     let current: AcpProgram | undefined = program();
     const adapter = acpAdapter(grok, { locate: () => current });
-    const check = () => adapter.check({ env: env(), signal: new AbortController().signal });
+    const check = () =>
+      adapter.check({ clean: plainText, env: env(), signal: new AbortController().signal });
     expect(await check()).toEqual({ state: "ready", version: "2.0.13" });
     current = acpStandIn({ version: "grok 2.0.21 (87734434fd21, public 1.0.112) [unified]" });
     expect(await check()).toEqual({ state: "ready", version: "2.0.21" });
@@ -573,7 +577,11 @@ describe.each([copilot, grok])("$name sessionless model selection", (hooks) => {
       listing,
     });
   const list = (signal = new AbortController().signal, listing?: string) =>
-    acpAdapter(hooks, { locate: () => program(listing) }).listModels({ env: env(), signal });
+    acpAdapter(hooks, { locate: () => program(listing) }).listModels({
+      clean: plainText,
+      env: env(),
+      signal,
+    });
   const failureText = "The agent could not list its models.";
   test("only session selectors can confirm a choice or restore a refused pair", async () => {
     const run = await openWith(hooks, { program: program(), model: "two", thinkingLevel: "high" });
@@ -612,6 +620,7 @@ describe.each([copilot, grok])("$name sessionless model selection", (hooks) => {
     for (const located of [undefined, acpStandIn({ version: "0.0.1" })]) {
       await expect(
         acpAdapter(hooks, { locate: () => located }).listModels({
+          clean: plainText,
           env: env(),
           signal: new AbortController().signal,
         }),

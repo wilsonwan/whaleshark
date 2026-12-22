@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import {
   chmodSync,
   existsSync,
@@ -344,7 +345,7 @@ describe("the adapter's description", () => {
     expect(adapter.tools).toBe("http");
     expect(typeof adapter.title).toBe("function");
     await expect(
-      adapter.listModels({ env: {}, signal: new AbortController().signal }),
+      adapter.listModels({ clean: plainText, env: {}, signal: new AbortController().signal }),
     ).rejects.toThrow(notInstalledText);
   });
 });
@@ -378,6 +379,7 @@ describe("open", () => {
     const drops: string[] = [];
     const raw: string[] = [];
     return {
+      clean: plainText,
       sessionId: "s1",
       folder: project,
       mode: "full-access",
@@ -1141,6 +1143,7 @@ describe("check", () => {
     const h = harness();
     const clock = new TestClock();
     const result = adapterFor(h, clock).check({
+      clean: plainText,
       env: h.environment({ FAKE_HANG: "version" }),
       signal: signal(),
     });
@@ -1159,7 +1162,7 @@ describe("check", () => {
 
   test("the sign-in is asked with `login status`, without a shell, in the home folder, with the environment, and no app server is started", async () => {
     const h = harness();
-    await adapterFor(h).check({ env: h.environment(), signal: signal() });
+    await adapterFor(h).check({ clean: plainText, env: h.environment(), signal: signal() });
     expect(h.noted("login")).toEqual([
       { args: ["login", "status"], cwd: home, home, outputs: ["/dev/null", "/dev/null"] },
     ]);
@@ -1184,6 +1187,7 @@ describe("check", () => {
       let result;
       try {
         result = await adapterFor(h).check({
+          clean: plainText,
           env: h.environment({ FAKE_LOGIN_EXIT: code, FAKE_LOGIN_OUTPUT: output }),
           signal: signal(),
         });
@@ -1200,6 +1204,7 @@ describe("check", () => {
     const h = harness();
     const clock = new TestClock();
     const result = adapterFor(h, clock).check({
+      clean: plainText,
       env: h.environment({ FAKE_HANG: "login" }),
       signal: signal(),
     });
@@ -1221,8 +1226,12 @@ describe("check", () => {
     const h = harness();
     let found: CodexProgram | undefined;
     const adapter = codexAdapter({ locate: () => found });
-    expect((await adapter.check({ env: h.environment(), signal: signal() })).state).toBe("missing");
+    expect(
+      (await adapter.check({ clean: plainText, env: h.environment(), signal: signal() })).state,
+    ).toBe("missing");
     found = h.program;
-    expect((await adapter.check({ env: h.environment(), signal: signal() })).state).toBe("ready");
+    expect(
+      (await adapter.check({ clean: plainText, env: h.environment(), signal: signal() })).state,
+    ).toBe("ready");
   });
 });

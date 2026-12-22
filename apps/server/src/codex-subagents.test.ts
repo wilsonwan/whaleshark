@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { maxItemBytes, subagentSchema } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
@@ -10,6 +11,7 @@ function setup(early = false) {
   const events: AdapterEvent[] = [];
   const drops: string[] = [];
   const mapping = new CodexMapping({
+    clean: plainText,
     clock,
     report: (event) => events.push(event),
     drop: (reason) => drops.push(reason),

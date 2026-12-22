@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { expect, test, describe } from "vite-plus/test";
 import { maxItemBytes, requestDetailsSchema, type Answer } from "@whaleshark/protocol";
 import type { AdapterEvent } from "./adapter.ts";
@@ -37,18 +38,21 @@ function setup(early = false) {
   const fail = (s: string) => errors.push(s);
   const state = { unread: 0 };
   const requests = new CodexRequests({
+    clean: plainText,
     report,
     fail,
     log: (s) => logs.push(s),
     send: (id, result): boolean => rpc.reply(id, result),
   });
   const mapping = new CodexMapping({
+    clean: plainText,
     report,
     drop: () => {},
     requests,
     overflow: () => fail("overflow"),
   });
   const rpc = new CodexRpc({
+    clean: plainText,
     write: (line) => sent.push(JSON.parse(line)),
     rawLog: (line) => raw.push(line),
     drop: () => {},

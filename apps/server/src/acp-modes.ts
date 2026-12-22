@@ -6,12 +6,12 @@ import {
   type OfferedMode,
 } from "@whaleshark/protocol";
 import type { ModeSwitch } from "./adapter.ts";
+import type { TextCleaner } from "./clean-text.ts";
 import { chooseMode, readId, type ModeTarget } from "./acp-answers.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import type { AcpLink } from "./acp-stream.ts";
 import { acpTexts } from "./acp-texts.ts";
 import { isObject, type Fields } from "./acp-updates.ts";
-import { cutString } from "./item-size.ts";
 import type { SessionClock } from "./timeline.ts";
 
 export function offeredModes(hooks: AcpHooks): OfferedMode[] {
@@ -127,6 +127,7 @@ export class SelectionEvidence {
 
 export class AcpModes {
   readonly #log?: (line: string) => void;
+  readonly #clean: TextCleaner;
   #settings?: unknown;
   #current?: string;
   #selecting?: { mode: PermissionMode; drift?: ModeTarget | null };
@@ -145,8 +146,10 @@ export class AcpModes {
     hooks: AcpHooks,
     mode: PermissionMode,
     clock: SessionClock,
+    clean: TextCleaner,
     log?: (line: string) => void,
   ) {
+    this.#clean = clean;
     this.#log = log;
     this.#hooks = hooks;
     this.#mode = mode;
@@ -513,7 +516,7 @@ export class AcpModes {
         return { outcome: "failed", text: acpTexts.unreadableAnswer(this.#hooks.name) };
       this.#verified =
         previous && !selection.observed && !selection.mismatch && !this.#blocked.has(this.#mode);
-      const text = cutString(error.message.replace(/\p{Cc}/gu, " ").trim(), maxAgentTextLength);
+      const text = this.#clean.line(error.message.trim(), maxAgentTextLength);
       return { outcome: "refused", text: text || acpTexts.modeUnavailable(this.#hooks.name) };
     } finally {
       if (timer !== undefined) this.#clock.clearTimeout(timer);

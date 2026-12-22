@@ -319,9 +319,9 @@ export class PlanLimits {
       signal.throwIfAborted();
       let scrub = (text: string) => text;
       try {
-        const { env, scrub: hide } = agentEnvironment(inherited, adapter.id, variables);
+        const { env, clean, scrub: hide } = agentEnvironment(inherited, adapter.id, variables);
         scrub = hide;
-        return await work({ env, signal }, scrub);
+        return await work({ env, clean, signal }, scrub);
       } catch (error) {
         throw scrubbedError(error, scrub);
       }

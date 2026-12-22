@@ -48,9 +48,9 @@ export const copilot: AcpHooks = {
   id: "copilot",
   models: true,
   sessionModelDefaults: true,
-  async headlessModels(run) {
+  async headlessModels(run, clean) {
     const result = await copilotQuery(run, "models.list");
-    return catalog(result?.models, undefined, (row) => {
+    return catalog(result?.models, undefined, clean, (row) => {
       const supports = isObject(row.capabilities) ? row.capabilities.supports : undefined;
       return {
         id: row.id,

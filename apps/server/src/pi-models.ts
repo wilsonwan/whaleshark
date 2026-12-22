@@ -12,7 +12,7 @@ import {
 } from "@whaleshark/protocol";
 import type { CheckOptions, ModelSwitch } from "./adapter.ts";
 import { killProcessGroup, startAgentProcess, type AgentProcess } from "./agent-process.ts";
-import { cutString } from "./item-size.ts";
+import type { TextCleaner } from "./clean-text.ts";
 import type { PiProgram } from "./pi-program.ts";
 import { dialog, fields, PiLines, PiRpc, type Fields } from "./pi-rpc.ts";
 import { piError } from "./pi-turn.ts";
@@ -31,7 +31,7 @@ export function modelParts(id: string) {
   return { provider: id.slice(0, slash), modelId: id.slice(slash + 1) };
 }
 
-function identity(value: unknown) {
+function identity(value: unknown, clean: TextCleaner) {
   if (
     !fields(value) ||
     typeof value.provider !== "string" ||
@@ -45,15 +45,13 @@ function identity(value: unknown) {
   const id = modelIdSchema.safeParse(`${value.provider}/${value.id}`).data;
   if (!id) return;
   const name =
-    typeof value.name === "string" && value.name
-      ? cutString(value.name, maxModelNameLength).replace(/\p{Cc}/gu, " ")
-      : id;
+    typeof value.name === "string" && value.name ? clean.line(value.name, maxModelNameLength) : id;
   return { id, name, images: Array.isArray(value.input) && value.input.includes("image") };
 }
 
-export function selection(data: unknown, drop?: (reason: string) => void) {
+export function selection(data: unknown, clean: TextCleaner, drop?: (reason: string) => void) {
   if (!fields(data)) return;
-  const model = identity(data.model);
+  const model = identity(data.model, clean);
   if (data.model != null && !model) drop?.("an invalid Pi usage model");
   const level = thinkingLevelIdSchema.safeParse(data.thinkingLevel).data;
   if (model && level) return { ...model, level };
@@ -79,12 +77,17 @@ function definedLevels(row: Fields) {
   return thinkingLevels(defined);
 }
 
-export function piModels(rows: unknown[], state: Fields, offered: unknown[]): AgentModel[] {
-  const start = identity(state.model);
+export function piModels(
+  rows: unknown[],
+  state: Fields,
+  offered: unknown[],
+  clean: TextCleaner,
+): AgentModel[] {
+  const start = identity(state.model, clean);
   const models: AgentModel[] = [];
   const startingLevels = thinkingLevels(offered);
   for (const row of rows) {
-    const model = identity(row);
+    const model = identity(row, clean);
     if (!model || !fields(row) || typeof row.reasoning !== "boolean") continue;
     const { id, name } = model;
     const initial = id === start?.id;
@@ -214,7 +217,7 @@ export function piImageModels(program: PiProgram, options: CheckOptions, clock: 
   return probe(program, options, clock, null, async (rpc) => {
     const ids = new Set<string>();
     for (const row of await available(rpc)) {
-      const model = identity(row);
+      const model = identity(row, options.clean);
       if (model?.images) ids.add(model.id);
     }
     return ids;
@@ -229,7 +232,7 @@ const unsetLevel = "medium";
  * raised to one the model offers. A switch falls back to the level before it, so each one starts
  * from the level a new session would.
  */
-async function readStartingLevels(rpc: PiRpc, models: readonly AgentModel[]) {
+async function readStartingLevels(rpc: PiRpc, models: readonly AgentModel[], clean: TextCleaner) {
   const starting = new Map<string, string>();
   const base = models.find((model) => model.thinkingLevels.some(({ id }) => id === unsetLevel));
   if (!base) return starting;
@@ -240,7 +243,7 @@ async function readStartingLevels(rpc: PiRpc, models: readonly AgentModel[]) {
       (await rpc.request("set_thinking_level", { level: unsetLevel })).success &&
       (await rpc.request("set_model", modelParts(id))).success;
     if (!ready) continue;
-    const state = selection((await rpc.request("get_state")).data);
+    const state = selection((await rpc.request("get_state")).data, clean);
     if (state?.id === id) starting.set(id, state.level);
   }
   return starting;
@@ -250,14 +253,14 @@ export function listPiModels(program: PiProgram, options: CheckOptions, clock: S
   return probe(program, options, clock, null, async (rpc, state) => {
     const rows = await available(rpc);
     let offered: unknown[] = [];
-    if (identity(state.model)) {
+    if (identity(state.model, options.clean)) {
       const levels = await rpc.request("get_available_thinking_levels");
       if (!levels.success || !fields(levels.data) || !Array.isArray(levels.data.levels))
         throw new Error("Pi could not list its thinking levels.");
       offered = levels.data.levels;
     }
-    const models = piModels(rows, state, offered);
-    const starting = await readStartingLevels(rpc, models);
+    const models = piModels(rows, state, offered, options.clean);
+    const starting = await readStartingLevels(rpc, models, options.clean);
     return models.map((model) => {
       const level = starting.get(model.id);
       return model.thinkingLevels.some(({ id }) => id === level)
@@ -276,7 +279,7 @@ export function piDefaults(
   model: string | null,
 ) {
   return probe(program, options, clock, model, async (_, state) => {
-    const defaults = selection(state);
+    const defaults = selection(state, options.clean);
     if (!defaults || (model !== null && model !== defaults.id))
       throw new PiModelRefusal("Pi could not select the requested model.");
     return defaults;
@@ -294,8 +297,10 @@ export class PiSelection {
   current?: Selection;
   #change?: Change;
   #rpc: PiRpc;
+  #clean: TextCleaner;
   #failed: (error: string) => void;
-  constructor(rpc: PiRpc, failed: (error: string) => void) {
+  constructor(rpc: PiRpc, clean: TextCleaner, failed: (error: string) => void) {
+    this.#clean = clean;
     this.#rpc = rpc;
     this.#failed = failed;
   }
@@ -308,18 +313,18 @@ export class PiSelection {
     const model = await this.#rpc.request("set_model", modelParts(pair.id), (record) => {
       if (!record.success || change !== this.#change) return;
       change.changed = true;
-      const actual = identity(record.data);
+      const actual = identity(record.data, this.#clean);
       this.current = actual && { ...actual, level: pair.level };
     });
-    if (!model.success) return piError(model.error, mismatch);
+    if (!model.success) return piError(model.error, this.#clean, mismatch);
     if (change !== this.#change || this.current?.id !== pair.id) return mismatch;
     const thinking = await this.#rpc.request("set_thinking_level", { level: pair.level });
-    if (!thinking.success) return piError(thinking.error, mismatch);
+    if (!thinking.success) return piError(thinking.error, this.#clean, mismatch);
     if (change !== this.#change) return mismatch;
     let confirmed = false;
     await this.#rpc.request("get_state", {}, (record) => {
       if (!record.success || change !== this.#change) return;
-      const selected = selection(record.data);
+      const selected = selection(record.data, this.#clean);
       this.current = selected;
       confirmed = selected?.id === pair.id && selected.level === pair.level;
     });
@@ -349,7 +354,7 @@ export class PiSelection {
         if (failed && change === this.#change)
           this.#failed("Pi could not restore the previous model and thinking level.");
       }
-      return { outcome: "refused", text: cutString(refusal, maxAgentTextLength) };
+      return { outcome: "refused", text: this.#clean.cut(refusal, maxAgentTextLength) };
     } catch {
       return { outcome: "failed", text: "Pi stopped answering during the model switch." };
     } finally {

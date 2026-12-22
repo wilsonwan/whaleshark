@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, vi } from "vite-plus/test";
@@ -28,6 +29,7 @@ function calls(): {
 }
 function write(scenario: string, version?: string) {
   return piAdapter(() => piStandIn(version, 0, scenario)).title!({
+    clean: plainText,
     text: "🐋".repeat(2000) + "!",
     env: { HOME: home },
     folder: root,
@@ -68,6 +70,7 @@ test("a title runs Pi isolated, accepts unicode output and counts code points", 
 test("Pi checks and applies a title model and level before prompting", async () => {
   const writeTitle = (model: string, thinkingLevel: string) =>
     adapter("normal").title!({
+      clean: plainText,
       text: "First",
       model,
       thinkingLevel,
@@ -100,6 +103,7 @@ test("a level event at the asked level is allowed, and another level fails the t
 
 test("a branch name is asked for like a title", async () => {
   const name = await adapter("early").branchName!({
+    clean: plainText,
     text: "Add search",
     instructions: "Name a branch for the message.",
     env: { HOME: home },
@@ -126,6 +130,7 @@ test("a title and a branch name leave Pi's saved defaults alone", async () => {
   writeFileSync(settings, '{"defaultProvider":"example","defaultModel":"vision"}');
   expect(await write("normal")).toContain("Task ");
   const name = await adapter("semantic").branchName!({
+    clean: plainText,
     text: "Add search",
     instructions: "Name a branch for the message.",
     env: { HOME: home },

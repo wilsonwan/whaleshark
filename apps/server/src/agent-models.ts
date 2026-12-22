@@ -146,7 +146,7 @@ export class AgentModels {
     const listing = (async () => {
       const run = agentEnvironment(await environment(), adapter.id, variables);
       scrub = run.scrub;
-      return adapter.listModels({ env: run.env, signal: controller.signal });
+      return adapter.listModels({ env: run.env, clean: run.clean, signal: controller.signal });
     })();
     try {
       const reported = await Promise.race([listing, timedOut]);
