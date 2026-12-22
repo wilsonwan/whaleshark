@@ -7,13 +7,19 @@ import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.protocol.updateIdentity
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.annotation.Config
+
+private const val SERVER = "11111111-1111-4111-8111-111111111111"
 
 class ConnectionIdentityTest : ShellFixture() {
     private fun machine(
@@ -23,6 +29,7 @@ class ConnectionIdentityTest : ShellFixture() {
         icon: String = "",
         detected: String? = null,
         awakeProblem: String? = null,
+        server: String? = null,
     ) = buildJsonObject {
         put("id", "server")
         put("seq", seq)
@@ -34,6 +41,7 @@ class ConnectionIdentityTest : ShellFixture() {
                 put("hostName", host)
                 put("icon", icon)
                 if (detected != null) put("detectedIcon", detected)
+                if (server != null) put("serverId", server)
             }
         }
     }
@@ -90,6 +98,56 @@ class ConnectionIdentityTest : ShellFixture() {
             "office",
             SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).read().entries.single().name,
         )
+    }
+
+    private fun computers() = shell.machines.value!!.associate { it.entry.id to it.computer }
+
+    @Test
+    fun theServersIdIsRememberedAndTakesOverTheChoices() = runTest {
+        app.voice.choose("m", "groq")
+        val fake = open(machine("Studio", server = SERVER))
+        assertEquals(mapOf("m" to SERVER), computers())
+        assertEquals("groq", app.voice.engine(SERVER))
+        awaitFile(SERVER)
+        fake.change(machine("Studio", seq = 6))
+        fake.drop()
+        settle()
+        runBlocking { shell.load() }
+        settle()
+        assertEquals(mapOf("m" to SERVER), computers())
+        val old = shell.machines.value!!.single().entry
+        val moved = Form("office", "sam", listOf(Endpoint("other.example", "22")))
+        val edit = CoroutineScope(Dispatchers.Main).launch { shell.edit(old, moved, emptyMap()) }
+        compose.waitUntil(10000) {
+            compose.waitForIdle()
+            edit.isCompleted
+        }
+        assertEquals(mapOf("m" to "m"), computers())
+    }
+
+    @Test
+    fun oneServerReachedInTwoWaysIsOneComputerAndACopyIsNot() = runTest {
+        val fakes =
+            listOf("m", "n", "copy").associateWith {
+                FakeMachine(backgroundScope, listOf(machine("Studio", server = SERVER)))
+            }
+        fakes.getValue("copy").restart()
+        for (id in listOf("m", "n")) fakes.getValue(id).connect()
+        app.sessions = { connection, project ->
+            MachineSessions(
+                fakes.getValue(connection.entry.id),
+                connection.entry.name,
+                backgroundScope,
+                project,
+                StandardTestDispatcher(testScheduler),
+                clock = testScheduler.timeSource,
+            )
+        }
+        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts)
+            .write(fakes.keys.map { entry(it, it, "$it.example") })
+        runBlocking { shell.load() }
+        settle()
+        assertEquals(mapOf("m" to SERVER, "n" to SERVER, "copy" to "copy"), computers())
     }
 
     @Test

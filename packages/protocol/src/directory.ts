@@ -388,6 +388,11 @@ export const sessionWorktreeSchema = z.object({
   state: worktreeStateSchema,
 });
 
+/** A random id a server keeps for life: a lowercase UUID. Two copies of one data folder share it. */
+export const serverIdSchema = z
+  .string()
+  .regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/, "expected a lowercase UUID");
+
 /** Kinds are lowercase ASCII words. */
 export const entityKinds = {
   /** The machine the server runs on. There is exactly one, and it is never removed. */
@@ -411,6 +416,8 @@ export const entityKinds = {
        * Absent while nothing was, and from older servers.
        */
       awakeProblem: boundedText(maxAwakeProblemLength).optional(),
+      /** The server's id for life, unlike the entity's. Absent from older servers. */
+      serverId: serverIdSchema.optional(),
     }),
   },
   /**

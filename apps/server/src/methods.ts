@@ -46,7 +46,7 @@ import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
 import { GitWriter, GitWriteSlots } from "./git-write.ts";
-import type { Machine } from "./machine.ts";
+import { readServerId, type Machine } from "./machine.ts";
 import { createMcpHandlers } from "./mcp/handlers.ts";
 import { MethodError } from "./method-error.ts";
 import { notificationHandlers } from "./notifications/handlers.ts";
@@ -267,7 +267,7 @@ function serverHandlers(
   options: HandlerOptions,
   conversation: () => ConversationHandlers,
 ): Handlers & ConversationHandlers {
-  parts.machine.start(archivedSessionCount(parts.db));
+  parts.machine.start(archivedSessionCount(parts.db), readServerId(parts.db));
   checkAdapterModes(options.adapters);
   const modes = new AgentModes(options.adapters, parts.log);
   const titleApi: TitleService = new TitleService(

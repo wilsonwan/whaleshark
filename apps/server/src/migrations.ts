@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { applicationId } from "./database.ts";
 
@@ -716,6 +717,14 @@ export const migrations: readonly Migration[] = [
           'its script was still waiting for you to allow it. Read the script, then turn this on')
         WHERE script IS NOT NULL AND script_approved=0`).run(Date.now());
       db.exec("ALTER TABLE schedules DROP COLUMN script_approved");
+    },
+  },
+  {
+    number: 37,
+    name: "give the server its id",
+    run(db) {
+      db.exec("CREATE TABLE server (id TEXT NOT NULL PRIMARY KEY) STRICT, WITHOUT ROWID");
+      db.prepare("INSERT INTO server (id) VALUES (?)").run(randomUUID());
     },
   },
 ];

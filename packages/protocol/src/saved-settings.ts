@@ -44,8 +44,23 @@ const pixels = (min: number, initial: number) =>
   numberFrom({ min, max: 100_000, whole: true }, initial);
 
 function text<const Initial extends string | null>(initial: Initial) {
+  return textOf("text", initial);
+}
+
+/**
+ * The computer the person chose, by the id of its server, or by the app's own id of the connection
+ * for a server that has none.
+ */
+function computer<const Initial extends string | null>(initial: Initial) {
+  return textOf("computer", initial);
+}
+
+function textOf<const Kind extends string, const Initial extends string | null>(
+  kind: Kind,
+  initial: Initial,
+) {
   return {
-    kind: "text" as const,
+    kind,
     max: maxTextLength,
     initial,
     read: (value: unknown): string | Initial | undefined => {
@@ -133,7 +148,7 @@ export const savedSettings = {
   "newSession.fetchFirst": everywhere(yesNo(true)),
 
   /** The computer dictation runs on, or null until one is chosen. */
-  "dictation.computer": everywhere(text(null)),
+  "dictation.computer": everywhere(computer(null)),
   "dictation.cloud": everywherePerComputer(yesNo(false)),
   /** The cloud provider last chosen there, kept while the local model is in use, or null. */
   "dictation.provider": everywherePerComputer(oneOf([...cloudProviders, null], null)),
@@ -146,8 +161,11 @@ export const savedSettings = {
   "conversation.pause": everywhere(oneOf([600, 900, 1200, 1800], 900)),
   "conversation.read": everywhere(oneOf(["full", "first"], "full")),
 
-  /** The computer whose model speaks, or `device` for a voice of the device itself. */
-  "readAloud.from": everywhere(text("local")),
+  /**
+   * The computer whose model speaks, `local` for the one the app runs on, or `device` for a voice of
+   * the device itself.
+   */
+  "readAloud.from": everywhere(computer("local")),
   /** A voice of the model, or null for its first. */
   "readAloud.modelVoice": everywhere(text(null)),
   /** The `voiceURI` of a voice of the device, or null for its default. */

@@ -22,7 +22,8 @@ sealed interface EntityData {
     /**
      * [name] is the display name when one is set, and otherwise the host name. [hostName] and
      * [icon] are null when an older server sends none; [icon] is empty while none is chosen. Icons
-     * are open strings.
+     * are open strings. [serverId] is the server's id for life, and null when an older one sends
+     * none.
      */
     data class Machine(
         val name: String,
@@ -32,6 +33,7 @@ sealed interface EntityData {
         val detectedIcon: String? = null,
         /** What was in the way when the server last tried to keep its computer awake. */
         val awakeProblem: String? = null,
+        val serverId: String? = null,
     ) : EntityData {
         override val kind: String
             get() = "machine"
@@ -214,6 +216,7 @@ data class DirectoryChange(
 private const val MAX_PROMPT_SUGGESTION_LENGTH = 2000
 private const val MAX_SESSION_LINE_LENGTH = 160
 
+private val serverId = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 internal val agentId = Regex("[a-z][a-z0-9]*")
 internal val requestId = Regex("[A-Za-z0-9-]{1,${ProtocolLimits.MAX_REQUEST_ID_LENGTH}}")
 
@@ -241,6 +244,11 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                     },
                     data.optional("awakeProblem") { value, path ->
                         readText(value, path, ProtocolLimits.MAX_AWAKE_PROBLEM_LENGTH)
+                    },
+                    data.optional("serverId") { value, path ->
+                        readString(value, path).also {
+                            if (!serverId.matches(it)) invalid(path, "expected a lowercase UUID")
+                        }
                     },
                 )
             },

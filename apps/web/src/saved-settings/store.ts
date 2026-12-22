@@ -46,15 +46,19 @@ function announce(name: string) {
 }
 
 function save(name: SavedSettingName, value: unknown, computer?: string) {
-  const key = keyOf(name, computer);
-  const text = JSON.stringify({ value });
+  keep(keyOf(name, computer), JSON.stringify({ value }));
+  announce(name);
+}
+
+function keep(key: string, text: string): boolean {
   try {
     localStorage.setItem(key, text);
     unsaved.delete(key);
+    return true;
   } catch {
     unsaved.set(key, text);
+    return false;
   }
-  announce(name);
 }
 
 /** The setting's value, or its default when none is stored or this version does not know it. */
@@ -124,6 +128,26 @@ export function keepEarlierSetting({ name, value, computer }: EarlierSetting) {
 
 export function isSettingStored({ name, computer }: EarlierSetting) {
   return storedText(keyOf(name, computer)) !== null;
+}
+
+/**
+ * Gives everything saved for one name of a computer to another. It replaces what the new name has:
+ * the old one is only written to before the new one is known, or by an earlier version since.
+ */
+export function renameComputer(from: string, to: string) {
+  for (const name of Object.keys(savedSettings) as SavedSettingName[]) {
+    const setting = savedSettings[name];
+    if (setting.perComputer) {
+      const text = storedText(keyOf(name, from));
+      if (text === null) continue;
+      if (keep(keyOf(name, to), text)) {
+        unsaved.delete(keyOf(name, from));
+        localStorage.removeItem(keyOf(name, from));
+      }
+      announce(name);
+    } else if (setting.kind === "computer" && storedValue(storedText(keyOf(name))) === from)
+      save(name, to);
+  }
 }
 
 /** Forgets what storage did not take. */

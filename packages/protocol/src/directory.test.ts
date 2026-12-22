@@ -104,6 +104,14 @@ describe("entities", () => {
     ).toEqual([{ kind: "machine", id: "m1", seq: 1, data: { name: "w" } }]);
   });
 
+  test("a server's id is a lowercase UUID, and may be absent", () => {
+    const withId = (serverId: unknown) => machine({ data: { name: "w", serverId } });
+    const valid = withId("11111111-1111-4111-8111-111111111111");
+    expect(entityListSchema.parse([valid, withId("local"), withId("A".repeat(36))])).toEqual([
+      valid,
+    ]);
+  });
+
   test("an entity of a kind this version does not know is left out, without failing", () => {
     expect(
       entityListSchema.parse([

@@ -1,6 +1,7 @@
 import type { CloudProvider } from "@whaleshark/protocol";
 import { createContext, useContext, useRef, useSyncExternalStore } from "react";
 import { localMachine } from "../desktop/server";
+import { computerOf, connectionTo, type Reached } from "../machines";
 import { useMachineName } from "../machines/name";
 import { useMachines, useMachinesStore } from "../machines/context";
 import {
@@ -32,21 +33,21 @@ const speechUse = (cloud: boolean, provider: CloudProvider | null): SpeechUse =>
   ...(provider && { provider }),
 });
 
-export const readSpeechUse = (machine: string) =>
+export const readSpeechUse = (computer: string) =>
   speechUse(
-    readSavedSetting("dictation.cloud", machine),
-    readSavedSetting("dictation.provider", machine),
+    readSavedSetting("dictation.cloud", computer),
+    readSavedSetting("dictation.provider", computer),
   );
 
-export function useSpeechUse(machine: string): SpeechUse {
-  const [cloud] = useSavedSetting("dictation.cloud", machine);
-  const [provider] = useSavedSetting("dictation.provider", machine);
+export function useSpeechUse(computer: string): SpeechUse {
+  const [cloud] = useSavedSetting("dictation.cloud", computer);
+  const [provider] = useSavedSetting("dictation.provider", computer);
   return speechUse(cloud, provider);
 }
 
-export function chooseSpeechUse(machine: string, { cloud, provider }: SpeechUse) {
-  writeSavedSetting("dictation.cloud", cloud, machine);
-  if (provider) writeSavedSetting("dictation.provider", provider, machine);
+export function chooseSpeechUse(computer: string, { cloud, provider }: SpeechUse) {
+  writeSavedSetting("dictation.cloud", cloud, computer);
+  if (provider) writeSavedSetting("dictation.provider", provider, computer);
 }
 
 /** Calls the listener after each change of where and how speech becomes text. Returns a stop. */
@@ -81,8 +82,7 @@ export function speechEngine(use: SpeechUse, cloud?: CloudSettings): SpeechEngin
   return cloudReady(cloud, provider) ? provider : "local";
 }
 
-export interface SpeechMachine {
-  id: string;
+export interface SpeechMachine extends Reached {
   name: string;
   /** This computer, on the desktop app. */
   local: boolean;
@@ -103,6 +103,7 @@ export function useSpeechMachines(): SpeechMachine[] {
   const source = useSource();
   const name = useMachineName();
   const rows = useSourceState()?.machines;
+  const { machines: known } = useMachines();
   if (!sourceFor || !rows?.length) {
     const id = source.machineId ?? localMachine;
     return [
@@ -117,11 +118,13 @@ export function useSpeechMachines(): SpeechMachine[] {
   }
   return rows.map((row) => {
     const found = sourceFor(row.id);
+    const serverId = known.find((machine) => machine.id === row.id)?.serverId;
     return {
       id: row.id,
       name: row.name,
       local: row.kind === "local",
       active: row.active,
+      ...(serverId && { serverId }),
       ...(found && { source: found }),
     };
   });
@@ -149,6 +152,8 @@ export function useSpeechStatuses(machines: readonly SpeechMachine[]): readonly 
   return useSyncExternalStore(watch, read, read);
 }
 
+export const canDictate = ({ source }: SpeechMachine) => source?.state().status === "available";
+
 const canChoose = (status: DictationStatus) => status.status === "available" && !!status.engines;
 
 /** What a press of the microphone uses, or why it cannot. */
@@ -175,7 +180,7 @@ export function speechMachine(
   chosen: string | null,
   machines: readonly SpeechMachine[],
 ): string | null {
-  if (chosen !== null) return chosen;
+  if (chosen !== null) return connectionTo(chosen, machines, canDictate)?.id ?? chosen;
   const here = machines.find((machine) => machine.local);
   const status = here?.source?.state();
   return here && status && canChoose(status) ? here.id : null;
@@ -222,7 +227,9 @@ export function speechTarget(
     machine: machine.id,
     name: machine.name,
     chosen,
-    ...(engines && { engine: speechEngine(readSpeechUse(machine.id), status.state.cloud) }),
+    ...(engines && {
+      engine: speechEngine(readSpeechUse(computerOf(machine)), status.state.cloud),
+    }),
   };
 }
 

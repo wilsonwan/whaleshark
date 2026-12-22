@@ -1,5 +1,6 @@
 import { useState, useSyncExternalStore } from "react";
 import { downloadPercent, formatSize } from "../dictation/display";
+import { computerOf, connectionTo, isConnected, oncePerComputer } from "../machines";
 import { useMachines } from "../machines/context";
 import {
   deviceVoice,
@@ -46,20 +47,21 @@ export function ReadAloudPage() {
   const [skipCode, setSkipCode] = useSavedSetting("readAloud.skipCode");
   const deviceVoices = useDeviceVoices();
   const player = usePlayerState();
-  const connections = machines
-    .filter((machine) => machine.active)
-    .toSorted((a, b) => Number(b.kind === "local") - Number(a.kind === "local"));
+  const connections = oncePerComputer(
+    machines.filter((machine) => machine.active),
+    isConnected,
+  ).toSorted((a, b) => Number(b.kind === "local") - Number(a.kind === "local"));
   const fromItems: SelectItem<string>[] = [
     ...connections.map((machine) => ({
-      value: machine.id,
+      value: computerOf(machine),
       label: machine.kind === "local" ? "This computer's model" : `${machine.name}'s model`,
       ...(machine.kind === "local" && { note: machine.name }),
     })),
     ...(deviceVoices.length ? [{ value: deviceVoice, label: "This device's voice" }] : []),
   ];
-  const from = fromItems.some((item) => item.value === chosenFrom)
-    ? chosenFrom
-    : fromItems[0]?.value;
+  const chosen = connectionTo(chosenFrom, connections, isConnected);
+  const wanted = chosen ? computerOf(chosen) : chosenFrom;
+  const from = fromItems.some((item) => item.value === wanted) ? wanted : fromItems[0]?.value;
   const source = from && from !== deviceVoice ? tools?.sourceFor(from) : undefined;
   const status = useStatus(source);
   const state = status?.status === "available" ? status.state : undefined;

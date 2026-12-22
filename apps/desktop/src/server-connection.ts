@@ -455,6 +455,9 @@ export class ServerConnection {
       const parsed = methods[method].params.safeParse(params === undefined ? {} : params);
       if (parsed.success && (this.directory.watching || !parsed.data.cursor))
         return this.directory.page();
+      const reply = await this.#request(method, params, options);
+      this.directory.heard(reply);
+      return reply;
     }
     if (method === "agents.list" && this.#attempt) {
       const listed = this.#attempt.browser.listing();

@@ -1,6 +1,6 @@
 import { readSavedSetting } from "../saved-settings/store";
 
-/** `readAloud.from` is this for a voice of the device itself, and otherwise a connection's id. */
+/** `readAloud.from` is this for a voice of the device itself, and otherwise names a computer. */
 export const deviceVoice = "device";
 
 export const speeds = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
