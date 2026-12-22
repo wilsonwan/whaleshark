@@ -10,6 +10,8 @@
     <color name="look_button_dark">#262C37</color>
     <color name="look_quiet_light">#E2E7EF</color>
     <color name="look_quiet_dark">#2D3440</color>
+    <color name="look_group_light">#F1F4F9</color>
+    <color name="look_group_dark">#1F242D</color>
     <color name="look_raised_light">#FFFFFF</color>
     <color name="look_raised_dark">#2D3440</color>
     <color name="look_box_light">#F7F8FB</color>

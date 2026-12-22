@@ -7,7 +7,6 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -17,8 +16,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -40,10 +41,32 @@ import kotlin.math.roundToInt
 
 private val dismissDistance = 96.dp
 private val dismissVelocity = 800.dp
+private val gripHeight = 4.dp
+private val gripMargin = 14.dp
+private val middleWidth = 460.dp
+
+private val LocalSheetWindow = staticCompositionLocalOf { 0.dp }
+
+/** Makes a sheet's content so high that the whole sheet takes this [part] of the window. */
+@Composable
+internal fun Modifier.windowPart(part: Float): Modifier {
+    val window = LocalSheetWindow.current
+    val under = WindowInsets.ime.union(WindowInsets.navigationBars)
+    return layout { measurable, constraints ->
+        val grip = (gripHeight + gripMargin * 2).roundToPx()
+        val height =
+            ((window * part).roundToPx() - grip - under.getBottom(this)).coerceIn(
+                0,
+                constraints.maxHeight,
+            )
+        val placed = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+        layout(placed.width, placed.height) { placed.place(0, 0) }
+    }
+}
 
 /**
  * A [tall] sheet takes the whole height. In a wide window it keeps to the right half, so that
- * nothing lies on a fold in the middle.
+ * nothing lies on a fold in the middle, unless it is a narrow one in the [middle].
  */
 @Composable
 internal fun Sheet(
@@ -52,6 +75,7 @@ internal fun Sheet(
     tall: Boolean = false,
     heading: Boolean = true,
     secure: Boolean = false,
+    middle: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     CoverConversation()
@@ -65,18 +89,25 @@ internal fun Sheet(
                 securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
             ),
     ) {
-        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect { window?.setWindowAnimations(R.style.SheetMotion) }
+        val shell = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect { shell?.setWindowAnimations(R.style.SheetMotion) }
         BoxWithConstraints(
             Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { close() } }
         ) {
             val wide = maxWidth >= 600.dp
+            val window = maxHeight
             val density = LocalDensity.current
             var offset by remember { mutableFloatStateOf(0f) }
             val drag = rememberDraggableState { offset = (offset + it).coerceAtLeast(0f) }
             Surface(
-                Modifier.align(if (wide) Alignment.BottomEnd else Alignment.BottomCenter)
-                    .width(if (wide) maxWidth / 2 else maxWidth)
+                Modifier.align(if (wide && !middle) Alignment.BottomEnd else Alignment.BottomCenter)
+                    .width(
+                        when {
+                            !wide -> maxWidth
+                            middle -> middleWidth
+                            else -> maxWidth / 2
+                        }
+                    )
                     .then(if (tall) Modifier.fillMaxHeight() else Modifier)
                     .windowInsetsPadding(WindowInsets.statusBars)
                     .padding(top = 16.dp)
@@ -88,13 +119,9 @@ internal fun Sheet(
                             close()
                             true
                         }
-                    },
-                shape =
-                    MaterialTheme.shapes.extraLarge.copy(
-                        bottomStart = CornerSize(0.dp),
-                        bottomEnd = CornerSize(0.dp),
-                    ),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    }
+                    .sheet(),
+                color = Color.Transparent,
             ) {
                 OnSheet {
                     Column(Modifier.imePadding().navigationBarsPadding()) {
@@ -113,8 +140,8 @@ internal fun Sheet(
                         ) {
                             Box(
                                 Modifier.align(Alignment.CenterHorizontally)
-                                    .padding(vertical = 14.dp)
-                                    .size(32.dp, 4.dp)
+                                    .padding(vertical = gripMargin)
+                                    .size(32.dp, gripHeight)
                                     .background(
                                         MaterialTheme.colorScheme.outlineVariant,
                                         CircleShape,
@@ -127,7 +154,7 @@ internal fun Sheet(
                                     style = MaterialTheme.typography.titleLarge,
                                 )
                         }
-                        content()
+                        CompositionLocalProvider(LocalSheetWindow provides window) { content() }
                     }
                 }
             }

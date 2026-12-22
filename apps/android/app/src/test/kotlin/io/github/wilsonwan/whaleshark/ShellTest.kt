@@ -1239,7 +1239,7 @@ class ShellTest : ShellFixture() {
             gate.complete(Unit)
             testScheduler.runCurrent()
             assertEquals(1, fake.params(method).size)
-            if (button == "sheet-mode") dismissSheet("Agent and model")
+            if (button == "sheet-mode") dismissSheet("Model")
         }
         compose.showRequest()
         tag("written-0").performTextReplacement("half written")

@@ -79,7 +79,7 @@ class ComposerTest : ConversationFixture() {
         tag("sheet-mode-auto").performClick()
         settle()
         tag("sheet-mode").assertIsNotEnabled()
-        compose.dismissSheet("Agent and model")
+        compose.dismissSheet("Model")
         stop.assertIsEnabled().performClick()
         settle()
         assertEquals(1, machine.params("sessions.stop").size)
@@ -254,7 +254,7 @@ class ComposerTest : ConversationFixture() {
         settle()
         tag("model").performClick()
         val control = tag("sheet-mode")
-        fun shows(mode: String) = control.assertContentDescriptionEquals("Permission mode: $mode")
+        fun shows(mode: String) = control.assertTextEquals("Permissions", mode)
         shows("future")
         control.performClick()
         compose

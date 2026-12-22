@@ -331,6 +331,7 @@ internal fun ShellScreen(shell: Shell) {
         LocalReading provides (app?.reading ?: LocalReading.current),
         LocalVoice provides (app?.voice ?: LocalVoice.current),
         LocalStart provides (app?.start ?: LocalStart.current),
+        LocalOpenAgent provides { machine, agent -> show("agents/$agent", connection = machine) },
     ) {
         Surface(Modifier.fillMaxSize()) {
             if (all != null)
@@ -1220,7 +1221,7 @@ private fun SettingsPage(
             if (page.startsWith(LICENCE)) LicencePage(page.removePrefix(LICENCE), leave)
             else if (machine != null)
                 key(machine.entry.id) {
-                    when (page) {
+                    when (page.substringBefore('/')) {
                         "connection" ->
                             ConnectionPage(
                                 machine,
@@ -1242,7 +1243,13 @@ private fun SettingsPage(
                         "server" -> ServerScreen(machine, dialogs, back)
                         "help" -> ConnectionHelpPage(machine, back) { connect(machine.entry) }
                         "projects" -> ProjectsScreen(machine, back, leave, choose)
-                        "agents" -> AgentsScreen(machine, back, choose)
+                        "agents" ->
+                            AgentsScreen(
+                                machine,
+                                back,
+                                choose,
+                                first = page.substringAfter('/', "").ifEmpty { null },
+                            )
                     }
                 }
     }

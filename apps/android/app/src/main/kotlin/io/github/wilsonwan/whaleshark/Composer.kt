@@ -54,7 +54,7 @@ internal fun Composer(
     val unwritten = draft.text.isBlank() && !draft.sendable
     val something = draft.text.isNotBlank() || draft.chips.isNotEmpty() || draft.attempted != null
     val permitting = rememberSaveable { mutableStateOf(false) }
-    val choosing = rememberSaveable { mutableStateOf(false) }
+    val choosing = controls.modelSheet
     val prediction =
         controls
             .prediction(session)
@@ -105,8 +105,9 @@ internal fun Composer(
                     },
                     { session.switchMode(it.offers()) },
                     controls.busy(Operation.AGENT),
-                ) {
-                    if (connection != null) controls.switchAgent(connection, session.agent, it.id)
+                ) { next, model ->
+                    if (connection != null)
+                        controls.switchAgent(connection, session.agent, next.id, model)
                 },
         )
     var alone by remember(controls) { mutableStateOf(false) }
@@ -146,7 +147,7 @@ internal fun Composer(
                     room,
                     enabled = !reserved,
                     attachable = known?.files == true || known?.images == true,
-                    open = controls.input.focused || choosing.value || permitting.value,
+                    open = controls.input.focused || choosing.open || permitting.value,
                     focus = focus,
                     permissions = choices.permissions { permitting.value = true },
                     waiting = ask?.let { { RequestLine(it) { collapse(false) } } },
@@ -161,8 +162,8 @@ internal fun Composer(
                     middle = {
                         ModelButton(
                             choices,
-                            Modifier.weight(1f, fill = false),
                             choosing,
+                            Modifier.weight(1f, fill = false),
                         )
                     },
                 ) {

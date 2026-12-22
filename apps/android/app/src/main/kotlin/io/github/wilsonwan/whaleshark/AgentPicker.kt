@@ -13,10 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,7 +31,6 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentPreference
-import io.github.wilsonwan.whaleshark.protocol.FavoriteModel
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -61,9 +57,9 @@ internal class AgentChoices(
     val chooseMode: (PermissionMode) -> Unit,
     val agents: List<Agent> = emptyList(),
     val starting: Boolean = false,
-    val chooseAgent: (String) -> Unit = {},
     val stars: Stars? = null,
-    val chooseFavorite: (FavoriteModel) -> Unit = {},
+    /** Chooses a model of another agent, and with it the agent. */
+    val chooseOther: (ModelRef) -> Unit = {},
     val switching: AgentSwitching? = null,
     val speed: Boolean = true,
     val ultracode: Boolean = true,
@@ -94,6 +90,8 @@ internal class AgentChoices(
 internal class Running(choices: AgentChoices) {
     private val choice = if (choices.agent?.models == false) ModelChoice() else choices.choice
 
+    /** The model that was chosen, which its agent may no longer offer. */
+    val wanted = choice.model
     val model = choice.running(choices.models)
     val levels = model?.thinkingLevels.orEmpty()
     val level = choice.level ?: model?.defaultThinkingLevel
@@ -111,13 +109,12 @@ internal class Running(choices: AgentChoices) {
 @Composable
 internal fun ModelButton(
     choices: AgentChoices,
+    sheet: AgentSheetState,
     modifier: Modifier = Modifier,
-    sheet: MutableState<Boolean> = rememberSaveable { mutableStateOf(false) },
 ) {
     val colors = MaterialTheme.colorScheme
     val running = Running(choices)
     val agent = choices.agent
-    var open by sheet
     val enabled =
         if (choices.starting) !choices.busy && choices.agents.isNotEmpty()
         else
@@ -129,7 +126,7 @@ internal fun ModelButton(
     Row(
         modifier
             .clip(CircleShape)
-            .clickable(enabled, role = Role.Button) { open = true }
+            .clickable(enabled, role = Role.Button) { sheet.show() }
             .testTag("model")
             .clearAndSetSemantics {
                 role = Role.Button
@@ -146,7 +143,7 @@ internal fun ModelButton(
                         .joinToString(", ")
                 if (enabled)
                     onClick {
-                        open = true
+                        sheet.show()
                         true
                     }
                 else disabled()
@@ -180,7 +177,7 @@ internal fun ModelButton(
         if (fast) Icon(LineIcons.zap, contentDescription = null, Modifier.size(14.dp))
         if (choices.busy) RunningMark(size = 14.dp)
     }
-    if (open && (enabled || choices.busy)) AgentSheet(choices, running) { open = false }
+    if (sheet.open && (enabled || choices.busy)) AgentSheet(choices, running, sheet)
 }
 
 /** What a conversation needs to give its session to another agent. */
@@ -189,5 +186,5 @@ internal class AgentSwitching(
     val reason: String?,
     val mode: (Agent) -> Switched,
     val busy: Boolean,
-    val switch: (Agent) -> Unit,
+    val switch: (Agent, model: String?) -> Unit,
 )

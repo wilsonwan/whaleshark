@@ -31,6 +31,7 @@ internal class MachineSessions(
     val machineId: String = name,
     val drafts: Drafts = Drafts(),
     val clock: TimeSource = TimeSource.Monotonic,
+    private val recentModels: RecentModels = RecentModels(),
 ) {
     /** What messages call this connection. */
     var name by mutableStateOf(name)
@@ -77,6 +78,17 @@ internal class MachineSessions(
     val icons = ProjectIcons(this)
     val queue = OpenQueue(this)
     val newSession = NewSessionState(this)
+
+    /** The models last used on this connection, the newest first. */
+    val recent
+        get() = recentModels.on(machineId)
+
+    /** Notes the model that a message went to. */
+    fun used(connection: Connected, agent: String, choice: ModelChoice) {
+        val model = choice.running(models.offered(connection, agent).orEmpty()) ?: return
+        recentModels.use(machineId, UsedModel(agent, model.id, model.name))
+    }
+
     private val composers = mutableStateMapOf<String, ComposerState>()
 
     /** Each session's dismissed prediction, by the turn it came with. */
@@ -169,6 +181,7 @@ internal class MachineSessions(
                 if (composer !== controls) {
                     composer?.request?.leave()
                     composer?.input?.focus(false)
+                    composer?.modelSheet?.close()
                 }
                 if (controls != null && controls.contextFor != row?.agent)
                     controls.showContext(null)

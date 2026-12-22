@@ -108,6 +108,7 @@ open class WhalesharkApp : Application() {
     ): ServerPanel = MachineServerPanel(connection, setup, scope)
 
     private val drafts = Drafts()
+    private val recentModels = RecentModels(scope, this)
     internal val answers
         get() = drafts.answers
 
@@ -122,6 +123,7 @@ open class WhalesharkApp : Application() {
                 project,
                 machineId = connection.entry.id,
                 drafts = drafts,
+                recentModels = recentModels,
             )
             .also { sessions ->
                 sessions.closing = { updates.install?.closing == true }
@@ -134,6 +136,7 @@ open class WhalesharkApp : Application() {
         captures = scope.async(Dispatchers.IO) { prepareCaptures(cacheDir) }
         phone = PhoneSettings(scope, this)
         scope.launch { phone.load() }
+        scope.launch { recentModels.load() }
         reading = ReadingSettings(scope, this)
         voice = VoiceSettings(scope, this)
         scope.launch { voice.load() }
@@ -148,7 +151,10 @@ open class WhalesharkApp : Application() {
                 { noBackupFilesDir },
                 ::createSessions,
                 ::createServerPanel,
-                drafts::removeMachine,
+                { machine ->
+                    drafts.removeMachine(machine)
+                    recentModels.forget(machine)
+                },
                 archiveGone(),
             ) {
                 Build.VERSION.SDK_INT < 37 ||

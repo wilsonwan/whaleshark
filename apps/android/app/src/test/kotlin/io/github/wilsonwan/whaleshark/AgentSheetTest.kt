@@ -40,6 +40,7 @@ class AgentSheetTest : ConversationFixture() {
             }
         tap("message")
         tap("model")
+        tap("all-models")
         tag("agent-fake").assertIsSelected()
         star("Name a").assertIsOff().performClick()
         settle()
@@ -58,6 +59,7 @@ class AgentSheetTest : ConversationFixture() {
         tag("starred-other-o").assertDoesNotExist()
         tap("starred-fake-a")
         settle()
+        tag("short-fake-a").assertIsSelected()
         assertTrue(fake.params("sessions.setModel").isEmpty())
         tag("model")
             .assert(
@@ -66,7 +68,7 @@ class AgentSheetTest : ConversationFixture() {
                     "Agent fake, Name a, Think high",
                 )
             )
-        tap("agent-fake")
+        tap("all-models")
         fake.favoriteLimit = 1
         star("Name b").performClick()
         settle()
@@ -84,6 +86,7 @@ class AgentSheetTest : ConversationFixture() {
         }
         tap("message")
         tap("model")
+        tap("all-models")
         tag("model-id-a").assertExists()
         tag("agent-starred").assertDoesNotExist()
         star("Name a").assertDoesNotExist()
@@ -104,14 +107,21 @@ class AgentSheetTest : ConversationFixture() {
             }
         tap("message")
         tap("model")
+        tap("all-models")
         tap("agent-other")
-        tag("switch-panel").assertExists()
-        tag("model-id-a").assertDoesNotExist()
+        settle()
+        tag("agent-other").assertIsSelected()
+        tag("model").assert(hasStateDescription("Agent fake, Name a, Think high"))
+        tap("model-id-o")
+        text("Continue with Agent other?").assertExists()
+        tag("model-id-o").assertDoesNotExist()
         compose
             .onNodeWithText("Wait for the agent to finish, or stop it, before switching.")
             .assertExists()
         tag("switch-agent").assertIsNotEnabled()
+        tap("stay-with-agent")
         tap("agent-strict")
+        tap("model-default")
         compose
             .onNodeWithText(
                 "Agent strict offers no mode with this session's permissions or fewer. Change the session's mode first."
@@ -120,7 +130,9 @@ class AgentSheetTest : ConversationFixture() {
         fake.change(conversation())
         settle()
         tag("switch-agent").assertIsNotEnabled()
+        tap("stay-with-agent")
         tap("agent-other")
+        tap("model-id-o")
         tag("switch-agent").assertIsEnabled()
         fake.failNext("sessions.switchAgent", "unknown_method", "ignored")
         tap("switch-agent")
@@ -135,9 +147,9 @@ class AgentSheetTest : ConversationFixture() {
             listOf(switchAgent("s", "other").params, switchAgent("s", "other").params),
             fake.params("sessions.switchAgent"),
         )
-        tag("switch-panel").assertDoesNotExist()
-        tag("model-id-o").assertExists()
-        tag("agent-other").assertIsSelected()
+        tag("switch-page").assertDoesNotExist()
+        assertEquals(setModel("s", "o", null).params, fake.params("sessions.setModel").single())
+        tag("short-other-o").assertIsSelected()
     }
 
     @Test
@@ -148,14 +160,14 @@ class AgentSheetTest : ConversationFixture() {
         }
         tap("message")
         tap("model")
-        tag("sheet-mode")
-            .assertContentDescriptionEquals("Permission mode: Ask for everything")
-            .performClick()
+        tap("all-models")
+        tap("all-models-back")
+        tag("sheet-mode").assertTextEquals("Permissions", "Ask for everything").performClick()
         tag("sheet-mode-full-access").assertExists()
-        tag("model-search").assertDoesNotExist()
+        tag("all-models").assertDoesNotExist()
         tap("permissions-back")
         tag("sheet-mode-full-access").assertDoesNotExist()
-        tag("model-search").assertExists()
+        tag("all-models").assertExists()
     }
 
     @Test
@@ -169,6 +181,8 @@ class AgentSheetTest : ConversationFixture() {
             }
         tap("message")
         tap("model")
+        tap("all-models")
+        tap("all-models-back")
         tag("ultracode").assertIsOff().performClick()
         settle()
         assertEquals(

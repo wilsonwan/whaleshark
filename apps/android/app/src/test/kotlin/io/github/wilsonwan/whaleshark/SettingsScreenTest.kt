@@ -9,6 +9,8 @@ import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
 class SettingsScreenTest : ShellFixture() {
     private suspend fun TestScope.connected(
@@ -206,8 +208,12 @@ class SettingsScreenTest : ShellFixture() {
         tag("title-writer").assertTextContains("Each session’s agent").performClick()
         settle()
         tag("writer-session").assertIsSelected()
+        tap("all-models")
         tag("agent-fake").assertDoesNotExist()
         tap("agent-other")
+        settle()
+        assertTrue(fake.params("settings.update").isEmpty())
+        tap("model-id-o")
         settle()
         assertEquals(
             Json.parseToJsonElement(
@@ -222,7 +228,7 @@ class SettingsScreenTest : ShellFixture() {
             JsonPrimitive("max"),
             fake.lastChange().getValue("titleWriter").jsonObject["thinkingLevel"],
         )
-        tap("model-id-p")
+        tap("short-other-p")
         settle()
         assertEquals(
             Json.parseToJsonElement(
@@ -230,7 +236,7 @@ class SettingsScreenTest : ShellFixture() {
             ),
             fake.lastChange(),
         )
-        tap("model-id-o")
+        tap("short-other-o")
         settle()
         dismissSheet("Title writer")
         settle()
@@ -252,7 +258,7 @@ class SettingsScreenTest : ShellFixture() {
     }
 
     @Test
-    fun choosingTheApiCancelsAnAgentWaitingForItsModels() = runTest {
+    fun choosingTheApiWhileAnAgentsModelsLoadSavesOnlyTheApi() = runTest {
         val fake =
             connected(
                 FakeMachine.settings("titleWriter" to JsonNull, "titleApi" to api("openai"))
@@ -266,8 +272,7 @@ class SettingsScreenTest : ShellFixture() {
         settle()
         tap("title-writer")
         settle()
-        tap("agent-other")
-        settle()
+        text("Loading models…").assertExists()
         tap("writer-api")
         settle()
         held.complete(Unit)
@@ -388,8 +393,7 @@ class SettingsScreenTest : ShellFixture() {
         settle()
         tag("writer-api").assertTextContains(model).assertIsSelected()
         text("One agent for all sessions").assertIsDisplayed()
-        tag("model-search").assertIsDisplayed()
-        tag("agent-other").assertIsDisplayed()
+        tag("all-models").assertIsDisplayed()
     }
 
     private fun chosenWriter() =
@@ -486,28 +490,32 @@ class SettingsScreenTest : ShellFixture() {
         tag("preset").assertTextContains("Automatic", substring = true).performClick()
         settle()
         tag("preset-automatic").assertIsSelected()
+        tag("short-fake-a").assertIsNotSelected()
+        tag("thinking").assertDoesNotExist()
+        tap("all-models")
         tag("model-default").assertDoesNotExist()
         tag("model-id-a").assertIsNotSelected()
-        tag("thinking").assertDoesNotExist()
         tap("agent-other")
+        settle()
+        tap("model-id-o")
         settle()
         val chosen = fake.preset().jsonObject
         assertEquals("other", chosen.getValue("agent").jsonPrimitive.content)
         assertEquals("o", chosen.getValue("model").jsonPrimitive.content)
         assertEquals("low", chosen.getValue("thinkingLevel").jsonPrimitive.content)
         tag("preset-automatic").assertIsNotSelected()
-        tag("model-id-o").assertIsSelected()
+        tag("short-other-o").assertIsSelected()
         tag("thinking").assertExists()
-        tap("model-id-q")
+        tap("short-other-q")
         settle()
         text("Set by the agent").assertExists()
-        tap("model-id-p")
+        tap("short-other-p")
         settle()
         assertEquals("p", fake.preset().jsonObject.getValue("model").jsonPrimitive.content)
         assertNull(fake.preset().jsonObject["thinkingLevel"]?.jsonPrimitive?.contentOrNull)
-        tap("model-id-o")
+        tap("short-other-o")
         settle()
-        dismissSheet("Agent and model")
+        dismissSheet("Model")
         settle()
         tag("preset").assertTextContains("Agent other · Name o · Think low", substring = true)
         tap("preset")
@@ -583,5 +591,52 @@ class SettingsScreenTest : ShellFixture() {
         tag("theme-DARK").assertIsSelected()
         val prefs = app.getSharedPreferences("phone", Context.MODE_PRIVATE)
         compose.waitUntil(5000) { prefs.getString("theme", null) == "DARK" }
+    }
+
+    @Test
+    fun aPresetThatIsNotSavedGoesBackToWhatItWas() = runTest {
+        val fake =
+            connected(FakeMachine.settings()) {
+                agents = catalogue(capable("fake", "models"))
+                models["fake"] = fullList
+            }
+        openSettings("new-sessions")
+        settle()
+        tap("preset")
+        settle()
+        fake.failNext("settings.update", "invalid_params", "Preset refused.")
+        tap("short-fake-b")
+        settle()
+        tag("preset-automatic").assertIsSelected()
+        tag("short-fake-b").assertIsNotSelected()
+        dismissSheet("Model")
+        settle()
+        tag("preset").assertTextContains("Automatic", substring = true)
+        text("Preset refused.").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h960dp")
+    fun foldingKeepsTheSheetOfThePresetOnAllModels() = runTest {
+        connected(FakeMachine.settings()) {
+            agents = catalogue(capable("fake", "models"), capable("other", "models"))
+            models["fake"] = fullList
+            models["other"] = listing(model("o"))
+        }
+        openSettings("new-sessions")
+        settle()
+        tap("preset")
+        settle()
+        tap("all-models")
+        settle()
+        tap("agent-other")
+        settle()
+        for (qualifiers in listOf("w752dp-h835dp", "w411dp-h960dp")) {
+            RuntimeEnvironment.setQualifiers(qualifiers)
+            compose.activityRule.scenario.recreate()
+            settle()
+            awaitTag("all-models-back")
+            tag("agent-other").assertIsSelected()
+        }
     }
 }

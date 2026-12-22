@@ -155,9 +155,8 @@ internal fun StartComposer(
             chooseMode = { if (agent != null) form.chooseMode(agent, it) },
             agents = agents.cached,
             starting = true,
-            chooseAgent = form::chooseAgent,
             stars = sessions.stars.on(connection),
-            chooseFavorite = { form.chooseFavorite(it.agent, it.model) },
+            chooseOther = { form.chooseModelOf(it.agent, it.model) },
             preferences = sessions.agentPreferences.current,
         )
     val permitting = rememberSaveable { mutableStateOf(false) }
@@ -232,7 +231,7 @@ internal fun StartComposer(
             left = close,
             permissions = agentChoices.permissions { permitting.value = true },
             middle = {
-                ModelButton(agentChoices)
+                ModelButton(agentChoices, form.modelSheet)
             },
         ) {
             if (draft.text.isNotBlank() || draft.chips.isNotEmpty() || draft.attempted != null)

@@ -33,7 +33,7 @@ class ContrastTest : ShellFixture() {
                     ColorTokens.accent,
                 )
             val grounds =
-                listOf(look.page, look.sheet).associateWith { words + states } +
+                listOf(look.page, look.sheet, look.group).associateWith { words + states } +
                     listOf(look.button, look.quiet, look.raised, look.box).associateWith { words }
             for ((ground, tokens) in grounds) for (token in tokens) {
                 val least = if (ground == look.page && token in states) 4.3f else 4.5f
