@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -29,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -50,6 +52,18 @@ import io.github.wilsonwan.whaleshark.theme.rowCorner
 internal val sheetMargin = 14.dp
 internal val rowPadding = 18.dp
 private val rowHeight = 64.dp
+
+/** The space around a row without a fill of its own, and around the text in it. */
+internal class RowRoom(val margin: PaddingValues, val text: PaddingValues)
+
+internal val LocalRowRoom = staticCompositionLocalOf {
+    RowRoom(PaddingValues(horizontal = sheetMargin), PaddingValues(horizontal = rowPadding))
+}
+
+/** Lines something up with the text of the rows without a fill. */
+@Composable
+internal fun Modifier.rowRoom() = LocalRowRoom.current.let { padding(it.margin).padding(it.text) }
+
 private const val DISABLED_ALPHA = 0.5f
 
 /** The buttonless title of a page in a sheet, with one button before it. */
@@ -141,16 +155,17 @@ internal fun SheetRow(
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val focused by source.collectIsFocusedAsState()
+    val room = LocalRowRoom.current
     val base =
-        if (plain) modifier.padding(horizontal = sheetMargin).clip(RoundedCornerShape(rowCorner))
-        else modifier
+        if (plain) modifier.padding(room.margin).clip(RoundedCornerShape(rowCorner)) else modifier
     Row(
         touch
             .modifier(base.fillMaxWidth(), source)
             .testTag(tag)
             .rowFill(plain, pressed || focused)
             .heightIn(min = rowHeight)
-            .padding(horizontal = rowPadding, vertical = 8.dp)
+            .padding(if (plain) room.text else PaddingValues(horizontal = rowPadding))
+            .padding(vertical = 8.dp)
             .alpha(if (touch.enabled) 1f else DISABLED_ALPHA),
         Arrangement.spacedBy(16.dp),
         Alignment.CenterVertically,

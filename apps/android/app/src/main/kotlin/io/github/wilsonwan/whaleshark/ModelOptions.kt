@@ -147,7 +147,8 @@ private fun ProviderHeading(heading: ModelRow.Heading, toggle: () -> Unit) {
                     true
                 }
             }
-            .padding(horizontal = sheetMargin + rowPadding, vertical = 8.dp),
+            .rowRoom()
+            .padding(vertical = 8.dp),
         Arrangement.spacedBy(8.dp),
         Alignment.CenterVertically,
     ) {

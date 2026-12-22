@@ -394,7 +394,6 @@ internal fun HeaderChip(
     icon: (@Composable () -> Unit)? = null,
     label: String = text,
     role: Role = Role.RadioButton,
-    state: String? = null,
     choose: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -403,10 +402,7 @@ internal fun HeaderChip(
             .clip(CircleShape)
             .selectable(selected, role = role, onClick = choose)
             .testTag(tag)
-            .semantics {
-                contentDescription = label
-                if (state != null) stateDescription = state
-            },
+            .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
         Surface(

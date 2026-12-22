@@ -20,13 +20,11 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.theme.LineIcons
-
-private fun shortName(agent: String?, name: String) =
-    if (agent == "claudecode" && name == "Claude Code") "Claude" else name
 
 /** Asks before a conversation goes on with the agent of another model. */
 @Composable
@@ -38,18 +36,7 @@ internal fun ColumnScope.SwitchPage(
     stay: () -> Unit,
 ) {
     val next = target.displayName.oneLine()
-    val now = choices.agent?.displayName?.oneLine() ?: choices.agentId.orEmpty()
     val mode = switching.mode(target)
-    val model =
-        choices.modelsOf(asked.agent, asked.model)?.find {
-            if (asked.model == null) it.default else it.id == asked.model
-        }
-    val start =
-        listOfNotNull(
-                choices.nameOf(asked),
-                model?.let { choices.startLevel(asked.agent, it)?.name?.oneLine() },
-            )
-            .joinToString(" · ")
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(
         Modifier.weight(1f, fill = false)
@@ -57,9 +44,10 @@ internal fun ColumnScope.SwitchPage(
             .padding(start = 24.dp, top = 4.dp, end = 24.dp, bottom = 20.dp)
             .testTag("switch-page"),
         Arrangement.spacedBy(12.dp),
+        Alignment.CenterHorizontally,
     ) {
         Row(
-            Modifier.padding(bottom = 4.dp),
+            Modifier.testTag("switch-logos").padding(bottom = 4.dp),
             Arrangement.spacedBy(20.dp),
             Alignment.CenterVertically,
         ) {
@@ -77,44 +65,32 @@ internal fun ColumnScope.SwitchPage(
             revealHidden("Continue with $next?"),
             Modifier.semantics { heading() },
             inlineContent = marks,
+            textAlign = TextAlign.Center,
             style = MaterialTheme.typography.titleLarge,
-        )
-        Text(
-            revealHidden(
-                "$next gets a written record of this conversation with your next message. The conversation inside $now does not resume."
-            ),
-            inlineContent = marks,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        val permissions =
-            when (mode) {
-                is Switched.To -> {
-                    val verb = if (mode.mode.wire == choices.mode) "stay at" else "change to"
-                    " Permissions $verb “${mode.mode.wire.modeName()}”."
-                }
-                Switched.Refused,
-                Switched.Unknown -> ""
-            }
-        Text(
-            revealHidden("It starts with $start.$permissions"),
-            color = muted,
-            inlineContent = marks,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Text(
-            "Switching alone sends no message. The server checks permissions and may lower the mode or refuse the switch.",
-            color = muted,
-            style = MaterialTheme.typography.bodyMedium,
         )
         if (mode == Switched.Refused)
             MessageLine(
-                "$next offers no mode with this session's permissions or fewer. Change the session's mode first."
+                "$next does not offer “${choices.mode?.modeName()}”. Change the permissions first.",
+                TextAlign.Center,
             )
-        switching.reason?.let { MessageLine(it) }
-        choices.failure?.let { MessageLine(it) }
+        else
+            Text(
+                "It gets a written copy of this conversation.",
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        if (mode is Switched.To && mode.mode.wire != choices.mode)
+            Text(
+                "Permissions change to “${mode.mode.wire.modeName()}”.",
+                color = muted,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        switching.reason?.let { MessageLine(it, TextAlign.Center) }
+        choices.failure?.let { MessageLine(it, TextAlign.Center) }
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.spacedBy(12.dp)) {
             Action(
-                "Stay with ${shortName(choices.agentId, now)}",
+                "Cancel",
                 "stay-with-agent",
                 Modifier.weight(1f),
                 look = Look.TONAL,

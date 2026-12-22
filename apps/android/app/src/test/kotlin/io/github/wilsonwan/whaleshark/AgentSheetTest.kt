@@ -124,7 +124,7 @@ class AgentSheetTest : ConversationFixture() {
         tap("model-default")
         compose
             .onNodeWithText(
-                "Agent strict offers no mode with this session's permissions or fewer. Change the session's mode first."
+                "Agent strict does not offer “Ask for everything”. Change the permissions first."
             )
             .assertExists()
         fake.change(conversation())

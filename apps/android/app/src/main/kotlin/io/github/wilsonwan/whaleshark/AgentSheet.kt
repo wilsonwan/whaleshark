@@ -84,7 +84,7 @@ internal fun AgentSheet(
                     else choices.pick(model)
                 )
             !choices.usable(ref.agent) -> {
-                state.chip = ref.agent
+                state.listed = ref.agent
                 return
             }
             choices.starting -> choices.chooseOther(ref)
@@ -138,7 +138,7 @@ internal fun AgentSheet(
                             { pick(it) },
                             all = {
                                 state.search.clearText()
-                                state.chip = choices.agent?.id
+                                state.listed = choices.agent?.id
                                 state.browsed = true
                                 state.page = SheetPage.ALL
                             },
@@ -157,9 +157,9 @@ internal fun AgentSheet(
                         AllModelsPage(
                             choices,
                             state.search,
-                            state.chip,
+                            state.listed,
                             basis.starred + basis.recent,
-                            { state.chip = it },
+                            { state.listed = it },
                             { pick(it) },
                             close,
                         )

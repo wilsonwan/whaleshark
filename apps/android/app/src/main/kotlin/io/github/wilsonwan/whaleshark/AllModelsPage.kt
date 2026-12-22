@@ -1,6 +1,5 @@
 package io.github.wilsonwan.whaleshark
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,12 +8,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.input.TextFieldState
@@ -22,13 +18,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -41,24 +36,25 @@ import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
-/** What the chips show for the starred models. */
+/** Stands for the starred models where an agent can be chosen. */
 internal const val STARRED = "*"
 
 /** Opens the page of an agent of a connection, or null where there is no such page. */
 internal val LocalOpenAgent =
     staticCompositionLocalOf<((machine: String, agent: String) -> Unit)?> { null }
 
-private const val BLOCKED_ALPHA = 0.6f
+private val besideColumn =
+    RowRoom(margin = PaddingValues(end = 8.dp), text = PaddingValues(start = 8.dp, end = 4.dp))
 
 internal val Agent.reason
     get() = message?.oneLine()?.takeIf { it.isNotBlank() } ?: state.name
 
-/** Every model of every agent. The [chip] only chooses which of them show. */
+/** Every model of every agent. What is [listed] only chooses which of them show. */
 @Composable
 internal fun ColumnScope.AllModelsPage(
     choices: AgentChoices,
     search: TextFieldState,
-    chip: String?,
+    listed: String?,
     favoured: List<ModelRef>,
     browse: (String) -> Unit,
     pick: (ModelRef) -> Unit,
@@ -66,80 +62,32 @@ internal fun ColumnScope.AllModelsPage(
 ) {
     val query = search.text.toString().take(ProtocolLimits.MAX_MODEL_NAME_LENGTH)
     val stars = choices.stars
-    val shown =
-        chip.takeIf { id ->
-            if (id == STARRED) stars != null else choices.offered.any { it.id == id }
-        } ?: choices.agent?.id
     SheetSearch(search, "Search models", "model-search")
-    if (query.isBlank()) AgentChips(choices, shown, stars != null, browse)
     stars?.failure?.let {
         Box(Modifier.padding(horizontal = sheetMargin + rowPadding, vertical = 8.dp)) {
             MessageLine(it)
         }
     }
+    if (query.isNotBlank()) {
+        FoundModels(choices, query, favoured, pick)
+        return
+    }
+    val shown =
+        listed.takeIf { id ->
+            if (id == STARRED) stars != null else choices.offered.any { it.id == id }
+        } ?: choices.agent?.id
     val agent = choices.offered.find { it.id == shown }
-    when {
-        query.isNotBlank() -> FoundModels(choices, query, favoured, pick)
-        shown == STARRED && stars != null -> StarredModels(choices, stars, pick)
-        agent == null -> Quiet(LineIcons.bot, "No agent can run")
-        else -> key(agent.id) { AgentModels(choices, agent, pick, leave) }
-    }
-}
-
-@Composable
-private fun AgentChips(
-    choices: AgentChoices,
-    shown: String?,
-    starred: Boolean,
-    browse: (String) -> Unit,
-) {
-    Row(
-        Modifier.horizontalScroll(rememberScrollState())
-            .selectableGroup()
-            .testTag("agents")
-            .padding(start = sheetMargin, end = sheetMargin, bottom = 8.dp),
-        Arrangement.spacedBy(8.dp),
-        Alignment.CenterVertically,
-    ) {
-        if (starred)
-            AgentChip("Starred", "agent-starred", shown == STARRED, null, { browse(STARRED) }) {
-                StarMark(filled = false, Modifier.size(20.dp))
+    Row(Modifier.weight(1f)) {
+        AgentColumn(choices, shown, browse)
+        CompositionLocalProvider(LocalRowRoom provides besideColumn) {
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                when {
+                    shown == STARRED && stars != null -> StarredModels(choices, stars, pick)
+                    agent == null -> Quiet(LineIcons.bot, "No agent can run")
+                    else -> key(agent.id) { AgentModels(choices, agent, pick, leave) }
+                }
             }
-        for (agent in choices.offered) AgentChip(
-            agent.displayName.oneLine(),
-            "agent-${agent.id}",
-            agent.id == shown,
-            agent.reason.takeUnless { agent.state == AgentState.READY },
-            { browse(agent.id) },
-        ) {
-            AgentIcon(agent.id, size = 20.dp)
         }
-    }
-}
-
-@Composable
-private fun AgentChip(
-    name: String,
-    tag: String,
-    selected: Boolean,
-    problem: String?,
-    choose: () -> Unit,
-    mark: @Composable () -> Unit,
-) {
-    val place = remember { BringIntoViewRequester() }
-    LaunchedEffect(selected) { if (selected) place.bringIntoView() }
-    Box(
-        Modifier.bringIntoViewRequester(place)
-            .alpha(if (problem == null || selected) 1f else BLOCKED_ALPHA)
-    ) {
-        HeaderChip(
-            revealHidden(name).text,
-            tag,
-            selected,
-            mark,
-            state = problem,
-            choose = choose,
-        )
     }
 }
 
@@ -342,6 +290,6 @@ private fun ColumnScope.ResultList(
 private fun ResultLine(text: String) =
     Text(
         text,
-        Modifier.padding(horizontal = sheetMargin + rowPadding, vertical = 16.dp),
+        Modifier.rowRoom().padding(vertical = 16.dp),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
