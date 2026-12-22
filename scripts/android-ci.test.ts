@@ -116,9 +116,10 @@ test("each Android job saves its own build results, and only the lint job saves 
   }
 });
 
-test("the lint job runs every check but the app tests, which the tests job runs", () => {
-  const [appTests, ...others] = gradleTasks.tests;
-  expect(others).toEqual([]);
+test("the lint job runs every check but the app tests, which two jobs share", () => {
+  const appTests = ":app:testDebugUnitTest";
+  expect(gradleTasks["tests-1"]).toEqual([appTests, "-Pwhaleshark.appTestPart=1"]);
+  expect(gradleTasks["tests-2"]).toEqual([appTests, "-Pwhaleshark.appTestPart=2"]);
   expect(gradleTasks.lint.slice(0, 2)).toEqual(["check", "assembleDebug"]);
   expect(gradleTasks.lint.filter((_, index, all) => all[index - 1] === "--exclude-task")).toEqual([
     appTests,
