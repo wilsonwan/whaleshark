@@ -22,7 +22,8 @@ internal class AgentSheetState {
     /** The model of another agent that the question is about, and the page it was picked on. */
     var asked by mutableStateOf<ModelRef?>(null)
     var askedOn by mutableStateOf(SheetPage.MODEL)
-    var chip by mutableStateOf<String?>(null)
+    /** The agent, or the starred models, whose list "All models" shows. */
+    var listed by mutableStateOf<String?>(null)
     var browsed by mutableStateOf(false)
     var basis by mutableStateOf<ShortListBasis?>(null)
     val search = TextFieldState()
@@ -30,7 +31,7 @@ internal class AgentSheetState {
     fun show() {
         page = SheetPage.MODEL
         asked = null
-        chip = null
+        listed = null
         browsed = false
         basis = null
         search.clearText()

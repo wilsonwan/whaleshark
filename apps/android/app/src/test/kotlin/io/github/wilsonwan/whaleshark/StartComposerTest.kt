@@ -388,10 +388,10 @@ class StartComposerTest : ShellFixture() {
             val node = tag("agent-$id").assert(state(reason)).performScrollTo().performClick()
             compose.onNodeWithText("Agent $id\n$reason").assertIsDisplayed()
             node.assertHeightIsAtLeast(48.dp)
-            val next = node.getUnclippedBoundsInRoot().left
+            val next = node.getUnclippedBoundsInRoot().top
             compose.onNodeWithTag("agent-z").performScrollTo()
-            val start = compose.onNodeWithTag("agent-z").getUnclippedBoundsInRoot().left
-            val place = node.getUnclippedBoundsInRoot().left - start
+            val start = compose.onNodeWithTag("agent-z").getUnclippedBoundsInRoot().top
+            val place = node.getUnclippedBoundsInRoot().top - start
             assertTrue(id == "z" || place > before)
             before = place
         }
@@ -565,7 +565,7 @@ class StartComposerTest : ShellFixture() {
 
     @Test
     @Config(qualifiers = "w411dp-h960dp")
-    fun foldingKeepsAllModelsItsChipAndItsSearch() = runTest {
+    fun foldingKeepsAllModelsItsAgentAndItsSearch() = runTest {
         openAllModels()
         tap("agent-other")
         flush()

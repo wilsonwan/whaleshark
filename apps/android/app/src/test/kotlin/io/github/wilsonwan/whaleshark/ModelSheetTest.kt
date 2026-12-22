@@ -227,7 +227,7 @@ class ModelSheetTest : ConversationFixture() {
         settle()
         tap("model-id-x")
         settle()
-        compose.onNodeWithText("Agent strict offers no mode", substring = true).assertExists()
+        compose.onNodeWithText("Agent strict does not offer", substring = true).assertExists()
         tag("switch-agent").assertIsNotEnabled()
         tap("stay-with-agent")
         settle()
