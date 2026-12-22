@@ -1,11 +1,25 @@
 package io.github.wilsonwan.whaleshark
 
 import android.Manifest
+import android.app.Dialog as AndroidDialog
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.Context
 import android.content.pm.ShortcutManager
 import android.os.Looper
+import android.view.View
+import android.view.WindowManager
+import android.widget.PopupWindow
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.Popup
 import io.github.wilsonwan.whaleshark.protocol.NoticeRequest
 import io.github.wilsonwan.whaleshark.protocol.SessionNotice
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -17,12 +31,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowChoreographer
 
 class LockRuleTest {
     private val on = LockSettings(true, LockAfter.MINUTE)
@@ -178,6 +195,34 @@ class AppLockShellTest : ShellFixture() {
         tag("add").assertExists()
     }
 
+    private fun frames() {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        compose.waitForIdle()
+    }
+
+    private fun goAwayAndReturn() {
+        lock.leaving()
+        lock.shown()
+    }
+
+    @Test
+    fun anOpenSheetIsBackAfterUnlocking() {
+        lock.confirm = { _, _, _ -> }
+        lock.unavailable = { null }
+        compose.runOnIdle { lock.turn(true) }
+        openSettings("lock")
+        awaitTag("app-lock-page")
+        tap("app-lock-after")
+        tag("lock-after-HOUR").assertIsDisplayed()
+        compose.runOnIdle { goAwayAndReturn() }
+        frames()
+        tag("app-lock").assertIsDisplayed()
+        tag("lock-after-HOUR").assertIsNotDisplayed()
+        compose.runOnIdle { lock.unlocked() }
+        frames()
+        tag("lock-after-HOUR").assertIsDisplayed()
+    }
+
     @Test
     fun shortcutsShowTheProjectInsteadOfTheTitle() = runTest {
         openList(2)
@@ -192,5 +237,111 @@ class AppLockShellTest : ShellFixture() {
                 .filter { it.id.startsWith("session:") }
                 .all { it.shortLabel == "Demo" }
         )
+    }
+}
+
+/** Notes whether its window was ever laid out while it was not hidden, as it is before it shows. */
+private class Noted(context: Context) : View(context) {
+    var shown = false
+        private set
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        if (isAttachedToWindow && rootView.visibility == VISIBLE) shown = true
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = ScriptedApp::class)
+class AppLockWindowsTest {
+    private val activity by lazy {
+        Robolectric.buildActivity(MainActivity::class.java).setup().get()
+    }
+    private val kinds = 7
+
+    /** Frames come at the pace of a screen, so that each window draws in the order of a phone. */
+    @Before
+    fun pace() {
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+    }
+
+    private fun frames() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+
+    @Composable
+    private fun Windows(note: (Noted) -> Unit) {
+        val content =
+            @Composable {
+                AndroidView({ Noted(it).also(note) }, Modifier.size(10.dp))
+            }
+        Dialog({}) { content() }
+        Popup { content() }
+        DropdownMenu(true, {}) { content() }
+        DisposableEffect(Unit) {
+            fun noted() = Noted(activity).also(note)
+            val decor = activity.window.decorView
+            val dialog = AndroidDialog(activity).apply { setContentView(noted()) }
+            dialog.show()
+            val popup = PopupWindow(noted(), 100, 100)
+            popup.showAtLocation(decor, 0, 0, 0)
+            val added = List(2) { noted() }
+            val panel = WindowManager.LayoutParams.TYPE_APPLICATION_PANEL
+            for ((view, type) in
+                added zip listOf(WindowManager.LayoutParams.TYPE_APPLICATION, panel)) {
+                val params = WindowManager.LayoutParams(type)
+                if (type == panel) params.token = decor.windowToken
+                activity.windowManager.addView(view, params)
+            }
+            onDispose {
+                dialog.dismiss()
+                popup.dismiss()
+                for (view in added) activity.windowManager.removeViewImmediate(view)
+            }
+        }
+    }
+
+    @Test
+    fun everyKindOfWindowStaysUnderTheLockWheneverItOpens() = runTest {
+        var now = 0L
+        val lock = AppLock(RuntimeEnvironment.getApplication(), backgroundScope, { now })
+        lock.confirm = { _, _, _ -> }
+        lock.load()
+        lock.turn(true)
+        val before = mutableListOf<Noted>()
+        val meanwhile = mutableListOf<Noted>()
+        var open by mutableStateOf(false)
+        activity.setContent {
+            LockGate(lock) {
+                Windows(before::add)
+                if (open) Windows(meanwhile::add)
+            }
+        }
+        frames()
+        assertEquals(List(kinds) { true }, before.map { it.shown })
+        fun shown() = before.map { it.rootView.visibility == View.VISIBLE }.distinct()
+        lock.choose(LockAfter.MINUTE)
+        lock.hidden()
+        assertEquals(listOf(false), shown())
+        lock.shown()
+        assertEquals(listOf(true), shown())
+        lock.leaving()
+        lock.hidden()
+        val away = AndroidDialog(activity).apply { show() }
+        now += 60_000
+        lock.shown()
+        assertEquals(listOf(false), shown())
+        assertEquals(View.INVISIBLE, away.window?.decorView?.visibility)
+        lock.hidden()
+        lock.shown()
+        assertEquals(listOf(false), shown())
+        frames()
+        open = true
+        frames()
+        assertEquals(List(kinds) { false }, meanwhile.map { it.shown })
+        assertTrue((before + meanwhile).none { it.isShown })
+        assertTrue(activity.window.decorView.isShown)
+        lock.unlocked()
+        frames()
+        assertTrue((before + meanwhile).all { it.isShown })
     }
 }

@@ -8,6 +8,7 @@ import android.hardware.biometrics.BiometricManager.Authenticators
 import android.hardware.biometrics.BiometricPrompt
 import android.os.CancellationSignal
 import android.os.SystemClock
+import android.view.ViewTreeObserver
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -16,8 +17,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -26,6 +29,7 @@ import androidx.core.content.edit
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -97,6 +101,8 @@ internal class AppLock(
     /** Why the phone cannot lock the app, or null; replaced in tests. */
     var unavailable: (Context) -> String? = ::lockUnavailable
 
+    val windows = CoveredWindows()
+
     private var left: Long? = null
     private var stopped: Long? = null
 
@@ -147,13 +153,22 @@ internal class AppLock(
         left = left ?: elapsed()
     }
 
+    /**
+     * The app is out of sight. Android shows the last picture of a window that is hidden only on
+     * the way back, so the windows are hidden here already.
+     */
     fun hidden() {
         stopped = stopped ?: elapsed()
+        if (_settings.value?.enabled == true) windows.hide()
     }
 
     fun shown() {
         val current = _settings.value ?: return
-        if (lockDue(current, left, stopped, elapsed())) locked = true
+        if (lockDue(current, left, stopped, elapsed())) {
+            locked = true
+            windows.hide()
+        }
+        if (!locked) windows.show()
         left = null
         stopped = null
     }
@@ -200,11 +215,34 @@ internal fun Activity.confirmPerson(title: String, done: (Boolean) -> Unit): Can
 
 internal val LocalAppLock = staticCompositionLocalOf<AppLock?> { null }
 
-/** Whether the app is locked now. A window of its own must go then, as it lies over the lock. */
+/**
+ * Keeps every other window hidden. One can open meanwhile when the state of the app changes. This
+ * window then draws in the same frame and before the new one, which hides that in time.
+ */
 @Composable
-internal fun appIsLocked(): Boolean {
-    val lock = LocalAppLock.current ?: return false
-    return lock.settings.collectAsState().value?.enabled == true && lock.locked
+private fun CoverWindows(windows: CoveredWindows) {
+    val root = LocalView.current.rootView
+    DisposableEffect(root, windows) {
+        val beforeDrawing = ViewTreeObserver.OnPreDrawListener {
+            windows.hide()
+            true
+        }
+        root.viewTreeObserver.addOnPreDrawListener(beforeDrawing)
+        root.requestLayout()
+        onDispose {
+            root.viewTreeObserver.removeOnPreDrawListener(beforeDrawing)
+            windows.show()
+        }
+    }
+    LaunchedEffect(root) {
+        val changes = Channel<Unit>(Channel.CONFLATED)
+        val watch = Snapshot.registerApplyObserver { _, _ -> changes.trySend(Unit) }
+        try {
+            for (change in changes) withFrameNanos { root.requestLayout() }
+        } finally {
+            watch.dispose()
+        }
+    }
 }
 
 /**
@@ -224,7 +262,10 @@ internal fun LockGate(lock: AppLock, content: @Composable () -> Unit) {
                 Box(Modifier.then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
                     content()
                 }
-            if (covered) LockScreen(settings == null, activity, lock)
+            if (covered) {
+                CoverWindows(lock.windows)
+                LockScreen(settings == null, activity, lock)
+            }
         }
     }
 }

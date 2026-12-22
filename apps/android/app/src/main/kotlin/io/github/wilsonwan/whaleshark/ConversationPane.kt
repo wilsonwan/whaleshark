@@ -137,7 +137,7 @@ internal fun ConversationDetails(
         )
     }
     val visuals = sessions?.visuals?.takeIf { it.store.session == id }
-    if (!appIsLocked()) visuals?.full?.let { full -> key(full) { VisualScreen(visuals, full) } }
+    visuals?.full?.let { full -> key(full) { VisualScreen(visuals, full) } }
 }
 
 @Composable
