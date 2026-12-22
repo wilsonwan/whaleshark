@@ -154,3 +154,42 @@ test("Windows requires the canonical per-user executable and bounds UTF-16 paths
   expect(windowsInstalled(largest + "a" + exe, largest + "a", yes)).toBe(false);
   expect(windowsInstalled("relative" + exe, "relative", yes)).toBe(false);
 });
+
+test.each(["linux", "win32"])(
+  "on %s a nightly build trusts only its nightly key and a stable build only its release key",
+  (os) => {
+    const nightly = "0.0.1-nightly.20261222.1";
+    const nightlyKey = testSignature(Buffer.alloc(0), "nightly").keyText;
+    probe.mount = "/mount";
+    probe.type = 0x65735546;
+    const read = (running: string) =>
+      installation(
+        {
+          packaged: true,
+          smoke: false,
+          instance: "default",
+          arch: "x64",
+          os,
+          version: running,
+          carried: { version: running },
+          resources: root,
+          executable: os === "linux" ? "/mount/whaleshark" : local + exe,
+          env: os === "linux" ? { APPIMAGE: path, APPDIR: "/mount" } : { LOCALAPPDATA: local },
+        },
+        undefined,
+        () => true,
+      );
+    const platform = os === "linux" ? "linux" : "windows";
+    writeFileSync(join(root, "release-key.pub"), key);
+    expect(read(nightly)).toBeUndefined();
+    expect(read(version)).toMatchObject({ platform, key, version });
+    writeFileSync(join(root, "nightly-key.pub"), key);
+    expect(read(nightly)).toBeUndefined();
+    writeFileSync(join(root, "nightly-key.pub"), nightlyKey);
+    expect(read(nightly)).toMatchObject({ platform, key: nightlyKey, version: nightly });
+    expect(read(version)).toMatchObject({ key });
+    writeFileSync(join(root, "release-key.pub"), nightlyKey);
+    expect(read(version)).toBeUndefined();
+    expect(read(nightly.replace(".20261222.", ".20261232."))).toBeUndefined();
+  },
+);

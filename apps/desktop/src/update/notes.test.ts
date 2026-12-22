@@ -132,3 +132,25 @@ test("a reply that trickles in ends after 30 seconds", async () => {
   expect(await result).toEqual({ failure: "offline" });
   await closed;
 });
+
+test("a nightly build reads the notes of its own pre-release, and a removed one is missing", async () => {
+  const nightly = "0.0.1-nightly.20261222.1";
+  const answer = {
+    tag_name: "v" + nightly,
+    draft: false,
+    prerelease: true,
+    body: "Built from main",
+  };
+  replies.push(
+    ok(JSON.stringify(answer)),
+    ok(JSON.stringify({ ...answer, body: "" })),
+    status(404),
+  );
+  const read = reader(nightly);
+  expect(await read()).toEqual({ notes: "Built from main" });
+  expect(connect.mock.lastCall![0]).toBe(releaseByTag + nightly);
+  expect(await read()).toEqual({ notes: "" });
+  expect(await read()).toEqual({ failure: "missing" });
+  expect(await reader("0.0.1-nightly.20261232.1")()).toEqual({ failure: "development" });
+  expect(connect).toHaveBeenCalledTimes(3);
+});

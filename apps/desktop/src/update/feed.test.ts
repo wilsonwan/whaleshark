@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { once } from "node:events";
 import { request } from "node:http";
 import { Agent } from "node:https";
@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import { payload } from "../../../../scripts/release-manifest";
 import { testSignature } from "../../../../scripts/test-release-signature";
 import { release, releaseFeed, Unsigned } from "./feed";
-import { releases, Requests, tags, Unreadable, type Connect } from "./requests";
+import { nightlyPointer, releases, Requests, tags, Unreadable, type Connect } from "./requests";
 
 const version = "1.2.3";
 const linux = payload(version)[0].name;
@@ -392,4 +392,173 @@ test("cancellation closes an in-flight response before another hop", async () =>
   await disconnected.promise;
   expect(receive).toHaveBeenCalledOnce();
   expect(calls).toEqual([origin + linux]);
+});
+
+describe("a nightly build", () => {
+  const running = "0.0.1-nightly.20261221.1";
+  const offered = "0.0.1-nightly.20261222.1";
+  const nightlyOrigin = releases + "/download/v" + offered + "/";
+  const nightlySums = payload(offered)
+    .map(({ name }) => entry(name))
+    .join("");
+  const nightlyKey = generateKeyPairSync("ed25519");
+  const releaseKey = generateKeyPairSync("ed25519");
+  const nightlySigned = testSignature(Buffer.from(nightlySums), "nightly", nightlyKey);
+  const pointer = (body: unknown) => [redirect(asset), text(JSON.stringify(body))];
+  const nightly = (platform: "linux" | "windows" = "linux", key = nightlySigned.keyText) =>
+    releaseFeed(running, key, platform, new Requests(running, connect));
+  const offer = (platform: "linux" | "windows") => ({
+    version: offered,
+    digest: hash(payload(offered).find(({ group }) => group === platform)!.name),
+    ...(platform === "windows" && { serverDigest: hash("server-release.json") }),
+  });
+
+  test.each(["linux", "windows"] as const)(
+    "on %s reads the pointer, checks the nightly key and downloads from the nightly's tag",
+    async (platform) => {
+      const name = payload(offered).find(({ group }) => group === platform)!.name;
+      replies.push(
+        ...pointer({ version: offered, published: "2026-12-22T03:00:00Z" }),
+        text(nightlySums),
+        text(nightlySigned.armour()),
+        text(name),
+      );
+      const api = nightly(platform);
+      const found = await api.check(signal);
+      expect(found).toEqual(offer(platform));
+      expect(calls).toEqual([
+        nightlyPointer,
+        asset,
+        nightlyOrigin + "SHA256SUMS",
+        nightlyOrigin + "SHA256SUMS.sig",
+      ]);
+      expect(nightlyPointer).toBe(
+        "https://github.com/wilsonwan/whaleshark/releases/download/nightly-feed/nightly.json",
+      );
+      const receive = vi.fn(async () => {});
+      await api.image(found!, signal, receive);
+      expect(calls.at(-1)).toBe(nightlyOrigin + name);
+      expect(receive).toHaveBeenCalledExactlyOnceWith(Buffer.from(name), name.length, name.length);
+      expect(connect.mock.calls[0]![1].headers).toEqual({
+        "User-Agent": "Whaleshark/" + running,
+        Connection: "close",
+      });
+    },
+  );
+
+  test.each([
+    ["a missing pointer", ["HTTP/1.1 404 Missing\r\nContent-Length: 0\r\n\r\n"]],
+    ["a pointer missing behind its redirect", [redirect(asset), "HTTP/1.1 404 Missing\r\n\r\n"]],
+    ["the running nightly", pointer({ version: running })],
+    ["an older nightly", pointer({ version: "0.0.1-nightly.20261220.9" })],
+    ["an older base", pointer({ version: "0.0.0-nightly.20261230.1" })],
+    ["a stable release", pointer({ version: "0.0.2" })],
+    ["a tag name", pointer({ version: "v" + offered })],
+    ["a release candidate", pointer({ version: "0.0.2-rc.1" })],
+    ["an impossible date", pointer({ version: "0.0.1-nightly.20261232.1" })],
+    ["a counter past 99", pointer({ version: "0.0.1-nightly.20261222.100" })],
+    ["a number", pointer({ version: 1 })],
+    ["no version", pointer({ tag: offered })],
+    ["a list", pointer([offered])],
+    ["a bare string", pointer(offered)],
+    ["text", [redirect(asset), text("version=" + offered)]],
+    [
+      "invalid UTF-8",
+      [
+        redirect(asset),
+        (socket: Socket) =>
+          socket.end(Buffer.from("HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n\xff", "latin1")),
+      ],
+    ],
+  ])("treats %s as no update", async (_, answer) => {
+    replies.push(...answer);
+    expect(await nightly().check(signal)).toBeUndefined();
+    expect(calls.every((url) => !url.startsWith(releases + "/download/v"))).toBe(true);
+  });
+
+  test("never reads the latest stable release", async () => {
+    replies.push(...pointer({ version: offered }), text(nightlySums), text(nightlySigned.armour()));
+    await nightly().check(signal);
+    expect(calls).not.toContain(releases + "/latest");
+  });
+
+  test.each([
+    [
+      "an oversized pointer",
+      [redirect(asset), text(JSON.stringify({ version: offered }).padEnd(4097))],
+    ],
+    ["a pointer redirected elsewhere", [redirect("https://example.com/nightly.json")]],
+    ["a lost connection", [(socket: Socket) => socket.destroy()]],
+  ])("fails the check for %s", async (_, answer) => {
+    replies.push(...answer);
+    await expect(nightly().check(signal)).rejects.toThrow();
+    expect(calls.every((url) => !url.startsWith(releases + "/download/v"))).toBe(true);
+  });
+
+  test.each([
+    ["the release key", testSignature(Buffer.from(nightlySums), "stable", releaseKey).armour()],
+    [
+      "the nightly key under the release namespace",
+      testSignature(Buffer.from(nightlySums), "stable", nightlyKey).armour(),
+    ],
+    ["another nightly key", testSignature(Buffer.from(nightlySums), "nightly").armour()],
+  ])("refuses a nightly signed by %s", async (_, armour) => {
+    replies.push(...pointer({ version: offered }), text(nightlySums), text(armour));
+    await expect(nightly().check(signal)).rejects.toBeInstanceOf(Unsigned);
+  });
+
+  test("refuses to trust the release key it does not carry", async () => {
+    const stable = testSignature(Buffer.from(nightlySums), "stable", releaseKey);
+    replies.push(...pointer({ version: offered }), text(nightlySums), text(stable.armour()));
+    await expect(nightly("linux", stable.keyText).check(signal)).rejects.toBeInstanceOf(Unsigned);
+  });
+
+  test("does not download a stable release or an older nightly", async () => {
+    for (const version of ["0.0.2", "0.0.1-nightly.20261220.1", running])
+      expect(() =>
+        nightly().image({ version, digest: hash(linux) }, signal, async () => {}),
+      ).toThrow(Unreadable);
+    expect(calls).toEqual([]);
+  });
+
+  test("a two minute deadline covers the pointer and all metadata hops", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    for (const target of [asset + "1", asset + "2", asset + "3", asset + "4", asset + "5"]) {
+      replies.push((socket) => {
+        vi.advanceTimersByTime(24000);
+        socket.end(redirect(target));
+      });
+    }
+    await expect(nightly().check(signal)).rejects.toThrow();
+    expect(calls).toHaveLength(5);
+  });
+
+  describe("offered to a stable build", () => {
+    const stableSums = sums;
+    test.each([
+      ["the nightly key", testSignature(Buffer.from(stableSums), "nightly", nightlyKey).armour()],
+      [
+        "the nightly key under the release namespace",
+        testSignature(Buffer.from(stableSums), "stable", nightlyKey).armour(),
+      ],
+    ])("a stable-looking release signed by %s is refused", async (_, armour) => {
+      const trusted = testSignature(Buffer.from(stableSums), "stable", releaseKey).keyText;
+      replies.push(latest, text(stableSums), text(armour));
+      await expect(feed(trusted).check(signal)).rejects.toBeInstanceOf(Unsigned);
+      expect(calls).not.toContain(nightlyPointer);
+    });
+
+    test("a latest release that is a nightly is refused", async () => {
+      replies.push(redirect(tags + offered));
+      await expect(feed().check(signal)).rejects.toBeInstanceOf(Unreadable);
+      expect(calls).toEqual([releases + "/latest"]);
+    });
+
+    test("a nightly offer is not downloaded", async () => {
+      expect(() =>
+        feed().image({ version: offered, digest: hash(linux) }, signal, async () => {}),
+      ).toThrow(Unreadable);
+      expect(calls).toEqual([]);
+    });
+  });
 });

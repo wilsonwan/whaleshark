@@ -19,6 +19,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { keyNames, releaseKind } from "../../../../scripts/release-manifest";
 import { testSignature } from "../../../../scripts/test-release-signature";
 import { platformFor } from "../platform";
 import type { Spawn } from "../ssh/run-limited";
@@ -71,13 +72,18 @@ let store: UpdateStore;
 let initial: WindowsInstall;
 const restart = vi.fn();
 const instances: Updates[] = [];
-async function payload(folder: string, version: string) {
+const nightlyKey = testSignature(Buffer.alloc(0), "nightly").keyText;
+async function payload(
+  folder: string,
+  version: string,
+  carried = releaseKind(version) === "nightly" ? nightlyKey : key,
+) {
   const resources = join(folder, "resources");
   mkdirSync(resources, { recursive: true });
   writeFileSync(join(folder, exe), version);
   writeFileSync(join(resources, "app.asar"), "archive");
   writeFileSync(join(resources, "whaleshark-askpass.exe"), "helper");
-  writeFileSync(join(resources, "release-key.pub"), key);
+  writeFileSync(join(resources, keyNames[releaseKind(version)]), carried);
   writeFileSync(join(resources, "server-release.json"), list(version));
   await writeInventory(folder, version);
 }
@@ -164,6 +170,47 @@ test("only a loaded candidate commits, and the stable entry follows three succes
   }
   expect(existsSync(initial.container(next))).toBe(false);
   expect(existsSync(initial.container("1.2.0"))).toBe(true);
+});
+
+test("a nightly install moves only to a newer nightly that carries the same nightly key", async () => {
+  const folder = join(home, "AppData", "Local", "Nightly", "Whaleshark");
+  const start = "0.0.1-nightly.20261221.1";
+  const later = "0.0.1-nightly.20261222.1";
+  await payload(folder, start);
+  writeFileSync(join(folder, "Uninstall Whaleshark.exe"), "uninstaller");
+  const open = (version = start, token?: string) =>
+    new WindowsInstall(
+      folder,
+      nightlyKey,
+      version,
+      version === start ? join(folder, exe) : join(folder, "update-" + version, version, exe),
+      token,
+    );
+  expect(() => new WindowsInstall(folder, key, start, join(folder, exe))).toThrow();
+  const install = open();
+  for (const version of [next, "0.0.2", "0.0.1-nightly.20261220.9", start])
+    await expect(
+      applyWindows(windows(install, version), store, offer(version), signal, actions()),
+    ).rejects.toThrow();
+  const other = testSignature(Buffer.alloc(0), "nightly").keyText;
+  const foreign = {
+    ...windows(install, later),
+    extract: vi.fn<WindowsUpdate["extract"]>(async (path) => {
+      await payload(join(dirname(path), later), later, other);
+    }),
+  };
+  await expect(
+    applyWindows(foreign, store, offer(later), signal, actions(), bytes.length),
+  ).rejects.toThrow();
+  expect(restart).not.toHaveBeenCalled();
+  expect(existsSync(install.container(later))).toBe(false);
+  await applyWindows(windows(install, later), store, offer(later), signal, actions(), bytes.length);
+  const path = join(install.payload(later), exe);
+  const { token } = store.read().windows!;
+  expect(restart).toHaveBeenCalledExactlyOnceWith(path, token);
+  expect(open(later, token).recover(store, () => true)).toBe("installed");
+  expect(open().target()).toBe(path);
+  expect(store.read()).toMatchObject({ installed: later });
 });
 
 test.each(["restart", "preload", "commit", "changed", "interrupted"])(

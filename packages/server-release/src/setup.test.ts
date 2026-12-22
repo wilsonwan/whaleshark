@@ -51,3 +51,14 @@ test("the only substituted script values come from a checked release and a new r
 test("an unsupported CPU is a setup error", () => {
   expect(() => scripts(release, "riscv64" as BundleArch, id)).toThrow(SetupError);
 });
+
+test("only a stage asked to report a missing archive keeps the headers and prints MISSING", () => {
+  const plain = scripts(release, "x64", id);
+  const reporting = scripts(release, "x64", id, undefined, true);
+  expect(plain.stage).not.toContain("MISSING");
+  expect(plain.stage).not.toContain(" -D ");
+  expect(reporting.stage).toContain(`-D "$stage/headers" "$url"`);
+  expect(reporting.stage).toContain("echo 'MISSING'");
+  expect(reporting.install).toBe(plain.install);
+  expect(reporting.installIfStopped).toBe(plain.installIfStopped);
+});

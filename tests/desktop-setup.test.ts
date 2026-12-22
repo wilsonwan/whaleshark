@@ -64,7 +64,7 @@ case "$*" in
 esac
 exit "\${ROLLBACK_EXIT:-0}"`;
 
-async function fixture() {
+async function fixture(bundleVersion = version) {
   const { path: root, remove } = await temporaryFolder();
   const home = join(root, "home ' $(oops)");
   const bin = writeStandInSsh(join(root, "bin"));
@@ -75,7 +75,7 @@ async function fixture() {
     XDG_RUNTIME_DIR: join(root, "r"),
     PATH: bin,
     TMPDIR: root,
-    VERSION: version,
+    VERSION: bundleVersion,
     WHALESHARK_TERMINAL_HOST: "detached",
   };
   for (const folder of [home, env.XDG_CONFIG_HOME, env.XDG_DATA_HOME, env.XDG_RUNTIME_DIR])
@@ -118,21 +118,21 @@ esac`,
   stub("df", '[ "$1" = -Pk ] && [ -d "$2" ] && echo "fs 999999 1 ${FREE:-716800} 2% /"');
   stub("tailscale", "exit 1");
   const bundleDir = join(root, "fixture");
-  makeBundle(bundleDir, { version, files: { node: fakeNode } });
-  const file = await packRelease({ bundleDir, arch: "x64", version, mtime: 0 });
+  makeBundle(bundleDir, { version: bundleVersion, files: { node: fakeNode } });
+  const file = await packRelease({ bundleDir, arch: "x64", version: bundleVersion, mtime: 0 });
   const data = readFileSync(file);
   env.FILE = file;
-  env.URL = serverReleaseUrl(version, "x64");
+  env.URL = serverReleaseUrl(bundleVersion, "x64");
   const record = {
-    name: serverReleaseFileName(version, "x64"),
+    name: serverReleaseFileName(bundleVersion, "x64"),
     size: data.length,
     sha256: sha(data),
   };
   const release: ServerRelease = {
-    version,
+    version: bundleVersion,
     files: {
       "linux-x64": record,
-      "linux-arm64": { ...record, name: serverReleaseFileName(version, "arm64") },
+      "linux-arm64": { ...record, name: serverReleaseFileName(bundleVersion, "arm64") },
     },
   };
   const download = `echo "$*" >> "$HOME/downloads"
@@ -140,18 +140,24 @@ if [ -n "$HTTP" ]; then echo "HTTP $HTTP" >&2; exit 22; fi
 cat "$FILE"`;
   stub(
     "curl",
-    '[ "$*" = "-fsSL --max-time 600 --proto-redir =https $URL" ] || exit 91\n' + download,
+    `case "$*" in
+  "-fsSL --max-time 600 --proto-redir =https $URL") ;;
+  "-fsSL --max-time 600 --proto-redir =https -D "*" $URL")
+    printf 'HTTP/1.1 302 Found\\r\\nLocation: https://example.com\\r\\n\\r\\nHTTP/2 %s \\r\\n\\r\\n' "\${HTTP:-200}" > "$7" ;;
+  *) exit 91 ;;
+esac
+` + download,
   );
   stub(
     "wget",
-    'read -r next; [ "$next" = "$URL" ] && [ "$*" = "-q -T 60 -O - --https-only --max-redirect=0 --server-response -i -" ] || exit 92\n[ -z "$HTTP" ] || exit 8\n' +
+    'read -r next; [ "$next" = "$URL" ] && [ "$*" = "-q -T 60 -O - --https-only --max-redirect=0 --server-response -i -" ] || exit 92\n[ -z "$HTTP" ] || { echo "  HTTP/1.1 $HTTP Not Found" >&2; exit 8; }\n' +
       download,
   );
   const remote = (extra: Record<string, string> = {}, options: StandInScript = {}) =>
     setStandIn(bin, { setup: "script", home, env: { ...env, ...extra }, ...options });
   remote();
   const prompts = new AskpassServer();
-  const app = { name: "test", version };
+  const app = { name: "test", version: bundleVersion };
   const logs: string[] = [];
   const links = sshLinks({ env, prompts, app, log: (line) => logs.push(line) });
   expect(await prompts.listen(links.folder, process.execPath, helper)).toBe(true);
@@ -309,6 +315,43 @@ test.each(["hash", "wget", "space"])("refuse %s before unpacking", async (reason
     expect(existsSync(join(f.home, "downloads"))).toBe(false);
   } else expect(output.error).toContain(reason === "wget" ? "wget exit code 8" : "checksum");
 });
+test.each(["curl", "wget"])(
+  "a nightly whose archive is gone asks for an app update, with %s",
+  async (program) => {
+    const nightly = "0.0.1-nightly.20261222.1";
+    await f.dispose();
+    f = await fixture(nightly);
+    if (program === "wget") rmSync(join(f.bin, "curl"));
+    f.remote({ HTTP: "404" });
+    expect(await f.setup.invoke("install", entry.id)).toMatchObject({
+      ok: false,
+      message: "This build is too old to install a server. Update Whaleshark first.",
+    });
+    if (program === "curl") expect(f.fileText("downloads")).toContain(" -D ");
+    expect(existsSync(join(f.home, "calls"))).toBe(false);
+    f.remote({ HTTP: "500" });
+    const failed = await f.setup.invoke("install", entry.id);
+    expect(failed.ok).toBe(false);
+    expect(failed.message).toContain("Could not stage the server.");
+    f.remote();
+    expect(await f.setup.invoke("install", entry.id)).toMatchObject({
+      ok: true,
+      report: { current: nightly },
+    });
+  },
+);
+test.each(["curl", "wget"])(
+  "a stable build whose archive is gone fails as before, with %s",
+  async (program) => {
+    if (program === "wget") rmSync(join(f.bin, "curl"));
+    f.remote({ HTTP: "404" });
+    const result = await f.setup.invoke("install", entry.id);
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("Could not stage the server.");
+    expect(result.message).not.toContain("MISSING");
+    if (program === "curl") expect(f.fileText("downloads")).not.toContain(" -D ");
+  },
+);
 test("cleanup distinguishes a stale stage from a link, a different name and an active stage", async () => {
   mkdirSync(f.program, { recursive: true, mode: 0o700 });
   const old = join(f.program, ".stage-111111111111");

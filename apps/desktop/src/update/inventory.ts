@@ -11,7 +11,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { readBoundedBytes } from "../bounded-file.ts";
-import { releaseKind } from "../../../../scripts/release-manifest.ts";
+import { keyNames, releaseKind, type ReleaseKind } from "../../../../scripts/release-manifest.ts";
 import { keyLimit, parseReleaseKey } from "./signature.ts";
 
 // Electron's patched fs treats app.asar as a directory.
@@ -27,8 +27,7 @@ const payloadLimit = 1024 ** 3;
 const executable = "Whaleshark.exe";
 const helper = "resources/whaleshark-askpass.exe";
 const archive = "resources/app.asar";
-const keyName = "resources/release-key.pub";
-const nightlyKeyName = "resources/nightly-key.pub";
+const keyPath = (kind: ReleaseKind) => "resources/" + keyNames[kind];
 const listName = "resources/" + releaseListFileName;
 
 type Entry = { name: string; size: number; sha256: string };
@@ -67,7 +66,7 @@ function validPart(part: string) {
 }
 
 function packagedFile(name: string, version: string) {
-  const key = releaseKind(version) === "nightly" ? nightlyKeyName : keyName;
+  const key = keyPath(releaseKind(version));
   const lower = name.toLowerCase();
   return (
     lower !== "server" &&
@@ -82,10 +81,15 @@ function requireLayout(files: Map<string, unknown>) {
     throw new InventoryError("Incomplete application layout");
 }
 
-function installedExtra(part: string, item: nodeFs.Dirent) {
+function installedExtra(part: string, item: nodeFs.Dirent, kind: ReleaseKind) {
   if (item.isDirectory())
-    return /^(?:update-(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){2}|\.stage-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/.test(
-      part,
+    return (
+      /^(?:update-(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){2}|\.stage-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/.test(
+        part,
+      ) ||
+      (kind === "nightly" &&
+        part.startsWith("update-") &&
+        releaseKind(part.slice("update-".length)) === "nightly")
     );
   return (
     item.isFile() &&
@@ -103,6 +107,7 @@ function scan(
   mode: Mode = "complete",
   packaged: (name: string) => boolean = () => true,
   expected?: Map<string, Entry>,
+  kind: ReleaseKind = "stable",
 ) {
   const paths = new Set<string>();
   if (expected && mode === "partial") {
@@ -133,7 +138,7 @@ function scan(
         if (
           name === inventoryName ||
           (mode === "partial" && !paths.has(name)) ||
-          (mode === "initial" && !prefix && installedExtra(part, item))
+          (mode === "initial" && !prefix && installedExtra(part, item, kind))
         )
           continue;
         const lower = name.toLowerCase();
@@ -296,14 +301,15 @@ function inspect(
   requireLayout(files);
   if (!bytes.equals(Buffer.from(JSON.stringify(inventory))))
     throw new InventoryError("Noncanonical inventory");
-  const tree = scan(folder, payloadLimit - bytes.length, mode, undefined, files);
+  const kind = releaseKind(inventory.version);
+  const tree = scan(folder, payloadLimit - bytes.length, mode, undefined, files, kind);
   if (key !== undefined) {
-    if (!tree.files.has(keyName) || !tree.files.has(listName))
+    if (!tree.files.has(keyPath(kind)) || !tree.files.has(listName))
       throw new InventoryError("Missing release key or server list");
-    const carried = readBoundedBytes(inventoryPath(folder, keyName), keyLimit);
+    const carried = readBoundedBytes(inventoryPath(folder, keyPath(kind)), keyLimit);
     const list = readBoundedBytes(inventoryPath(folder, listName), maxReleaseListBytes);
     if (
-      !parseReleaseKey(carried.toString()).blob.equals(parseReleaseKey(key).blob) ||
+      !parseReleaseKey(carried.toString(), kind).blob.equals(parseReleaseKey(key, kind).blob) ||
       parseLaterServerRelease(new TextDecoder("utf8", { fatal: true }).decode(list)).version !==
         version ||
       (serverDigest !== undefined && digest(list) !== serverDigest)
