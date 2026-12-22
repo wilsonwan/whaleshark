@@ -1,3 +1,4 @@
+import { writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen } from "@testing-library/react";
 import type { Entity, Notification } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -23,7 +24,7 @@ import {
   type FakeServer,
 } from "../test/server";
 import type { DesktopNotifications } from "./desktop";
-import { notificationSettings } from "./settings";
+import { notificationSupport } from "./settings";
 import { watchNotifications } from "./watch";
 import { restoreRealTimers } from "../test/timers";
 
@@ -525,34 +526,35 @@ test("the merged directory delivers events, clicks and badge counts outside the 
   end();
 });
 
-const storageKey = "whaleshark.notifications";
-const allOff = { approval: "off", question: "off", finished: "off", failed: "off" } as const;
+function turnAllOff() {
+  for (const kind of ["approval", "question", "finished", "failed"] as const)
+    writeSavedSetting(`notify.${kind}`, "off");
+}
 
 test.each([["approval", waiting, needs]] as const)(
   "live %s follows each choice without replay or closing an existing alert",
   async (kind, item, session) => {
-    localStorage.setItem(storageKey, JSON.stringify({ version: 1, ...allOff }));
+    turnAllOff();
     const { fake, source, part, focus, close } = follow(true);
     await settle();
     await directory(fake, [sessionEntity(id, 1, session)]);
     await snapshot(fake);
-    const settings = notificationSettings(part);
     const badges = part.setBadge.mock.calls.length;
     send(fake, item);
     expect(part.show).not.toHaveBeenCalled();
     expect(source.getState()?.sessions[0]?.unread).toBe(true);
-    settings.change({ [kind]: "sound" });
+    writeSavedSetting(`notify.${kind}`, "sound");
     send(fake, item);
     expect(part.show).not.toHaveBeenCalled();
     send(fake, { ...item, id: "loud" });
     expect(part.show).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ key, silent: false }),
     );
-    settings.change({ [kind]: "quiet" });
+    writeSavedSetting(`notify.${kind}`, "quiet");
     send(fake, { ...item, id: "silent" });
     expect(part.show).toHaveBeenCalledTimes(2);
     expect(part.show).toHaveBeenLastCalledWith(expect.objectContaining({ key, silent: true }));
-    settings.change({ [kind]: "quiet-away" });
+    writeSavedSetting(`notify.${kind}`, "quiet-away");
     send(fake, { ...item, id: "focused" });
     focus(false);
     send(fake, { ...item, id: "focused" });
@@ -560,7 +562,7 @@ test.each([["approval", waiting, needs]] as const)(
     send(fake, { ...item, id: "away" });
     expect(part.show).toHaveBeenCalledTimes(3);
     expect(part.show).toHaveBeenLastCalledWith(expect.objectContaining({ key, silent: true }));
-    settings.change({ [kind]: "off" });
+    writeSavedSetting(`notify.${kind}`, "off");
     send(fake, { ...item, id: "suppressed" });
     expect(part.show).toHaveBeenCalledTimes(3);
     expect(part.close).not.toHaveBeenCalled();
@@ -571,10 +573,9 @@ test.each([["approval", waiting, needs]] as const)(
 );
 
 test("saved choices apply before Settings opens, across epochs, reconnects and machine switches", async () => {
-  localStorage.setItem(
-    storageKey,
-    JSON.stringify({ version: 1, approval: "off", finished: "sound", failed: "quiet" }),
-  );
+  writeSavedSetting("notify.approval", "off");
+  writeSavedSetting("notify.finished", "sound");
+  writeSavedSetting("notify.failed", "quiet");
   const { fake, part, focus, close } = follow();
   const entities = [
     sessionEntity(id, 1, needs),
@@ -623,7 +624,8 @@ test("saved choices apply before Settings opens, across epochs, reconnects and m
 });
 
 test("a saved disabled badge starts clear even with sessions already present and restores the current capped count", async () => {
-  localStorage.setItem(storageKey, JSON.stringify({ version: 1, ...allOff, badge: false }));
+  turnAllOff();
+  writeSavedSetting("notify.badge", false);
   const { fake, source } = server();
   const { part } = bridge();
   part.setBadge.mockResolvedValue(true);
@@ -634,10 +636,9 @@ test("a saved disabled badge starts clear even with sessions already present and
   await snapshot(fake, [waiting]);
   fake.changed(1, "e", 1, 2, [sessionEntity("other", 2, needs)]);
   expect(part.setBadge.mock.calls).toEqual([[0]]);
-  const settings = notificationSettings(part);
-  settings.change({ badge: true });
+  writeSavedSetting("notify.badge", true);
   expect(part.setBadge).toHaveBeenLastCalledWith(2);
-  settings.change({ badge: false });
+  writeSavedSetting("notify.badge", false);
   expect(part.setBadge).toHaveBeenLastCalledWith(0);
   fake.setState(connectedState(2));
   await directory(
@@ -646,7 +647,7 @@ test("a saved disabled badge starts clear even with sessions already present and
     2,
   );
   expect(part.setBadge.mock.calls).toEqual([[0], [2], [0]]);
-  settings.change({ badge: true });
+  writeSavedSetting("notify.badge", true);
   expect(part.setBadge).toHaveBeenLastCalledWith(9999);
   expect(part.show).not.toHaveBeenCalled();
   stop();
@@ -664,22 +665,22 @@ test("only the latest live badge write reports support, even when the count retu
     .mockResolvedValueOnce(true)
     .mockResolvedValueOnce(true)
     .mockReturnValueOnce(last.promise);
-  const settings = notificationSettings(part);
+  const support = notificationSupport(part);
   const stop = watchNotifications(part, [source], null, () => undefined, vi.fn());
   await settle();
   await directory(fake, [sessionEntity(id, 1, needs)]);
-  settings.change({ badge: false });
+  writeSavedSetting("notify.badge", false);
   await settle();
   first.resolve(false);
   await settle();
-  expect(settings.get().badgeSupported).toBe(true);
-  settings.change({ badge: true });
+  expect(support.get().badgeSupported).toBe(true);
+  writeSavedSetting("notify.badge", true);
   await settle();
   stop();
   expect(part.setBadge.mock.calls).toEqual([[0], [1], [0], [1], [0]]);
   last.resolve(false);
   await settle();
-  expect(settings.get().badgeSupported).toBe(true);
+  expect(support.get().badgeSupported).toBe(true);
   source.close();
 });
 
@@ -734,39 +735,4 @@ test("a failed automation run is shown, and a click opens its run history", asyn
   });
   act(() => click(automationKey));
   expect(currentView(getHistory())).toEqual({ kind: "schedules", machine: "local", id: schedule });
-});
-
-const defaults = {
-  approval: "sound",
-  question: "sound",
-  finished: "quiet-away",
-  failed: "sound",
-  automation: "sound",
-  badge: true,
-};
-
-function load(value: string) {
-  localStorage.setItem(storageKey, value);
-  return notificationSettings(undefined).get().preferences;
-}
-
-test("only a supported saved version supplies settings, with a fallback per field and the automation switch kept", () => {
-  for (const value of ["{", "null", "[]", '{"approval":"off"}', '{"version":2,"badge":false}']) {
-    expect(load(value)).toEqual(defaults);
-  }
-  expect(
-    load(
-      JSON.stringify({
-        version: 1,
-        approval: "off",
-        question: "unknown",
-        failed: "quiet",
-        badge: "false",
-        future: "quiet",
-      }),
-    ),
-  ).toEqual({ ...defaults, approval: "off", failed: "quiet" });
-  expect(load(JSON.stringify({ version: 1, automation: "off" }))).toMatchObject({
-    automation: "off",
-  });
 });

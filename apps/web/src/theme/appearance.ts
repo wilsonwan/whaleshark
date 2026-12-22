@@ -1,10 +1,12 @@
+import { savedSettings } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
+import { readSavedSetting, watchSavedSettings } from "../saved-settings/store";
 
-export const modes = ["system", "light", "dark"] as const;
-export const fontPresets = ["geist", "inter", "system"] as const;
-export const uiScales = ["compact", "default", "comfortable"] as const;
-export const textSizes = ["small", "default", "large", "larger"] as const;
-export const codeFonts = ["match", "geist-mono", "jetbrains-mono", "system"] as const;
+export const modes = savedSettings.theme.values;
+export const fontPresets = savedSettings.font.values;
+export const uiScales = savedSettings.interfaceSize.values;
+export const textSizes = savedSettings.messageTextSize.values;
+export const codeFonts = savedSettings.codeFont.values;
 
 export type Mode = (typeof modes)[number];
 export type FontPreset = (typeof fontPresets)[number];
@@ -62,63 +64,15 @@ export const codeFontLabels: Record<CodeFont, string> = {
   system: "System",
 };
 
-export const defaultAppearance: Appearance = Object.freeze({
-  mode: "system",
-  font: "geist",
-  scale: "default",
-  messageSize: "default",
-  codeSize: "default",
-  codeFont: "match",
-});
-
-export const storageKey = "whaleshark.appearance";
-
-function pick<T extends string>(allowed: readonly T[], value: unknown, fallback: T): T {
-  return allowed.find((option) => option === value) ?? fallback;
-}
-
-/** Reads a stored value. Anything unknown or malformed falls back to the default for it. */
-export function parseAppearance(raw: string | null | undefined): Appearance {
-  let stored: unknown;
-  try {
-    stored = raw ? JSON.parse(raw) : undefined;
-  } catch {
-    stored = undefined;
-  }
-  const record: Record<string, unknown> =
-    typeof stored === "object" && stored !== null ? (stored as Record<string, unknown>) : {};
+function readAppearance(): Appearance {
   return {
-    mode: pick(modes, record.mode, defaultAppearance.mode),
-    font: pick(fontPresets, record.font, defaultAppearance.font),
-    scale: pick(uiScales, record.scale, defaultAppearance.scale),
-    messageSize: pick(textSizes, record.messageSize, defaultAppearance.messageSize),
-    codeSize: pick(textSizes, record.codeSize, defaultAppearance.codeSize),
-    codeFont: pick(codeFonts, record.codeFont, defaultAppearance.codeFont),
+    mode: readSavedSetting("theme"),
+    font: readSavedSetting("font"),
+    scale: readSavedSetting("interfaceSize"),
+    messageSize: readSavedSetting("messageTextSize"),
+    codeSize: readSavedSetting("codeTextSize"),
+    codeFont: readSavedSetting("codeFont"),
   };
-}
-
-function storage(): Storage | undefined {
-  try {
-    return globalThis.localStorage ?? undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-export function loadAppearance(): Appearance {
-  try {
-    return parseAppearance(storage()?.getItem(storageKey));
-  } catch {
-    return { ...defaultAppearance };
-  }
-}
-
-function save(appearance: Appearance) {
-  try {
-    storage()?.setItem(storageKey, JSON.stringify(appearance));
-  } catch {
-    return;
-  }
 }
 
 /** Writes the appearance to the document root. This is the only state it changes. */
@@ -134,28 +88,31 @@ export function applyAppearance(
   root.dataset.codeFont = appearance.codeFont;
 }
 
-let current: Appearance = { ...defaultAppearance };
+let current = readAppearance();
+let stopWatching: (() => void) | undefined;
 const listeners = new Set<() => void>();
 
-/** Restores the stored appearance. Call it once, before the first render. */
-export function initAppearance() {
-  current = loadAppearance();
+function refresh() {
+  current = readAppearance();
   applyAppearance(current);
+  for (const listener of listeners) listener();
+}
+
+/** Applies the saved appearance and follows its changes. Call it once, before the first render. */
+export function initAppearance() {
+  stopWatching?.();
+  stopWatching = watchSavedSettings(
+    ["theme", "font", "interfaceSize", "messageTextSize", "codeTextSize", "codeFont"],
+    refresh,
+  );
+  refresh();
 }
 
 export function getAppearance(): Appearance {
   return current;
 }
 
-export function setAppearance(change: Partial<Appearance>) {
-  const next = parseAppearance(JSON.stringify({ ...current, ...change }));
-  if (JSON.stringify(next) === JSON.stringify(current)) return;
-  current = next;
-  applyAppearance(current);
-  save(current);
-  for (const listener of listeners) listener();
-}
-
+/** Calls the listener after a change is on the document root. Returns a stop. */
 export function subscribeAppearance(listener: () => void) {
   listeners.add(listener);
   return () => {

@@ -1,3 +1,4 @@
+import "../jitless";
 import { createRoot } from "react-dom/client";
 import { initAppearance } from "../theme/appearance";
 import { GalleryApp } from "./GalleryApp";

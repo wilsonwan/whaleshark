@@ -1,24 +1,9 @@
 import { useSyncExternalStore } from "react";
-
-const key = "whaleshark.notes-read";
-const listeners = new Set<() => void>();
-
-function read() {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
+import { readSavedSetting, watchSavedSettings, writeSavedSetting } from "../saved-settings/store";
 
 /** Remembers that the notes of `version` were read. */
 export function markNotesRead(version: string) {
-  try {
-    localStorage.setItem(key, version);
-  } catch {
-    return;
-  }
-  for (const listen of listeners) listen();
+  writeSavedSetting("shown.notes", version);
 }
 
 /**
@@ -27,7 +12,7 @@ export function markNotesRead(version: string) {
  */
 export function notesUnread(version: string | undefined) {
   if (!version) return false;
-  const last = read();
+  const last = readSavedSetting("shown.notes");
   if (last === null) {
     markNotesRead(version);
     return false;
@@ -35,13 +20,8 @@ export function notesUnread(version: string | undefined) {
   return last !== version;
 }
 
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+const watch = (listener: () => void) => watchSavedSettings(["shown.notes"], listener);
 
 export function useNotesUnread(version: string | undefined) {
-  return useSyncExternalStore(subscribe, () => notesUnread(version));
+  return useSyncExternalStore(watch, () => notesUnread(version));
 }

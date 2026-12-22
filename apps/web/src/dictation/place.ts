@@ -1,8 +1,14 @@
-import { cloudProviders, type CloudProvider } from "@whaleshark/protocol";
+import type { CloudProvider } from "@whaleshark/protocol";
 import { createContext, useContext, useRef, useSyncExternalStore } from "react";
 import { localMachine } from "../desktop/server";
 import { useMachineName } from "../machines/name";
 import { useMachines, useMachinesStore } from "../machines/context";
+import {
+  readSavedSetting,
+  useSavedSetting,
+  watchSavedSettings,
+  writeSavedSetting,
+} from "../saved-settings/store";
 import { useSource, useSourceState } from "../sessions/data";
 import { unavailableLines } from "./display";
 import {
@@ -21,89 +27,36 @@ export interface SpeechUse {
   provider?: CloudProvider;
 }
 
-/** What this app chose: the connection dictation runs on, and how each connection does the work. */
-export interface SpeechChoices {
-  /** Null until the person chooses. */
-  machine: string | null;
-  uses: Readonly<Record<string, SpeechUse>>;
+const speechUse = (cloud: boolean, provider: CloudProvider | null): SpeechUse => ({
+  cloud,
+  ...(provider && { provider }),
+});
+
+export const readSpeechUse = (machine: string) =>
+  speechUse(
+    readSavedSetting("dictation.cloud", machine),
+    readSavedSetting("dictation.provider", machine),
+  );
+
+export function useSpeechUse(machine: string): SpeechUse {
+  const [cloud] = useSavedSetting("dictation.cloud", machine);
+  const [provider] = useSavedSetting("dictation.provider", machine);
+  return speechUse(cloud, provider);
 }
 
-const key = "whaleshark.speech";
-const listeners = new Set<() => void>();
-const none: SpeechChoices = { machine: null, uses: {} };
-let fallback: string | null = null;
-let last: { text: string | null; choices: SpeechChoices } = { text: null, choices: none };
-
-function stored(): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return fallback;
-  }
+export function chooseSpeechUse(machine: string, { cloud, provider }: SpeechUse) {
+  writeSavedSetting("dictation.cloud", cloud, machine);
+  if (provider) writeSavedSetting("dictation.provider", provider, machine);
 }
 
-const isProvider = (value: unknown): value is CloudProvider =>
-  cloudProviders.some((provider) => provider === value);
-
-function parse(text: string | null): SpeechChoices {
-  try {
-    const value: unknown = JSON.parse(text ?? "null");
-    if (typeof value !== "object" || value === null) return none;
-    const { machine, uses } = value as Record<string, unknown>;
-    const kept: Record<string, SpeechUse> = {};
-    if (typeof uses === "object" && uses !== null)
-      for (const [id, use] of Object.entries(uses)) {
-        if (typeof use !== "object" || use === null) continue;
-        const { cloud, provider } = use as Record<string, unknown>;
-        kept[id] = { cloud: cloud === true, ...(isProvider(provider) && { provider }) };
-      }
-    return { machine: typeof machine === "string" && machine ? machine : null, uses: kept };
-  } catch {
-    return none;
-  }
-}
-
-export function readSpeechChoices(): SpeechChoices {
-  const text = stored();
-  if (text !== last.text) last = { text, choices: parse(text) };
-  return last.choices;
-}
-
-function save(choices: SpeechChoices) {
-  const text = JSON.stringify(choices);
-  try {
-    localStorage.setItem(key, text);
-  } catch {
-    fallback = text;
-  }
-  for (const listener of listeners) listener();
-}
-
-export function chooseSpeechMachine(machine: string) {
-  save({ ...readSpeechChoices(), machine });
-}
-
-export function chooseSpeechUse(machine: string, use: SpeechUse) {
-  const choices = readSpeechChoices();
-  save({ ...choices, uses: { ...choices.uses, [machine]: use } });
-}
-
-/** Calls the listener after each change of the choices. Returns an unsubscribe. */
-export function watchSpeechChoice(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-export function useSpeechChoices() {
-  return useSyncExternalStore(watchSpeechChoice, readSpeechChoices, readSpeechChoices);
-}
+/** Calls the listener after each change of where and how speech becomes text. Returns a stop. */
+export const watchSpeechChoice = (listener: () => void) =>
+  watchSavedSettings(["dictation.computer", "dictation.cloud", "dictation.provider"], listener);
 
 /** The provider the cloud settings of a connection show: the one chosen there, else the first with a key. */
-export function shownProvider(use: SpeechUse | undefined, cloud: CloudSettings): CloudProvider {
+export function shownProvider(use: SpeechUse, cloud: CloudSettings): CloudProvider {
   return (
-    use?.provider ??
+    use.provider ??
     cloud.providers.find((entry) => entry.keySet)?.id ??
     cloud.providers[0]?.id ??
     "openai"
@@ -122,8 +75,8 @@ export function cloudReady(cloud: CloudSettings, provider: CloudProvider) {
 }
 
 /** The engine a connection uses: the chosen provider once it is ready, else the local model. */
-export function speechEngine(use: SpeechUse | undefined, cloud?: CloudSettings): SpeechEngine {
-  if (!use?.cloud || !cloud) return "local";
+export function speechEngine(use: SpeechUse, cloud?: CloudSettings): SpeechEngine {
+  if (!use.cloud || !cloud) return "local";
   const provider = shownProvider(use, cloud);
   return cloudReady(cloud, provider) ? provider : "local";
 }
@@ -219,10 +172,10 @@ export type SpeechTarget =
 
 /** The connection dictation runs on: the one chosen, else this computer when it can dictate, else null for each session's own. */
 export function speechMachine(
-  choices: SpeechChoices,
+  chosen: string | null,
   machines: readonly SpeechMachine[],
 ): string | null {
-  if (choices.machine !== null) return choices.machine;
+  if (chosen !== null) return chosen;
   const here = machines.find((machine) => machine.local);
   const status = here?.source?.state();
   return here && status && canChoose(status) ? here.id : null;
@@ -233,13 +186,13 @@ export function speechMachine(
  * dictate, and otherwise the session's own connection. It never moves elsewhere by itself.
  */
 export function speechTarget(
-  choices: SpeechChoices,
+  choice: string | null,
   machines: readonly SpeechMachine[],
   session: string,
   connect: (machine: string) => void,
 ): SpeechTarget {
-  const wanted = speechMachine(choices, machines) ?? session;
-  const chosen = choices.machine !== null;
+  const wanted = speechMachine(choice, machines) ?? session;
+  const chosen = choice !== null;
   const machine = machines.find((row) => row.id === wanted);
   if (!machine)
     return { ok: false, chosen, message: "The connection chosen for dictation is gone." };
@@ -269,7 +222,7 @@ export function speechTarget(
     machine: machine.id,
     name: machine.name,
     chosen,
-    ...(engines && { engine: speechEngine(choices.uses[machine.id], status.state.cloud) }),
+    ...(engines && { engine: speechEngine(readSpeechUse(machine.id), status.state.cloud) }),
   };
 }
 
@@ -283,7 +236,7 @@ export function useSpeechTarget(session: string): () => SpeechTarget {
   latest.current = { machines, session, store, known, source };
   return useRef(() => {
     const now = latest.current;
-    return speechTarget(readSpeechChoices(), now.machines, now.session, (id) => {
+    return speechTarget(readSavedSetting("dictation.computer"), now.machines, now.session, (id) => {
       if (!now.store) return now.source.retryConnection();
       if (now.known.find((machine) => machine.id === id)?.active === false)
         now.store.desktop.connect(id);

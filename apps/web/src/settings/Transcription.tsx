@@ -6,7 +6,7 @@ import {
   type ModelDownload,
 } from "@whaleshark/protocol";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { chooseSpeechUse, shownProvider, useSpeechChoices } from "../dictation/place";
+import { chooseSpeechUse, shownProvider, useSpeechUse } from "../dictation/place";
 import { useCloudActions } from "../dictation/cloud-actions";
 import { dictationMessage, downloadPercent, providerNames } from "../dictation/display";
 import { useDictationSource, type CloudSettings } from "../dictation/source";
@@ -381,10 +381,10 @@ export function Transcription({
   machineId: string;
 }) {
   const source = useDictationSource();
-  const { uses } = useSpeechChoices();
+  const use = useSpeechUse(machineId);
   const [prompt, setPrompt] = useState<Prompt & { opener: HTMLElement | null }>();
   const { run, clearFailure } = useCloudActions();
-  const shown = shownProvider(uses[machineId], cloud);
+  const shown = shownProvider(use, cloud);
   const entry = cloud.providers.find((item) => item.id === shown);
   const showing = cloud.providers.find((item) => item.id === prompt?.provider);
 

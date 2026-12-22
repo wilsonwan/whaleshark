@@ -1,11 +1,11 @@
 import { Monitor, Moon, Sun } from "lucide-react";
 import type { ReactNode } from "react";
+import { writeSavedSetting } from "../saved-settings/store";
 import {
   fontPresetLabels,
   fontPresets,
   modeLabels,
   modes,
-  setAppearance,
   uiScaleLabels,
   uiScales,
   useAppearance,
@@ -74,7 +74,7 @@ function AppearanceControls() {
           aria-labelledby="appearance-mode"
           options={modeOptions}
           value={appearance.mode}
-          onValueChange={(mode) => setAppearance({ mode })}
+          onValueChange={(mode) => writeSavedSetting("theme", mode)}
         />
       </Control>
       <Control label="Font" id="appearance-font">
@@ -83,7 +83,7 @@ function AppearanceControls() {
           className="w-52"
           items={fontPresets.map((font) => ({ value: font, label: fontPresetLabels[font] }))}
           value={appearance.font}
-          onValueChange={(font) => setAppearance({ font })}
+          onValueChange={(font) => writeSavedSetting("font", font)}
         />
       </Control>
       <Control label="UI scale" id="appearance-scale">
@@ -91,7 +91,7 @@ function AppearanceControls() {
           aria-labelledby="appearance-scale"
           options={uiScales.map((scale) => ({ value: scale, label: uiScaleLabels[scale] }))}
           value={appearance.scale}
-          onValueChange={(scale) => setAppearance({ scale })}
+          onValueChange={(scale) => writeSavedSetting("interfaceSize", scale)}
         />
       </Control>
     </div>

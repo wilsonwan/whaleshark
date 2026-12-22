@@ -6,8 +6,9 @@ import {
   type Params,
 } from "@whaleshark/protocol";
 import { appFailures, type Failure } from "../sessions/project-actions";
-import { loadMicrophone, type Microphone } from "./microphone";
+import type { Microphone } from "./microphone";
 import type { DictationEvent, DictationSource } from "./source";
+import { readSavedSetting } from "../saved-settings/store";
 
 export interface Recording {
   finish: () => void;
@@ -207,7 +208,7 @@ export function record(source: DictationSource, capture: Capture): Recording {
   async function start() {
     try {
       const release = await (capture.microphone ?? source.microphone).start(
-        loadMicrophone(),
+        readSavedSetting("dictation.microphone"),
         chunk,
         () => finish(stopped),
         abort.signal,

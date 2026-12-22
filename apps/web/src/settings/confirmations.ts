@@ -1,5 +1,4 @@
-import { useSyncExternalStore } from "react";
-import { storedChoice } from "../ui/stored-choice";
+import { readSavedSetting } from "../saved-settings/store";
 
 export const confirmations = {
   archive: {
@@ -22,23 +21,7 @@ export const confirmations = {
 
 export type Confirmation = keyof typeof confirmations;
 
-const choices = Object.fromEntries(
-  Object.keys(confirmations).map((key) => [
-    key,
-    storedChoice(`whaleshark.confirm.${key}`, ["on", "off"]),
-  ]),
-) as Record<Confirmation, ReturnType<typeof storedChoice<"on" | "off">>>;
-
-/** Whether to ask before this action, as set in this browser. On until turned off. */
+/** Whether to ask before this action. */
 export function asksFirst(confirmation: Confirmation) {
-  return choices[confirmation].read() === "on";
-}
-
-export function useAsksFirst(confirmation: Confirmation) {
-  const choice = choices[confirmation];
-  return useSyncExternalStore(choice.subscribe, choice.read) === "on";
-}
-
-export function setAsksFirst(confirmation: Confirmation, ask: boolean) {
-  choices[confirmation].set(ask ? "on" : "off");
+  return readSavedSetting(`ask.${confirmation}`);
 }

@@ -1,22 +1,21 @@
-import {
-  changeConversationSettings,
-  pauses,
-  useConversationSettings,
-} from "../conversation/settings";
+import { savedSettings } from "@whaleshark/protocol";
+import { useSavedSetting } from "../saved-settings/store";
 import { Select, type SelectItem } from "../ui/Select";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 
-const pauseItems: SelectItem<string>[] = pauses.map((ms) => ({
+const pauses = savedSettings["conversation.pause"];
+const pauseItems: SelectItem<string>[] = pauses.values.map((ms) => ({
   value: String(ms),
   label: `${(ms / 1000).toLocaleString("en", { minimumFractionDigits: 1 })} seconds`,
 }));
-const readItems: SelectItem<string>[] = [
+const readItems = [
   { value: "full", label: "In full" },
   { value: "first", label: "Only the first part" },
-];
+] as const;
 
 export function ConversationPage() {
-  const settings = useConversationSettings();
+  const [pause, setPause] = useSavedSetting("conversation.pause");
+  const [read, setRead] = useSavedSetting("conversation.read");
   return (
     <SettingsPageBody>
       <p className="text-muted">
@@ -30,8 +29,8 @@ export function ConversationPage() {
             <Select
               aria-labelledby={id}
               items={pauseItems}
-              value={String(settings.pauseMs)}
-              onValueChange={(value) => changeConversationSettings({ pauseMs: Number(value) })}
+              value={String(pause)}
+              onValueChange={(value) => setPause(pauses.read(Number(value)) ?? pauses.initial)}
               className="w-40"
             />
           )}
@@ -43,10 +42,8 @@ export function ConversationPage() {
             <Select
               aria-labelledby={id}
               items={readItems}
-              value={settings.read}
-              onValueChange={(value) =>
-                changeConversationSettings({ read: value === "first" ? "first" : "full" })
-              }
+              value={read}
+              onValueChange={setRead}
               className="w-48"
             />
           )}

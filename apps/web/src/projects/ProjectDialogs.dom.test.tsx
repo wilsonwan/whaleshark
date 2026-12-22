@@ -1,3 +1,4 @@
+import { writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ProjectRemoval } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
@@ -12,7 +13,6 @@ import {
 } from "../sessions/mock-folders";
 import type { ConnectionStatus } from "../sessions/data";
 import { ok } from "../sessions/project-actions";
-import { setSidebarGrouping } from "../sessions/sidebar-grouping";
 import { renderApp } from "../test/app";
 import { connectedState } from "../test/server";
 import { closeAddProject, openSettings } from "../shell/overlays";
@@ -497,11 +497,11 @@ describe("removing a project", () => {
     return screen.findByRole("dialog", { name: 'Remove "Alpha"?' });
   }
 
-  afterEach(() => act(() => setSidebarGrouping("none")));
+  afterEach(() => act(() => writeSavedSetting("sidebar.grouping", "none")));
 
   test("the Projects page offers it and lists what goes, Cancel keeps it, and removing from the sidebar heading closes the open session with a notice", async () => {
     const { user, remove } = start();
-    act(() => setSidebarGrouping("project"));
+    act(() => writeSavedSetting("sidebar.grouping", "project"));
     await user.click(await screen.findByRole("button", { name: /^Alpha work/ }));
     let dialog = await openFromSettings(user);
     expect(within(dialog).getByText(/The project folder on disk is not changed/).textContent).toBe(

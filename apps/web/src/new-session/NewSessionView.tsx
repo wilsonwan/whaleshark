@@ -20,7 +20,6 @@ import { openAddProject } from "../shell/overlays";
 import { activeRecording, dictate, micBusy } from "../composer/dictate";
 import { DeafNotice } from "../composer/DeafNotice";
 import { recordClip, stopRecording, turnIntoText } from "../composer/recording";
-import { sendsRecordings, useSendRecordings } from "../dictation/send-recordings";
 import { DictationBar } from "../composer/DictationBar";
 import { useDictationSource } from "../dictation/source";
 import { dictationShortcut } from "../dictation/display";
@@ -55,6 +54,7 @@ import { newSessionKey, remember, useMemory } from "./memory";
 import { carriedText, pickedMode, startingChoice, useModelsOf, usePreset } from "./starting";
 import { useWorktreeChoice } from "./WorktreeChoice";
 import { chooseTarget, startNewSession } from "./start";
+import { readSavedSetting, useSavedSetting } from "../saved-settings/store";
 
 function Shortcut({ commandId }: { commandId: string }) {
   const command = commandById(commandId);
@@ -471,7 +471,8 @@ function NewDictation({
   hears: boolean;
   disabled: boolean;
 }) {
-  const recordsAsIs = useSendRecordings() && hears;
+  const [sendsRecordings] = useSavedSetting("dictation.sendRecordings");
+  const recordsAsIs = sendsRecordings && hears;
   const hearing = useRef(hears);
   hearing.current = hears;
   const voice = useDictationSource();
@@ -485,7 +486,8 @@ function NewDictation({
       held,
       () => {
         if (!ready(source.getConnection())) return;
-        if (sendsRecordings() && hearing.current) return recordClip(draft, voice, source);
+        if (readSavedSetting("dictation.sendRecordings") && hearing.current)
+          return recordClip(draft, voice, source);
         if (!field.current) return;
         field.current.focus();
         dictate(draft, speech(), voice, source, newSessionKey, field.current, { project, agent });

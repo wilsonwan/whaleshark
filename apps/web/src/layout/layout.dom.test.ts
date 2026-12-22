@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { setWindowSize } from "../test/app";
 import {
   defaultLayout,
@@ -25,7 +26,7 @@ afterEach(() => {
 });
 
 describe("stored layout", () => {
-  test("restores stored values", () => {
+  test("restores stored panes and saved sizes", () => {
     const layout = {
       sidebar: false,
       tools: true,
@@ -35,7 +36,11 @@ describe("stored layout", () => {
       bottomHeight: 300,
       drawer: "archived",
     };
-    localStorage.setItem(layoutStorageKey, JSON.stringify(layout));
+    const { sidebarWidth, toolsWidth, bottomHeight, ...panes } = layout;
+    localStorage.setItem(layoutStorageKey, JSON.stringify(panes));
+    writeSavedSetting("sidebar.width", sidebarWidth);
+    writeSavedSetting("tools.width", toolsWidth);
+    writeSavedSetting("bottom.height", bottomHeight);
     initLayout();
     expect(getLayout().state).toEqual(layout);
   });
@@ -76,9 +81,24 @@ describe("stored layout", () => {
     setToolsWidth(500, { persist: false });
     setToolsWidth(520, { persist: false });
     expect(getLayout().state.toolsWidth).toBe(520);
-    expect(stored()).toBeNull();
+    expect(readSavedSetting("tools.width")).toBe(680);
     setToolsWidth(540);
-    expect(stored()).toMatchObject({ toolsWidth: 540 });
+    expect(readSavedSetting("tools.width")).toBe(540);
+  });
+
+  test("follows a size changed in another window, and keeps its own panes", () => {
+    initLayout();
+    toggleTools();
+    localStorage.setItem("whaleshark.setting.tools.width", '{"value":555}');
+    window.dispatchEvent(new StorageEvent("storage", { key: "whaleshark.setting.tools.width" }));
+    expect(getLayout().state).toMatchObject({ tools: true, toolsWidth: 555 });
+  });
+
+  test("keeps the sizes an earlier version stored under its key", () => {
+    localStorage.setItem(layoutStorageKey, JSON.stringify({ sidebar: true, toolsWidth: 500 }));
+    initLayout();
+    toggleSidebar();
+    expect(stored()).toMatchObject({ sidebar: false, toolsWidth: 500 });
   });
 
   test("a window too narrow at start for both the sidebar and the tools pane starts without the sidebar", () => {

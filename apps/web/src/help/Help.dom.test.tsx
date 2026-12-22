@@ -1,3 +1,4 @@
+import { writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { renderApp } from "../test/app";
@@ -30,7 +31,7 @@ test("Ctrl+/ opens the shortcuts sheet from anywhere, its search finds the termi
 });
 
 test("after an update the help icon has a dot and What's new is marked New until it is opened", async () => {
-  localStorage.setItem("whaleshark.notes-read", "1.0.0");
+  writeSavedSetting("shown.notes", "1.0.0");
   const { user } = renderApp({ desktop: { app: { version: "1.1.0" } } });
   await user.click(button("Help, new release notes"));
   const item = await screen.findByRole("menuitem", { name: /What's new/ });

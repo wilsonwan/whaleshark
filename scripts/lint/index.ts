@@ -3,6 +3,7 @@ import polling from "./polling.ts";
 import clockAssertion from "./clock-assertion.ts";
 import realSleep from "./real-sleep.ts";
 import droppedError from "./dropped-error.ts";
+import savedSettings from "./saved-settings.ts";
 import suppressionReason from "./suppression-reason.ts";
 import { definePlugin } from "vite-plus/lint/plugins";
 import cleanBeforeCut from "./clean-before-cut.ts";
@@ -17,6 +18,7 @@ export default definePlugin({
     "clock-assertion": clockAssertion,
     "real-sleep": realSleep,
     "dropped-error": droppedError,
+    "saved-settings": savedSettings,
     "suppression-reason": suppressionReason,
   },
 });

@@ -1,3 +1,4 @@
+import { writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, within, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { currentView, getHistory, goBack } from "../history/history";
@@ -9,7 +10,6 @@ import { modeButton, openModes, openPicker } from "../test/composer-picker";
 import { approvalRequest, questionRequest, secretRequest, trustRequest } from "../test/requests";
 import { needing, openItem, project, session, T0, minute, useFakeClock } from "../test/sessions";
 import { failed } from "./project-actions";
-import { setAsksFirst } from "../settings/confirmations";
 import { placeNative } from "../shell/place-native";
 import { commandById } from "../commands/registry";
 import { restoreRealTimers } from "../test/timers";
@@ -257,7 +257,7 @@ test("archive confirms known descendants and leaves a busy tree intact", async (
 });
 
 test("archive takes subagents along without asking when asking first is turned off", async () => {
-  setAsksFirst("archive", false);
+  writeSavedSetting("ask.archive", false);
   const { source, user } = startApp({ sessions: [session("a"), child] });
   const archive = vi.spyOn(source, "archive");
   fireEvent.contextMenu(row("a"));

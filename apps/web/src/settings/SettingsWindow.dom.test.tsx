@@ -1,3 +1,4 @@
+import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { settingsEntityId, type Entity } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
@@ -15,7 +16,6 @@ import {
 import { renderApp } from "../test/app";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { connectedState, fakeServer, result } from "../test/server";
-import { setAppearance } from "../theme/appearance";
 import { asksFirst } from "./confirmations";
 import { findSettings, settingsItems } from "./search";
 import { restoreRealTimers } from "../test/timers";
@@ -205,7 +205,7 @@ describe("General page", () => {
     expect(root.dataset.mode).toBe("dark");
     await user.click(within(mode).getByRole("button", { name: "Light" }));
     expect(root.dataset.mode).toBe("light");
-    act(() => setAppearance({ mode: "dark" }));
+    act(() => writeSavedSetting("theme", "dark"));
     expect(modePressed("Dark")).toBe("true");
     expect(modePressed("Light")).toBe("false");
     const scale = within(dialog).getByRole("combobox", { name: "UI scale" });
@@ -318,7 +318,6 @@ describe("About page", () => {
 });
 
 describe("Notifications page", () => {
-  const key = "whaleshark.notifications";
   const kinds = ["Approval", "Question", "Finished", "Failed"];
   const sound = "Alert with sound";
   const away = "Alert when the window is not focused";
@@ -348,7 +347,7 @@ describe("Notifications page", () => {
     expect(kinds.map((kind) => select(kind).textContent)).toEqual([sound, sound, away, sound]);
     expect(badge().getAttribute("aria-checked")).toBe("true");
     expect(automation().getAttribute("aria-checked")).toBe("true");
-    expect(localStorage.getItem(key)).toBeNull();
+    expect(Object.keys(localStorage).filter((key) => key.includes("notify"))).toEqual([]);
     const changed = ["Alert", away, sound, "Off"];
     for (const [index, kind] of kinds.entries()) {
       await user.click(select(kind));
@@ -362,7 +361,7 @@ describe("Notifications page", () => {
     }
     await user.click(badge());
     await user.click(automation());
-    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ automation: "off" });
+    expect(readSavedSetting("notify.automation")).toBe("off");
     unmount();
     await page();
     expect(kinds.map((kind) => select(kind).textContent)).toEqual(changed);
@@ -371,16 +370,8 @@ describe("Notifications page", () => {
   });
 
   test("Tab reaches every control and Enter sends one test with focus and all kinds off", async () => {
-    localStorage.setItem(
-      key,
-      JSON.stringify({
-        version: 1,
-        approval: "off",
-        question: "off",
-        finished: "off",
-        failed: "off",
-      }),
-    );
+    for (const kind of ["approval", "question", "finished", "failed"] as const)
+      writeSavedSetting(`notify.${kind}`, "off");
     const { user, notifications } = await page();
     const dialog = screen.getByRole("dialog", { name: "Notifications" });
     for (const text of [
@@ -426,13 +417,10 @@ describe("Notifications page", () => {
     expect(badge().getAttribute("aria-checked")).toBe("false");
     disabledDelivery();
     unsupported.unmount();
-    const newer = JSON.stringify({ version: 2, approval: "off" });
-    localStorage.setItem(key, newer);
     await page(true, false);
     expect(screen.queryByRole("switch", { name: badgeName })).toBeNull();
     expect(select("Approval").textContent).toBe(sound);
     expect(send().matches(":disabled")).toBe(false);
-    expect(localStorage.getItem(key)).toBe(newer);
   });
 });
 

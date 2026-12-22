@@ -1,3 +1,4 @@
+import { writeSavedSetting } from "../saved-settings/store";
 import { FitAddon } from "@xterm/addon-fit";
 import { connectedState, fakeServer, result } from "../test/server";
 import type { ConnectionStatus } from "../sessions/data";
@@ -13,7 +14,6 @@ import { createMockTerminalSource } from "./mock-source";
 import { getLayout, layoutStorageKey } from "../layout/layout";
 import { commandById, runCommand } from "../commands/registry";
 import { getOverlays } from "../shell/overlays";
-import { setAsksFirst } from "../settings/confirmations";
 import { restoreRealTimers } from "../test/timers";
 
 beforeEach(() => {
@@ -101,7 +101,7 @@ test("explicit open starts once, attaches, keeps shell keys, passes app shortcut
   expect(getLayout().state.bottom).toBe(true);
   await user.click(within(dialog).getByText("Close"));
   await waitFor(() => expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull());
-  setAsksFirst("closeTerminal", false);
+  writeSavedSetting("ask.closeTerminal", false);
   await user.click(button("New terminal"));
   await ready();
   fireEvent.keyDown(input(), { key: "b", ctrlKey: true, altKey: true });

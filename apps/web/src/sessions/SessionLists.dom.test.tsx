@@ -1,3 +1,4 @@
+import { writeSavedSetting } from "../saved-settings/store";
 import claude from "@lobehub/icons-static-svg/icons/claude-color.svg";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
@@ -12,8 +13,6 @@ import { linkIssue, rememberIssue } from "./issue-link";
 import { createMockSource, mockArchivedPageSize, type MockOptions } from "./mock";
 import type { Session } from "./model";
 import type { Failure } from "./project-actions";
-import { setRowIcon } from "./row-icon";
-import { setSidebarGrouping } from "./sidebar-grouping";
 import { restoreRealTimers } from "../test/timers";
 
 const projects = [project("p1", "whaleshark"), project("p2", "api-gateway")];
@@ -511,22 +510,22 @@ describe("session cards", () => {
       linkIssue("p1", "plain", 97);
     });
     expect(within(card("Restore")).getByTitle("Issue #97 · open")).toBeTruthy();
-    act(() => setSidebarGrouping("project"));
+    act(() => writeSavedSetting("sidebar.grouping", "project"));
     expect(within(list).getByText("Pinned")).toBeTruthy();
-    act(() => setSidebarGrouping("none"));
+    act(() => writeSavedSetting("sidebar.grouping", "none"));
     const icons = () => {
       const row = card("Pinned work");
       return [row.querySelector("[data-project-icon]"), row.querySelector("[data-agent]")];
     };
     const named = card("Pinned work").getAttribute("aria-label");
     expect(icons().map(Boolean)).toEqual([true, false]);
-    act(() => setRowIcon("agent"));
+    act(() => writeSavedSetting("sidebar.icon", "agent"));
     expect(icons().map(Boolean)).toEqual([false, true]);
     expect(icons()[1]?.querySelector("img")?.getAttribute("src")).toBe(claude);
     expect(card("Pinned work").textContent).toContain("whaleshark");
     expect(card("Pinned work").querySelector("[data-pinned]")).toBeTruthy();
     expect(card("Pinned work").getAttribute("aria-label")).toBe(named);
-    act(() => setRowIcon("project"));
+    act(() => writeSavedSetting("sidebar.icon", "project"));
     expect(icons().map(Boolean)).toEqual([true, false]);
   });
   test("session card actions snooze and archive without opening the session", async () => {

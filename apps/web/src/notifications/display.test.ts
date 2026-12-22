@@ -1,6 +1,9 @@
 import { expect, test, vi } from "vite-plus/test";
 import * as paths from "../git/paths";
-import { automationLines, defaults, display, lines } from "./display";
+import { automationLines, display, lines } from "./display";
+import { notificationChoices } from "./settings";
+
+const defaults = notificationChoices();
 
 const base = { id: "a", session: "b", at: 0 };
 const request = (kind: string) => ({
@@ -31,7 +34,7 @@ test.each([
 ] as const)(
   "display with native focus, including child views (case %#)",
   (item, focus, open, first, expected) => {
-    expect(display(item, focus, open, first)).toEqual(expected);
+    expect(display(item, focus, open, first, defaults)).toEqual(expected);
   },
 );
 
@@ -79,12 +82,12 @@ test("a failed automation run is shown unless switched off, and not on first con
     request: null,
     at: 0,
   };
-  expect(display(automation, true, false, false)).toEqual({
+  expect(display(automation, true, false, false, defaults)).toEqual({
     words: "Automation failed",
     silent: false,
     urgency: "low",
   });
-  expect(display(automation, false, false, true)).toBeUndefined();
+  expect(display(automation, false, false, true, defaults)).toBeUndefined();
   expect(
     display(automation, false, false, false, { ...defaults, automation: "off" }),
   ).toBeUndefined();

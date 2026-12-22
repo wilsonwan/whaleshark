@@ -12,7 +12,6 @@ import {
 import { currentView, useHistory } from "../history/history";
 import { toggleDrawer, useLayout, type Drawer } from "../layout/layout";
 import { ProjectBranch } from "./ProjectBranch";
-import { useSidebarGrouping } from "./sidebar-grouping";
 import { ready } from "./merged-source";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
@@ -42,6 +41,7 @@ import { SelectionBar, SelectionMenuItems } from "./SelectionActions";
 import { forwarding, levelIndent, ListedRow, type RowHandlers, type RowList } from "./ListedRow";
 import { asksFirst } from "../settings/confirmations";
 import { provideOpenSessionActions } from "./open-actions";
+import { useSavedSetting } from "../saved-settings/store";
 
 const minute = 60_000;
 
@@ -278,7 +278,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const shownDrawer =
     layout.drawer !== null && drawers.includes(layout.drawer) ? layout.drawer : null;
   const [expanded, setExpanded] = useState(new Set<string>());
-  const grouping = useSidebarGrouping();
+  const [grouping] = useSavedSetting("sidebar.grouping");
   const listed = useMemo(
     () => [...arranged.sessions, ...arranged["needs-you"]].sort(orders.sessions),
     [arranged],

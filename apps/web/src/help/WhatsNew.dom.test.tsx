@@ -1,3 +1,4 @@
+import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { openSettings } from "../shell/overlays";
@@ -105,7 +106,7 @@ test("a development build, empty notes and a plain browser each say why there is
 });
 
 test("opened from About it lies over Settings, marks the notes read, and Escape goes back to its button", async () => {
-  localStorage.setItem("whaleshark.notes-read", "1.0.0");
+  writeSavedSetting("shown.notes", "1.0.0");
   read.mockResolvedValue({ notes: "Hello" });
   const { user } = renderApp({ desktop });
   act(() => openSettings("about", "What's new"));
@@ -113,7 +114,7 @@ test("opened from About it lies over Settings, marks the notes read, and Escape 
   const row = within(about.querySelector<HTMLElement>('[data-setting-name="What\'s new"]')!);
   await user.click(row.getByRole("button", { name: "Open" }));
   await (await shown()).findByText("Hello");
-  expect(localStorage.getItem("whaleshark.notes-read")).toBe("1.2.3");
+  expect(readSavedSetting("shown.notes")).toBe("1.2.3");
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog", { name: /^What's new/ })).toBeNull());
   expect(screen.getByRole("dialog", { name: "About" })).toBeTruthy();
