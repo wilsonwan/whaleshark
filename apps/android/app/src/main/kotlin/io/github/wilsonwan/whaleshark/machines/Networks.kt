@@ -34,7 +34,8 @@ internal class DefaultNetworkWatcher(
     private val connectivity: ConnectivityManager,
     changed: () -> Unit,
 ) : AutoCloseable {
-    private val changes = DefaultNetworkChanges<Network>(connectivity.activeNetwork != null, changed)
+    private val changes =
+        DefaultNetworkChanges<Network>(connectivity.activeNetwork != null, changed)
     private val callback =
         object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) = changes.available(network)
