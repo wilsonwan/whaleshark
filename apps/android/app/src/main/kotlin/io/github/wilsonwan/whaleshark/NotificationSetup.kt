@@ -140,6 +140,15 @@ internal fun NotificationScreen(
             Action("Notification settings", "notification-settings") {
                 open(SettingsPage.Notifications)
             }
+            if (!initial)
+                SwitchRow(
+                    "Show what is asked",
+                    "notification-asks",
+                    saved.asks,
+                    "A notification shows the question, the command or how the answer starts. App lock hides them too. What the lock screen shows follows your phone's settings.",
+                ) { on ->
+                    watch.updateSetup { copy(asks = on) }
+                }
             Text("2. Background use", style = MaterialTheme.typography.titleMedium)
             Text(
                 "Without this, Android may cut the connection while the phone is idle, and notifications come late or not at all."

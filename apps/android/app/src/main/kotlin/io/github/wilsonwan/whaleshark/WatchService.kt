@@ -57,9 +57,12 @@ internal class WatchOwner(
         ContextCompat.startForegroundService(app, Intent(app, WatchService::class.java))
     },
 ) {
-    val notices = Notices(app) { app.lock.hidesText }
+    val notices = Notices(app, { asks }) { app.lock.hidesText }
     val opening = MutableStateFlow<Opening?>(null)
     val explain = MutableStateFlow(false)
+    private val asks
+        get() = setup?.asks ?: true
+
     private val machines = app.shell.machines
     private val lock = app.lock
     private val links = mutableMapOf<String, Link>()
@@ -108,6 +111,11 @@ internal class WatchOwner(
         if (next == setup) return
         setup = next
         scope.launch(io) { files.await().save(next) }
+        refresh()
+    }
+
+    private fun shownName(name: String) = name.takeIf {
+        !asks || links.values.count { it.stream.state.value != MachineState.Idle } > 1
     }
 
     fun acknowledge(event: Refusal) {
@@ -168,7 +176,7 @@ internal class WatchOwner(
                     own.launch {
                         book.learnName(n.subject.id)?.let { notices.named(id, n.subject.id, it) }
                     }
-                notices.show(id, connection.name, directory, n, mode, onScreen, name)
+                notices.show(id, shownName(connection.name), directory, n, mode, onScreen, name)
             }
 
         fun observe() {

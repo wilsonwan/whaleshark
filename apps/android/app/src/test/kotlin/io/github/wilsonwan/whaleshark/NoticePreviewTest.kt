@@ -48,23 +48,32 @@ class NoticePreviewTest {
 
     @Test
     fun exportedExamplesUseTheirOwnSubjectsAndNeverOfferTrustOrOptions() {
+        val shown = mutableListOf<String>()
         for (seq in listOf(32, 37, 39)) {
             val request = details(seq) as RequestDetails.Approval
             val preview = request.noticePreview()
-            assertEquals(request.title, preview.short)
+            shown += preview.short
             assertEquals(request.choices.first { !it.allows }.id, preview.buttons.last().choice)
             assertEquals(if (seq == 37) 1 else 2, preview.buttons.size)
         }
+        assertEquals(
+            listOf("Run: pnpm test", "Edit: src/folders.ts and 1 more", "Use lookup_issue"),
+            shown,
+        )
         val trust = details(54) as RequestDetails.Trust
         assertEquals(
-            NoticePreview("Trust this folder?", "hidden character U+202E", emptyList()),
+            NoticePreview(
+                "Trust this folder: hidden character U+202E",
+                "hidden character U+202E",
+                emptyList(),
+            ),
             trust.copy(folder = "\u202e").noticePreview(),
         )
         val questions = details(44) as RequestDetails.Questions
         assertTrue(questions.noticePreview().buttons.isEmpty())
         val first = questions.questions.first().copy(text = whale.repeat(1000))
         val multiple = questions.copy(questions = listOf(first, first)).noticePreview()
-        assertTrue(multiple.expanded.endsWith("…\nand 1 more questions"))
+        assertTrue(multiple.expanded.endsWith("…\nand 1 more"))
         assertEquals(1000, multiple.expanded.codePointCount(0, multiple.expanded.length))
         fun single(q: Question) = RequestDetails.Questions(listOf(q)).noticePreview().buttons
         assertTrue(
@@ -80,7 +89,7 @@ class NoticePreviewTest {
     fun completeSubjectAndDistinctFirstAllowingLabelAreRequired() {
         val command = ApprovalSubject.Command(whale.repeat(1000))
         val full = preview(command, whale.repeat(30))
-        assertEquals(whale.repeat(200), full.short)
+        assertEquals("Run: " + whale.repeat(134) + "…", full.short)
         assertEquals(command.command, full.expanded)
         assertEquals(both, full.ids())
         assertEquals(listOf("Allow " + whale.repeat(30), "Deny No"), full.buttons.map { it.label })
@@ -130,6 +139,7 @@ class NoticePreviewTest {
                         if (n + omitted > 5) "\n…" else "",
                     edit.expanded,
                 )
+                assertEquals("Edit: file1 and ${n - 1 + omitted} more", edit.short)
             }
         }
     }
@@ -174,11 +184,40 @@ class NoticePreviewTest {
     }
 
     @Test
-    fun secretNotificationsShowOnlyTheGenericWordsWithoutActions() {
+    fun secretNotificationsShowTheLabelAloneWithoutActions() {
         val details = RequestDetails.Secret("Test label", "Test reason")
         assertEquals(
-            NoticePreview("Needs you: Secret", "Needs you: Secret", emptyList()),
+            NoticePreview("Needs a secret: Test label", "Needs a secret: Test label", emptyList()),
             details.noticePreview(),
         )
+    }
+
+    @Test
+    fun aKeyIsHiddenAndLeavesAllowToThePanel() {
+        val key = "ghp_" + "a1B2".repeat(9)
+        val command = preview(ApprovalSubject.Command("push $key"))
+        assertEquals("Run: push ghp_••••••••a1B2", command.short)
+        assertEquals("push ghp_••••••••a1B2", command.expanded)
+        assertEquals(onlyDeny, command.ids())
+        val question = Question("Is $key right?", null, emptyList(), false, true)
+        val asked = RequestDetails.Questions(listOf(question, question, question)).noticePreview()
+        assertEquals("Is ghp_••••••••a1B2 right? and 2 more", asked.short)
+        assertEquals("Is ghp_••••••••a1B2 right?\nand 2 more", asked.expanded)
+    }
+
+    @Test
+    fun aDeletionAndAToolSayWhatTheyAre() {
+        val gone = FileChange(ChangeKind.DELETED, "old", null, false, null, 0)
+        assertEquals("Delete: old", preview(Tool.Edit(listOf(gone), 0)).short)
+        assertEquals("Edit: old and 1 more", preview(Tool.Edit(listOf(gone), 1)).short)
+        val tool =
+            RequestDetails.Approval(
+                "Use a tool",
+                null,
+                ApprovalSubject.ToolCall("lookup", "input"),
+                listOf(allow, deny),
+            )
+        assertEquals("Use a tool (lookup)", tool.noticePreview().short)
+        assertEquals("lookup", tool.copy(title = "lookup").noticePreview().short)
     }
 }
