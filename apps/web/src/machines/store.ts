@@ -1,5 +1,6 @@
 import type { DesktopBrowser } from "../browser/desktop";
 import { closeMachineDrafts, deleteMachineDrafts } from "../composer/drafts";
+import { followServerIds } from "./computer";
 import type { DesktopMachines, MachineSummary } from "./interface";
 
 export interface MachinesState {
@@ -22,6 +23,7 @@ export function createMachinesStore(desktop: DesktopMachines): MachinesStore {
   const listeners = new Set<() => void>();
   const set = (change: Partial<MachinesState>) => {
     if (change.machines) {
+      followServerIds(state.machines, change.machines);
       for (const { id, route, active } of state.machines) {
         const next = change.machines.find((row) => row.id === id);
         if (!next) deleteMachineDrafts(id);

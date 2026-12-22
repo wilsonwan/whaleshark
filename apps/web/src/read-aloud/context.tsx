@@ -4,7 +4,8 @@ import type { ReadAloudSource } from "./source";
 
 export interface ReadAloudTools {
   player: Player;
-  sourceFor: (machine: string) => ReadAloudSource | undefined;
+  /** By the name `readAloud.from` gives the computer. */
+  sourceFor: (computer: string) => ReadAloudSource | undefined;
 }
 
 const ReadAloudContext = createContext<ReadAloudTools | null>(null);

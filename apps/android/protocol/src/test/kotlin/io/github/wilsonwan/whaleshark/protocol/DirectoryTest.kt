@@ -107,8 +107,14 @@ class DirectoryTest {
                 .single()
                 .data,
         )
+        val id = "11111111-1111-4111-8111-111111111111"
+        assertEquals(
+            EntityData.Machine("Studio", serverId = id),
+            read(data(""","serverId":"$id"""")).getOrThrow().single().data,
+        )
         for (bad in
             listOf(
+                ""","serverId":"local" """,
                 ""","hostName":"" """,
                 ""","detectedIcon":"" """,
                 ""","icon":"${"a".repeat(33)}" """,

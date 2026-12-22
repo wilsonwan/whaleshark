@@ -67,6 +67,7 @@ describe("the machines file", () => {
       port: 65535,
       identityFile: "/" + "k".repeat(1023),
       connectAtStart: false,
+      serverId: "11111111-1111-4111-8111-111111111111",
     });
     const data = {
       machines: Array.from({ length: 32 }, (_, index) => ({
@@ -74,6 +75,7 @@ describe("the machines file", () => {
         name: `${index}`.padStart(2, "0") + "𝔸".repeat(62),
       })),
       chosen: "local",
+      localServerId: "11111111-1111-4111-8111-111111111111",
     };
     expect(Buffer.byteLength(serializeStore(data))).toBeLessThan(maxStoreBytes);
     store().write(data);
@@ -93,6 +95,17 @@ describe("the machines file", () => {
     const entry = { ...machine(1), icon: "toaster" };
     writeFileSync(join(folder, storeFileName), JSON.stringify({ machines: [entry] }));
     expect(store().read()).toEqual({ problem: false, data: { machines: [machine(1)] } });
+  });
+
+  test("the ids of the servers are kept, and one that is not valid is left out", () => {
+    const serverId = "11111111-1111-4111-8111-111111111111";
+    const data = { machines: [{ ...machine(1), serverId }], localServerId: serverId };
+    store().write(data);
+    expect(store().read()).toEqual({ data, problem: false });
+    const entry = { ...machine(1), serverId: "local" };
+    const text = JSON.stringify({ machines: [entry], "local-server": 7 });
+    writeFileSync(join(folder, storeFileName), text);
+    expect(store().read()).toEqual({ data: { machines: [machine(1)] }, problem: false });
   });
 
   test("a file over 64 KiB is set aside, and the app starts empty", () => {

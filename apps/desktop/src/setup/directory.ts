@@ -6,6 +6,7 @@ import type {
   MachineIcon,
 } from "@whaleshark/protocol";
 import type { RequestOutcome } from "../server-connection";
+import type { ToldServer } from "../ssh/server-ids";
 
 export type Activity = "idle" | "busy" | "unknown";
 interface View {
@@ -92,6 +93,9 @@ export class Directory {
   #renamable = false;
   #machineIcon?: MachineIcon;
   #hasIcon = false;
+  #server?: ToldServer;
+  /** The epoch told on the current connection. */
+  #epoch?: string;
 
   constructor(request: () => Promise<RequestOutcome>, limits: { events: number; bytes: number }) {
     this.#request = request;
@@ -131,6 +135,27 @@ export class Directory {
   get hasIcon() {
     return this.#hasIcon;
   }
+  /** What the connected server says it is. */
+  get server(): ToldServer | undefined {
+    return this.#server?.epoch === this.#epoch ? this.#server : undefined;
+  }
+  #readServer(entities: Entity[], epoch: string) {
+    const before = this.server;
+    this.#epoch = epoch;
+    for (const entity of entities) {
+      if (entity.kind !== "machine") continue;
+      const id = entity.data.serverId;
+      this.#server = id === undefined ? undefined : { id, epoch };
+    }
+    if (this.server?.id === before?.id && this.server?.epoch === before?.epoch) return;
+    for (const listener of this.#listeners) listener();
+  }
+  /** Reads a reply to a subscription that did not go through `subscribe`. */
+  heard(reply: RequestOutcome) {
+    if (reply.outcome !== "result" || reply.connection !== this.#connection) return;
+    const { epoch, entities } = reply.result as DirectorySubscribeResult;
+    this.#readServer(entities, epoch);
+  }
   #readMachine(entities: Entity[]) {
     for (const entity of entities) {
       if (entity.kind !== "machine") continue;
@@ -162,6 +187,7 @@ export class Directory {
   }
   reset(connection?: number) {
     this.#connection = connection;
+    this.#epoch = undefined;
     this.#known = undefined;
     this.#pending = undefined;
     this.#changes = [];
@@ -230,6 +256,7 @@ export class Directory {
       if (reply.outcome === "result" && reply.connection === this.#connection && !this.#overflow) {
         const { epoch, seq, reset, entities } = reply.result as DirectorySubscribeResult;
         this.#readMachine(entities);
+        this.#readServer(entities, epoch);
         if (reset) {
           const previous = this.#view;
           if (previous && previous.epoch === epoch) {
@@ -314,6 +341,7 @@ export class Directory {
   }
   change(change: DirectoryChanged) {
     this.#readMachine(change.entities);
+    this.#readServer(change.entities, change.epoch);
     if (!this.#known || (this.#known.epoch === change.epoch && this.#known.seq < change.seq))
       this.#known = { epoch: change.epoch, seq: change.seq };
     if (this.#pending) {

@@ -1,0 +1,77 @@
+import { expect, test } from "vite-plus/test";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings";
+import { fakeMachines, forgeId, anvilId, localSummary, sshSummary } from "../test/machines";
+import { computerOf, connectionTo, oncePerComputer } from "./computer";
+import { createMachinesStore } from "./store";
+
+const server = "11111111-1111-4111-8111-111111111111";
+const other = "22222222-2222-4222-8222-222222222222";
+const local = (serverId?: string) => localSummary(undefined, { serverId });
+const forge = (serverId?: string) => sshSummary(forgeId, "Forge", undefined, { serverId });
+const anvil = (serverId?: string) => sshSummary(anvilId, "Anvil", undefined, { serverId });
+
+function follow(...first: ReturnType<typeof local>[]) {
+  const machines = fakeMachines(first);
+  const store = createMachinesStore(machines.part);
+  store.start();
+  machines.set(first);
+  return machines;
+}
+
+const stored = (key: string) => localStorage.getItem("whaleshark.setting." + key);
+
+test("choices for a connection move to its server's id when that becomes known", () => {
+  localStorage.setItem(
+    `whaleshark.setting.dictation.provider/${forgeId}`,
+    '{"value":"newer","at":1}',
+  );
+  writeSavedSetting("dictation.computer", forgeId);
+  writeSavedSetting("readAloud.from", "local");
+  writeSavedSetting("dictation.cloud", true, forgeId);
+  writeSavedSetting("dictation.cloud", true, anvilId);
+  const machines = follow(local(), forge(), anvil());
+  expect(readSavedSetting("dictation.computer")).toBe(forgeId);
+  machines.set([local(other), forge(server), anvil()]);
+  expect(readSavedSetting("dictation.computer")).toBe(server);
+  expect(readSavedSetting("readAloud.from")).toBe(other);
+  expect(readSavedSetting("dictation.cloud", server)).toBe(true);
+  expect(stored(`dictation.cloud/${forgeId}`)).toBeNull();
+  expect(stored(`dictation.provider/${server}`)).toBe('{"value":"newer","at":1}');
+  expect(readSavedSetting("dictation.cloud", anvilId)).toBe(true);
+});
+
+test("a voice of the device is no computer, and an unchosen voice stays unchosen", () => {
+  const machines = follow(local());
+  machines.set([local(server)]);
+  expect(stored("readAloud.from")).toBeNull();
+  writeSavedSetting("readAloud.from", "device");
+  follow(local(server));
+  expect(readSavedSetting("readAloud.from")).toBe("device");
+});
+
+test("a choice an earlier version wrote since replaces the one under the server's id", () => {
+  writeSavedSetting("dictation.cloud", false, server);
+  writeSavedSetting("dictation.cloud", true, forgeId);
+  follow(forge(server));
+  expect(readSavedSetting("dictation.cloud", server)).toBe(true);
+});
+
+test("choices follow a server that was replaced, unless another connection still reaches the old one", () => {
+  writeSavedSetting("dictation.computer", server);
+  const machines = follow(forge(server), anvil(server));
+  machines.set([forge(other), anvil(server)]);
+  expect(readSavedSetting("dictation.computer")).toBe(server);
+  machines.set([forge(other), anvil(other)]);
+  expect(readSavedSetting("dictation.computer")).toBe(other);
+});
+
+test("a computer reached in two ways is offered once, and found where it can be used", () => {
+  const rows = [forge(server), anvil(server), local()];
+  const isAnvil = ({ id }: { id: string }) => id === anvilId;
+  expect(oncePerComputer(rows, () => false).map(({ id }) => id)).toEqual([forgeId, "local"]);
+  expect(oncePerComputer(rows, isAnvil).map(({ id }) => id)).toEqual([anvilId, "local"]);
+  expect(connectionTo(server, rows, isAnvil)?.id).toBe(anvilId);
+  expect(connectionTo("local", rows, () => false)?.id).toBe("local");
+  expect(connectionTo(other, rows, () => true)).toBeUndefined();
+  expect(rows.map(computerOf)).toEqual([server, server, "local"]);
+});

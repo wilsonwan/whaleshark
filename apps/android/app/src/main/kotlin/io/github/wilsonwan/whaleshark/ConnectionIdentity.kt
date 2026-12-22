@@ -17,8 +17,16 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 
-/** What a server last said about itself. The icon is null when this version knows none of them. */
-internal data class Identity(val name: String, val icon: MachineIcon? = null)
+/**
+ * What a server last said about itself. The icon is null when this version knows none of them. The
+ * server id is null for a server that has none, and for a copy of one that another connection
+ * reaches.
+ */
+internal data class Identity(
+    val name: String,
+    val icon: MachineIcon? = null,
+    val server: String? = null,
+)
 
 internal val DirectorySnapshot.machine
     get() = entities.values.firstNotNullOfOrNull { it.data as? EntityData.Machine }
@@ -57,6 +65,7 @@ internal class SeenIdentities(private val folder: () -> File) {
                 Identity(
                     value.jsonObject.text("name")!!,
                     MachineIcon.known(value.jsonObject.text("icon")),
+                    value.jsonObject.text("server"),
                 )
             }
         } catch (_: Exception) {
@@ -70,6 +79,7 @@ internal class SeenIdentities(private val folder: () -> File) {
             for ((id, identity) in identities) putJsonObject(id) {
                 put("name", identity.name)
                 if (identity.icon != null) put("icon", identity.icon.wire)
+                if (identity.server != null) put("server", identity.server)
             }
         }
         val file = file()
