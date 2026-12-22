@@ -109,6 +109,8 @@ open class WhalesharkApp : Application() {
     ): ServerPanel = MachineServerPanel(connection, setup, scope)
 
     private val drafts = Drafts()
+    internal val answers
+        get() = drafts.answers
 
     internal open fun createSessions(
         connection: MachineConnection,

@@ -31,11 +31,12 @@ class QueueControlsTest : ConversationFixture() {
                 play("s", Turn.APPROVAL)
             }
         tag("request").assertExists()
+        compose.collapseRequest()
         tag("stop").assertIsEnabled()
         send.assertDoesNotExist()
         message.performTextReplacement("first")
         send.assertContentDescriptionEquals("Send now").assertIsEnabled()
-        tag("stop").assertIsEnabled()
+        tag("stop").assertDoesNotExist()
         send.performTouchInput { longClick() }
         text("The agent reads it while it works").assertExists()
         text("Send when done").performClick()
@@ -43,15 +44,17 @@ class QueueControlsTest : ConversationFixture() {
         await(hasContentDescription("Follow-up: first"))
         message.performTextReplacement("second")
         val alternatives = send.fetchSemanticsNode().config[SemanticsActions.CustomActions]
-        assertEquals(listOf("Send now", "Send when done"), alternatives.map { it.label })
-        val alternative = alternatives.last()
+        assertEquals(listOf("Send now", "Send when done", "Stop the agent"), alternatives.map { it.label })
+        val alternative = alternatives[1]
         compose.runOnIdle { assertTrue(alternative.action()) }
         settle()
         message.performTextReplacement("third")
         val held = fake.hold("sessions.send")
         send.performClick()
         settle()
+        compose.showRequest()
         tag("choice-0").assertIsEnabled()
+        compose.collapseRequest()
         send.assertIsNotEnabled()
         message.assertTextContains("third").performTextReplacement("newer")
         held.complete(Unit)
@@ -87,6 +90,7 @@ class QueueControlsTest : ConversationFixture() {
         tag("stop").performClick()
         settle()
         await(hasText("Queued messages are waiting."))
+        message.performTextReplacement("next")
         send.assertContentDescriptionEquals("Send")
     }
 
@@ -109,8 +113,9 @@ class QueueControlsTest : ConversationFixture() {
         fake.setQueue("s", emptyList())
         settle()
         send.assertContentDescriptionEquals("Send when done")
-        send.assert(SemanticsMatcher.keyNotDefined(SemanticsActions.CustomActions))
-        tag("stop").performClick()
+        val alternatives = send.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        assertEquals(listOf("Stop the agent"), alternatives.map { it.label })
+        compose.runOnIdle { assertTrue(alternatives.single().action()) }
         tag("cancel").performClick()
         send.performClick()
         settle()

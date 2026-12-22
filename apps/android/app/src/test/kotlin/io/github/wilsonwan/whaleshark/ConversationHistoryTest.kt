@@ -6,6 +6,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.ScrollAxisRange
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -132,7 +133,7 @@ class ConversationHistoryTest : ConversationFixture() {
                     }
                 },
             )
-        text("test · Demo").assertIsDisplayed()
+        text("Demo").assertIsDisplayed()
         await(hasContentDescription("Message from Fake agent"))
         machine.change(FakeMachine.session("s", agent = "other"))
         settle()
@@ -242,7 +243,8 @@ class ConversationHistoryTest : ConversationFixture() {
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
                 .getUnclippedBoundsInRoot()
         val list = timeline.getUnclippedBoundsInRoot()
-        assertTrue(control.bottom <= list.top)
+        assertTrue(control.top >= list.top && control.right <= list.right)
+        assertTrue(control.bottom <= compose.onNodeWithTag("message").getUnclippedBoundsInRoot().top)
         fun checkBadge(label: String) {
             val badge = compose.onNodeWithTag("jump-badge", useUnmergedTree = true)
             val bounds = badge.getUnclippedBoundsInRoot()
@@ -294,7 +296,7 @@ class ConversationHistoryTest : ConversationFixture() {
         timeline.performScrollToKey("u1")
         text("message 1").assertIsDisplayed()
         timeline.performScrollToIndex(0)
-        compose.onNodeWithText("Started ", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("day").assertIsDisplayed()
     }
 
     @Test
@@ -346,13 +348,11 @@ class ConversationHistoryTest : ConversationFixture() {
         settle()
         await(hasText("paragraph 35"))
         text("paragraph 35").assertIsDisplayed()
-        compose.onNodeWithTag("streaming-caret").assertIsDisplayed()
         timeline.performScrollToKey("reply")
         val before = text("paragraph 1").getUnclippedBoundsInRoot().top
         machine.publish("s", reply(33, "$long\n\nmore", false))
         settle()
         await(hasText("more"))
-        compose.onNodeWithTag("streaming-caret").assertDoesNotExist()
         jump().assertIsDisplayed()
         assertEquals(before, text("paragraph 1").getUnclippedBoundsInRoot().top)
         jump().performClick()
@@ -425,19 +425,25 @@ class ConversationHistoryTest : ConversationFixture() {
         await(hasText("No messages yet."))
         machine.publish("s", command(1, initial))
         settle()
-        await(hasTestTag("disclosure"))
+        await(hasTestTag("steps"))
+        compose.onNodeWithTag("steps").performClick()
         compose.onNodeWithTag("disclosure").performClick()
         await(hasText(initial.ifEmpty { "test" }))
         val output = (1..100).joinToString("\n")
         machine.publish("s", command(2, output))
         settle()
         await(hasText(output))
-        compose.onNodeWithTag("jump-latest").assertDoesNotExist()
-        timeline.performScrollToKey("cmd")
-        jump().assertIsDisplayed()
+        val steps = compose.onNodeWithTag("steps-list")
+        fun ScrollAxisRange.left() = maxValue() - value()
+        fun position() =
+            steps.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        assertEquals(0f, position().left())
+        steps.performScrollToIndex(0)
+        assertTrue(position().left() > 0f)
         machine.publish("s", command(3, "$output\n101"))
         settle()
         await(hasText("$output\n101"))
+        assertTrue(position().left() > 0f)
         compose.onNodeWithTag("disclosure").assertIsDisplayed()
     }
 
@@ -506,52 +512,43 @@ class ConversationHistoryTest : ConversationFixture() {
         }
 
     @Test
-    fun openingLongOutputKeepsThePressedRowAndReadingAreaInPlace() = runTest {
+    fun openingStepsAndTheirOutputLeavesTheConversationInPlace() = runTest {
         val output = (1..20).joinToString("\n") { "Long output line $it " + "x".repeat(75) }
         open(38, rowAt = { if (it == 34) command(it, output = output) else row(it) })
         await(hasText("message 38"))
+        val line = compose.onNodeWithTag("steps")
+        val before = line.assertIsDisplayed().getUnclippedBoundsInRoot()
+        line.assertContentDescriptionEquals("Ran a command").performClick()
         val button = compose.onNodeWithTag("disclosure")
-        val row = button.assertIsDisplayed().getUnclippedBoundsInRoot()
-        val history = timeline.getUnclippedBoundsInRoot()
-        val composer = compose.onNodeWithTag("message").getUnclippedBoundsInRoot()
-        compose.onNodeWithTag("jump-latest").assertDoesNotExist()
-        button.performClick()
+        button.assert(hasStateDescription("Collapsed")).performClick()
         await(hasText(output))
-        assertEquals(row, button.getUnclippedBoundsInRoot())
-        jump().assertIsDisplayed()
-        assertTrue(jump().getUnclippedBoundsInRoot().bottom <= history.top)
-        assertEquals(history, timeline.getUnclippedBoundsInRoot())
-        assertEquals(composer, compose.onNodeWithTag("message").getUnclippedBoundsInRoot())
-        button.performClick()
+        button.assert(hasStateDescription("Expanded")).performClick()
+        text(output).assertDoesNotExist()
+        compose.dismissSheet("Ran a command")
+        assertEquals(before, line.getUnclippedBoundsInRoot())
         compose.onNodeWithTag("jump-latest").assertDoesNotExist()
-        assertEquals(row, button.getUnclippedBoundsInRoot())
     }
 
     @Test
-    fun aLongRunOfFinishedStepsIsOneLineThatOpens() = runTest {
+    fun aRunOfStepsIsOneLineThatOpensTheStepsInOrder() = runTest {
         val machine = open(6, rowAt = { if (it == 1 || it == 6) row(it) else command(it) })
         val steps = compose.onNodeWithTag("steps")
         await(hasTestTag("steps"))
         steps.assertContentDescriptionEquals("Ran 4 commands").assertHeightIsAtLeast(48.dp)
         text("Ran step 2").assertDoesNotExist()
-        val anchor = steps.getUnclippedBoundsInRoot()
-        steps.assert(hasStateDescription("Collapsed")).performClick()
-        steps.assert(hasStateDescription("Expanded"))
-        assertEquals(anchor, steps.getUnclippedBoundsInRoot())
-        text("Ran step 2").assertIsDisplayed()
-        text("Ran step 5").assertIsDisplayed()
-        machine.publish("s", command(7, "running"))
-        settle()
-        await(hasText("Running step 7"))
-        text("Ran step 5").assertIsDisplayed()
         steps.performClick()
-        steps.assert(hasStateDescription("Collapsed"))
+        val places =
+            (2..5).map { text("Ran step $it").assertIsDisplayed().getUnclippedBoundsInRoot().top }
+        assertEquals(places.sorted(), places)
+        machine.publish("s", command(5, output = "late").changed { put("rev", 7) })
+        settle()
+        text("Ran step 5").assertIsDisplayed()
+        compose.dismissSheet("Ran 4 commands")
         text("Ran step 2").assertDoesNotExist()
-        text("Running step 7").assertIsDisplayed()
     }
 
     @Test
-    fun anOpenGroupStaysOpenWhenAnOlderPageExtendsIt() = runTest {
+    fun openStepsStayOpenWhenAnOlderPageExtendsThem() = runTest {
         val machine = open(70, rowAt = { if (it in 15..26) command(it) else row(it) })
         await(hasText("message 70"))
         val gate = machine.hold("timeline.fetch")
@@ -559,11 +556,10 @@ class ConversationHistoryTest : ConversationFixture() {
         settle()
         compose.onNodeWithTag("steps").performClick()
         text("Ran step 24").assertIsDisplayed()
+        text("Ran step 15").assertDoesNotExist()
         gate.complete(Unit)
         settle()
-        timeline.performScrollToKey("c24")
-        text("Ran step 24").assertIsDisplayed()
-        timeline.performScrollToKey("c15")
-        text("Ran step 15").assertIsDisplayed()
+        await(hasText("Ran step 15"))
+        text("Ran step 24").assertExists()
     }
 }

@@ -106,6 +106,9 @@ internal class ComposerState(
 
     var request by mutableStateOf<PendingRequest?>(null)
 
+    /** The message that travels from the box to its place in the conversation, or null. */
+    var sent by mutableStateOf<Sent?>(null)
+
     /** The voice conversation running in this session's message box, or null. */
     var conversation by mutableStateOf<VoiceConversation?>(null)
 

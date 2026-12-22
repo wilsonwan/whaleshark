@@ -109,7 +109,7 @@ class SecretSheetTest : ConversationFixture() {
     fun protectedSheetIsExcludedFromState() = runTest {
         val machine = start()
         compose.onNode(hasStateDescription("Needs you: Secret")).assertExists()
-        text("Secret requested")
+        text("Fake agent needs a secret")
             .assert(
                 SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
             )
@@ -276,7 +276,7 @@ class SecretSheetTest : ConversationFixture() {
         tap("decline-secret")
         settle()
         assertTrue(observed)
-        await(hasText("Registry token\nDeclined"))
+        await(hasText("Declined · Registry token"))
         assertClean(machine)
     }
 
@@ -324,7 +324,7 @@ class SecretSheetTest : ConversationFixture() {
         val held = machine.hold("sessions.answer")
         tap("provide-secret")
         settle()
-        await(hasText("Registry token\nProvided"))
+        await(hasText("Provided · Registry token"))
         tag("provide-secret").assertDoesNotExist()
         text(ENDED_REQUEST).assertDoesNotExist()
         machine.drop()
@@ -349,7 +349,7 @@ class SecretSheetTest : ConversationFixture() {
             .assert(
                 SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
             )
-        await(hasText("Registry token\nCancelled"))
+        await(hasText("Cancelled · Registry token"))
         machine.flushDirectory()
         settle()
         assertTrue(machine.params("sessions.answer").isEmpty())
@@ -446,6 +446,6 @@ class SecretSheetTest : ConversationFixture() {
         settle()
         assertTrue(matched)
         assertErased(field)
-        await(hasText("Registry token\nProvided"))
+        await(hasText("Provided · Registry token"))
     }
 }

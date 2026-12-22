@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
@@ -85,8 +86,23 @@ class ConversationTest {
             .toString()
 
     private fun render(item: TimelineItem) {
-        val row = conversationRows(listOf(item)).single()
-        show { ConversationItem(row, "fake", remember { MarkdownCache() }) }
+        show { Shown(item) }
+    }
+
+    /** An item where it shows in full: a step in the list of steps, and a request in its sheet. */
+    @Composable
+    private fun Shown(item: TimelineItem) {
+        val content = item.content
+        when {
+            content.isStep -> StepRecord(item) {}
+            content is ItemContent.Request -> RecordSheet(content) {}
+            else ->
+                ConversationItem(
+                    conversationRows(listOf(item)).single(),
+                    "fake",
+                    remember { MarkdownCache() },
+                )
+        }
     }
 
     @Test
@@ -149,7 +165,6 @@ class ConversationTest {
             live = live.copy(revisions = listOf("agent" to 2L), text = "**second**")
         }
         text("first").assertIsDisplayed()
-        tag("streaming-caret").assertIsDisplayed()
         testScheduler.runCurrent()
         await(hasText("second"))
         text("first").assertDoesNotExist()
@@ -169,8 +184,6 @@ class ConversationTest {
             mapOf(
                 1 to "You:",
                 2 to "Thinking",
-                3 to "Fake agent: scripted",
-                5 to "Fake agent:",
                 6 to "Ran pnpm test, done, 1.0s",
                 7 to "Ran yes, cancelled, 1m 01s",
                 10 to "Read src/folders.ts lines 10–42",
@@ -212,6 +225,7 @@ class ConversationTest {
                 93 to "Deploy key passphrase\nDeclined",
                 95 to "Deploy key passphrase\nCancelled",
             )
+        val agents = mapOf(3 to "I will add a test.", 5 to "Running")
         val questions =
             mapOf(
                 44 to "Waiting for you",
@@ -219,15 +233,14 @@ class ConversationTest {
                 47 to "Dismissed",
                 49 to "Cancelled",
             )
-        val rows = examples.map { conversationRows(listOf(it)).single() }
-        show {
-            key(index.intValue) {
-                ConversationItem(rows[index.intValue], "fake", remember { MarkdownCache() })
-            }
-        }
+        show { key(index.intValue) { Shown(examples[index.intValue]) } }
         for ((i, item) in examples.withIndex()) {
             compose.runOnIdle { index.intValue = i }
             val id = item.seq.toInt()
+            if (item.content is ItemContent.Agent) {
+                await(hasText(agents.getValue(id), substring = true))
+                continue
+            }
             val question = questions[id]
             val expected =
                 if (question == null) labels[id] ?: "This item needs a newer version of the app."
@@ -244,7 +257,6 @@ class ConversationTest {
                 if (id == 45) assertTrue(name.contains("Vitest"))
             }
             if (id == 61) await(hasText("The build finished with 2 warnings."))
-            if (id == 5) tag("streaming-caret").assertIsDisplayed()
         }
     }
 
@@ -253,11 +265,7 @@ class ConversationTest {
         val item = examples.first()
         var body by mutableStateOf<ItemContent>(ItemContent.Thinking("", true))
         show {
-            ConversationItem(
-                ConversationRow(item.copy(content = body)),
-                "fake",
-                remember { MarkdownCache() },
-            )
+            StepRecord(item.copy(content = body)) {}
         }
         fun plain(label: String) {
             compose
@@ -333,16 +341,13 @@ class ConversationTest {
         val current = mutableStateOf(examples.first())
         show {
             key(current.value.id) {
-                ConversationItem(
-                    conversationRows(listOf(current.value)).single(),
-                    "fake",
-                    remember { MarkdownCache() },
-                )
+                Shown(current.value)
             }
         }
         for ((seq, detail) in details) {
             compose.runOnIdle { current.value = examples.first { it.seq == seq.toLong() } }
-            tag("disclosure").performClick()
+            val asked = current.value.content is ItemContent.Request
+            if (!asked) tag("disclosure").performClick()
             await(hasText(detail))
             if (seq == 24) {
                 text("+export const answer = 42;").assertExists()
@@ -364,13 +369,15 @@ class ConversationTest {
             }
             if (seq == 26) text("2 more files not shown").assertExists()
             if (seq == 20) text("{\"number\":36}").assertExists()
-            tag("disclosure").performClick()
-            text(detail).assertDoesNotExist()
+            if (!asked) {
+                tag("disclosure").performClick()
+                text(detail).assertDoesNotExist()
+            }
         }
     }
 
     @Test
-    fun foldsAfterTwelveLinesAndCopiesOriginalText() {
+    fun aLongMessageOfThePersonIsCutUntilShowAllAndCopiesOriginalText() {
         val value = (1..13).joinToString("\n") + hiddenCharacters.joinToString("")
         render(examples.first().copy(content = ItemContent.User(value)))
         fun lineCount(): Int {
@@ -380,8 +387,10 @@ class ConversationTest {
             }
             return results.single().lineCount
         }
-        assertEquals(12, lineCount())
-        text("Show more").performClick()
+        assertEquals(8, lineCount())
+        assertTrue(text(value).fetchSemanticsNode().boundsInRoot.height <= with(compose.density) { 220.dp.toPx() })
+        text("Show all").performClick()
+        text("Show all").assertDoesNotExist()
         assertEquals(13, lineCount())
         text(value).performTouchInput { longClick() }
         text("Copy text").performClick()
@@ -476,8 +485,7 @@ class ConversationTest {
         val base = examples.first()
         show {
             key(index.intValue) {
-                val item = base.copy(content = cases[index.intValue].first)
-                ConversationItem(ConversationRow(item), "fake", remember { MarkdownCache() })
+                Shown(base.copy(content = cases[index.intValue].first))
             }
         }
         for ((i, pair) in cases.withIndex()) {
@@ -489,7 +497,7 @@ class ConversationTest {
                     .onNodeWithContentDescription("$field$spoken", substring = true)
                     .assertExists()
             }
-            if (!trust) tag("disclosure").performClick()
+            if (content is ItemContent.ToolRun) tag("disclosure").performClick()
             assertTrue(
                 compose
                     .onAllNodesWithText("$field$spoken", substring = true, useUnmergedTree = true)

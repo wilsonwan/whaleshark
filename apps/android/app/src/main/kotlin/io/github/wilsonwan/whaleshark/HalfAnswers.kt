@@ -1,0 +1,112 @@
+package io.github.wilsonwan.whaleshark
+
+import io.github.wilsonwan.whaleshark.protocol.RequestDetails
+import io.github.wilsonwan.whaleshark.protocol.SessionRequest
+import kotlinx.serialization.json.*
+
+internal data class AnswerKey(
+    val machine: String,
+    val session: String,
+    val epoch: String,
+    val request: String,
+    val at: Long,
+) {
+    constructor(
+        machine: String,
+        session: String,
+        epoch: String,
+        request: SessionRequest,
+    ) : this(machine, session, epoch, request.id, request.at)
+}
+
+/**
+ * What the person chose and wrote in questions that wait for an answer. Only questions go here, so
+ * a secret never does.
+ */
+internal class HalfAnswers {
+    private class Entry(val questions: Int, val responses: List<Response>)
+
+    private val entries = LinkedHashMap<AnswerKey, Entry>()
+
+    fun keep(key: AnswerKey, asked: RequestDetails.Questions, responses: List<Response>) {
+        entries.remove(key)
+        if (responses.all { it.selected.isEmpty() && it.written.empty }) return
+        entries[key] = Entry(asked.toString().hashCode(), responses)
+        if (entries.size > MOST_REQUESTS) entries.remove(entries.keys.first())
+    }
+
+    /** The answers to [asked] so far, which are empty when the questions are not the same. */
+    fun of(key: AnswerKey, asked: RequestDetails.Questions): List<Response> {
+        val entry = entries[key]
+        val size = asked.questions.size
+        val same = entry?.questions == asked.toString().hashCode() && entry.responses.size == size
+        return if (entry != null && same) entry.responses else List(size) { Response() }
+    }
+
+    fun forget(key: AnswerKey) {
+        entries.remove(key)
+    }
+
+    fun removeMachine(id: String) {
+        entries.keys.removeAll { it.machine == id }
+    }
+
+    /** The newest answers that fit in what Android keeps for a closed app. */
+    fun save(): String {
+        var room = MOST_SAVED
+        val kept =
+            entries.entries.reversed().map(::write).takeWhile {
+                room -= it.toString().length
+                room >= 0
+            }
+        return JsonArray(kept.reversed()).toString()
+    }
+
+    private fun write(saved: Map.Entry<AnswerKey, Entry>) = buildJsonObject {
+        val (key, entry) = saved
+        put("machine", key.machine)
+        put("session", key.session)
+        put("epoch", key.epoch)
+        put("request", key.request)
+        put("at", key.at)
+        put("questions", entry.questions)
+        putJsonArray("responses") {
+            for (response in entry.responses) addJsonObject {
+                putJsonArray("selected") { response.selected.forEach { add(it) } }
+                put("written", response.written.text)
+            }
+        }
+    }
+
+    /** Takes back what [save] gave. Answers the app still has are newer and stay. */
+    fun restore(saved: String) {
+        for (element in Json.parseToJsonElement(saved).jsonArray) {
+            val row = element.jsonObject
+            fun text(name: String) = row.getValue(name).jsonPrimitive.content
+            val key =
+                AnswerKey(
+                    text("machine"),
+                    text("session"),
+                    text("epoch"),
+                    text("request"),
+                    text("at").toLong(),
+                )
+            val responses =
+                row.getValue("responses").jsonArray.map { response ->
+                    val fields = response.jsonObject
+                    Response(
+                        fields.getValue("selected").jsonArray.mapTo(LinkedHashSet()) {
+                            it.jsonPrimitive.content
+                        },
+                        Draft(fields.getValue("written").jsonPrimitive.content),
+                    )
+                }
+            if (key !in entries) entries[key] = Entry(text("questions").toInt(), responses)
+        }
+    }
+}
+
+private const val MOST_REQUESTS = 16
+
+/** Android fails an app that saves too much; its limit is about one megabyte for everything. */
+private const val MOST_SAVED = 100_000

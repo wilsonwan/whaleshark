@@ -255,6 +255,8 @@ class SuggestionListTest : ConversationFixture() {
                 capabilities("commands")
                 play("s", Turn.QUESTION)
             }
+        await(hasTestTag("written-0"))
+        compose.collapseRequest()
         fake.failNext("sessions.commands", "unsupported", "No commands yet")
         message.performClick().performTextInput("/")
         settle()
@@ -263,7 +265,7 @@ class SuggestionListTest : ConversationFixture() {
         message.performTextReplacement("@f")
         settle()
         text("Cannot list this folder").assertExists()
-        await(hasTestTag("written-0"))
+        compose.showRequest()
         tag("written-0").performScrollTo().performClick().assertIsFocused().performTextInput("@a")
         tag("suggestions").assertDoesNotExist()
         message.assertTextContains("@f")

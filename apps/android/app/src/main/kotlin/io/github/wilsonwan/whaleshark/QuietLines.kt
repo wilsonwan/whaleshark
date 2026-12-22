@@ -1,0 +1,261 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.wilsonwan.whaleshark.protocol.TimelineItem
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import kotlinx.coroutines.delay
+
+/** What the person and the agent write. */
+internal val conversationText: TextStyle
+    @Composable
+    get() =
+        MaterialTheme.typography.bodyLarge.copy(
+            fontSize = 16.5.sp,
+            lineHeight = 24.75.sp,
+            letterSpacing = 0.sp,
+        )
+
+internal val quietText: TextStyle
+    @Composable
+    get() =
+        MaterialTheme.typography.bodyMedium.copy(
+            fontSize = 14.5.sp,
+            lineHeight = 20.sp,
+            letterSpacing = 0.sp,
+        )
+
+/** One grey line between the messages that opens what stands behind it. */
+@Composable
+internal fun QuietLine(
+    text: String,
+    tag: String,
+    label: String = text,
+    icon: ImageVector? = null,
+    hidden: Boolean = true,
+    end: @Composable RowScope.() -> Unit = {},
+    open: () -> Unit,
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val name = remember(label, hidden) { if (hidden) revealHidden(label).text else label }
+    Row(
+        Modifier.heightIn(min = touchTarget)
+            .clip(MaterialTheme.shapes.small)
+            .clickable(role = Role.Button, onClick = open)
+            .testTag(tag)
+            .semantics(mergeDescendants = true) { contentDescription = name },
+        Arrangement.spacedBy(8.dp),
+        Alignment.CenterVertically,
+    ) {
+        if (icon != null) Icon(icon, contentDescription = null, Modifier.size(18.dp), tint = muted)
+        Text(
+            remember(text, hidden) { if (hidden) revealHidden(text) else AnnotatedString(text) },
+            Modifier.weight(1f, fill = false),
+            color = muted,
+            inlineContent = marks,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = quietText,
+        )
+        end()
+        Icon(LineIcons.chevronRight, contentDescription = null, Modifier.size(16.dp), tint = muted)
+    }
+}
+
+@Composable
+internal fun StepsLine(steps: List<TimelineItem>, open: () -> Unit) {
+    val line = remember(steps) { stepsLine(steps) }
+    QuietLine(
+        line.title,
+        "steps",
+        line.name,
+        end = {
+            if (line.end.isNotEmpty())
+                Text(line.end, color = MaterialTheme.colorScheme.error, style = quietText)
+        },
+        open = open,
+    )
+}
+
+@Composable
+internal fun ChangesLine(edits: List<TimelineItem>, open: () -> Unit) {
+    val changed = remember(edits) { changedFiles(edits) }
+    val lines = changed.lines
+    val label =
+        if (lines == null) changed.title
+        else "${changed.title}, ${lines.added} lines added, ${lines.removed} removed"
+    QuietLine(
+        changed.title,
+        "changes",
+        label,
+        end = {
+            if (lines != null) {
+                val colors = LocalWhalesharkColors.current
+                Text("+${lines.added}", color = colors[ColorTokens.diffAddFg], style = quietText)
+                Text("−${lines.removed}", color = colors[ColorTokens.diffDelFg], style = quietText)
+            }
+        },
+        open = open,
+    )
+}
+
+@Composable
+internal fun DayLine(day: LocalDate, zone: ZoneId) {
+    val today = LocalDate.now(zone)
+    val words =
+        remember(day, today) {
+            when (day) {
+                today -> "Today"
+                today.minusDays(1) -> "Yesterday"
+                else -> DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).format(day)
+            }
+        }
+    Text(
+        words,
+        Modifier.fillMaxWidth().padding(vertical = 12.dp).testTag("day").semantics { heading() },
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        style = quietText,
+    )
+}
+
+/** How long something has gone on, in whole seconds. */
+internal fun elapsed(ms: Long): String {
+    val seconds = ms.coerceAtLeast(0) / 1000
+    val minutes = seconds / 60
+    fun Long.padded() = toString().padStart(2, '0')
+    return when {
+        seconds < 60 -> "${seconds}s"
+        minutes < 60 -> "${minutes}m ${(seconds % 60).padded()}s"
+        else -> "${minutes / 60}h ${(minutes % 60).padded()}m"
+    }
+}
+
+private const val SHIMMER_EVERY = 3000
+private const val SHIMMER_TIME = 1100
+
+/** Says what the agent does now. Its dot and its shimmer are all that moves by itself. */
+@Composable
+internal fun WorkingLine(
+    working: Working,
+    now: () -> Long = System::currentTimeMillis,
+    open: (() -> Unit)?,
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val dot = LocalWhalesharkColors.current[ColorTokens.statusWorking]
+    val light = MaterialTheme.colorScheme.surfaceBright
+    val passed by
+        produceState(now() - working.since, working.since) {
+            while (true) {
+                value = now() - working.since
+                delay(1000)
+            }
+        }
+    val moving = rememberInfiniteTransition("Working")
+    val pulse by
+        moving.animateFloat(
+            0.35f,
+            1f,
+            infiniteRepeatable(tween(900, easing = LinearOutSlowInEasing), RepeatMode.Reverse),
+        )
+    val shimmer by
+        moving.animateFloat(
+            0f,
+            1f,
+            infiniteRepeatable(
+                keyframes {
+                    durationMillis = SHIMMER_EVERY
+                    1f at SHIMMER_TIME
+                }
+            ),
+        )
+    Row(
+        Modifier.heightIn(min = touchTarget)
+            .then(
+                if (open == null) Modifier
+                else
+                    Modifier.clip(MaterialTheme.shapes.small)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "Show the steps",
+                            onClick = open,
+                        )
+            )
+            .testTag("working")
+            .semantics(mergeDescendants = true) {},
+        Arrangement.spacedBy(10.dp),
+        Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.padding(horizontal = 4.dp)
+                .size(9.dp)
+                .graphicsLayer { alpha = pulse }
+                .background(dot, CircleShape)
+        )
+        Text(
+            remember(working.words) { revealHidden(working.words) },
+            Modifier.weight(1f, fill = false)
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    if (shimmer in 0.001f..0.999f) {
+                        val band = 72.dp.toPx()
+                        val x = -band + (size.width + 2 * band) * shimmer
+                        drawRect(
+                            Brush.linearGradient(
+                                listOf(
+                                    light.copy(alpha = 0f),
+                                    light.copy(alpha = 0.6f),
+                                    light.copy(alpha = 0f),
+                                ),
+                                Offset(x - band, 0f),
+                                Offset(x + band, 0f),
+                            ),
+                            blendMode = BlendMode.SrcAtop,
+                        )
+                    }
+                },
+            color = muted,
+            inlineContent = marks,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = quietText,
+        )
+        Text(
+            elapsed(passed),
+            Modifier.testTag("worked"),
+            color = muted,
+            maxLines = 1,
+            style = quietText,
+        )
+    }
+}

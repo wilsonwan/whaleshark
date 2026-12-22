@@ -93,6 +93,7 @@ class AttachButtonTest : ActivityResultRegistryOwner {
 
     private fun choose(source: String) {
         tap("attach")
+        tap("attach-source")
         tap("attach-$source")
     }
 
