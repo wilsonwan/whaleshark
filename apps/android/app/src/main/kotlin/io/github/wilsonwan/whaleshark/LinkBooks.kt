@@ -16,6 +16,9 @@ private fun Links.without(keys: Set<LinkKey>) =
     if (keys.isEmpty()) this
     else copy(pulls = pulls.filter { it.key !in keys }, issues = issues.filter { it.key !in keys })
 
+/** A link to show on the Forge page, from the conversation of [session]. */
+internal data class LinkVisit(val session: String, val kind: LinkedKind, val number: Int)
+
 /** The [LinkBook]s of one connection. A book reads its session's links while it is shown. */
 @Stable
 internal class LinkBooks(private val machine: MachineSessions) {
@@ -29,8 +32,21 @@ internal class LinkBooks(private val machine: MachineSessions) {
     var sheet by mutableStateOf<LinkedView?>(null)
         private set
 
+    /** A link that someone chose, until the Forge page has it. */
+    var chosen by mutableStateOf<LinkVisit?>(null)
+
+    /** The address of a link that this app has no page for, until it is opened or left. */
+    var browsing by mutableStateOf<String?>(null)
+
     /** Whether the Forge page shows a link of a session, so that going back returns there. */
     var visiting by mutableStateOf(false)
+
+    /** Shows [link] of [session]. The Forge page only reads the session's own repository. */
+    fun visit(session: String, link: SessionLink) {
+        if (book(session).own?.let(link.repository::matches) == true)
+            chosen = LinkVisit(session, link.key.kind, link.number)
+        else browsing = githubLink(link.url)
+    }
 
     fun open(session: String) {
         if (sheet?.session != session) sheet = LinkedView(session)
@@ -38,6 +54,8 @@ internal class LinkBooks(private val machine: MachineSessions) {
 
     fun close() {
         sheet = null
+        chosen = null
+        browsing = null
         visiting = false
     }
 
@@ -69,6 +87,7 @@ internal class LinkBook(private val machine: MachineSessions, val session: Strin
     private val unreadable = mutableStateMapOf<LinkKey, LinkProblem>()
 
     private var home by mutableStateOf<ForgeRepository?>(null)
+    private var homeFrom: Connected? = null
 
     private var showing = 0
     private var source: Connected? = null
@@ -135,13 +154,15 @@ internal class LinkBook(private val machine: MachineSessions, val session: Strin
         if (!shown || SESSION_LINKS !in connection.features) return
         val now = machine.link.directory.snapshot.value.session(session)?.seq ?: return
         if (connection === source && now == seq) return
-        if (connection !== source) findHome(connection)
         source = connection
         seq = now
         readAgain()
     }
 
-    private fun findHome(connection: Connected) {
+    private fun findHome() {
+        val connection = machine.connection ?: return
+        if (homeFrom === connection) return
+        homeFrom = connection
         machine.scope.launch {
             val result =
                 machine.actions.pullRequest(connection, session) {
@@ -186,6 +207,7 @@ internal class LinkBook(private val machine: MachineSessions, val session: Strin
         read = links
         failure = null
         val kept = (links.pulls + links.issues).mapTo(mutableSetOf()) { it.key }
+        if (kept.isNotEmpty()) findHome()
         unreadable.keys.filter { it !in kept }.forEach(unreadable::remove)
     }
 

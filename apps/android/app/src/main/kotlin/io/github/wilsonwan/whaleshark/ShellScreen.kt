@@ -35,8 +35,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.ForgeTab
-import io.github.wilsonwan.whaleshark.protocol.PullLink
-import io.github.wilsonwan.whaleshark.protocol.SessionLink
+import io.github.wilsonwan.whaleshark.protocol.LinkedKind
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.MainScope
 
@@ -145,13 +144,13 @@ internal fun ShellScreen(shell: Shell) {
         onDispose { watch?.screen(null) }
     }
     fun leaveLinks() = machines?.forEach { it.sessions?.links?.close() }
-    fun openLink(machine: Machine, link: SessionLink) {
+    fun openLink(machine: Machine, link: LinkVisit) {
         val sessions = machine.sessions ?: return
-        val from = sessions.links.sheet?.session ?: return
-        val data = sessions.link.directory.snapshot.value.session(from)?.data
+        val data = sessions.link.directory.snapshot.value.session(link.session)?.data
         val project = (data as? EntityData.Session)?.project ?: return
-        val tab = if (link is PullLink) ForgeTab.PULLS else ForgeTab.ISSUES
+        val tab = if (link.kind == LinkedKind.PULL) ForgeTab.PULLS else ForgeTab.ISSUES
         val forge = sessions.forge
+        pending = null
         subject = machine.entry.id
         pages = emptyList()
         place = Place.FORGE
@@ -1147,7 +1146,7 @@ internal fun ShellScreen(shell: Shell) {
             if (all != null) dialogs.Show(shell, all)
             val conversation = session
             if (currentMachine != null && conversation != null && bare())
-                LinkedSheetOf(currentMachine, conversation) { openLink(currentMachine, it) }
+                SessionLinks(currentMachine, conversation) { openLink(currentMachine, it) }
             all?.find { it.entry.id == identified }?.let { IdentitySheet(it) { identified = null } }
             PromptDialogs(shell.prompts)
         }

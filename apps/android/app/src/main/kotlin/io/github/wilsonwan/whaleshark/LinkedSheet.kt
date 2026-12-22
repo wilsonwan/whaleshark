@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,6 +23,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalAccessibilityManager
@@ -83,6 +85,10 @@ internal fun LinkTone.color(): Color {
 
 internal val LinkKey.tag
     get() = "link-${repository.name}-$number"
+
+/** The name of its repository when that is not the session's [own]. */
+private fun SessionLink.foreign(own: ForgeRepository?) =
+    repository.name.takeIf { own != null && !repository.matches(own) }
 
 /** The icon, title and state of a link. The icon is in the middle of its height. */
 @Composable
@@ -202,37 +208,37 @@ private fun Links.pieces(): List<Piece> {
     }
 }
 
-/** Shows the Linked sheet of [session] while it is open. */
+/** The Linked sheet of [session] while it is open. [visit] shows a link on the Forge page. */
 @Composable
-internal fun LinkedSheetOf(machine: Machine, session: String, open: (SessionLink) -> Unit) {
+internal fun SessionLinks(machine: Machine, session: String, visit: (LinkVisit) -> Unit) {
     val sessions = machine.sessions ?: return
-    val view = sessions.links.sheet?.takeIf { it.session == session } ?: return
+    val links = sessions.links
+    val view = links.sheet?.takeIf { it.session == session }
     val archived =
         (machine.directory().session(session)?.data as? EntityData.Session)?.archivedAt != null
-    key(sessions, view) { LinkedSheet(sessions, view, archived, open, sessions.links::close) }
+    if (view != null) key(sessions, view) { LinkedSheet(sessions, view, archived, links::close) }
+    links.browsing?.let { LinkDialog(it) { links.browsing = null } }
+    val chosen = links.chosen
+    LaunchedEffect(chosen) {
+        links.chosen = null
+        if (chosen?.session == session) visit(chosen)
+    }
 }
 
-/** Everything linked to a session. [open] shows a link that this app has a page for. */
+/** Everything linked to a session. */
 @Composable
 internal fun LinkedSheet(
     machine: MachineSessions,
     view: LinkedView,
     archived: Boolean,
-    open: (SessionLink) -> Unit,
     dismiss: () -> Unit,
 ) {
     val book = rememberLinkBook(machine, view.session)
     val online = machine.connection != null
     LaunchedEffect(book, machine.connection) { book.refresh(force = false) }
-    var asking by remember { mutableStateOf<String?>(null) }
-    asking?.let { LinkDialog(it) { asking = null } }
     val close = {
         book.settleNotes()
         dismiss()
-    }
-    fun visit(link: SessionLink) {
-        if (book.own?.let(link.repository::matches) == true) open(link)
-        else asking = githubLink(link.url)
     }
     Sheet("Linked", close, heading = false) {
         Row(
@@ -301,9 +307,9 @@ internal fun LinkedSheet(
                                     book,
                                     editable = online,
                                     archived,
-                                    ::visit,
+                                    { machine.links.visit(view.session, it) },
                                 ) {
-                                    asking = it
+                                    machine.links.browsing = it
                                 }
                         }
                     }
@@ -403,8 +409,7 @@ private fun LinkRow(
     browse: (String) -> Unit,
 ) {
     val link = item.link
-    val own = book.own
-    val place = link.repository.takeIf { own != null && !it.matches(own) }?.name
+    val place = link.foreign(book.own)
     val problem =
         book.problem(link.key)?.let {
             "Could not be read. ${it.message}".trim().shortenPulls()
@@ -561,6 +566,60 @@ private fun AddLink(book: LinkBook, view: LinkedView, online: Boolean) {
         book.addFailure?.let {
             Box(Modifier.padding(start = 20.dp, top = 6.dp, end = 20.dp).testTag("link-failure")) {
                 MessageLine(it.shortenPulls())
+            }
+        }
+    }
+}
+
+/** The way from a conversation to its links: the icon and count of the list, as a button. */
+@Composable
+internal fun LinkedButton(linked: Linked, shape: Shape, open: () -> Unit) {
+    val tint = linked.tone.color()
+    HeaderSurface(
+        open,
+        Modifier.height(touchTarget).widthIn(min = touchTarget),
+        Modifier.testTag("session-links").semantics {
+            contentDescription = "Linked: ${linked.label}"
+            role = Role.Button
+        },
+        enabled = true,
+        shape,
+        fillColor(),
+        tint,
+    ) {
+        Row(
+            Modifier.padding(horizontal = if (linked.count > 1) 12.dp else 0.dp),
+            Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            Alignment.CenterVertically,
+        ) {
+            Icon(linked.icon, contentDescription = null, Modifier.size(iconSize))
+            if (linked.count > 1)
+                Text("${linked.count}", style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+/** The pull requests that the agent opened or linked in one turn. */
+@Composable
+internal fun LinksCard(pulls: List<PullLink>, own: ForgeRepository?, open: (PullLink) -> Unit) {
+    Surface(
+        Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("links-card"),
+        MaterialTheme.shapes.large,
+        Color.Transparent,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(vertical = if (pulls.size > 1) 6.dp else 0.dp)) {
+            for (pull in pulls) key(pull.key) {
+                val place = pull.foreign(own)
+                val description = pull.description(place)
+                Box(
+                    Modifier.fillMaxWidth()
+                        .clickable(role = Role.Button) { open(pull) }
+                        .testTag("card-${pull.key.tag}")
+                        .semantics { contentDescription = description }
+                ) {
+                    LinkFacts(pull, place, Modifier.padding(end = 16.dp).clearAndSetSemantics {})
+                }
             }
         }
     }

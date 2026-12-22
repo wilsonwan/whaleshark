@@ -41,12 +41,15 @@ internal fun ConversationItem(
     cache: MarkdownCache,
     openPage: (ItemContent.Page) -> Unit = {},
     open: (String) -> Unit = {},
+    own: ForgeRepository? = null,
+    openPull: (PullLink) -> Unit = {},
     onParsed: () -> Unit = {},
 ) {
     val item = row.item
     when (row.part) {
         RowPart.STEPS -> return StepsLine(row.steps) { open(row.key) }
         RowPart.CHANGES -> return ChangesLine(row.steps) { open(row.key) }
+        RowPart.LINKS -> return LinksCard(row.pulls, own, openPull)
         RowPart.DAY -> {
             val zone = remember { ZoneId.systemDefault() }
             return DayLine(item.day(zone), zone)

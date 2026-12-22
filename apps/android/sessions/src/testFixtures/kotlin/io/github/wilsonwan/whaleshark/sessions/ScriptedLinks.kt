@@ -31,7 +31,7 @@ class ScriptedLinks(
             put("number", number)
             put("url", "https://github.com/acme/$name/$kind/$number")
             put("title", title)
-            put("linkedBy", "agent")
+            put("linkedBy", "tool")
             put("linkedAt", 1000)
             put("checkedAt", 2000)
             put("state", state)

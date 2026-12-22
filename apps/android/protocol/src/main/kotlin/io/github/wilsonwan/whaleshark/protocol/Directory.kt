@@ -62,8 +62,8 @@ sealed interface EntityData {
      * [created] and [lastActivity] are in milliseconds since the epoch. [mode] is an open string.
      * [suggestion] is the prompt the agent predicts the user sends next, sent only while the
      * session is idle. [pullRequest] is the main one of the linked pull requests. [links] is null
-     * when nothing is linked and when an older server sends none. [line] is
-     * null when an older server sends none.
+     * when nothing is linked and when an older server sends none. [line] is null when an older
+     * server sends none.
      */
     data class Session(
         val project: String,
