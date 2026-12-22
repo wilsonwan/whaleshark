@@ -583,7 +583,7 @@ class NewSessionTest {
         val fake = FakeMachine(backgroundScope)
         fake.connect()
         val machine = owner(fake)
-        val others = List(31) { DraftKey("other", "s$it") }
+        val others = List(MOST_DRAFTS - 1) { DraftKey("other", "s$it") }
         for (key in others) machine.drafts[key] = Draft("keep $key")
         machine.newSession.edit("transfer")
         fake.failNext("sessions.send", "internal", "failed")
@@ -604,10 +604,10 @@ class NewSessionTest {
         val machine = owner(fake)
         val gate = fake.hold("sessions.start")
         if (!loseReply) fake.failNext("sessions.start", "agent_unavailable", "unavailable")
-        repeat(31) { machine.drafts[DraftKey("other", "s$it")] = Draft("other") }
+        repeat(MOST_DRAFTS - 1) { machine.drafts[DraftKey("other", "s$it")] = Draft("other") }
         machine.tap()
         if (loseReply) testScheduler.runCurrent()
-        machine.drafts[DraftKey("other", "s31")] = Draft("new")
+        machine.drafts[DraftKey("other", "new")] = Draft("new")
         testScheduler.runCurrent()
         assertEquals(1, fake.params("sessions.start").size)
         if (loseReply) fake.drop()
@@ -617,8 +617,8 @@ class NewSessionTest {
         assertNotNull(machine.newSession.failure)
         assertEquals("first", machine.choices().draft.text)
         assertEquals("", machine.drafts[DraftKey("other", "s0")].text)
-        assertEquals("new", machine.drafts[DraftKey("other", "s31")].text)
-        machine.drafts[DraftKey("other", "s32")] = Draft("after")
+        assertEquals("new", machine.drafts[DraftKey("other", "new")].text)
+        machine.drafts[DraftKey("other", "after")] = Draft("after")
         assertEquals("", machine.choices().draft.text)
     }
 
@@ -635,7 +635,7 @@ class NewSessionTest {
         testScheduler.runCurrent()
         val composer = machine.composer!!
         composer.draft = Draft("existing")
-        repeat(32) { machine.drafts[DraftKey("other", "s$it")] = Draft("other") }
+        repeat(MOST_DRAFTS) { machine.drafts[DraftKey("other", "s$it")] = Draft("other") }
         gate.complete(Unit)
         testScheduler.runCurrent()
         assertEquals("existing", composer.draft.text)
@@ -692,7 +692,7 @@ class NewSessionTest {
     @Test
     fun aFullStoreWithEveryStartPendingReusesOnlyReleasedSlots() {
         val drafts = Drafts()
-        val keys = List(32) { DraftKey("machine$it", null) }
+        val keys = List(MOST_DRAFTS) { DraftKey("machine$it", null) }
         val starts = keys.map {
             drafts[it] = Draft("first")
             drafts.Start(it)

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import {
   eventExamples,
   forgeCommentFooter,
+  hiddenKeyExamples,
   keyShapeExamples,
   machineIcons,
   messageExamples,
@@ -164,6 +165,7 @@ test("the export holds the major, the limits, the states and every example of ev
   expect(Object.keys(exported.events).sort()).toEqual(Object.keys(eventExamples).sort());
   expect(exported.messages).toEqual(JSON.parse(JSON.stringify(messageExamples)));
   expect(exported.keyShapes).toEqual(keyShapeExamples);
+  expect(exported.hiddenKeys).toEqual(hiddenKeyExamples);
   expect(exported.methods).toEqual(JSON.parse(JSON.stringify(methodExamples)));
   expect(exported.events).toEqual(JSON.parse(JSON.stringify(eventExamples)));
   expect(exported.setupLinks).toEqual([

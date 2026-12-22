@@ -9,8 +9,8 @@ import { setToolsWide } from "../shell/tools-wide";
 
 afterEach(() => {
   cleanup();
-  localStorage.clear();
   resetDrafts();
+  localStorage.clear();
   resetComposerFocus();
   resetToolTabs();
   forgetAllProjectsAnswers();

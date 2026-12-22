@@ -14,14 +14,15 @@ import { appFailures } from "../sessions/project-actions";
 import { sizeText } from "./attachments";
 import type { SpeechTarget } from "../dictation/place";
 import { activeRecording, dictate, micBusy } from "./dictate";
-import { machineOf, type Chip, type Clip, type Draft } from "./drafts";
+import { machineOf, usableChips, type Chip, type Clip, type Draft } from "./drafts";
 
 export const recordingName = "Recording.wav";
 const wavHeaderBytes = 44;
 const maxSamples = Math.floor((maxAudioBytes - wavHeaderBytes) / 2);
 const levelBars = 24;
 
-function refusal(chips: readonly Chip[], size: number) {
+function refusal(all: readonly Chip[], size: number) {
+  const chips = usableChips(all);
   if (chips.length >= maxMessageAttachments)
     return `A message takes at most ${maxMessageAttachments} attachments.`;
   if (size + chips.reduce((sum, chip) => sum + chip.file.size, 0) > maxMessageAttachmentBytes)

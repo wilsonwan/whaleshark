@@ -392,7 +392,10 @@ internal fun ShellScreen(shell: Shell) {
                         it.entry.id == composingOn &&
                             (composing || it.sessions?.newSession?.draft?.empty == false)
                     }
-                    val starting = drafting ?: startingMachine(all, only, selected)
+                    val written = all.find {
+                        composingOn == null && it.entry.id == it.sessions?.drafts?.newestStart()
+                    }
+                    val starting = drafting ?: written ?: startingMachine(all, only, selected)
                     val showStart = wide && bare() && opened == null && pending == null
                     val form = starting?.sessions?.newSession.takeIf { composing || showStart }
                     if (form != null) {

@@ -1,6 +1,6 @@
 import { placeNative } from "../shell/place-native";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { describe, expect, test, vi, onTestFinished } from "vite-plus/test";
 import type { FileChange } from "../diff/model";
 import { currentView, getHistory, goBack, showView } from "../history/history";
 import { toggleSidebar } from "../layout/layout";
@@ -319,7 +319,9 @@ describe("a secret", () => {
     }
   });
 
-  test("Provide clears and masks before sending and waits for the directory", async () => {
+  test("Provide clears and masks before sending, waits for the directory, and never stores the value", async () => {
+    const writes = vi.spyOn(Storage.prototype, "setItem");
+    onTestFinished(() => writes.mockRestore());
     const { source, user } = start([asking(secretRequest()), session("b")]);
     await open();
     const input = field();
@@ -363,6 +365,7 @@ describe("a secret", () => {
     expect(field().disabled).toBe(true);
     await user.click(button("Decline"));
     expect(answer.mock.calls.length).toBe(1);
+    expect(JSON.stringify([writes.mock.calls, localStorage])).not.toContain(invented);
     ask(source, asking(secretRequest("r2")));
     await waitFor(() => expect(field().disabled).toBe(false));
     cleared(field());

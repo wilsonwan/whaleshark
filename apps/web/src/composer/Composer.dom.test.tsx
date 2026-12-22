@@ -39,8 +39,11 @@ const quietAgent: MockOptions = { agent: { reply: () => [], followUp: () => [] }
 const withSteer = agentWith("sample-ready", allCapabilities);
 const withoutSteer = agentWith("sample-ready", { ...allCapabilities, steer: false });
 
-function start(sessions: Session[] = [session("a", { title: "Alpha" })]) {
-  const source = createMockSource({ projects: [project("p1")], sessions }, quietAgent);
+function start(
+  sessions: Session[] = [session("a", { title: "Alpha" })],
+  projects = [project("p1")],
+) {
+  const source = createMockSource({ projects, sessions }, quietAgent);
   return { ...renderApp({ source }), source };
 }
 
@@ -247,7 +250,7 @@ describe("the send and stop buttons", () => {
 describe("a failed send", () => {
   const busy = "The session is busy with another turn";
 
-  test("to an agent that cannot steer, Enter queues; a failure shows its message politely, puts the text back unless the user typed since, and goes on the next edit or send", async () => {
+  test("to an agent that cannot steer, Enter queues; a failure shows its message politely, puts the text back above what the user typed since, and goes on the next edit or send", async () => {
     const { user, source } = startApp({
       sessions: [session("a", { state: "working" })],
       agents: [withoutSteer],
@@ -280,8 +283,8 @@ describe("a failed send", () => {
     await user.keyboard("O");
     await act(async () => replies[1]!.resolve(failed(busy, "busy")));
     expect(failureLine()).not.toBeNull();
-    expect(field().value).toBe("O");
-    expect(getDraft("a")).toBe("O");
+    expect(field().value).toBe("Hi!\nO");
+    expect(getDraft("a")).toBe("Hi!\nO");
 
     await user.keyboard("{Enter}");
     expect(failureLine()).toBeNull();
@@ -291,8 +294,11 @@ describe("a failed send", () => {
 });
 
 describe("drafts", () => {
-  test("what was typed comes back per session, stays when a request arrives, and goes when its session is removed", async () => {
-    const { user, source } = start([session("a"), session("b", { state: "working" })]);
+  test("what was typed comes back per session, stays when a request arrives, and goes when its session is removed with its project", async () => {
+    const { user, source } = start(
+      [session("a", { project: "p2" }), session("b", { state: "working" })],
+      [project("p1"), project("p2")],
+    );
     await openSession("a");
     await user.type(field(), "A");
     await openSession("b");
@@ -308,7 +314,7 @@ describe("drafts", () => {
     expect(await screen.findByRole("region", { name: "Run a command" })).toBeTruthy();
     expect(field().value).toBe("Bb");
     expect(document.activeElement).toBe(field());
-    act(() => source.remove({ sessions: ["a"] }));
+    act(() => source.remove({ projects: ["p2"], sessions: ["a"] }));
     expect(getDraft("a")).toBe("");
     expect(getDraft("b")).toBe("Bb");
   });
@@ -836,7 +842,7 @@ describe("attachments", () => {
     expect(control("Send").getAttribute("aria-description")).toMatch(/Choose an agent/);
   });
 
-  test("a failed send restores chips and text in an empty draft and marks the expired chips", async () => {
+  test("a failed send restores chips and text in an empty draft and marks the expired chips, which the next message goes without", async () => {
     const { source, user } = startTwo();
     vi.spyOn(source, "upload")
       .mockResolvedValueOnce(ok(picture))
@@ -854,16 +860,15 @@ describe("attachments", () => {
     await chip(/extra.txt.*ready/);
     await chip(/notes.txt.*ready/);
     enter();
-    await chip(/dot.png.*failed/);
+    await chip(/dot.png.*no longer on the server/);
     await chip(/notes.txt.*ready/);
     await chip(/extra.txt.*ready/);
     expect(messageField().value).toBe("A");
     expect(screen.getAllByText(expiredAttachmentText).length).toBeGreaterThan(0);
-    await user.click(control("Remove dot.png"));
     enter();
     expect(source.send).toHaveBeenLastCalledWith("a", "A", "start", ["notes", "extra"]);
-    await chip(/notes.txt.*failed/);
-    await chip(/extra.txt.*failed/);
+    await chip(/notes.txt.*no longer on the server/);
+    await chip(/extra.txt.*no longer on the server/);
     expect(screen.queryAllByRole("group", { name: /ready/ })).toHaveLength(0);
   });
 

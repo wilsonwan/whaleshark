@@ -26,6 +26,14 @@ class KeyShapesTest {
     }
 
     @Test
+    fun exportedTextsHideTheSameKeys() {
+        for (example in ExportedExamples.root.objects("hiddenKeys")) assertEquals(
+            example.str("hidden"),
+            hideKeys(example.str("text")),
+        )
+    }
+
+    @Test
     fun aMatchKeepsTheTrimmedKeyOutOfItsText() {
         val key = "sk-or-" + "a1B2".repeat(10)
         val match = checkNotNull(matchKey("\n $key "))

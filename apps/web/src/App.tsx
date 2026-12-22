@@ -12,7 +12,7 @@ import type { TerminalSource } from "./terminals/source";
 import { CSPProvider } from "@base-ui/react/csp-provider";
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore, useState } from "react";
 import { useGlobalShortcuts } from "./commands/keyboard";
-import { dropMissingDrafts, machineOf } from "./composer/drafts";
+import { dropMissingDrafts, followDrafts, machineOf } from "./composer/drafts";
 import { SetupProvider } from "./connection/ServerSetup";
 import { startupDesktop, type Desktop } from "./desktop/desktop";
 import { dropMissingCommitDrafts } from "./git/drafts";
@@ -37,6 +37,7 @@ import { useNewMachine } from "./new-session/memory";
 import { abandonStart } from "./new-session/start";
 import { AddProjectDialog } from "./projects/AddProjectDialog";
 import { setCommandSource } from "./sessions/current";
+import { ready } from "./sessions/merged-source";
 import {
   SourceProvider,
   type SessionSource,
@@ -95,7 +96,8 @@ function useDropMissing(source: SessionSource, forge: ForgeNavigation) {
         (view) => !view.project || projects.has(view.project),
       );
       if (source.forMachine) {
-        for (const row of state?.machines ?? []) dropMissingDrafts(row.id, ids);
+        for (const row of state?.machines ?? [])
+          if (ready(row.connection)) dropMissingDrafts(row.id, ids, projects);
         dropMissingCommitDrafts((id) => ids.has(id));
         return;
       }
@@ -104,11 +106,14 @@ function useDropMissing(source: SessionSource, forge: ForgeNavigation) {
       if (status.source === "server" && status.state.machine === null) return;
       sessionsOf.set(machineOf(status), ids);
       const exists = (id: string) => [...sessionsOf.values()].some((known) => known.has(id));
-      dropMissingDrafts(machineOf(status), ids);
+      if (ready(status)) dropMissingDrafts(machineOf(status), ids, projects);
       dropMissingCommitDrafts(exists);
     };
+    const stops = [source.subscribe(drop), source.subscribeConnection(() => drop())];
     drop();
-    return source.subscribe(drop);
+    return () => {
+      for (const stop of stops) stop();
+    };
   }, [source, forge]);
   return notice ? (
     <div role="alert" className="fixed bottom-3 left-3 z-50 rounded-lg bg-surface-2 p-3">
@@ -193,6 +198,7 @@ function AppContent({
   }, [workspace]);
   useEffect(() => () => readAloud.player.stop(), [readAloud]);
   useEffect(() => keepConversations(source), [source]);
+  useEffect(followDrafts, []);
   const part = desktop.server ? desktop.machines : undefined;
   const machines = useMemo(
     () => workspace?.store ?? (part ? createMachinesStore(part) : null),

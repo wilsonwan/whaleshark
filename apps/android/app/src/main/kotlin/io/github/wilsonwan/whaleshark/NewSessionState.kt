@@ -102,7 +102,13 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     var destination by mutableStateOf<String?>(null)
         private set
 
-    override var failure by mutableStateOf<String?>(null)
+    private var error by mutableStateOf<String?>(null)
+    override var failure: String?
+        get() = error ?: machine.drafts.warnings[key]
+        set(value) {
+            if (value == null) machine.drafts.warnings.remove(key)
+            error = value
+        }
 
     val worktree = WorktreeChoice(machine)
 
@@ -133,11 +139,34 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         val draft = Draft(text)
         machine.drafts[key] = draft
         if (machine.drafts[key] !== draft) return false
+        machine.drafts.settle(key)
         proposal = epoch to entity
         proposedFrom = from
         failure = null
         open(project)
         return true
+    }
+
+    /** Goes on with the project and the item of a message from before the app was closed. */
+    private fun resume() {
+        if (visit == 0 || pending != null || !machine.drafts.restored(key)) return
+        val snapshot = directory
+        val epoch = snapshot.cursor?.epoch ?: return
+        val origin = machine.drafts.origin(key).takeIf { !machine.drafts[key].empty }
+        val entity = origin?.let { snapshot.entities[EntityKey("project", it.project)] }
+        machine.drafts.settle(key)
+        if (entity == null) return
+        projectId = entity.id
+        if (origin.from != null) {
+            proposal = epoch to entity
+            proposedFrom = origin.from
+        }
+    }
+
+    private fun noteOrigin() {
+        val project = projectId ?: return
+        if (machine.drafts.restored(key)) return
+        machine.drafts.belongsTo(key, Origin(project, proposedFrom.takeIf { proposal != null }))
     }
 
     private fun matches(snapshot: DirectorySnapshot): Boolean {
@@ -170,6 +199,8 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                     savedModel = false
                 }
         }
+        resume()
+        noteOrigin()
         machine.connection?.let(agents::refresh)
         observePlaces(fresh = true)
     }
@@ -278,6 +309,8 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     fun updateDirectory(snapshot: DirectorySnapshot) {
         if (visit != 0 && EntityKey("project", projectId.orEmpty()) !in snapshot.entities)
             updateProjects(snapshot.projectList(null).projects)
+        resume()
+        noteOrigin()
         observePlaces()
     }
 
@@ -301,8 +334,10 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
 
     fun chooseProject(id: String) {
         if (pending == null && EntityKey("project", id) in directory.entities) {
+            machine.drafts.settle(key)
             proposal = null
             projectId = id
+            noteOrigin()
         }
         observePlaces()
         input.validate()
@@ -489,5 +524,6 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
             composer.failure = message
         } else machine.drafts[key] = Draft()
         proposal = null
+        noteOrigin()
     }
 }

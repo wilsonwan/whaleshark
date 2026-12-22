@@ -164,7 +164,11 @@ internal class MachineSessions(
                 }
                 val row = id?.let(::session)
                 if (id != null && row?.unread != true) reads.read(id)
-                if (row != null) newSession.lastProject = row.project
+                if (row != null) {
+                    newSession.lastProject = row.project
+                    drafts.belongsTo(DraftKey(machineId, id), Origin(row.project))
+                }
+                drafts.dropDeleted(machineId, snapshot)
                 if (id != null && row != null) selectedProject = id to row.project
                 else if (id != null && selectedProject?.first == id)
                     snapshot.removedProjects[selectedProject?.second]?.let {

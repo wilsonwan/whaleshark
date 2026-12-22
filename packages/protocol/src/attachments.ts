@@ -24,6 +24,8 @@ export const maxConnectionUploads = 4;
 export const maxServerUploads = 16;
 /** How long an upload has to send all its bytes, from the moment its request arrives. */
 export const uploadTimeLimitMs = 10 * 60_000;
+/** How long the server keeps an attachment on no message, from its upload or its return to one. */
+export const pendingAttachmentKeepMs = 60 * 60_000;
 /** The most the server stores on its machine, uploads in progress counted at their declared size. */
 export const maxStoredAttachmentBytes = 2 * 1024 * mebibyte;
 
