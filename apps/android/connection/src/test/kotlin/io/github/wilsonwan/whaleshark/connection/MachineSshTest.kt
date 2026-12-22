@@ -178,6 +178,7 @@ class MachineSshTest {
                     "dictation",
                     "dictation-engines",
                     "favorites",
+                    "phones",
                     "project-icons",
                     "session-links",
                     "schedule-checks",

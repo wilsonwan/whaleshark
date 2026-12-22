@@ -34,6 +34,7 @@ import { useMouseHistoryButtons } from "./history/mouse";
 import { PromptDialog } from "./machines/PromptDialog";
 import { MachinesProvider } from "./machines/context";
 import { keepConversations } from "./machines/memory";
+import { connectionTo, isConnected } from "./machines";
 import { createMachinesStore } from "./machines/store";
 import { Notifications } from "./notifications";
 import { CommandPalette } from "./palette/CommandPalette";
@@ -186,7 +187,10 @@ function AppContent({
   useRetainHistory(source, forge);
   useStartGate(source);
   const readAloud = useMemo(() => {
-    const sourceFor = (machine: string) => workspace?.tools.get(machine)?.readAloud;
+    const sourceFor = (computer: string) => {
+      const reached = connectionTo(computer, workspace?.store.get().machines ?? [], isConnected);
+      return workspace?.tools.get(reached?.id ?? computer)?.readAloud;
+    };
     return {
       sourceFor,
       player: createPlayer({ sourceFor, output: webAudioOutput, speech: deviceSpeech }),

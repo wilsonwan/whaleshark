@@ -71,6 +71,19 @@ private fun scan(image: ImageProxy): String? {
 }
 
 @Composable
+internal fun AppSettingsAction() {
+    val context = LocalContext.current
+    Action("App settings", "app-settings") {
+        context.startActivity(
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null),
+            )
+        )
+    }
+}
+
+@Composable
 internal fun Scanner(start: Boolean = false, onCode: (String) -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -108,14 +121,7 @@ internal fun Scanner(start: Boolean = false, onCode: (String) -> Unit) {
         Text(
             "Whaleshark needs the camera to scan a code. You can type or paste the details instead."
         )
-        Action("App settings", "app-settings") {
-            context.startActivity(
-                Intent(
-                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.fromParts("package", context.packageName, null),
-                )
-            )
-        }
+        AppSettingsAction()
     }
     if (unavailable) Text("Camera unavailable. Type or paste the details instead.")
     if (active) {

@@ -127,6 +127,8 @@ open class ScriptedApp : WhalesharkApp() {
     val offered = HostKey("ssh-ed25519", PhoneKey(ByteArray(32) { 1 }).blob)
     val received = CompletableDeferred<String?>()
     lateinit var engine: Machines
+    var signIn: (suspend (SignInHandler) -> SignInResult)? = null
+    var runs: suspend (String) -> SshCommand? = { null }
     var unreachable: UnreachableKind? = null
     var reached = 0
 
@@ -148,6 +150,9 @@ open class ScriptedApp : WhalesharkApp() {
         val remote =
             object : SshConnection {
                 override suspend fun signIn(user: String, handler: SignInHandler): SignInResult {
+                    signIn?.let {
+                        return it(handler)
+                    }
                     return try {
                         received.complete(handler.password())
                         SignInResult.Rejected
@@ -158,7 +163,7 @@ open class ScriptedApp : WhalesharkApp() {
                     }
                 }
 
-                override suspend fun run(command: String): SshCommand? = null
+                override suspend fun run(command: String): SshCommand? = runs(command)
 
                 override fun abort() = Unit
 

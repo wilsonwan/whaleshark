@@ -169,6 +169,7 @@ class TestSshServer(
     rekeyBytes: Long? = null,
     @Volatile var behaviour: CommandBehaviour? = scripted(),
     @Volatile var setup: CommandBehaviour? = null,
+    @Volatile var pair: CommandBehaviour? = null,
 ) : Closeable {
     private val server = SshServer.setUpDefaultServer()
     private val unexpectedCommands = CopyOnWriteArrayList<String>()
@@ -221,6 +222,7 @@ class TestSshServer(
                 when (text) {
                     ATTACH_COMMAND -> behaviour
                     "sh -s" -> setup
+                    "pair" -> pair
                     else -> null
                 }
             if (handler == null) unexpectedCommands.add(text)

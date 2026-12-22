@@ -143,12 +143,12 @@ internal fun stepAdvice(result: HelpResult, entry: MachineEntry): String {
         HelpStep.SIGN_IN ->
             when ((failure as? AttachResult.NeedsPerson)?.reason) {
                 NeedsPersonReason.KeyUnreadable ->
-                    "This phone's key cannot be read. Make a new one under Settings, Phone key, " +
-                        "and add it on the computer."
+                    "This phone's key cannot be read. Make a new one under Settings, Phone key. " +
+                        "The computer must then let this phone in again."
                 else ->
-                    "The computer did not let ${entry.user} in. Add this phone's key to " +
-                        "~/.ssh/authorized_keys on the computer (Settings, Phone key), or " +
-                        "connect and sign in with a password."
+                    "The computer did not let this phone in as ${entry.user}. Connect to sign in " +
+                        "with a password, or open Whaleshark on the computer, go to " +
+                        "Settings, Connections, choose Add a phone and scan the code."
             }
         HelpStep.INSTALL ->
             if ((failure as? AttachResult.NotInstalled)?.reason == NotInstalledReason.Old)

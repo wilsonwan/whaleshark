@@ -10,31 +10,29 @@ network, or both must use [Tailscale](connect-a-computer.md#from-outside-your-ho
 
 ## 1. Add the computer
 
-**By hand**, for example when the computer has no screen:
-
-1. In **Getting started**, press **Enter it by hand**. Later, use **Menu**, then **Add a connection**.
-2. Fill in **User** and **Host**. Leave **Port** at 22.
-3. Press **Add**.
-
 **With a code**, when you also have the desktop app and it is connected to that computer:
 
 1. In the desktop app, open **Settings**, then **Connections**, and press **Add a phone** at that
    computer.
-2. On the phone, press **Scan the code** or **Scan a QR code**. No camera? Open **Details** in the
-   desktop app, press **Copy as text**, and choose **Paste a code** on the phone.
-3. On the phone, press **Add**.
+2. On the phone, press **Scan the code** in **Getting started**, or **Menu**, **Add a connection**
+   and **Scan a QR code** later. No camera? Open **Details** in the desktop app, press **Copy as
+   text**, and paste it into **Paste a code** on the phone.
+3. Both now show a number. When it is the same, press **Let in** on the computer.
 
-The code works for five minutes. If the desktop app asks **Let this phone in?**, press **Let in** only
-when the phone shows the same number. The phone app of today does not ask yet, so go on with the
-next step.
+The phone connects by itself, so go on with step 4. The code works for five minutes.
 
-## 2. Let the phone in
+**By hand**, for example when the computer has no screen:
 
-The first time, the phone may show the fingerprint of the computer. Compare it, then press
-**Trust and connect**.
+1. In **Getting started**, press **Use address and password**. Later, use **Menu**, then **Add a connection**.
+2. Fill in **User** and **Host**. Leave **Port** at 22.
+3. Press **Add**.
 
-You can sign in with the password of your user on the computer. To stop typing it, add the phone's
-key:
+## 2. Sign in, if you added it by hand
+
+Compare the fingerprint that the phone shows with the one of the computer, and press **Trust and
+connect**. Then sign in with the password of your user on the computer.
+
+To stop typing the password, add the phone's key:
 
 1. On the phone, open **Settings**, then **Phone key**.
 2. Press **Copy** or **Share**, and send the line to a place where you can copy it on the computer.

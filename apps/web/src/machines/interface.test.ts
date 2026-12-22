@@ -371,6 +371,16 @@ test("rejects invalid machine ids, mismatched kinds and names outside the saved 
   expect(await machines.remove(id)).toEqual({ ok: false, message: unreadableResultText });
 });
 
+test("a server's id is read when it is one, and left out otherwise", async () => {
+  const { raw } = rawMachines();
+  const serverId = "11111111-1111-4111-8111-111111111111";
+  raw.list.mockResolvedValueOnce([
+    { ...localSummary, serverId },
+    { ...sshSummary, serverId: "local" },
+  ]);
+  expect(await readMachines(raw)!.list()).toEqual([{ ...localSummary, serverId }, sshSummary]);
+});
+
 test("equal names get their address, in the list and in a pushed change", async () => {
   const { raw, push } = rawMachines();
   const equal = [{ ...localSummary, name: "Forge" }, sshSummary];

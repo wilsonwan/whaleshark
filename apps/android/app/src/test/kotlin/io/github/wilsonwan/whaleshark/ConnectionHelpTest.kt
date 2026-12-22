@@ -45,7 +45,7 @@ class HelpResultTest {
         assertEquals(StepMark.PASSED, found.mark(HelpStep.IDENTITY))
         assertEquals(StepMark.FAILED, found.mark(HelpStep.SIGN_IN))
         assertEquals(StepMark.NOT_CHECKED, found.mark(HelpStep.INSTALL))
-        assertTrue(stepAdvice(found, entry).contains("authorized_keys"))
+        assertTrue(stepAdvice(found, entry).contains("choose Add a phone"))
         assertEquals("Sign in as me", stepTitle(HelpStep.SIGN_IN, entry, found.best))
         assertEquals("Reach port 2222", stepTitle(HelpStep.REACH, entry, found.best))
     }

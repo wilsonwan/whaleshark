@@ -14,6 +14,7 @@ import {
 } from "./entry";
 import type { OpenSshGate } from "./openssh";
 import type { Reached } from "./reached";
+import { settleServers } from "./server-ids";
 import { storeProblemMessage, type MachineStore } from "./store";
 
 export interface MachineSummary {
@@ -21,6 +22,8 @@ export interface MachineSummary {
   name: string;
   /** The last icon the server gave. */
   icon?: MachineIcon;
+  /** The id of the server there, which saved choices name the computer by. */
+  serverId?: string;
   kind: "local" | "ssh";
   /** False after Disconnect, when the app keeps no link. */
   active: boolean;
@@ -97,7 +100,12 @@ function identified(input: unknown, saved: MachineEntry | undefined): unknown {
   const { host } = input as { host?: unknown };
   const fromHost = typeof host === "string" ? connectionName(host) : "";
   const keeps = saved && saved.name !== connectionName(saved.host);
-  return { ...input, name: keeps ? saved.name : fromHost, icon: saved?.icon };
+  return {
+    ...input,
+    name: keeps ? saved.name : fromHost,
+    icon: saved?.icon,
+    serverId: saved?.serverId,
+  };
 }
 
 export class MachineRegistry {
@@ -113,11 +121,14 @@ export class MachineRegistry {
   #pageNumber = 0;
   #selection = 1;
   #nextRoute = 1;
+  #localServerId: string | undefined;
+  #copies = new Set<string>();
 
   constructor(options: RegistryOptions) {
     this.#options = options;
     const read = options.store.read();
     this.#problem = read.problem;
+    this.#localServerId = read.data.localServerId;
     if (options.local) this.#addLink({ id: localMachine, connection: options.local, active: true });
     for (const entry of read.data.machines) this.#addEntry(entry, entry.connectAtStart);
     this.#current = this.#links.get(read.data.chosen ?? "");
@@ -128,6 +139,7 @@ export class MachineRegistry {
     const offState = link.connection.onStateChange(() => this.#changed());
     const offActivity = link.connection.directory.onChange(() => {
       this.#keepIdentity(full);
+      this.#keepServers();
       this.#changed();
     });
     const full: Link = {
@@ -212,7 +224,7 @@ export class MachineRegistry {
 
   #persist(machines: MachineEntry[], chosen: string | undefined): boolean {
     try {
-      this.#options.store.write({ machines, chosen });
+      this.#options.store.write({ machines, chosen, localServerId: this.#localServerId });
       return true;
     } catch {
       this.#options.log?.("The saved connections could not be written");
@@ -256,6 +268,36 @@ export class MachineRegistry {
     this.#persist(this.#entries(), this.#current?.id);
   }
 
+  #serverId(link: Link): string | undefined {
+    return link.entry ? link.entry.serverId : this.#localServerId;
+  }
+
+  #keepServers(): void {
+    const links = [...this.#links.values()];
+    const { held, copies } = settleServers(
+      links.map((link) => ({
+        connection: link.id,
+        kept: this.#serverId(link),
+        told: link.connection.directory.server,
+      })),
+    );
+    if ([...copies].some((id) => !this.#copies.has(id)))
+      this.#options.log?.("Two connected servers have the same id, so they are kept apart");
+    this.#copies = copies;
+    const changed = links.filter((link) => held.get(link.id) !== this.#serverId(link));
+    if (!changed.length) return;
+    for (const link of changed) {
+      const serverId = held.get(link.id);
+      if (!link.entry) {
+        this.#localServerId = serverId;
+        continue;
+      }
+      const { serverId: _before, ...entry } = link.entry;
+      link.entry = { ...entry, ...(serverId && { serverId }) };
+    }
+    this.#persist(this.#entries(), this.#current?.id);
+  }
+
   list(): MachineSummary[] {
     return [...this.#links.values()].map((link) => {
       const { entry } = link;
@@ -264,6 +306,7 @@ export class MachineRegistry {
         id: link.id,
         name: this.#name(link),
         ...(icon && { icon }),
+        ...(this.#serverId(link) && { serverId: this.#serverId(link) }),
         kind: entry ? "ssh" : "local",
         active: link.active,
         route: link.routeNumber,
@@ -296,6 +339,7 @@ export class MachineRegistry {
     );
     if (!checked.ok) return checked;
     const { entry } = checked;
+    if (editing?.entry && !sameRoute(editing.entry, entry)) delete entry.serverId;
     const entries = editing
       ? this.#entries().map((saved) => (saved.id === entry.id ? entry : saved))
       : [...this.#entries(), entry];
@@ -332,6 +376,7 @@ export class MachineRegistry {
     this.#select(next);
     link.route.abort();
     link.connection.close();
+    this.#keepServers();
     this.#changed();
     return { ok: true, id: link.id };
   }

@@ -9,13 +9,16 @@ import io.github.wilsonwan.whaleshark.connection.ConnectionLog
 import io.github.wilsonwan.whaleshark.connection.HostKey
 import io.github.wilsonwan.whaleshark.connection.MachineConnection
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.machines.Machines
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
+import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.sessions.ConnectionLink
 import io.github.wilsonwan.whaleshark.setup.MachineSetup
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -25,12 +28,16 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal const val LAN_REFUSED =
     "Whaleshark may not reach your local network. Allow it in the app's settings, or use the computer's tailnet address."
@@ -128,7 +135,7 @@ open class WhalesharkApp : Application() {
             .also { sessions ->
                 sessions.closing = { updates.install?.closing == true }
                 sessions.fetchFirst = { phone.fetchBeforeWorktree }
-                sessions.dictationEngine = { voice.engine(connection.entry.id) }
+                sessions.dictationEngine = { voice.engine(shell.computer(connection.entry.id)) }
             }
 
     override fun onCreate() {
@@ -155,6 +162,7 @@ open class WhalesharkApp : Application() {
                     drafts.removeMachine(machine)
                     recentModels.forget(machine)
                 },
+                voice::rename,
                 archiveGone(),
             ) {
                 Build.VERSION.SDK_INT < 37 ||
@@ -190,7 +198,12 @@ internal data class Machine(
     val setup: MachineSetup?,
     val server: ServerPanel?,
     val icon: MachineIcon = MachineIcon.SERVER,
-)
+    val serverId: String? = null,
+) {
+    /** What saved choices name the computer by. */
+    val computer
+        get() = serverId ?: entry.id
+}
 
 internal sealed interface AddState {
     data object Idle : AddState
@@ -199,6 +212,9 @@ internal sealed interface AddState {
 
     data class Saved(val entry: MachineEntry) : AddState
 }
+
+/** How long a server keeps a code. */
+private val CODE_LIFETIME = 5.minutes
 
 internal data class ConfirmRemoval(val pins: Map<Address, HostKey>)
 
@@ -210,6 +226,7 @@ internal class Shell(
     private val createSessions: (MachineConnection, MutableStateFlow<String?>) -> MachineSessions,
     private val createServerPanel: (MachineConnection, MachineSetup) -> ServerPanel,
     private val removeDrafts: (String) -> Unit,
+    private val renameComputer: (from: String, to: String) -> Unit,
     private val archiveGone: suspend (url: String) -> Boolean,
     private val allowed: () -> Boolean,
 ) {
@@ -231,6 +248,7 @@ internal class Shell(
     private val identities = SeenIdentities(folder)
     private val writing = Mutex()
     @Volatile private var seen = emptyMap<String, Identity>()
+    private val told = mutableMapOf<String, ToldServer>()
     val addState = MutableStateFlow<AddState>(AddState.Idle)
     val pendingPermission = MutableStateFlow<String?>(null)
     val machines = MutableStateFlow<List<Machine>?>(null)
@@ -250,6 +268,7 @@ internal class Shell(
             }
         if (saved.damaged) message.value = DAMAGED
         seen = withContext(Dispatchers.IO) { identities.read() }
+        for ((id, identity) in seen) identity.server?.let { renameComputer(id, it) }
         publish(saved.entries)
     }
 
@@ -260,7 +279,10 @@ internal class Shell(
         val entries = all.associateBy { it.id }
         for ((id, machine) in previous) {
             val replaced = machine.connection !== connections.get(id)
-            if (replaced) machine.sessions?.cancel()
+            if (replaced) {
+                machine.sessions?.cancel()
+                told -= id
+            }
             if (id !in entries) removeDrafts(id)
             if (replaced || machine.entry != entries[id]) {
                 machine.server?.close()
@@ -294,6 +316,7 @@ internal class Shell(
                 Machine(entry, entry.name, connection, project, sessions, setup, server)
             }
         )
+        keepServers()
     }
 
     private fun show(all: List<Machine>) {
@@ -306,6 +329,7 @@ internal class Shell(
                     machine.copy(
                         name = name,
                         icon = seen[machine.entry.id]?.icon ?: MachineIcon.SERVER,
+                        serverId = seen[machine.entry.id]?.server,
                     )
                 }
                 .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
@@ -318,12 +342,52 @@ internal class Shell(
                 .distinctUntilChanged()
                 .collect { machine ->
                     val identity =
-                        machine.identity?.let { it.copy(icon = it.icon ?: seen[id]?.icon) }
+                        machine.identity?.let {
+                            it.copy(icon = it.icon ?: seen[id]?.icon, server = seen[id]?.server)
+                        }
                     if (identity == seen[id]) return@collect
                     remember(if (identity == null) seen - id else seen + (id to identity))
                     machines.value?.let(::show)
+                    keepServers()
                 }
         }
+        sessions.scope.launch {
+            val link = sessions.link
+            combine(link.state, link.directory.activity, link.directory.snapshot) {
+                    state,
+                    activity,
+                    snapshot ->
+                    val server = snapshot.machine?.serverId
+                    val epoch = snapshot.cursor?.epoch
+                    if (state !is MachineState.Connected || !activity.current) null
+                    else if (server == null || epoch == null) null else ToldServer(server, epoch)
+                }
+                .distinctUntilChanged()
+                .collect { server ->
+                    if (server == null) told -= id else told[id] = server
+                    keepServers()
+                }
+        }
+    }
+
+    /** What saved choices name the computer at a connection by. */
+    fun computer(connection: String) = seen[connection]?.server ?: connection
+
+    private fun keepServers() {
+        val held = settleServers(entries.map { ServerAt(it.id, seen[it.id]?.server, told[it.id]) })
+        val before = seen
+        val after = before.mapValues { (id, identity) -> identity.copy(server = held[id]) }
+        if (after == before) return
+        for ((id, identity) in after) {
+            val server = identity.server ?: continue
+            val previous = before.getValue(id).server
+            if (server == previous) continue
+            renameComputer(id, server)
+            if (previous != null && after.values.none { it.server == previous })
+                renameComputer(previous, server)
+        }
+        remember(after)
+        machines.value?.let(::show)
     }
 
     private fun remember(identities: Map<String, Identity>) {
@@ -361,7 +425,35 @@ internal class Shell(
             changes.withLock { known.forget(id, address) }
         }
 
-    fun add(form: Form, pins: Map<Address, HostKey>) {
+    val lettingIn =
+        LettingIn(scope, allowed, engine::askToLetIn) { code, already ->
+            val once = code.once?.publicKey?.takeIf { already }
+            val saved = code.form.duplicate(entries)
+            if (saved == null) add(code.form, code.pins, once)
+            else {
+                addState.value = AddState.Saved(saved)
+                if (once != null) tellArrived(saved.id, once)
+            }
+        }
+
+    private fun tellArrived(id: String, oneTimeKey: ByteArray) {
+        val connection = connections.get(id) ?: return
+        scope.launch {
+            withTimeoutOrNull(CODE_LIFETIME) {
+                val connected = connection.state.filterIsInstance<MachineState.Connected>().first()
+                if (Phones.FEATURE !in connected.features) return@withTimeoutOrNull
+                val call = Phones.arrived(oneTimeKey)
+                try {
+                    connection.call(call.method.name, call.params, connected)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    /** [arrived] is the one-time public key of a code that this phone did not need to get in. */
+    fun add(form: Form, pins: Map<Address, HostKey>, arrived: ByteArray? = null) {
         if (!addState.compareAndSet(AddState.Idle, AddState.Saving)) return
         scope.launch {
             try {
@@ -372,6 +464,7 @@ internal class Shell(
                     withContext(Dispatchers.IO) { file.write(updated, next, pins) }
                     publish(updated)
                     addState.value = AddState.Saved(next)
+                    if (arrived != null) tellArrived(next.id, arrived)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -405,6 +498,10 @@ internal class Shell(
                     }
                 val updated = (entries - old) + listOfNotNull(next)
                 withContext(Dispatchers.IO) { file.write(updated) }
+                val moved = next?.user != old.user || next.addresses != old.addresses
+                seen[old.id]
+                    ?.takeIf { moved }
+                    ?.let { remember(seen + (old.id to it.copy(server = null))) }
                 publish(updated)
                 try {
                     withContext(Dispatchers.IO) {

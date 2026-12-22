@@ -265,7 +265,7 @@ private fun RollbackConfirmation(
 }
 
 @Composable
-private fun KeepAwake() {
+internal fun KeepAwake() {
     val view = LocalView.current
     DisposableEffect(view) {
         val previous = view.keepScreenOn

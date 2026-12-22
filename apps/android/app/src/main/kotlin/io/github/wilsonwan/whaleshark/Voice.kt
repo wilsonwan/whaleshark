@@ -64,7 +64,7 @@ internal fun dictationEngine(
     return chosen.takeIf { id -> state.cloud.any { it.id == id && it.usable() } } ?: LOCAL_ENGINE
 }
 
-/** The engine each connection's dictation uses, as the person chose it on this phone. */
+/** The engine each computer's dictation uses, as the person chose it on this phone. */
 @Stable
 internal class VoiceSettings(
     scope: CoroutineScope? = null,
@@ -77,6 +77,7 @@ internal class VoiceSettings(
         private set
 
     private var changed = false
+    private val renamed = mutableMapOf<String, String>()
 
     /** How long a pause ends what is said in a voice conversation, in milliseconds. */
     var pauseMs by mutableIntStateOf(DEFAULT_PAUSE_MS)
@@ -117,17 +118,28 @@ internal class VoiceSettings(
         }
         engines =
             stored
-                .mapNotNull { (id, engine) -> engine?.let { id to it } }
+                .sortedBy { (id, _) -> id in renamed }
+                .mapNotNull { (id, engine) -> engine?.let { (renamed[id] ?: id) to it } }
                 .filter { (_, engine) -> engine == LOCAL_ENGINE || engine in cloudProviders }
                 .toMap()
     }
 
-    fun engine(connection: String) = engines[connection] ?: LOCAL_ENGINE
+    fun engine(computer: String) = engines[computer] ?: LOCAL_ENGINE
 
-    fun choose(connection: String, engine: String) {
+    fun choose(computer: String, engine: String) {
         changed = true
-        engines = engines + (connection to engine)
-        store.save { putString(ENGINE + connection, engine) }
+        engines = engines + (computer to engine)
+        store.save { putString(ENGINE + computer, engine) }
+    }
+
+    /**
+     * Gives the engine saved for one name of a computer to another. It replaces the one the new
+     * name has: the old name is only written to before the new one is known.
+     */
+    fun rename(from: String, to: String) {
+        renamed[from] = to
+        engines[from]?.let { engines = engines - from + (to to it) }
+        store.move(ENGINE + from, ENGINE + to)
     }
 
     private companion object {
@@ -217,7 +229,7 @@ private fun MachineDictation(machine: Machine, voice: VoiceSettings) {
                 )
                 return
             }
-    val chosen = voice.engine(machine.entry.id)
+    val chosen = voice.engine(machine.computer)
     val model = current.models.find { it.id == current.model }
     Choice(
         "Local model",
@@ -226,7 +238,7 @@ private fun MachineDictation(machine: Machine, voice: VoiceSettings) {
         chosen == LOCAL_ENGINE,
         "engine-${machine.entry.id}-local",
     ) {
-        voice.choose(machine.entry.id, LOCAL_ENGINE)
+        voice.choose(machine.computer, LOCAL_ENGINE)
     }
     if (engines)
         for (provider in current.cloud) {
@@ -243,7 +255,7 @@ private fun MachineDictation(machine: Machine, voice: VoiceSettings) {
                 chosen == provider.id,
                 "engine-${machine.entry.id}-${provider.id}",
             ) {
-                voice.choose(machine.entry.id, provider.id)
+                voice.choose(machine.computer, provider.id)
             }
             if (chosen == provider.id && !provider.usable())
                 CloudSetup(provider, name, machine.name) { key ->

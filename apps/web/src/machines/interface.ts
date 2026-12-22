@@ -1,6 +1,7 @@
 import {
   isMachineIcon,
   methods as protocol,
+  serverIdSchema,
   type MachineIcon,
   type Params,
 } from "@whaleshark/protocol";
@@ -21,6 +22,8 @@ export interface MachineSummary {
   name: string;
   /** The last icon its server gave. */
   icon?: MachineIcon;
+  /** The id of the server there, and absent for one that has none or is a copy of another. */
+  serverId?: string;
   kind: "local" | "ssh";
   /** False after Disconnect, when the app keeps no link. */
   active: boolean;
@@ -139,6 +142,8 @@ function readSummary(value: unknown): MachineSummary | undefined {
   const state = checked ?? { ...unreadableState, machine: id };
   const read: MachineSummary = { id, name, kind, active, state };
   if (isMachineIcon(summary.icon)) read.icon = summary.icon;
+  const serverId = serverIdSchema.safeParse(summary.serverId);
+  if (serverId.success) read.serverId = serverId.data;
   if (typeof summary.route === "number" && Number.isSafeInteger(summary.route) && summary.route > 0)
     read.route = summary.route;
   if (

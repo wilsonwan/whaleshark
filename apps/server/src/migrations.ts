@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { applicationId } from "./database.ts";
 
@@ -720,6 +721,14 @@ export const migrations: readonly Migration[] = [
   },
   {
     number: 37,
+    name: "give the server its id",
+    run(db) {
+      db.exec("CREATE TABLE server (id TEXT NOT NULL PRIMARY KEY) STRICT, WITHOUT ROWID");
+      db.prepare("INSERT INTO server (id) VALUES (?)").run(randomUUID());
+    },
+  },
+  {
+    number: 38,
     name: "keep the earlier agents of each session",
     run(db) {
       db.exec("ALTER TABLE sessions ADD COLUMN earlier_agents TEXT");

@@ -90,7 +90,7 @@ function ByHand({ name, code }: { name: string; code: PairingCode | undefined })
     <>
       <ol className="flex list-decimal flex-col gap-1.5 pl-5">
         <li>
-          On the phone, choose Add a machine and enter the address
+          On the phone, choose Add a connection and enter the address
           {code ? ` and the user name ${code.user}` : ` of ${name} and your user name there`}.
         </li>
         <li>Open Phone key on the phone and copy its line.</li>
@@ -188,7 +188,7 @@ function viewOf(
         title,
         body: (
           <>
-            <p>Open Whaleshark on the phone, choose Add a machine and scan this code.</p>
+            <p>Open Whaleshark on the phone, choose Add a connection and scan this code.</p>
             <div className="flex justify-center py-2">
               <PairingQr code={now.code} />
             </div>

@@ -12,12 +12,16 @@ import io.github.wilsonwan.whaleshark.connection.AddressProbe
 import io.github.wilsonwan.whaleshark.connection.Attacher
 import io.github.wilsonwan.whaleshark.connection.ConnectionLog
 import io.github.wilsonwan.whaleshark.connection.ConnectionParts
+import io.github.wilsonwan.whaleshark.connection.HostKey
 import io.github.wilsonwan.whaleshark.connection.KeySealer
 import io.github.wilsonwan.whaleshark.connection.KnownHosts
 import io.github.wilsonwan.whaleshark.connection.MachineConnections
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.connection.OneTimeKey
+import io.github.wilsonwan.whaleshark.connection.PairingResult
 import io.github.wilsonwan.whaleshark.connection.PersonPrompts
 import io.github.wilsonwan.whaleshark.connection.PhoneKeys
+import io.github.wilsonwan.whaleshark.connection.PhonePairing
 import io.github.wilsonwan.whaleshark.connection.SocketProbe
 import io.github.wilsonwan.whaleshark.connection.SshClient
 import io.github.wilsonwan.whaleshark.connection.SshlibClient
@@ -90,6 +94,14 @@ class Machines(
             Attacher(this, client, phoneKeys, knownHosts, prompts, log, BuildConfig.VERSION_NAME)
                 .check(entry, address, probe)
         }
+
+    /** Asks with the one-time key of a scanned code. See [PhonePairing.ask]. */
+    suspend fun askToLetIn(
+        user: String,
+        pins: Map<Address, HostKey>,
+        once: OneTimeKey,
+        waiting: (String) -> Unit,
+    ): PairingResult = PhonePairing(client, phoneKeys, Build.MODEL).ask(user, pins, once, waiting)
 
     /** Whether this phone has a network that reaches the internet, and whether a VPN is on. */
     fun network(): PhoneNetwork {

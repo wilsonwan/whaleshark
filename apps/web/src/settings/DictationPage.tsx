@@ -41,6 +41,7 @@ import { localMachine } from "../desktop/server";
 import { openSettings } from "../shell/overlays";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 import { getModelSetting, settingNameMark } from "./reveal";
+import { computerOf } from "../machines";
 import { useSavedSetting } from "../saved-settings/store";
 
 const deviceLabels: Record<DictationDevice, string> = { auto: "Auto", gpu: "GPU", cpu: "CPU" };
@@ -59,7 +60,10 @@ export function DictationPage() {
         <SpeechMachineGroup machines={machines} statuses={statuses} runsOn={runsOn} />
       )}
       <DictationProvider source={shown?.source ?? own}>
-        <ConnectionDictation machineId={shown?.id ?? localMachine} name={shown?.name} />
+        <ConnectionDictation
+          machineId={shown ? computerOf(shown) : localMachine}
+          name={shown?.name}
+        />
       </DictationProvider>
     </SettingsPageBody>
   );

@@ -1,7 +1,8 @@
-import { readdirSync } from "node:fs";
+import { copyFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, onTestFinished, test } from "vite-plus/test";
+import { serverIdSchema } from "@whaleshark/protocol";
 import { migrations } from "./migrations.ts";
 import { SessionStore } from "./session-store.ts";
 import { openStorage } from "./storage.ts";
@@ -245,8 +246,8 @@ test("back up the preceding schema before retaining terminal jobs", async () => 
   ]);
 });
 
-test("migration 37 names the last three agents each session had before its present one", () => {
-  const db = databaseAt(36);
+test("migration 38 names the last three agents each session had before its present one", () => {
+  const db = databaseAt(37);
   db.exec(`
     INSERT INTO projects (id, name, path) VALUES ('p', 'api', '/project');
     INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq)
@@ -259,7 +260,7 @@ test("migration 37 names the last three agents each session had before its prese
     const body = { kind: "agent-switch", from: { id, name: id.toUpperCase() } };
     add.run(index + 1, `i${index}`, index + 1, JSON.stringify(body));
   }
-  upgrade(db, 36);
+  upgrade(db, 37);
   onTestFinished(() => db.close());
   const store = new SessionStore(db);
   expect(store.session("s")?.earlierAgents).toEqual([
@@ -303,5 +304,34 @@ describe("migration 34", () => {
     db.exec("UPDATE projects SET removed_at = 1 WHERE id = 'p'");
     add.run("again");
     expect(() => add.run("third")).toThrow();
+  });
+});
+
+describe("migration 37", () => {
+  const idOf = (db: DatabaseSync) => db.prepare("SELECT id FROM server").all();
+
+  test("each server gets one id of its own", () => {
+    const [one, other] = [databaseAt(37), databaseAt(37)];
+    expect(idOf(one)).toEqual([{ id: expect.any(String) }]);
+    expect(serverIdSchema.safeParse(idOf(one)[0]?.id).success).toBe(true);
+    expect(idOf(one)).not.toEqual(idOf(other));
+  });
+
+  test("the id is in a backup, so a server brought back from one keeps it", async () => {
+    const folder = await temporaryFolder();
+    onTestFinished(folder.remove);
+    const options = { dataDir: folder.path, uid: process.getuid!(), stopRequested: () => false };
+    const { db } = await openStorage({ ...options, migrations });
+    const id = idOf(db);
+    db.close();
+    const later = { number: migrations.length + 1, name: "a later one", run: () => undefined };
+    const updated = await openStorage({ ...options, migrations: [...migrations, later] });
+    expect(idOf(updated.db)).toEqual(id);
+    updated.db.close();
+    const [backup] = readdirSync(updated.backupsFolder);
+    copyFileSync(join(updated.backupsFolder, backup!), updated.path);
+    const restored = await openStorage({ ...options, migrations });
+    onTestFinished(() => restored.db.close());
+    expect(idOf(restored.db)).toEqual(id);
   });
 });

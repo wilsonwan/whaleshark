@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { linux, type Platform } from "../platform";
 import { join } from "node:path";
-import { checkEntry, maxEntries, type MachineEntry } from "./entry";
+import { checkEntry, isServerId, maxEntries, type MachineEntry } from "./entry";
 
 export const storeFileName = "machines.json";
 export const maxStoreBytes = 64 * 1024;
@@ -20,6 +20,8 @@ export const storeProblemMessage = "The saved connections could not be read.";
 export interface StoreData {
   machines: MachineEntry[];
   chosen?: string;
+  /** The id the server of this computer told. */
+  localServerId?: string;
 }
 
 export interface StoreRead {
@@ -35,7 +37,11 @@ export function parseStore(text: string, platform: Platform = linux): StoreData 
     return undefined;
   }
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-  const { machines, "chosen-machine": chosen } = value as Record<string, unknown>;
+  const {
+    machines,
+    "chosen-machine": chosen,
+    "local-server": localServerId,
+  } = value as Record<string, unknown>;
   if (!Array.isArray(machines) || machines.length > maxEntries) return undefined;
   if (chosen !== undefined && typeof chosen !== "string") return undefined;
   const accepted: MachineEntry[] = [];
@@ -51,12 +57,17 @@ export function parseStore(text: string, platform: Platform = linux): StoreData 
     if (!checked.ok || accepted.some((other) => other.id === checked.entry.id)) return undefined;
     accepted.push(checked.entry);
   }
-  return chosen === undefined ? { machines: accepted } : { machines: accepted, chosen };
+  return {
+    machines: accepted,
+    ...(chosen !== undefined && { chosen }),
+    ...(isServerId(localServerId) && { localServerId }),
+  };
 }
 
 export function serializeStore(data: StoreData): string {
   const body: Record<string, unknown> = { machines: data.machines };
   if (data.chosen !== undefined) body["chosen-machine"] = data.chosen;
+  if (data.localServerId !== undefined) body["local-server"] = data.localServerId;
   return JSON.stringify(body) + "\n";
 }
 

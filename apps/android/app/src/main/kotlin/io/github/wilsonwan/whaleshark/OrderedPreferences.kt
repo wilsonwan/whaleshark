@@ -29,4 +29,16 @@ internal class OrderedPreferences(
     fun save(change: SharedPreferences.Editor.() -> Unit) {
         scope?.launch(storage) { file()?.edit(action = change) }
     }
+
+    /** Puts the text kept as [from] under [to] instead. Without such a text it changes nothing. */
+    fun move(from: String, to: String) {
+        scope?.launch(storage) {
+            val file = file() ?: return@launch
+            val value = file.getString(from, null) ?: return@launch
+            file.edit {
+                putString(to, value)
+                remove(from)
+            }
+        }
+    }
 }
