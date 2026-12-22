@@ -281,14 +281,25 @@ class MachineStateTest {
     }
 
     @Test
-    fun comingToTheForegroundDoesNotEndAWait() = phoneTest { phone ->
+    fun comingToTheForegroundEndsALongWaitWithAPauseBetweenAttempts() = phoneTest { phone ->
         val machine = phone.machine()
         machine.start()
-        phone.next().end(notFound)
+        var attempt = phone.next()
+        for (wait in waits.take(5)) {
+            attempt.end(notFound)
+            attempt = phone.attemptAfter(wait.seconds)
+        }
+        attempt.end(notFound)
         phone.settle()
+        repeat(5) { machine.foreground() }
+        attempt = phone.attemptAfter(2.seconds)
+        attempt.end(notFound)
+        delay(10.seconds)
+        phone.noAttempt()
         machine.foreground()
-        machine.start()
-        phone.attemptAfter(1.seconds)
+        phone.attemptNow().end(notFound)
+        phone.settle()
+        phone.attemptAfter(30.seconds)
     }
 
     @Test

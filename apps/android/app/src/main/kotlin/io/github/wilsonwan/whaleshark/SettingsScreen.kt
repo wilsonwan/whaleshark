@@ -258,6 +258,14 @@ internal fun ConnectionPage(
                 Arrangement.spacedBy(6.dp),
             ) {
                 ConnectionStatus(state, !connected && directory.cursor != null)
+                directory.machine?.awakeProblem?.let {
+                    Text(
+                        awakeProblemText(it),
+                        Modifier.testTag("awake-problem"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
                 for (address in machine.entry.addresses) Text(
                     "${machine.entry.user}@$address",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

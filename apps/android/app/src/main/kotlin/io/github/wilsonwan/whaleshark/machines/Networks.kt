@@ -7,13 +7,17 @@ import android.net.NetworkRequest
 import io.github.wilsonwan.whaleshark.connection.Vpn
 import java.util.concurrent.ConcurrentHashMap
 
-internal class DefaultNetworkChanges<N : Any>(private val changed: () -> Unit) {
+/** With [online] false the first network is a change too. */
+internal class DefaultNetworkChanges<N : Any>(
+    online: Boolean,
+    private val changed: () -> Unit,
+) {
     private var last: N? = null
-    private var lost = false
+    private var lost = !online
 
     @Synchronized
     fun available(network: N) {
-        val isChange = last != null && (lost || network != last)
+        val isChange = lost || (last != null && network != last)
         last = network
         lost = false
         if (isChange) changed()
@@ -30,7 +34,7 @@ internal class DefaultNetworkWatcher(
     private val connectivity: ConnectivityManager,
     changed: () -> Unit,
 ) : AutoCloseable {
-    private val changes = DefaultNetworkChanges<Network>(changed)
+    private val changes = DefaultNetworkChanges<Network>(connectivity.activeNetwork != null, changed)
     private val callback =
         object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) = changes.available(network)

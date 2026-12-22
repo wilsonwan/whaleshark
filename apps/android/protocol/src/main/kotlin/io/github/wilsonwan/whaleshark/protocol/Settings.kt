@@ -133,6 +133,7 @@ data class SettingsChange(
     val continueAfterLimit: Boolean? = null,
     val snoozeUntilLimit: Boolean? = null,
     val promptSuggestions: Boolean? = null,
+    val keepAwake: Boolean? = null,
     val worktreeSweep: Boolean? = null,
     val worktreeIdleDays: Int? = null,
     /** Replaces every agent's preferences. */
@@ -186,6 +187,7 @@ data class SettingsChange(
         continueAfterLimit?.let { put("continueAfterLimit", it) }
         snoozeUntilLimit?.let { put("snoozeUntilLimit", it) }
         promptSuggestions?.let { put("promptSuggestions", it) }
+        keepAwake?.let { put("keepAwake", it) }
         worktreeSweep?.let { put("worktreeSweep", it) }
         worktreeIdleDays?.let { put("worktreeIdleDays", it) }
         agentPreferences?.let { put("agentPreferences", agentPreferencesJson(it)) }

@@ -30,6 +30,8 @@ sealed interface EntityData {
         val hostName: String? = null,
         val icon: String? = null,
         val detectedIcon: String? = null,
+        /** What was in the way when the server last tried to keep its computer awake. */
+        val awakeProblem: String? = null,
     ) : EntityData {
         override val kind: String
             get() = "machine"
@@ -122,6 +124,7 @@ sealed interface EntityData {
         val continueAfterLimit: Boolean? = null,
         val snoozeUntilLimit: Boolean? = null,
         val promptSuggestions: Boolean? = null,
+        val keepAwake: Boolean? = null,
         val worktreeSweep: Boolean? = null,
         val worktreeIdleDays: Int? = null,
         val agentPreferences: Map<String, AgentPreference>? = null,
@@ -216,6 +219,9 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                     data.optional("detectedIcon") { value, path ->
                         readText(value, path, ProtocolLimits.MAX_MACHINE_ICON_LENGTH)
                     },
+                    data.optional("awakeProblem") { value, path ->
+                        readText(value, path, ProtocolLimits.MAX_AWAKE_PROBLEM_LENGTH)
+                    },
                 )
             },
         "project" to
@@ -259,6 +265,7 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                     continueAfterLimit = data.optional("continueAfterLimit", ::readBoolean),
                     snoozeUntilLimit = data.optional("snoozeUntilLimit", ::readBoolean),
                     promptSuggestions = data.optional("promptSuggestions", ::readBoolean),
+                    keepAwake = data.optional("keepAwake", ::readBoolean),
                     worktreeSweep = data.optional("worktreeSweep", ::readBoolean),
                     worktreeIdleDays =
                         data.optional("worktreeIdleDays") { value, path ->

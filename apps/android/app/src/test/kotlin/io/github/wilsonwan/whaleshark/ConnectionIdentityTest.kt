@@ -22,12 +22,14 @@ class ConnectionIdentityTest : ShellFixture() {
         seq: Int = 5,
         icon: String = "",
         detected: String? = null,
+        awakeProblem: String? = null,
     ) = buildJsonObject {
         put("id", "server")
         put("seq", seq)
         put("kind", "machine")
         putJsonObject("data") {
             put("name", name)
+            if (awakeProblem != null) put("awakeProblem", awakeProblem)
             if (host != null) {
                 put("hostName", host)
                 put("icon", icon)
@@ -177,6 +179,27 @@ class ConnectionIdentityTest : ShellFixture() {
         assertIcon("cloud")
         tap("open-m")
         assertIcon("cloud")
+    }
+
+    @Test
+    fun theConnectionSaysWhenItsComputerMayGoToSleep() = runTest {
+        val fake = open(machine("box"))
+        openConnection()
+        tag("awake-problem").assertDoesNotExist()
+        val general = "The computer may go to sleep while an agent works."
+        val texts =
+            mapOf(
+                "unavailable" to "$general It does not let the server keep it awake.",
+                "sign-in-screen" to
+                    "$general Its sign-in screen has its own power settings. While a person is signed in there, it stays awake.",
+                "later" to general,
+            )
+        var seq = 5
+        for ((problem, text) in texts) {
+            fake.change(machine("box", seq = ++seq, awakeProblem = problem))
+            settle()
+            tag("awake-problem").assertTextEquals(text)
+        }
     }
 
     @Test

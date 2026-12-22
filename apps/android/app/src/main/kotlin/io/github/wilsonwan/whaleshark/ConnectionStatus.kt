@@ -50,6 +50,20 @@ internal fun ConnectionStatus(state: MachineState?, stale: Boolean = false) {
     }
 }
 
+private val awakeProblems =
+    mapOf(
+        "unavailable" to "It does not let the server keep it awake.",
+        "sign-in-screen" to
+            "Its sign-in screen has its own power settings. While a person is signed in there, it stays awake.",
+    )
+
+internal fun awakeProblemText(problem: String) =
+    listOfNotNull(
+            "The computer may go to sleep while an agent works.",
+            awakeProblems[problem],
+        )
+        .joinToString(" ")
+
 /** What keeps a connection from being up to date, and what the person can do about it. */
 internal data class Trouble(val text: String, val action: String, val connects: Boolean)
 
