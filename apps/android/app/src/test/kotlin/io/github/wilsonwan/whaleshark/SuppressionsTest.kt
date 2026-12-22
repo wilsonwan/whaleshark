@@ -4,9 +4,10 @@ import java.io.File
 import org.junit.Assert.*
 import org.junit.Test
 
-class BatteryLintTest {
+class SuppressionsTest {
     private val manifest = "app/src/main/AndroidManifest.xml"
     private val request = "app/src/main/kotlin/io/github/wilsonwan/whaleshark/NotificationSetup.kt"
+    private val page = "app/src/main/kotlin/io/github/wilsonwan/whaleshark/PageFrame.kt"
     private val provider =
         "connection/src/main/kotlin/io/github/wilsonwan/whaleshark/connection/Ed25519Verification.kt"
     private val providerDeclaration =
@@ -21,6 +22,10 @@ class BatteryLintTest {
         Regex(
             """@SuppressLint\("BatteryLife"\) +// [^\n]+\s+private fun batteryRequest\(uri: Uri\) =\s+Intent\(Settings\.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, uri\)"""
         )
+    private val load =
+        Regex(
+            """@SuppressLint\("SetJavaScriptEnabled"\) +// [^\n]+\s+fun load\(\s+bytes: ByteArray,\s+current: \(\) -> Boolean,\s+stopped: \(PageStop\) -> Unit,"""
+        )
     private val suppression =
         Regex(
             """@(?:\w+:\s*)?(?:[\w.]+\.)?Suppress(?:Lint|Warnings)?\s*\(|[\w.-]+:ignore\s*=|\bnoinspection\b"""
@@ -28,10 +33,10 @@ class BatteryLintTest {
 
     private val aliasedImport =
         Regex("""(?m)^\s*import\s+(?:[\w.]+\.)?Suppress(?:Lint|Warnings)?\s+as\b""")
-    private val exceptions = mapOf(manifest to permission, request to builder)
+    private val exceptions = mapOf(manifest to permission, request to builder, page to load)
 
     @Test
-    fun onlyTheBatteryPermissionAndRequestSetAsidePlayPolicy() {
+    fun onlyTheKnownDeclarationsSuppressARule() {
         val root = File("..").canonicalFile
         val sources =
             root
@@ -62,6 +67,29 @@ class BatteryLintTest {
         val extra =
             """<uses-permission android:name="android.permission.CAMERA" tools:ignore="NewApi" /> <!-- extra -->"""
         assertTrue(hasExtraSuppression(manifest, original.replace(" -->", " --> $extra")))
+    }
+
+    @Test
+    fun scriptsAreAllowedOnlyWhereAPageIsLoaded() {
+        val original = File("..", page).readText()
+        val allowed = load.find(original)!!.value
+        val rule = """@SuppressLint("SetJavaScriptEnabled")"""
+        assertFalse(hasExtraSuppression(page, original))
+        assertTrue(hasExtraSuppression(page.replace("PageFrame", "Other"), original))
+        val elsewhere =
+            original.replace("    fun release()", "    $rule // Why.\n    fun release()")
+        assertNotEquals(original, elsewhere)
+        assertTrue(hasExtraSuppression(page, elsewhere))
+        for (wrong in
+            listOf(
+                allowed.replace("fun load(", "fun open("),
+                allowed.replace("Enabled\")", "Enabled\", \"NewApi\")"),
+                allowed.replace(rule, """$rule @Suppress("DEPRECATION")"""),
+                allowed.replace(Regex(" +// [^\n]+"), ""),
+            )) {
+            assertNotEquals(allowed, wrong)
+            assertTrue(wrong, hasExtraSuppression(page, original.replace(allowed, wrong)))
+        }
     }
 
     @Test

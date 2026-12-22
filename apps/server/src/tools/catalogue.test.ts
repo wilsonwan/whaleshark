@@ -52,7 +52,7 @@ function coreListingOfBytes(count: number, bytes: number): ToolEntry[] {
 }
 
 describe("the catalogue check", () => {
-  test("the production catalogue passes, with find_tools, show_message and keep_working as its core", () => {
+  test("the production catalogue passes, with its four core tools", () => {
     const catalogue = catalogueOf(firstTools());
     expect(catalogueProblem([...catalogue.entries.values()])).toBeUndefined();
     expect(catalogue.entries.has("browser_act")).toBe(true);
@@ -62,6 +62,7 @@ describe("the catalogue check", () => {
       "find_tools",
       "show_message",
       "keep_working",
+      "show_page",
     ]);
   });
 
@@ -71,6 +72,7 @@ describe("the catalogue check", () => {
       "find_tools",
       "show_message",
       "keep_working",
+      "show_page",
     ]);
     expect(catalogue.entries.size).toBe(60);
   });

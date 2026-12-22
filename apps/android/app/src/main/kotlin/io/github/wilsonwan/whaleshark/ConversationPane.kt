@@ -1,6 +1,5 @@
 package io.github.wilsonwan.whaleshark
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -123,12 +122,6 @@ internal fun ConversationDetails(
     several: Boolean = false,
 ) {
     val holder = rememberSaveableStateHolder()
-    val viewer = sessions?.page
-    if (viewer != null && viewer.store.session == id) {
-        BackHandler { sessions.closePage() }
-        PageScreen(sessions, viewer)
-        return
-    }
     holder.SaveableStateProvider(id) {
         ConversationBody(
             directory,
@@ -143,6 +136,8 @@ internal fun ConversationDetails(
             several,
         )
     }
+    val visuals = sessions?.visuals?.takeIf { it.store.session == id }
+    if (!appIsLocked()) visuals?.full?.let { full -> key(full) { VisualScreen(visuals, full) } }
 }
 
 @Composable
@@ -456,7 +451,7 @@ private fun ColumnScope.ConversationHistory(
                         row.agentName(sessions.agents),
                         connected,
                         directory.cursor?.epoch,
-                        { sessions.openPage(store, it.page, it.title) },
+                        sessions.visuals?.takeIf { it.store === store },
                         sessions,
                         showLoading,
                     ) {

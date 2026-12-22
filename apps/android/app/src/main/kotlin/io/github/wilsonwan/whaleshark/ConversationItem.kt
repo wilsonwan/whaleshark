@@ -19,7 +19,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -39,7 +38,8 @@ internal fun ConversationItem(
     row: ConversationRow,
     agent: String,
     cache: MarkdownCache,
-    openPage: (ItemContent.Page) -> Unit = {},
+    visuals: Visuals? = null,
+    keep: (Float) -> Unit = {},
     open: (String) -> Unit = {},
     own: ForgeRepository? = null,
     openPull: (PullLink) -> Unit = {},
@@ -64,7 +64,7 @@ internal fun ConversationItem(
     ) {
         when (val content = item.content) {
             is ItemContent.User -> UserText(content)
-            is ItemContent.Page -> PageCard(content, agent, item.time, openPage)
+            is ItemContent.Page -> VisualItem(content, visuals, keep)
             is ItemContent.Agent -> {
                 val source = checkNotNull(row.markdown)
                 Copyable(source.text, markdown = true) { Markdown(source, cache, onParsed) }
@@ -144,58 +144,6 @@ internal fun Mark(
             inlineContent = marks,
             style = MaterialTheme.typography.bodyMedium,
         )
-    }
-}
-
-@Composable
-private fun PageCard(
-    page: ItemContent.Page,
-    agent: String,
-    time: Long,
-    open: (ItemContent.Page) -> Unit,
-) {
-    val name = "Open page ${revealHidden(page.title).text}"
-    Surface(
-        Modifier.fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .then(
-                if (page.removed) Modifier
-                else
-                    Modifier.clickable(role = Role.Button) { open(page) }
-                        .testTag("open-page-${page.page}")
-                        .semantics { contentDescription = name }
-            ),
-        MaterialTheme.shapes.medium,
-        MaterialTheme.colorScheme.surfaceContainer,
-    ) {
-        Row(
-            Modifier.padding(16.dp),
-            Arrangement.spacedBy(16.dp),
-            Alignment.CenterVertically,
-        ) {
-            Icon(LineIcons.file, contentDescription = null, Modifier.size(24.dp))
-            Column(Modifier.weight(1f)) {
-                val label = "Page from $agent"
-                ProvideTextStyle(MaterialTheme.typography.titleMedium) { Revealed(page.title) }
-                val at =
-                    android.text.format.DateFormat.getTimeFormat(LocalContext.current)
-                        .format(java.util.Date(time))
-                Text(
-                    "$label · $at",
-                    Modifier.semantics { contentDescription = label },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (page.removed) Text(PAGE_REMOVED, style = MaterialTheme.typography.bodyMedium)
-            }
-            if (!page.removed)
-                Icon(
-                    LineIcons.chevronRight,
-                    contentDescription = null,
-                    Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-        }
     }
 }
 
