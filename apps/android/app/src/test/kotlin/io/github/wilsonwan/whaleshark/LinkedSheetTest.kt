@@ -454,6 +454,7 @@ class LinkedSheetTest : ShellFixture() {
                 said(4, 210, "agent"),
             ),
         )
+        loaded("card-link-shop-web-300")
         assertEquals(2, compose.onAllNodesWithTag("links-card").fetchSemanticsNodes().size)
         gone("card-link-shop-web-214")
         val order = listOf("item-i2", "card-link-shop-web-215", "card-link-shop-web-216", "item-i3")
