@@ -8,10 +8,14 @@ import { useDictationSource, type DictationSource } from "../dictation/source";
 import { useSavedSetting } from "../saved-settings/store";
 import { useReadAloud, useVoiceReady } from "../read-aloud";
 import { agentRunning } from "../sessions/current";
-import { useSource, type AgentCapabilities, type SessionSource } from "../sessions/data";
+import {
+  useSource,
+  type AgentCapabilities,
+  type SessionSource,
+  type Session,
+  splitId,
+} from "../sessions";
 import { worktreeBlock } from "../composer/worktree-block";
-import type { Session } from "../sessions/model";
-import { splitId } from "../sessions/whole-id";
 import { getModelSetting } from "../settings/reveal";
 import { openSettings } from "../shell/overlays";
 import { IconButton } from "../ui/IconButton";

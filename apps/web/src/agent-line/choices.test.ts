@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import type { ModelList } from "../new-session/models";
-import type { Model } from "../sessions/data";
+import type { Model } from "../sessions";
 import { chosenModel, hearsMark, levelItems, modelItems, modelProviders } from "./choices";
 
 const model = (id: string, fields: Partial<Model> = {}): Model => ({

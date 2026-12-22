@@ -10,8 +10,7 @@ import {
   type Terminal,
 } from "@whaleshark/protocol";
 import { plainText } from "../git/paths";
-import type { SessionSource } from "../sessions/data";
-import { failed, ok, type Failure, type Outcome } from "../sessions/project-actions";
+import { type SessionSource, failed, ok, type Failure, type Outcome } from "../sessions";
 import type { Change, Frame, TerminalPort, TerminalSource } from "./source";
 
 const encode = (text: string) => new TextEncoder().encode(text);

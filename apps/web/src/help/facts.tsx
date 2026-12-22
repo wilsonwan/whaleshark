@@ -8,7 +8,7 @@ import {
   useSource,
   useSourceState,
   type ConnectionStatus,
-} from "../sessions/data";
+} from "../sessions";
 import type { ReportFacts } from "./report";
 
 export function systemName(desktop: Desktop) {

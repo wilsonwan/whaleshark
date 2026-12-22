@@ -5,7 +5,7 @@ import {
   type Result,
   type Params,
 } from "@whaleshark/protocol";
-import { appFailures, type Failure } from "../sessions/project-actions";
+import { appFailures, type Failure } from "../sessions";
 import type { Microphone } from "./microphone";
 import type { DictationEvent, DictationSource } from "./source";
 import { readSavedSetting } from "../saved-settings/store";

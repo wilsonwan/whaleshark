@@ -5,8 +5,7 @@ import { project as sampleProject } from "../test/sessions";
 import { readOutcome } from "../desktop/server";
 import { connectedState, fakeServer, result } from "../test/server";
 import { createMockSource } from "../sessions/mock";
-import { translated } from "../sessions/whole-id";
-import { ok, failed, appFailures } from "../sessions/project-actions";
+import { translated, ok, failed, appFailures } from "../sessions";
 import { createForgeServerSource } from "./server-source";
 import { createMockForgeSource } from "./mock-source";
 import {

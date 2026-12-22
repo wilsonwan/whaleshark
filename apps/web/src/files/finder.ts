@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { machineOf } from "../composer/drafts";
 import { plainText } from "../git/paths";
 import { currentView, useHistory } from "../history/history";
-import { useConnection, useSource, useSourceState, type SessionSource } from "../sessions/data";
+import { useConnection, useSource, useSourceState, type SessionSource } from "../sessions";
 import { connectionId } from "./context";
 import { maxFindQueryLength, maxFindPaths } from "./source";
 

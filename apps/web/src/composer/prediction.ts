@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { Session } from "../sessions/model";
+import type { Session } from "../sessions";
 
 const dismissed = new Map<string, string>();
 const listeners = new Set<() => void>();

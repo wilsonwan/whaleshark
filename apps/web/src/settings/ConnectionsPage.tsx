@@ -20,7 +20,7 @@ import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { IdentityDialog } from "../machines/IdentityDialog";
 import { RemoveDialog } from "../machines/RemoveDialog";
 import { StateDot } from "../machines/StateDot";
-import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions/data";
+import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions";
 import { Phones } from "../phones";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";

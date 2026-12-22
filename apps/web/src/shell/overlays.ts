@@ -1,6 +1,5 @@
 import type { CleanupTarget } from "../worktrees/cleanup";
-import type { SessionSource } from "../sessions/data";
-import type { CloneInput } from "../sessions/clones";
+import type { SessionSource, CloneInput } from "../sessions";
 import { useSyncExternalStore } from "react";
 import { noteReturnedFocus } from "../ui/returned-focus";
 

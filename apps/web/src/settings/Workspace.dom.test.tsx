@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { createMockSource, type MockSource } from "../sessions/mock";
-import { failed } from "../sessions/project-actions";
+import { failed } from "../sessions";
 import { openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { project, session } from "../test/sessions";

@@ -13,9 +13,7 @@ import { machineOf } from "../composer/drafts";
 import { connectionSummary } from "../connection";
 import { connectionId } from "../files";
 import { plainText } from "../git/paths";
-import { splitId } from "../sessions/whole-id";
-import { useSource, useConnection, useSourceState } from "../sessions/data";
-import type { Session } from "../sessions/model";
+import { splitId, useSource, useConnection, useSourceState, type Session } from "../sessions";
 
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";

@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { connectedState, fakeServer, result } from "../test/server";
-import { appFailures, type Outcome } from "../sessions/project-actions";
+import { appFailures, type Outcome } from "../sessions";
 import { createMockSource } from "../sessions/mock";
 import { session, project } from "../test/sessions";
 import { sampleMatches } from "../sessions/mock-inputs";

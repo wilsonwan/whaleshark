@@ -1,8 +1,7 @@
 import { ArrowLeft, Link2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { MainPullRequest } from "../git/MainPullRequest";
-import { useSource, type SessionSource } from "../sessions/data";
-import type { Session } from "../sessions/model";
+import { useSource, type SessionSource, type Session } from "../sessions";
 import { Button } from "../ui/Button";
 import { LinkDetail } from "./LinkDetail";
 import { LinksList } from "./LinksList";

@@ -3,7 +3,7 @@ import { SetupProviders } from "./SetupProviders";
 import { useLayoutEffect, useRef, useState, type ClipboardEvent } from "react";
 import { blockViewChange } from "../history/history";
 import type { AgentList } from "../new-session/agents";
-import { useConnection, type Agent } from "../sessions/data";
+import { useConnection, type Agent } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";

@@ -1,9 +1,7 @@
 import type { Notification } from "@whaleshark/protocol";
 import { showView, subscribeHistory } from "../history/history";
 import type { MachinesStore } from "../machines/store";
-import { projectName, type SessionSource } from "../sessions/data";
-import type { Session } from "../sessions/model";
-import { openSession } from "../sessions/open";
+import { projectName, type SessionSource, type Session, openSession } from "../sessions";
 import type { DesktopNotifications } from "./desktop";
 import { automationLines, display, lines } from "./display";
 import { readSavedSetting, watchSavedSettings } from "../saved-settings/store";

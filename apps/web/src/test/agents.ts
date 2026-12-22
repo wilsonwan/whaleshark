@@ -8,10 +8,12 @@ import {
   type ConnectionStatus,
   type Model,
   type QueueEntry,
-} from "../sessions/data";
+  type Session,
+  failed,
+  ok,
+  type Outcome,
+} from "../sessions";
 import { createMockSource, sampleAgents, type MockSource, type SampleSet } from "../sessions/mock";
-import type { Session } from "../sessions/model";
-import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { renderApp } from "./app";
 import { connectedState } from "./server";
 import { project, T0 } from "./sessions";

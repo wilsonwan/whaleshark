@@ -1,7 +1,7 @@
 import { sampleLink } from "./mock-pull-requests";
 import { errorCode } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
-import { appFailures } from "../sessions/project-actions";
+import { appFailures } from "../sessions";
 import { getCommitDraft, resetCommitDrafts, setCommitDraft } from "./drafts";
 import { fileLists, type FileRow, type ListName } from "./model";
 import type { MockFile, MockRepositoryInit } from "./mock-repository";

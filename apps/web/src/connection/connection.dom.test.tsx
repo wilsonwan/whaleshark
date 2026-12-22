@@ -2,7 +2,7 @@ import { act, screen, within } from "@testing-library/react";
 import { describe, expect, test } from "vite-plus/test";
 import { readState, type MachineState, type ServerState } from "../desktop/server";
 import type { MachineSummary } from "../machines/interface";
-import type { ConnectionStatus } from "../sessions/data";
+import type { ConnectionStatus } from "../sessions";
 import { createMockSource } from "../sessions/mock";
 import { createServerSource } from "../sessions/server-source";
 import { renderApp } from "../test/app";

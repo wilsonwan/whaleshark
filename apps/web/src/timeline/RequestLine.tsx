@@ -1,4 +1,4 @@
-import { OriginLine, useOrigin } from "../sessions/Origin";
+import { OriginLine, useOrigin } from "../sessions";
 import { Check, CircleMinus, Hand } from "lucide-react";
 import type { ReactNode } from "react";
 import { requestTitle, type QuestionAnswer, type RequestRecord } from "../requests/model";

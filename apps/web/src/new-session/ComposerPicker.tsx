@@ -25,7 +25,7 @@ import {
   unsetLevel,
 } from "../agent-line/choices";
 import { ModeIcon, PermissionRow, modeName, type PermissionMode } from "../permissions";
-import { useSource, useSourceState, type Agent, type Model } from "../sessions/data";
+import { useSource, useSourceState, type Agent, type Model } from "../sessions";
 import { offeredAgents, pickerModels } from "../agents/preferences";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";

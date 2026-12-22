@@ -1,5 +1,5 @@
 import type { SessionLinks, SessionPullLink } from "@whaleshark/protocol";
-import type { Session } from "../sessions/model";
+import type { Session } from "../sessions";
 import { linkColors } from "../ui/github";
 
 export type LinkCounts = NonNullable<Session["links"]>;

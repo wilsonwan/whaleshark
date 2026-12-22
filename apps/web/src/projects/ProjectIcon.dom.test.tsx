@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { type Params, type Result } from "@whaleshark/protocol";
-import { SourceProvider } from "../sessions/data";
+import { SourceProvider } from "../sessions";
 import { createMockSource } from "../sessions/mock";
 import { createServerSource } from "../sessions/server-source";
 import { openSettings } from "../shell/overlays";

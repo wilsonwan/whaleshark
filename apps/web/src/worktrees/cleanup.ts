@@ -1,5 +1,5 @@
 import { useMachineName } from "../machines/name";
-import type { ConnectionStatus, SessionSource } from "../sessions/data";
+import type { ConnectionStatus, SessionSource } from "../sessions";
 
 export interface CleanupTarget {
   source: SessionSource;

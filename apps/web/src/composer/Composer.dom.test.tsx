@@ -5,16 +5,17 @@ import {
   type SessionsCommandsResult,
 } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
-import type { QueueEntry, StartOutcome } from "../sessions/data";
-import { createMockSource, type MockOptions } from "../sessions/mock";
-import type { Session } from "../sessions/model";
 import {
+  type QueueEntry,
+  type StartOutcome,
+  type Session,
   appFailures,
   expiredAttachmentText,
   failed,
   ok,
   type Outcome,
-} from "../sessions/project-actions";
+} from "../sessions";
+import { createMockSource, type MockOptions } from "../sessions/mock";
 import {
   agentWith,
   allCapabilities,

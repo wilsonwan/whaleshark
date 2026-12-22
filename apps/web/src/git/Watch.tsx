@@ -1,15 +1,18 @@
 import { methods, type Params, type PullRequestSummary } from "@whaleshark/protocol";
 import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
-import { type Outcome } from "../sessions/project-actions";
+import {
+  type Outcome,
+  actionState,
+  useSource,
+  type Session,
+  untilText,
+  displayTitle,
+  WatchActions,
+  splitId,
+} from "../sessions";
 import { viewVisit } from "../history/history";
 import { inSentence } from "../machines/name";
-import { actionState, useSource } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
-import type { Session } from "../sessions/model";
-import { untilText } from "../sessions/time";
-import { displayTitle } from "../sessions/title";
-import { WatchActions } from "../sessions/watch-actions";
-import { splitId } from "../sessions/whole-id";
 import { Revealed } from "../ui/Revealed";
 import { Switch } from "../ui/Switch";
 import { Tooltip } from "../ui/Tooltip";

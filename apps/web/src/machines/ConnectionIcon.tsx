@@ -12,7 +12,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { localMachine } from "../desktop/server";
-import { useConnection, useSource } from "../sessions/data";
+import { useConnection, useSource } from "../sessions";
 import { useMachines, useMachinesStore } from "./context";
 
 const MiniPc = createLucideIcon("mini-pc", [

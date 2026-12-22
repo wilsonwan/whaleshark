@@ -9,7 +9,7 @@ import {
 import type { DictationStatus } from "../dictation/source";
 import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { useSavedSetting, writeSavedSetting } from "../saved-settings/store";
-import { useSource } from "../sessions/data";
+import { useSource } from "../sessions";
 import { RadioGroup } from "../ui/RadioGroup";
 import { SettingsGroup } from "./SettingsGroup";
 

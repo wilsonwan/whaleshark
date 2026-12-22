@@ -1,5 +1,5 @@
 import { readAloudSampleRate, type ReadAloudState } from "@whaleshark/protocol";
-import { failed, ok } from "../sessions/project-actions";
+import { failed, ok } from "../sessions";
 import type { ReadAloudSource, ReadAloudStatus } from "./source";
 
 /** How long the sample voice takes to say one character. */

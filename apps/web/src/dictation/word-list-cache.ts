@@ -1,5 +1,5 @@
 import type { Result } from "@whaleshark/protocol";
-import { appFailures, failed, type Outcome } from "../sessions/project-actions";
+import { appFailures, failed, type Outcome } from "../sessions";
 import type { WordList } from "./source";
 
 type Project = string | null;

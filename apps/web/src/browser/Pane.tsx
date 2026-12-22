@@ -5,7 +5,7 @@ import { matchesShortcut, parseShortcut, shortcutCode } from "../commands/shortc
 import { placeNative } from "../shell/place-native";
 import { overlayOpen } from "../shell/overlays";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
-import { useSource } from "../sessions/data";
+import { useSource } from "../sessions";
 import { Switch } from "../ui/Switch";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";

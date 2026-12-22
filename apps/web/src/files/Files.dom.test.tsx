@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
-import { failed, ok, type Outcome } from "../sessions/project-actions";
+import { failed, ok, type Outcome } from "../sessions";
 import { openSession, showGitTab } from "../test/git";
 import {
   click,

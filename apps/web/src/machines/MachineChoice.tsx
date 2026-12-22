@@ -1,5 +1,5 @@
 import { ConnectionNotice, directorySummary, machineSummary, type Summary } from "../connection";
-import { useSource, useSourceState } from "../sessions/data";
+import { useSource, useSourceState } from "../sessions";
 import { ready } from "../sessions/merged-source";
 import { Button } from "../ui/Button";
 import { Select, type SelectItem } from "../ui/SearchSelect";

@@ -11,9 +11,14 @@ import { useListAgentsWhenShown } from "../new-session/agents";
 import { visitedProject } from "../new-session/memory";
 import { ApprovalsPanel } from "../requests/ApprovalsPanel";
 import { arrivalWords } from "../requests/model";
-import { useSource, type SessionSource } from "../sessions/data";
-import { ConversationProject, OriginLine, useOrigin } from "../sessions/Origin";
-import type { Session } from "../sessions/model";
+import {
+  useSource,
+  type SessionSource,
+  ConversationProject,
+  OriginLine,
+  useOrigin,
+  type Session,
+} from "../sessions";
 import { Timeline, type TimelineHandle } from "../timeline/Timeline";
 import { SubagentsSummary } from "../subagents";
 

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { SessionSource } from "../sessions/data";
-import type { Project } from "../sessions/model";
+import type { SessionSource, Project } from "../sessions";
 import { distinctTotal, readProjectPage } from "./all-reads";
 import { filterFor } from "./Filters";
 import type { Row, Tab } from "./navigation";

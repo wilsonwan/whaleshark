@@ -2,9 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import type { SetupRun } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { SourceProvider, noCapabilities, type Agent, type Model } from "../sessions/data";
+import { SourceProvider, noCapabilities, type Agent, type Model, failed } from "../sessions";
 import { createMockSource, sampleAgents, sampleSettings } from "../sessions/mock";
-import { failed } from "../sessions/project-actions";
 import { closeSettings, openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { agentButton, openPicker, pickerName } from "../test/composer-picker";

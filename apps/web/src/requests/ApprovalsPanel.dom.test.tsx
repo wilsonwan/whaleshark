@@ -5,12 +5,11 @@ import type { FileChange } from "../diff";
 import { currentView, getHistory, goBack, showView } from "../history/history";
 import { toggleSidebar } from "../layout/layout";
 import { createMockSource, type MockOptions } from "../sessions/mock";
-import type { Session } from "../sessions/model";
+import type { Session, Outcome } from "../sessions";
 import { errorCode } from "@whaleshark/protocol";
 import { renderApp } from "../test/app";
 import { approvalRequest, questionRequest, secretRequest, trustRequest } from "../test/requests";
 import { minute, needing, openItem, project, session, T0 } from "../test/sessions";
-import type { Outcome } from "../sessions/project-actions";
 import { approvalChoices, requestClosedText, type Request } from "./model";
 
 const quietAgent: MockOptions = { agent: { reply: () => [], followUp: () => [] } };

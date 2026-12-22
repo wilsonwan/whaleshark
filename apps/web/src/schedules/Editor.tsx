@@ -9,9 +9,14 @@ import { useModelsOf, usePreset } from "../new-session/starting";
 import { offered } from "../new-session/WorktreeChoice";
 import { modeItems, isPermissionMode } from "../permissions";
 import { ProjectIcon } from "../projects/ProjectIcon";
-import { useSource, useSourceState, useSessionReference, type Base } from "../sessions/data";
-import { splitId } from "../sessions/whole-id";
-import { displayTitle } from "../sessions/title";
+import {
+  useSource,
+  useSourceState,
+  useSessionReference,
+  type Base,
+  splitId,
+  displayTitle,
+} from "../sessions";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { cx, fieldLook } from "../ui/classes";

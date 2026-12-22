@@ -1,4 +1,4 @@
-import type { SessionSource } from "../sessions/data";
+import type { SessionSource } from "../sessions";
 function saveState() {
   let state: "idle" | "saving" | "failed" = "idle";
   const listeners = new Set<() => void>();

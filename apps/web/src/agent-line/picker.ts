@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { openedSession } from "../sessions/current";
-import type { SessionSource } from "../sessions/data";
+import type { SessionSource } from "../sessions";
 import { closePalette, getOverlays } from "../shell/overlays";
 
 interface Picker {

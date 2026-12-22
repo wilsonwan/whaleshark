@@ -1,9 +1,15 @@
 import type { Params, Result, SessionLinks } from "@whaleshark/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useConnection, useSource, type SessionSource } from "../sessions/data";
+import {
+  useConnection,
+  useSource,
+  type SessionSource,
+  type Session,
+  appFailures,
+  failed,
+  type Outcome,
+} from "../sessions";
 import { ready } from "../sessions/merged-source";
-import type { Session } from "../sessions/model";
-import { appFailures, failed, type Outcome } from "../sessions/project-actions";
 
 type Problem = Result<"links.refresh">["problems"][number];
 interface Held {

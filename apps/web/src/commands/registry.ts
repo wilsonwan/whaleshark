@@ -16,7 +16,7 @@ import { canDictate, pressDictation, toggleDictation } from "../dictation/shortc
 import { agentPickerAvailable, openAgentPicker } from "../agent-line/picker";
 import { canCompact } from "../agent-line/compact";
 import { focusRequestAfterPalette, hasNextRequest, openNextRequest } from "../requests/navigation";
-import { families, runningBelow } from "../sessions/subagents";
+import { families, runningBelow } from "../sessions";
 import { stopAgent } from "../composer/StopDialog";
 import { actOnOpenSession, canActOnOpenSession } from "../sessions/open-actions";
 import { sessionDraft } from "../composer/drafts";

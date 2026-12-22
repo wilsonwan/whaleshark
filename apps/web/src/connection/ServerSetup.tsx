@@ -22,7 +22,7 @@ import { inSentence, useMachineName } from "../machines/name";
 import type { MachineSummary } from "../machines/interface";
 import { SetupDialog, type Change, type Choice } from "../machines/SetupDialog";
 import { formatSize } from "../dictation/display";
-import { useConnection, useSourceState } from "../sessions/data";
+import { useConnection, useSourceState } from "../sessions";
 import { Button } from "../ui/Button";
 import { sideToUpdate } from "./status";
 

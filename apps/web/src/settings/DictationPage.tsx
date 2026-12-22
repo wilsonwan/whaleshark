@@ -24,7 +24,7 @@ import {
   type MachineDictation,
 } from "../dictation/source";
 import { inSentence } from "../machines/name";
-import type { Outcome } from "../sessions/project-actions";
+import type { Outcome } from "../sessions";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { cx, radioDotLook, radioLook } from "../ui/classes";

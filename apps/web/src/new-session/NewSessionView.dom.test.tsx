@@ -6,12 +6,15 @@ import {
   type Agent,
   type AgentState,
   type MachineSettings,
-} from "../sessions/data";
+  type Project,
+  type Session,
+  failed,
+  ok,
+  type Outcome,
+} from "../sessions";
 import { showView, currentView, getHistory } from "../history/history";
 import { permissionModes, type PermissionMode } from "../permissions";
 import { createMockSource, type MockOptions, sampleModels as mockModels } from "../sessions/mock";
-import type { Project, Session } from "../sessions/model";
-import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { newSessionView, renderApp } from "../test/app";
 import { agentWith, allCapabilities } from "../test/agents";
 import {

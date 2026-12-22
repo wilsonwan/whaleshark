@@ -1,4 +1,4 @@
-import type { Failure, Outcome } from "../sessions/project-actions";
+import type { Failure, Outcome } from "../sessions";
 import { OpenFile, lineHeight } from "./document";
 import {
   validQuery,

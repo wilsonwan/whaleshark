@@ -11,8 +11,7 @@ import { allSummary, directorySummary } from "../connection";
 import { getMemory, newMachine, remember, resetNewSession } from "../new-session/memory";
 import { chooseTarget, startNewSession } from "../new-session/start";
 import { currentView, getHistory, showView } from "../history/history";
-import { ok, failed } from "../sessions/project-actions";
-import { missingMachine } from "../sessions/whole-id";
+import { ok, failed, missingMachine } from "../sessions";
 import { renderApp } from "../test/app";
 import { machinesConnected } from "../test/connections";
 import {

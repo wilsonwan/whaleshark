@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { SessionPull } from "../forge/SessionPull";
-import type { Session } from "../sessions/model";
+import type { Session } from "../sessions";
 import { Button } from "../ui/Button";
 import { ScrollArea } from "../ui/ScrollArea";
 import { focusPendingRequest } from "./focus";

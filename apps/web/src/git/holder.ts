@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { openedSession } from "../sessions/current";
-import { folderOwner, type Session } from "../sessions/model";
+import { folderOwner, type Session } from "../sessions";
 import { createGitStore, type GitStore } from "./store";
 import type { GitSource } from "./source";
 

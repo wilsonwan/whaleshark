@@ -1,9 +1,8 @@
 import { createContext, useContext, useMemo, useLayoutEffect, type ReactNode } from "react";
 import { createMockFilesSource } from "./mock-source";
 import { machineOf } from "../composer/drafts";
-import { folderOwner } from "../sessions/model";
+import { folderOwner, useConnection, useSource, type ConnectionStatus } from "../sessions";
 import { openedSession } from "../sessions/current";
-import { useConnection, useSource, type ConnectionStatus } from "../sessions/data";
 import { overlayOpen } from "../shell/overlays";
 import { showToolsTab } from "../shell/tools-tab";
 import { validQuery, type FilesSource } from "./source";

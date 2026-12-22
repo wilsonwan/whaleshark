@@ -1,5 +1,5 @@
 import { useCallback, useState, useSyncExternalStore } from "react";
-import { useSource } from "../sessions/data";
+import { useSource } from "../sessions";
 import { cx } from "../ui/classes";
 import { projectTile } from "./tile";
 

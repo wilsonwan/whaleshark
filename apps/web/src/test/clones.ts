@@ -1,4 +1,4 @@
-import type { Clone } from "../sessions/clones";
+import type { Clone } from "../sessions";
 import type { FakeServer } from "./server";
 
 export const input = { url: "git@host:team/repo.git", parent: "/home/u", name: "repo" };

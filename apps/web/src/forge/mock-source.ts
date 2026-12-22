@@ -11,7 +11,7 @@ import {
   type ForgeThread,
   type ForgePullRequestFilter,
 } from "@whaleshark/protocol";
-import { failed, ok, type Outcome } from "../sessions/project-actions";
+import { failed, ok, type Outcome } from "../sessions";
 import type { ForgeSource, Reply, Request, Read, Write, PullWrite } from "./source";
 
 const author = { login: "ada" };

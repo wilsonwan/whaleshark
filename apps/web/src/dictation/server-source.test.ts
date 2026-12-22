@@ -2,7 +2,7 @@ import { record } from "./record";
 import type { DictationState } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { readServer, readOutcome } from "../desktop/server";
-import { appFailures } from "../sessions/project-actions";
+import { appFailures } from "../sessions";
 import { connectedState, fakeServer, onLocal } from "../test/server";
 import { chooseDictationSource } from "./choose";
 import { createMockDictationSource, sampleDictation } from "./mock-source";

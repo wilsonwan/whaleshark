@@ -1,6 +1,6 @@
 import { errorCode, gitDiffResultSchema, gitStatusResultSchema } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { appFailures, type Outcome } from "../sessions/project-actions";
+import { appFailures, type Outcome } from "../sessions";
 import { createMockGitSource, type MockGitOptions } from "./mock-source";
 import type { MockFile, MockRepositoryInit } from "./mock-repository";
 import { sampleGitRepositories } from "./sample-repositories";

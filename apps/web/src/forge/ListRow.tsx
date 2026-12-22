@@ -8,13 +8,9 @@ import {
 } from "lucide-react";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import { states } from "../sessions/SessionRow";
-import type { Project } from "../sessions/model";
+import { type Project, useSessionReference, openSession, agoText, displayTitle } from "../sessions";
 import { useState, type KeyboardEvent, type Ref } from "react";
 import type { ForgeIssueSummary, ForgePullRequestSummary } from "@whaleshark/protocol";
-import { useSessionReference } from "../sessions/data";
-import { openSession } from "../sessions/open";
-import { agoText } from "../sessions/time";
-import { displayTitle } from "../sessions/title";
 import { linkColors } from "../ui/github";
 import { Revealed } from "../ui/Revealed";
 import { date, resultTone, RowIcon } from "./Rows";

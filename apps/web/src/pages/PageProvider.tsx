@@ -1,11 +1,9 @@
 import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { useMachines } from "../machines/context";
-import { useSource, useConnection, useSourceState } from "../sessions/data";
-import type { Session } from "../sessions/model";
+import { useSource, useConnection, useSourceState, type Session, splitId } from "../sessions";
 import { VisualsContext } from "./context";
 import type { DesktopPages } from "./desktop";
 import { FullScreen } from "./FullScreen";
-import { splitId } from "../sessions/whole-id";
 import { sendStyle } from "./style";
 import { Visuals } from "./visuals";
 

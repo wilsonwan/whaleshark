@@ -19,7 +19,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { McpPage } from "../mcp/McpPage";
-import { useSource } from "../sessions/data";
+import { useSource } from "../sessions";
 import { Button } from "@base-ui/react/button";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { findSettings, openSetting } from "./search";

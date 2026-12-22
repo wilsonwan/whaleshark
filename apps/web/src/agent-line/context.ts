@@ -1,4 +1,4 @@
-import type { ContextFigure } from "../sessions/model";
+import type { ContextFigure } from "../sessions";
 
 export const warnFromPercent = 75;
 export const dangerFromPercent = 90;

@@ -1,4 +1,4 @@
-import type { Session } from "../sessions/model";
+import type { Session } from "../sessions";
 
 /** Why nothing can be sent to the session because of its worktree, if anything stops it. */
 export function worktreeBlock(session: Pick<Session, "worktree">): string | undefined {

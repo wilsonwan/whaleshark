@@ -8,7 +8,7 @@ import {
   type AgentVariable,
 } from "@whaleshark/protocol";
 import type { AgentList } from "../new-session/agents";
-import type { Model } from "../sessions/data";
+import type { Model } from "../sessions";
 
 export const addedGroup = "Added by you";
 

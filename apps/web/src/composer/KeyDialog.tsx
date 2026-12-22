@@ -1,7 +1,7 @@
 import { envNameSchema, maskKey, type KeyMatch } from "@whaleshark/protocol";
 import { useId, useState, type FormEvent } from "react";
 import { plainText } from "../git/paths";
-import { useSource, useSourceState } from "../sessions/data";
+import { useSource, useSourceState } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";

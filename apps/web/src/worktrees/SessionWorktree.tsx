@@ -15,8 +15,9 @@ import {
   useSourceState,
   type ConnectionStatus,
   type SessionSource,
-} from "../sessions/data";
-import { folderOwner, type Session } from "../sessions/model";
+  folderOwner,
+  type Session,
+} from "../sessions";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem } from "../ui/Menu";
 import { useGitSource, type GitSource } from "../git/source";

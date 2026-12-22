@@ -1,4 +1,4 @@
-import type { Outcome } from "../sessions/project-actions";
+import type { Outcome } from "../sessions";
 import type { Queue } from "./queue";
 import type { DiffFile, DiffRequest, GitDiff, GitSource } from "./source";
 

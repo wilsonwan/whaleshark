@@ -10,7 +10,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { useSource, useSourceState, type AgentCapabilities } from "../sessions/data";
+import { useSource, useSourceState, type AgentCapabilities } from "../sessions";
 import { IconButton } from "../ui/IconButton";
 import { KeyHint } from "../ui/KeyHint";
 import { Tooltip } from "../ui/Tooltip";

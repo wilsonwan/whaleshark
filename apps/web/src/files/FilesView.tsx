@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { agentRunning } from "../sessions/current";
-import type { Session } from "../sessions/model";
+import type { Session } from "../sessions";
 import { useFiles } from "./context";
 import { Search } from "./Search";
 import { Tree } from "./Tree";

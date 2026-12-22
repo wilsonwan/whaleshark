@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import { goBack } from "../history/history";
 import { getLayout } from "../layout/layout";
 import { createMockSource } from "../sessions/mock";
-import type { Session } from "../sessions/model";
+import type { Session } from "../sessions";
 import { fakeDesktopWindow, newSessionView, renderApp } from "../test/app";
 import { openSession, showGitTab, startGit } from "../test/git";
 import { flush, liveSource, result, sessionEntity, type FakeServer } from "../test/server";

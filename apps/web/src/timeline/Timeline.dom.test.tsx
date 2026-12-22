@@ -13,13 +13,20 @@ import { initLayout } from "../layout/layout";
 import { createMachinesStore } from "../machines/store";
 import { listAgents, useListAgentsWhenShown } from "../new-session/agents";
 import type { RequestRecord } from "../requests/model";
-import { SourceProvider, type TimelineListener, useSource, useSourceState } from "../sessions/data";
+import {
+  SourceProvider,
+  type TimelineListener,
+  useSource,
+  useSourceState,
+  type Session,
+  failed,
+  ok,
+  type Outcome,
+  timelineItem,
+} from "../sessions";
 import { mergedSource } from "../sessions/merged-source";
 import { createMockSource, type ItemDraft, olderPageDelay, type Script } from "../sessions/mock";
-import type { Session } from "../sessions/model";
-import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { addedFile } from "../sessions/sample-tools";
-import { timelineItem } from "../sessions/server-items";
 import { getOverlays, resetOverlays } from "../shell/overlays";
 import { createMockTerminalSource } from "../terminals/mock-source";
 import { record } from "../terminals/test-data";

@@ -1,6 +1,5 @@
 import { maxEndedSetups, type SetupRun } from "@whaleshark/protocol";
-import type { Agent, SetupEvent, SetupSource } from "../sessions/data";
-import { failed, ok } from "../sessions/project-actions";
+import { type Agent, type SetupEvent, type SetupSource, failed, ok } from "../sessions";
 
 export const sampleSetup = {
   install: { command: "sample install", docs: "https://example.org/install" },

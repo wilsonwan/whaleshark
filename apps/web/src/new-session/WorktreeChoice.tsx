@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { machineOf } from "../composer/drafts";
 import { plainText } from "../git/paths";
-import { useSource, useConnection, type Base, type Bases } from "../sessions/data";
+import { useSource, useConnection, type Base, type Bases } from "../sessions";
 import { startFailure } from "../sessions/worktree-actions";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";

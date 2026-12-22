@@ -1,4 +1,4 @@
-import type { SessionSource } from "../sessions/data";
+import type { SessionSource } from "../sessions";
 import { emptyTimeline, mergeTimeline, type HeldTimeline } from "./merge";
 import { outcomeLabels, pageSize, type TimelineItem } from "./model";
 

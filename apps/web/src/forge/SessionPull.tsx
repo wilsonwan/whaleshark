@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useConnection, useSource, useSourceState } from "../sessions/data";
+import { useConnection, useSource, useSourceState, type Session } from "../sessions";
 import { ready } from "../sessions/merged-source";
-import type { Session } from "../sessions/model";
 import { Revealed } from "../ui/Revealed";
 import { forgeRegion } from "../git/PullRequestSection";
 import { Item } from "./Item";

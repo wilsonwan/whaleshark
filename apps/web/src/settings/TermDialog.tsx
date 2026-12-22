@@ -8,7 +8,7 @@ import { X } from "lucide-react";
 import { useId, useState, useSyncExternalStore } from "react";
 import { dictationMessage } from "../dictation/display";
 import { useDictationSource, type DictationSource } from "../dictation/source";
-import type { Failure } from "../sessions/project-actions";
+import type { Failure } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";

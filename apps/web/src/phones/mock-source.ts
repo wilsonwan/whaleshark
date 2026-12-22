@@ -1,5 +1,5 @@
 import type { PairedPhone, PairingCode } from "@whaleshark/protocol";
-import { ok } from "../sessions/project-actions";
+import { ok } from "../sessions";
 import type { PhonesSource } from "./source";
 
 const day = 24 * 60 * 60_000;

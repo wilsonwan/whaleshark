@@ -6,8 +6,15 @@ import {
   type SetupRun,
 } from "@whaleshark/protocol";
 import { listAgents } from "../new-session/agents";
-import type { SessionSource, SetupEvent, SetupSnapshot } from "../sessions/data";
-import { failed, ok, type Failure, type Outcome } from "../sessions/project-actions";
+import {
+  type SessionSource,
+  type SetupEvent,
+  type SetupSnapshot,
+  failed,
+  ok,
+  type Failure,
+  type Outcome,
+} from "../sessions";
 import { append, blocked, type Action, type Output } from "./setup";
 
 export interface Run {

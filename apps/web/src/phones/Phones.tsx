@@ -3,7 +3,7 @@ import { Smartphone } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useDesktop } from "../connection";
 import { useMachinesStore } from "../machines/context";
-import { agoText } from "../sessions/time";
+import { agoText } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { Row } from "../ui/Row";

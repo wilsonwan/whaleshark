@@ -1,8 +1,7 @@
 import { linkColors } from "../ui/github";
-import { ok } from "../sessions/project-actions";
+import { ok, type Session } from "../sessions";
 import { Watch, type WatchTarget } from "./Watch";
 import { showView } from "../history/history";
-import type { Session } from "../sessions/model";
 import { ArrowUp, CircleCheck, CircleDashed, CircleX, Clock, RefreshCw } from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { repositoryKey } from "../forge/navigation";

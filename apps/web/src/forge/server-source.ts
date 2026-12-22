@@ -1,6 +1,6 @@
 import { methods, errorCode, type Params, type Result } from "@whaleshark/protocol";
 import type { DesktopServer } from "../desktop/server";
-import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
+import { appFailures, failed, ok, type Outcome } from "../sessions";
 import type { ForgeSource, Read, Write } from "./source";
 
 export function createForgeServerSource(server: DesktopServer, project: string): ForgeSource {

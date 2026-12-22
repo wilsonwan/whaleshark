@@ -2,7 +2,7 @@ import { act, fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, afterEach, expect, test, vi, describe } from "vite-plus/test";
 import { currentView, getHistory, goBack, goForward, showView } from "../history/history";
 import { createMockSource } from "../sessions/mock";
-import { failed, ok, type Outcome } from "../sessions/project-actions";
+import { failed, ok, type Outcome } from "../sessions";
 import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
 import { session, project } from "../test/sessions";

@@ -11,8 +11,7 @@ import {
   type FolderTree,
   type TreeEntry,
 } from "../sessions/mock-folders";
-import type { ConnectionStatus } from "../sessions/data";
-import { ok } from "../sessions/project-actions";
+import { type ConnectionStatus, ok } from "../sessions";
 import { renderApp } from "../test/app";
 import { connectedState } from "../test/server";
 import { closeAddProject, openSettings } from "../shell/overlays";

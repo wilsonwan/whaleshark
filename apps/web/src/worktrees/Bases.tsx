@@ -10,8 +10,10 @@ import {
   type Bases,
   type SessionSource,
   type WorktreeDefaults,
-} from "../sessions/data";
-import { ok, type Failure, type Outcome } from "../sessions/project-actions";
+  ok,
+  type Failure,
+  type Outcome,
+} from "../sessions";
 import { Button } from "../ui/Button";
 import { Select, type SelectItem } from "../ui/Select";
 

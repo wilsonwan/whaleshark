@@ -16,7 +16,7 @@ import { resetHistory } from "../history/history";
 import { finishGettingStarted } from "../start";
 import { initLayout } from "../layout/layout";
 import { resetNewSession } from "../new-session/memory";
-import type { SessionSource } from "../sessions/data";
+import type { SessionSource } from "../sessions";
 import { createMockSource } from "../sessions/mock";
 import { chooseScope } from "../settings/scope";
 import { resetOverlays } from "../shell/overlays";

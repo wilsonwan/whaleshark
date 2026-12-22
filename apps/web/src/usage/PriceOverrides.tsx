@@ -2,7 +2,7 @@ import type { PriceRow } from "@whaleshark/protocol";
 import { useId, useState, useSyncExternalStore } from "react";
 import { plainText } from "../git/paths";
 import { useAgentList } from "../new-session/agents";
-import type { SessionSource, SourceState } from "../sessions/data";
+import type { SessionSource, SourceState } from "../sessions";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/SearchSelect";
 import { Input } from "../ui/Input";

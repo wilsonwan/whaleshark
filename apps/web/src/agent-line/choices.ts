@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { AudioLines } from "lucide-react";
-import type { Model } from "../sessions/data";
+import type { Model } from "../sessions";
 import type { ModelList } from "../new-session/models";
 import { cut } from "../ui/cut";
 import { groupOf } from "../agents/preferences";

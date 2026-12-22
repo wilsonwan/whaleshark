@@ -7,8 +7,7 @@ import { useGitConnection, useGitSource } from "../git/source";
 import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { useMachineName } from "../machines/name";
 import { agentRunning } from "../sessions/current";
-import { useSourceState } from "../sessions/data";
-import { folderOwner, type Session } from "../sessions/model";
+import { useSourceState, folderOwner, type Session } from "../sessions";
 import { AgentPicker } from "./AgentPicker";
 import { ContextMeter } from "./ContextMeter";
 

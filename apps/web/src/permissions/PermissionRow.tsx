@@ -1,4 +1,4 @@
-import type { Agent } from "../sessions/data";
+import type { Agent } from "../sessions";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { ModeIcon } from "./ModeIcon";
 import { modeName, modeSummaries, permissionModes, type PermissionMode } from "./modes";

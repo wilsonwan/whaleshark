@@ -9,7 +9,7 @@ import {
   type FilesSearchResult,
   type SearchLine,
 } from "@whaleshark/protocol";
-import type { Outcome } from "../sessions/project-actions";
+import type { Outcome } from "../sessions";
 
 export type { FileEntry, FilesListResult, FilesReadResult, FilesSearchResult, SearchLine };
 export { maxFindQueryLength, maxFindPaths };

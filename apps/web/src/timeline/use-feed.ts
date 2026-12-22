@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { capabilitiesOf, useCapabilities } from "../new-session/agents";
-import { useConnection, useSource, type SessionSource } from "../sessions/data";
-import type { Session } from "../sessions/model";
+import { useConnection, useSource, type SessionSource, type Session } from "../sessions";
 import { openFeed, type Feed, type FeedView } from "./feed";
 import { emptyTimeline, type HeldTimeline } from "./merge";
 import type { SubagentItem } from "./model";

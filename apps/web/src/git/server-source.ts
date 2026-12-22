@@ -1,6 +1,6 @@
 import { errorCode, type Params, type Result } from "@whaleshark/protocol";
 import type { DesktopServer, ServerState } from "../desktop/server";
-import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
+import { appFailures, failed, ok, type Outcome } from "../sessions";
 import type {
   CommitResult,
   DiffRequest,

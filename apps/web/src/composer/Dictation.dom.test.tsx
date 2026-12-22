@@ -6,7 +6,7 @@ import { createMockDictationSource } from "../dictation/mock-source";
 import { chooseSpeechUse } from "../dictation/place";
 import { createWorkspace } from "../machines/workspace";
 import { createMockSource } from "../sessions/mock";
-import { failed, ok, type Outcome } from "../sessions/project-actions";
+import { failed, ok, type Outcome } from "../sessions";
 import { openSettings } from "../shell/overlays";
 import { createAgentSource, deferred, openSession } from "../test/agents";
 import { renderApp } from "../test/app";

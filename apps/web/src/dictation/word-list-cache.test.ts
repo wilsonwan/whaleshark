@@ -1,6 +1,6 @@
 import type { Result } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
-import { ok, type Outcome } from "../sessions/project-actions";
+import { ok, type Outcome } from "../sessions";
 import { wordListCache } from "./word-list-cache";
 
 function setup() {

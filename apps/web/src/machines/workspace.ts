@@ -14,13 +14,19 @@ import { createMockGitSource } from "../git/mock-source";
 import { sampleGitRepositories } from "../git/sample-repositories";
 import { createGitServerSource } from "../git/server-source";
 import type { GitSource } from "../git/source";
-import type { ConnectionStatus, SessionSource } from "../sessions/data";
+import {
+  type ConnectionStatus,
+  type SessionSource,
+  failed,
+  appFailures,
+  type Outcome,
+  missingMachine,
+  splitId,
+} from "../sessions";
 import { mergedSource, ready } from "../sessions/merged-source";
 import { createMockSource } from "../sessions/mock";
-import { failed, appFailures, type Outcome } from "../sessions/project-actions";
 import { sampleSet } from "../sessions/sample";
 import { createServerSource } from "../sessions/server-source";
-import { missingMachine, splitId } from "../sessions/whole-id";
 import { createMockTerminalSource } from "../terminals/mock-source";
 import { createTerminalServerSource, type TerminalSource } from "../terminals";
 import type { DesktopMachines, MachineSummary } from "./interface";

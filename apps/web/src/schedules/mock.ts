@@ -1,6 +1,6 @@
 import type { Schedule, ScheduleRun, Params, Result, scheduleMethods } from "@whaleshark/protocol";
 import type { RequestOutcome } from "../desktop/server";
-import type { Session } from "../sessions/model";
+import type { Session } from "../sessions";
 import { createSchedules } from "./source";
 
 type Method = keyof typeof scheduleMethods;

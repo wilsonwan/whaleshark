@@ -12,9 +12,10 @@ import {
   type Agent,
   type ConnectionStatus,
   type SessionSource,
-} from "../sessions/data";
-import type { Session } from "../sessions/model";
-import { appFailures, type Failure } from "../sessions/project-actions";
+  type Session,
+  appFailures,
+  type Failure,
+} from "../sessions";
 import { Button } from "../ui/Button";
 import { cut } from "../ui/cut";
 import { Dialog } from "../ui/Dialog";

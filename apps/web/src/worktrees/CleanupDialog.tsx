@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { PathText } from "../git/PathText";
-import { useConnection, useSource, type CleanupPlan, type CleanupResult } from "../sessions/data";
-import { appFailures, type Failure } from "../sessions/project-actions";
+import {
+  useConnection,
+  useSource,
+  type CleanupPlan,
+  type CleanupResult,
+  appFailures,
+  type Failure,
+} from "../sessions";
 import { closeCleanup, focusAfterClose, useOverlays } from "../shell/overlays";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";

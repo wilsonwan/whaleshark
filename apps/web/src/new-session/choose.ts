@@ -1,5 +1,4 @@
-import type { Agent } from "../sessions/data";
-import type { Project } from "../sessions/model";
+import type { Agent, Project } from "../sessions";
 
 export function startingProject(
   projects: readonly Project[],

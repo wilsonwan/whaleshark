@@ -25,10 +25,14 @@ import {
 import { machineOf } from "../composer/drafts";
 import { focusComposer } from "../composer/focus";
 import { DiffView, lineCounts, type FileChange } from "../diff";
-import { useConnection, useSource, type SessionSource } from "../sessions/data";
+import {
+  useConnection,
+  useSource,
+  type SessionSource,
+  type Failure,
+  type Session,
+} from "../sessions";
 import { ready } from "../sessions/merged-source";
-import type { Failure } from "../sessions/project-actions";
-import type { Session } from "../sessions/model";
 import { Button, type ButtonVariant } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { count } from "../ui/count";

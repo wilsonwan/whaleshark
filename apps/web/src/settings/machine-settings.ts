@@ -12,7 +12,7 @@ import type {
   NewSessionAgent,
   TitleWriter,
 } from "@whaleshark/protocol";
-import type { MachineSettings, SettingsChange } from "../sessions/data";
+import type { MachineSettings, SettingsChange } from "../sessions";
 import type { Setting } from "./setting";
 
 type Key = keyof MachineSettings;

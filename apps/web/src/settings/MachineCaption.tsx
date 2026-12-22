@@ -2,7 +2,7 @@ import { Layers } from "lucide-react";
 import { directorySummary } from "../connection";
 import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { inSentence, useMachineName } from "../machines/name";
-import { useSource } from "../sessions/data";
+import { useSource } from "../sessions";
 import { ready } from "../sessions/merged-source";
 import { getOverlays, openSettings } from "../shell/overlays";
 import { Revealed } from "../ui/Revealed";
