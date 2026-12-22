@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { ScheduleStore } from "./store.ts";
-import { migrations, scheduleCheckMigration } from "../migrations.ts";
+import { migrations, scheduleApprovalMigration, scheduleCheckMigration } from "../migrations.ts";
 import { openStorage } from "../storage.ts";
 import {
   addProject,
@@ -84,6 +84,59 @@ test.each([21, 23])(
     }
   },
 );
+
+test("the update turns off automations whose script still waits, and leaves the others alone", async () => {
+  const { dataDir } = storageFolder();
+  mkdirSync(dataDir, { mode: 0o700 });
+  const options = { dataDir, uid: process.getuid!(), stopRequested: () => false };
+  const old = await openStorage({
+    ...options,
+    migrations: migrations.slice(0, scheduleApprovalMigration - 1),
+  });
+  const definition = JSON.stringify({
+    name: "Review",
+    prompt: "Go",
+    createdBy: { kind: "agent", session: "s" },
+    modeCap: "auto",
+    createdAt: 1,
+    trigger: { kind: "time", time: { kind: "every", minutes: 15 } },
+    target: { kind: "self", session: "s" },
+  });
+  const key = (letter: string) => letter.repeat(22);
+  const add = old.db.prepare(
+    "INSERT INTO schedules (id,definition,enabled,next_due_at,updated_at,disabled_reason,script,script_approved) VALUES(?,?,?,?,1,?,?,?)",
+  );
+  add.run(key("a"), definition, 1, 900001, null, "exit 1", 0);
+  add.run(key("b"), definition, 1, 900001, null, "exit 1", 1);
+  add.run(key("c"), definition, 1, 900001, null, null, 0);
+  add.run(key("d"), definition, 0, null, "the session that made it was archived", "exit 1", 0);
+  old.db.close();
+  const { db } = await openStorage({ ...options, migrations });
+  try {
+    const store = new ScheduleStore(db);
+    expect(store.get(key("a"))).toMatchObject({
+      enabled: false,
+      nextDueAt: null,
+      disabledReason: expect.stringContaining("waiting for you to allow it"),
+      check: { script: "exit 1", approved: true },
+    });
+    expect(store.get(key("a")).updatedAt).toBeGreaterThan(1);
+    for (const id of [key("b"), key("c")])
+      expect(store.get(id)).toMatchObject({
+        enabled: true,
+        nextDueAt: 900001,
+        disabledReason: null,
+        updatedAt: 1,
+      });
+    expect(store.get(key("d"))).toMatchObject({
+      enabled: false,
+      disabledReason: "the session that made it was archived",
+    });
+    expect(store.due(Date.now()).map((row) => row.id)).toEqual([key("b"), key("c")]);
+  } finally {
+    db.close();
+  }
+});
 
 test.each([24, scheduleCheckMigration - 1])(
   "the check migration from %i backs up unchecked schedules, claims and history",

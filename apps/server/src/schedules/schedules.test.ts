@@ -939,49 +939,21 @@ function checks(fallback = false) {
   return { ...scene, home, folder, script, run, finished, env, environment };
 }
 
-test("approval is per script and schedule, and edits publish even in the same millisecond", async () => {
-  const { start, create, read, script, schedules, items, rows, clock, directory, folder, run } =
-    checks();
+test("an agent's script runs from the start, and an older app's approval changes nothing", async () => {
+  const { start, create, read, script, schedules, items, directory, folder, run } = checks();
   const session = start();
   const text = script("echo ran > marker\nprintf report\n# 🐋\r\n");
   const id = await create({ ...self(session), script: text }, session);
   const sha256 = createHash("sha256").update(text).digest("hex");
-  expect(read(id).check).toEqual({ script: text, approved: false, sha256 });
-  expect(items(session)).toMatchObject([
-    {
-      kind: "notice",
-      text: 'The check script of the automation "Morning review" waits for your approval in Automations.',
-    },
-  ]);
-  expect(() => schedules.runNow(id)).toThrow(
-    expect.objectContaining({ code: "not_allowed", message: "its check script is not approved" }),
-  );
-  expect(rows(id)).toHaveLength(0);
-  clock.advance(15 * minute);
-  expect(rows(id)).toMatchObject([
-    { outcome: "skipped", reason: "its check script is not approved" },
-  ]);
-  const seq = directory.seq;
-  await schedules.update({ id, name: "Revised" });
-  await schedules.update({ id, script: text });
-  expect(read(id).check?.approved).toBe(false);
-  expect(existsSync(join(folder, "marker"))).toBe(false);
-  const approve = () => schedules.update({ id, approveScript: true, scriptSha256: sha256 });
-  await expect(
-    schedules.update({ id, approveScript: true, scriptSha256: "f".repeat(64) }),
-  ).rejects.toMatchObject({ code: "conflict" });
-  await approve();
-  expect(directory.get("schedule", id)?.seq).toBe(seq + 3);
-  expect(read(id).check?.approved).toBe(true);
-  await approve();
-  expect(rows(id)).toMatchObject([{ outcome: "skipped" }]);
+  expect(read(id).check).toEqual({ script: text, approved: true, sha256 });
+  expect(items(session)).toEqual([]);
   expect(await run(id)).toMatchObject({ outcome: "sent", output: "report" });
   expect(existsSync(join(folder, "marker"))).toBe(true);
-  const other = await create({ ...self(session), script: text }, session);
-  expect(read(other).check?.approved).toBe(false);
-  const replacement = script(text.replace("\r\n", "\n"));
-  await schedules.update({ id, script: replacement });
-  expect(read(id).check?.approved).toBe(true);
+  const { seq } = directory;
+  const approve = () => schedules.update({ id, approveScript: true, scriptSha256: sha256 });
+  expect(await approve()).toEqual({ schedule: read(id) });
+  expect(directory.seq).toBe(seq);
+  await schedules.update({ id, script: script(text.replace("\r\n", "\n")) });
   expect(read(id).check?.sha256).not.toBe(sha256);
   await expect(approve()).rejects.toMatchObject({ code: "conflict" });
   await schedules.update({ id, script: null });
@@ -1090,7 +1062,7 @@ test.each([1, 2])(
 );
 
 test("maximal reports keep the creator and schedule through immediate and queued sends", async () => {
-  const { create, script, start, schedules, read, run, items, sessions, agent, folder } = checks();
+  const { create, script, start, run, items, sessions, agent, folder } = checks();
   const session = start();
   const prompt = "x".repeat(8000);
   writeFileSync(
@@ -1101,7 +1073,6 @@ test("maximal reports keep the creator and schedule through immediate and queued
     { ...self(session), prompt, script: script('exec "$NODE" report.ts') },
     session,
   );
-  await schedules.update({ id, approveScript: true, scriptSha256: read(id).check!.sha256 });
   const fence = "`".repeat(16385);
   const text =
     prompt +
@@ -1431,10 +1402,8 @@ test("a report cut through a given value does not deliver its prefix", async () 
 });
 
 test("a checked message stays fenced after forwarding and queue drain", async () => {
-  const { session, create, sessions, items, run, script, agent, schedules, read } =
-    await holding("```text");
+  const { session, create, sessions, items, run, script, agent } = await holding("```text");
   const id = await create({ ...self(session), script: script("printf work") }, session);
-  await schedules.update({ id, approveScript: true, scriptSha256: read(id).check!.sha256 });
   expect(await run(id)).toMatchObject({ outcome: "sent" });
   const text = sessions.queue({ session }).entries[0]!.text;
   expect(text).toMatch(/\n(`{3,})[ ]+text\nwork\n\1$/);
@@ -1445,19 +1414,8 @@ test("a checked message stays fenced after forwarding and queue drain", async ()
 });
 
 test("a value given during a launch is scrubbed before the final report and history limits", async () => {
-  const {
-    start,
-    sessions,
-    create,
-    schedules,
-    agent,
-    script,
-    read,
-    folder,
-    finished,
-    items,
-    clock,
-  } = checks();
+  const { start, sessions, create, schedules, agent, script, folder, finished, items, clock } =
+    checks();
   const creator = start();
   sessions.send({ session: creator, text: "Begin" });
   await tick();
@@ -1467,7 +1425,6 @@ test("a value given during a launch is scrubbed before the final report and hist
     { ...task, script: script('read -r data < data; printf "%s" "$data"') },
     creator,
   );
-  await schedules.update({ id, approveScript: true, scriptSha256: read(id).check!.sha256 });
   const { entered, hold } = holdLookup(agent, clock);
   schedules.runNow(id);
   try {
@@ -1484,27 +1441,23 @@ test("a value given during a launch is scrubbed before the final report and hist
   });
 });
 
-test("a move holds only approved checks and runs the claimed script after release", async () => {
+test("a move holds a check and runs the claimed script after release", async () => {
   const { sessions, schedules, clock, create, start, script, db, folder, rows, finished } =
     checks();
   const session = start();
   const original = script("printf ran >> marker; exit 1");
-  const pending = await create({ ...self(session), script: original }, session);
-  const approved = await create({ ...self(session), script: original });
+  const id = await create({ ...self(session), script: original }, session);
   const release = sessions.claimMove(session);
   clock.advance(15 * minute);
   await tick();
-  expect(rows(pending)).toMatchObject([
-    { outcome: "skipped", reason: "its check script is not approved" },
-  ]);
-  expect(rows(approved)).toMatchObject([{ outcome: "starting" }]);
+  expect(rows(id)).toMatchObject([{ outcome: "starting" }]);
   expect(db.prepare("SELECT run FROM worktree_move_deliveries").all()).toEqual([
-    { run: rows(approved)[0]!.id },
+    { run: rows(id)[0]!.id },
   ]);
   expect(existsSync(join(folder, "marker"))).toBe(false);
-  await schedules.update({ id: approved, script: script("exit 2") });
+  await schedules.update({ id, script: script("exit 2") });
   release();
-  expect(await finished(approved)).toMatchObject({ outcome: "no-work", checkExit: 1 });
+  expect(await finished(id)).toMatchObject({ outcome: "no-work", checkExit: 1 });
   expect(readFileSync(join(folder, "marker"), "utf8")).toBe("ran");
   expect(db.prepare("SELECT run FROM worktree_move_deliveries").all()).toEqual([]);
 });

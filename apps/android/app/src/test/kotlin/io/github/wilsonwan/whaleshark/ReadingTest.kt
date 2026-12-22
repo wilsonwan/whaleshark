@@ -1,9 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.test.*
-import kotlin.coroutines.CoroutineContext
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
@@ -12,16 +9,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-
-private class NewestFirst : CoroutineDispatcher() {
-    private val waiting = ArrayDeque<Runnable>()
-
-    override fun dispatch(context: CoroutineContext, block: Runnable) = waiting.addLast(block)
-
-    fun runAll() {
-        while (waiting.isNotEmpty()) waiting.removeLast().run()
-    }
-}
 
 class PlacesInTest {
     @Test

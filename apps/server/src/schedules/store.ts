@@ -27,17 +27,17 @@ const heldReport = z.object({
 export type HeldReport = z.output<typeof heldReport>;
 const heldSchedule = scheduleSchema.extend({ report: heldReport.optional() });
 
-export function scriptCheck(script: string | null | undefined, approved: boolean) {
+export function scriptCheck(script: string | null | undefined) {
   return script == null
     ? null
-    : { script, approved, sha256: createHash("sha256").update(script).digest("hex") };
+    : { script, approved: true, sha256: createHash("sha256").update(script).digest("hex") };
 }
 
 function readSchedule(row: Row) {
   return scheduleSchema.parse({
     ...JSON.parse(String(row.definition)),
     id: row.id,
-    check: scriptCheck(row.script as string | null, !!row.script_approved),
+    check: scriptCheck(row.script as string | null),
     enabled: !!row.enabled,
     nextDueAt: row.next_due_at,
     updatedAt: row.updated_at,
@@ -114,10 +114,10 @@ export class ScheduleStore {
   save({ id, enabled, nextDueAt, updatedAt, disabledReason, check, ...definition }: Schedule) {
     const { createdBy } = definition;
     this.#db
-      .prepare(`INSERT INTO schedules(id,definition,creator,enabled,next_due_at,updated_at,disabled_reason,script,script_approved)
-      VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET definition=excluded.definition,
+      .prepare(`INSERT INTO schedules(id,definition,creator,enabled,next_due_at,updated_at,disabled_reason,script)
+      VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET definition=excluded.definition,
       enabled=excluded.enabled,next_due_at=excluded.next_due_at,updated_at=excluded.updated_at,
-      disabled_reason=excluded.disabled_reason,script=excluded.script,script_approved=excluded.script_approved`)
+      disabled_reason=excluded.disabled_reason,script=excluded.script`)
       .run(
         id,
         JSON.stringify(definition),
@@ -127,7 +127,6 @@ export class ScheduleStore {
         updatedAt,
         disabledReason,
         check?.script ?? null,
-        Number(check?.approved ?? false),
       );
   }
 

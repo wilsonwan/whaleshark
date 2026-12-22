@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { phoneVariable } from "./attach.ts";
 import { findRunningBundle, installBundle } from "./bundle/install.ts";
 import { ExitError, exitCode } from "./exit.ts";
 import { entryPath, resolveDataDir } from "./paths.ts";
@@ -86,6 +87,7 @@ export function runInstall(entry: string, context: ServiceContext): number {
 
 /** Runs a command, with what the server is built from, and ends the process with its exit code. */
 export async function runCli(argv: readonly string[], setup: ServerSetup): Promise<void> {
+  delete process.env[phoneVariable];
   process.on("uncaughtException", fail);
   process.on("unhandledRejection", fail);
   const command = parseCommand(argv);

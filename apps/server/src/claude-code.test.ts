@@ -1510,6 +1510,29 @@ describe("Whaleshark's tools", () => {
     }
   });
 
+  test("a tool that asks the person itself goes without a second request, except in auto", async () => {
+    const create = "mcp__whaleshark__schedule_create";
+    const choices = { tools: { ...tools, asksPerson: ["schedule_create"] } };
+    for (const [mode, mcpServer, through] of [
+      ["ask", host, true],
+      ["accept-edits", host, true],
+      ["auto", host, false],
+      ["ask", { ...host, source: "user" }, false],
+    ] as const) {
+      const { run, ask } = await openedWithOptions(choices, mode);
+      const input = { name: "Review", check: "exit 1" };
+      const answer = ask(create, input, {
+        signal: new AbortController().signal,
+        toolUseID: "call",
+        requestId: "r",
+        mcpServer,
+      });
+      expect(run.events.some((e) => e.type === "request")).toBe(!through);
+      if (!through) run.session.answer("call", { kind: "approval", choice: "deny" });
+      expect(await answer).toMatchObject({ behavior: through ? "allow" : "deny" });
+    }
+  });
+
   test("in ask, only the dynamic server's pre-allowed tool goes without a request", async () => {
     const { run, ask } = await openedWithOptions({ tools });
     const rows = [

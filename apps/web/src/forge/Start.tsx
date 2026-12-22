@@ -2,8 +2,8 @@ import type { Verify } from "./identity";
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { draftFor, isCurrentDraft, machineOf, newSessionKey } from "../composer/drafts";
-import { showView } from "../history/history";
-import { getMemory, memoryFor, selectTarget, remember } from "../new-session/memory";
+import { memoryFor } from "../new-session/memory";
+import { proposalBlocked, proposeMessage, replacesMessage } from "../new-session/propose";
 import { useSource } from "../sessions/data";
 import { Dialog } from "../ui/Dialog";
 import { Button } from "../ui/Button";
@@ -108,19 +108,11 @@ export function useProposal(verify?: Verify, pull?: Pull) {
     const initial = draft.read();
     const remembered = memoryFor(machine).draft;
     function blocked() {
-      const state = draft.read();
-      if (getMemory().starting || memoryFor(machine).starting)
-        return "Wait for the outstanding session to start.";
-      if (state.chips.length) return "Finish or remove attachments in New session first.";
-      if (
-        state.taking ||
-        state.dictation?.kind === "listening" ||
-        state.dictation?.kind === "transcribing"
-      )
-        return "Finish editing the message in New session first.";
+      const reason = proposalBlocked(machine);
+      if (reason) return reason;
       if (
         !isCurrentDraft(machine, newSessionKey, draft) ||
-        initial !== state ||
+        initial !== draft.read() ||
         remembered !== memoryFor(machine).draft
       )
         return "The message in New session has changed. Try again.";
@@ -147,42 +139,38 @@ export function useProposal(verify?: Verify, pull?: Pull) {
           setReplace(undefined);
           const reason = blocked();
           if (reason) return setProblem(reason);
-          selectTarget(machine, project);
           const target = source.forMachine?.(machine) ?? source;
           const base = pull && {
             kind: "remote" as const,
             remote: "origin",
             branch: inRepository ? pull.head : pull.base,
           };
-          remember({
-            choice: {
+          proposeMessage(
+            source,
+            machine,
+            project,
+            {
+              text,
+              issue: view.tab === "issues" ? { project, number: Number(view.item) } : undefined,
+              from: {
+                project,
+                kind: view.tab === "issues" ? "issue" : "pullRequest",
+                number: Number(view.item),
+              },
+              base,
+            },
+            {
               source: target,
               machine: machineOf(target.getConnection()),
               project,
               checked: true,
               base: base ?? null,
             },
-          });
-          draft.update({
-            text,
-            issue: view.tab === "issues" ? { project, number: Number(view.item) } : undefined,
-            from: {
-              project,
-              kind: view.tab === "issues" ? "issue" : "pullRequest",
-              number: Number(view.item),
-            },
-            base,
-            spans: [],
-            copied: undefined,
-            dictation: undefined,
-            failure: null,
-          });
-          if (!source.forMachine) remember({ draft: text });
-          showView({ kind: "new" });
+          );
         }
         const reason = blocked();
         if (reason) return setProblem(reason);
-        if (draft.occupied || (!source.forMachine && remembered)) setReplace(apply);
+        if (replacesMessage(source, machine)) setReplace(apply);
         else apply();
       },
     );

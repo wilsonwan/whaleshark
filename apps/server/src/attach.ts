@@ -13,6 +13,8 @@ export const maxErrorLineBytes = 512;
 
 const errorCode = /^[A-Z0-9_]{1,32}$/;
 
+/** Holds the id of the phone whose key a program runs with. */
+export const phoneVariable = "WHALESHARK_PHONE";
 export const phoneGreetingPrefix = "WHALESHARK-PHONE 1 ";
 export const phoneIdPattern = /^[0-9a-f]{32}$/;
 
@@ -118,7 +120,7 @@ export async function runAttach(args: readonly string[]): Promise<void> {
     return;
   }
   socket = connection.socket;
-  const phone = process.env.WHALESHARK_PHONE ?? "";
+  const phone = process.env[phoneVariable] ?? "";
   if (phoneIdPattern.test(phone)) socket.write(phoneGreeting(phone));
   await relay(socket, process.stdin, process.stdout);
   process.exit(0);

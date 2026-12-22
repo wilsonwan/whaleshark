@@ -276,6 +276,7 @@ export class ToolsEndpoint {
               grant.listsOnce = true;
             },
             preAllowed: catalogue.preAllowed,
+            asksPerson: catalogue.asksPerson,
             servers: [],
             ...(context && this.#relay?.offer(grant, context, this.url)),
             release: revoke,

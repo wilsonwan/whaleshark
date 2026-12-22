@@ -262,8 +262,8 @@ export class KeyHolder {
   }
 
   /** Connects to the server's protocol as the Android app does. */
-  async attach(): Promise<AttachedPhone> {
-    const phone = new AttachedPhone(this.spawn([], attachCommand));
+  async attach(args: readonly string[] = []): Promise<AttachedPhone> {
+    const phone = new AttachedPhone(this.spawn(args, attachCommand));
     await withTimeout(phone.ready, 15_000, "the phone to connect");
     return phone;
   }

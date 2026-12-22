@@ -156,7 +156,7 @@ export class OpenCodeMcp {
       // A cold OpenCode location can return an empty list before loading disabled servers.
       if (before === "clash" || configured(await http.get("/config", undefined, signal)))
         return this.#fail(true);
-      const actions = toolActions(grant.preAllowed);
+      const actions = toolActions([...grant.preAllowed, ...(grant.asksPerson ?? [])]);
       signal.throwIfAborted();
       await http.register(grant.url, grant.token, signal);
       for (;;) {
