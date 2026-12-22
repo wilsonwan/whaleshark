@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { itemExamples, timelineItemSchema } from "@whaleshark/protocol";
 import { Profiler } from "react";
-import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { App } from "../App";
 import { createMockDictationSource } from "../dictation/mock-source";
 import { DictationProvider } from "../dictation/source";
@@ -1981,14 +1981,6 @@ describe("the timeline in the app", () => {
           }
         },
       );
-      // With a ResizeObserver present, Base UI also reads animations, which jsdom lacks.
-      Object.defineProperty(Element.prototype, "getAnimations", {
-        configurable: true,
-        value: () => [],
-      });
-      onTestFinished(() => {
-        Reflect.deleteProperty(Element.prototype, "getAnimations");
-      });
       const { source } = setUp();
       const region = await open();
       expect(screen.getByText("No messages yet")).toBeTruthy();
