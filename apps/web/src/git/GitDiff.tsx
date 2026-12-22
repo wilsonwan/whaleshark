@@ -1,4 +1,4 @@
-import { DiffView } from "../diff/DiffView";
+import { DiffView } from "../diff";
 import { Button } from "../ui/Button";
 import { lineCountsText, hiddenDiffText } from "./model";
 import { PathText } from "./PathText";

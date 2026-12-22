@@ -2,8 +2,7 @@ import { errorCode, type Params } from "@whaleshark/protocol";
 import type { Microphone } from "../dictation/microphone";
 import { busyMessage, encodePcm, microphoneFailure } from "../dictation/record";
 import type { DictationEvent, DictationSource } from "../dictation/source";
-import { chosenVoice } from "../read-aloud/choice";
-import type { Player, ReadTarget } from "../read-aloud/player";
+import { chosenVoice, type Player, type ReadTarget } from "../read-aloud";
 import type { Ears, Mouth, Said, Transcriber, Transcription } from "./conversation";
 import { readSavedSetting } from "../saved-settings/store";
 

@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import type { FileChange } from "../diff/model";
+import type { FileChange } from "../diff";
 import { toolItem, userItem } from "../test/timeline";
 import { recordedChanges } from "./model";
 

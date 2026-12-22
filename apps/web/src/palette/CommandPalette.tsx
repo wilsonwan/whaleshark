@@ -1,10 +1,9 @@
 import { downloadAction } from "../update/current";
 import { useAgentPickerAvailable } from "../agent-line/picker";
-import { directorySummary, machineDescription } from "../connection/status";
+import { directorySummary, machineDescription } from "../connection";
 import { AgentMark } from "../agent-line/AgentMark";
 import { Autocomplete } from "@base-ui/react/autocomplete";
-import { useFileMatches } from "../files/finder";
-import { openFile, viewerTarget } from "../files/context";
+import { useFileMatches, openFile, viewerTarget } from "../files";
 import { plainText, splitPath } from "../git/paths";
 import { PathText } from "../git/PathText";
 import { useKeptHighlight } from "./kept-highlight";

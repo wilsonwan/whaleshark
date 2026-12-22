@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
 import { bundledLanguagesInfo } from "shiki/langs";
-import { languageForPath } from "../diff/language";
+import { languageForPath } from "../diff";
 import { highlight, highlightedNow, languageName } from "./highlight";
 import { languageNames } from "./tokenize";
 import { withheldLanguages } from "./withheld";

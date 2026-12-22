@@ -3,7 +3,7 @@ import { readSignIn, type Bridge } from "../mcp/source";
 import { readReleaseNotes, type DesktopReleaseNotes } from "../help/desktop";
 import { readUpdate, type DesktopUpdate } from "../update/desktop";
 import { readBrowser, type DesktopBrowser } from "../browser/desktop";
-import { readNotifications, type DesktopNotifications } from "../notifications/desktop";
+import { readNotifications, type DesktopNotifications } from "../notifications";
 import { readPages, type DesktopPages } from "../pages/desktop";
 import { validReport, validVersion, textField, type SetupReport } from "../machines/setup-report";
 export type { SetupReport } from "../machines/setup-report";

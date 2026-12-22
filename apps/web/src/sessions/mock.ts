@@ -38,7 +38,7 @@ import {
   type ToolCall,
   type ToolStatus,
 } from "../timeline/model";
-import { startingMode, type PermissionMode, type ProjectTrust } from "../permissions/modes";
+import { startingMode, type PermissionMode, type ProjectTrust } from "../permissions";
 import {
   closeRecord,
   requestClosedText,

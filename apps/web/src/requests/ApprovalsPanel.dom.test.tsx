@@ -1,7 +1,7 @@
 import { placeNative } from "../shell/place-native";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi, onTestFinished } from "vite-plus/test";
-import type { FileChange } from "../diff/model";
+import type { FileChange } from "../diff";
 import { currentView, getHistory, goBack, showView } from "../history/history";
 import { toggleSidebar } from "../layout/layout";
 import { createMockSource, type MockOptions } from "../sessions/mock";

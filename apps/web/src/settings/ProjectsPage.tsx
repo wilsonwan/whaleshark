@@ -1,5 +1,5 @@
 import { useRepository } from "../mcp/Repository";
-import { directorySummary, machinePlace } from "../connection/status";
+import { directorySummary, machinePlace } from "../connection";
 import { useSeveralMachines } from "../machines/several";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import { RemoveProjectDialog } from "../projects/RemoveProjectDialog";
@@ -8,7 +8,7 @@ import { ProjectVariables } from "./ProjectVariables";
 import { ProjectWorktrees } from "./ProjectWorktrees";
 import { Ellipsis, FolderPlus } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { projectTrusts, trustNames, type ProjectTrust } from "../permissions/modes";
+import { projectTrusts, trustNames, type ProjectTrust } from "../permissions";
 import { SourceProvider, useSource, useSourceState } from "../sessions/data";
 import type { Project } from "../sessions/model";
 import { openAddProject, openWordList, revealed, useOverlays } from "../shell/overlays";

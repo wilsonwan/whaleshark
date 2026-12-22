@@ -1,7 +1,7 @@
 import type { PairedPhone } from "@whaleshark/protocol";
 import { Smartphone } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { useDesktop } from "../connection/ServerSetup";
+import { useDesktop } from "../connection";
 import { useMachinesStore } from "../machines/context";
 import { agoText } from "../sessions/time";
 import { Button } from "../ui/Button";

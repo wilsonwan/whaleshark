@@ -1,5 +1,5 @@
 import type { ForgePullRequest } from "@whaleshark/protocol";
-import type { LineSelection } from "../diff/DiffView";
+import type { LineSelection } from "../diff";
 import { PathText } from "../git/PathText";
 import { Button } from "../ui/Button";
 import { RadioGroup } from "../ui/RadioGroup";

@@ -24,9 +24,7 @@ import {
   toChoice,
   unsetLevel,
 } from "../agent-line/choices";
-import { ModeIcon } from "../permissions/ModeIcon";
-import { PermissionRow } from "../permissions/PermissionRow";
-import { modeName, type PermissionMode } from "../permissions/modes";
+import { ModeIcon, PermissionRow, modeName, type PermissionMode } from "../permissions";
 import { useSource, useSourceState, type Agent, type Model } from "../sessions/data";
 import { offeredAgents, pickerModels } from "../agents/preferences";
 import { cx } from "../ui/classes";

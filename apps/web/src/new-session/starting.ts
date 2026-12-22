@@ -1,5 +1,5 @@
 import type { NewSessionAgent } from "@whaleshark/protocol";
-import { permissionModes, type OfferedMode, type PermissionMode } from "../permissions/modes";
+import { permissionModes, type OfferedMode, type PermissionMode } from "../permissions";
 import { findModel } from "../agent-line/choices";
 import { useSourceState, type Agent, type SessionSource } from "../sessions/data";
 import { canRun, newSessionAgent } from "./choose";

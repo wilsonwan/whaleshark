@@ -1,5 +1,5 @@
 import { maxReadAloudTextLength } from "@whaleshark/protocol";
-import { parseMarkdown, type Block, type Inline } from "../markdown/parse";
+import { parseMarkdown, type Block, type Inline } from "../markdown";
 
 /**
  * One stretch to say, and the block it comes from: the index of the block among those that

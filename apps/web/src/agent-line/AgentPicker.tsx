@@ -3,7 +3,7 @@ import { errorCode } from "@whaleshark/protocol";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useOfferedAgents, useKnownAgent, type AgentList } from "../new-session/agents";
 import { canRun } from "../new-session/choose";
-import { modeName } from "../permissions/modes";
+import { modeName, useSessionMode } from "../permissions";
 import { noSwitchMode, switchBlock, switchMode } from "../sessions/agent-switch";
 import {
   useConnection,
@@ -22,7 +22,6 @@ import { Revealed } from "../ui/Revealed";
 import type { SelectItem } from "../ui/Select";
 import { ComposerPicker } from "../new-session/ComposerPicker";
 import { useModelList } from "../new-session/models";
-import { useSessionMode } from "../permissions/ModePicker";
 import { useSelectAction } from "../ui/useSelectAction";
 import { sessionDraft } from "../composer/drafts";
 import { chosenModel, descriptionLimit, nameLimit, findModel, keptLevel } from "./choices";

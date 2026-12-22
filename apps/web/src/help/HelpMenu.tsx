@@ -12,9 +12,9 @@ import {
 import { useId, useState } from "react";
 import { commands } from "../commands/registry";
 import { shortcutGroups } from "../commands/groups";
-import { useDesktop } from "../connection/ServerSetup";
+import { useDesktop } from "../connection";
 import { openSettings, useOverlays } from "../shell/overlays";
-import { openGettingStarted } from "../start/progress";
+import { openGettingStarted } from "../start";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";

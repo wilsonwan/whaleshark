@@ -7,7 +7,7 @@ import { draftFor, getDraft, resetDrafts, setDraft } from "../composer/drafts";
 import { type ServerState } from "../desktop/server";
 import { cleanupTarget } from "../sessions/current";
 import { plan, proposal } from "../test/cleanup";
-import { allSummary, directorySummary } from "../connection/status";
+import { allSummary, directorySummary } from "../connection";
 import { getMemory, newMachine, remember, resetNewSession } from "../new-session/memory";
 import { chooseTarget, startNewSession } from "../new-session/start";
 import { currentView, getHistory, showView } from "../history/history";

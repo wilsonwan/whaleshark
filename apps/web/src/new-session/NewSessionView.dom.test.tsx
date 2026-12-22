@@ -8,7 +8,7 @@ import {
   type MachineSettings,
 } from "../sessions/data";
 import { showView, currentView, getHistory } from "../history/history";
-import { permissionModes, type PermissionMode } from "../permissions/modes";
+import { permissionModes, type PermissionMode } from "../permissions";
 import { createMockSource, type MockOptions, sampleModels as mockModels } from "../sessions/mock";
 import type { Project, Session } from "../sessions/model";
 import { failed, ok, type Outcome } from "../sessions/project-actions";

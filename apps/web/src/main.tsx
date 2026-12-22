@@ -7,7 +7,7 @@ import { createForgeNavigation } from "./forge/navigation";
 import { initLayout } from "./layout/layout";
 import { createWorkspace } from "./machines/workspace";
 import { moveEarlierSettings } from "./saved-settings/earlier";
-import { initAppearance } from "./theme/appearance";
+import { initAppearance } from "./theme";
 import "./style.css";
 
 moveEarlierSettings();

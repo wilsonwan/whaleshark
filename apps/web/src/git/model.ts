@@ -1,4 +1,4 @@
-import type { Hunk } from "../diff/model";
+import type { Hunk } from "../diff";
 import { plainText } from "./paths";
 import type {
   GitDiff,

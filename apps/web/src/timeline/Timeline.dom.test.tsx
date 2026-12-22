@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import { App } from "../App";
 import { createMockDictationSource } from "../dictation/mock-source";
 import { DictationProvider } from "../dictation/source";
-import type { FileChange, Hunk } from "../diff/model";
+import type { FileChange, Hunk } from "../diff";
 import { createMockGitSource } from "../git/mock-source";
 import { resetHistory, showView } from "../history/history";
 import { initLayout } from "../layout/layout";
@@ -36,7 +36,7 @@ import { approvalRequest, questionRequest, secretRequest, trustRequest } from ".
 import { agent, connectedState, fakeServer, machine, result, sessionEntity } from "../test/server";
 import { project, session, T0 } from "../test/sessions";
 import { agentItem, compactionItem, toolItem, userItem } from "../test/timeline";
-import { initAppearance } from "../theme/appearance";
+import { initAppearance } from "../theme";
 import { errorLimit } from "./CompactionLine";
 import { type EditCall, EditCards, FileActivity } from "./EditCards";
 import { TimelineEntry } from "./Items";

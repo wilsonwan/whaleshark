@@ -1,5 +1,5 @@
 import { errorCode } from "@whaleshark/protocol";
-import { isPermissionMode, permissionModes, startingMode } from "../permissions/modes";
+import { isPermissionMode, permissionModes, startingMode } from "../permissions";
 import type { Agent } from "./data";
 import type { Session } from "./model";
 

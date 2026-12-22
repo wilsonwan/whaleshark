@@ -6,7 +6,7 @@ import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Session } from "../sessions/model";
 import { renderApp } from "../test/app";
 import { minute, project, session } from "../test/sessions";
-import { getAppearance } from "../theme/appearance";
+import { getAppearance } from "../theme";
 import { useKeptHighlight } from "./kept-highlight";
 import { byUse, noteCommand, noteSession, openedSessions, recentSessions } from "./recent";
 
