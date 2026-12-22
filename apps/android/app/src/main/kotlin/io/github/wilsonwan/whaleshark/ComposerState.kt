@@ -218,17 +218,29 @@ internal class ComposerState(
         }
     }
 
-    /** Gives the session to another agent, which reads a record of the conversation so far. */
-    fun switchAgent(connection: Connected, from: String, to: String) {
+    /**
+     * Gives the session to another agent, which reads a record of the conversation so far. The
+     * agent starts with its default model, so another [model] is set after the switch.
+     */
+    fun switchAgent(connection: Connected, from: String, to: String, model: String? = null) {
         fun allowed(session: EntityData.Session) =
             session.agent == from && session.agent != to && session.switchBlock() == null
+        val offered = machine.models.offered(connection, to).orEmpty()
+        val other = model?.takeIf { id -> offered.none { it.id == id && it.default } }
+        var switched = false
         write(
             connection,
             Operation.AGENT,
             ::allowed,
-            explain = { it.switchFailure(machine.name) },
+            explain = {
+                if (switched)
+                    "The agent switched, but the model did not change: ${it.displayMessage()}"
+                else it.switchFailure(machine.name)
+            },
         ) {
-            switchAgent(id, to)
+            val result = switchAgent(id, to)
+            switched = result is SessionResult.Success
+            if (switched && other != null) setModel(id, other, null) else result
         }
     }
 
@@ -297,6 +309,7 @@ internal class ComposerState(
             try {
                 val result = dispatch(connection, ::eligible, call = call)
                 if (result is SessionResult.Success && sent != null) {
+                    session()?.let { machine.used(connection, it.agent, it.choice) }
                     if (draft === sent) draft = Draft()
                     else if (sent.attachments.isNotEmpty())
                         draft = draft.without(sent.attachments.map { it.id }.toSet())

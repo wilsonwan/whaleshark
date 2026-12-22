@@ -94,6 +94,8 @@ internal class AgentChoices(
 internal class Running(choices: AgentChoices) {
     private val choice = if (choices.agent?.models == false) ModelChoice() else choices.choice
 
+    /** The model that was chosen, which its agent may no longer offer. */
+    val wanted = choice.model
     val model = choice.running(choices.models)
     val levels = model?.thinkingLevels.orEmpty()
     val level = choice.level ?: model?.defaultThinkingLevel

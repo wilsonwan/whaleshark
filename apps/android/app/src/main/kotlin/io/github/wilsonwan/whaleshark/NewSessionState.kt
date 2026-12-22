@@ -309,8 +309,11 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         machine.models.observe()
     }
 
-    /** Chooses a starred model, which may belong to another agent whose models are not read yet. */
-    fun chooseFavorite(agent: String, model: String) {
+    /**
+     * Chooses a model, or the agent's own default. It may belong to another agent whose models are
+     * not read yet.
+     */
+    fun chooseFavorite(agent: String, model: String?) {
         if (
             pending != null || agents.cached.none { it.id == agent && it.state == AgentState.READY }
         )
@@ -437,7 +440,10 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                     is StartResult.Uncertain ->
                         failure =
                             "The session may have been created. Check the session list before starting again."
-                    is StartResult.Started -> finish(result, connection, sent.draft, origin)
+                    is StartResult.Started -> {
+                        machine.used(connection, agent.id, sent.choice)
+                        finish(result, connection, sent.draft, origin)
+                    }
                 }
             } finally {
                 start.close()

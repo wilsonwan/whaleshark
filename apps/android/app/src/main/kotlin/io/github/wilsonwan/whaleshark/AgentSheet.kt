@@ -256,13 +256,6 @@ private fun ColumnScope.AgentModels(choices: AgentChoices, query: String) {
     }
 }
 
-private fun AgentChoices.pick(model: AgentModel?) =
-    when {
-        model == null -> ModelChoice()
-        starting -> ModelChoice(model.id, ultracode = choice.ultracode)
-        else -> choice.switchTo(model)
-    }
-
 /** The stars of a list of one agent's models. */
 internal class ModelStars(val stars: Stars, val favorite: (AgentModel) -> FavoriteModel)
 

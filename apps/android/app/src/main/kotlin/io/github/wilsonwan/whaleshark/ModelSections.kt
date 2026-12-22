@@ -47,6 +47,46 @@ internal fun searchModels(models: List<AgentModel>, text: String): List<AgentMod
         .map { it.first }
 }
 
+/** A model that a search over every agent goes through. */
+internal data class FoundModel(val agent: String, val model: AgentModel) {
+    val ref
+        get() = ModelRef(agent, model.id)
+}
+
+private fun rank(model: AgentModel, query: String, words: List<String>): Int? {
+    val name = model.name.lowercase()
+    val provider = model.provider.orEmpty().lowercase()
+    val id = model.id.lowercase()
+    fun held(vararg texts: String) = words.all { word -> texts.any { word in it } }
+    return when {
+        name == query -> 0
+        name.startsWith(query) -> 1
+        held(name) -> 2
+        held(name, provider) -> 3
+        held(name, provider, id) -> 4
+        else -> null
+    }
+}
+
+/**
+ * The models of every agent that hold each word of the query in their name, provider or id, in that
+ * order. Equal matches start with the [favoured] ones in their order, and the others keep theirs.
+ */
+internal fun searchEveryAgent(
+    models: List<FoundModel>,
+    text: String,
+    favoured: List<ModelRef>,
+): List<FoundModel> {
+    val query = text.trim().lowercase()
+    if (query.isEmpty()) return emptyList()
+    val words = query.split(spaces)
+    val places = favoured.distinct().withIndex().associate { it.value to it.index }
+    return models
+        .mapNotNull { found -> rank(found.model, query, words)?.let { found to it } }
+        .sortedWith(compareBy({ it.second }, { places[it.first.ref] ?: places.size }))
+        .map { it.first }
+}
+
 private val providerId = Regex("Provider: \\S+")
 
 /** Pi's descriptions hold only the provider's id, for clients that do not read its name. */

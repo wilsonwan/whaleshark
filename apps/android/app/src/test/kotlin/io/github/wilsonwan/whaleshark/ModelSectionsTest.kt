@@ -58,6 +58,29 @@ class ModelSectionsTest {
     }
 
     @Test
+    fun aSearchOverEveryAgentRanksNameThenProviderThenId() {
+        fun model(id: String, name: String, provider: String? = null) =
+            AgentModel(id, name, null, false, emptyList(), null, provider)
+        val all =
+            listOf(
+                FoundModel("a", model("north-1", "Zero")),
+                FoundModel("a", model("2", "Nine", "Northwind")),
+                FoundModel("b", model("3", "Great North")),
+                FoundModel("b", model("4", "North 5")),
+                FoundModel("c", model("5", "North 6")),
+                FoundModel("c", model("6", "North")),
+                FoundModel("c", model("7", "Other")),
+            )
+        fun found(text: String, vararg favoured: Int) =
+            searchEveryAgent(all, text, favoured.map { all[it].ref }).map(all::indexOf)
+        assertEquals(listOf(5, 3, 4, 2, 1, 0), found(" NORTH "))
+        assertEquals(listOf(5, 4, 3, 2, 1, 0), found("north", 0, 4, 3))
+        assertEquals(listOf(1), found("wind nine"))
+        assertEquals(emptyList<Int>(), found("north three"))
+        assertEquals(emptyList<Int>(), found(" "))
+    }
+
+    @Test
     fun aDescriptionThatOnlyNamesTheProviderIsLeftOut() {
         assertNull(row("A", "Alpha", "Provider: alpha").ownDescription)
         assertEquals("Provider: alpha", row("A", null, "Provider: alpha").ownDescription)
