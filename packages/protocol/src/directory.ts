@@ -44,6 +44,12 @@ export function machineIconOf(machine: {
 }): MachineIcon | undefined {
   return [machine.icon, machine.detectedIcon].find(isMachineIcon);
 }
+
+/** What is in the way when the server cannot keep its computer awake, or cannot be sure of it. */
+export const awakeProblems = ["unavailable", "sign-in-screen"] as const;
+export type AwakeProblem = (typeof awakeProblems)[number];
+export const maxAwakeProblemLength = 32;
+
 /** The longest project name, in characters. */
 export const maxProjectNameLength = 100;
 
@@ -400,6 +406,11 @@ export const entityKinds = {
       detectedIcon: boundedText(maxMachineIconLength).optional(),
       /** The number of archived sessions. Absent from older servers: unknown. */
       archivedSessions: safeCount().optional(),
+      /**
+       * What was in the way when the server last tried to keep its computer awake. An open string.
+       * Absent while nothing was, and from older servers.
+       */
+      awakeProblem: boundedText(maxAwakeProblemLength).optional(),
     }),
   },
   /**
@@ -541,6 +552,8 @@ export const entityKinds = {
       agentAnswerScope: agentAnswerScopeSchema.optional(),
       /** Whether agents that can are asked for a predicted next prompt. Absent from older servers. */
       promptSuggestions: z.boolean().optional(),
+      /** Whether the server keeps its computer awake while an agent works. Absent from older servers. */
+      keepAwake: z.boolean().optional(),
       /** Absent from older servers. */
       agentPreferences: agentPreferencesSchema.optional(),
     }),

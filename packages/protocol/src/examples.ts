@@ -282,6 +282,7 @@ const settings = (seq: number, defaultPermissionMode: string, defaultProjectTrus
     worktreeSweep: false,
     worktreeIdleDays: 14,
     promptSuggestions: true,
+    keepAwake: true,
     priceOverrides,
   },
 });
@@ -713,7 +714,10 @@ const directoryChanged = [
     previous: 25,
     seq: 26,
     entities: [
-      { ...machine(26, "workstation"), data: { name: "workstation", archivedSessions: 1 } },
+      {
+        ...machine(26, "workstation"),
+        data: { name: "workstation", archivedSessions: 1, awakeProblem: "unavailable" },
+      },
     ],
   },
   {
@@ -1631,6 +1635,7 @@ const settingsUpdate = {
     { continueAfterLimit: true, snoozeUntilLimit: true },
     { worktreeSweep: true, worktreeIdleDays: 30 },
     { promptSuggestions: false },
+    { keepAwake: false },
     { priceOverrides },
     { priceOverrides: [] },
   ],

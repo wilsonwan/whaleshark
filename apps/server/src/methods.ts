@@ -74,6 +74,8 @@ import { WorktreePresence, type PresenceFiles } from "./worktree-presence.ts";
 import { createTerminalHandlers } from "./terminals/handlers.ts";
 import { hostLaunch } from "./terminals/launch.ts";
 import { archivedSessionCount } from "./session-store.ts";
+import { Awake } from "./awake/awake.ts";
+import type { SleepBlock } from "./awake/sleep-block.ts";
 import { TerminalJobs } from "./terminals/jobs.ts";
 import { Terminals } from "./terminals/terminals.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
@@ -137,7 +139,7 @@ export interface ServerParts {
   /** Must already be listening. */
   tools: Pick<ToolsEndpoint, "serve" | "containsToken">;
   /** Not started: the handlers start it before they put anything else in the directory. */
-  machine: Pick<Machine, "start" | "setArchivedSessions" | "setDisplay">;
+  machine: Pick<Machine, "start" | "setArchivedSessions" | "setDisplay" | "setAwakeProblem">;
 }
 
 export interface HandlerOptions {
@@ -167,6 +169,8 @@ export interface HandlerOptions {
   tools: readonly ToolEntry[];
   attachments?: { limits?: AttachmentLimits; write?: WriteBytes };
   presenceFiles?: PresenceFiles;
+  /** The server leaves the computer's sleep alone when absent. */
+  sleepBlock?: (clock: SessionClock) => SleepBlock;
 }
 
 export function createProjectHandlers(
@@ -232,6 +236,23 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   return handlers;
 }
 
+function keepAwake(
+  { directory, machine, log }: ServerParts,
+  clock: SessionClock,
+  settings: Settings,
+  sleepBlock: (clock: SessionClock) => SleepBlock,
+): Awake {
+  const awake = new Awake({
+    block: () => sleepBlock(clock),
+    enabled: () => settings.values.keepAwake ?? true,
+    report: (problem) => machine.setAwakeProblem(problem),
+    clock,
+    log,
+  });
+  awake.observe(directory);
+  return awake;
+}
+
 function serverHandlers(
   parts: ServerParts,
   options: HandlerOptions,
@@ -257,6 +278,7 @@ function serverHandlers(
       if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
       if (params.continueAfterLimit === false) sessions.cancelContinues();
       if (params.promptSuggestions === false) sessions.withdrawSuggestions();
+      if (params.keepAwake !== undefined) awake?.update();
       parts.machine.setDisplay({ name: params.displayName, icon: params.displayIcon });
       if (params.agentPreferences !== undefined) {
         variables.prune();
@@ -310,6 +332,8 @@ function serverHandlers(
   const rawLog = new RawLog({ dataDir: parts.dataDir, uid: parts.uid, log: parts.log });
   const sessionClock = options.sessionClock ?? systemSessionClock;
   const notifications = notificationHandlers(parts.directory, sessionClock, parts.log);
+  const { sleepBlock } = options;
+  const awake = sleepBlock && keepAwake(parts, sessionClock, settings, sleepBlock);
   const environments = new AgentEnvironments({
     read: options.environment,
     fallback: () => process.env,
@@ -681,12 +705,19 @@ function serverHandlers(
     now: () => sessionClock.now(),
     fail: parts.fail,
   });
+  if (awake) {
+    const countJobs = () =>
+      awake.setJobs(terminals.list().some(({ job, state }) => job && state === "running"));
+    terminals.watch(countJobs);
+    countJobs();
+  }
   closeArchivedTerminals(terminals, sessions, parts.log).catch(parts.fail);
   attachments.start();
   sessions.pages.start();
   sessions.usage.start();
   sessionWorktrees.recover().catch(parts.fail);
   parts.onStop(async () => {
+    awake?.stop();
     browser.close();
     forwards.cancel();
     const readers = limits.close();

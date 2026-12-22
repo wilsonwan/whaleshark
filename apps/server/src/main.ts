@@ -18,6 +18,7 @@ if (command === "attach") {
     { maxProjects },
     { idleCloseMs, maxSessions },
     { firstTools },
+    { systemSleepBlock },
   ] = await Promise.all([
     import("./agent-checks.ts"),
     import("./agent-environment.ts"),
@@ -30,6 +31,7 @@ if (command === "attach") {
     import("./projects.ts"),
     import("./sessions.ts"),
     import("./tools/first-tools.ts"),
+    import("./awake/sleep-block.ts"),
   ]);
   await runCli(argv.slice(2), {
     migrations,
@@ -44,6 +46,7 @@ if (command === "attach") {
         dictation: { list: modelList, program: () => ({ backend: "real" }) },
         serviceManager: true,
         tools: firstTools(),
+        sleepBlock: systemSleepBlock,
       }),
     hostName: systemHostName,
   });

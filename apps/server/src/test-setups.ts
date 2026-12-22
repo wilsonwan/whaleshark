@@ -937,6 +937,28 @@ export const testSetups: Record<string, ServerSetup> = {
       };
     },
   },
+  awake: {
+    migrations,
+    hostName: systemHostName,
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs,
+        checkCacheMs,
+        adapters: [fakeAdapter],
+        environment: serverEnvironmentReader,
+        dictation: fakeDictation,
+        tools: firstTools(),
+        sleepBlock: () => {
+          parts.log("Sleep blocked");
+          return {
+            check: async () => "unavailable",
+            release: () => parts.log("Sleep allowed"),
+          };
+        },
+      }),
+  },
   "worktree-cleanup": {
     migrations,
     hostName: systemHostName,
