@@ -1554,7 +1554,7 @@ class ShellTest : ShellFixture() {
                 )
         }
         compose.openDetails()
-        compose.onNodeWithText(project).assertIsDisplayed()
+        compose.onAllNodesWithText(project).assertCountEquals(2).onLast().assertIsDisplayed()
         compose.onNodeWithText("office").assertIsDisplayed()
         compose.onNodeWithText("agent").assertIsDisplayed()
         val date =
