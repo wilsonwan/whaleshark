@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import type { SpokenUnit } from "../read-aloud/speech";
+import type { SpokenUnit } from "../read-aloud";
 import type { Answer } from "../requests/model";
 import { approvalRequest, trustRequest } from "../test/requests";
 import { chunks, hush, joined, voice } from "../test/sound";

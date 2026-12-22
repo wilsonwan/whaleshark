@@ -1,6 +1,11 @@
 import type { VisualStyle } from "@whaleshark/protocol";
-import { getAppearance, subscribeAppearance } from "../theme/appearance";
-import { showsDark, subscribeSystem, systemDark } from "../theme/scheme";
+import {
+  getAppearance,
+  subscribeAppearance,
+  showsDark,
+  subscribeSystem,
+  systemDark,
+} from "../theme";
 import type { DesktopPages } from "./desktop";
 import { facesOf } from "./fonts";
 

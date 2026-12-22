@@ -9,7 +9,7 @@ import {
   uiScaleLabels,
   uiScales,
   useAppearance,
-} from "../theme/appearance";
+} from "../theme";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Select } from "../ui/Select";
 import { cx } from "../ui/classes";

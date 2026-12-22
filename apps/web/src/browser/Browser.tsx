@@ -1,7 +1,7 @@
 import { Pane } from "./Pane";
 import { List } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useDesktop } from "../connection/ServerSetup";
+import { useDesktop } from "../connection";
 import { useMachines, useMachinesStore } from "../machines/context";
 import { useConnection } from "../sessions/data";
 import type { Session } from "../sessions/model";

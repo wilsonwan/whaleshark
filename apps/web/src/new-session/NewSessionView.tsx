@@ -13,7 +13,7 @@ import {
 import { defaultModel, findModel, keptLevel } from "../agent-line/choices";
 import { ComposerPicker } from "./ComposerPicker";
 import { MachineChoice } from "../machines/MachineChoice";
-import { ConnectionNotice } from "../connection/ConnectionNotice";
+import { ConnectionNotice } from "../connection";
 import { inSentence } from "../machines/name";
 import { ready } from "../sessions/merged-source";
 import { openAddProject } from "../shell/overlays";
@@ -36,7 +36,7 @@ import {
 import { blockedBy } from "../composer/attachments";
 import { messageText } from "../composer/Composer";
 import { composerColumn, MessageField, SendButton } from "../composer/MessageField";
-import { modeName, startingMode } from "../permissions/modes";
+import { modeName, startingMode } from "../permissions";
 import {
   noCapabilities,
   useConnection,

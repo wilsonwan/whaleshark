@@ -6,7 +6,7 @@ import type {
   SessionHold,
   WorktreeState,
 } from "@whaleshark/protocol";
-import type { ProjectTrust } from "../permissions/modes";
+import type { ProjectTrust } from "../permissions";
 import type { RequestSummary } from "../requests/model";
 
 /*

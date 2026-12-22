@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
-import { highlight } from "../markdown/highlight";
+import { highlight } from "../markdown";
 import { DiffView } from "./DiffView";
 import type { Hunk } from "./model";
 import { restoreRealTimers } from "../test/timers";

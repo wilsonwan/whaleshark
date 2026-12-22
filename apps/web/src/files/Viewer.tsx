@@ -1,11 +1,11 @@
 import { Clock } from "lucide-react";
 import { Copy } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { languageForPath } from "../diff/language";
+import { languageForPath } from "../diff";
 import { hiddenDiffText } from "../git/model";
 import { plainText } from "../git/paths";
 import { PathText } from "../git/PathText";
-import { highlight, highlightedNow } from "../markdown/highlight";
+import { highlight, highlightedNow } from "../markdown";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { fileSize, lineHeight, type OpenFile } from "./document";

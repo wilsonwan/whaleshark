@@ -24,8 +24,7 @@ import {
 } from "react";
 import { machineOf } from "../composer/drafts";
 import { focusComposer } from "../composer/focus";
-import { DiffView } from "../diff/DiffView";
-import { lineCounts, type FileChange } from "../diff/model";
+import { DiffView, lineCounts, type FileChange } from "../diff";
 import { useConnection, useSource, type SessionSource } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
 import type { Failure } from "../sessions/project-actions";

@@ -13,7 +13,7 @@ import {
   uiScaleLabels,
   uiScales,
   type UiScale,
-} from "../theme/appearance";
+} from "../theme";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Switch } from "../ui/Switch";
 import { confirmations, type Confirmation } from "./confirmations";

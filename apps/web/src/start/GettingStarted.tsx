@@ -1,8 +1,7 @@
 import { Check } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Agents } from "../agents/Agents";
-import { ConnectionNotice } from "../connection/ConnectionNotice";
-import { useDesktop } from "../connection/ServerSetup";
+import { ConnectionNotice, useDesktop } from "../connection";
 import { localMachine } from "../desktop/server";
 import { showView } from "../history/history";
 import { focusComposer } from "../composer/focus";

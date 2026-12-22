@@ -33,7 +33,7 @@ import {
   type ReactNode,
 } from "react";
 import type { ServerState } from "../desktop/server";
-import type { OfferedMode, PermissionMode, ProjectTrust } from "../permissions/modes";
+import type { OfferedMode, PermissionMode, ProjectTrust } from "../permissions";
 import type { Answer, Request } from "../requests/model";
 import type { TimelineItem, TimelinePage } from "../timeline/model";
 import type { Project, Session } from "./model";

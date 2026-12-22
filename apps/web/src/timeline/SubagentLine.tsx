@@ -1,5 +1,5 @@
 import { createContext, useContext, useRef } from "react";
-import { Markdown } from "../markdown/Markdown";
+import { Markdown } from "../markdown";
 import type { Outcome } from "../sessions/project-actions";
 import { Badge } from "../ui/Badge";
 import { cx } from "../ui/classes";

@@ -1,6 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react";
-import { useDesktop } from "../connection/ServerSetup";
-import { notificationSupport } from "../notifications/settings";
+import { useDesktop } from "../connection";
+import { notificationSupport } from "../notifications";
 import { useSavedSetting } from "../saved-settings/store";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/SearchSelect";

@@ -1,7 +1,7 @@
 import { cleanup } from "@testing-library/react";
 import { afterEach } from "vite-plus/test";
 import { resetDrafts } from "../composer/drafts";
-import { forgetConversation } from "../conversation/VoiceConversation";
+import { forgetConversation } from "../conversation";
 import { resetComposerFocus } from "../composer/focus";
 import { forgetAllProjectsAnswers } from "../forge/AllList";
 import { resetSavedSettings } from "../saved-settings/store";

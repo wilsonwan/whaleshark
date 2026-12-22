@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { readDesktop, type Desktop } from "../desktop/desktop";
 import { closeHelp } from "../help/dialogs";
-import type { LicenceList } from "../licences/list";
+import type { LicenceList } from "../licences";
 import { createWorkspace } from "../machines/workspace";
 import { openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";

@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { LineSelection } from "../diff/DiffView";
+import type { LineSelection } from "../diff";
 import { splitId } from "../sessions/whole-id";
 import { Button } from "../ui/Button";
 import { registerWrites, repositoryKey } from "./navigation";

@@ -42,7 +42,7 @@ import type {
   ServerEventMessage,
   ServerState,
 } from "../desktop/server";
-import { receiveNotifications } from "../notifications/receive";
+import { receiveNotifications } from "../notifications";
 import { requestClosedText, type Request, type SummaryKind } from "../requests/model";
 import type { TimelineItem } from "../timeline/model";
 import {

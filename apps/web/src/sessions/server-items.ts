@@ -4,7 +4,7 @@ import type {
   TimelineItem as ServerItem,
   Tool as ServerTool,
 } from "@whaleshark/protocol";
-import type { FileChange } from "../diff/model";
+import type { FileChange } from "../diff";
 import { approvalChoices, type QuestionDetails, type RequestDetails } from "../requests/model";
 import type { RequestItem, TimelineItem, Tool } from "../timeline/model";
 

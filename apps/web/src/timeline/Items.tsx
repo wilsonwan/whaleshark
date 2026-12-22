@@ -1,6 +1,6 @@
 import { QuoteContext, selectedMessage } from "../composer/quote";
 import { useScheduleLabel } from "../schedules/Links";
-import { LimitStop } from "../usage/LimitStop";
+import { LimitStop } from "../usage";
 import { OriginLine, useOrigin } from "../sessions/Origin";
 import type { SessionHold } from "@whaleshark/protocol";
 import { Revealed } from "../ui/Revealed";
@@ -18,8 +18,8 @@ import {
   Reply,
 } from "lucide-react";
 import { memo, useContext, useState, useEffect, type ReactNode } from "react";
-import { Markdown } from "../markdown/Markdown";
-import { ReadAloudButton } from "../read-aloud/ReadAloudButton";
+import { Markdown } from "../markdown";
+import { ReadAloudButton } from "../read-aloud";
 import { cx } from "../ui/classes";
 import {
   outcomeLabels,

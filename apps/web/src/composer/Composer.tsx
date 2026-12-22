@@ -1,4 +1,4 @@
-import { LimitStop } from "../usage/LimitStop";
+import { LimitStop } from "../usage";
 import { quotedReply } from "./quote";
 import { maxMessageLength, type Attachment } from "@whaleshark/protocol";
 import { Mic, Square } from "lucide-react";
@@ -43,7 +43,7 @@ import {
   ConversationPanel,
   conversationSession,
   useConversationSession,
-} from "../conversation/VoiceConversation";
+} from "../conversation";
 import { QueueList } from "./QueueList";
 import { readSavedSetting, useSavedSetting } from "../saved-settings/store";
 

@@ -1,5 +1,5 @@
 import { useLayoutEffect } from "react";
-import { useDesktop } from "../connection/ServerSetup";
+import { useDesktop } from "../connection";
 import { openHelp } from "../help/dialogs";
 import { openPage, releasePage, releases } from "../help/links";
 import { settingNameMark } from "../settings/reveal";

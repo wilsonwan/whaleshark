@@ -1,4 +1,4 @@
-import type { NoticeMachine } from "../connection/status";
+import type { NoticeMachine } from "../connection";
 import { localMachine, type ServerState } from "../desktop/server";
 import { useConnection, useSource, useSourceState } from "../sessions/data";
 import { useMachines, useMachinesStore } from "./context";

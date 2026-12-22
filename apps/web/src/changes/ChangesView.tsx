@@ -8,8 +8,7 @@ import {
   WrapText,
 } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { DiffView } from "../diff/DiffView";
-import { lineCounts, type FileChange } from "../diff/model";
+import { DiffView, lineCounts, type FileChange } from "../diff";
 import { errorCode } from "@whaleshark/protocol";
 import { gitStoreFor } from "../git/holder";
 import { diffContent, fileLists, hiddenDiffText, type FileRow } from "../git/model";

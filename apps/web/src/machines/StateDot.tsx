@@ -1,4 +1,4 @@
-import { toneDot, type ConnectionTone } from "../connection/status";
+import { toneDot, type ConnectionTone } from "../connection";
 import { cx } from "../ui/classes";
 
 export function StateDot({ tone, className }: { tone: ConnectionTone; className?: string }) {

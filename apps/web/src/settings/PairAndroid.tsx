@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useDesktop } from "../connection/ServerSetup";
+import { useDesktop } from "../connection";
 import type { DesktopPairing, PairingCode, PairingReply } from "../desktop/pairing";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";

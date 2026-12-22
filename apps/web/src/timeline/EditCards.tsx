@@ -1,9 +1,8 @@
 import { FileDiff } from "lucide-react";
-import { showInChanges } from "../changes/reveal";
+import { showInChanges } from "../changes";
 import { plainText } from "../git/paths";
 import { useState } from "react";
-import { DiffView } from "../diff/DiffView";
-import { lineCounts, type FileChange } from "../diff/model";
+import { DiffView, lineCounts, type FileChange } from "../diff";
 import { IconButton } from "../ui/IconButton";
 import { useKeepInPlace } from "../ui/keep-in-place";
 import { Revealed } from "../ui/Revealed";

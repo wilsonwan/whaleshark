@@ -1,6 +1,6 @@
 import { maxForgeCommentLength } from "@whaleshark/protocol";
 import { useState } from "react";
-import { Markdown } from "../markdown/Markdown";
+import { Markdown } from "../markdown";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { RadioGroup } from "../ui/RadioGroup";

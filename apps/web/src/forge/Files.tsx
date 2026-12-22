@@ -2,7 +2,7 @@ import { PullTools } from "./PullActions";
 import { failed } from "../sessions/project-actions";
 import type { ForgeThread } from "@whaleshark/protocol";
 import { useEffectEvent, useContext, useLayoutEffect, useState, type ReactNode } from "react";
-import { DiffView } from "../diff/DiffView";
+import { DiffView } from "../diff";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
 import { hiddenDiffText, lineCountsText } from "../git/model";

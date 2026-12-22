@@ -5,7 +5,7 @@ import {
   trustNames,
   type PermissionMode,
   type ProjectTrust,
-} from "../permissions/modes";
+} from "../permissions";
 import type {
   AgentPreferences,
   BranchNamingChoice,

@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import type { ForgeComment, ForgeIssue } from "@whaleshark/protocol";
-import { Markdown } from "../markdown/Markdown";
+import { Markdown } from "../markdown";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import { Ago } from "./Rows";
