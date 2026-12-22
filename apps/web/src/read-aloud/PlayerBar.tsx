@@ -32,7 +32,7 @@ export function PlayerBar({ session }: { session: string }) {
     <div
       role="group"
       aria-label="Reading aloud"
-      className="mb-1.5 flex items-center gap-1.5 rounded-lg border border-line bg-elevated px-1.5 py-1"
+      className="mb-1.5 flex items-center gap-1.5 rounded-card bg-fill px-1.5 py-1"
     >
       <IconButton
         label={paused ? "Play" : "Pause"}
@@ -54,7 +54,7 @@ export function PlayerBar({ session }: { session: string }) {
           aria-valuemin={0}
           aria-valuemax={state.units}
           aria-valuenow={state.unit}
-          className="h-1 overflow-hidden rounded-full bg-surface-2"
+          className="h-1 overflow-hidden rounded-full bg-fill-strong"
         >
           <div
             className="h-full rounded-full bg-accent motion-safe:transition-[width] motion-safe:duration-300"

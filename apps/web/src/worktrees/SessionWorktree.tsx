@@ -116,7 +116,7 @@ export function WorktreeDialogs({
       {left && (
         <div
           aria-live="polite"
-          className="floating-layer fixed bottom-4 left-1/2 z-50 flex max-w-lg -translate-x-1/2 items-center gap-2 rounded-md p-3 text-small wrap-anywhere"
+          className="floating-layer fixed bottom-4 left-1/2 z-50 flex max-w-lg -translate-x-1/2 items-center gap-2 rounded-card p-3 text-small wrap-anywhere"
         >
           <p>
             Files remain at the worktree path for <PathText text={left.branch} />.

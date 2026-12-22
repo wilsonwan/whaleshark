@@ -59,10 +59,10 @@ export function Tabs<Value extends string>({
               value={tab.value}
               disabled={tab.disabled}
               className={cx(
-                "inline-flex h-7 max-w-60 min-w-0 items-center gap-1.5 rounded-md border border-transparent px-2.5",
+                "inline-flex h-7.5 max-w-60 min-w-0 items-center gap-1.5 rounded-full px-3",
                 "text-small font-medium whitespace-nowrap text-muted transition-colors select-none",
                 "not-data-disabled:hover:text-primary",
-                "data-active:border-line data-active:bg-active data-active:text-primary",
+                "data-active:bg-chosen data-active:text-primary",
                 inlineIcon,
                 disabledLook,
               )}

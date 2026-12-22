@@ -45,7 +45,7 @@ function Control({
         aria-label={label}
         onClick={onClick}
         className={cx(
-          "inline-flex h-7 w-9 shrink-0 items-center justify-center rounded-md text-muted transition-colors",
+          "inline-flex h-7 w-9 shrink-0 items-center justify-center rounded-row text-muted transition-colors",
           "[&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]",
           danger ? "hover:bg-error hover:text-accent-fg" : "hover:bg-hover hover:text-primary",
         )}

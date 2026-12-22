@@ -118,7 +118,7 @@ export const ListedRow = memo(function ListedRow({
           aria-expanded={open}
           onClick={() => toggle(!open)}
           style={{ insetInlineStart: depth * levelIndent - listInset }}
-          className="absolute inset-y-0 z-1 grid w-4.5 place-items-center rounded-md text-muted transition-colors outline-offset-[-2px] hover:bg-hover hover:text-primary"
+          className="absolute inset-y-0 z-1 grid w-4.5 place-items-center rounded-row text-muted transition-colors outline-offset-[-2px] hover:bg-hover hover:text-primary"
         >
           <ChevronRight aria-hidden className={cx("size-3.5", open && "rotate-90")} />
         </button>

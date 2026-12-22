@@ -53,7 +53,7 @@ export function ReadAloudButton({ item, text }: { item: string; text: string }) 
           ...chosenVoice(),
         });
       }}
-      className="rounded p-1 hover:bg-hover hover:text-primary [@media(hover:hover)]:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 aria-pressed:opacity-100"
+      className="rounded-mark p-1 hover:bg-hover hover:text-primary [@media(hover:hover)]:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 aria-pressed:opacity-100"
     >
       {reading ? <Square className="size-3 stroke-[1.75]" /> : <Volume2 className="size-3.5" />}
     </button>

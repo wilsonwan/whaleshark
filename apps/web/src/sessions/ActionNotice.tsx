@@ -92,7 +92,7 @@ function NoticeBody({
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocus(false);
       }}
-      className="mx-2 mb-2 flex shrink-0 items-start gap-2 rounded-lg border border-line bg-surface-2 py-1 pr-1 pl-2.5"
+      className="mx-2 mb-2 flex shrink-0 items-start gap-2 rounded-card bg-fill py-1 pr-1 pl-2.5"
     >
       <CircleAlert aria-hidden className="mt-1.5 size-4 shrink-0 stroke-[1.75] text-error" />
       <div className="min-w-0 flex-1 py-1 [overflow-wrap:anywhere]">

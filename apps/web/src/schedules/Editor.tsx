@@ -15,7 +15,7 @@ import { splitId } from "../sessions/whole-id";
 import { displayTitle } from "../sessions/title";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
-import { cx } from "../ui/classes";
+import { cx, fieldLook } from "../ui/classes";
 import { Input } from "../ui/Input";
 import { hiddenRanges, Revealed } from "../ui/Revealed";
 import { SegmentedControl } from "../ui/SegmentedControl";
@@ -393,7 +393,7 @@ export function Editor({
                 </span>
               </span>
               <textarea
-                className="min-h-48 w-full flex-1 resize-y rounded-lg border border-line bg-surface p-2 font-normal focus:outline-line-strong"
+                className={cx(fieldLook, "min-h-48 w-full flex-1 resize-y px-3 py-2 font-normal")}
                 rows={12}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
@@ -463,7 +463,7 @@ export function Editor({
                 />
               </Group>
               <Group label="Agent and model" error={errorOf("agent")}>
-                <div className="min-w-0 rounded-md bg-surface [&>button]:ml-0! [&>button]:w-full">
+                <div className="min-w-0 rounded-row bg-fill [&>button]:ml-0! [&>button]:w-full">
                   <ComposerPicker
                     list={list}
                     agent={entry}
@@ -558,7 +558,7 @@ export function Editor({
                 <p className="text-small text-muted">{scriptRule}</p>
                 <textarea
                   aria-label="Script"
-                  className="w-full rounded-lg border border-line bg-surface p-2 font-code focus:outline-line-strong"
+                  className={cx(fieldLook, "w-full px-3 py-2 font-code")}
                   rows={7}
                   value={script}
                   onChange={(e) => setScript(e.target.value)}

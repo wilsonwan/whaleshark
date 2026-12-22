@@ -114,7 +114,7 @@ export function FullScreen() {
         <Dialog.Popup
           initialFocus={() => full.visual.surface?.element ?? true}
           aria-label={visualName(full.visual.title)}
-          className="no-drag fixed inset-0 z-50 flex origin-top-left flex-col bg-canvas text-ui text-primary outline-none"
+          className="no-drag fixed inset-0 z-50 flex origin-top-left flex-col bg-sheet text-ui text-primary outline-none"
         >
           <Content visuals={visuals} full={full} />
         </Dialog.Popup>

@@ -60,7 +60,7 @@ export function SendButton({
         disabled={disabled || !!reason || finishing}
         aria-description={reason}
         focusableWhenDisabled={!!reason}
-        className="flex size-7 shrink-0 items-center justify-center rounded-full bg-btn-primary text-btn-primary-fg transition-colors not-data-disabled:hover:bg-btn-primary-hover disabled:cursor-default disabled:opacity-45 data-disabled:cursor-default data-disabled:opacity-45 [&_svg]:size-4 [&_svg]:stroke-[2]"
+        className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg transition-colors not-data-disabled:hover:bg-accent-hover disabled:cursor-default disabled:opacity-45 data-disabled:cursor-default data-disabled:opacity-45 [&_svg]:size-4 [&_svg]:stroke-[2]"
       >
         {finishing ? <Clock aria-hidden /> : <ArrowUp aria-hidden />}
       </BaseButton>
@@ -235,7 +235,7 @@ export function MessageField({
     <div className="flex flex-col gap-1.5">
       {suggestions.list}
       <div
-        className={`flex min-h-10 flex-col gap-1 border bg-elevated py-1.5 pr-1.5 ${compact ? "focus-within:composer-surface rounded-2xl pl-1.5" : "rounded-lg pl-3"} ${dragging ? "border-accent" : "border-line-strong focus-within:border-accent-border"}`}
+        className={`flex min-h-10 flex-col gap-1 border bg-fill py-1.5 pr-1.5 ${compact ? "focus-within:composer-surface rounded-card pl-1.5" : "rounded-card pl-3"} ${dragging ? "border-accent" : "border-line-strong focus-within:border-accent-border"}`}
         onDragOver={(event) => {
           if (!event.dataTransfer.types.includes("Files")) return;
           event.preventDefault();
@@ -257,7 +257,7 @@ export function MessageField({
         {dragging && <span className="text-small text-accent">Drop to attach</span>}
         {quote && (
           <div
-            className="flex min-w-0 items-start gap-2 rounded-xl bg-surface px-2 py-1 text-small text-muted"
+            className="flex min-w-0 items-start gap-2 rounded-card bg-fill px-2 py-1 text-small text-muted"
             role="group"
             aria-label="Quoted message"
           >

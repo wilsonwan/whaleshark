@@ -69,10 +69,10 @@ function Shortcut({ commandId }: { commandId: string }) {
 function StartContent() {
   return (
     <div className="flex w-full min-w-0 flex-col items-center gap-5">
-      <span className="flex size-14 items-center justify-center rounded-xl bg-btn-primary text-btn-primary-fg">
+      <span className="flex size-14 items-center justify-center rounded-card bg-accent text-accent-fg">
         <Fish aria-hidden className="size-7" strokeWidth={1.5} />
       </span>
-      <p className="max-w-full truncate text-title tracking-[0.08em] uppercase">Whaleshark</p>
+      <p className="max-w-full truncate text-title">Whaleshark</p>
       <div className="flex w-56 max-w-full flex-col gap-2">
         <Shortcut commandId="session.new" />
         <Shortcut commandId="palette.open" />

@@ -21,9 +21,9 @@ const sessionRowLabel = new RegExp(
   `^(.+), ${smokeSessionName}, ${smokeAgentName}, (${sessionStates.join("|")})(?:, working in the background: pnpm build in the background)?(, unread)?(, pinned)?$`,
 );
 
-const expectedCanvas = {
-  light: "rgb(255, 255, 255)",
-  dark: "rgb(16, 18, 22)",
+const expectedWindow = {
+  light: "rgb(235, 238, 244)",
+  dark: "rgb(9, 11, 15)",
 } as const;
 
 const bundledFonts = ["Geist Variable", "Geist Mono Variable"] as const;
@@ -1465,9 +1465,9 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
       () => matchMedia(`(prefers-color-scheme: ${scheme})`).matches,
       `the system scheme to become ${scheme}`,
     );
-    const canvas = getComputedStyle(document.documentElement).backgroundColor;
-    if (canvas !== expectedCanvas[scheme]) {
-      throw new Error(`In ${scheme}, the canvas is ${canvas}, not ${expectedCanvas[scheme]}`);
+    const shown = getComputedStyle(document.documentElement).backgroundColor;
+    if (shown !== expectedWindow[scheme]) {
+      throw new Error(`In ${scheme}, the window is ${shown}, not ${expectedWindow[scheme]}`);
     }
   }
   if (clientVersion !== undefined) {

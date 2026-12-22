@@ -44,7 +44,7 @@ function Notice({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <section
       aria-label="Connection"
-      className="mx-2 flex flex-col gap-2 rounded-lg border border-line bg-surface-2 p-3 text-small"
+      className="mx-2 flex flex-col gap-2 rounded-card bg-fill p-3 text-small"
     >
       <p className="font-medium text-primary">{title}</p>
       {children}

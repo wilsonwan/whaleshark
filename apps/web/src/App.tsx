@@ -111,7 +111,7 @@ function useDropMissing(source: SessionSource, forge: ForgeNavigation) {
     return source.subscribe(drop);
   }, [source, forge]);
   return notice ? (
-    <div role="alert" className="fixed bottom-3 left-3 z-50 rounded-lg bg-surface-2 p-3">
+    <div role="alert" className="fixed bottom-3 left-3 z-50 rounded-card bg-fill-strong p-3">
       {notice}{" "}
       <button type="button" onClick={() => setNotice(undefined)}>
         Dismiss

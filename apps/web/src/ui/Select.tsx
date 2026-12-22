@@ -26,7 +26,7 @@ function Label({ label, note }: Pick<SelectItem<string>, "label" | "note">) {
       {note && (
         <>
           {" "}
-          <span className="text-meta text-muted">
+          <span className="text-small text-muted">
             <Revealed text={note} />
           </span>
         </>
@@ -80,14 +80,14 @@ export function Select<Value extends string>({
       value={item.value}
       disabled={item.disabled}
       className={cx(
-        "flex min-h-7 cursor-default items-center gap-2 rounded-sm px-2 py-1 text-small outline-none",
+        "flex min-h-9 cursor-default items-center gap-2 rounded-row px-2.5 py-1.5 text-ui outline-none",
         "data-highlighted:bg-hover",
         disabledLook,
       )}
     >
-      <span className="flex size-3.5 shrink-0 text-accent">
+      <span className="flex size-4 shrink-0 text-accent">
         <BaseSelect.ItemIndicator className="flex">
-          <Check className="size-3.5" strokeWidth={2} />
+          <Check className="size-4" strokeWidth={2} />
         </BaseSelect.ItemIndicator>
       </span>
       {item.icon ? (
@@ -98,7 +98,7 @@ export function Select<Value extends string>({
           <Label label={item.label} note={item.note} />
         </BaseSelect.ItemText>
         {item.detail ? (
-          <span className="text-meta wrap-anywhere text-muted">
+          <span className="text-small wrap-anywhere text-muted">
             <Revealed text={item.detail} />
           </span>
         ) : null}
@@ -143,9 +143,9 @@ export function Select<Value extends string>({
           ...(name && { "aria-label": `${name}, ${current.note}` }),
         })}
         className={cx(
-          "inline-flex h-7 w-full max-w-full min-w-0 items-center gap-2 rounded-md border border-line bg-elevated px-2",
-          "text-left text-small text-primary transition-colors select-none",
-          "not-data-disabled:hover:border-line-strong data-popup-open:border-line-strong",
+          "inline-flex h-8.5 w-full max-w-full min-w-0 items-center gap-2 rounded-full bg-control px-3.5",
+          "text-left text-ui text-primary transition-colors select-none",
+          "not-data-disabled:hover:bg-control-hover data-popup-open:bg-control-hover",
           disabledLook,
           className,
         )}
@@ -170,14 +170,14 @@ export function Select<Value extends string>({
           sideOffset={4}
           className="z-50 outline-none select-none"
         >
-          <BaseSelect.Popup className="floating-layer max-w-[min(var(--available-width),--spacing(80))] min-w-(--anchor-width) rounded-md">
+          <BaseSelect.Popup className="floating-layer max-w-[min(var(--available-width),--spacing(80))] min-w-(--anchor-width) rounded-card">
             <BaseSelect.List className="max-h-(--available-height) overflow-y-auto p-1">
               {Array.from(groups, ([group, entries]) =>
                 group === undefined ? (
                   entries.map(option)
                 ) : (
                   <BaseSelect.Group key={group}>
-                    <BaseSelect.GroupLabel className="px-2 py-1 text-meta text-muted">
+                    <BaseSelect.GroupLabel className="px-2.5 pt-2 pb-1 text-small text-muted">
                       {group}
                     </BaseSelect.GroupLabel>
                     {entries.map(option)}

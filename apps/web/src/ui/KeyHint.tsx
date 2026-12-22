@@ -5,8 +5,8 @@ export function KeyHint({ className, children }: { className?: string; children:
   return (
     <kbd
       className={cx(
-        "inline-flex shrink-0 items-center rounded-sm border border-line bg-surface px-1.25",
-        "font-code text-micro font-normal tracking-normal whitespace-nowrap text-subtle normal-case",
+        "inline-flex shrink-0 items-center rounded-mark bg-control px-1.25 py-px",
+        "font-code text-micro font-normal tracking-normal whitespace-nowrap text-muted normal-case",
         className,
       )}
     >

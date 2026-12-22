@@ -416,11 +416,11 @@ function ItemMeta({ row, indent }: { row: Detail; indent: boolean }) {
           {"threads" in row ? (
             <>
               {row.state === "merged" ? "merged" : "wants to merge"}
-              <code className="max-w-60 truncate rounded-sm bg-surface-2 px-1 font-code text-code">
+              <code className="max-w-60 truncate rounded-mark bg-control px-1 font-code text-code">
                 <Revealed controls text={row.head} />
               </code>
               into
-              <code className="max-w-60 truncate rounded-sm bg-surface-2 px-1 font-code text-code">
+              <code className="max-w-60 truncate rounded-mark bg-control px-1 font-code text-code">
                 <Revealed controls text={row.base} />
               </code>
             </>

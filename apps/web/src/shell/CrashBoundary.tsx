@@ -31,7 +31,7 @@ export class CrashBoundary extends Component<{ children: ReactNode }, CrashState
     return (
       <div
         role="alert"
-        className="flex h-dvh flex-col items-center justify-center gap-3 bg-surface p-6 text-center text-primary"
+        className="flex h-dvh flex-col items-center justify-center gap-3 bg-fill p-6 text-center text-primary"
       >
         <p className="text-ui font-medium">Something went wrong and Whaleshark had to stop.</p>
         <p className="max-w-[60ch] text-small break-words text-muted">

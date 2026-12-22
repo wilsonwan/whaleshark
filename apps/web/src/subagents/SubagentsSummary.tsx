@@ -19,7 +19,7 @@ export function SubagentsSummary({ session }: { session: Session }) {
     <button
       type="button"
       onClick={() => showToolsTab("subagents")}
-      className="mb-1 self-start rounded-md px-1.5 py-0.5 text-small text-muted hover:bg-hover hover:text-primary"
+      className="mb-1 self-start rounded-row px-1.5 py-0.5 text-small text-muted hover:bg-hover hover:text-primary"
     >
       {subagentsSummary(counts)}
     </button>

@@ -5,6 +5,7 @@ import { focusPendingRequest, registerFocusTarget } from "./focus";
 import { commitAvailability, type Moment } from "./model";
 import type { GitRepository } from "./source";
 import type { GitSnapshot, GitStore } from "./store";
+import { cx, fieldLook } from "../ui/classes";
 
 export function CommitBox({
   store,
@@ -41,7 +42,7 @@ export function CommitBox({
         value={snapshot.message}
         onChange={(event) => store.setMessage(event.target.value)}
         onKeyDown={onKeyDown}
-        className="max-h-48 min-h-16 w-full min-w-0 resize-y rounded-md border border-line bg-elevated px-2 py-1.5 text-small text-primary transition-colors outline-none placeholder:text-subtle focus:border-line-strong"
+        className={cx(fieldLook, "max-h-48 min-h-16 w-full min-w-0 resize-y px-3 py-2 text-small")}
       />
       <div className="flex items-center gap-2">
         <ActionButton

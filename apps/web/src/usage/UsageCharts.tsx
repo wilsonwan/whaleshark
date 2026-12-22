@@ -204,7 +204,7 @@ function TokenMix({ total }: { total: Figures }) {
         (p, i) => mix[i]!.color + " " + angle + "% " + (angle += p) + "%",
       );
       node!.style.background =
-        "conic-gradient(" + stops.join(",") + ",var(--bg-hover) " + angle + "% 100%)";
+        "conic-gradient(" + stops.join(",") + ",var(--bg-fill-strong) " + angle + "% 100%)";
       if (t < 1) id = requestAnimationFrame(paint);
     }
     paint(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? start + 500 : start);

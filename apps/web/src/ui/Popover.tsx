@@ -26,7 +26,7 @@ export function Popover({
         <BasePopover.Positioner side={side} align="end" sideOffset={6} className="z-50">
           <BasePopover.Popup
             aria-label={label}
-            className="floating-layer flex max-w-72 min-w-56 flex-col gap-2 rounded-md p-3 outline-none"
+            className="floating-layer flex max-w-72 min-w-56 flex-col gap-2 rounded-card p-3.5 outline-none"
           >
             {children}
           </BasePopover.Popup>

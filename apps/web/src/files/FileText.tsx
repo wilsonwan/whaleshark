@@ -19,7 +19,7 @@ export function FileText({ text, hit }: { text: string; hit?: SearchLine }) {
   return (
     <>
       <Text text={text.slice(0, hit.column)} />
-      <mark className="bg-btn-primary text-btn-primary-fg empty:border-l-2 empty:border-accent">
+      <mark className="bg-accent text-accent-fg empty:border-l-2 empty:border-accent">
         <Text text={text.slice(hit.column, end)} />
       </mark>
       <Text text={text.slice(end)} />

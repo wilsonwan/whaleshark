@@ -227,7 +227,7 @@ function BranchSearch({
     >
       <Combobox.Trigger
         aria-label="Base"
-        className="flex h-7 max-w-full min-w-0 items-center gap-1 rounded-md px-1.5 text-small hover:bg-hover disabled:opacity-45"
+        className="flex h-7 max-w-full min-w-0 items-center gap-1 rounded-row px-1.5 text-small hover:bg-hover disabled:opacity-45"
       >
         <GitBranch className="size-3.5 shrink-0 text-muted" />
         <span className="truncate">
@@ -239,7 +239,7 @@ function BranchSearch({
         <Combobox.Positioner side="top" align="start" sideOffset={4} className="z-50">
           <Combobox.Popup
             aria-label="Choose a base branch"
-            className="floating-layer flex max-h-(--available-height) w-80 max-w-(--available-width) flex-col overflow-hidden rounded-lg text-small"
+            className="floating-layer flex max-h-(--available-height) w-80 max-w-(--available-width) flex-col overflow-hidden rounded-card text-small"
           >
             <label className="flex h-9 shrink-0 items-center gap-2 border-b border-line px-3 text-muted">
               <Search className="size-3.5" />
@@ -262,7 +262,7 @@ function BranchSearch({
                     value={item}
                     aria-label={checkedOut ? item.accessibleName + " Current" : item.accessibleName}
                     disabled={item.disabled}
-                    className="flex h-8 cursor-default items-center gap-2 rounded-md px-2 outline-none data-highlighted:bg-hover data-disabled:opacity-45"
+                    className="flex h-8 cursor-default items-center gap-2 rounded-row px-2 outline-none data-highlighted:bg-hover data-disabled:opacity-45"
                   >
                     {remote ? (
                       <Cloud aria-label="Remote" className="size-3.5 shrink-0 text-muted" />

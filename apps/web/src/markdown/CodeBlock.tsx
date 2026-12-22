@@ -62,7 +62,7 @@ export const CodeBlock = memo(function CodeBlock({
   };
 
   return (
-    <div className="min-w-0 overflow-hidden rounded-lg border border-line bg-surface">
+    <div className="min-w-0 overflow-hidden rounded-card bg-fill">
       <div className="flex h-8 items-center justify-between gap-2 border-b border-line pr-0.5 pl-3">
         <span className="truncate text-meta text-subtle">{renderText(languageName(lang))}</span>
         <IconButton

@@ -45,7 +45,7 @@ export function StateChip({ row }: { row: Row }) {
         ? row.stateReason
         : row.state;
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-surface-2 py-0.5 pr-2 pl-1.5 font-medium">
+    <span className="inline-flex items-center gap-1 rounded-full bg-fill-strong py-0.5 pr-2 pl-1.5 font-medium">
       <RowIcon row={row} className="size-3.5" />
       {stateNames[state] ?? state}
     </span>
@@ -178,7 +178,7 @@ export function RelatedRow({
   return (
     <button
       type="button"
-      className="flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-small hover:bg-hover"
+      className="flex w-full min-w-0 items-center gap-2 rounded-row px-1 py-0.5 text-left text-small hover:bg-hover"
       onClick={onOpen}
     >
       <RelatedIcon pull={pull} state={item.state} />

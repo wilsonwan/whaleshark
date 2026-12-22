@@ -6,6 +6,7 @@ import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
 import { PairingQr } from "./PairingQr";
 import { SettingsRow } from "./SettingsGroup";
+import { cx, fieldLook } from "../ui/classes";
 
 const samplePairing: DesktopPairing = {
   async read(port) {
@@ -73,7 +74,7 @@ function Code({ code }: { code: PairingCode }) {
               readOnly
               rows={9}
               spellCheck={false}
-              className="mt-1 w-full rounded-md border border-line bg-elevated p-2 font-code text-code"
+              className={cx(fieldLook, "mt-1 w-full px-3 py-2 font-code text-code")}
               value={code.text}
             />
           </label>

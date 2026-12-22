@@ -440,13 +440,13 @@ function ConnectionForm({ target, keySet, ready, close, refresh, removed }: Form
         {!!models?.length && (
           <Autocomplete.Portal>
             <Autocomplete.Positioner sideOffset={4} className="z-50">
-              <Autocomplete.Popup className="floating-layer w-[var(--anchor-width)] rounded-md text-small">
+              <Autocomplete.Popup className="floating-layer w-[var(--anchor-width)] rounded-card text-small">
                 <Autocomplete.List className="max-h-[min(14rem,var(--available-height))] overflow-y-auto p-1 empty:hidden">
                   {(id: string) => (
                     <Autocomplete.Item
                       key={id}
                       value={id}
-                      className="rounded px-2 py-1 wrap-anywhere data-highlighted:bg-hover"
+                      className="rounded-mark px-2 py-1 wrap-anywhere data-highlighted:bg-hover"
                     >
                       {id}
                     </Autocomplete.Item>

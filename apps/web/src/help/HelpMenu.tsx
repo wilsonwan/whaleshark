@@ -30,6 +30,7 @@ import { detailsText, issueLink, reportText } from "./report";
 import { useFacts, versionLine, versionText } from "./facts";
 import { WhatsNew } from "./WhatsNew";
 import { openLogs } from "./logs";
+import { cx, fieldLook } from "../ui/classes";
 
 const documentation = repository + "#readme";
 
@@ -143,14 +144,14 @@ function ShortcutsSheet() {
         type="search"
         aria-label="Search shortcuts"
         placeholder="Search shortcuts"
-        className="h-8 rounded-md border border-line bg-surface px-2 outline-none focus:border-accent"
+        className={cx(fieldLook, "h-8.5 px-3")}
         value={query}
         onChange={(event) => setQuery(event.target.value)}
       />
       <div className="grid gap-x-8 gap-y-4 min-[700px]:grid-cols-2">
         {groups.map((group) => (
           <section key={group.name} aria-label={group.name} className="flex flex-col gap-1">
-            <h3 className="text-meta font-medium text-muted uppercase">{group.name}</h3>
+            <h3 className="text-small text-muted">{group.name}</h3>
             {group.commands.map((command) => (
               <p key={command.id} className="flex items-center justify-between gap-3 py-0.5">
                 <span>{command.title}</span>
@@ -247,7 +248,7 @@ function ReportProblem() {
           required
           aria-invalid={missing}
           rows={4}
-          className="rounded-lg border border-line bg-surface p-2 font-normal"
+          className={cx(fieldLook, "px-3 py-2 font-normal")}
           value={happened}
           onChange={(event) => setHappened(event.target.value)}
         />
@@ -261,7 +262,7 @@ function ReportProblem() {
         What you expected (optional)
         <textarea
           rows={3}
-          className="rounded-lg border border-line bg-surface p-2 font-normal"
+          className={cx(fieldLook, "px-3 py-2 font-normal")}
           value={expected}
           onChange={(event) => setExpected(event.target.value)}
         />
@@ -284,7 +285,7 @@ function ReportProblem() {
         <pre
           id={preview}
           aria-label="Details to include"
-          className="max-h-48 overflow-auto rounded-lg bg-surface p-2 font-code text-small whitespace-pre-wrap"
+          className="max-h-48 overflow-auto rounded-card bg-fill p-2 font-code text-small whitespace-pre-wrap"
         >
           {detailsText(facts)}
         </pre>

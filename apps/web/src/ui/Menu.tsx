@@ -33,7 +33,7 @@ export function Menu({
         <BaseMenu.Positioner sideOffset={4} align={align} className="z-50 outline-none">
           <BaseMenu.Popup
             finalFocus={finalFocus}
-            className="floating-layer max-w-80 min-w-48 rounded-md p-1"
+            className="floating-layer max-w-80 min-w-52 rounded-card p-1"
           >
             {children}
           </BaseMenu.Popup>
@@ -70,7 +70,7 @@ export function AnchoredMenu({ open, onClose, anchor, finalFocus, children }: An
         >
           <BaseMenu.Popup
             finalFocus={finalFocus}
-            className="floating-layer max-w-80 min-w-48 rounded-md p-1"
+            className="floating-layer max-w-80 min-w-52 rounded-card p-1"
           >
             {children}
           </BaseMenu.Popup>
@@ -81,7 +81,7 @@ export function AnchoredMenu({ open, onClose, anchor, finalFocus, children }: An
 }
 
 const item = cx(
-  "flex h-7 cursor-default items-center gap-2 rounded-sm px-2 text-small outline-none select-none",
+  "flex h-9 cursor-default items-center gap-2.5 rounded-row px-2.5 text-ui outline-none select-none",
   "data-highlighted:bg-hover",
   inlineIcon,
   disabledLook,
@@ -98,7 +98,7 @@ function ItemBody({
 }) {
   return (
     <>
-      <span className="flex size-3.5 shrink-0 text-muted">{lead}</span>
+      <span className="flex size-4 shrink-0 text-muted">{lead}</span>
       <span className="min-w-0 flex-1 truncate">{children}</span>
       {hint ? <KeyHint className="ml-3">{hint}</KeyHint> : null}
     </>
@@ -150,7 +150,7 @@ export function MenuCheckboxItem({ hint, children, ...props }: MenuCheckboxItemP
 export function MenuGroup({ label, children }: { label: string; children: ReactNode }) {
   return (
     <BaseMenu.Group>
-      <BaseMenu.GroupLabel className="px-2 pt-1.5 pb-1 text-micro text-subtle uppercase">
+      <BaseMenu.GroupLabel className="px-2.5 pt-2 pb-1 text-small text-muted">
         {label}
       </BaseMenu.GroupLabel>
       {children}
@@ -159,7 +159,7 @@ export function MenuGroup({ label, children }: { label: string; children: ReactN
 }
 
 export function MenuSeparator() {
-  return <BaseMenu.Separator className="-mx-1 my-1 h-px bg-line" />;
+  return <BaseMenu.Separator className="mx-2.5 my-1 h-px bg-line" />;
 }
 
 export function MenuSubmenu({
@@ -181,7 +181,7 @@ export function MenuSubmenu({
       </BaseMenu.SubmenuTrigger>
       <BaseMenu.Portal>
         <BaseMenu.Positioner sideOffset={4} alignOffset={-4} className="z-50 outline-none">
-          <BaseMenu.Popup className="floating-layer max-w-80 min-w-48 rounded-md p-1">
+          <BaseMenu.Popup className="floating-layer max-w-80 min-w-52 rounded-card p-1">
             {children}
           </BaseMenu.Popup>
         </BaseMenu.Positioner>

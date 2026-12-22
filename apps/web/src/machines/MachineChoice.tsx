@@ -57,7 +57,7 @@ export function PageMachine({ onChoose }: { onChoose: (id: string) => void }) {
   const selected = options.find((option) => option.value === source.machineId);
   if (!source.forMachine || (selected && options.length === 1)) return null;
   return (
-    <span className="inline-flex max-w-full min-w-0 items-center text-small text-muted">
+    <span className="inline-flex max-w-full min-w-0 items-center gap-1.5 text-small text-muted">
       <span className="shrink-0">Applies to</span>
       <Select
         aria-label="Applies to"

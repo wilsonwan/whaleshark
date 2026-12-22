@@ -19,7 +19,7 @@ export function Checkbox({ label, description, className, ...props }: CheckboxPr
     <BaseCheckbox.Root
       {...props}
       className={cx(
-        "flex size-3.5 shrink-0 items-center justify-center rounded-sm border border-line-strong bg-elevated",
+        "flex size-4 shrink-0 items-center justify-center rounded-mark border border-line-strong bg-control",
         "text-accent-fg transition-colors data-checked:border-accent data-checked:bg-accent",
         label === undefined && disabledLook,
         label === undefined && className,
@@ -27,7 +27,7 @@ export function Checkbox({ label, description, className, ...props }: CheckboxPr
       )}
     >
       <BaseCheckbox.Indicator className="flex data-unchecked:hidden">
-        <Check className="size-2.5" strokeWidth={3.5} />
+        <Check className="size-3" strokeWidth={3.5} />
       </BaseCheckbox.Indicator>
     </BaseCheckbox.Root>
   );

@@ -52,7 +52,7 @@ export function SettingsGroup({
         </div>
       ) : null}
       {note}
-      <div className="flex flex-col  rounded-xl bg-elevated py-1">{children}</div>
+      <div className="flex flex-col rounded-card bg-fill py-1">{children}</div>
     </section>
   );
 }
@@ -79,7 +79,7 @@ export function SettingsRow({
   return (
     <div
       {...{ [settingNameMark]: name }}
-      className="flex flex-col rounded-md transition-colors duration-500 data-found:bg-accent-soft"
+      className="flex flex-col rounded-row transition-colors duration-500 data-found:bg-accent-soft"
     >
       <div className="flex items-center gap-4 px-3.5 py-1.5">
         <div className="flex min-w-0 flex-1 flex-col">

@@ -77,7 +77,7 @@ export function PullRequestChip({ session }: { session: Session }) {
       type="button"
       aria-label={"Show " + description}
       className={cx(
-        "inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-small font-medium hover:bg-hover",
+        "inline-flex shrink-0 items-center gap-1 rounded-row px-1.5 py-0.5 text-small font-medium hover:bg-hover",
         color,
       )}
       onClick={() => showToolsTab("pull-request")}

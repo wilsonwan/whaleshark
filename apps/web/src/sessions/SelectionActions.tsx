@@ -63,7 +63,7 @@ export function SelectionBar({
     <div
       role="toolbar"
       aria-label="Selected sessions"
-      className="mx-2 mb-1 flex shrink-0 items-center rounded-lg border border-accent-border bg-accent-soft py-0.5 pr-0.5 pl-2.5 text-small"
+      className="mx-2 mb-1 flex shrink-0 items-center rounded-card border border-accent-border bg-accent-soft py-0.5 pr-0.5 pl-2.5 text-small"
     >
       <span role="status" className="min-w-0 flex-1 truncate" title={countSessions(count)}>
         {count} selected
