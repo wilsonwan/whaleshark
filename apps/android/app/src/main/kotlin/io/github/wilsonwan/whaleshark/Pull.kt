@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
@@ -99,7 +100,10 @@ internal class PullState {
     }
 }
 
-/** A list that makes room for the ring above it while it is pulled or refreshes. */
+/**
+ * A list that makes room for the ring above it while it is pulled or refreshes. It is only as high
+ * as its list where the [modifier] lets it.
+ */
 @Composable
 internal fun PullArea(
     pull: PullState,
@@ -117,10 +121,12 @@ internal fun PullArea(
     ) { (ring, list), constraints ->
         val distance = pull.distance.roundToInt()
         val room = (constraints.maxHeight - distance).coerceAtLeast(0)
-        val body = list.first().measure(Constraints.fixed(constraints.maxWidth, room))
+        val least = (constraints.minHeight - distance).coerceAtLeast(0)
+        val width = constraints.maxWidth
+        val body = list.first().measure(Constraints(width, width, least, room))
         val mark = ring.firstOrNull()?.measure(Constraints())
-        layout(constraints.maxWidth, constraints.maxHeight) {
-            mark?.place((constraints.maxWidth - mark.width) / 2, (distance - mark.height) / 2)
+        layout(width, constraints.constrainHeight(body.height + distance)) {
+            mark?.place((width - mark.width) / 2, (distance - mark.height) / 2)
             body.place(0, distance)
         }
     }

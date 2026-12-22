@@ -25,6 +25,22 @@ internal class LinkBooks(private val machine: MachineSessions) {
     var supported by mutableStateOf(false)
         private set
 
+    /** The Linked sheet that is open. It is hidden while something covers the conversation. */
+    var sheet by mutableStateOf<LinkedView?>(null)
+        private set
+
+    /** Whether the Forge page shows a link of a session, so that going back returns there. */
+    var visiting by mutableStateOf(false)
+
+    fun open(session: String) {
+        if (sheet?.session != session) sheet = LinkedView(session)
+    }
+
+    fun close() {
+        sheet = null
+        visiting = false
+    }
+
     fun book(session: String): LinkBook {
         val book = books.remove(session) ?: LinkBook(machine, session)
         books[session] = book
@@ -52,6 +68,8 @@ internal class LinkBook(private val machine: MachineSessions, val session: Strin
     private val watching = mutableStateMapOf<LinkKey, Unit>()
     private val unreadable = mutableStateMapOf<LinkKey, LinkProblem>()
 
+    private var home by mutableStateOf<ForgeRepository?>(null)
+
     private var showing = 0
     private var source: Connected? = null
     private var seq: Long? = null
@@ -61,6 +79,8 @@ internal class LinkBook(private val machine: MachineSessions, val session: Strin
     private var writing = 0
     private var stale = false
     private var reading = false
+    private var checking = false
+    private var again = false
 
     private var removal: Deferred<Boolean>? = null
 
@@ -74,6 +94,11 @@ internal class LinkBook(private val machine: MachineSessions, val session: Strin
     var failure by mutableStateOf<String?>(null)
         private set
 
+    /** The repository the session itself works in, as far as it is known. */
+    val own
+        get() = home ?: links?.pulls?.find { it.main }?.repository?.onForge
+
+    /** Whether the links are being checked because the person asked for it. */
     var refreshing by mutableStateOf(false)
         private set
 
@@ -110,9 +135,20 @@ internal class LinkBook(private val machine: MachineSessions, val session: Strin
         if (!shown || SESSION_LINKS !in connection.features) return
         val now = machine.link.directory.snapshot.value.session(session)?.seq ?: return
         if (connection === source && now == seq) return
+        if (connection !== source) findHome(connection)
         source = connection
         seq = now
         readAgain()
+    }
+
+    private fun findHome(connection: Connected) {
+        machine.scope.launch {
+            val result =
+                machine.actions.pullRequest(connection, session) {
+                    machine.connection === connection
+                }
+            if (result is SessionResult.Success) result.value.repository?.let { home = it }
+        }
     }
 
     fun readAgain() {
@@ -156,28 +192,49 @@ internal class LinkBook(private val machine: MachineSessions, val session: Strin
     /** Asks the server to check the links with the forge, with [force] also those just checked. */
     fun refresh(force: Boolean) {
         val connection = machine.connection
-        if (refreshing || connection == null || SESSION_LINKS !in connection.features) return
-        refreshing = true
+        if (connection == null || SESSION_LINKS !in connection.features) return
+        if (force) refreshing = true
+        if (checking) {
+            again = again || force
+            return
+        }
+        checking = true
         machine.scope.launch {
             try {
-                val started = version
-                val result = machine.actions.links(connection, refreshLinks(session, force))
-                if (machine.connection !== connection) return@launch
-                when (result) {
-                    is SessionResult.Success -> {
-                        unreadable.clear()
-                        result.value.problems.forEach { problem ->
-                            problem.key?.let { unreadable[it] = problem }
-                        }
-                        accept(result.value.links, started)
-                        if (stale) readAgain()
-                    }
-                    is SessionResult.Failure -> failure = result.message
+                check(connection, force)
+                while (again && machine.connection === connection) {
+                    again = false
+                    check(connection, true)
                 }
             } finally {
+                again = false
+                checking = false
                 refreshing = false
             }
         }
+    }
+
+    private suspend fun check(connection: Connected, force: Boolean) {
+        val started = version
+        val result = machine.actions.links(connection, refreshLinks(session, force))
+        if (machine.connection !== connection) return
+        when (result) {
+            is SessionResult.Success -> {
+                unreadable.clear()
+                result.value.problems.forEach { problem ->
+                    problem.key?.let { unreadable[it] = problem }
+                }
+                accept(result.value.links, started)
+                if (stale) readAgain()
+            }
+            is SessionResult.Failure -> failure = result.message
+        }
+    }
+
+    fun settleNotes() {
+        notice = null
+        undoable = null
+        addFailure = null
     }
 
     fun dismissNotice() {

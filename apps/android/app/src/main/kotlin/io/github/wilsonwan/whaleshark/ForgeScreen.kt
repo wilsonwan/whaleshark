@@ -33,6 +33,7 @@ internal fun ForgeScreen(
     active: () -> Boolean,
     create: () -> Unit,
     linked: (String) -> Unit,
+    visiting: Boolean,
     side: (@Composable () -> Unit)?,
 ) {
     val sessions = machine?.sessions
@@ -166,7 +167,7 @@ internal fun ForgeScreen(
                 }
             }
         }
-        val whole = view.selection.path != null || view.selection.log != null
+        val whole = visiting || view.selection.path != null || view.selection.log != null
         val item: @Composable () -> Unit = {
             val proposal =
                 retain(store, view.version, view.proposalRevision, state) {
