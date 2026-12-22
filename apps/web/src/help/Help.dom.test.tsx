@@ -84,3 +84,14 @@ test("on a first install the help icon has no dot, and the help menu opens the l
   );
   expect(within(about).getByText("No such folder")).toBeTruthy();
 });
+
+test("Documentation opens the guide's start page", async () => {
+  const opened = vi.fn();
+  vi.stubGlobal("open", opened);
+  const { user } = renderApp();
+  await user.click(button("Help"));
+  await user.click(await screen.findByRole("menuitem", { name: "Documentation" }));
+  expect(opened.mock.lastCall![0]).toBe(
+    "https://github.com/wilsonwan/whaleshark/blob/main/docs/README.md",
+  );
+});

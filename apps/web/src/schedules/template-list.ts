@@ -3,12 +3,16 @@ import type { Time } from "./form";
 
 type Day = (typeof weekdays)[number];
 
+export type TemplateTime =
+  | { kind: "daily"; days: readonly Day[]; at: string }
+  | { kind: "every"; minutes: number }
+  | { kind: "tomorrow"; hour: number };
+
 export interface Template {
   id: string;
   name: string;
   line: string;
-  /** The time it runs, in `zone`, for an automation made at `now`. */
-  time: (now: number, zone: string) => Time;
+  when: TemplateTime;
   target: "new" | "self";
   worktree: boolean;
   prompt: string;
@@ -16,17 +20,15 @@ export interface Template {
 }
 
 const workdays: Day[] = ["mon", "tue", "wed", "thu", "fri"];
-const daily =
-  (days: readonly Day[], at: string) =>
-  (_now: number, zone: string): Time => ({ kind: "daily", days: [...days], times: [at], zone });
 
-function tomorrowAt(hours: number) {
-  return (now: number): Time => {
-    const date = new Date(now);
-    date.setDate(date.getDate() + 1);
-    date.setHours(hours, 0, 0, 0);
-    return { kind: "once", at: date.getTime() };
-  };
+/** The time a template runs, in `zone`, for an automation made at `now`. */
+export function templateTime(when: TemplateTime, now: number, zone: string): Time {
+  if (when.kind === "every") return when;
+  if (when.kind === "daily") return { kind: "daily", days: [...when.days], times: [when.at], zone };
+  const date = new Date(now);
+  date.setDate(date.getDate() + 1);
+  date.setHours(when.hour, 0, 0, 0);
+  return { kind: "once", at: date.getTime() };
 }
 
 const failedRunScript = `base=$(git rev-parse --abbrev-ref origin/HEAD 2>/dev/null | sed 's#^origin/##')
@@ -41,7 +43,7 @@ export const templates: readonly Template[] = [
     id: "morning-briefing",
     name: "Morning briefing",
     line: "What changed overnight and what needs you today",
-    time: daily(workdays, "08:30"),
+    when: { kind: "daily", days: workdays, at: "08:30" },
     target: "new",
     worktree: false,
     prompt:
@@ -51,7 +53,7 @@ export const templates: readonly Template[] = [
     id: "failed-ci",
     name: "Failed CI on the main branch",
     line: "Looks into a failed run and proposes a fix",
-    time: () => ({ kind: "every", minutes: 60 }),
+    when: { kind: "every", minutes: 60 },
     target: "new",
     worktree: true,
     prompt:
@@ -62,7 +64,7 @@ export const templates: readonly Template[] = [
     id: "review-comments",
     name: "Review comments waiting",
     line: "Collects unanswered review comments on your pull requests",
-    time: daily(workdays, "15:00"),
+    when: { kind: "daily", days: workdays, at: "15:00" },
     target: "new",
     worktree: false,
     prompt:
@@ -72,7 +74,7 @@ export const templates: readonly Template[] = [
     id: "new-issues",
     name: "New issues overview",
     line: "Sorts issues opened since the last working day",
-    time: daily(workdays, "09:30"),
+    when: { kind: "daily", days: workdays, at: "09:30" },
     target: "new",
     worktree: false,
     prompt:
@@ -82,7 +84,7 @@ export const templates: readonly Template[] = [
     id: "dependency-updates",
     name: "Dependency updates",
     line: "Tries safe updates on a branch and runs the tests",
-    time: daily(["mon"], "10:00"),
+    when: { kind: "daily", days: ["mon"], at: "10:00" },
     target: "new",
     worktree: true,
     prompt:
@@ -92,7 +94,7 @@ export const templates: readonly Template[] = [
     id: "flaky-tests",
     name: "Flaky test hunt",
     line: "Runs the tests several times and lists the unsteady ones",
-    time: daily(weekdays, "02:00"),
+    when: { kind: "daily", days: weekdays, at: "02:00" },
     target: "new",
     worktree: true,
     prompt:
@@ -102,7 +104,7 @@ export const templates: readonly Template[] = [
     id: "code-notes",
     name: "Notes left in the code",
     line: "Lists TODO and FIXME notes added this week",
-    time: daily(["fri"], "14:00"),
+    when: { kind: "daily", days: ["fri"], at: "14:00" },
     target: "new",
     worktree: false,
     prompt:
@@ -112,7 +114,7 @@ export const templates: readonly Template[] = [
     id: "stale-docs",
     name: "Docs that went stale",
     line: "Finds docs that no longer match the code",
-    time: daily(["wed"], "11:00"),
+    when: { kind: "daily", days: ["wed"], at: "11:00" },
     target: "new",
     worktree: true,
     prompt:
@@ -122,7 +124,7 @@ export const templates: readonly Template[] = [
     id: "release-notes",
     name: "Release notes draft",
     line: "Drafts notes from what was merged since the last tag",
-    time: daily(["fri"], "16:00"),
+    when: { kind: "daily", days: ["fri"], at: "16:00" },
     target: "new",
     worktree: false,
     prompt:
@@ -132,7 +134,7 @@ export const templates: readonly Template[] = [
     id: "pick-up-tomorrow",
     name: "Pick this up tomorrow",
     line: "Brings this session back tomorrow morning",
-    time: tomorrowAt(9),
+    when: { kind: "tomorrow", hour: 9 },
     target: "self",
     worktree: false,
     prompt:

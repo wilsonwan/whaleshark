@@ -173,6 +173,46 @@ class WatchTest {
     }
 
     @Test
+    fun aFailedAutomationIsToldOnceAndHoldsUntilALaterRunEnds() {
+        val id = "a".repeat(22)
+        fun directory(outcome: RunOutcome?) =
+            DirectorySnapshot(
+                Cursor("e", 1),
+                listOfNotNull(
+                        outcome?.let {
+                            Entity(id, 1, EntityData.Schedule(true, 9, 1, LastRun(it, 1)))
+                        }
+                    )
+                    .associateBy { it.key },
+            )
+        val failed =
+            SessionNotice("a", NoticeSubject(id, automation = true), "automation-failed", null, 1)
+        assertEquals("Automation failed", failed.words())
+        for (outcome in RunOutcome.entries) assertEquals(
+            outcome == RunOutcome.FAILED || outcome == RunOutcome.STARTING,
+            failed.matches(directory(outcome)),
+        )
+        assertFalse(failed.matches(directory(null)))
+        assertFalse(failed.copy(cause = "finished").matches(directory(RunOutcome.FAILED)))
+
+        val history = NoticeHistory()
+        val told = mutableListOf<String>()
+        fun receive(reply: StandingNotifications?, vararg events: SessionNotice) =
+            history.receive(
+                directory(RunOutcome.FAILED),
+                reply,
+                events.map { SentNotification("e", it) },
+                false,
+            ) { n, _ ->
+                told.add(n.id)
+                false
+            }
+        receive(StandingNotifications("e", emptyList()), failed)
+        receive(null, failed, failed.copy(id = "b", at = 2))
+        assertEquals(listOf("a", "b"), told)
+    }
+
+    @Test
     fun matchingRequestStillRequiresNeedsYouState() {
         assertFalse(needs.matches(asking.copy(state = SessionState.WORKING)))
     }

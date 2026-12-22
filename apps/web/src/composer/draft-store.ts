@@ -35,6 +35,8 @@ export interface SavedDraft {
 export const mostSavedDrafts = 100;
 /** In UTF-16 code units, for all drafts together. */
 export const mostSavedCharacters = 2_000_000;
+/** How much a draft grows, in UTF-16 code units, before the limits are checked again for it. */
+export const uncheckedGrowth = 4_000;
 
 const prefix = "whaleshark.draft.";
 const keyOf = ({ machine, session }: Place) => prefix + JSON.stringify([machine, session]);
@@ -129,6 +131,15 @@ function dropOldest(kept: string) {
   return !!oldest;
 }
 
+const checkedLengths = new Map<string, number>();
+
+function keepWithinLimits(key: string, length: number, isNew: boolean) {
+  const checked = checkedLengths.get(key);
+  if (!isNew && checked !== undefined && length <= checked + uncheckedGrowth) return;
+  while (overLimit() && dropOldest(key));
+  checkedLengths.set(key, length);
+}
+
 function overLimit() {
   const keys = savedKeys();
   const size = keys.reduce((sum, key) => sum + (localStorage.getItem(key)?.length ?? 0), 0);
@@ -145,6 +156,7 @@ export function writeDraft(place: Place, draft: Omit<SavedDraft, "at" | "hidden"
   try {
     if (!draft) {
       localStorage.removeItem(key);
+      checkedLengths.delete(key);
       return null;
     }
     const text = hideKeys(draft.text);
@@ -156,6 +168,7 @@ export function writeDraft(place: Place, draft: Omit<SavedDraft, "at" | "hidden"
       ...((text !== draft.text || quote !== draft.quote) && { hidden: true }),
       at: Date.now(),
     } satisfies SavedDraft);
+    const isNew = localStorage.getItem(key) === null;
     for (;;) {
       try {
         localStorage.setItem(key, raw);
@@ -164,7 +177,7 @@ export function writeDraft(place: Place, draft: Omit<SavedDraft, "at" | "hidden"
         if (!dropOldest(key)) throw error;
       }
     }
-    while (overLimit() && dropOldest(key));
+    keepWithinLimits(key, raw.length, isNew);
     return raw;
   } catch {
     return readDraft(place).raw;

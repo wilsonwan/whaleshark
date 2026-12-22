@@ -69,6 +69,7 @@ internal fun PhoneKeyScreen(keys: PhoneKeys, back: (() -> Unit)?) {
                 Text(
                     "Scanning a code adds this key for you. To add it by hand, put this line in ~/.ssh/authorized_keys on the computer. Computers with Tailscale SSH need no key."
                 )
+                PhoneGuideLink()
                 Text(line, Modifier.testTag("public-key"))
                 Text(phone.fingerprint)
                 Row {

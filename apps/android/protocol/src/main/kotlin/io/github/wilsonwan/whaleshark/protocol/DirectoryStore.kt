@@ -29,6 +29,8 @@ data class DirectorySnapshot(
     val removedProjects: Map<String, String> = emptyMap(),
 ) {
     fun session(id: String) = entities[EntityKey("session", id)]
+
+    fun schedule(id: String) = entities[EntityKey("schedule", id)]?.data as? EntityData.Schedule
 }
 
 /** [revision] changes even when a busy or unknown interval ends before the next collection. */
@@ -415,6 +417,10 @@ class DirectoryStore(private val scope: CoroutineScope) {
                     (existing.seq > entity.seq || read && existing.seq == entity.seq)
             )
                 continue
+            if (entity.data is EntityData.RemovedSchedule) {
+                next.remove(entity.key)
+                continue
+            }
             if (entity.data is EntityData.RemovedProject) {
                 val project = existing?.data as? EntityData.Project ?: continue
                 removedProjects[entity.id] = project.name

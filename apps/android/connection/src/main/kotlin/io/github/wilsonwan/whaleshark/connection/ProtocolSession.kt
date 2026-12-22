@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.connection
 
+import io.github.wilsonwan.whaleshark.protocol.AUTOMATION_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.CallException
 import io.github.wilsonwan.whaleshark.protocol.CallFailure
 import io.github.wilsonwan.whaleshark.protocol.ClientConnection
@@ -11,6 +12,8 @@ import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
+import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
+import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
 import java.io.IOException
@@ -66,7 +69,9 @@ internal class ProtocolSession(
                 "favorites",
                 Phones.FEATURE,
                 "project-icons",
-                "session-links",
+                SESSION_LINKS,
+                SCHEDULES,
+                AUTOMATION_NOTICES,
             ),
         )
     private val closedBecause = CompletableDeferred<SessionEnd>()

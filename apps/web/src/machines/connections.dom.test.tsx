@@ -1,3 +1,4 @@
+import { guideLink } from "../help";
 import { placeNative } from "../shell/place-native";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -516,6 +517,9 @@ describe("a client that keeps its own list of connections", () => {
       ),
     ).toBeTruthy();
     expect(screen.getByText("The saved connections could not be read.")).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: "How to connect a computer" }).getAttribute("href"),
+    ).toBe(guideLink("docs/connect-a-computer.md"));
     expect(document.activeElement).toBe(host());
     expect(button("Save").hasAttribute("disabled")).toBe(true);
     await user.keyboard("{Escape}");

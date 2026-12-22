@@ -80,6 +80,7 @@ export type SettingsValues = {
   agentAnswerScope?: z.output<typeof agentAnswerScopeSchema>;
   agentPreferences?: AgentPreferences;
   promptSuggestions?: boolean;
+  keepAwake?: boolean;
 };
 
 /** Each setting to change. At least one is required, and a name this version does not know fails. */
@@ -114,6 +115,7 @@ export const settingsUpdateParamsSchema = z
     /** Replaces the preferences of every agent. */
     agentPreferences: agentPreferencesSchema.optional(),
     promptSuggestions: z.boolean().optional(),
+    keepAwake: z.boolean().optional(),
   })
   .refine(
     (params) =>
@@ -140,7 +142,8 @@ export const settingsUpdateParamsSchema = z
       params.agentSettingsAccess !== undefined ||
       params.agentAnswerScope !== undefined ||
       params.agentPreferences !== undefined ||
-      params.promptSuggestions !== undefined,
+      params.promptSuggestions !== undefined ||
+      params.keepAwake !== undefined,
     "expected at least one setting",
   );
 

@@ -387,6 +387,7 @@ test("every job has a fixed name, so a skipped job never shows an unfilled expre
   };
   expect(names("check")).toEqual({
     changes: "Find what changed",
+    links: "Links in the guide",
     "test-server-1": "Tests: server 1 of 3",
     "test-server-2": "Tests: server 2 of 3",
     "test-server-3": "Tests: server 3 of 3",
@@ -397,7 +398,8 @@ test("every job has a fixed name, so a skipped job never shows an unfilled expre
     "package-windows": "Windows installer",
     package: "Linux app and server",
     "bundle-arm64": "Server for ARM",
-    "android-tests": "Android: app tests",
+    "android-tests-1": "Android: app tests 1 of 2",
+    "android-tests-2": "Android: app tests 2 of 2",
     "android-lint": "Android: lint and debug app",
     "android-release": "Android: release build",
     "release-dry-run": "Release rehearsal: stable",

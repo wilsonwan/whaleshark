@@ -53,7 +53,7 @@ internal class NoticeAnswers(
 ) {
     private val keyguard = context.getSystemService(KeyguardManager::class.java)
     private val directory = machine.link.directory
-    private val composer = machine.composerFor(key.session, epoch)
+    private val composer = machine.composerFor(key.id, epoch)
     private val request =
         composer.request?.takeIf { it.summary == summary }
             ?: PendingRequest(composer, summary).also { composer.request = it }
@@ -76,7 +76,7 @@ internal class NoticeAnswers(
 
     private fun current(connection: Connected): Boolean {
         val snapshot = directory.snapshot.value
-        val row = snapshot.sessionData(key.session)
+        val row = snapshot.sessionData(key.id)
         return !cancelled &&
             source === connection &&
             machine.connection === connection &&
@@ -109,7 +109,7 @@ internal class NoticeAnswers(
         if (next == null || !current(next)) return
         read =
             machine.scope.launch {
-                val result = machine.actions.requestDetails(key.session, summary)
+                val result = machine.actions.requestDetails(key.id, summary)
                 if (current(next) && result is SessionResult.Success) show(result.value)
             }
     }
@@ -133,7 +133,7 @@ internal class NoticeAnswers(
                 .setIdentifier(token)
                 .setAction(button.action.name)
                 .putExtra("machine", key.machine)
-                .putExtra("session", key.session)
+                .putExtra("session", key.id)
                 .putExtra("request", summary.id)
         button.choice?.let { intent.putExtra("choice", it) }
         val reply = button.action == NoticeAction.REPLY
@@ -193,13 +193,13 @@ internal class NoticeAnswers(
                 try {
                     show(status = "Sending…")
                     if (cancelled) return@launch
-                    val fresh = machine.actions.requestDetails(key.session, summary)
+                    val fresh = machine.actions.requestDetails(key.id, summary)
                     if (fresh is SessionResult.Success && current(connection)) {
                         read = null
                         result =
                             machine.actions.write(connection) {
                                 if (fresh.value != held) return@write null
-                                answerNotice(key.session, summary, fresh.value, button, answer) {
+                                answerNotice(key.id, summary, fresh.value, button, answer) {
                                     if (!current(connection) || !posted()) false
                                     else {
                                         locked = keyguard.isDeviceLocked

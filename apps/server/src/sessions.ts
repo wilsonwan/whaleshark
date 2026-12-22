@@ -2930,9 +2930,6 @@ export class Sessions implements ToolSessions {
         const { id } = live.record;
         const inherited = await this.#options.environment();
         if (this.#closed || generation !== live.generation) return;
-        const agentVariables = this.#options.variables?.(live.record.agent);
-        const projectVariables = this.#options.projectVariables?.(live.record.project);
-        const env = { ...inherited, ...agentVariables?.env, ...projectVariables?.env };
         if (!(await this.#decided(live, turn))) return;
         if (this.#closed || generation !== live.generation) return;
         const owner = this.#owner(id);
@@ -2945,6 +2942,9 @@ export class Sessions implements ToolSessions {
         }
         const project = this.#projectOf(live);
         if (project === undefined) throw new Error("The session's project no longer exists");
+        const agentVariables = this.#options.variables?.(live.record.agent);
+        const projectVariables = this.#options.projectVariables?.(live.record.project);
+        const env = { ...inherited, ...agentVariables?.env, ...projectVariables?.env };
         live.secrets.addVariables(generation, [
           ...(agentVariables?.secrets ?? []),
           ...(projectVariables?.secrets ?? []),

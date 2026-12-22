@@ -257,7 +257,13 @@ describe("Agents and agent tools", () => {
     });
 
     const clickButton = async (name: string) =>
-      fireEvent.click(await screen.findByRole("button", { name }));
+      fireEvent.click(
+        await waitFor(() => {
+          const button = screen.getByRole<HTMLButtonElement>("button", { name });
+          expect(button.disabled).toBe(false);
+          return button;
+        }),
+      );
     const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
     const typeField = (name: string, value: string) =>
       fireEvent.change(field(name), { target: { value } });
@@ -747,7 +753,7 @@ describe("Sessions page", () => {
       within(dialog)
         .getAllByRole("heading", { level: 3 })
         .map((heading) => heading.textContent),
-    ).toEqual(["New sessions", "Composer", "When a limit stops a turn"]);
+    ).toEqual(["New sessions", "Power", "Composer", "When a limit stops a turn"]);
     expect(
       within(group).getByText(
         "New sessions start in this mode, or in the nearest mode their agent offers.",
@@ -806,5 +812,9 @@ describe("Sessions page", () => {
     expect(page.getByText(/for Codex each one is an extra small request/u)).toBeTruthy();
     await user.click(suggest);
     expect(write).toHaveBeenLastCalledWith({ promptSuggestions: false });
+    const awake = page.getByRole("switch", { name: "Keep awake while an agent works" });
+    expect(awake.getAttribute("aria-checked")).toBe("true");
+    await user.click(awake);
+    expect(write).toHaveBeenLastCalledWith({ keepAwake: false });
   });
 });

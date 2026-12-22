@@ -38,6 +38,19 @@ jobs:
         env:
           BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: node scripts/changes.ts "$BEFORE" "$GITHUB_SHA"
+  links:
+    name: Links in the guide
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: node scripts/check-doc-links.ts
   test-server-1:
     name: "Tests: server 1 of 3"
     needs: changes
@@ -245,8 +258,8 @@ jobs:
           path: apps/server/dist/bundle/whaleshark-server-*-linux-arm64.tar.gz
           retention-days: 7
           if-no-files-found: error
-  android-tests:
-    name: "Android: app tests"
+  android-tests-1:
+    name: "Android: app tests 1 of 2"
     needs: changes
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
@@ -259,11 +272,11 @@ jobs:
       - uses: ./.github/actions/android
         id: android
         with:
-          build-cache: tests
+          build-cache: tests-1
       - run: node scripts/android-ci.ts snapshot
         id: snapshot
         continue-on-error: true
-      - run: node scripts/android-ci.ts tests
+      - run: node scripts/android-ci.ts tests-1
       - run: node scripts/android-ci.ts added
         if: always() && steps.snapshot.outcome == 'success'
         id: added
@@ -276,6 +289,35 @@ jobs:
             ~/.gradle/caches/build-cache-*
             !~/.gradle/caches/build-cache-*/*.lock
             !~/.gradle/caches/build-cache-*/gc.properties
+          key: ${{ steps.android.outputs.build-key }}${{ github.run_id }}-${{ github.run_attempt }}
+  android-tests-2:
+    name: "Android: app tests 2 of 2"
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - uses: ./.github/actions/android
+        id: android
+        with:
+          build-cache: tests-2
+      - run: node scripts/android-ci.ts snapshot
+        id: snapshot
+        continue-on-error: true
+      - run: node scripts/android-ci.ts tests-2
+      - run: node scripts/android-ci.ts added
+        if: always() && steps.snapshot.outcome == 'success'
+        id: added
+        continue-on-error: true
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && steps.added.outputs.build == 'true'
+        continue-on-error: true
+        with:
+          path: *android-build
           key: ${{ steps.android.outputs.build-key }}${{ github.run_id }}-${{ github.run_attempt }}
   android-lint:
     name: "Android: lint and debug app"
@@ -381,6 +423,7 @@ jobs:
     needs:
       [
         changes,
+        links,
         test-server-1,
         test-server-2,
         test-server-3,
@@ -391,7 +434,8 @@ jobs:
         package,
         package-windows,
         bundle-arm64,
-        android-tests,
+        android-tests-1,
+        android-tests-2,
         android-lint,
         android-release,
         release-dry-run,

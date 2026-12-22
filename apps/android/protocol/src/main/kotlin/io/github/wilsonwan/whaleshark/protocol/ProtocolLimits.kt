@@ -32,6 +32,7 @@ object ProtocolLimits {
     const val MAX_EPOCH_LENGTH = 100
     const val MAX_MACHINE_NAME_LENGTH = 255
     const val MAX_MACHINE_ICON_LENGTH = 32
+    const val MAX_AWAKE_PROBLEM_LENGTH = 32
     const val MAX_DISPLAY_NAME_LENGTH = 64
     const val MAX_PROJECT_NAME_LENGTH = 100
     const val MAX_PATH_LENGTH = 4096

@@ -5,6 +5,7 @@ import {
   useDesktop,
   connectionSummary,
   machineSummary,
+  awakeProblemText,
   type Summary,
 } from "../connection";
 import { appVersionLabel } from "./app-version";
@@ -106,6 +107,7 @@ interface Row {
   summary: Summary;
   active: boolean;
   hostName: string | null;
+  awakeProblem?: string;
 }
 
 function MachineRow({
@@ -210,6 +212,11 @@ function MachineRow({
           ) : null}
         </dl>
       </details>
+      {row.awakeProblem && (
+        <p role="status" className="text-small text-muted">
+          {awakeProblemText(row.awakeProblem)}
+        </p>
+      )}
       <ServerSetup state={state} row />
       <SetupMessage id={row.id} />
       {row.active ? <Phones machine={row.id} name={row.name} /> : null}
@@ -248,6 +255,7 @@ export function ConnectionsPage() {
     state: status.state,
     summary: connectionSummary(status),
     hostName: status.hostName ?? status.machine,
+    ...(status.awakeProblem && { awakeProblem: status.awakeProblem }),
   };
   const rows: Row[] =
     store && machines.length > 0
@@ -264,6 +272,7 @@ export function ConnectionsPage() {
                   state: connection.state,
                   summary: connectionSummary(connection),
                   hostName: connection.hostName ?? connection.machine,
+                  ...(connection.awakeProblem && { awakeProblem: connection.awakeProblem }),
                 }
               : machine.id === chosen && machine.active
                 ? chosenRow

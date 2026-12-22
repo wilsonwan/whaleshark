@@ -261,10 +261,6 @@ export class TitleQueue {
         ),
       ]);
       if (!env || !this.#current(job)) return;
-      const run =
-        job.agent === undefined
-          ? { env, scrub: (text: string) => text, clean: plainText }
-          : agentEnvironment(env, job.agent, variables);
       const folder = await mkdtemp(join(dataDir, folderPrefix));
       try {
         if (!this.#current(job)) return;
@@ -272,6 +268,10 @@ export class TitleQueue {
           job.controller.abort();
           return;
         }
+        const run =
+          job.agent === undefined
+            ? { env, scrub: (text: string) => text, clean: plainText }
+            : agentEnvironment(env, job.agent, variables);
         answer = run.scrub(
           await job.write({
             text: job.text,

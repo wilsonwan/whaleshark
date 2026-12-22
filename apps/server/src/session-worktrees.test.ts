@@ -1414,6 +1414,59 @@ describe("what happens while a presence check runs", () => {
     return { scene, id, presence };
   }
 
+  const owners = [
+    {
+      owner: "project",
+      save: (scene: Scene, value: string) =>
+        scene.call("projects.setSecret", { project: scene.project, name: "TOKEN", value }),
+    },
+    {
+      owner: "agent",
+      save: (scene: Scene, value: string) =>
+        scene.call("agents.setSecret", { agent: "test", name: "TOKEN", value }),
+    },
+  ];
+  const openedWith = (scene: Scene) =>
+    scene.agent.opened.map(({ options, turns }) => ({ value: options.env.TOKEN, turns }));
+
+  test.each(owners)(
+    "an agent opens with the variables its $owner has once the worktree is checked, and one changed while the agent opens closes it when its turn ends",
+    async ({ save }) => {
+      const presence = heldPresence();
+      const scene = await open({ presenceFiles: presence.files, clock: presence.clock });
+      await save(scene, "first-value");
+      const id = await scene.start({ hint: "Values" });
+      presence.hold(true);
+      const sending = scene.call("sessions.send", { session: id, text: "one" });
+      for (const path of ["the worktree's folder", "the session's folder"]) {
+        await vi.waitFor(() => expect(presence.waiting(), path).toBe(1));
+        presence.release();
+      }
+      await sending;
+      await vi.waitFor(() => expect(presence.waiting()).toBe(1));
+      await save(scene, "second-value");
+      let finishOpening = () => {};
+      scene.agent.failures.hold = new Promise((resolve) => (finishOpening = resolve));
+      presence.hold(false);
+      presence.release();
+      await vi.waitFor(() => expect(scene.agent.opens.held).toBe(1));
+      await save(scene, "third-value");
+      finishOpening();
+      await vi.waitFor(() =>
+        expect(openedWith(scene)).toEqual([{ value: "second-value", turns: ["one"] }]),
+      );
+      scene.agent.report({ type: "turn-ended", outcome: "done" });
+      await vi.waitFor(() => expect(scene.agent.last().closes).toBe(1));
+      await scene.call("sessions.send", { session: id, text: "two" });
+      await vi.waitFor(() =>
+        expect(openedWith(scene)).toEqual([
+          { value: "second-value", turns: ["one"] },
+          { value: "third-value", turns: ["two"] },
+        ]),
+      );
+    },
+  );
+
   test("an agent is not opened in a worktree that went away after the message was taken", async () => {
     const presence = heldPresence();
     const scene = await open({ presenceFiles: presence.files, clock: presence.clock });

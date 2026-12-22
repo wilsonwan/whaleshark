@@ -131,6 +131,12 @@ class SessionActions(
                 } ?: Failure("The forge request timed out.")
         }
 
+    suspend fun <T> schedules(connection: Connected, call: SessionCall<T>) =
+        withContext(dispatcher) {
+            require(call.method.name.startsWith("schedules."))
+            client.call(call, writeOn = connection)
+        }
+
     suspend fun <T> links(connection: Connected, call: SessionCall<T>) =
         withContext(dispatcher) {
             require(call.method.name in setOf("links.list", "links.refresh", "links.get"))

@@ -133,6 +133,7 @@ describe("on the real server", () => {
           agentAnswerScope: "started",
           agentPreferences: {},
           promptSuggestions: true,
+          keepAwake: true,
         },
       },
       {

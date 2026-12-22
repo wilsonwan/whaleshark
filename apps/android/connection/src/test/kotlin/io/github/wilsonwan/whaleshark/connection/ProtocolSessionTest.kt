@@ -43,6 +43,8 @@ class ProtocolSessionTest {
                     "phones",
                     "project-icons",
                     "session-links",
+                    "schedule-checks",
+                    "automation-notifications",
                 ),
                 (server.received.first() as Hello).features,
             )

@@ -117,6 +117,17 @@ class DirectoryTest {
     }
 
     @Test
+    fun awakeProblemIsOptionalAndBounded() {
+        fun data(problem: String) =
+            entity("machine", """{"name":"box","awakeProblem":"$problem"}""")
+        assertEquals(
+            EntityData.Machine("box", awakeProblem = "later"),
+            read(data("later")).getOrThrow().single().data,
+        )
+        for (bad in listOf("", "a".repeat(33))) assertLeftOut(data(bad))
+    }
+
+    @Test
     fun readsEachKind() {
         val entities =
             read(
@@ -415,7 +426,7 @@ class DirectoryTest {
                         "newSessionAgent":{"agent":"codex","model":"m","thinkingLevel":null,"fast":true},
                         "worktreeFolder":null,"branchPrefix":"","branchNaming":"semantic",
                         "branchInstructions":"Say why","continueAfterLimit":true,
-                        "snoozeUntilLimit":false,"promptSuggestions":true,"worktreeSweep":false,
+                        "snoozeUntilLimit":false,"promptSuggestions":true,"keepAwake":false,"worktreeSweep":false,
                         "worktreeIdleDays":14,
                         "later":1}""",
                     )
@@ -435,6 +446,7 @@ class DirectoryTest {
                 continueAfterLimit = true,
                 snoozeUntilLimit = false,
                 promptSuggestions = true,
+                keepAwake = false,
                 worktreeSweep = false,
                 worktreeIdleDays = 14,
             ),
