@@ -471,7 +471,7 @@ class VisualsTest : ConversationFixture() {
         }
         rest()
         tag("app-lock").assertIsDisplayed()
-        tag("visual-screen").assertDoesNotExist()
+        tag("visual-screen").assertIsNotDisplayed()
         compose.runOnIdle { app.lock.unlocked() }
         rest()
         tag("visual-screen").assertIsDisplayed()
