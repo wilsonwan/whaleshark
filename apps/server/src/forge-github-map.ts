@@ -130,7 +130,7 @@ function common(data: Node) {
   };
 }
 
-function related(value: unknown) {
+export function related(value: unknown) {
   const data = record(value);
   return { number: number(data.number), title: text(data.title, 300), state: state(data.state) };
 }
@@ -281,9 +281,29 @@ export function checkCounts(data: Node): UnlinkedPull["checks"] {
   };
 }
 
-function pullFields(data: Node, scrub?: (value: string) => string) {
+export function reviewDecision(decision: unknown): UnlinkedPull["review"] {
+  if (decision === "APPROVED") return "approved";
+  if (decision === "CHANGES_REQUESTED") return "changes-requested";
+  return decision === "REVIEW_REQUIRED" ? "required" : null;
+}
+
+const mergeStates = new Map<unknown, UnlinkedPull["mergeable"]>([
+  ["DIRTY", "conflicting"],
+  ["CLEAN", "clean"],
+  ["BEHIND", "behind"],
+  ["BLOCKED", "blocked"],
+  ["UNSTABLE", "unstable"],
+  ["DRAFT", "draft"],
+]);
+
+export function mergeState(state: unknown) {
+  return mergeStates.get(state) ?? "unknown";
+}
+
+/** The fields the REST API gives a pull request, from its GraphQL node. */
+export function basicPull(data: Node, scrub?: (value: string) => string) {
   const merged = data.state === "MERGED";
-  const pull = pullRequest(
+  return pullRequest(
     {
       ...data,
       state: merged ? "closed" : state(data.state),
@@ -295,36 +315,16 @@ function pullFields(data: Node, scrub?: (value: string) => string) {
     },
     scrub,
   );
-  const decision = data.reviewDecision;
+}
+
+function pullFields(data: Node, scrub?: (value: string) => string) {
+  const pull = basicPull(data, scrub);
   if (data.autoMergeRequest !== null) record(data.autoMergeRequest);
-  const mergeState = data.mergeStateStatus;
-  const review: UnlinkedPull["review"] =
-    decision === "APPROVED"
-      ? "approved"
-      : decision === "CHANGES_REQUESTED"
-        ? "changes-requested"
-        : decision === "REVIEW_REQUIRED"
-          ? "required"
-          : null;
-  const mergeable: UnlinkedPull["mergeable"] =
-    mergeState === "DIRTY"
-      ? "conflicting"
-      : mergeState === "CLEAN"
-        ? "clean"
-        : mergeState === "BEHIND"
-          ? "behind"
-          : mergeState === "BLOCKED"
-            ? "blocked"
-            : mergeState === "UNSTABLE"
-              ? "unstable"
-              : mergeState === "DRAFT"
-                ? "draft"
-                : "unknown";
   return {
     ...pull,
     ...common(data),
-    review,
-    mergeable,
+    review: reviewDecision(data.reviewDecision),
+    mergeable: mergeState(data.mergeStateStatus),
     autoMerge: data.autoMergeRequest !== null,
     ...(typeof data.isCrossRepository === "boolean" && { fromFork: data.isCrossRepository }),
     additions: count(data.additions),

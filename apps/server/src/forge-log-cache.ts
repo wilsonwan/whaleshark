@@ -13,7 +13,6 @@ import { open, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import type { Forge, ForgeRepository, ForgeRequest } from "./forge.ts";
-import { repositoryKey } from "./forge-cache.ts";
 import {
   diskFailure,
   logCapacity,
@@ -24,6 +23,7 @@ import {
 import { ForgeSlots } from "./forge-slots.ts";
 import { untilAborted } from "./forge-run.ts";
 import { MethodError } from "./method-error.ts";
+import { repositoryKey } from "./repository-key.ts";
 
 export const logLimits = { capacity: logCapacity, bytes: 512 * 1024 * 1024, jobs: 200 };
 

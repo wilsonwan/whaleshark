@@ -86,6 +86,19 @@ export const pullRequestSummarySchema = z.object({
 });
 export type PullRequestSummary = z.output<typeof pullRequestSummarySchema>;
 
+/** An open word: a client treats one it does not know as it treats null. */
+export const linkWordSchema = z.string().regex(/^[a-z-]{1,32}$/);
+export const linksSummarySchema = z.object({
+  pulls: safeCount(),
+  issues: safeCount(),
+  /**
+   * The most urgent of the pull requests: `failed`, `attention`, `running`, `open` or `done`, in
+   * that order. Null without pull requests.
+   */
+  state: linkWordSchema.nullable(),
+});
+export type LinksSummary = z.output<typeof linksSummarySchema>;
+
 export const agentSettingsAccessSchema = z.enum(["default", "widened"]);
 export const agentAnswerScopeSchema = z.enum(["started", "any"]);
 
@@ -483,6 +496,8 @@ export const entityKinds = {
          */
         worktree: sessionWorktreeSchema.nullable().optional(),
         pullRequest: pullRequestSummarySchema.nullable().optional(),
+        /** Absent while nothing is linked, and from older servers. */
+        links: linksSummarySchema.optional(),
       })
       .transform((data) =>
         data.pullRequest?.watch === undefined

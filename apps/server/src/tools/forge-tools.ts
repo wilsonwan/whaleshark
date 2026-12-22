@@ -43,6 +43,8 @@ export type ForgeTools = Pick<
     destination: (session: string, signal: AbortSignal) => Promise<ForgeDestination>;
     watches?: Pick<import("../watches.ts").Watches, "target" | "change">;
     link: PullRequests["linkFromTool"];
+    unlink: PullRequests["unlinkFromTool"];
+    linkIssue: PullRequests["linkIssueFromTool"];
     create: PullRequests["createFromTool"];
   } & Reads;
 type Reads = {

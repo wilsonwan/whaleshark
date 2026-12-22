@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, vi } from "vite-plus/test";
 import type { ForgeRequest } from "./forge.ts";
 import { GitHub } from "./forge-github.ts";
+import { itemsSource } from "./forge-items-test-support.ts";
 import { TestClock } from "./test-sessions.ts";
 
 export const repository = { host: "github.com", owner: "acme", name: "widget" };
@@ -66,10 +67,11 @@ const script = JSON.parse(fs.readFileSync(root + "/answers","utf8"));
 const operation = args[1] === "graphql" ? /\\b(?:query|mutation)\\s+(\\w+)/.exec(JSON.parse(input).query)?.[1] : undefined;
 const method = args.includes("--method") ? args[args.indexOf("--method") + 1] : input ? "POST" : "GET";
 const key = operation ?? (script.answers[method + " " + args[1]] ? method + " " + args[1] : args[1]);
-let answer = version ? script.version : script.answers[key] ?? script.answers[args[1]] ?? script.fallback;
-if (Array.isArray(answer)) {
+function pick(key) {
+  const answer = script.answers[key];
+  if (!Array.isArray(answer)) return answer;
   const prefix = root + "/page-" + script.generation + "-" + encodeURIComponent(key) + "-";
-  answer = answer.find((_, index) => {
+  return answer.find((_, index) => {
     try {
       fs.writeFileSync(prefix + index, "", { flag: "wx" });
       return true;
@@ -79,6 +81,11 @@ if (Array.isArray(answer)) {
     }
   });
 }
+${itemsSource}
+const answer = version ? script.version
+  : operation === "Items" && !script.answers.Items ? itemsAnswer(JSON.parse(input).variables, pick, script.fallback)
+  : key in script.answers ? pick(key)
+  : args[1] in script.answers ? pick(args[1]) : script.fallback;
 if (!answer) throw Error("Unexpected call");
 async function reply() {
   if (answer.child) {
@@ -175,6 +182,7 @@ export function standIn(root: string, installed = true) {
           .split("\n")
           .map((line) => JSON.parse(line) as Call)
       : [];
+  const items = () => calls().filter((call) => call.input.includes("query Items("));
   const api = () => calls().filter((call) => call.args[0] === "api");
   const waitFor = async (count: number) =>
     vi.waitFor(() => expect(api()).toHaveLength(count), { timeout: 10_000 });
@@ -189,6 +197,7 @@ export function standIn(root: string, installed = true) {
     answer,
     calls,
     api,
+    items,
     waitFor,
     release,
     releaseProbe: () => writeFileSync(join(config, "probe"), ""),
