@@ -251,6 +251,7 @@ describe("starting and sending", () => {
       thinkingLevel: null,
       context: null,
       request: null,
+      line: null,
       queue: { count: 0, version: 0 },
       hold: null,
       unread: false,
