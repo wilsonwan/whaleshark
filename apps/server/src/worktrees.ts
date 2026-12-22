@@ -79,6 +79,8 @@ const gitSubmodulesRefusal = "working trees containing submodules cannot be move
 const gitUncleanRefusal = "contains modified or untracked files, use --force to delete it";
 
 const maxRecordFileBytes = 8192;
+/** What `rev-parse -q --verify` exits with when the name is unknown; a failure of Git gives another. */
+const noSuchRevisionExit = 1;
 const maxLockFileBytes = 4096;
 const controlCharacters = /\p{Cc}/gu;
 const commitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -1118,7 +1120,7 @@ export class Worktrees {
     if ((record !== null && (await exists(record))) || (await isEmptyFolder(folder))) {
       throw folderLeft();
     }
-    const tip = await commitAt(budget, located.root, `refs/heads/${branch}`);
+    const tip = await branchTip(budget, located, branch);
     if (tip === null) return;
     const kept =
       tip === commit ? await this.#branchUse(budget, located, plan, false) : "it moved on";
@@ -1133,7 +1135,7 @@ export class Worktrees {
       maxStdout: maxSmallOutputBytes,
       overflow: "drop",
     });
-    if ((await commitAt(budget, located.root, `refs/heads/${branch}`)) === commit) {
+    if ((await branchTip(budget, located, branch)) === commit) {
       throw new MethodError(errorCode.gitFailed, "The worktree's branch could not be deleted.");
     }
   }
@@ -1269,7 +1271,7 @@ export class Worktrees {
     const record = inspected?.record ?? (await findRecord(worktree));
     const locked = record === null ? null : await readLock(record);
     const submodules = record !== null && (await isFolder(join(record, "modules")));
-    const tip = await commitAt(budget, located.root, `refs/heads/${worktree.branch}`);
+    const tip = await branchTip(budget, located, worktree.branch);
     const unpushed = await this.#unpushed(
       budget,
       present ? worktree.folder : located.root,
@@ -1710,13 +1712,26 @@ function baseRevision(base: WorktreeBase): string {
   return `refs/remotes/${base.remote}/${base.branch}`;
 }
 
+async function branchTip(budget: Budget, located: Located, branch: string): Promise<string | null> {
+  const output = await readCommit(budget, located.root, `refs/heads/${branch}`);
+  if (output.code !== noSuchRevisionExit) checkExit(output, { folders: located.folders });
+  return commitIn(output);
+}
+
 async function commitAt(budget: Budget, cwd: string, revision: string): Promise<string | null> {
-  const output = await budget.git({
+  return commitIn(await readCommit(budget, cwd, revision));
+}
+
+function readCommit(budget: Budget, cwd: string, revision: string): Promise<GitOutput> {
+  return budget.git({
     cwd,
     args: ["rev-parse", "-q", "--verify", `${revision}^{commit}`],
     maxStdout: maxSmallOutputBytes,
     overflow: "fail",
   });
+}
+
+function commitIn(output: GitOutput): string | null {
   const [id] = output.code === 0 ? outputLines(output.stdout, 1) : [];
   return id !== undefined && commitId.test(id) ? id : null;
 }

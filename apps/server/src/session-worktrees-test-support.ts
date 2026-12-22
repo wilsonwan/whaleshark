@@ -31,6 +31,7 @@ import {
 } from "./git-test-support.ts";
 import { MoveFiles } from "./git-move-files.ts";
 import { ToolCalls } from "./tools/calls.ts";
+import { SessionWorktrees } from "./session-worktrees.ts";
 import { TokenStore } from "./tools/tokens.ts";
 import { MethodError } from "./method-error.ts";
 import type { Call } from "./methods.ts";
@@ -94,6 +95,7 @@ export async function open(options: SceneOptions = {}) {
   const agent = testAdapter("test");
   const current = { environment: options.environment ?? env };
   let toolOptions!: Omit<ToolCallsOptions, "log">;
+  const recover = vi.spyOn(SessionWorktrees.prototype, "recover");
   const handlers = setupHandlers({
     onTools: (tools) => {
       toolOptions = tools;
@@ -128,6 +130,7 @@ export async function open(options: SceneOptions = {}) {
     ...(options.maxSessions === undefined ? {} : { maxSessions: options.maxSessions }),
     ...(options.presenceFiles ? { presenceFiles: options.presenceFiles } : {}),
   });
+  const recovered = recover.mock.results.at(-1)!.value as Promise<void>;
   const call = async <M extends MethodName>(method: M, params: Params<M>): Promise<Result<M>> => {
     const handler = handlers[method] as (params: unknown, call: Call) => Promise<Result<M>>;
     return handler(methods[method].params.parse(params), {} as Call);
@@ -184,6 +187,7 @@ export async function open(options: SceneOptions = {}) {
     agent,
     call,
     toolOptions,
+    recovered,
     add,
     project,
     start,

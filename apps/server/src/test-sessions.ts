@@ -207,6 +207,7 @@ export function testAdapter(
     hold?: Promise<void>;
     holdTurn?: Promise<void>;
     holdClose?: Promise<void>;
+    onClose?: () => void;
     reportOnClose?: readonly AdapterEvent[];
     switch?: Error;
   } = {};
@@ -291,6 +292,7 @@ export function testAdapter(
         },
         async close() {
           record.closes++;
+          failures.onClose?.();
           for (const event of failures.reportOnClose ?? []) options.report(event);
           await failures.holdClose;
         },
