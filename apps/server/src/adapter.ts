@@ -210,11 +210,21 @@ export interface AdapterTools {
   token: string;
   /** The catalogue's tools that change nothing: an agent that can pre-allow tools pre-allows them. */
   preAllowed: readonly string[];
+  /**
+   * The catalogue's tools that ask the person themselves in the modes `ask` and `accept-edits`: in
+   * those modes, and only in those, an adapter lets their calls through without asking.
+   */
+  asksPerson?: readonly string[];
   servers: readonly { name: string; url: string }[];
   /** Confirms a selection once. Later calls can only withdraw servers. */
   confirmServers?: (names: readonly string[]) => void;
   /** Ends this grant early if the agent cannot take the tools. */
   release?: () => void;
+}
+
+/** Whether a tool of `asksPerson` asks in this mode, so that the agent need not ask as well. */
+export function letsThrough(mode: PermissionMode): boolean {
+  return mode === "ask" || mode === "accept-edits";
 }
 
 export interface AdapterSession {

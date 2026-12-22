@@ -1,18 +1,23 @@
 let mounted: { session: string; element: HTMLTextAreaElement } | null = null;
-let pending: { session: string; from: Element | null } | null = null;
+let pending: { session: string; from: Element | null; caret?: "end" } | null = null;
 
 function focusUnmoved(from: Element | null) {
   const now = document.activeElement;
   return now === null || now === document.body || now === from;
 }
 
+function focusAt(element: HTMLTextAreaElement, caret?: "end") {
+  element.focus();
+  if (caret) element.setSelectionRange(element.value.length, element.value.length);
+}
+
 export function registerComposer(session: string, element: HTMLTextAreaElement | null) {
   if (element) {
     mounted = { session, element };
     if (pending?.session === session) {
-      const { from } = pending;
+      const { from, caret } = pending;
       pending = null;
-      if (focusUnmoved(from)) element.focus();
+      if (focusUnmoved(from)) focusAt(element, caret);
     }
   } else if (mounted?.session === session) {
     mounted = null;
@@ -26,14 +31,16 @@ export function composerOf(session: string): HTMLTextAreaElement | null {
 
 /**
   Puts focus in a session's composer, now or as soon as it is drawn. A composer drawn later takes
-  focus only if focus has not moved to another element in the meantime.
+  focus only if focus has not moved to another element in the meantime. The caret goes to the end of
+  the text when asked.
 */
-export function focusComposer(session: string) {
+export function focusComposer(session: string, caret?: "end") {
   const element = composerOf(session);
-  if (element) element.focus();
+  if (element) focusAt(element, caret);
   else
     pending = {
       session,
+      ...(caret && { caret }),
       from: typeof document === "undefined" ? null : document.activeElement,
     };
 }

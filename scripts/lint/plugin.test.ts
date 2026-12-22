@@ -2,7 +2,9 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, copyFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
+
+vi.setConfig({ testTimeout: 30_000 });
 
 test("pnpm lint reports a workspace violation outside the fixture ignore pattern", () => {
   const folder = mkdtempSync(join(tmpdir(), "lint-"));

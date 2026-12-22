@@ -238,7 +238,7 @@ test("Remove takes the key away and ends every open connection of that phone", a
   world.phones.follow((phones) => lists.push(phones.map(({ name }) => name)));
   for (const name of ["one", "two"]) world.phones.connected(pixel.id, () => cut.push(name));
   world.phones.connected(other.id, () => cut.push("other"));
-  expect(world.phones.remove({ id: pixel.id })).toEqual({ keyElsewhere: false });
+  expect(await world.phones.remove({ id: pixel.id })).toEqual({ keyElsewhere: false });
   expect(cut).toEqual(["one", "two"]);
   expect(world.keys()).not.toContain(pixel.id);
   expect(world.keys()).toContain(other.id);
@@ -250,7 +250,7 @@ test("Remove takes the key away and ends every open connection of that phone", a
 test("Remove says when the person also added the phone's key by hand", async () => {
   const { id } = await world.letIn(2, "Pixel");
   appendFileSync(world.keysPath, `\nssh-ed25519 ${encodedKey(Buffer.alloc(32, 2))} by hand`);
-  expect(world.phones.remove({ id })).toEqual({ keyElsewhere: true });
+  expect(await world.phones.remove({ id })).toEqual({ keyElsewhere: true });
   expect(world.keys()).toContain("by hand");
 });
 
@@ -259,7 +259,7 @@ test("Remove that cannot write says so and does not claim that the phone is gone
   let cut = false;
   world.phones.connected(id, () => (cut = true));
   chmodSync(world.keysPath, 0o400);
-  expect(() => world.phones.remove({ id })).toThrow(/read-only.*by hand/);
+  await expect(world.phones.remove({ id })).rejects.toThrow(/read-only.*by hand/);
   expect(cut).toBe(false);
   expect(world.phones.list().phones).toHaveLength(1);
 });

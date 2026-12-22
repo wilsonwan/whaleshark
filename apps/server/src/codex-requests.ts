@@ -27,6 +27,16 @@ const maxBytes = maxItemBytes * maxOpenRequests;
 const overflow = "Codex sent more request data than Whaleshark can keep.";
 const collision = "Codex used the same request identifier for different requests.";
 const cancel = { action: "cancel", content: null, _meta: null };
+const accept = { action: "accept", content: null, _meta: null };
+
+function askedTool({ serverName, _meta }: Fields): string | undefined {
+  return serverName === "whaleshark" &&
+    isFields(_meta) &&
+    _meta.codex_approval_kind === "mcp_tool_call" &&
+    typeof _meta.tool_name === "string"
+    ? _meta.tool_name
+    : undefined;
+}
 
 interface Sink {
   clean: TextCleaner;
@@ -34,6 +44,8 @@ interface Sink {
   log(text: string): void;
   fail(text: string): void;
   send(id: RpcId, result?: Fields): boolean;
+  /** Whether the tool asks the person itself, so that Codex may call it. */
+  asksPerson?(tool: string): boolean;
 }
 
 type Call = {
@@ -312,6 +324,11 @@ export class CodexRequests {
     const current = validId(params.turnId) && this.active(thread, params.turnId);
     if (method === elicitation) {
       this.#remove(id, call);
+      const tool = askedTool(params);
+      if (current && tool !== undefined && this.#sink.asksPerson?.(tool)) {
+        this.#send(id, accept);
+        return;
+      }
       this.#send(id, cancel);
       this.#sink.log("Whaleshark cannot show an MCP elicitation from Codex.");
       if (current) {

@@ -38,7 +38,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.edit
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
@@ -47,29 +46,28 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import io.github.wilsonwan.whaleshark.theme.pageTitle
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** Whether Getting started was finished or set aside on this phone. */
 @Stable
 internal class StartSetting(
-    private val scope: CoroutineScope? = null,
-    private val context: Context? = null,
+    scope: CoroutineScope? = null,
+    context: Context? = null,
+    io: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    private val store = OrderedPreferences("start", scope, context, io)
+
     /** Null until loaded. */
     var finished by mutableStateOf<Boolean?>(null)
         private set
 
-    private fun store() = context?.getSharedPreferences("start", Context.MODE_PRIVATE)
-
     /** [hadConnections]: a phone that already had connections before this setting existed. */
     suspend fun load(hadConnections: () -> Boolean) {
-        val stored =
-            withContext(Dispatchers.IO) {
-                store()?.let { if (it.contains(FINISHED)) it.getBoolean(FINISHED, false) else null }
-            }
+        val stored = store.read {
+            if (it.contains(FINISHED)) it.getBoolean(FINISHED, false) else null
+        }
         if (finished != null) return
         finished = stored ?: hadConnections().also { if (it) save(true) }
     }
@@ -105,7 +103,7 @@ internal class StartSetting(
     }
 
     private fun save(value: Boolean) {
-        scope?.launch(Dispatchers.IO) { store()?.edit { putBoolean(FINISHED, value) } }
+        store.save { putBoolean(FINISHED, value) }
     }
 
     private companion object {

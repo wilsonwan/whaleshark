@@ -32,13 +32,21 @@ import { SegmentedControl } from "../ui/SegmentedControl";
 import { Switch } from "../ui/Switch";
 import { asksFirst } from "../settings/confirmations";
 import { Actions, type Action } from "./Actions";
+import { CreateWithAgent } from "./CreateWithAgent";
 import type { Draft } from "./Editor";
 import { filters, shown, type Filter } from "./filter";
 import { SessionLink, useDetail, whole } from "./Links";
 import { Runs, when } from "./Runs";
 import { TemplateGrid } from "./Templates";
 import { dayText, whenText } from "./timing";
-import { ScheduleError, updateAdvice, type Detail, type Row, type Schedules } from "./source";
+import {
+  oldScriptAdvice,
+  ScheduleError,
+  updateAdvice,
+  type Detail,
+  type Row,
+  type Schedules,
+} from "./source";
 
 type Outcome = NonNullable<Row["data"]["lastRun"]>["outcome"];
 
@@ -54,9 +62,6 @@ const lastRunWords = {
 } as const satisfies Record<Outcome, readonly [string, keyof typeof states]>;
 
 const explained = new Set<Outcome>(["failed", "missed", "skipped"]);
-
-const [NeedsYouIcon, needsYou, needsYouColor] = states["needs-you"];
-const approvalNeeded = needsYou + ": script approval";
 
 function copyName(name: string) {
   return Array.from(name).slice(0, 53).join("") + " (copy)";
@@ -199,7 +204,6 @@ function ScheduleRow({
     );
   const { name } = value;
   const edit = () => open({ kind: "edit", row, name });
-  const review = () => open({ kind: "review", row, name });
   const remove = () => open({ kind: "delete", row, name });
   return (
     <div
@@ -271,11 +275,6 @@ function ScheduleRow({
           <MenuItem disabled={value.waiting} onClick={duplicate}>
             Duplicate
           </MenuItem>
-          {value.waiting && (
-            <MenuItem onClick={() => open({ kind: "review", row, name }, menu.current)}>
-              Review script
-            </MenuItem>
-          )}
           <MenuItem onClick={() => open({ kind: "delete", row, name }, menu.current)}>
             Delete
           </MenuItem>
@@ -284,7 +283,7 @@ function ScheduleRow({
       <RowFacts row={row} value={value} now={now} />
       {value.disabledReason && (
         <p className="text-meta text-muted">
-          <Revealed text={value.disabledReason} controls />
+          Turned off: <Revealed text={value.disabledReason} controls />
         </p>
       )}
       {reason && (
@@ -292,24 +291,7 @@ function ScheduleRow({
           <Revealed text={reason} controls />
         </p>
       )}
-      {value.waiting && (
-        <button
-          type="button"
-          disabled={disabled}
-          aria-label={"Review script for " + name + " · " + approvalNeeded}
-          onClick={review}
-          className={
-            "group/review flex w-fit max-w-full items-center gap-1 rounded-row text-left text-meta font-medium disabled:opacity-45 " +
-            needsYouColor
-          }
-        >
-          <NeedsYouIcon aria-hidden data-icon="needs-you" className="size-3.5 shrink-0" />
-          <span>{approvalNeeded}</span>
-          <span className="ml-1 shrink-0 rounded-full bg-control px-2 text-primary transition-colors group-enabled/review:group-hover/review:bg-hover">
-            Review
-          </span>
-        </button>
-      )}
+      {value.waiting && <p className="text-meta text-muted">{oldScriptAdvice}</p>}
     </div>
   );
 }
@@ -346,10 +328,12 @@ function Empty({
   machine,
   disabled,
   start,
+  ask,
 }: {
   machine: string;
   disabled: boolean;
   start: (draft?: Draft) => void;
+  ask: () => void;
 }) {
   return (
     <div className="flex flex-col gap-4 overflow-y-auto px-2.5 py-4">
@@ -360,12 +344,15 @@ function Empty({
           you continue, and keeps a history of each run.
         </p>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-medium">Start from a template</h3>
-        <Button variant="primary" disabled={disabled} onClick={() => start()}>
-          New automation
+      <div className="flex flex-wrap gap-2">
+        <Button variant="primary" disabled={disabled} onClick={ask}>
+          Create with agent…
+        </Button>
+        <Button disabled={disabled} onClick={() => start()}>
+          Blank automation
         </Button>
       </div>
+      <h3 className="font-medium">Start from a template</h3>
       <TemplateGrid choose={start} />
     </div>
   );
@@ -381,7 +368,7 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
   );
   const [selection, select] = useState<string | undefined>(linked);
   const [manual, show] = useState<{ run: ScheduleRun; generation: number }>();
-  const [action, change] = useState<Action>();
+  const [action, change] = useState<Action | { kind: "agent" }>();
   const [error, report] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
@@ -395,7 +382,7 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
   const opener = useRef<HTMLElement | null>(null);
   const list = useRef<HTMLElement>(null);
   const creator = useRef<HTMLButtonElement>(null);
-  function open(value: Action, trigger?: HTMLElement | null) {
+  function open(value: Action | { kind: "agent" }, trigger?: HTMLElement | null) {
     if (value.kind === "delete" && !asksFirst("deleteAutomation")) {
       void remove(value.row);
       return;
@@ -439,14 +426,11 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
       }
     } catch (problem) {
       if (visit !== navigation.current) return;
-      if (
-        enabled === undefined &&
+      const waits =
         problem instanceof ScheduleError &&
         problem.code === "not_allowed" &&
-        store.snapshot().rows.has(row.id)
-      )
-        open({ kind: "review", row, name: "" });
-      else report(failure(problem));
+        store.known(row.id)?.waiting;
+      report(waits ? oldScriptAdvice : failure(problem));
     }
   }
   async function duplicate(row: Row) {
@@ -462,12 +446,13 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
         prompt,
         trigger,
         target,
-        ...(check?.approved && { script: check.script }),
+        ...(check && { script: check.script }),
       });
     } catch (problem) {
       report(failure(problem));
     }
   }
+  const focus = () => (opener.current?.isConnected ? opener.current : list.current);
   const current = selection ? rows.get(selection) : undefined;
   const offline = status.source === "server" && !status.live;
   const unavailable = old || offline || connection === undefined;
@@ -498,6 +483,9 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
               </Button>
             }
           >
+            <MenuItem onClick={() => open({ kind: "agent" }, creator.current)}>
+              Create with agent…
+            </MenuItem>
             <MenuItem onClick={() => start(undefined, creator.current)}>Blank automation</MenuItem>
             <MenuItem onClick={() => open({ kind: "templates" }, creator.current)}>
               From a template…
@@ -538,7 +526,12 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
             </p>
           )}
           {rows.size === 0 ? (
-            <Empty machine={machine} disabled={creating} start={start} />
+            <Empty
+              machine={machine}
+              disabled={creating}
+              start={start}
+              ask={() => open({ kind: "agent" })}
+            />
           ) : (
             <>
               <div className="flex flex-wrap items-center gap-2 px-2.5 py-1">
@@ -616,17 +609,21 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
           )}
         </>
       )}
-      {action && (!unavailable || action.kind === "edit" || action.kind === "new") && (
-        <Actions
-          unavailable={unavailable}
-          store={store}
-          action={action}
-          machine={machine}
-          close={() => change((current) => (current === action ? undefined : current))}
-          start={(draft) => change({ kind: "new", draft })}
-          focus={() => (opener.current?.isConnected ? opener.current : list.current)}
-        />
+      {action?.kind === "agent" && (
+        <CreateWithAgent unavailable={unavailable} close={() => change(undefined)} focus={focus} />
       )}
+      {action &&
+        action.kind !== "agent" &&
+        (!unavailable || action.kind === "edit" || action.kind === "new") && (
+          <Actions
+            unavailable={unavailable}
+            store={store}
+            action={action}
+            close={() => change((current) => (current === action ? undefined : current))}
+            start={(draft) => change({ kind: "new", draft })}
+            focus={focus}
+          />
+        )}
     </>
   );
 }
