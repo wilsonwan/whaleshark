@@ -5,6 +5,8 @@ import io.github.wilsonwan.whaleshark.connection.HostKey
 import io.github.wilsonwan.whaleshark.connection.MAX_ADDRESSES
 import io.github.wilsonwan.whaleshark.connection.MAX_HOST_BYTES
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.connection.ONE_TIME_SEED_BYTES
+import io.github.wilsonwan.whaleshark.connection.OneTimeKey
 import java.nio.ByteBuffer
 import java.util.Base64
 
@@ -96,7 +98,8 @@ internal data class Form(
     }
 }
 
-internal data class Pairing(val form: Form, val pins: Map<Address, HostKey>)
+/** [once] is null in a code from an app that could not let a phone in. */
+internal class Pairing(val form: Form, val pins: Map<Address, HostKey>, val once: OneTimeKey?)
 
 internal fun oversizedMessage(text: String): String {
     val prefix = text.take(MAX_CODE_BYTES).toByteArray().take(MAX_CODE_BYTES)
@@ -104,20 +107,36 @@ internal fun oversizedMessage(text: String): String {
     return "Invalid pairing code at line $line: the code exceeds 2 KiB."
 }
 
+private fun readOnce(text: String): OneTimeKey? {
+    val seed =
+        try {
+            Base64.getDecoder().decode(text)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+    try {
+        return if (seed.size == ONE_TIME_SEED_BYTES) OneTimeKey(seed) else null
+    } finally {
+        seed.fill(0)
+    }
+}
+
 internal fun parsePairing(text: String): Pairing {
     require(text.startsWith("whaleshark-pair")) { NOT_PAIRING }
     require(text.fits(MAX_CODE_BYTES)) { oversizedMessage(text) }
     val lines = text.split('\n')
-    fun bad(index: Int): Nothing =
-        throw IllegalArgumentException(
-            "Invalid pairing code at line ${index+1}: ${lines[index].take(80).oneLine()}"
-        )
+    fun bad(index: Int): Nothing {
+        val line = lines[index]
+        val shown = if (line.trim().startsWith("once")) "" else ": ${line.take(80).oneLine()}"
+        throw IllegalArgumentException("Invalid pairing code at line ${index+1}$shown")
+    }
     val version = lines.first().removePrefix("whaleshark-pair ")
     if (version.matches(Regex("[1-9][0-9]*")) && version != "1")
         throw IllegalArgumentException("This code is from a newer Whaleshark. Update the app.")
     if (lines.first() != "whaleshark-pair 1") bad(0)
     var name: String? = null
     var user: String? = null
+    var once: OneTimeKey? = null
     val pins = linkedMapOf<Address, HostKey>()
     for (i in 1 until lines.lastIndex) {
         val line = lines[i]
@@ -159,10 +178,14 @@ internal fun parsePairing(text: String): Pairing {
                     bad(i)
                 pins[address] = HostKey(type, bytes)
             }
+            "once" -> {
+                if (once != null) bad(i)
+                once = readOnce(value) ?: bad(i)
+            }
             "whaleshark-pair" -> bad(i)
         }
     }
     if (lines.last().isNotEmpty() || name == null || user == null || pins.isEmpty())
         bad(lines.lastIndex)
-    return Pairing(Form(name, user, pins.keys.map(::Endpoint)), pins)
+    return Pairing(Form(name, user, pins.keys.map(::Endpoint)), pins, once)
 }

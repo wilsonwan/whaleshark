@@ -5,6 +5,7 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.HostKey
+import io.github.wilsonwan.whaleshark.connection.OneTimeKey
 import io.github.wilsonwan.whaleshark.connection.PhoneKey
 import java.nio.ByteBuffer
 import java.util.Base64
@@ -33,6 +34,23 @@ class PairingTest {
         val key = HostKey("ssh-ed25519", PhoneKey(ByteArray(32) { 1 }).blob)
         assertEquals(listOf(key, key), result.pins.values.toList())
         assertEquals("studio", result.form.duplicate(listOf(result.form.entry("id")))?.name)
+    }
+
+    @Test
+    fun aOneTimeKeyIsReadAndNeverRepeated() {
+        val seed = Base64.getEncoder().withoutPadding().encodeToString(ByteArray(32) { 7 })
+        assertNull(parsePairing(EXAMPLE).once)
+        assertArrayEquals(
+            OneTimeKey(ByteArray(32) { 7 }).publicKey,
+            parsePairing(EXAMPLE + "once $seed\n").once?.publicKey,
+        )
+        for (line in
+            listOf("once $seed\r", " once $seed", "once $seed\nonce $seed", "once ${seed}AA")) {
+            val message = invalid("$EXAMPLE$line\n")
+            assertFalse(message, seed.take(8) in message)
+        }
+        invalid(EXAMPLE + "once\n")
+        invalid(EXAMPLE + "once ???\n")
     }
 
     private fun address(host: String, type: String = "ssh-ed25519", size: Int = 51): String {
