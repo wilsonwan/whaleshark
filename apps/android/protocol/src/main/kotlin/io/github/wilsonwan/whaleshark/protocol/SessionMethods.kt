@@ -257,6 +257,7 @@ object SessionMethods {
                 dictationConfigure,
                 dictationSetKey,
                 dictationConsent,
+                Phones.arrived,
                 notifications,
                 schedule,
                 updateSchedule,

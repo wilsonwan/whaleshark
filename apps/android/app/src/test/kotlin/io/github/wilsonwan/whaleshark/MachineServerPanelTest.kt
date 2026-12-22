@@ -13,7 +13,7 @@ import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 
-private class PanelChannel : SshCommand {
+private class PanelChannel(private val requests: ConcurrentLinkedQueue<Request>) : SshCommand {
     override val stdout = Channel<ByteArray>(Channel.UNLIMITED)
     override val stderr = Channel<ByteArray>(Channel.UNLIMITED)
     private val exit = CompletableDeferred<Int>()
@@ -34,6 +34,7 @@ private class PanelChannel : SshCommand {
             val frame = decoder.next() as? DecodeResult.Message ?: return
             val request =
                 (parseMessage(frame.body) as ParsedMessage.Known).message as? Request ?: continue
+            requests.add(request)
             val directory =
                 Json.parseToJsonElement("""{"epoch":"test","seq":1,"reset":true,"entities":[]}""")
                     .jsonObject
@@ -54,7 +55,8 @@ private class PanelChannel : SshCommand {
     override suspend fun probe() = Unit
 }
 
-internal class PanelPeer : SshConnection {
+internal class PanelPeer(private val features: List<String> = emptyList()) : SshConnection {
+    val requests = ConcurrentLinkedQueue<Request>()
     var old = false
     var installed = "1.0.0"
     val replies = ConcurrentLinkedQueue<String>()
@@ -67,7 +69,7 @@ internal class PanelPeer : SshConnection {
     override fun abort() = Unit
 
     override suspend fun run(command: String): SshCommand =
-        PanelChannel().apply {
+        PanelChannel(requests).apply {
             if (command == ATTACH_COMMAND) {
                 if (old) finish(2)
                 else {
@@ -78,7 +80,7 @@ internal class PanelPeer : SshConnection {
                             encodeMessage(
                                 Hello(
                                     PROTOCOL_MAJOR.toLong(),
-                                    emptyList(),
+                                    features,
                                     AppInfo("server", installed),
                                 )
                             )

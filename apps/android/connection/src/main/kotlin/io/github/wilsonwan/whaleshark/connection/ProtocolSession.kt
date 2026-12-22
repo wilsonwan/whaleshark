@@ -10,6 +10,7 @@ import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
+import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
@@ -66,6 +67,7 @@ internal class ProtocolSession(
                 "dictation",
                 "dictation-engines",
                 "favorites",
+                Phones.FEATURE,
                 "project-icons",
                 SESSION_LINKS,
                 SCHEDULES,
