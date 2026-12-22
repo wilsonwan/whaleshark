@@ -35,12 +35,12 @@ Open an agent in **Settings**, then **Agents** to hide models you do not use, or
 
 The permission mode says how much an agent may do without asking you.
 
-| Mode                   | What it means                                                    |
-| ---------------------- | ---------------------------------------------------------------- |
-| **Ask for everything** | It asks before it changes a file or runs a command.              |
-| **Accept edits**       | It changes files without asking. It asks before other actions.   |
-| **Auto**               | The agent decides which actions need you.                        |
-| **Full access**        | It never asks. It can do what your user can do on that computer. |
+| Mode                   | What it means                                                                      |
+| ---------------------- | ---------------------------------------------------------------------------------- |
+| **Ask for everything** | It asks before it changes a file, and before commands that do more than read.      |
+| **Accept edits**       | It changes files in the session's folder without asking. It asks before most else. |
+| **Auto**               | The agent decides which actions need you.                                          |
+| **Full access**        | It never asks. It can do what your user can do on that computer.                   |
 
 **New sessions start in Full access.** To change that, open **Settings**, then **Sessions**, and
 choose another **Default permission mode**. On the phone, it is under **New sessions**.
