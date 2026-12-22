@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plu
 import { ok, type Outcome } from "../sessions/project-actions";
 import { agentWith, allCapabilities, deferred, openSession, startApp } from "../test/agents";
 import { session } from "../test/sessions";
-import { mostSavedCharacters, mostSavedDrafts, savedPlaces } from "./draft-store";
+import { mostSavedCharacters, mostSavedDrafts, savedPlaces, uncheckedGrowth } from "./draft-store";
 import {
   Draft,
   draftFor,
@@ -117,6 +117,19 @@ describe("what is let go", () => {
     draftFor("long", machine).update({ text: "x".repeat(mostSavedCharacters - 500) });
     expect(savedPlaces().length).toBeLessThan(mostSavedDrafts);
     expect(savedPlaces()).toContainEqual({ machine, session: "long" });
+  });
+
+  test("a letter reads no other draft, and a draft that grew a lot checks the limits again", () => {
+    for (let i = 0; i < 20; i++) draftFor(`s${i}`, machine).update({ text: `draft ${i}` });
+    a().update({ text: "H" });
+    const read = vi.spyOn(Storage.prototype, "getItem");
+    onTestFinished(() => read.mockRestore());
+    const othersRead = () => read.mock.calls.filter(([key]) => key !== storageKey()).length;
+    a().update({ text: "He" });
+    a().update({ text: "Hel" });
+    expect(othersRead()).toBe(0);
+    a().update({ text: "x".repeat(uncheckedGrowth + 100) });
+    expect(othersRead()).toBe(20);
   });
 });
 
