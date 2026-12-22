@@ -80,10 +80,9 @@ function description(areas: readonly string[]): string {
   return `Finds Whaleshark tools that are not listed yet, by words of what you want to do, and loads them: each one returned joins your tool list and can be called at once.${known} Returns up to ${maxMatches} matches, best first, one per line: the tool's name, its title and what it does.`;
 }
 
-/** The catalogue served: `find_tools`, then the entries, with `find_tools` searching those outside the core. */
+/** The catalogue served: `find_tools`, which searches all entries, then the entries. */
 export function catalogueOf(entries: readonly ToolEntry[]): Catalogue {
-  const searched = entries.filter((entry) => !entry.core);
-  const areas = [...new Set(searched.map((entry) => entry.area))];
+  const areas = [...new Set(entries.filter((entry) => !entry.core).map((entry) => entry.area))];
   const findTools = defineTool({
     name: "find_tools",
     title: "Find tools",
@@ -94,7 +93,7 @@ export function catalogueOf(entries: readonly ToolEntry[]): Catalogue {
     askFirst: false,
     needsTurn: false,
     run: ({ input, load }) => {
-      const { names, text } = findMatches(input.query, searched);
+      const { names, text } = findMatches(input.query, entries);
       if (names.length === 0) return { text: noMatchText };
       load(names);
       return { text };

@@ -8,6 +8,11 @@ import { sizeText } from "./attachments";
 import type { Chip } from "./drafts";
 import { chipLength, Levels, PlayButton } from "./RecordingParts";
 
+const iconLabels: Partial<Record<Chip["state"], string>> = {
+  failed: "Upload failed",
+  gone: "No longer on the server",
+};
+
 function AttachmentChip({
   chip,
   remove,
@@ -24,11 +29,11 @@ function AttachmentChip({
   const Kind = file.kind === "image" ? Image : File;
   const description = useId();
   const [playFailure, setPlayFailure] = useState<string>();
-  const message = state === "failed" ? chip.message : playFailure;
+  const message = state === "failed" || state === "gone" ? chip.message : playFailure;
   return (
     <span
       role="group"
-      aria-label={`${file.name}, ${size}, ${recording ? "recording" : file.kind}, ${state}`}
+      aria-label={`${file.name}, ${size}, ${recording ? "recording" : file.kind}, ${state === "gone" ? "no longer on the server" : state}`}
       aria-describedby={message ? description : undefined}
       className="inline-flex min-h-7 max-w-full min-w-0 items-center gap-1 rounded-row border border-line bg-fill-strong px-1.5 text-small"
     >
@@ -40,7 +45,7 @@ function AttachmentChip({
       ) : (
         <>
           <Kind aria-hidden className="size-3.5 shrink-0" />
-          <span className="min-w-0 truncate">
+          <span className={`min-w-0 truncate ${state === "gone" ? "text-muted line-through" : ""}`}>
             <Revealed text={file.name} />
           </span>
         </>
@@ -57,7 +62,7 @@ function AttachmentChip({
           <Tooltip content={<Revealed text={message} />}>
             <span
               role="img"
-              aria-label={state === "failed" ? "Upload failed" : "Playback failed"}
+              aria-label={iconLabels[state] ?? "Playback failed"}
               aria-describedby={description}
               tabIndex={0}
             >

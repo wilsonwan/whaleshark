@@ -65,7 +65,7 @@ afterEach(async () => {
   await sink.close();
 });
 
-const coreNames = ["find_tools", "show_message", "keep_working"];
+const coreNames = ["find_tools", "show_message", "keep_working", "show_page"];
 
 async function startWithSink(): Promise<{ server: ServerProcess; url: string; port: number }> {
   const server = await start("sessions", { [sinkVariable]: sink.path });
@@ -534,7 +534,7 @@ describe("the scripts", () => {
       (match) => match[1],
     );
     expect(matches[0]).toBe("test_lookup");
-    expect(listed).toBe(`Listed ${[...coreNames, ...matches].join(", ")}.`);
+    expect(listed).toBe(`Listed ${[...new Set([...coreNames, ...matches])].join(", ")}.`);
     expect(called).toBe(`test_lookup gave result: ${lookupResult}`);
   });
 });

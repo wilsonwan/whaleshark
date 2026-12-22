@@ -83,6 +83,7 @@ export function MessageField({
   prediction,
   action,
   readOnly,
+  offline,
   fieldRef,
 }: {
   compact?: boolean;
@@ -102,6 +103,8 @@ export function MessageField({
   prediction?: { text: string; accept: () => void; dismiss: () => void };
   action: ReactNode;
   readOnly?: boolean;
+  /** Why nothing can go to the server now. Text can still be written. */
+  offline?: string;
   fieldRef?: RefObject<HTMLTextAreaElement | null>;
 }) {
   const own = useRef<HTMLTextAreaElement | null>(null);
@@ -115,7 +118,7 @@ export function MessageField({
     field,
     value,
     onChange,
-    readOnly ? null : target,
+    readOnly || offline ? null : target,
     target?.session && capabilities.commands ? agent : undefined,
   );
   const predicted = prediction && value === "" && !readOnly ? prediction : undefined;
@@ -137,7 +140,9 @@ export function MessageField({
   };
   const add = (files: FileList | null) => {
     if (!files?.length || readOnly || taking !== null) return;
-    const error = addFiles(source, draft, files, capabilities);
+    const error = offline
+      ? `${offline}. Attach files when it is.`
+      : addFiles(source, draft, files, capabilities);
     draft.update({ failure: error || null });
     field.current?.focus();
   };
@@ -311,7 +316,7 @@ export function MessageField({
             {canAttach && (
               <MenuItem
                 icon={<Paperclip />}
-                disabled={taking !== null}
+                disabled={taking !== null || !!offline}
                 onClick={() => chooser.current?.click()}
               >
                 Attach files or images
@@ -394,7 +399,7 @@ export function MessageField({
             chip.state !== "uploading" &&
             chip.announcement !== undefined && (
               <span key={chip.announcement}>
-                <Revealed text={chip.state === "failed" ? chip.message : "Attachment ready"} />
+                <Revealed text={chip.state === "ready" ? "Attachment ready" : chip.message} />
               </span>
             ),
         )}

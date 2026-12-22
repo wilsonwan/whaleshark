@@ -200,6 +200,13 @@ internal fun Activity.confirmPerson(title: String, done: (Boolean) -> Unit): Can
 
 internal val LocalAppLock = staticCompositionLocalOf<AppLock?> { null }
 
+/** Whether the app is locked now. A window of its own must go then, as it lies over the lock. */
+@Composable
+internal fun appIsLocked(): Boolean {
+    val lock = LocalAppLock.current ?: return false
+    return lock.settings.collectAsState().value?.enabled == true && lock.locked
+}
+
 /**
  * Shows [content] only once the person has unlocked, while app lock is on. The content stays
  * composed under the lock, so what was open is still open after unlocking.

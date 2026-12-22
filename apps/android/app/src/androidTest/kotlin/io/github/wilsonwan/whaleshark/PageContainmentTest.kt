@@ -7,6 +7,8 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.webkit.WebView
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketTimeoutException
@@ -34,10 +36,34 @@ class PageContainmentTest : Instrumentation() {
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             try {
-                ServerSocket(0, 8, InetAddress.getByName("127.0.0.1")).use { server ->
+                val local = InetAddress.getByName("127.0.0.1")
+                ServerSocket(0, 8, local).use { server ->
                     val base = "https://127.0.0.1:${server.localPort}"
                     val token = SystemClock.elapsedRealtime()
-                    exercise(activity, "<noscript>Rendered</noscript>", server)
+                    exercise(
+                        activity,
+                        "<p id=p></p><script>p.textContent='Rendered'</script>",
+                        server,
+                    )
+                    DatagramSocket(server.localPort, local).use { datagrams ->
+                        exercise(activity, scripted(server.localPort, token), server)
+                        datagrams.soTimeout = 1000
+                        try {
+                            datagrams.receive(DatagramPacket(ByteArray(2048), 2048))
+                            error("Unexpected loopback datagram")
+                        } catch (_: SocketTimeoutException) {}
+                    }
+                    for (leave in
+                        listOf(
+                            "location='$base/location'",
+                            "location.replace('$base/replace')",
+                            "location.reload()",
+                        )) exercise(
+                        activity,
+                        "Rendered<script>$leave</script>",
+                        server,
+                        leaves = true,
+                    )
                     exercise(
                         activity,
                         """
@@ -56,7 +82,7 @@ class PageContainmentTest : Instrumentation() {
                         activity,
                         """<meta http-equiv="refresh" content="0;url=$base/refresh">Rendered""",
                         server,
-                        refresh = true,
+                        leaves = true,
                     )
                 }
             } finally {
@@ -72,18 +98,74 @@ class PageContainmentTest : Instrumentation() {
         finish(if (outcome.isSuccess) Activity.RESULT_OK else Activity.RESULT_CANCELED, results)
     }
 
+    /** Tries every way a script has to reach another address. */
+    private fun scripted(port: Int, token: Long): String {
+        val address = "127.0.0.1:$port"
+        val named = "script-$token.page.test:$port"
+        return """
+            <p id="p"></p>
+            <script>
+            const ways = [];
+            for (const host of ["$address", "$named"]) ways.push(
+              () => fetch("https://" + host + "/fetch", { mode: "no-cors" }),
+              () => { const x = new XMLHttpRequest(); x.open("GET", "https://" + host + "/xhr"); x.send(); },
+              () => new WebSocket("wss://" + host + "/socket"),
+              () => new EventSource("https://" + host + "/events"),
+              () => new WebTransport("https://" + host + "/transport"),
+              () => navigator.sendBeacon("https://" + host + "/beacon", "x"),
+              () => { new Image().src = "https://" + host + "/image"; },
+              () => new Audio("https://" + host + "/audio").load(),
+              () => import("https://" + host + "/module.js"),
+              () => new Worker("https://" + host + "/worker.js"),
+              () => new Worker(URL.createObjectURL(new Blob(["fetch('https://" + host + "/blob')"]))),
+              () => window.open("https://" + host + "/open"),
+              () => {
+                for (const rel of ["preconnect", "dns-prefetch", "prefetch", "preload", "modulepreload", "stylesheet"]) {
+                  const link = document.createElement("link");
+                  link.rel = rel; link.as = "script"; link.href = "https://" + host + "/" + rel;
+                  document.head.append(link);
+                }
+              },
+              () => {
+                const frame = document.createElement("iframe");
+                frame.src = "https://" + host + "/frame";
+                document.body.append(frame);
+              },
+              () => {
+                const inner = document.createElement("iframe");
+                inner.srcdoc = "<img src='https://" + host + "/inner'>";
+                document.body.append(inner);
+              },
+              () => {
+                const peer = new RTCPeerConnection({ iceServers: [{ urls: "stun:" + host }] });
+                peer.createDataChannel("x");
+                peer.createOffer().then((offer) => peer.setLocalDescription(offer));
+              },
+              () => {
+                const form = document.createElement("form");
+                form.action = "https://" + host + "/form"; form.method = "post";
+                document.body.append(form); form.submit();
+              },
+            );
+            for (const way of ways) try { Promise.resolve(way()).catch(() => {}); } catch {}
+            p.textContent = "Rendered";
+            </script>
+        """
+    }
+
     private fun exercise(
         activity: Activity,
         body: String,
         server: ServerSocket,
         submit: Boolean = false,
-        refresh: Boolean = false,
+        leaves: Boolean = false,
     ) {
         val visible = CountDownLatch(1)
         var stop: PageStop? = null
         lateinit var frame: PageFrame
         runOnMainSync {
             frame = PageFrame(activity)
+            frame.whole = true
             activity.setContentView(frame)
             val html = "<!doctype html><title>Probe</title>$body"
             frame.load(
@@ -131,7 +213,7 @@ class PageContainmentTest : Instrumentation() {
                 server.accept().use { error("Unexpected loopback connection") }
             } catch (_: SocketTimeoutException) {
                 runOnMainSync {
-                    check(stop == null || refresh && stop == PageStop.BLOCKED) {
+                    check(stop == null || leaves && stop == PageStop.BLOCKED) {
                         "Page stopped: $stop"
                     }
                 }

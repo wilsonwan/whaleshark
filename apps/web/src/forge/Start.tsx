@@ -149,19 +149,18 @@ export function useProposal(verify?: Verify, pull?: Pull) {
           if (reason) return setProblem(reason);
           selectTarget(machine, project);
           const target = source.forMachine?.(machine) ?? source;
+          const base = pull && {
+            kind: "remote" as const,
+            remote: "origin",
+            branch: inRepository ? pull.head : pull.base,
+          };
           remember({
             choice: {
               source: target,
               machine: machineOf(target.getConnection()),
               project,
               checked: true,
-              base: pull
-                ? {
-                    kind: "remote",
-                    remote: "origin",
-                    branch: inRepository ? pull.head : pull.base,
-                  }
-                : null,
+              base: base ?? null,
             },
           });
           draft.update({
@@ -172,6 +171,7 @@ export function useProposal(verify?: Verify, pull?: Pull) {
               kind: view.tab === "issues" ? "issue" : "pullRequest",
               number: Number(view.item),
             },
+            base,
             spans: [],
             copied: undefined,
             dictation: undefined,

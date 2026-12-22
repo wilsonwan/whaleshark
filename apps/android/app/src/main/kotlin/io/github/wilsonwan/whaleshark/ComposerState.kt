@@ -331,6 +331,7 @@ internal class ComposerState(
                     if (inDialog) compactFailure = result.displayMessage()
                     if (!inDialog || result.replyLost)
                         failure = if (sent != null) result.sendFailure(sent) else explain(result)
+                    sent?.let(result::markLost)
                     if (
                         result.code == ErrorCodes.MODE_UNAVAILABLE ||
                             (action == SendAction.STEER && result.code == ErrorCodes.UNSUPPORTED)

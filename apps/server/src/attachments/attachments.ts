@@ -27,6 +27,7 @@ import {
   type Attachment,
   type ParsedParams,
   type Result,
+  pendingAttachmentKeepMs,
 } from "@whaleshark/protocol";
 import type { AdapterAttachment } from "../adapter.ts";
 import { preparePrivateFolder } from "../backup.ts";
@@ -55,8 +56,6 @@ import { AttachmentStore, publicAttachment, type StoredAttachment } from "./stor
 export const attachmentsFolderName = "attachments";
 export { CopyError };
 
-/** How long a pending attachment is kept from its upload, or from its return to pending. */
-export const pendingKeepMs = 60 * 60_000;
 /** How long a sent attachment is kept from its sending, unless its room is needed. */
 export const sentKeepMs = 30 * 24 * 60 * 60_000;
 
@@ -495,7 +494,7 @@ export class Attachments implements SessionAttachments {
   }
 
   /**
-   * Removes pending attachments older than `pendingKeepMs` and sent ones older than `sentKeepMs`,
+   * Removes pending attachments older than `pendingAttachmentKeepMs` and sent ones older than `sentKeepMs`,
    * except those a running turn holds. Removes, held or not, queued ones whose entry is gone and
    * rows whose file is gone. Removes id-named folders and `.part` files that no row or running
    * upload names.
@@ -516,7 +515,7 @@ export class Attachments implements SessionAttachments {
     };
     mark(
       this.#store
-        .expired(now - pendingKeepMs, now - sentKeepMs)
+        .expired(now - pendingAttachmentKeepMs, now - sentKeepMs)
         .filter((attachment) => !this.#held.has(attachment.id)),
       (attachment) => (attachment.state === "pending" ? "pending" : "sent"),
     );

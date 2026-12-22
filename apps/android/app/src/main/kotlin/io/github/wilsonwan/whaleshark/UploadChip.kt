@@ -20,13 +20,27 @@ internal sealed interface ChipState {
 
     class Failed(val message: String) : ChipState
 
-    class Ready(val attachment: Attachment) : ChipState
+    /** [since] is when the server had the file, in milliseconds since the epoch. */
+    class Ready(val attachment: Attachment, val since: Long = System.currentTimeMillis()) :
+        ChipState
+
+    /** The server no longer has the file, and the message goes without it. */
+    class Gone(val attachment: Attachment) : ChipState
 }
 
 internal class UploadChip private constructor(private var source: PickedFile?, initial: ChipState) {
     constructor(file: PickedFile) : this(file, ChipState.Waiting)
 
     constructor(attachment: Attachment) : this(null, ChipState.Ready(attachment))
+
+    constructor(
+        saved: SavedFile
+    ) : this(
+        null,
+        if (System.currentTimeMillis() - saved.since < KEPT_BY_SERVER_MS)
+            ChipState.Ready(saved.attachment, saved.since)
+        else ChipState.Gone(saved.attachment),
+    )
 
     var state by mutableStateOf(initial)
         private set
@@ -39,17 +53,36 @@ internal class UploadChip private constructor(private var source: PickedFile?, i
     val ready
         get() = (state as? ChipState.Ready)?.attachment
 
+    val gone
+        get() = state is ChipState.Gone
+
+    val saved
+        get() =
+            when (val state = state) {
+                is ChipState.Ready -> SavedFile(state.attachment, state.since)
+                is ChipState.Gone -> SavedFile(state.attachment, 0)
+                else -> null
+            }
+
+    private val stored
+        get() = saved?.attachment
+
     val name
-        get() = ready?.name ?: checkNotNull(localName)
+        get() = stored?.name ?: checkNotNull(localName)
 
     val size
-        get() = ready?.size ?: checkNotNull(localSize)
+        get() = stored?.size ?: checkNotNull(localSize)
 
     val kind
-        get() = ready?.kind ?: localKind
+        get() = stored?.kind ?: localKind
 
-    fun rejection(others: List<UploadChip>, agent: Agent?): String? =
-        when {
+    fun lose() {
+        state = ChipState.Gone(ready ?: return)
+    }
+
+    fun rejection(all: List<UploadChip>, agent: Agent?): String? {
+        val others = all.filterNot { it.gone }
+        return when {
             others.size >= Limits.MAX_MESSAGE_ATTACHMENTS -> "Only 10 attachments fit in a message."
             name.codePointCount(0, name.length) !in 1..Limits.MAX_ATTACHMENT_NAME_LENGTH ->
                 "Choose a name of 1 to 255 characters."
@@ -62,6 +95,7 @@ internal class UploadChip private constructor(private var source: PickedFile?, i
                 "Attachments are limited to 50 MiB altogether."
             else -> null
         }
+    }
 
     fun upload(machine: MachineSessions, connection: Connected, agent: () -> String?) {
         val file = source ?: return
@@ -110,6 +144,9 @@ internal class UploadChip private constructor(private var source: PickedFile?, i
         source = null
     }
 }
+
+/** The server keeps an attachment that is on no message for an hour. */
+private const val KEPT_BY_SERVER_MS = 60 * 60_000L
 
 internal data class AttachmentTarget(
     val input: MessageInput,

@@ -53,7 +53,7 @@ internal fun Dictate(owner: Dictated, connection: Connected, activate: (() -> Un
             denied = !it
         }
     val activity = LocalActivity.current as? MainActivity
-    fun covered() = (activity?.covers ?: 0) > 0 || owner.machine.page != null
+    fun covered() = (activity?.covers ?: 0) > 0 || owner.machine.visuals?.full != null
     fun visible() =
         !covered() &&
             lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&

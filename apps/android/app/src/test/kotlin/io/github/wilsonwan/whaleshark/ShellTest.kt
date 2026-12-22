@@ -407,6 +407,32 @@ abstract class ShellFixture(private val setupShown: Boolean = true) {
 }
 
 class ShellTest : ShellFixture() {
+    @Test
+    fun anUnsentMessageIsThereAfterTheAppWasStopped() {
+        val key = DraftKey(openSavedMachine().id, "s1")
+        compose.runOnIdle { app.drafts[key] = Draft("not sent yet") }
+        val folder = File(app.noBackupFilesDir, "drafts")
+        compose.waitUntil(10000) {
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
+            folder.listFiles().orEmpty().any {
+                it.extension == "json" && "not sent yet" in it.readText()
+            }
+        }
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        val fresh = ScriptedApp()
+        fresh.restartWith(app)
+        try {
+            compose.waitUntil(10000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                fresh.shell.machines.value != null
+            }
+            assertEquals("not sent yet", fresh.drafts[key].text)
+        } finally {
+            fresh.onTerminate()
+        }
+    }
+
     private fun addManual() {
         tap("add")
         tag("save").assertIsNotEnabled()
@@ -704,9 +730,9 @@ class ShellTest : ShellFixture() {
         compose.waitUntil(10000) { runBlocking { shell.pins(entry) }.size == 1 }
         tag("remove").performScrollTo().performClick()
         tap("confirm")
-        compose.waitUntil(10000) { shell.machines.value!!.isEmpty() }
+        compose.waitUntil(10000) { runBlocking { shell.pins(entry) }.isEmpty() }
+        assertTrue(shell.machines.value!!.isEmpty())
         assertNull(app.engine.connections.get(entry.id))
-        assertTrue(runBlocking { shell.pins(entry) }.isEmpty())
         assertEquals("[]", app.noBackupFilesDir.resolve("machines.json").readText())
     }
 

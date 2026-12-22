@@ -18,10 +18,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { visualVariables } from "@whaleshark/protocol";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { maxHeldArchived } from "../sessions.ts";
 import { testPages } from "../test-sessions.ts";
-import { catalogueOf } from "../tools/find-tools.ts";
+import { listed } from "../tools/catalogue.ts";
+import { catalogueOf, findMatches } from "../tools/find-tools.ts";
 import { firstTools } from "../tools/first-tools.ts";
 import { projectId, setup, tick } from "../tools/test-secrets.ts";
 import { agentClosedText, stoppingText } from "../tools/calls.ts";
@@ -87,27 +89,47 @@ async function open(options: Partial<PageStorage> = {}) {
   return { ...context, folder, dataDir, session, pages, show, add, list, read, pageItems, files };
 }
 
-test("show_page is discoverable in messages, outside the core and usable between turns", async () => {
+test("show_page is in the core, says what a visual is for and is usable between turns", async () => {
   const catalogue = catalogueOf(firstTools());
   const entry = catalogue.entries.get("show_page")!;
-  expect(entry).toMatchObject({ area: "messages", core: false, needsTurn: false, askFirst: false });
+  expect(entry).toMatchObject({ area: "messages", core: true, needsTurn: false, askFirst: false });
   for (const phrase of [
-    "sandboxed",
-    "no network",
-    "inline",
+    "inside your reply, on desktop and phone",
+    "Scripts run on both",
+    "clickable prototype",
+    "design options side by side",
+    "Plain text is better",
+    "do not repeat it",
     "data:",
-    "Links in it do nothing",
-    "desktop only",
-    "without scripts",
-    "HTML and inline SVG",
-    "256 KiB",
-    "path",
+    "no network",
+    "links do nothing",
+    "no page background, outer margin or card",
+    "light and dark",
+    "340 to 760 px",
+    "44 px",
+    "never need hover",
+    "window height",
+    "Over 400 px",
+    "replace",
   ])
     expect(entry.description).toContain(phrase);
+  const named = entry.description.match(/--[a-z]+(?:-[a-z0-9]+)*/g);
+  const spelled = visualVariables.filter((name) => !/^--chart-[2-5]$/.test(name));
+  expect(named).toEqual(spelled);
+  const fields = listed(entry).inputSchema.properties as Record<string, { description: string }>;
+  expect(fields.html!.description).toContain("256 KiB");
+  expect(fields.path!.description).toContain("4 MiB");
   const h = await open();
   h.report({ type: "turn-ended", outcome: "done" });
   expect(await h.add()).toMatchObject({ title: input.title, size: 3, replaced: false });
 });
+
+test.each(["prototype", "chart", "mock-up", "diagram", "visual"])(
+  "show_page is the first tool found by %s",
+  (query) => {
+    expect(findMatches(query, firstTools()).names[0]).toBe("show_page");
+  },
+);
 
 test("the tool checks the exact byte, character and id bounds before writing", async () => {
   const paths: string[] = [];

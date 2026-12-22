@@ -1103,6 +1103,7 @@ sessions/data.ts <- worktrees/cleanup.ts
 sessions/issue-link.ts <- forge/Item.tsx
 sessions/issue-link.ts <- new-session/start.ts
 sessions/merged-archive.ts <- forge/source.ts
+sessions/merged-source.ts <- App.tsx
 sessions/merged-source.ts <- forge/Forge.dom.test.tsx
 sessions/merged-source.ts <- forge/Forge.tsx
 sessions/merged-source.ts <- forge/SessionPull.tsx
@@ -1284,6 +1285,7 @@ sessions/project-actions.ts <- composer/Composer.dom.test.tsx
 sessions/project-actions.ts <- composer/Dictation.dom.test.tsx
 sessions/project-actions.ts <- composer/Suggestions.tsx
 sessions/project-actions.ts <- composer/attachments.ts
+sessions/project-actions.ts <- composer/drafts.dom.test.tsx
 sessions/project-actions.ts <- composer/drafts.ts
 sessions/project-actions.ts <- composer/learning.test.ts
 sessions/project-actions.ts <- composer/recording.ts

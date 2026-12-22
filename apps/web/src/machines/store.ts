@@ -1,5 +1,5 @@
 import type { DesktopBrowser } from "../browser/desktop";
-import { forgetMachineDrafts } from "../composer/drafts";
+import { closeMachineDrafts, deleteMachineDrafts } from "../composer/drafts";
 import type { DesktopMachines, MachineSummary } from "./interface";
 
 export interface MachinesState {
@@ -24,7 +24,8 @@ export function createMachinesStore(desktop: DesktopMachines): MachinesStore {
     if (change.machines) {
       for (const { id, route, active } of state.machines) {
         const next = change.machines.find((row) => row.id === id);
-        if (!next || route !== next.route || (active && !next.active)) forgetMachineDrafts(id);
+        if (!next) deleteMachineDrafts(id);
+        else if (route !== next.route || (active && !next.active)) closeMachineDrafts(id);
       }
     }
     state = { ...state, ...change };

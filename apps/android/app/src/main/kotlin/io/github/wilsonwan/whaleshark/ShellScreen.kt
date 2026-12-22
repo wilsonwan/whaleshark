@@ -133,7 +133,7 @@ internal fun ShellScreen(shell: Shell) {
         window.isWindowFocused &&
             foreground == Lifecycle.State.RESUMED &&
             activity?.covers == 0 &&
-            source?.page == null &&
+            source?.visuals?.full == null &&
             bare()
     val screen =
         if (uncovered && currentMachine != null)
@@ -172,7 +172,7 @@ internal fun ShellScreen(shell: Shell) {
         machine.sessions?.let { sessions ->
             sessions.selected.value = id
             sessions.reads.open(id) {
-                sessions.page?.store?.session != id &&
+                sessions.visuals?.full == null &&
                     window.isWindowFocused &&
                     lifecycle.value == Lifecycle.State.RESUMED &&
                     activity?.covers == 0 &&
@@ -215,7 +215,7 @@ internal fun ShellScreen(shell: Shell) {
             if (!watch.opening.compareAndSet(request, null)) return@LaunchedEffect
             val target = request.target
             val machine = all.find { it.entry.id == target?.machine }
-            machine?.sessions?.closePage()
+            machine?.sessions?.visuals?.closeFull()
             selected = machine?.entry?.id
             session = null
             pending = target?.session.takeIf { machine != null }
@@ -362,7 +362,7 @@ internal fun ShellScreen(shell: Shell) {
                     }
                     val started = sessions?.newSession
                     LaunchedEffect(started, started?.destination, started?.pending, over) {
-                        if (over != null) sessions?.closePage()
+                        if (over != null) sessions?.visuals?.closeFull()
                         if (over != STARTING || started == null || machine?.sessions !== sessions)
                             return@LaunchedEffect
                         val destination = started.destination
@@ -392,7 +392,10 @@ internal fun ShellScreen(shell: Shell) {
                         it.entry.id == composingOn &&
                             (composing || it.sessions?.newSession?.draft?.empty == false)
                     }
-                    val starting = drafting ?: startingMachine(all, only, selected)
+                    val written = all.find {
+                        composingOn == null && it.entry.id == it.sessions?.drafts?.newestStart()
+                    }
+                    val starting = drafting ?: written ?: startingMachine(all, only, selected)
                     val showStart = wide && bare() && opened == null && pending == null
                     val form = starting?.sessions?.newSession.takeIf { composing || showStart }
                     if (form != null) {
