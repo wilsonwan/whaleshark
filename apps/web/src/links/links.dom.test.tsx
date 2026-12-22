@@ -59,19 +59,17 @@ test("several pull requests show as a list, with the top of a stack first and it
   expect(screen.queryByRole("button", { name: "Watch pull request #91" })).toBeNull();
 });
 
-test("the session list and the header show the count, and say it with the state in words", async () => {
+test("the session list shows the count and says it with the state in words", async () => {
   await start();
   const words = "4 pull requests, failed checks or conflicts";
-  expect(screen.getByRole("button", { name: "Show " + words }).textContent).toBe("4");
+  expect(screen.queryByRole("button", { name: "Show " + words })).toBeNull();
   const mark = within(screen.getByRole("list", { name: "Sessions" })).getByTitle(words);
   expect(mark.textContent).toBe("4");
   expect(mark.className).toContain("text-github-closed");
 });
 
-test("one pull request keeps its number, opens directly, and has the issues one press away", async () => {
+test("one pull request opens directly, and has the issues one press away", async () => {
   await start((links) => ({ ...links, pulls: links.pulls.slice(0, 1), stacks: [] }));
-  const chip = screen.getByRole("button", { name: /^Show pull request 100, open/ });
-  expect(chip.textContent).toBe("#100");
   expect(screen.queryByRole("list", { name: /^Pull requests/ })).toBeNull();
   await press(screen.getByRole("button", { name: "1 issue" }));
   expect(rows(await screen.findByRole("list", { name: "Issues, 1" }))).toHaveLength(1);
@@ -81,9 +79,8 @@ test("one pull request keeps its number, opens directly, and has the issues one 
   expect(screen.queryByRole("list", { name: /^Issues/ })).toBeNull();
 });
 
-test("an issue alone puts no icon in the session list or the header", async () => {
+test("an issue alone puts no icon in the session list", async () => {
   await start((links) => ({ ...none, issues: links.issues }));
-  expect(screen.queryByRole("button", { name: /^Show .*pull request/ })).toBeNull();
   const sessions = screen.getByRole("list", { name: "Sessions" });
   expect(sessions.querySelector("[data-icon=open]")).toBeNull();
   expect(sessions.textContent).not.toContain("#");

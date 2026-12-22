@@ -541,3 +541,8 @@ test("Duplicate makes a switched off copy named with (copy)", async () => {
     target: sample.target,
   });
 });
+test("the page's button lies in the header, beside its title", async () => {
+  await start();
+  const header = document.querySelector("[data-page-title]")!.closest("main > *")!;
+  expect(header.contains(button("New automation"))).toBe(true);
+});

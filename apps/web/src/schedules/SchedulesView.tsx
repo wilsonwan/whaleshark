@@ -10,6 +10,7 @@ import {
 } from "react";
 import { AgentMark } from "../agent-line/AgentMark";
 import { showView } from "../history/history";
+import { PageHeader } from "../shell/PageHeader";
 import { MachineRecovery, PageMachine } from "../machines/MachineChoice";
 import { useMachineName } from "../machines/name";
 import { useKnownAgent } from "../new-session/agents";
@@ -329,10 +330,11 @@ function OfflineRow({ row, value }: { row: Row; value: Detail | undefined }) {
 function Header({ children }: { children?: ReactNode }) {
   return (
     <>
-      <div className="flex min-h-8 flex-wrap items-center gap-2 px-2.5">
-        <PageMachine onChoose={(machine) => showView({ kind: "schedules", machine })} />
-        {children && <div className="ml-auto">{children}</div>}
-      </div>
+      <PageHeader
+        belongsTo={<PageMachine onChoose={(machine) => showView({ kind: "schedules", machine })} />}
+      >
+        {children}
+      </PageHeader>
       <div className="flex flex-col gap-2 px-2.5 empty:hidden">
         <MachineRecovery />
       </div>

@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { pullRequestLook } from "../sessions/PullRequestChip";
+import { pullRequestLook } from "../sessions/pull-request-look";
 import { sampleLinks } from "../sessions/sample-links";
 import { linkColors } from "../ui/github";
 import { attentionColor, linkInput, linkKey, pullFacts, type LinkCounts } from "./words";

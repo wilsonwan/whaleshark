@@ -16,7 +16,7 @@ import { repositoryKey } from "../forge/navigation";
 import { showView } from "../history/history";
 import { useSource } from "../sessions/data";
 import type { Session } from "../sessions/model";
-import { pullRequestIcons } from "../sessions/PullRequestChip";
+import { pullRequestIcons } from "../sessions/pull-request-look";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { linkColors } from "../ui/github";
