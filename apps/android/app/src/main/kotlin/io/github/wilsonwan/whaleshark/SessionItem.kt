@@ -1,12 +1,17 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -16,7 +21,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -26,17 +31,22 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
+import io.github.wilsonwan.whaleshark.protocol.SessionPull
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import io.github.wilsonwan.whaleshark.theme.rowCorner
 
 private const val STALE_ALPHA = 0.6f
 
@@ -54,16 +64,6 @@ internal data class HomeSource(
         get() = state as? MachineState.Connected
 }
 
-private fun SessionState.icon(): ImageVector? =
-    when (this) {
-        SessionState.NEEDS_YOU -> LineIcons.needsYou
-        SessionState.DONE -> LineIcons.circleCheck
-        SessionState.ERROR -> LineIcons.circleAlert
-        SessionState.STOPPED -> LineIcons.square
-        SessionState.WORKING -> LineIcons.circlePlay
-        SessionState.IDLE -> null
-    }
-
 /** The still mark of work under way, in place of a spinner. */
 @Composable
 internal fun RunningMark(modifier: Modifier = Modifier, size: Dp = 18.dp) =
@@ -73,11 +73,6 @@ internal fun RunningMark(modifier: Modifier = Modifier, size: Dp = 18.dp) =
         modifier.size(size),
         tint = LocalWhalesharkColors.current[ColorTokens.statusWorking],
     )
-
-@Composable
-internal fun StateMark(state: SessionState, color: Color) {
-    state.icon()?.let { Icon(it, contentDescription = null, Modifier.size(14.dp), tint = color) }
-}
 
 @Composable
 internal fun SessionItem(
@@ -97,10 +92,15 @@ internal fun SessionItem(
     val agent = row.agentName(machine?.agents)
     val background by
         animateColorAsState(
-            if (selected) colors.secondaryContainer else colors.secondaryContainer.copy(alpha = 0f),
+            if (selected) colors.surfaceBright else colors.surfaceBright.copy(alpha = 0f),
             tween(150),
         )
-    Surface(color = background) {
+    Surface(
+        Modifier.padding(horizontal = 8.dp),
+        RoundedCornerShape(rowCorner),
+        background,
+        colors.onSurface,
+    ) {
         var expanded by remember(machine, epoch, section, connection) { mutableStateOf(false) }
         val busy = machine?.rowActions?.busy(row.id) == true
         val watch =
@@ -126,7 +126,7 @@ internal fun SessionItem(
         }
         Row(
             Modifier.fillMaxWidth()
-                .heightIn(min = 60.dp)
+                .heightIn(min = 64.dp)
                 .testTag("session-${row.id}")
                 .focusRequester(focus)
                 .combinedClickable(
@@ -147,35 +147,12 @@ internal fun SessionItem(
                             )
                 }
                 .alpha(if (stale) STALE_ALPHA else 1f)
-                .padding(horizontal = 20.dp, vertical = 9.dp),
-            Arrangement.spacedBy(13.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (LocalSessionIcon.current.value == SessionIcon.PROJECT)
-                ProjectMark(
-                    machine,
-                    row.session.project,
-                    row.project,
-                    Modifier.padding(top = 3.dp),
-                )
-            else
-                Box(
-                    Modifier.padding(top = 3.dp).size(34.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AgentIcon(row.session.agent, size = 24.dp)
-                }
-            Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-                Headline(row, now)
-                Facts(row, source, showConnection, stale)
-                if (row.background != null)
-                    Text(
-                        remember(row.background) { revealHidden(row.background) },
-                        inlineContent = marks,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
+            Column(Modifier.weight(1f)) {
+                Headline(row, now, stale)
+                Sentence(row, source.name.takeIf { showConnection }, stale)
             }
         }
         if (expanded) {
@@ -190,80 +167,125 @@ internal fun SessionItem(
 }
 
 @Composable
-private fun Headline(row: SessionRow, now: Long) {
+private fun Headline(row: SessionRow, now: Long, stale: Boolean) {
     val colors = MaterialTheme.colorScheme
-    Row(Modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+    val calls = row.session.state == SessionState.NEEDS_YOU || row.session.unread
+    Row(verticalAlignment = Alignment.CenterVertically) {
         if (row.session.pinnedAt != null)
             Icon(
                 LineIcons.pin,
                 contentDescription = null,
-                Modifier.size(14.dp),
+                Modifier.padding(end = 6.dp).size(14.dp).testTag("row-pin"),
                 tint = colors.onSurfaceVariant,
             )
         Text(
             row.title,
             Modifier.weight(1f),
-            fontWeight = if (row.session.unread) FontWeight.SemiBold else FontWeight.Medium,
+            fontWeight = if (calls) FontWeight.Medium else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.bodyLarge,
         )
-        if (row.session.unread) Box(Modifier.size(8.dp).background(colors.primary, CircleShape))
-        Text(
+        row.linked
+            ?.takeUnless { it.issuesOnly }
+            ?.let { PullMark(it, Modifier.padding(start = 12.dp)) }
+        EndMark(
+            if (stale) RowMark.TIME else row.mark,
             ago(row.at, now),
-            color = colors.onSurfaceVariant,
-            style = MaterialTheme.typography.labelMedium,
+            Modifier.padding(start = 12.dp),
         )
     }
 }
 
+/** The pull requests of a session, on its row, with their count when there are several. */
 @Composable
-private fun Facts(row: SessionRow, source: HomeSource, showConnection: Boolean, stale: Boolean) {
-    val colors = MaterialTheme.colorScheme
-    val color =
-        if (stale) colors.onSurfaceVariant else LocalWhalesharkColors.current[row.status.color]
-    ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
-        Row(Modifier, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-            CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant) {
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    if (showConnection) {
-                        ConnectionIcon(source.icon)
-                        Spacer(Modifier.width(5.dp))
-                        Fact(source.name, Modifier.weight(1f, fill = false))
-                        Text(" · ")
-                    }
-                    Fact(row.project, Modifier.weight(1f, fill = false))
-                }
-            }
-            val waiting = !stale && row.session.state == SessionState.NEEDS_YOU
-            Row(
-                if (waiting)
-                    Modifier.background(
-                            LocalWhalesharkColors.current[ColorTokens.statusApprBadgeBg],
-                            CircleShape,
-                        )
-                        .padding(horizontal = 7.dp, vertical = 2.dp)
-                else Modifier,
-                Arrangement.spacedBy(5.dp),
-                Alignment.CenterVertically,
-            ) {
-                if (!stale) StateMark(row.session.state, color)
-                Text(
-                    if (stale) "Was: ${row.status.short}" else row.status.short,
-                    color = color,
-                    style =
-                        if (waiting) MaterialTheme.typography.labelMedium
-                        else LocalTextStyle.current,
-                    maxLines = 1,
-                )
-            }
-        }
+internal fun PullMark(linked: Linked, modifier: Modifier = Modifier) {
+    val tint = linked.tone.color()
+    Row(modifier, Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+        Icon(
+            linked.icon,
+            contentDescription = null,
+            Modifier.size(16.dp).testTag("row-pull"),
+            tint = tint,
+        )
+        if (linked.count > 1)
+            Text(
+                "${linked.count}",
+                Modifier.testTag("row-pulls"),
+                color = tint,
+                style = MaterialTheme.typography.bodySmall,
+            )
     }
 }
 
 @Composable
-private fun Fact(text: String, modifier: Modifier) =
-    Text(text, modifier, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun EndMark(mark: RowMark, time: String, modifier: Modifier) {
+    val colors = LocalWhalesharkColors.current
+    when (mark) {
+        RowMark.TIME ->
+            Text(
+                time,
+                modifier,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        RowMark.NEEDS_YOU -> Dot(colors[ColorTokens.highlightIcon], modifier.testTag("row-needs"))
+        RowMark.NEW -> Dot(colors[ColorTokens.statusWorking], modifier.testTag("row-new"))
+        RowMark.WORKING -> {
+            val pulse =
+                rememberInfiniteTransition("working")
+                    .animateFloat(
+                        PULSE_LOW,
+                        1f,
+                        infiniteRepeatable(tween(PULSE), RepeatMode.Reverse),
+                        "pulse",
+                    )
+            Dot(
+                colors[ColorTokens.statusWorking],
+                modifier.testTag("row-working").graphicsLayer { alpha = pulse.value },
+            )
+        }
+    }
+}
+
+private const val PULSE = 1100
+private const val PULSE_LOW = 0.35f
+
+@Composable
+private fun Dot(color: Color, modifier: Modifier) {
+    Box(modifier.size(14.dp).padding(2.5.dp).background(color, CircleShape))
+}
+
+@Composable
+private fun Sentence(row: SessionRow, connection: String?, stale: Boolean) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    val tokens = LocalWhalesharkColors.current
+    val color =
+        when {
+            stale -> quiet
+            row.session.state == SessionState.NEEDS_YOU -> tokens[ColorTokens.statusApprBadgeFg]
+            row.session.state == SessionState.ERROR -> tokens[ColorTokens.statusError]
+            else -> quiet
+        }
+    val text =
+        remember(row, connection, color) {
+            buildAnnotatedString {
+                append(listOfNotNull(connection, row.project).joinToString(" · "))
+                if (row.sentence != null) {
+                    append(" · ")
+                    withStyle(SpanStyle(color)) { append(revealHidden(row.sentence)) }
+                }
+            }
+        }
+    Text(
+        text,
+        color = quiet,
+        inlineContent = marks,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        style = MaterialTheme.typography.bodyMedium,
+    )
+}
 
 @Composable
 internal fun RowFailure(actions: RowActions?) {

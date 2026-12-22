@@ -86,6 +86,29 @@ internal fun EntityData.Session.status(): Status =
         }
     }
 
+/** What an older server, which sends no line, still tells about a session. */
+private fun EntityData.Session.sentence() =
+    when (state) {
+        SessionState.NEEDS_YOU ->
+            when (request?.kind) {
+                "approval" -> "Asks for an approval"
+                "question" -> "Has a question for you"
+                "trust" -> "Asks if you trust the project"
+                "secret" -> "Asks for a secret"
+                else -> "Needs you"
+            }
+        SessionState.ERROR -> "Failed"
+        else -> hold?.let { "In the background: ${it.reason}" }
+    }
+
+/** The one mark at the end of a row. */
+internal enum class RowMark {
+    NEEDS_YOU,
+    WORKING,
+    NEW,
+    TIME,
+}
+
 internal data class SessionRow(
     val id: String,
     val session: EntityData.Session,
@@ -106,11 +129,23 @@ internal data class SessionRow(
     val linked = session.linked()
     val background = session.hold?.let { "In the background: ${it.reason}" }
 
+    /** What goes on in the session, in one sentence, or null when there is nothing to say. */
+    val sentence = session.line?.text?.oneLine() ?: session.sentence()
+    val mark =
+        when {
+            session.state == SessionState.NEEDS_YOU -> RowMark.NEEDS_YOU
+            session.state == SessionState.WORKING -> RowMark.WORKING
+            session.unread -> RowMark.NEW
+            else -> RowMark.TIME
+        }
+
     fun agentName(agents: AgentList?) = agents?.name(session.agent) ?: session.agent
 
     fun label(agent: String, watch: String? = session.pullRequest?.watch?.state) =
         "$isolatedTitle, $project, $agent, ${status.words}" +
-            (linked?.takeUnless { it.issuesOnly }?.let { ", ${it.label}" } ?: "") +
+            (session.line?.let { ", ${revealHidden(it.text).text}" } ?: "") +
+            (linked?.takeUnless { it.issuesOnly || session.links == null }?.let { ", ${it.label}" }
+                ?: "") +
             (session.pullRequest
                 ?.takeIf { linked?.count == 1L }
                 ?.let {

@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 /** What the list and the header show of everything linked to a session. */
 internal data class Linked(val pulls: Long, val issues: Long, val state: LinkState?) {
@@ -10,6 +11,17 @@ internal data class Linked(val pulls: Long, val issues: Long, val state: LinkSta
 
     val count
         get() = if (issuesOnly) issues else pulls
+
+    val icon
+        get() = if (issuesOnly) LineIcons.circleDot else LineIcons.gitPullRequest
+
+    val tone
+        get() =
+            when (state.takeUnless { issuesOnly }) {
+                LinkState.FAILED -> LinkTone.FAILED
+                LinkState.ATTENTION -> LinkTone.WAITING
+                else -> LinkTone.QUIET
+            }
 
     /** What a screen reader says for the icon and its count. */
     val label: String
@@ -40,7 +52,7 @@ internal fun EntityData.Session.linked(): Linked? {
 private fun SessionPull.linkState() =
     when {
         state == "merged" || state == "closed" -> LinkState.DONE
-        checks == "failed" -> LinkState.FAILED
+        failed > 0 -> LinkState.FAILED
         checks == "pending" -> LinkState.RUNNING
         else -> LinkState.OPEN
     }

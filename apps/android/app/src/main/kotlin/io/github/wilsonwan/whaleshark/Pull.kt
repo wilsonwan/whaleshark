@@ -20,8 +20,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
@@ -39,6 +41,20 @@ private const val RING_ARC = 0.72f
 
 /** What a pull on the list of a page does. */
 internal class Refresh(val going: Boolean, val start: () -> Unit)
+
+/** The way to a [refresh] for a person who cannot pull. */
+internal fun Modifier.refreshes(refresh: Refresh?) =
+    if (refresh == null) this
+    else
+        semantics {
+            customActions =
+                listOf(
+                    CustomAccessibilityAction("Refresh") {
+                        refresh.start()
+                        true
+                    }
+                )
+        }
 
 /** How far the list of a page is pulled down, in pixels. */
 @Stable

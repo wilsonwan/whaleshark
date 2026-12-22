@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.protocol
 
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -61,7 +62,8 @@ sealed interface EntityData {
      * [created] and [lastActivity] are in milliseconds since the epoch. [mode] is an open string.
      * [suggestion] is the prompt the agent predicts the user sends next, sent only while the
      * session is idle. [pullRequest] is the main one of the linked pull requests. [links] is null
-     * when nothing is linked and when an older server sends none.
+     * when nothing is linked and when an older server sends none. [line] is
+     * null when an older server sends none.
      */
     data class Session(
         val project: String,
@@ -87,6 +89,7 @@ sealed interface EntityData {
         val ultracode: Boolean = false,
         val worktree: WorktreeState? = null,
         val suggestion: String? = null,
+        val line: SessionLine? = null,
     ) : EntityData {
         override val kind: String
             get() = "session"
@@ -154,6 +157,15 @@ enum class SessionState(val wire: String) {
 /** [kind] is an open set. [at] is in milliseconds since the epoch; [seq] is its timeline item's. */
 data class SessionRequest(val id: String, val kind: String, val at: Long, val seq: Long)
 
+enum class SessionLineKind(val wire: String) {
+    REQUEST("request"),
+    STEP("step"),
+    ANSWER("answer"),
+}
+
+/** One sentence about what goes on in a session. */
+data class SessionLine(val kind: SessionLineKind, val text: String)
+
 data class SessionContext(val used: Long, val limit: Long)
 
 data class SessionHold(val reason: String, val until: Long)
@@ -177,6 +189,7 @@ data class DirectoryChange(
 )
 
 private const val MAX_PROMPT_SUGGESTION_LENGTH = 2000
+private const val MAX_SESSION_LINE_LENGTH = 160
 
 internal val agentId = Regex("[a-z][a-z0-9]*")
 internal val requestId = Regex("[A-Za-z0-9-]{1,${ProtocolLimits.MAX_REQUEST_ID_LENGTH}}")
@@ -339,7 +352,17 @@ internal fun readSession(data: Fields): EntityData.Session {
             data.optional("suggestion") { value, path ->
                 readText(value, path, MAX_PROMPT_SUGGESTION_LENGTH)
             },
+        line = readSessionLine(data.json["line"]),
     )
+}
+
+/** Null for a line this version does not know. */
+private fun readSessionLine(value: JsonElement?): SessionLine? {
+    fun word(name: String) =
+        ((value as? JsonObject)?.get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content
+    val kind = SessionLineKind.entries.find { it.wire == word("kind") } ?: return null
+    val text = word("text")?.takeIf { it.length in 1..MAX_SESSION_LINE_LENGTH } ?: return null
+    return SessionLine(kind, text)
 }
 
 private fun readSessionRequest(value: JsonElement, path: String): SessionRequest {
