@@ -22,7 +22,7 @@ class ConnectionsPageTest : ShellFixture() {
         file().write(listOf(alpha, beta), alpha, mapOf(alpha.addresses.single() to app.offered))
         val current = shell
         runBlocking { current.load() }
-        awaitTag("filter")
+        awaitTag("search")
     }
 
     private fun openConnections() {
@@ -138,6 +138,7 @@ class ConnectionsPageTest : ShellFixture() {
         openBoth()
         tap("side-sheet-open")
         tap("settings-open")
+        tap("settings-search-open")
         tag("settings-search").performTextInput("ssh connect")
         tap("settings-connections")
         tag("side-sheet").assertDoesNotExist()
@@ -146,7 +147,9 @@ class ConnectionsPageTest : ShellFixture() {
         tap("open-a")
         tag("connection").assertIsDisplayed()
         tag("settings-connections").assertIsDisplayed().assertIsSelected()
-        tag("connection").onChildren().filterToOne(hasTestTag("back")).performClick()
+        compose
+            .onNode(hasTestTag("back") and hasAnyAncestor(hasTestTag("connection")))
+            .performClick()
         tag("connections").assertIsDisplayed()
     }
 

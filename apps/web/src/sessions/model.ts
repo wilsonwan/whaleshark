@@ -1,11 +1,12 @@
 import type {
   AgentVariable,
+  LinksSummary,
   SessionEntity,
   PullRequestSummary,
   SessionHold,
   WorktreeState,
 } from "@whaleshark/protocol";
-import type { ProjectTrust } from "../permissions/modes";
+import type { ProjectTrust } from "../permissions";
 import type { RequestSummary } from "../requests/model";
 
 /*
@@ -84,6 +85,8 @@ interface SessionFields {
   hold: SessionHold | null;
   worktree: { branch: string; state: WorktreeState } | null;
   pullRequest: PullRequestSummary | null;
+  /** Absent when its server keeps only one pull request for a session. */
+  links?: LinksSummary;
 }
 
 export type Session = SessionFields &

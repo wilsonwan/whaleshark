@@ -1,12 +1,16 @@
-import { forgetTarget, newMachine } from "../new-session/memory";
+import { forgetTarget, newMachine, returnToWritten } from "../new-session/memory";
 import { dropMachineUploads } from "../composer/drafts";
 import { currentView, getHistory, showView, subscribeHistory } from "../history/history";
 import { abandonStart } from "../new-session/start";
-import type { SessionSource } from "../sessions/data";
+import type { SessionSource } from "../sessions";
 
 export function keepConversations(source: SessionSource): () => void {
   if (source.forMachine) {
+    const written = () =>
+      returnToWritten((source.getState()?.machines ?? []).map((machine) => machine.id));
+    written();
     return source.subscribe((change) => {
+      written();
       for (const id of change.retired ?? []) {
         if (id === newMachine()) abandonStart();
         forgetTarget(id, !change.machines?.some((row) => row.id === id));

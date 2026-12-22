@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useState } from "react";
-import { useSource, useSourceState } from "../sessions/data";
-import type { Session } from "../sessions/model";
+import { useSource, useSourceState, type Session } from "../sessions";
 
 const FolderContext = createContext<string | null>(null);
 

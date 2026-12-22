@@ -126,7 +126,7 @@ class NewSessionTest {
         assertEquals(PermissionMode.FULL_ACCESS, mode())
         form.chooseMode(machine.choices().agent!!, PermissionMode.ASK)
         val old = machine.choices()
-        form.chooseAgent("two")
+        form.chooseModelOf("two", null)
         assertEquals(PermissionMode.AUTO, mode())
         form.chooseMode(old.agent!!, PermissionMode.ASK)
         assertEquals(PermissionMode.AUTO, mode())
@@ -136,7 +136,7 @@ class NewSessionTest {
         assertEquals("two", machine.choices().agent?.id)
         refresh(first, agentEntry("two", "signed-out"))
         assertEquals("one", machine.choices().agent?.id)
-        form.chooseAgent("two")
+        form.chooseModelOf("two", null)
         assertEquals("one", machine.choices().agent?.id)
         assertTrue(fake.calls.none { it.method.startsWith("sessions.") })
     }
@@ -188,7 +188,7 @@ class NewSessionTest {
         assertEquals("b", machine.choices().project?.id)
         form.open("a")
         assertEquals("a", machine.choices().project?.id)
-        form.chooseAgent("a")
+        form.chooseModelOf("a", null)
         val other = FakeMachine(backgroundScope, entries, agents = agents)
         other.connect()
         val second = owner(other)
@@ -583,7 +583,7 @@ class NewSessionTest {
         val fake = FakeMachine(backgroundScope)
         fake.connect()
         val machine = owner(fake)
-        val others = List(31) { DraftKey("other", "s$it") }
+        val others = List(MOST_DRAFTS - 1) { DraftKey("other", "s$it") }
         for (key in others) machine.drafts[key] = Draft("keep $key")
         machine.newSession.edit("transfer")
         fake.failNext("sessions.send", "internal", "failed")
@@ -604,10 +604,10 @@ class NewSessionTest {
         val machine = owner(fake)
         val gate = fake.hold("sessions.start")
         if (!loseReply) fake.failNext("sessions.start", "agent_unavailable", "unavailable")
-        repeat(31) { machine.drafts[DraftKey("other", "s$it")] = Draft("other") }
+        repeat(MOST_DRAFTS - 1) { machine.drafts[DraftKey("other", "s$it")] = Draft("other") }
         machine.tap()
         if (loseReply) testScheduler.runCurrent()
-        machine.drafts[DraftKey("other", "s31")] = Draft("new")
+        machine.drafts[DraftKey("other", "new")] = Draft("new")
         testScheduler.runCurrent()
         assertEquals(1, fake.params("sessions.start").size)
         if (loseReply) fake.drop()
@@ -617,8 +617,8 @@ class NewSessionTest {
         assertNotNull(machine.newSession.failure)
         assertEquals("first", machine.choices().draft.text)
         assertEquals("", machine.drafts[DraftKey("other", "s0")].text)
-        assertEquals("new", machine.drafts[DraftKey("other", "s31")].text)
-        machine.drafts[DraftKey("other", "s32")] = Draft("after")
+        assertEquals("new", machine.drafts[DraftKey("other", "new")].text)
+        machine.drafts[DraftKey("other", "after")] = Draft("after")
         assertEquals("", machine.choices().draft.text)
     }
 
@@ -635,7 +635,7 @@ class NewSessionTest {
         testScheduler.runCurrent()
         val composer = machine.composer!!
         composer.draft = Draft("existing")
-        repeat(32) { machine.drafts[DraftKey("other", "s$it")] = Draft("other") }
+        repeat(MOST_DRAFTS) { machine.drafts[DraftKey("other", "s$it")] = Draft("other") }
         gate.complete(Unit)
         testScheduler.runCurrent()
         assertEquals("existing", composer.draft.text)
@@ -656,7 +656,7 @@ class NewSessionTest {
         val machine = owner(replies)
         val form = machine.newSession
         for (choice in listOf("none", "agent", "mode")) {
-            form.chooseAgent("b")
+            form.chooseModelOf("b", null)
             replies.list = catalogue(a, agentEntry("b", "signed-out"))
             machine.agents.refresh(machine.connection!!)
             testScheduler.runCurrent()
@@ -669,7 +669,7 @@ class NewSessionTest {
             val cached = machine.choices().agent!!
             assertEquals("a", cached.id)
             when (choice) {
-                "agent" -> form.chooseAgent("a")
+                "agent" -> form.chooseModelOf("a", null)
                 "mode" -> form.chooseMode(cached, PermissionMode.ASK)
             }
             gate.complete(Unit)
@@ -692,7 +692,7 @@ class NewSessionTest {
     @Test
     fun aFullStoreWithEveryStartPendingReusesOnlyReleasedSlots() {
         val drafts = Drafts()
-        val keys = List(32) { DraftKey("machine$it", null) }
+        val keys = List(MOST_DRAFTS) { DraftKey("machine$it", null) }
         val starts = keys.map {
             drafts[it] = Draft("first")
             drafts.Start(it)
@@ -750,10 +750,34 @@ class NewSessionTest {
         val machine = owner(fake)
         assertEquals("two", machine.choices().agent?.id)
         assertEquals(ModelChoice("big", "high"), machine.choices().choice)
-        machine.newSession.chooseAgent("one")
+        machine.newSession.chooseModelOf("one", null)
         machine.tap()
         machine.newSession.open(null)
         testScheduler.runCurrent()
         assertEquals("one", machine.choices().agent?.id)
+    }
+
+    @Test
+    fun aNewSessionStartsWithTheModelSavedForItsAgentWhileItIsOffered() = runTest {
+        val saved = buildJsonObject { putJsonObject("fake") { put("startWith", "b") } }
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), FakeMachine.settings("agentPreferences" to saved)),
+                agents = catalogue(capable("fake", "models")),
+            )
+        fake.models["fake"] = fullList
+        fake.connect()
+        val machine = owner(fake)
+        assertEquals(ModelChoice("b"), machine.choices().choice)
+        machine.newSession.close()
+        fake.models["fake"] = listing(model("a", default = true))
+        fake.drop()
+        fake.connect()
+        testScheduler.runCurrent()
+        machine.newSession.open(null)
+        testScheduler.runCurrent()
+        assertEquals(ModelChoice(), machine.choices().choice)
+        assertFalse(machine.newSession.unavailable)
     }
 }

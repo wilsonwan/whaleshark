@@ -8,13 +8,9 @@ import {
 } from "lucide-react";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import { states } from "../sessions/SessionRow";
-import type { Project } from "../sessions/model";
+import { type Project, useSessionReference, openSession, agoText, displayTitle } from "../sessions";
 import { useState, type KeyboardEvent, type Ref } from "react";
 import type { ForgeIssueSummary, ForgePullRequestSummary } from "@whaleshark/protocol";
-import { useSessionReference } from "../sessions/data";
-import { openSession } from "../sessions/open";
-import { agoText } from "../sessions/time";
-import { displayTitle } from "../sessions/title";
 import { linkColors } from "../ui/github";
 import { Revealed } from "../ui/Revealed";
 import { date, resultTone, RowIcon } from "./Rows";
@@ -106,7 +102,7 @@ function Tags({ row }: { row: ForgeIssueSummary | Pull }) {
       {row.labels.map((label) => (
         <span
           key={label.name}
-          className="max-w-40 truncate rounded-sm bg-surface-2 px-1.25 text-meta"
+          className="max-w-40 truncate rounded-mark bg-fill-strong px-1.25 text-meta"
           title={label.description ?? undefined}
         >
           <Revealed controls text={label.name} />
@@ -378,7 +374,7 @@ function RowSession({ id }: { id: string }) {
       disabled={!session}
       title={session ? "Session: " + title : "Session not available here"}
       className={
-        "grid size-7 shrink-0 place-items-center rounded-md hover:bg-hover disabled:opacity-50 " +
+        "grid size-7 shrink-0 place-items-center rounded-row hover:bg-hover disabled:opacity-50 " +
         linkColors.open
       }
       onClick={() => {

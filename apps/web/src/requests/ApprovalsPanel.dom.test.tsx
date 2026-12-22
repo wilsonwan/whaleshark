@@ -1,16 +1,15 @@
 import { placeNative } from "../shell/place-native";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, test, vi } from "vite-plus/test";
-import type { FileChange } from "../diff/model";
+import { describe, expect, test, vi, onTestFinished } from "vite-plus/test";
+import type { FileChange } from "../diff";
 import { currentView, getHistory, goBack, showView } from "../history/history";
 import { toggleSidebar } from "../layout/layout";
 import { createMockSource, type MockOptions } from "../sessions/mock";
-import type { Session } from "../sessions/model";
+import type { Session, Outcome } from "../sessions";
 import { errorCode } from "@whaleshark/protocol";
 import { renderApp } from "../test/app";
 import { approvalRequest, questionRequest, secretRequest, trustRequest } from "../test/requests";
 import { minute, needing, openItem, project, session, T0 } from "../test/sessions";
-import type { Outcome } from "../sessions/project-actions";
 import { approvalChoices, requestClosedText, type Request } from "./model";
 
 const quietAgent: MockOptions = { agent: { reply: () => [], followUp: () => [] } };
@@ -141,9 +140,9 @@ describe("an approval", () => {
     expect(region.querySelector("pre")?.textContent).toBe(command);
     expect(buttonNames(region)).toEqual(["Deny", "Approve once", "Approve for session"]);
     const approve = within(region).getByRole("button", { name: "Approve once" });
-    expect(approve.className).toContain("bg-btn-primary");
+    expect(approve.className).toContain("bg-accent");
     expect(within(region).getByRole("button", { name: "Deny" }).className).not.toContain(
-      "bg-btn-primary",
+      "bg-accent",
     );
     await user.click(within(region).getByRole("button", { name: "Approve for session" }));
     expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "approval", choice: "always" });
@@ -228,7 +227,7 @@ describe("hidden characters", () => {
       ).toBeTruthy();
       expect(buttonNames(trustRegion)).toEqual(["Trust", "Don't trust"]);
       const trustButton = within(trustRegion).getByRole("button", { name: "Trust" });
-      expect(trustButton.className).toContain("bg-btn-primary");
+      expect(trustButton.className).toContain("bg-accent");
       await trust.user.click(trustButton);
       expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "trust", trusted: true });
       cleanup();
@@ -319,7 +318,9 @@ describe("a secret", () => {
     }
   });
 
-  test("Provide clears and masks before sending and waits for the directory", async () => {
+  test("Provide clears and masks before sending, waits for the directory, and never stores the value", async () => {
+    const writes = vi.spyOn(Storage.prototype, "setItem");
+    onTestFinished(() => writes.mockRestore());
     const { source, user } = start([asking(secretRequest()), session("b")]);
     await open();
     const input = field();
@@ -363,6 +364,7 @@ describe("a secret", () => {
     expect(field().disabled).toBe(true);
     await user.click(button("Decline"));
     expect(answer.mock.calls.length).toBe(1);
+    expect(JSON.stringify([writes.mock.calls, localStorage])).not.toContain(invented);
     ask(source, asking(secretRequest("r2")));
     await waitFor(() => expect(field().disabled).toBe(false));
     cleared(field());

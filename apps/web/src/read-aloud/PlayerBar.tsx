@@ -1,8 +1,9 @@
 import { Pause, Play, Square, X } from "lucide-react";
 import { IconButton } from "../ui/IconButton";
 import { Select } from "../ui/Select";
-import { changeChoice, speeds } from "./choice";
+import { speeds } from "./choice";
 import { usePlayerState, useReadAloud } from "./context";
+import { writeSavedSetting } from "../saved-settings/store";
 
 export const speedLabel = (speed: number) => `${speed}×`;
 const speedItems = speeds.map((speed) => ({ value: String(speed), label: speedLabel(speed) }));
@@ -31,7 +32,7 @@ export function PlayerBar({ session }: { session: string }) {
     <div
       role="group"
       aria-label="Reading aloud"
-      className="mb-1.5 flex items-center gap-1.5 rounded-lg border border-line bg-elevated px-1.5 py-1"
+      className="mb-1.5 flex items-center gap-1.5 rounded-card bg-fill px-1.5 py-1"
     >
       <IconButton
         label={paused ? "Play" : "Pause"}
@@ -53,7 +54,7 @@ export function PlayerBar({ session }: { session: string }) {
           aria-valuemin={0}
           aria-valuemax={state.units}
           aria-valuenow={state.unit}
-          className="h-1 overflow-hidden rounded-full bg-surface-2"
+          className="h-1 overflow-hidden rounded-full bg-fill-strong"
         >
           <div
             className="h-full rounded-full bg-accent motion-safe:transition-[width] motion-safe:duration-300"
@@ -68,7 +69,7 @@ export function PlayerBar({ session }: { session: string }) {
           value={String(state.speed)}
           onValueChange={(value) => {
             player.setSpeed(Number(value));
-            changeChoice({ speed: Number(value) });
+            writeSavedSetting("readAloud.speed", Number(value));
           }}
         />
       </div>

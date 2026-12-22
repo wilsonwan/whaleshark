@@ -1,6 +1,6 @@
 import { iconTypes, type Params } from "@whaleshark/protocol";
 import type { RequestOutcome } from "../desktop/server";
-import type { ConnectionStatus } from "../sessions/data";
+import type { ConnectionStatus } from "../sessions";
 
 export const maxIconRequests = 4;
 

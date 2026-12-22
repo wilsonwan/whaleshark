@@ -11,7 +11,7 @@ import {
   type PullRequestState,
 } from "./publish";
 import { errorCode } from "@whaleshark/protocol";
-import type { Failure, Outcome } from "../sessions/project-actions";
+import type { Failure, Outcome } from "../sessions";
 import { getCommitDraft, setCommitDraft } from "./drafts";
 import {
   commitAvailability,

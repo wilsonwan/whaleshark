@@ -1,12 +1,11 @@
 import { act, render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { onTestFinished } from "vite-plus/test";
-import { ConnectionNotice } from "../connection/ConnectionNotice";
-import { SetupProvider } from "../connection/ServerSetup";
+import { ConnectionNotice, SetupProvider } from "../connection";
 import type { Desktop } from "../desktop/desktop";
 import { MachinesProvider } from "../machines/context";
 import { createMachinesStore } from "../machines/store";
-import { SourceProvider, type SessionSource } from "../sessions/data";
+import { SourceProvider, type SessionSource } from "../sessions";
 import { SettingsWindow } from "../settings/SettingsWindow";
 import { openSettings, resetOverlays } from "../shell/overlays";
 import { TooltipProvider } from "../ui/Tooltip";

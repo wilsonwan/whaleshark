@@ -1,7 +1,6 @@
 import { maxSessionQueue } from "@whaleshark/protocol";
 import { useEffect, useState } from "react";
-import { useSource, type QueueEntry } from "../sessions/data";
-import type { Session } from "../sessions/model";
+import { useSource, type QueueEntry, type Session } from "../sessions";
 
 export interface Queue {
   entries: readonly QueueEntry[];

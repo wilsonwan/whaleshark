@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { commandById } from "../commands/registry";
-import type { Agent, Model } from "../sessions/data";
+import { type Agent, type Model, failed, ok, type Outcome } from "../sessions";
 import {
   agentWith,
   allCapabilities,
@@ -19,14 +19,13 @@ import {
   closePicker,
   effort,
   effortSlider,
-  modeButton,
+  shownMode,
   modelRows,
   openPicker,
   picker,
   pickerName,
 } from "../test/composer-picker";
 import { needing, session, T0 } from "../test/sessions";
-import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { listAgents } from "../new-session/agents";
 import { contextLevel, contextPercent, ringShare } from "./context";
 
@@ -572,9 +571,9 @@ describe("switching agent", () => {
     expect(source.switchAgent).toHaveBeenCalledExactlyOnceWith("a", "opal");
     expect(source.send).not.toHaveBeenCalled();
     expect(text.value).toBe("keep me");
-    expect(pickerName()).toBe("Agent and model, Opal Pearl");
+    expect(pickerName()).toBe("Agent and model, Opal Pearl, Accept edits");
     await openPicker(user);
-    expect(modeButton()!.title).toBe("Accept edits");
+    expect(shownMode()).toBe("Accept edits");
     expect(modelRows()).toEqual([{ text: "Pearl Default", chosen: true, disabled: false }]);
     expect(effortSlider()!.getAttribute("aria-valuetext")).toBe("Not set");
     await closePicker(user);

@@ -40,10 +40,10 @@ class ComposerTest : ConversationFixture() {
         tag("model").assertDoesNotExist()
         val field = message.getUnclippedBoundsInRoot()
         val control = mic.assertIsDisplayed().getUnclippedBoundsInRoot()
-        val arrow = send.getUnclippedBoundsInRoot()
-        assertEquals(field.bottom - 4.dp, control.bottom)
-        assertEquals(arrow.left, control.right)
-        assertEquals(arrow.top, control.top)
+        val plus = tag("attach").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertEquals(plus.top, control.top)
+        assertTrue(plus.left < field.left && field.right < control.right)
+        send.assertDoesNotExist()
         message.performClick().assertIsFocused()
         tag("model").assertIsDisplayed()
         assertTrue(mic.getUnclippedBoundsInRoot().top >= message.getUnclippedBoundsInRoot().bottom)
@@ -70,6 +70,8 @@ class ComposerTest : ConversationFixture() {
     @Test
     fun stopRemainsAvailableUntilAModeChangeReplies() = runTest {
         val machine = open(0) { play("s", Turn.QUESTION) }
+        settle()
+        compose.collapseRequest()
         val gate = machine.hold("sessions.setMode")
         message.performClick()
         tag("model").performClick()
@@ -77,7 +79,7 @@ class ComposerTest : ConversationFixture() {
         tag("sheet-mode-auto").performClick()
         settle()
         tag("sheet-mode").assertIsNotEnabled()
-        compose.dismissSheet("Agent and model")
+        compose.dismissSheet("Model")
         stop.assertIsEnabled().performClick()
         settle()
         assertEquals(1, machine.params("sessions.stop").size)
@@ -131,17 +133,9 @@ class ComposerTest : ConversationFixture() {
     fun multilineSendAndOfflineEditsKeepTheReadersPlace() = runTest {
         val machine = open(40)
         await(hasText("message 40"))
-        send
-            .assertIsNotEnabled()
-            .assertHeightIsAtLeast(48.dp)
-            .assert(
-                SemanticsMatcher.expectValue(
-                    SemanticsProperties.StateDescription,
-                    "Enter a message.",
-                )
-            )
+        send.assertDoesNotExist()
         message.performTextReplacement("  \n")
-        send.assertIsNotEnabled()
+        send.assertDoesNotExist()
         val one = message.getUnclippedBoundsInRoot().let { it.bottom - it.top }
         val long = (1..30).joinToString("\n")
         message.performTextReplacement(long)
@@ -154,6 +148,7 @@ class ComposerTest : ConversationFixture() {
         tag("jump-latest").assertDoesNotExist()
         timeline.performScrollToKey("u5")
         message.performTextReplacement("send this")
+        send.assertIsEnabled().assertHeightIsAtLeast(48.dp)
         message.performTextReplacement("🦈".repeat(ProtocolLimits.MAX_MESSAGE_LENGTH + 1))
         message.assertTextContains("send this")
         text("Messages are limited to 100,000 characters. You entered 100,001.").assertExists()
@@ -225,9 +220,15 @@ class ComposerTest : ConversationFixture() {
                         composer.input,
                         androidx.compose.ui.Modifier,
                         true,
-                        "Message the agent",
+                        "Message",
                     )
-                    DraftField(Draft("private answer"), "Your answer", "answer") {}
+                    WrittenAnswer(
+                        Draft("private answer"),
+                        "Your answer",
+                        "answer",
+                        "Which one?",
+                        true,
+                    ) {}
                 }
             }
         }
@@ -253,7 +254,7 @@ class ComposerTest : ConversationFixture() {
         settle()
         tag("model").performClick()
         val control = tag("sheet-mode")
-        fun shows(mode: String) = control.assertContentDescriptionEquals("Permission mode: $mode")
+        fun shows(mode: String) = control.assertTextEquals("Permissions", mode)
         shows("future")
         control.performClick()
         compose
@@ -326,6 +327,7 @@ class ComposerTest : ConversationFixture() {
         compose.onNodeWithText("In the background:", substring = true).assertDoesNotExist()
         machine.play("s", Turn.QUESTION)
         settle()
+        compose.collapseRequest()
         stop.performClick()
         settle()
         tag("request").assertDoesNotExist()

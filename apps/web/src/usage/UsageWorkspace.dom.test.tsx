@@ -9,7 +9,7 @@ import { duration, resetTime } from "./LimitStop";
 import { createMockSource, sampleAgents } from "../sessions/mock";
 import { renderApp } from "../test/app";
 import { project, session, T0, useFakeClock, hour, day } from "../test/sessions";
-import { ok } from "../sessions/project-actions";
+import { ok } from "../sessions";
 import { restoreRealTimers } from "../test/timers";
 
 test("Usage hides the account until requested, requires reset confirmation, separates history from limits and totals the cost", async () => {

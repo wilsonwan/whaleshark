@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { AgentModels } from "./agent-models.ts";
 import { existsSync, statSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -25,6 +26,7 @@ function setup(scenario = "normal", version = "2.5.1") {
   const events: AdapterEvent[] = [];
   const logs: string[] = [];
   const options: AdapterOpenOptions = {
+    clean: plainText,
     folder,
     sessionId: "test",
     env: { HOME: home },
@@ -73,7 +75,11 @@ test.each([
   ["normal", "2.5.0", "outdated", "2.5.0 is older than 2.5.1"],
 ])("checks %s %s and refuses to open it", async (scenario, version, state, message) => {
   const { adapter, options, logs } = setup(scenario, version);
-  const result = await adapter.check({ env: options.env, signal: new AbortController().signal });
+  const result = await adapter.check({
+    clean: plainText,
+    env: options.env,
+    signal: new AbortController().signal,
+  });
   expect(result).toMatchObject({
     state,
     version: state === "outdated" ? version : null,
@@ -118,7 +124,11 @@ test("discards a greeting over 4096 bytes and accepts the next address", async (
     expect(await session.setMode("full-access")).toEqual({ outcome: "switched" });
     expect(await session.setModel(null, null)).toMatchObject({ outcome: "switched" });
     expect(
-      await adapter.listModels({ env: options.env, signal: new AbortController().signal }),
+      await adapter.listModels({
+        clean: plainText,
+        env: options.env,
+        signal: new AbortController().signal,
+      }),
     ).toHaveLength(2);
   } finally {
     await session.close();

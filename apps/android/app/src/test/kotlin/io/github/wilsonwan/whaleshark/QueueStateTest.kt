@@ -343,7 +343,7 @@ class QueueStateTest {
             }
         }
         controls.draft = Draft()
-        val others = List(32) { DraftKey("elsewhere", "s$it") }
+        val others = List(MOST_DRAFTS) { DraftKey("elsewhere", "s$it") }
         for (key in others) machine.drafts[key] = Draft("keep")
         act(QueueAction.EDIT)
         act(QueueAction.SEND_NOW)

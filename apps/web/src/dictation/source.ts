@@ -8,7 +8,7 @@ import {
 } from "react";
 import { CloudActionsContext, useCloudRequests } from "./cloud-actions";
 import type { Microphone } from "./microphone";
-import type { Outcome } from "../sessions/project-actions";
+import type { Outcome } from "../sessions";
 
 export type MachineDictation = DictationState;
 

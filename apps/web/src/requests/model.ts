@@ -1,6 +1,5 @@
-import { placed, type Hunk } from "../diff/model";
+import { placed, type Hunk, type FileChange } from "../diff";
 import { lineChanges } from "../git/line-diff";
-import type { FileChange } from "../diff/model";
 
 export const requestKinds = ["approval", "question", "secret", "trust"] as const;
 export type RequestKind = (typeof requestKinds)[number];

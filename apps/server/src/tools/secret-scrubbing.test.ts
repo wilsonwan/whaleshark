@@ -1,6 +1,7 @@
 import {
   maxHoldReasonLength,
   maxItemBytes,
+  maxPlanStepLength,
   sessionHoldSchema,
   timelineItemSchema,
 } from "@whaleshark/protocol";
@@ -8,7 +9,7 @@ import { describe, expect, test } from "vite-plus/test";
 import { secretMark } from "../given-secrets.ts";
 import { quote } from "../log.ts";
 import { maxUncutEntryBytes } from "../raw-log.ts";
-import { idleCloseMs } from "../sessions.ts";
+import { idleCloseMs, modeSwitchMs } from "../sessions.ts";
 import { batchMs } from "../timeline.ts";
 import { given, projectId, setup, tick, type Context } from "./test-secrets.ts";
 
@@ -50,6 +51,69 @@ function held(context: Context, id: string): string {
 function expectNoValue(text: string): void {
   for (const form of [given, jsonForm, quoteForm]) expect(text).not.toContain(form);
 }
+
+describe("a log line the server cuts", () => {
+  const spread = "first-4c1f9e\nsecond-8b2d7a";
+  const cases = [
+    ["a value past the cut", (length: number) => "x".repeat(length - 8) + given],
+    ["a value with a line break", () => `It said ${spread}`],
+  ] as const;
+
+  test.each(cases)("a refused mode is logged without %s", async (_name, text) => {
+    const context = setup();
+    const id = await context.started();
+    await giving(context, id, given);
+    await giving(context, id, spread);
+    context.report({ type: "mode-refused", mode: "auto", text: text(200) });
+    const line = context.logs.find((each) => each.startsWith("Stopped offering"));
+    expect(line).toMatch(/x{20}|It said \[secret\]/);
+    expect(line).not.toMatch(/tok|first-|second-/);
+  });
+
+  test.each(cases)("a switch that fails late is logged without %s", async (_name, text) => {
+    const context = setup();
+    const id = await context.started();
+    await giving(context, id, given);
+    await giving(context, id, spread);
+    context.manual.switches = true;
+    const switching = expect(
+      context.sessions.setMode({ session: id, mode: "ask" }),
+    ).rejects.toThrow("did not switch");
+    context.clock.advance(modeSwitchMs);
+    await switching;
+    context.report({ type: "exited", code: 1, signal: null });
+    context.pending[0]!.reject(new Error(text(256)));
+    await tick();
+    const line = context.logs.find((each) => each.startsWith("The late mode switch"));
+    expect(line).toMatch(/x{20}|It said \[secret\]/);
+    expect(line).not.toMatch(/tok|first-|second-/);
+  });
+
+  test("a dropped event is logged with a value replaced", async () => {
+    const context = setup();
+    const id = await context.started();
+    await giving(context, id, given);
+    context.last().options.drop(`an event ${given}`);
+    expect(context.logs.at(-1)).toBe(`Dropped an event of session ${id}: an event ${secretMark}`);
+  });
+});
+
+test("the label and the reason of a second request are cleaned before they are put on one line", async () => {
+  const context = setup();
+  const id = await context.started();
+  await giving(context, id, "first-4c1f9e\nsecond-8b2d7a");
+  const asking = await context.ask(id, {
+    label: "Use first-4c1f9e\nsecond-8b2d7a\nhere",
+    reason: "As first-4c1f9e\nsecond-8b2d7a",
+  });
+  expect(context.requests(id).at(-1)?.details).toMatchObject({
+    kind: "secret",
+    label: "Use [secret] here",
+    reason: "As [secret]",
+  });
+  context.answer(id, context.openRequest(id), { kind: "secret", value: null });
+  await asking.result;
+});
 
 describe("a given value", () => {
   test("is replaced in a message, a tool's output, a raw log line and a log line, in each form", async () => {
@@ -206,6 +270,15 @@ describe("the hold's reason", () => {
     expect(JSON.stringify(context.directory.get("session", id))).not.toContain(given);
   });
 
+  test("is scrubbed before it is put on one line", async () => {
+    const context = setup();
+    const id = await context.started();
+    await giving(context, id, "first\nsecond");
+    const args = { reason: "build\tfirst\nsecond", minutes: 1 };
+    await context.call(id, "keep_working", args).result;
+    expect(context.data(id)?.hold?.reason).toBe(`build ${secretMark}`);
+  });
+
   test("is cut to its length once the mark makes it longer", async () => {
     const context = setup();
     const id = await context.started();
@@ -218,6 +291,126 @@ describe("the hold's reason", () => {
     expect(sessionHoldSchema.safeParse(hold).success).toBe(true);
     expect(Array.from(hold?.reason ?? "")).toHaveLength(maxHoldReasonLength);
     expect(hold?.reason).not.toContain("xyzw");
+  });
+});
+
+describe("the plan", () => {
+  const plan = (...texts: string[]) => ({
+    type: "plan" as const,
+    steps: texts.map((text) => ({ text, state: "doing" as const })),
+  });
+
+  test("holds each step cleaned, in the store and in the directory", async () => {
+    const context = setup();
+    const id = await context.started();
+    await giving(context, id, given);
+    context.report(plan(`Log in with ${given}`, `Send {"token":"${jsonForm}"}`, "Read the code"));
+    expect(context.data(id)?.plan?.map((step) => step.text)).toEqual([
+      `Log in with ${secretMark}`,
+      `Send {"token":"${secretMark}"}`,
+      "Read the code",
+    ]);
+    expectNoValue(held(context, id));
+    expectNoValue(JSON.stringify(context.data(id)));
+  });
+
+  test("is cleaned before a step is cut and put on one line", async () => {
+    const context = setup();
+    const id = await context.started();
+    await giving(context, id, "first-line\nsecond-line");
+    for (let before = maxPlanStepLength - 24; before <= maxPlanStepLength; before++) {
+      const text = "x".repeat(before);
+      context.report(plan(`${text}first-line\nsecond-line and more`));
+      const step = context.data(id)?.plan?.[0]?.text ?? "";
+      expect(Array.from(step).length).toBeLessThanOrEqual(maxPlanStepLength);
+      expect(`${text}${secretMark} and more`.startsWith(step.replace(/…$/u, ""))).toBe(true);
+    }
+    expect(context.dump()).not.toContain("xf");
+  });
+
+  test("does not change when only the value in it does", async () => {
+    const context = setup();
+    const id = await context.started();
+    await giving(context, id, given);
+    await giving(context, id, "another-value");
+    context.report(plan(`Use ${given}`));
+    const { seq } = context.directory;
+    context.report(plan("Use another-value"));
+    expect(context.directory.seq).toBe(seq);
+    context.report(plan("Use nothing"));
+    expect(context.directory.seq).toBeGreaterThan(seq);
+  });
+
+  test("without a value stays as reported", async () => {
+    const context = setup();
+    const id = await context.started();
+    const texts = ["Read the code", `Use ${given}`, "x".repeat(maxPlanStepLength)];
+    context.report(plan(...texts));
+    expect(context.data(id)?.plan?.map((step) => step.text)).toEqual(texts);
+    await giving(context, id, "another-value");
+    context.report(plan("Read the code", "Fix the bug"));
+    expect(context.data(id)?.plan).toEqual(plan("Read the code", "Fix the bug").steps);
+  });
+});
+
+describe("the suggested next message", () => {
+  const suggest = (text: string) => ({ type: "prompt-suggestion" as const, text });
+
+  test("is not shown when it holds a value, in the turn or after it", async () => {
+    const context = setup({ promptSuggestions: true });
+    const id = await context.started();
+    await giving(context, id, given);
+    context.report(suggest(`Publish with ${given}`));
+    context.report({ type: "turn-ended", outcome: "done" });
+    expect(context.data(id)?.suggestion).toBeUndefined();
+    context.report(suggest("Run the tests"));
+    expect(context.data(id)?.suggestion).toBe("Run the tests");
+    context.report(suggest(`Publish with ${quoteForm}`));
+    expect(context.data(id)?.suggestion).toBeUndefined();
+  });
+});
+
+describe("the commands an agent lists", () => {
+  test("are cleaned, also where the adapter cut a description", async () => {
+    const context = setup({ capabilities: { commands: true } });
+    const id = await context.started();
+    await giving(context, id, given);
+    context.report({
+      type: "commands",
+      commands: [
+        { name: "publish", description: `Uses ${given}`, hint: `<${given}>` },
+        { name: "check", description: `Uses ${given.slice(0, 8)}…`, hint: null },
+      ],
+    });
+    expect(context.sessions.commands({ session: id }).commands).toEqual([
+      { name: "publish", description: `Uses ${secretMark}`, hint: `<${secretMark}>` },
+      { name: "check", description: "Uses …", hint: null },
+    ]);
+  });
+});
+
+describe("the text of a failure", () => {
+  test.each(["refused", "failed"] as const)("is cleaned when a mode is %s", async (outcome) => {
+    const context = setup();
+    const id = await context.started();
+    await giving(context, id, given);
+    context.manual.switches = true;
+    const switching = context.sessions.setMode({ session: id, mode: "ask" });
+    await tick();
+    context.pending[0]?.settle({ outcome, text: `No mode for ${given}` });
+    await expect(switching).rejects.toThrow(`No mode for ${secretMark}`);
+  });
+
+  test("is cleaned when the agent does not open", async () => {
+    const context = setup({ variables: () => ({ env: { TOKEN: given }, secrets: [given] }) });
+    context.failures.open = new Error(`Cannot start with ${given}`);
+    const id = await context.started();
+    await tick();
+    expect(context.items(id).at(-1)).toMatchObject({
+      kind: "turn-end",
+      error: `Cannot start with ${secretMark}`,
+    });
+    expectNoValue(held(context, id));
   });
 });
 

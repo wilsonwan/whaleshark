@@ -19,12 +19,17 @@ internal fun capable(id: String = "fake", vararg capabilities: String) =
         }
     }
 
-internal fun model(id: String, vararg levels: String, default: Boolean = false) = buildJsonObject {
+internal fun model(
+    id: String,
+    vararg levels: String,
+    default: Boolean = false,
+    level: String? = null,
+) = buildJsonObject {
     put("id", id)
     put("name", "Name $id")
     put("description", JsonNull)
     put("default", default)
-    put("defaultThinkingLevel", JsonNull)
+    put("defaultThinkingLevel", level)
     putJsonArray("thinkingLevels") {
         for (level in levels) addJsonObject {
             put("id", level)
@@ -120,9 +125,9 @@ class ModelStateTest {
         )
         val previous = connection
         val wait = fake.hold("agents.models")
-        form.chooseAgent("next")
+        form.chooseModelOf("next", null)
         testScheduler.runCurrent()
-        form.chooseAgent("none")
+        form.chooseModelOf("none", null)
         wait.complete(Unit)
         testScheduler.runCurrent()
         assertNull(owner.models.current(connection, "next"))
@@ -200,6 +205,57 @@ class ModelStateTest {
         controls.changeModel(connection, session, ModelChoice("b"))
         testScheduler.runCurrent()
         assertTrue(fake.params("sessions.setModel").isEmpty())
+    }
+
+    @Test
+    fun aSwitchSetsAModelThatIsNotTheAgentsDefault() = runTest {
+        open { models["next"] = listing(model("d", default = true), model("e")) }
+        owner.models.readAlso(setOf("next"))
+        testScheduler.runCurrent()
+        suspend fun back() = fake.change(conversation())
+        controls.switchAgent(connection, "fake", "next", "d")
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.setModel").isEmpty())
+        back()
+        testScheduler.runCurrent()
+        controls.switchAgent(connection, "fake", "next", "e")
+        testScheduler.runCurrent()
+        assertEquals(setModel("s", "e", null).params, fake.params("sessions.setModel").single())
+        assertNull(controls.failure)
+        back()
+        testScheduler.runCurrent()
+        fake.failNext("sessions.setModel", "model_unavailable", "gone")
+        controls.switchAgent(connection, "fake", "next", "e")
+        testScheduler.runCurrent()
+        assertEquals("The agent switched, but the model did not change: gone", controls.failure)
+        back()
+        testScheduler.runCurrent()
+        fake.failNext("sessions.switchAgent", "agent_unavailable", "no")
+        controls.switchAgent(connection, "fake", "next", "e")
+        testScheduler.runCurrent()
+        assertEquals("no", controls.failure)
+        assertEquals(2, fake.params("sessions.setModel").size)
+    }
+
+    @Test
+    fun aModelCountsAsUsedOnceAMessageWentToIt() = runTest {
+        open()
+        controls.changeModel(connection, session, ModelChoice("b"))
+        testScheduler.runCurrent()
+        assertTrue(owner.recent.isEmpty())
+        fake.failNext("sessions.send", "timed_out", "no")
+        controls.draft = Draft("hello")
+        controls.send(connection, controls.draft, "fake", SendAction.SEND)
+        testScheduler.runCurrent()
+        assertTrue(owner.recent.isEmpty())
+        controls.send(connection, controls.draft, "fake", SendAction.SEND)
+        testScheduler.runCurrent()
+        val b = UsedModel("fake", "b", "Name b")
+        assertEquals(listOf(b), owner.recent)
+        openForm()
+        form.start(connection, choices)
+        testScheduler.runCurrent()
+        assertEquals(listOf(UsedModel("fake", "a", "Name a"), b), owner.recent)
     }
 
     @Test
@@ -320,7 +376,7 @@ class ModelStateTest {
             models["next"] = fullList
         }
         openForm()
-        form.chooseAgent("next")
+        form.chooseModelOf("next", null)
         testScheduler.runCurrent()
         worker.paused = true
         controls.changeModel(connection, session, ModelChoice("b"))
@@ -523,7 +579,7 @@ class ModelStateTest {
         repeat(2) { form.start(connection, sent) }
         testScheduler.runCurrent()
         choose(ModelChoice())
-        form.chooseAgent("next")
+        form.chooseModelOf("next", null)
         form.edit("changed")
         assertSame(sent, choices)
         fake.failNext("sessions.send", "agent_unavailable", "not ready")
@@ -600,9 +656,9 @@ class ModelStateTest {
         open()
         openForm()
         choose(ModelChoice("a", "low"))
-        form.chooseAgent("next")
+        form.chooseModelOf("next", null)
         assertEquals(ModelChoice(), choices.choice)
-        form.chooseAgent("fake")
+        form.chooseModelOf("fake", null)
         testScheduler.runCurrent()
         choose(ModelChoice("a", "high"))
         assertEquals("high", choices.choice.level)

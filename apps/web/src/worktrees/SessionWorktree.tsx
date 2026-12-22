@@ -15,8 +15,9 @@ import {
   useSourceState,
   type ConnectionStatus,
   type SessionSource,
-} from "../sessions/data";
-import { folderOwner, type Session } from "../sessions/model";
+  folderOwner,
+  type Session,
+} from "../sessions";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem } from "../ui/Menu";
 import { useGitSource, type GitSource } from "../git/source";
@@ -116,7 +117,7 @@ export function WorktreeDialogs({
       {left && (
         <div
           aria-live="polite"
-          className="floating-layer fixed bottom-4 left-1/2 z-50 flex max-w-lg -translate-x-1/2 items-center gap-2 rounded-md p-3 text-small wrap-anywhere"
+          className="floating-layer fixed bottom-4 left-1/2 z-50 flex max-w-lg -translate-x-1/2 items-center gap-2 rounded-card p-3 text-small wrap-anywhere"
         >
           <p>
             Files remain at the worktree path for <PathText text={left.branch} />.
@@ -195,7 +196,7 @@ export function BranchMenu({ session }: { session: Session }) {
       trigger={
         <Button
           ref={trigger}
-          className="max-w-[40%]"
+          className="max-w-[40%] px-2! font-normal! text-muted! not-hover:not-data-popup-open:bg-transparent!"
           icon={<GitBranch />}
           aria-label={"Branch " + plainText(branch)}
           title={plainText(branch)}

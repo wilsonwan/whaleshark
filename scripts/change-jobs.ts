@@ -66,7 +66,7 @@ function releaseInput(path: string) {
     /^\.github\/workflows\/(check|release|release-build|android-release|nightly)\.yml$/.test(
       path,
     ) ||
-    path.startsWith(".github/actions/install/") ||
+    /^\.github\/actions\/(android|install)\//.test(path) ||
     /^scripts\/.*(release|nightly|set-version|signing|apk|android-setup|android-bounded-read)/.test(
       path,
     ) ||

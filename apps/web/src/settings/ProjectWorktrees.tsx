@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { PathText } from "../git/PathText";
-import { useSource, type Bases, type WorktreeDefaults } from "../sessions/data";
+import { useSource, type Bases, type WorktreeDefaults } from "../sessions";
 import { maxCopyIgnoredEntries } from "../sessions/worktree-actions";
 import { Button } from "../ui/Button";
 import { WorktreeInput } from "../worktrees/WorktreeInput";

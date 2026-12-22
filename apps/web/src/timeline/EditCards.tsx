@@ -1,9 +1,8 @@
 import { FileDiff } from "lucide-react";
-import { showInChanges } from "../changes/reveal";
+import { showInChanges } from "../changes";
 import { plainText } from "../git/paths";
 import { useState } from "react";
-import { DiffView } from "../diff/DiffView";
-import { lineCounts, type FileChange } from "../diff/model";
+import { DiffView, lineCounts, type FileChange } from "../diff";
 import { IconButton } from "../ui/IconButton";
 import { useKeepInPlace } from "../ui/keep-in-place";
 import { Revealed } from "../ui/Revealed";
@@ -79,7 +78,7 @@ export function FileActivity({ calls, full }: { calls: FileCall[]; full: boolean
     <article className="-mx-1.5 min-w-0 text-small">
       <DisclosureButton
         {...trigger}
-        className="flex h-7 w-full items-center gap-1.5 rounded-md px-1.5"
+        className="flex h-7 w-full items-center gap-1.5 rounded-row px-1.5"
       >
         <span className="font-medium">{read ? "Read" : "Edit"}</span>
         <span className="truncate font-code text-meta text-muted">
@@ -217,8 +216,8 @@ export function EditCards({ edits }: { edits: EditCall[] }) {
     changes.some((change) => change.linesOmitted) || edits.some((edit) => edit.tool.changesOmitted);
   if (!files.size) return omitted(edits);
   return (
-    <article className="min-w-0 overflow-hidden rounded-lg border border-line">
-      <DisclosureButton {...trigger} className={row + " bg-surface font-medium"}>
+    <article className="min-w-0 overflow-hidden rounded-card border border-line">
+      <DisclosureButton {...trigger} className={row + " bg-fill font-medium"}>
         {files.size} {files.size === 1 ? "file" : "files"} changed
         {partial && <span className="text-meta text-muted">Partial</span>}
         <Counts changes={changes} />

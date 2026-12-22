@@ -1,8 +1,8 @@
 import { Layers } from "lucide-react";
-import { directorySummary } from "../connection/status";
+import { directorySummary } from "../connection";
 import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { inSentence, useMachineName } from "../machines/name";
-import { useSource } from "../sessions/data";
+import { useSource } from "../sessions";
 import { ready } from "../sessions/merged-source";
 import { getOverlays, openSettings } from "../shell/overlays";
 import { Revealed } from "../ui/Revealed";
@@ -31,7 +31,7 @@ export function MachineScope({ own = false }: { own?: boolean }) {
     );
   const value = own ? (source.machineId ?? null) : (chosen ?? everyConnection);
   return (
-    <span className="inline-flex min-w-0 items-center">
+    <span className="inline-flex min-w-0 items-center gap-1.5">
       <span className="shrink-0">Applies to</span>
       <Select
         {...{ [scopeMark]: "" }}

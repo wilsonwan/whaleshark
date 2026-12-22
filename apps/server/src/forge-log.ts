@@ -4,10 +4,10 @@ import { LogCache } from "./forge-log-cache.ts";
 import { logRange, logSearch } from "./forge-log-lines.ts";
 import { LogTail, linesThatMatter } from "./forge-log-end.ts";
 import { logDeadlineMs, logTimeout } from "./forge-log-stream.ts";
-import { repositoryKey } from "./forge-cache.ts";
 import { resolveForge } from "./forge-read.ts";
 import { MethodError } from "./method-error.ts";
 import type { Call } from "./methods.ts";
+import { repositoryKey } from "./repository-key.ts";
 import type { SessionClock } from "./timeline.ts";
 
 type LogMethod = "forge.log" | "forge.logSearch" | "forge.logEnd";

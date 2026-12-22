@@ -1,11 +1,13 @@
 import { browserAnnounce, browserCancel } from "./client-methods.ts";
 import { setupMethods, setupEvents } from "./agent-setup.ts";
+import { linkMethods } from "./links.ts";
 import { pullRequestMethods } from "./pull-requests.ts";
 import { forgeMethods } from "./forge.ts";
 import { favoritesMethods } from "./favorites.ts";
 import { readAloudEvents, readAloudMethods } from "./read-aloud.ts";
 import { mcpMethods } from "./mcp.ts";
 import { agentVariableMethods } from "./agent-variables.ts";
+import { phoneEvents, phoneMethods } from "./phones.ts";
 import { cloneMethods, cloneEvents } from "./clones.ts";
 import { boundedText } from "./messages.ts";
 import { scheduleMethods } from "./schedules.ts";
@@ -221,6 +223,7 @@ export const methods = {
   ping: { params: z.object({}), result: z.object({}) },
   ...setupMethods,
   ...cloneMethods,
+  ...phoneMethods,
   /** Lists the agents the server offers, and whether each can start a session now. */
   "agents.list": { params: agentsListParamsSchema, result: agentsListResultSchema },
   "agents.models": { params: agentsModelsParamsSchema, result: agentsModelsResultSchema },
@@ -333,6 +336,7 @@ export const methods = {
   /** Pushes the current branch to the branch of the same name on its remote. */
   "git.push": { params: gitTargetParamsSchema, result: gitPushResultSchema },
   ...pullRequestMethods,
+  ...linkMethods,
   ...forgeMethods,
   "forge.account": {
     params: z.object({ forge: z.literal("github"), refresh: z.boolean().optional() }),
@@ -496,6 +500,7 @@ export const events = {
   "browser.cancel": browserCancel,
   ...setupEvents,
   ...cloneEvents,
+  ...phoneEvents,
   /** One or more changes to the directory, sent to a connection that subscribed to it. */
   "directory.changed": { data: directoryChangedSchema },
   "notifications.sent": { data: notificationsSentSchema },

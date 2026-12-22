@@ -17,6 +17,8 @@ import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Reply
 import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import io.github.wilsonwan.whaleshark.protocol.Request
+import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
+import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.encodeMessage
 import io.github.wilsonwan.whaleshark.protocol.parseMessage
 import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
@@ -138,6 +140,7 @@ class FakeMachine(
                         put("continueAfterLimit", false)
                         put("snoozeUntilLimit", false)
                         put("promptSuggestions", true)
+                        put("keepAwake", true)
                         put("worktreeSweep", false)
                         put("worktreeIdleDays", 30)
                     } + values
@@ -264,6 +267,7 @@ class FakeMachine(
     }
     val files = ScriptedFiles()
     val usage = ScriptedUsage()
+    val schedules = ScriptedSchedules()
     val forge by lazy { ScriptedForge() }
     /** How many favourite models the server keeps. */
     var favoriteLimit = 50
@@ -279,6 +283,12 @@ class FakeMachine(
         }
     }
 
+    /** Gives the server the automations of this app, with [added] in its directory. */
+    fun automations(vararg added: JsonObject) {
+        features = features + SCHEDULES
+        for (entity in added) entries[EntityKey("schedule", entity.string("id"))] = entity
+    }
+
     /** Each project's icon as its version, type and padded base64 bytes. Others have none. */
     val icons = ConcurrentHashMap<String, Triple<String, String, String>>()
 
@@ -286,6 +296,28 @@ class FakeMachine(
     fun projectIcons() {
         features = features + "project-icons"
     }
+
+    /** What is linked to each session, for a server with the `session-links` feature. */
+    val links = mutableMapOf<String, ScriptedLinks>()
+
+    /** Gives the server the `session-links` feature, with [linked] for [session]. */
+    fun sessionLinks(linked: ScriptedLinks = ScriptedLinks(), session: String = "s") {
+        if (SESSION_LINKS !in features) features = features + SESSION_LINKS
+        links[session] = linked
+        val key = EntityKey("session", session)
+        entries[key]?.let { entry ->
+            entries[key] = entry.updated {
+                put(
+                    "data",
+                    entry.getValue("data").jsonObject.updated { with(linked) { summary() } },
+                )
+            }
+        }
+    }
+
+    /** Tells the app that what is linked to [session] changed. */
+    suspend fun linksChanged(session: String = "s") =
+        update(session) { with(links.getValue(session)) { summary() } }
 
     /** What each project offers to start a worktree from. Others are not in a repository. */
     val bases = ConcurrentHashMap<String, JsonObject>()
@@ -436,7 +468,9 @@ class FakeMachine(
     val standing = mutableListOf<JsonObject>()
 
     suspend fun notifySession(notice: JsonObject) {
-        standing.removeAll { it["session"] == notice["session"] }
+        standing.removeAll {
+            it["session"] == notice["session"] && it["schedule"] == notice["schedule"]
+        }
         standing.add(notice)
         if (standing.size > 100) standing.removeAt(0)
         emit(
@@ -631,8 +665,21 @@ class FakeMachine(
         fun refused(code: String) =
             Reply.Failure(call.id, ReplyError(code, "Fake machine refused the call."))
         fun ok(result: JsonObject = JsonObject(emptyMap())) = Reply.Success(call.id, result)
+        links[id]?.let { linked ->
+            val before = linked.revision
+            linked.answer(call.method, params)?.let { answer ->
+                if (linked.revision != before) linksChanged(checkNotNull(id))
+                return ok(answer)
+            }
+        }
         if (call.method.startsWith("forge.") || call.method.startsWith("pullRequests."))
             return ok(forge.answer(call.method, params))
+        if (call.method.startsWith("schedules.")) {
+            val (result, changed) =
+                schedules.respond(call.method, params) ?: return refused("not_found")
+            if (changed != null) change(changed)
+            return ok(result)
+        }
         when (call.method) {
             "ping" -> return ok()
             "dictation.subscribe" -> return ok(dictation.state)

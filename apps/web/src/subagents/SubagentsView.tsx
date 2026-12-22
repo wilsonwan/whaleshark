@@ -1,9 +1,6 @@
 import { useMemo, useRef } from "react";
-import { useConnection, useSource } from "../sessions/data";
-import type { Session } from "../sessions/model";
-import { openSession } from "../sessions/open";
+import { useConnection, useSource, type Session, openSession, sessionTitle } from "../sessions";
 import { stateText } from "../sessions/SessionRow";
-import { sessionTitle } from "../sessions/subagents";
 import { StopSubagent } from "../timeline/StopSubagent";
 import { SubagentLine, SubagentStopContext } from "../timeline/SubagentLine";
 import { useFeed, useSubagentStop } from "../timeline/use-feed";
@@ -38,7 +35,7 @@ function SessionSubagent({ session, follow }: { session: Session; follow: boolea
         type="button"
         aria-label={`Open session ${title}`}
         onClick={() => openSession(source, session)}
-        className="flex min-w-0 flex-col rounded-md px-1.5 py-1 text-left text-ui hover:bg-hover"
+        className="flex min-w-0 flex-col rounded-row px-1.5 py-1 text-left text-ui hover:bg-hover"
       >
         <span className="flex w-full items-baseline gap-2">
           <span className="min-w-0 flex-1 truncate font-medium">

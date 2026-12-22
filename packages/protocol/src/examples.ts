@@ -144,6 +144,107 @@ const readAloudStates = [
   },
   readAloudState,
 ];
+const phoneId = "0123456789abcdef0123456789abcdef";
+const phonePublicKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+const phoneHostKey = "AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB";
+const phoneLists = [
+  { phones: [] },
+  {
+    phones: [
+      {
+        id: phoneId,
+        name: "Pixel 11",
+        addedAt: 1770000000000,
+        lastConnectedAt: 1770000003000,
+        connected: true,
+      },
+      {
+        id: phoneId.replace("0", "f"),
+        name: "Phone",
+        addedAt: null,
+        lastConnectedAt: null,
+        connected: false,
+      },
+    ],
+  },
+];
+const phoneExamples = {
+  "phones.subscribe": { params: [{}], result: phoneLists },
+  "phones.pair": {
+    params: [
+      {},
+      { port: 2222 },
+      {
+        port: 22,
+        reached: {
+          host: "studio.example",
+          port: 2222,
+          keys: [{ type: "ssh-ed25519", encoded: phoneHostKey }],
+        },
+      },
+    ],
+    result: [
+      {
+        state: "code",
+        pairing: 1,
+        name: "studio",
+        user: "sam",
+        text: `whaleshark-pair 1\nname studio\nuser sam\naddr 192.168.1.20 22 ssh-ed25519 ${phoneHostKey}\nonce BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc\n`,
+        addresses: [
+          {
+            address: "192.168.1.20",
+            port: 22,
+            type: "ssh-ed25519",
+            fingerprint: "SHA256:RXm/ruZ0eTzRXKwi1AQEDynB0VgHQ2ac9KPSFdf/YnA",
+          },
+        ],
+        omitted: ["10.0.0.5"],
+        expiresInMs: 300000,
+      },
+      {
+        state: "unavailable",
+        reason: "no-ssh",
+        message: "No SSH server is running on studio.",
+        command: "sudo systemctl enable --now ssh",
+      },
+      {
+        state: "unavailable",
+        reason: "keys-file",
+        message: "/home/sam/.ssh/authorized_keys is read-only.",
+      },
+    ],
+  },
+  "phones.answer": {
+    params: [
+      { pairing: 1, letIn: true },
+      { pairing: 1, letIn: false },
+    ],
+    result: [{}],
+  },
+  "phones.cancel": { params: [{ pairing: 1 }], result: [{}] },
+  "phones.remove": {
+    params: [{ id: phoneId }],
+    result: [{ keyElsewhere: false }, { keyElsewhere: true }],
+  },
+  "phones.ask": {
+    params: [{ pairing: phoneId, key: phonePublicKey, name: "Pixel 11" }],
+    result: [{ state: "waiting" }, { state: "used" }],
+  },
+  "phones.arrived": { params: [{ oneTimeKey: phonePublicKey }], result: [{}] },
+};
+const phonePairings = [
+  { state: "asked", name: "Pixel 11", number: "042917" },
+  { state: "let-in", name: "Pixel 11" },
+  { state: "connected", name: "Pixel 11" },
+  { state: "already" },
+  { state: "expired" },
+  { state: "left" },
+  { state: "failed", message: "/home/sam/.ssh/authorized_keys is read-only." },
+].map((change) => ({ pairing: 1, change }));
+const phoneAnswers = ["let-in", "refused", "closed", "expired", "failed"].map((answer) => ({
+  answer,
+}));
+
 const readAloudExamples = {
   "readAloud.subscribe": { params: [{}], result: readAloudStates },
   "readAloud.download": { params: [{}], result: [{}] },
@@ -282,6 +383,7 @@ const settings = (seq: number, defaultPermissionMode: string, defaultProjectTrus
     worktreeSweep: false,
     worktreeIdleDays: 14,
     promptSuggestions: true,
+    keepAwake: true,
     priceOverrides,
   },
 });
@@ -395,7 +497,9 @@ const listedSession = (
   seq: number,
   id: string,
   state: string,
-  fields: Partial<Record<keyof typeof listFields | "worktree" | "pullRequest" | "parent", unknown>>,
+  fields: Partial<
+    Record<keyof typeof listFields | "worktree" | "pullRequest" | "links" | "parent", unknown>
+  >,
   title = "",
 ) => ({
   ...session(seq, id, state, 1765451100000),
@@ -676,6 +780,7 @@ const directoryChanged = [
             pending: 1,
             watch: { state: "on", wakes: 1 },
           },
+          links: { pulls: 3, issues: 1, state: "attention" },
         },
         "Fix the build",
       ),
@@ -710,7 +815,10 @@ const directoryChanged = [
     previous: 25,
     seq: 26,
     entities: [
-      { ...machine(26, "workstation"), data: { name: "workstation", archivedSessions: 1 } },
+      {
+        ...machine(26, "workstation"),
+        data: { name: "workstation", archivedSessions: 1, awakeProblem: "unavailable" },
+      },
     ],
   },
   {
@@ -1628,6 +1736,7 @@ const settingsUpdate = {
     { continueAfterLimit: true, snoozeUntilLimit: true },
     { worktreeSweep: true, worktreeIdleDays: 30 },
     { promptSuggestions: false },
+    { keepAwake: false },
     { priceOverrides },
     { priceOverrides: [] },
   ],
@@ -2584,7 +2693,7 @@ const timelineChanged = [
         kind: "user",
         automatic: "watch",
         automaticId: "12",
-        text: "Pull request #12 needs attention (watching is on; wake 1 of 5).",
+        text: "Pull request #12 in acme/widget needs attention (watching is on; wake 1 of 5).",
       },
     ],
   },
@@ -3751,6 +3860,128 @@ const pullPublish = {
   ],
 };
 
+const linkRepository = { forge: "github", host: "github.com", owner: "acme", name: "widget" };
+const pullLink = {
+  repository: linkRepository,
+  number: 42,
+  url: "https://github.com/acme/widget/pull/42",
+  title: "Fix login",
+  linkedBy: "branch",
+  linkedAt: 1765451100000,
+  checkedAt: 1765451200000,
+  state: "open",
+  head: "topic",
+  base: "main",
+  urgency: "attention",
+  checks: { summary: "passed", counts: { passed: 3, failed: 0, pending: 0, skipped: 1 } },
+  conflict: false,
+  review: "changes-requested",
+  reviewRequested: false,
+  ready: false,
+  stack: { id: "7", position: 1, size: 2 },
+  watch: activeWatch,
+  main: true,
+};
+const upperLink = {
+  ...pullLink,
+  number: 43,
+  url: "https://github.com/acme/widget/pull/43",
+  title: "Show the login error",
+  linkedBy: "stack",
+  state: "draft",
+  head: "topic-errors",
+  base: "topic",
+  urgency: "running",
+  checks: { summary: "pending", counts: { passed: 1, failed: 0, pending: 2, skipped: 0 } },
+  conflict: null,
+  review: "required",
+  stack: { id: "7", position: 2, size: 2 },
+  watch: null,
+  main: false,
+};
+const mergedLink = {
+  ...pullLink,
+  number: 12,
+  url: null,
+  title: "Name the cookie",
+  linkedBy: "person",
+  state: "merged",
+  head: "cookie",
+  urgency: "done",
+  conflict: null,
+  review: null,
+  stack: null,
+  watch: null,
+  main: false,
+};
+const issueLink = {
+  repository: linkRepository,
+  number: 41,
+  url: "https://github.com/acme/widget/issues/41",
+  title: "Login expires",
+  linkedBy: "started",
+  linkedAt: 1765451100000,
+  checkedAt: 1765451200000,
+  state: "open",
+};
+const sessionLinks = {
+  pulls: [pullLink, upperLink, mergedLink],
+  issues: [issueLink],
+  stacks: [{ id: "7", repository: linkRepository, base: "main", size: 2, pulls: [42, 43] }],
+};
+const noLinks = { pulls: [], issues: [], stacks: [] };
+const linkExamples = {
+  "links.list": { params: [{ session: sessionId }], result: [sessionLinks, noLinks] },
+  "links.refresh": {
+    params: [{ session: sessionId }, { session: sessionId, force: true }],
+    result: [
+      { ...sessionLinks, problems: [] },
+      {
+        ...sessionLinks,
+        problems: [
+          {
+            kind: "pullRequest",
+            repository: linkRepository,
+            number: 12,
+            code: "not-found",
+            message: "GitHub has no such item.",
+          },
+        ],
+      },
+    ],
+  },
+  "links.get": {
+    params: [{ session: sessionId, repository: linkRepository, number: 42 }],
+    result: [
+      {
+        link: pullLink,
+        pullRequest: { ...linkedPull, linkedBy: "branch", state: "open" },
+      },
+    ],
+  },
+  "links.add": {
+    params: [
+      { session: sessionId, number: 41 },
+      { session: sessionId, number: 42, repository: linkRepository },
+      { session: sessionId, url: "https://github.com/acme/widget/pull/42" },
+    ],
+    result: [
+      {
+        added: { kind: "issue", repository: linkRepository, number: 41 },
+        links: { ...noLinks, issues: [issueLink] },
+      },
+      {
+        added: { kind: "pullRequest", repository: linkRepository, number: 42 },
+        links: sessionLinks,
+      },
+    ],
+  },
+  "links.remove": {
+    params: [{ session: sessionId, kind: "issue", repository: linkRepository, number: 41 }],
+    result: [{ links: { ...sessionLinks, issues: [] } }],
+  },
+};
+
 const forgeAccount = {
   params: [{ forge: "github" }, { forge: "github", refresh: true }],
   result: [
@@ -4441,6 +4672,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("pullRequests.refresh", 1820, pullRefresh.params),
     ...requests("pullRequests.generate", 1840, pullGenerate.params),
     ...requests("pullRequests.publish", 1830, pullPublish.params),
+    ...Object.entries(linkExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 9200 + index * 10, examples.params),
+    ),
     ...requests("forge.account", 1700, forgeAccount.params),
     ...Object.entries(forgeExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 1900 + index * 10, examples.params),
@@ -4479,6 +4713,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ),
     ...Object.entries(readAloudExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 8400 + index * 10, examples.params),
+    ),
+    ...Object.entries(phoneExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 8500 + index * 10, examples.params),
     ),
   ],
   reply: [
@@ -4578,6 +4815,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       "A title and description are already being written for this session.",
     ),
     ...replies(1830, pullPublish.result),
+    ...Object.values(linkExamples).flatMap(({ result }, index) =>
+      replies(9200 + index * 10, result),
+    ),
     refusal(
       1831,
       "same_branch",
@@ -4714,6 +4954,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.values(readAloudExamples).flatMap((examples, index) =>
       replies(8400 + index * 10, examples.result),
     ),
+    ...Object.values(phoneExamples).flatMap((examples, index) =>
+      replies(8500 + index * 10, examples.result),
+    ),
     refusal(8441, "model_missing", "The voice model is not downloaded."),
     refusal(8442, "limit_reached", "Too many readings are open."),
     refusal(8302, "limit_reached", "There is no room for another favorite model."),
@@ -4726,6 +4969,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...wordListChanged.map((data) => ({ type: "event", name: "dictation.wordListChanged", data })),
     ...dictationStates.map((data) => ({ type: "event", name: "dictation.changed", data })),
     ...readAloudStates.map((data) => ({ type: "event", name: "readAloud.changed", data })),
+    ...phoneLists.map((data) => ({ type: "event", name: "phones.changed", data })),
+    ...phonePairings.map((data) => ({ type: "event", name: "phones.pairing", data })),
+    ...phoneAnswers.map((data) => ({ type: "event", name: "phones.answered", data })),
     ...cloneStates.map((data) => ({ type: "event", name: "clones.changed", data })),
     ...dictationRevised.map((data) => ({ type: "event", name: "dictation.revised", data })),
     ...dictationText.map((data) => ({ type: "event", name: "dictation.text", data })),
@@ -5497,6 +5743,7 @@ export const methodExamples: Record<
   ...mcpExamples,
   ...favoritesExamples,
   ...readAloudExamples,
+  ...phoneExamples,
   "mcp.add": {
     params: [...mcpExamples["mcp.add"].params, registration],
     result: [...mcpExamples["mcp.add"].result, registeredServer],
@@ -5560,6 +5807,7 @@ export const methodExamples: Record<
   "pullRequests.refresh": pullRefresh,
   "pullRequests.generate": pullGenerate,
   "pullRequests.publish": pullPublish,
+  ...linkExamples,
   "forge.account": forgeAccount,
   ...forgeExamples,
   "files.list": filesList,
@@ -5632,6 +5880,9 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "dictation.wordListChanged": wordListChanged,
   "dictation.changed": dictationStates,
   "readAloud.changed": readAloudStates,
+  "phones.changed": phoneLists,
+  "phones.pairing": phonePairings,
+  "phones.answered": phoneAnswers,
   "clones.changed": cloneStates,
   "dictation.text": dictationText,
   "dictation.revised": dictationRevised,

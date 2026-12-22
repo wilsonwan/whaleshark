@@ -1,7 +1,7 @@
 import { methodExamples, methods } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { Forges, type Forge } from "./forge.ts";
-import { ForgeCache, ForgeCursors, repositoryKey } from "./forge-cache.ts";
+import { ForgeCache, ForgeCursors } from "./forge-cache.ts";
 import { ForgeLogs } from "./forge-log.ts";
 import { forgePullWrites } from "./forge-pull-write.ts";
 import { forgeWrites } from "./forge-write.ts";
@@ -10,6 +10,7 @@ import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
 import { git, initRepository, testGitEnvironment } from "./git-test-support.ts";
 import { MethodError } from "./method-error.ts";
+import { repositoryKey } from "./repository-key.ts";
 import { memoryDatabase } from "./test-connection.ts";
 import { folder, root, useSessionServers } from "./test-session-server.ts";
 import { TestClock } from "./test-sessions.ts";
@@ -54,6 +55,8 @@ function fixture() {
     };
   });
   const forge: Forge = {
+    itemOf: () => null,
+    readItems: async () => [],
     createIssue: async () => ({ issue }),
     editIssue: async () => issue,
     setIssueState: async () => issue,
@@ -157,7 +160,7 @@ test("a changed owner stops before the sign-in read", async () => {
 
 test("each write reaches the selected forge once on the request used to check the sign-in", async () => {
   const { db, forge, forges, cache } = fixture();
-  const write = { ...forgeWrites(forges), ...forgePullWrites(forges, db, { refresh: vi.fn() }) };
+  const write = { ...forgeWrites(forges), ...forgePullWrites(forges, db, { changed: vi.fn() }) };
   const read = vi.spyOn(cache, "read");
   const account = vi.spyOn(forge, "account");
   const destination = {

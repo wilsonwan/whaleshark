@@ -113,14 +113,22 @@ export async function browserSmoke(win: BrowserWindow, resolver: number) {
     const [, source, rel, host] = req.url.split("/");
     const url = "https://" + host;
     const link = "<" + url + ">; rel=" + rel + (rel === "preload" ? "; as=script" : "");
-    if (source === "early") res.stream.additionalHeaders({ ":status": 103, link });
-    if (source === "header") res.setHeader("Link", link);
-    res.setHeader("X-DNS-Prefetch-Control", "on");
-    res.setHeader("Content-Type", "text/html");
-    res.end(
-      "<!doctype html><body>" +
-        (source === "html" ? '<link rel="' + rel + '" as="script" href="' + url + '">' : ""),
-    );
+    const answer = () => {
+      if (source === "header") res.setHeader("Link", link);
+      res.setHeader("X-DNS-Prefetch-Control", "on");
+      res.setHeader("Content-Type", "text/html");
+      res.end(
+        "<!doctype html><body>" +
+          (source === "html" ? '<link rel="' + rel + '" as="script" href="' + url + '">' : ""),
+      );
+    };
+    if (source !== "early") return answer();
+    // Chromium drops an early hint that arrives before it has finished sending the request.
+    res.stream.session?.ping((error) => {
+      if (error) return;
+      res.stream.additionalHeaders({ ":status": 103, link });
+      answer();
+    });
   });
   const secure = "https://" + (await listen(hints));
   for (const guarded of [false, true]) {
@@ -443,18 +451,20 @@ export async function browserSmoke(win: BrowserWindow, resolver: number) {
   assert.equal(hits, 0);
 
   await netLog.stopLogging();
-  await quietFailures(p, origin);
+  await quietFailures(win, p, origin);
   const lookups = namesInLog(log);
   for (const name of names) checkDnsLog(lookups, name, false);
   for (const server of [target, source, hints]) server.close();
   proxy.close();
 }
 
-async function quietFailures(p: Electron.Session, origin: string) {
+async function quietFailures(win: BrowserWindow, p: Electron.Session, origin: string) {
   const outputs: boolean[] = [];
   for (const fromPage of [false, true]) {
     const view = isolatedView(p);
     const wc = view.webContents;
+    // Electron destroys the page of a view that nothing holds, even while it loads.
+    win.contentView.addChildView(view);
     guard(
       wc,
       (url) => destination(url, origin),
@@ -481,6 +491,7 @@ async function quietFailures(p: Electron.Session, origin: string) {
     } finally {
       process.stderr.write = write;
       process.stdout.write = out;
+      win.contentView.removeChildView(view);
       wc.close({ waitForBeforeUnload: false });
     }
   }

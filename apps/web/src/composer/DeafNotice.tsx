@@ -1,4 +1,4 @@
-import type { Model } from "../sessions/data";
+import type { Model } from "../sessions";
 import { Button } from "../ui/Button";
 
 /** Says that the chosen model cannot hear the attached recording, and offers to make it text. */
@@ -14,7 +14,7 @@ export function DeafNotice({
   return (
     <div
       role="status"
-      className="flex items-center gap-2 rounded-md border border-line bg-elevated px-3 py-1.5 text-small"
+      className="flex items-center gap-2 rounded-card bg-fill px-3 py-1.5 text-small"
     >
       <span className="flex-1 wrap-anywhere">
         {model ? model.name : "The chosen model"} cannot hear recordings.

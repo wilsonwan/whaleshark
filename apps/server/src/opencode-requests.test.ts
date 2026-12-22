@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { maxItemBytes, requestDetailsSchema } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { jsonBytes, maxContentBytes } from "./item-size.ts";
@@ -9,7 +10,11 @@ const option = { label: "A", value: "a" };
 const field = { type: "string", key: "colour", options: [option] };
 const multi = { ...field, type: "multiselect", key: "other", custom: true };
 const form = (...fields: unknown[]) =>
-  formDetails({ fields }, { kind: "form", key: "key", path: "/session/ses_a/form/frm_1" });
+  formDetails(
+    { fields },
+    { kind: "form", key: "key", path: "/session/ses_a/form/frm_1" },
+    plainText,
+  );
 
 test("single and multiple selections retain their original keys and values including custom text", () => {
   const selection = form({ ...field, key: "__proto__" }, multi, { type: "string", key: "name" });
@@ -118,6 +123,7 @@ test("approvals show the complete command, target list or supplied diff and offe
   const command = "c".repeat(65536);
   const details = approval(
     { action: "shell", resources: [command], message: "a".repeat(4001) },
+    plainText,
     log,
   );
   expect(details).toMatchObject({
@@ -125,30 +131,34 @@ test("approvals show the complete command, target list or supplied diff and offe
     reason: "a".repeat(3999) + "…",
   });
   expect(details?.choices.map((c) => c.id)).toEqual(["once", "reject"]);
-  expect(approval({ action: "shell", resources: [command + "!"] }, log)).toBeUndefined();
-  expect(approval({ action: "shell", resources: [] }, log)).toBeUndefined();
-  expect(approval({ action: "shell", resources: ["cat [hidden]"] }, log)).toBeUndefined();
-  expect(approval({ action: "shell", resources: ["cmd\u001b"] }, log)).toBeUndefined();
-  expect(approval({ resources: ["foo"] }, log)?.title).toBe("Run a tool");
-  expect(approval({ tool: "x".repeat(201), resources: ["foo"] }, log)?.title).toBe(
+  expect(approval({ action: "shell", resources: [command + "!"] }, plainText, log)).toBeUndefined();
+  expect(approval({ action: "shell", resources: [] }, plainText, log)).toBeUndefined();
+  expect(
+    approval({ action: "shell", resources: ["cat [hidden]"] }, plainText, log),
+  ).toBeUndefined();
+  expect(approval({ action: "shell", resources: ["cmd\u001b"] }, plainText, log)).toBeUndefined();
+  expect(approval({ resources: ["foo"] }, plainText, log)?.title).toBe("Run a tool");
+  expect(approval({ tool: "x".repeat(201), resources: ["foo"] }, plainText, log)?.title).toBe(
     "x".repeat(199) + "…",
   );
-  expect(approval({ action: "read", resources: ["foo", "bar"] }, log)?.subject).toEqual({
+  expect(approval({ action: "read", resources: ["foo", "bar"] }, plainText, log)?.subject).toEqual({
     kind: "tool",
     name: "read",
     input: JSON.stringify({ action: "read", resources: ["foo", "bar"] }),
   });
   const files = [{ file: "foo", status: "modified", patch: "@@ -1 +1 @@\n-a\n+b\n" }];
   const edit = { action: "edit", resources: ["foo"], metadata: { files } };
-  expect(approval(edit, log)?.subject).toMatchObject({
+  expect(approval(edit, plainText, log)?.subject).toMatchObject({
     kind: "edit",
     changes: [{ path: "foo", hunks: [{ lines: [{ text: "a" }, { text: "b" }] }] }],
   });
-  expect(approval({ ...edit, resources: ["foo", "bar"] }, log)?.subject).toMatchObject({
+  expect(approval({ ...edit, resources: ["foo", "bar"] }, plainText, log)?.subject).toMatchObject({
     kind: "tool",
     input: expect.stringContaining("bar"),
   });
-  expect(approval({ action: "read", resources: ["x".repeat(maxItemBytes)] }, log)).toBeUndefined();
+  expect(
+    approval({ action: "read", resources: ["x".repeat(maxItemBytes)] }, plainText, log),
+  ).toBeUndefined();
 });
 
 const deny = { action: "edit", resource: "private/*", effect: "deny" };
@@ -217,19 +227,21 @@ test.each(
 });
 
 test("a multiline shell approval shows the whole command, including line breaks", () => {
-  expect(approval({ action: "shell", resources: ["pwd\nls"] }, vi.fn())?.subject).toEqual({
+  expect(
+    approval({ action: "shell", resources: ["pwd\nls"] }, plainText, vi.fn())?.subject,
+  ).toEqual({
     kind: "command",
     command: "pwd\nls",
   });
-  expect(approval({ action: "bash", resources: ["pwd\rls"] }, vi.fn())).toBeUndefined();
+  expect(approval({ action: "bash", resources: ["pwd\rls"] }, plainText, vi.fn())).toBeUndefined();
 });
 
 test("an edit too large to show all targets cannot be approved", () => {
   const resources = Array.from({ length: 17 }, (_, i) => String(i) + "a".repeat(65000));
   const files = resources.map((file) => ({ file, status: "modified" }));
-  expect(approval({ action: "edit", resources, metadata: { files } }, vi.fn()) === undefined).toBe(
-    true,
-  );
+  expect(
+    approval({ action: "edit", resources, metadata: { files } }, plainText, vi.fn()) === undefined,
+  ).toBe(true);
 });
 
 test("agent denials and a user denial survive later project allows for the same target", () => {
@@ -278,6 +290,7 @@ test.each([0, 1])("OpenCode question and approval display limits plus %i", (extr
   });
   const item = approval(
     { action: original(200, "t"), message: original(4000, "m"), resources: ["file"] },
+    plainText,
     vi.fn(),
   );
   expect(item).toMatchObject({
@@ -287,7 +300,7 @@ test.each([0, 1])("OpenCode question and approval display limits plus %i", (extr
   });
   const data = { action: "read", resources: [""] };
   data.resources[0] = original(65536 - JSON.stringify(data).length, "a");
-  const details = approval(data, vi.fn());
+  const details = approval(data, plainText, vi.fn());
   if (extra) expect(details).toBeUndefined();
   else
     expect(details?.subject).toEqual({ kind: "tool", name: "read", input: JSON.stringify(data) });

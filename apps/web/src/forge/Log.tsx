@@ -1,6 +1,6 @@
 import { overlayOpen } from "../shell/overlays";
 import { moveDialogOpen } from "../worktrees/move-command";
-import { failed } from "../sessions/project-actions";
+import { failed } from "../sessions";
 import { useEffectEvent, useReducer, useLayoutEffect, useRef, useState } from "react";
 import { plainText } from "../git/paths";
 import { Button } from "../ui/Button";
@@ -241,7 +241,7 @@ export function Log({ job, name, revision }: { job: string; name: string; revisi
               data-log-line={l.line}
               tabIndex={-1}
               style={{ height }}
-              className="w-max min-w-full whitespace-pre focus:bg-active"
+              className="w-max min-w-full whitespace-pre focus:bg-chosen"
             >
               {l.line} {l.time !== null && date(l.time) + " "}
               <Revealed controls text={l.text} />

@@ -1,4 +1,4 @@
-import type { ItemContent } from "@whaleshark/protocol";
+import type { DiffLine, Hunk, ItemContent } from "@whaleshark/protocol";
 import { quote } from "./log.ts";
 
 export const maxGivenSecrets = 8;
@@ -8,8 +8,18 @@ export const secretMark = "[secret]";
 export interface ScrubOptions {
   cut?: boolean;
   compact?: boolean;
-  log?: { before: boolean; after: boolean };
+  log?: LogEdges;
 }
+
+interface LogEdges {
+  before: boolean;
+  after: boolean;
+  /** The shortest part of a held value to replace at an edge. */
+  shortest?: number;
+}
+
+/** A shorter line, such as a closing brace, is too common to tell that it is part of a value. */
+const shortestHunkEdge = 8;
 
 const structural: ReadonlySet<string> = new Set([
   "kind",
@@ -55,6 +65,7 @@ export class GivenSecrets {
   #variables = new Map<number, readonly string[]>();
   #forms: string[] = [];
   #failures: number[][] = [];
+  #multiline = false;
 
   /** Start a check for each message in one direction. A decoded token may continue
    * a prefix from the previous message even when envelope fields come first. */
@@ -132,6 +143,7 @@ export class GivenSecrets {
   #rebuild(): void {
     this.#forms = formsOf([...this.#values.values(), ...this.#variables.values()].flat());
     this.#failures = this.#forms.map(failureOf);
+    this.#multiline = this.#forms.some((form) => form.includes("\n"));
   }
 
   /**
@@ -204,6 +216,16 @@ export class GivenSecrets {
   }
 
   /**
+   * As `scrub`, for a text that `cutString` may have cut already: the start of a held value before
+   * its `…` is left out.
+   */
+  scrubCut(text: string): string {
+    return text.endsWith("…")
+      ? `${this.scrub(text.slice(0, -1), { cut: true })}…`
+      : this.scrub(text);
+  }
+
+  /**
    * The content with every string in it scrubbed, except keys and fields that name a kind, a state
    * or an id.
    */
@@ -250,10 +272,32 @@ export class GivenSecrets {
     return content;
   }
 
+  /** Reads the old and the new text of a hunk whole, as a held value can span its lines. */
+  #scrubLines(lines: readonly DiffLine[]): DiffLine[] {
+    const scrubbed = lines.map((line) => ({ ...line, text: this.scrub(line.text) }));
+    if (!this.#multiline) return scrubbed;
+    for (const other of ["added", "removed"]) {
+      const side = [...lines.keys()].filter((index) => lines[index]!.kind !== other);
+      const before = side.map((index) => lines[index]!.text.replace(/\r$/, ""));
+      const after = this.scrub(before.join("\n"), {
+        log: { before: true, after: true, shortest: shortestHunkEdge },
+      }).split("\n");
+      for (const [at, index] of side.entries()) {
+        const text = after[at]!;
+        if (text === before[at]) continue;
+        const line = scrubbed[index]!;
+        const changed = line.text !== lines[index]!.text && line.text !== text;
+        line.text = changed ? secretMark : text;
+      }
+    }
+    return scrubbed;
+  }
+
   #scrubValue(value: unknown): unknown {
     if (typeof value === "string") return this.scrub(value);
     if (Array.isArray(value)) return value.map((each) => this.#scrubValue(each));
     if (typeof value !== "object" || value === null) return value;
+    if (isHunk(value)) return { ...value, lines: this.#scrubLines(value.lines) };
     return Object.fromEntries(
       Object.entries(value).map(([key, each]) => [
         key,
@@ -263,24 +307,36 @@ export class GivenSecrets {
   }
 }
 
+function isHunk(value: object): value is Hunk {
+  return "oldStart" in value && "newStart" in value && "lines" in value;
+}
+
 function logEdges(
   forms: readonly string[],
   text: string,
-  { before, after }: { before: boolean; after: boolean },
+  { before, after, shortest = 1 }: LogEdges,
 ) {
   const edges = new Map<number, string>();
   if (!before && !after) return edges;
   let left = "";
   let right = "";
+  const longer = (part: string, than: string) =>
+    part.length >= shortest && part.length > than.length;
   for (const form of forms) {
     if (!form.includes("\n")) continue;
-    if (before && after && text.length < form.length && form.includes("\n" + text + "\n"))
+    if (
+      before &&
+      after &&
+      text.length >= shortest &&
+      text.length < form.length &&
+      form.includes("\n" + text + "\n")
+    )
       return edges.set(0, text);
     for (let at = form.indexOf("\n"); at >= 0; at = form.indexOf("\n", at + 1)) {
       const prefix = form.slice(0, at);
       const suffix = form.slice(at + 1);
-      if (before && suffix.length > left.length && text.startsWith(suffix)) left = suffix;
-      if (after && prefix.length > right.length && text.endsWith(prefix)) right = prefix;
+      if (before && longer(suffix, left) && text.startsWith(suffix)) left = suffix;
+      if (after && longer(prefix, right) && text.endsWith(prefix)) right = prefix;
     }
   }
   if (left) edges.set(0, left);

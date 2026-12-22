@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { homedir, userInfo } from "node:os";
 import { describeExit, killProcessGroup } from "./agent-process.ts";
+import { phoneVariable } from "./attach.ts";
 import { osReason } from "./exit.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
@@ -30,6 +31,8 @@ export const inheritedAgentVariables: readonly string[] = [
   "CLAUDE_ENV_FILE",
 ];
 
+const notForAgents = new Set([...inheritedAgentVariables, phoneVariable]);
+
 const readLimitMs = 10_000;
 const retryAfterMs = 60_000;
 const maxOutputBytes = 4 * 1024 * 1024;
@@ -55,7 +58,7 @@ export interface LoginShellOptions {
 
 /**
  * Runs the shell as a login shell with no terminal and no input, and reads the environment it
- * ends up with, without the variables of `inheritedAgentVariables`. Whatever the shell's start
+ * ends up with, without the variables of `notForAgents`. Whatever the shell's start
  * files print before it is ignored, and values keep their line breaks. It rejects with a reason
  * for people that holds no environment value and no command line.
  */
@@ -139,7 +142,7 @@ function withoutInherited(
 ): AgentEnvironment {
   const kept: Record<string, string> = {};
   for (const [name, value] of Object.entries(environment)) {
-    if (value !== undefined && !inheritedAgentVariables.includes(name)) kept[name] = value;
+    if (value !== undefined && !notForAgents.has(name)) kept[name] = value;
   }
   return kept;
 }
@@ -152,7 +155,7 @@ export const loginShellReader: EnvironmentReader = () =>
     clock: systemSessionClock,
   });
 
-/** The server's own environment without the variables of `inheritedAgentVariables`, for tests. */
+/** The server's own environment without the variables of `notForAgents`, for tests. */
 export const serverEnvironmentReader: EnvironmentReader = () =>
   Promise.resolve(withoutInherited(process.env));
 

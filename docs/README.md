@@ -1,0 +1,29 @@
+# The Whaleshark guide
+
+Whaleshark has two parts. The **server** runs the agents on a Linux computer, next to your code.
+An **app** is where you talk to them: the desktop app, the phone app, or both.
+
+## Start here
+
+- **With the desktop app:** [Get started](get-started.md). On Windows, also read
+  [Connect a computer](connect-a-computer.md).
+- **With only a phone:** [Connect your phone](connect-your-phone.md). The Linux computer does not
+  need a screen, and you do not need the desktop app.
+
+## All pages
+
+- [Get started](get-started.md): from nothing to a first session.
+- [Connect a computer](connect-a-computer.md): work on a Linux computer from another computer.
+- [Connect your phone](connect-your-phone.md): work from Android.
+- [Agents](agents.md): install them, sign in, choose models and permission modes.
+- [Working in a session](working-in-a-session.md): ask, answer, steer, and see changes.
+- [Pull requests and automations](pull-requests-and-automations.md): GitHub, and work on a schedule.
+- [When something does not work](when-something-does-not-work.md): messages and what to do.
+- [What stays private](what-stays-private.md): what leaves your computer.
+
+## Words
+
+- **Agent:** a program that reads and changes code for you, such as Claude Code or Codex.
+- **Connection:** a computer with a server that the app knows.
+- **Project:** a folder with your code on one of those computers.
+- **Session:** one conversation with one agent in one project.

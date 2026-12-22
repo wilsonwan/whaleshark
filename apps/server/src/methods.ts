@@ -46,7 +46,7 @@ import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
 import { GitWriter, GitWriteSlots } from "./git-write.ts";
-import type { Machine } from "./machine.ts";
+import { readServerId, type Machine } from "./machine.ts";
 import { createMcpHandlers } from "./mcp/handlers.ts";
 import { MethodError } from "./method-error.ts";
 import { notificationHandlers } from "./notifications/handlers.ts";
@@ -65,6 +65,8 @@ import { Schedules } from "./schedules/schedules.ts";
 import { Settings } from "./settings.ts";
 import { TitleService } from "./title-api.ts";
 import { agentVariableOwners, projectVariableOwners, Variables } from "./variables.ts";
+import { phoneHandlers } from "./phones/handlers.ts";
+import type { PhonesOptions } from "./phones/phones.ts";
 import { planForClient } from "./usage/plan-for-client.ts";
 import { PlanLimits } from "./usage/limits.ts";
 import { usageReport } from "./usage/report.ts";
@@ -74,6 +76,8 @@ import { WorktreePresence, type PresenceFiles } from "./worktree-presence.ts";
 import { createTerminalHandlers } from "./terminals/handlers.ts";
 import { hostLaunch } from "./terminals/launch.ts";
 import { archivedSessionCount } from "./session-store.ts";
+import { Awake } from "./awake/awake.ts";
+import type { SleepBlock } from "./awake/sleep-block.ts";
 import { TerminalJobs } from "./terminals/jobs.ts";
 import { Terminals } from "./terminals/terminals.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
@@ -109,6 +113,11 @@ export type Handlers = {
       forwards?: (open: NonNullable<ForwardCarrier["onOpen"]>) => void;
     },
   ) => () => void;
+  /**
+   * Names the phone of a connection. Undefined when the phone may not connect, else what to call
+   * when the connection ended.
+   */
+  phoneConnected?: (id: string, cut: () => void) => (() => void) | undefined;
 } & {
   [M in MethodName]: (params: ParsedParams<M>, call: Call) => Result<M> | Promise<Result<M>>;
 };
@@ -137,7 +146,7 @@ export interface ServerParts {
   /** Must already be listening. */
   tools: Pick<ToolsEndpoint, "serve" | "containsToken">;
   /** Not started: the handlers start it before they put anything else in the directory. */
-  machine: Pick<Machine, "start" | "setArchivedSessions" | "setDisplay">;
+  machine: Pick<Machine, "start" | "setArchivedSessions" | "setDisplay" | "setAwakeProblem">;
 }
 
 export interface HandlerOptions {
@@ -167,6 +176,10 @@ export interface HandlerOptions {
   tools: readonly ToolEntry[];
   attachments?: { limits?: AttachmentLimits; write?: WriteBytes };
   presenceFiles?: PresenceFiles;
+  /** The server leaves the computer's sleep alone when absent. */
+  sleepBlock?: (clock: SessionClock) => SleepBlock;
+  /** Where phones are let in. Without it the server lets none in, and touches no SSH file. */
+  phones?: Pick<PhonesOptions, "home" | "program" | "ssh" | "user">;
 }
 
 export function createProjectHandlers(
@@ -232,12 +245,29 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   return handlers;
 }
 
+function keepAwake(
+  { directory, machine, log }: ServerParts,
+  clock: SessionClock,
+  settings: Settings,
+  sleepBlock: (clock: SessionClock) => SleepBlock,
+): Awake {
+  const awake = new Awake({
+    block: () => sleepBlock(clock),
+    enabled: () => settings.values.keepAwake ?? true,
+    report: (problem) => machine.setAwakeProblem(problem),
+    clock,
+    log,
+  });
+  awake.observe(directory);
+  return awake;
+}
+
 function serverHandlers(
   parts: ServerParts,
   options: HandlerOptions,
   conversation: () => ConversationHandlers,
 ): Handlers & ConversationHandlers {
-  parts.machine.start(archivedSessionCount(parts.db));
+  parts.machine.start(archivedSessionCount(parts.db), readServerId(parts.db));
   checkAdapterModes(options.adapters);
   const modes = new AgentModes(options.adapters, parts.log);
   const titleApi: TitleService = new TitleService(
@@ -257,6 +287,7 @@ function serverHandlers(
       if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
       if (params.continueAfterLimit === false) sessions.cancelContinues();
       if (params.promptSuggestions === false) sessions.withdrawSuggestions();
+      if (params.keepAwake !== undefined) awake?.update();
       parts.machine.setDisplay({ name: params.displayName, icon: params.displayIcon });
       if (params.agentPreferences !== undefined) {
         variables.prune();
@@ -310,6 +341,8 @@ function serverHandlers(
   const rawLog = new RawLog({ dataDir: parts.dataDir, uid: parts.uid, log: parts.log });
   const sessionClock = options.sessionClock ?? systemSessionClock;
   const notifications = notificationHandlers(parts.directory, sessionClock, parts.log);
+  const { sleepBlock } = options;
+  const awake = sleepBlock && keepAwake(parts, sessionClock, settings, sleepBlock);
   const environments = new AgentEnvironments({
     read: options.environment,
     fallback: () => process.env,
@@ -502,6 +535,7 @@ function serverHandlers(
     log: parts.log,
     fail: parts.fail,
   });
+  sessions.onStartedFrom = (session) => pullRequests.after(session, "turn");
   const writes = forgeWrites(forges);
   const pullWrites = forgePullWrites(forges, parts.db, pullRequests);
   const watches = new Watches({
@@ -521,6 +555,8 @@ function serverHandlers(
     ...pullWrites,
     destination: (session: string, signal: AbortSignal) => toolDestination(forges, session, signal),
     link: pullRequests.linkFromTool.bind(pullRequests),
+    unlink: pullRequests.unlinkFromTool.bind(pullRequests),
+    linkIssue: pullRequests.linkIssueFromTool.bind(pullRequests),
     create: pullRequests.createFromTool.bind(pullRequests),
   };
   const worktrees = new Worktrees({
@@ -678,12 +714,19 @@ function serverHandlers(
     now: () => sessionClock.now(),
     fail: parts.fail,
   });
+  if (awake) {
+    const countJobs = () =>
+      awake.setJobs(terminals.list().some(({ job, state }) => job && state === "running"));
+    terminals.watch(countJobs);
+    countJobs();
+  }
   closeArchivedTerminals(terminals, sessions, parts.log).catch(parts.fail);
   attachments.start();
   sessions.pages.start();
   sessions.usage.start();
   sessionWorktrees.recover().catch(parts.fail);
   parts.onStop(async () => {
+    awake?.stop();
     browser.close();
     forwards.cancel();
     const readers = limits.close();
@@ -721,6 +764,17 @@ function serverHandlers(
     clock: sessionClock,
   });
   parts.directory.beforeSubscribe = mcp.refresh;
+  const phones = phoneHandlers(
+    options.phones && {
+      ...options.phones,
+      uid: parts.uid,
+      dataDir: parts.dataDir,
+      clock: sessionClock,
+      log: parts.log,
+      displayName: () => settings.values.displayName,
+    },
+  );
+  parts.onStop(async () => phones.stop());
   const dictation = createDictationHandlers(parts, { clock: sessionClock, ...options.dictation });
   dictation.useSessions(sessions);
   return {
@@ -737,6 +791,8 @@ function serverHandlers(
     },
     "clones.cancel": ({ clone }) => clones.cancel(clone),
     ...mcp.handlers,
+    ...phones.handlers,
+    ...(phones.connected ? { phoneConnected: phones.connected } : {}),
     ...dictation.handlers,
     "titleApi.state": () => titleApi.state(),
     "titleApi.setKey": (params) => titleApi.setKey(params),
@@ -750,6 +806,7 @@ function serverHandlers(
       return () => {
         if (peer.requester) browser.disconnect(peer.requester);
         mcp.list.oauth.disconnect(peer.transfers);
+        phones.disconnected(peer.transfers);
         disconnect();
       };
     },
@@ -877,6 +934,11 @@ function serverHandlers(
       if (params.target.session) pullRequests.after(params.target.session, "push");
       return result;
     },
+    "links.list": (params) => pullRequests.list(params),
+    "links.refresh": (params) => pullRequests.refreshLinks(params),
+    "links.get": (params) => pullRequests.getLink(params),
+    "links.add": (params) => pullRequests.addLink(params),
+    "links.remove": (params) => pullRequests.removeLink(params),
     "pullRequests.watch": (params) => watches.change(params),
     "pullRequests.get": (params) => pullRequests.get(params),
     "pullRequests.refresh": (params) => pullRequests.refresh(params),

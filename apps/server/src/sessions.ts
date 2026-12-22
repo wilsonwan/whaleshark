@@ -16,6 +16,7 @@ import {
   errorCode,
   itemContentSchema,
   maxAgentTextLength,
+  maxSecretLabelLength,
   maxArchivedPageSessions,
   maxArchivedReads,
   maxHoldReasonLength,
@@ -40,6 +41,7 @@ import {
   type Session,
   type SessionContext,
   type SessionHold,
+  type SessionLine,
   type SessionState,
   type Subagent,
   type WorktreeState,
@@ -66,13 +68,15 @@ import { publicAttachment, type StoredAttachment } from "./attachments/store.ts"
 import { SessionCommands } from "./agent-commands.ts";
 import { chooseMode, type AgentModes } from "./agent-modes.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
-import type { AgentVariableValues } from "./variables.ts";
+import { scrubbedError, type AgentVariableValues } from "./variables.ts";
 import { describeExit } from "./agent-process.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
 import { Pages, type PageStorage } from "./pages/pages.ts";
 import type { PageInput } from "./tools/show-page.ts";
-import { GivenSecrets, maxGivenSecrets, type ScrubOptions } from "./given-secrets.ts";
+import { cleanIssue, cleanPull } from "./link-text.ts";
+import { TextCleaner } from "./clean-text.ts";
+import { GivenSecrets, maxGivenSecrets, secretMark, type ScrubOptions } from "./given-secrets.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import type { RawLogWriter } from "./raw-log.ts";
@@ -100,7 +104,6 @@ import {
   type SessionRecord,
   type SessionWorktree,
   type StoredItem,
-  type StoredPullRequest,
   type Unread,
 } from "./session-store.ts";
 import { cutString, fitContent } from "./item-size.ts";
@@ -112,6 +115,14 @@ import {
   userContent,
   type SessionClock,
 } from "./timeline.ts";
+import { LineFeed, RestingLines } from "./session-line.ts";
+import {
+  holdText,
+  requestText,
+  StepText,
+  startedText,
+  compactingText,
+} from "./session-line-text.ts";
 import { firstTitle, prefix } from "./session-title.ts";
 import type { CleanUpResult } from "./title-queue.ts";
 import { TitleQueue } from "./title-queue.ts";
@@ -138,7 +149,17 @@ import {
 import { UsageHistory, type UsageTurn } from "./usage/history.ts";
 import { cancelledText, needsTurnText, stoppingText, turnStoppedText } from "./tools/calls.ts";
 import { releasing } from "./tools/releasing.ts";
-import { getWatch, saveWatch, summary as watchSummary, type Watch } from "./watch-state.ts";
+import {
+  clearWatches,
+  getWatch,
+  saveWatch,
+  sessionWatches,
+  stop as stopWatch,
+  updateHead,
+  type Watch,
+} from "./watch-state.ts";
+import { isOpen, type Checkout, type LinkKey, type LinkKind } from "./link-state.ts";
+import { type LinkMode, type NewIssueLink, type NewPullLink } from "./link-store.ts";
 import { WorktreePresence, worktreeMissing, worktreeRemoved } from "./worktree-presence.ts";
 
 /** The most sessions that are not archived the production server holds. */
@@ -336,6 +357,7 @@ interface Turn {
   requestKeys: Set<string>;
   startedIn?: AdapterSession;
   suggestion?: string;
+  step: StepText;
 }
 
 function changeInProgress() {
@@ -389,6 +411,7 @@ interface WrittenRequest {
   id: string;
   seq: number;
   at: number;
+  line: string;
   next: SessionRecord;
 }
 
@@ -421,6 +444,9 @@ interface Live {
   secrets: GivenSecrets;
   pageCalls: Map<unknown, number>;
   suggestion?: string;
+  line: LineFeed;
+  /** The line of the state its last turn ended in, once read. */
+  restingLine?: { state: SessionState; line: SessionLine | null };
 }
 
 const itemEvents: ReadonlySet<AdapterEvent["type"]> = new Set([
@@ -627,6 +653,7 @@ export class Sessions implements ToolSessions {
 
   #options: SessionsOptions;
   #store: SessionStore;
+  #restingLines: RestingLines;
   #titles: TitleQueue;
   #clock: SessionClock;
   #adapters: Map<string, AgentAdapter>;
@@ -679,6 +706,7 @@ export class Sessions implements ToolSessions {
   constructor(options: SessionsOptions) {
     this.#options = options;
     this.#store = new SessionStore(options.db);
+    this.#restingLines = new RestingLines(options.db);
     this.#clock = options.clock ?? systemSessionClock;
     this.#continues = new ContinueTimer(
       options.db,
@@ -934,6 +962,7 @@ export class Sessions implements ToolSessions {
     this.#options.log(
       `Started the session ${record.id} in the project ${record.project} with the agent ${record.agent}`,
     );
+    if (params.from) this.onStartedFrom?.(record.id);
     return { session: session(record, undefined, 0) };
   }
 
@@ -1579,13 +1608,12 @@ export class Sessions implements ToolSessions {
       : { archivedAt: null, archiveGroup: null };
     const publish = inTransaction(this.#options.db, () => {
       for (const live of affected) this.#store.updateSession({ ...live.record, ...change });
-      if (archived) for (const live of affected) saveWatch(this.#options.db, live.record.id);
+      if (archived) for (const live of affected) clearWatches(this.#options.db, live.record.id);
       if (archived) for (const live of affected) this.#options.archiveJobs?.(live.record.id);
       if (archived) return this.#schedules?.archive(affected.map((live) => live.record.id));
     });
     publish?.();
     for (const live of affected) {
-      const watch = live.record.pullRequest?.watch;
       live.record = { ...live.record, ...change };
       this.#put(live);
       if (!archived) {
@@ -1593,7 +1621,7 @@ export class Sessions implements ToolSessions {
         continue;
       }
       const { id } = live.record;
-      this.onWatchChange?.(id, !!watch && watch.state !== "stopped");
+      this.onArchived?.(id);
       this.#options.archived?.(id);
       this.#sessions.delete(id);
       this.#holdArchived(live);
@@ -1803,7 +1831,7 @@ export class Sessions implements ToolSessions {
         live.adapter?.interrupt();
       } catch (error) {
         this.#options.log(
-          `Cannot interrupt the turn of session ${live.record.id}: ${describe(error)}`,
+          `Cannot interrupt the turn of session ${live.record.id}: ${live.secrets.scrubCut(describe(error))}`,
         );
       }
     }
@@ -2070,11 +2098,13 @@ export class Sessions implements ToolSessions {
       publish: (batch) => feed.publish(batch),
       scrub: (content) => secrets.scrubContent(content),
       withhold: (content) => secrets.withheld(content),
+      taken: (key, content, added) => live.turn?.step.item(key, content, added),
     });
-    return {
+    const live: Live = {
       record,
       timeline,
       feed,
+      line: new LineFeed(this.#clock, () => this.#guard(() => this.#showLine(live))),
       generation: 0,
       drops: 0,
       referenceReported: false,
@@ -2088,6 +2118,7 @@ export class Sessions implements ToolSessions {
       secrets,
       pageCalls: new Map(),
     };
+    return live;
   }
 
   #find(id: string): Live | undefined {
@@ -2116,6 +2147,7 @@ export class Sessions implements ToolSessions {
 
   #dispose(live: Live): void {
     live.timeline.dispose();
+    live.line.dispose();
     for (const timer of live.pageCalls.keys()) this.#clock.clearTimeout(timer);
     live.pageCalls.clear();
   }
@@ -2252,7 +2284,14 @@ export class Sessions implements ToolSessions {
     const live = this.#find(record.id);
     const data = live
       ? this.#data(live)
-      : session(record, undefined, this.#store.queueLength(record.id)).data;
+      : session(
+          record,
+          undefined,
+          this.#store.queueLength(record.id),
+          undefined,
+          undefined,
+          this.#restingLines.read(record),
+        ).data;
     return { kind: "session", id: record.id, seq, data };
   }
 
@@ -2678,6 +2717,7 @@ export class Sessions implements ToolSessions {
       if (latest.unwrittenContext) this.#clock.clearTimeout(latest.unwrittenContext.timer);
       latest.unwrittenContext = undefined;
       latest.suggestion = undefined;
+      latest.restingLine = undefined;
       latest.usageTurn = undefined;
       latest.pendingResult = undefined;
       this.#commands.clearWhere((id) => id === session);
@@ -2769,7 +2809,9 @@ export class Sessions implements ToolSessions {
           source ? "The agent could not switch model" : result.text,
         );
       if (result.outcome === "refused") {
-        throw change.refused(cutString(diagnostic(result.text), maxAgentTextLength));
+        throw change.refused(
+          cutString(live.secrets.scrubCut(diagnostic(result.text)), maxAgentTextLength),
+        );
       }
       change.store();
     } finally {
@@ -2793,6 +2835,7 @@ export class Sessions implements ToolSessions {
     byAgent: boolean,
   ): void {
     const pending = this.#lateSwitches[change.kind];
+    const held = live.secrets.snapshot();
     pending.set(adapter, (pending.get(adapter) ?? 0) + 1);
     const finished = () => {
       const remaining = (pending.get(adapter) ?? 1) - 1;
@@ -2811,7 +2854,7 @@ export class Sessions implements ToolSessions {
         if (byAgent)
           return this.#options.log(`The late model switch of session ${live.record.id} failed`);
         this.#options.log(
-          `The late ${change.kind} switch of session ${live.record.id} to ${change.value} failed: ${quote(describe(error), 256)}`,
+          `The late ${change.kind} switch of session ${live.record.id} to ${change.value} failed: ${quote(live.secrets.scrubCut(held(describe(error))), 256)}`,
         );
       },
     );
@@ -2824,7 +2867,7 @@ export class Sessions implements ToolSessions {
   }
 
   #switchFailed(live: Live, target: string, text: string): MethodError {
-    const cut = cutString(diagnostic(text), maxAgentTextLength);
+    const cut = cutString(live.secrets.scrubCut(diagnostic(text)), maxAgentTextLength);
     this.#options.log(
       `Could not switch session ${live.record.id} to ${target}: ${quote(cut, 256)}`,
     );
@@ -2887,9 +2930,6 @@ export class Sessions implements ToolSessions {
         const { id } = live.record;
         const inherited = await this.#options.environment();
         if (this.#closed || generation !== live.generation) return;
-        const agentVariables = this.#options.variables?.(live.record.agent);
-        const projectVariables = this.#options.projectVariables?.(live.record.project);
-        const env = { ...inherited, ...agentVariables?.env, ...projectVariables?.env };
         if (!(await this.#decided(live, turn))) return;
         if (this.#closed || generation !== live.generation) return;
         const owner = this.#owner(id);
@@ -2902,6 +2942,9 @@ export class Sessions implements ToolSessions {
         }
         const project = this.#projectOf(live);
         if (project === undefined) throw new Error("The session's project no longer exists");
+        const agentVariables = this.#options.variables?.(live.record.agent);
+        const projectVariables = this.#options.projectVariables?.(live.record.project);
+        const env = { ...inherited, ...agentVariables?.env, ...projectVariables?.env };
         live.secrets.addVariables(generation, [
           ...(agentVariables?.secrets ?? []),
           ...(projectVariables?.secrets ?? []),
@@ -2957,6 +3000,7 @@ export class Sessions implements ToolSessions {
               if (!line.includes(handoverOpening)) this.#options.log(live.secrets.scrub(line));
             },
             env,
+            clean: new TextCleaner(live.secrets),
             processes: this.#options.processes,
           })
           .then(
@@ -2966,8 +3010,9 @@ export class Sessions implements ToolSessions {
                 : session,
             (error: unknown) => {
               release();
+              const clean = scrubbedError(error, (text) => live.secrets.scrubCut(text));
               live.secrets.forget(generation);
-              throw error;
+              throw clean;
             },
           );
         live.opening = opening.then(
@@ -3104,7 +3149,12 @@ export class Sessions implements ToolSessions {
         if (!this.adapter(live.record.agent).capabilities.commands) {
           return this.#drop(live, "a list of commands from an agent that lists none");
         }
-        this.#commands.report(live.record.id, event.commands, (reason) => this.#drop(live, reason));
+        this.#commands.report(
+          live.record.id,
+          event.commands,
+          (reason) => this.#drop(live, reason),
+          (text) => live.secrets.scrubCut(text),
+        );
         return;
       }
       case "mode-refused": {
@@ -3114,7 +3164,11 @@ export class Sessions implements ToolSessions {
         ) {
           return this.#drop(live, "a refused mode that cannot be read");
         }
-        this.#options.modes.narrow(live.record.agent, event.mode, diagnostic(event.text));
+        this.#options.modes.narrow(
+          live.record.agent,
+          event.mode,
+          live.secrets.scrubCut(diagnostic(event.text)),
+        );
         return;
       }
       case "conversation-gone": {
@@ -3177,7 +3231,10 @@ export class Sessions implements ToolSessions {
         if (reason === "too many running subagents")
           timeline.commit(() => timeline.omitSubagents(now));
         else if (reason !== undefined) this.#drop(live, reason);
-        else if (event.type !== "text-appended") this.#logEnded(live.record.id, event.content);
+        else if (event.type !== "text-appended") {
+          this.#logEnded(live.record.id, event.content);
+          this.#showLine(live);
+        }
         return;
       }
       default:
@@ -3286,7 +3343,8 @@ export class Sessions implements ToolSessions {
       if (becomes) next.unread = afterActivity(next.unread, next.seq);
       this.#store.updateSession(next);
     });
-    return { id, seq, at, next };
+    const line = requestText(details, (text, options) => live.secrets.scrub(text, options));
+    return { id, seq, at, line, next };
   }
 
   #registerRequest(
@@ -3423,7 +3481,7 @@ export class Sessions implements ToolSessions {
       adapter?.interrupt();
     } catch (interruptError) {
       this.#options.log(
-        `Cannot interrupt the turn of session ${live.record.id}: ${describe(interruptError)}`,
+        `Cannot interrupt the turn of session ${live.record.id}: ${live.secrets.scrubCut(describe(interruptError))}`,
       );
     }
     void this.#closeWithLastItems(live);
@@ -3460,7 +3518,9 @@ export class Sessions implements ToolSessions {
   #drop(live: Live, reason: string): void {
     live.drops++;
     if (live.drops <= loggedDrops && !reason.includes(handoverOpening)) {
-      this.#options.log(`Dropped an event of session ${live.record.id}: ${reason}`);
+      this.#options.log(
+        `Dropped an event of session ${live.record.id}: ${live.secrets.scrubCut(reason)}`,
+      );
     }
   }
 
@@ -3911,6 +3971,9 @@ export class Sessions implements ToolSessions {
       firstChildTurn: !!starting,
       requests: new Map(),
       requestKeys: new Set(),
+      step: new StepText(input.kind === "compact" ? compactingText : startedText, (text, options) =>
+        live.secrets.scrub(text, options),
+      ),
     };
     if (input.kind === "message") {
       this.#options.attachments.hold(turn, ids(input.attachments));
@@ -4172,10 +4235,13 @@ export class Sessions implements ToolSessions {
   }
 
   #reportPlan(live: Live, steps: unknown): void {
-    const read = reportedPlanSchema.safeParse(Array.isArray(steps) ? boundedPlan(steps) : steps);
+    const read = reportedPlanSchema.safeParse(
+      Array.isArray(steps) ? boundedPlan(steps, (text) => live.secrets.scrub(text)) : steps,
+    );
     if (!read.success) return this.#drop(live, "a plan that cannot be read");
     const plan = read.data;
-    if (JSON.stringify(plan) === JSON.stringify(live.record.plan)) return;
+    live.turn?.step.plan(plan);
+    if (JSON.stringify(plan) === JSON.stringify(live.record.plan)) return this.#showLine(live);
     inTransaction(this.#options.db, () => this.#store.setPlan(live.record.id, plan));
     live.record = { ...live.record, plan };
     this.#put(live);
@@ -4193,9 +4259,11 @@ export class Sessions implements ToolSessions {
     if (!this.#suggestsIn(live)) return;
     if (typeof reported !== "string")
       return this.#drop(live, "a prompt suggestion that is not text");
-    const text = reported.trim();
+    const text = live.secrets.scrub(reported).trim();
     const suggestion =
-      /[\p{L}\p{N}]/u.test(text) && promptSuggestionSchema.safeParse(text).success
+      /[\p{L}\p{N}]/u.test(text) &&
+      !text.includes(secretMark) &&
+      promptSuggestionSchema.safeParse(text).success
         ? text
         : undefined;
     const turn = live.turn;
@@ -4302,13 +4370,13 @@ export class Sessions implements ToolSessions {
         : operation !== "cleanUp" || this.#safeText(text);
     const title = async (options: TitleOptions) => {
       if (choice) {
-        const { env, signal } = options;
+        const { env, clean, signal } = options;
         signal.throwIfAborted();
         const check = await Promise.race([
           new Promise<never>((_, reject) => {
             signal.addEventListener("abort", () => reject(signal.reason), { once: true });
           }),
-          this.#options.writerChecks?.get(adapter) ?? adapter.check({ env, signal }),
+          this.#options.writerChecks?.get(adapter) ?? adapter.check({ env, clean, signal }),
         ]);
         signal.throwIfAborted();
         if (check.state !== "ready" || !safe(options.text) || (instructions && !safe(instructions)))
@@ -4394,26 +4462,32 @@ export class Sessions implements ToolSessions {
   }
 
   pullRequest(session: string) {
-    return this.#store.pullRequest(session);
+    return this.#store.links.main(session);
   }
 
-  onWatchChange?: (id: string, archived?: boolean) => void;
-  onWatchLink?: (id: string, link: StoredPullRequest) => () => void;
+  get links() {
+    return this.#store.links;
+  }
+
+  onArchived?: (id: string) => void;
+  /** Told after a commit, with the links whose watch the change ended. */
+  onPullsSaved?: (session: string, links: number[], ended: number[]) => void;
+  onPullRemoved?: (link: number) => void;
+  onStartedFrom?: (session: string) => void;
+
   #resetWatch(live: Live) {
-    if (!live.record.pullRequest?.watch) return;
-    const w = getWatch(this.#options.db, live.record.id);
-    if (w && !w.stopped && w.wakes) {
-      w.wakes = 0;
-      saveWatch(this.#options.db, live.record.id, w);
-    }
+    if (!live.record.links?.pulls) return;
+    const { db } = this.#options;
+    for (const { link, watch } of sessionWatches(db, live.record.id))
+      if (watch.wakes) saveWatch(db, link, { ...watch, wakes: 0 });
   }
   #releaseWatch(live: Live, key: string | number, turn?: number) {
-    if (!live.record.pullRequest?.watch) return;
-    const w = getWatch(this.#options.db, live.record.id);
-    if (w?.last && (w.last.entry === key || w.last.turn === key)) {
-      w.last.entry = undefined;
-      w.last.turn = turn;
-      saveWatch(this.#options.db, live.record.id, w);
+    if (!live.record.links?.pulls) return;
+    const { db } = this.#options;
+    for (const { link, watch } of sessionWatches(db, live.record.id)) {
+      const { last } = watch;
+      if (last && (last.entry === key || last.turn === key))
+        saveWatch(db, link, { ...watch, last: { ...last, entry: undefined, turn } });
     }
   }
   watchReady(id: string) {
@@ -4428,41 +4502,105 @@ export class Sessions implements ToolSessions {
       delivery.check,
     );
   }
-  publishWatch(id: string) {
+  publishLinks(id: string) {
     const live = this.#get(id);
-    if (this.#syncWatch(live)) this.#put(live);
+    if (this.#syncLinks(live)) this.#put(live);
   }
-  #syncWatch(live: Live) {
-    const pull = live.record.pullRequest;
-    if (!pull) return false;
-    const w = getWatch(this.#options.db, live.record.id);
-    const watch = w ? watchSummary(w) : null;
-    if (isDeepStrictEqual(watch, pull.watch)) return false;
-    live.record = { ...live.record, pullRequest: { ...pull, watch } };
+  #syncLinks(live: Live) {
+    const { pullRequest, links } = this.#store.links.summaries(live.record.id);
+    if (
+      isDeepStrictEqual(pullRequest, live.record.pullRequest) &&
+      isDeepStrictEqual(links, live.record.links)
+    )
+      return false;
+    live.record = { ...live.record, pullRequest, links };
     return true;
   }
-  link(session: string, link: StoredPullRequest, watch?: Watch) {
-    const live = this.#get(session);
-    const publish = watch ? undefined : this.onWatchLink?.(session, link);
-    const summary = this.#store.link(session, link, () => {
-      if (watch) saveWatch(this.#options.db, session, watch);
-      else publish?.();
+  setCheckout(session: string, checkout: Checkout) {
+    this.#get(session);
+    if (this.#store.links.setCheckout(session, checkout)) this.publishLinks(session);
+  }
+  /** Stores a pull request with what its watch saw, in one change. */
+  saveWatched(session: string, link: NewPullLink, id: number, watch: Watch) {
+    const { secrets } = this.#get(session);
+    inTransaction(this.#options.db, () => {
+      this.#store.links.savePull(session, cleanPull(link, secrets), "update");
+      saveWatch(this.#options.db, id, watch);
     });
-    const saved = getWatch(this.#options.db, session);
-    summary.watch = saved ? watchSummary(saved) : null;
-    if (!watch) this.onWatchChange?.(session);
-    if (isDeepStrictEqual(summary, live.record.pullRequest)) return;
-    live.record = { ...live.record, pullRequest: summary };
-    this.#put(live);
+    this.publishLinks(session);
+  }
+  saveLinks(
+    session: string,
+    changes: { pulls?: readonly NewPullLink[]; issues?: readonly NewIssueLink[] },
+    mode: LinkMode,
+  ) {
+    const { secrets } = this.#get(session);
+    const { db } = this.#options;
+    const { links } = this.#store;
+    const { pulls = [], issues = [] } = changes;
+    const saved: number[] = [];
+    const ended: number[] = [];
+    inTransaction(db, () => {
+      for (const pull of pulls) {
+        const id = links.savePull(session, cleanPull(pull, secrets), mode);
+        if (id === undefined) continue;
+        saved.push(id);
+        const watch = getWatch(db, id);
+        if (!watch || watch.stopped) continue;
+        const { state, headCommit } = pull.pullRequest;
+        updateHead(watch, headCommit);
+        if (!isOpen({ state })) {
+          stopWatch(watch, state);
+          ended.push(id);
+        }
+        saveWatch(db, id, watch);
+      }
+      for (const issue of issues) links.saveIssue(session, cleanIssue(issue, secrets), mode);
+    });
+    this.onPullsSaved?.(session, saved, ended);
+    this.publishLinks(session);
+  }
+  removeLink(session: string, kind: LinkKind, key: LinkKey) {
+    this.#get(session);
+    const { links } = this.#store;
+    const id = kind === "pullRequest" ? links.pull(session, key)?.id : undefined;
+    const removed = inTransaction(this.#options.db, () => links.remove(session, kind, key));
+    if (id !== undefined) this.onPullRemoved?.(id);
+    this.publishLinks(session);
+    return removed;
   }
 
   #data(live: Live): Session["data"] {
     const oldest = (live.replacement ?? live.turn)?.requests.values().next().value;
-    return session(live.record, oldest, live.queue.length, live.hold, live.suggestion).data;
+    if (live.line.shown === undefined) live.line.offer(this.#latestLine(live));
+    const line = live.line.shown ?? null;
+    return session(live.record, oldest, live.queue.length, live.hold, live.suggestion, line).data;
+  }
+
+  #latestLine(live: Live): SessionLine | null {
+    const { record, turn, hold } = live;
+    const oldest = (live.replacement ?? turn)?.requests.values().next().value;
+    if (oldest === undefined && !turn && !hold) {
+      if (live.restingLine?.state !== record.state) {
+        const line = this.#restingLines.read(record, (text, options) =>
+          live.secrets.scrub(text, options),
+        );
+        live.restingLine = { state: record.state, line };
+      }
+      return live.restingLine.line;
+    }
+    live.restingLine = undefined;
+    if (oldest) return { kind: "request", text: oldest.line };
+    return { kind: "step", text: turn?.step.text ?? holdText(hold?.reason) };
+  }
+
+  #showLine(live: Live): void {
+    if (live.line.offer(this.#latestLine(live))) this.#put(live);
   }
 
   #put(live: Live): void {
-    this.#syncWatch(live);
+    if (live.record.links?.pulls) this.#syncLinks(live);
+    live.line.offer(this.#latestLine(live));
     this.#options.directory.put({ kind: "session", id: live.record.id, data: this.#data(live) });
     if (this.#waiting.size && this.#data(live).state !== "working") {
       for (const notify of this.#waiting) notify(live.record.id);
@@ -4721,7 +4859,7 @@ export class Sessions implements ToolSessions {
       () => this.#guard(() => this.#endHold(live)),
       hold.until - this.#clock.now(),
     );
-    const reason = cutString(live.secrets.scrub(hold.reason), maxHoldReasonLength);
+    const reason = oneLine(live.secrets.scrub(hold.reason), maxHoldReasonLength);
     live.hold = { ...hold, reason, timer, adapterGeneration: live.generation };
     this.#cancelIdle(live);
     this.#put(live);
@@ -4876,7 +5014,12 @@ export class Sessions implements ToolSessions {
       );
       return Promise.resolve({ error: tooManyOpenRequestsText });
     }
-    const { next, ...base } = this.#writeRequest(live, { kind: "secret", ...asked });
+    const label = new TextCleaner(live.secrets).line(asked.label, maxSecretLabelLength);
+    const { next, ...base } = this.#writeRequest(live, {
+      kind: "secret",
+      label,
+      reason: asked.reason,
+    });
     return new Promise((resolve) => {
       const withdraw = () => {
         if (this.#closed || signal.reason === stoppingText) return;
@@ -5003,6 +5146,7 @@ function session(
   queued: number,
   hold?: SessionHold,
   suggestion?: string,
+  line: SessionLine | null = null,
 ): Session {
   return {
     id: record.id,
@@ -5031,6 +5175,7 @@ function session(
         oldest === undefined
           ? null
           : { id: oldest.id, kind: oldest.kind, at: oldest.at, seq: oldest.seq },
+      line,
       queue: { count: queued, version: record.queueVersion },
       hold: hold === undefined ? null : { reason: hold.reason, until: hold.until },
       unread: record.unread !== null,
@@ -5039,6 +5184,7 @@ function session(
       ...((limitWait(record) || !record.pullRequest) && { limitWait: limitWait(record) }),
       ...((record.archivedAt !== null || !record.pullRequest) && { archivedAt: record.archivedAt }),
       pullRequest: record.pullRequest,
+      ...(record.links && { links: record.links }),
       worktree:
         record.worktree === null
           ? null

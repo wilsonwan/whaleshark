@@ -7,27 +7,38 @@ import type { Readable, Writable } from "node:stream";
 import { setTimeout } from "node:timers/promises";
 
 const diagnosticCharacters = 64 * 1024;
+const appTests = ":app:testDebugUnitTest";
+
+export const gradleTasks = {
+  "tests-1": [appTests, "-Pwhaleshark.appTestPart=1"],
+  "tests-2": [appTests, "-Pwhaleshark.appTestPart=2"],
+  lint: [
+    "check",
+    "assembleDebug",
+    ":app:downloadTestAndReleaseLibraries",
+    "--exclude-task",
+    appTests,
+  ],
+  release: ["assembleDebug", ":app:compileReleaseSources", ":app:lintVitalAnalyzeRelease"],
+} as const;
+export type AndroidJob = keyof typeof gradleTasks;
+
 const retrySeconds = [30, 60, 120, 240];
 
 function gradleCacheEntries(gradleHome: string) {
   const downloads = globSync(["wrapper/dists/*/*/*.zip.ok", "caches/modules-2/files-*/*/*/*/*/*"], {
     cwd: gradleHome,
   });
-  const build = globSync(["caches/build-cache-*/*", "caches/*/transforms/*"], {
-    cwd: gradleHome,
-  }).filter(
-    (entry) =>
-      !entry.endsWith(".lock") &&
-      !entry.endsWith("/gc.properties") &&
-      !entry.endsWith("/.internal"),
+  const build = globSync("caches/build-cache-*/*", { cwd: gradleHome }).filter(
+    (entry) => !entry.endsWith(".lock") && !entry.endsWith("/gc.properties"),
   );
   return { downloads, build };
 }
 
-function trackDownloads(command: "snapshot" | "downloads") {
+function trackCaches(command: "snapshot" | "added") {
   const { RUNNER_TEMP, GITHUB_OUTPUT } = process.env;
   if (!RUNNER_TEMP || !GITHUB_OUTPUT) throw new Error("Expected RUNNER_TEMP and GITHUB_OUTPUT");
-  const snapshot = join(RUNNER_TEMP, "android-downloads.json");
+  const snapshot = join(RUNNER_TEMP, "android-caches.json");
   const current = gradleCacheEntries(join(homedir(), ".gradle"));
   if (command === "snapshot") {
     writeFileSync(snapshot, JSON.stringify(current));
@@ -42,11 +53,11 @@ function trackDownloads(command: "snapshot" | "downloads") {
   const addedDownloads = current.downloads.filter((file) => !restoredDownloads.has(file));
   const addedBuild = current.build.filter((file) => !restoredBuild.has(file));
   console.log(
-    `Found ${addedDownloads.length} new Gradle downloads (${current.downloads.length} total) and ${addedBuild.length} new build/transform entries (${current.build.length} total).`,
+    `Found ${addedDownloads.length} new Gradle downloads (${current.downloads.length} total) and ${addedBuild.length} new build results (${current.build.length} total).`,
   );
   appendFileSync(
     GITHUB_OUTPUT,
-    `changed=${addedDownloads.length > 0}\nbuild_changed=${addedBuild.length > 0}\n`,
+    `downloads=${addedDownloads.length > 0}\nbuild=${addedBuild.length > 0}\n`,
   );
 }
 
@@ -72,6 +83,7 @@ function failedDownload(stderr: string) {
 }
 
 export async function runAndroidChecks(
+  job: AndroidJob,
   run: Run = spawn,
   pause: (ms: number) => Promise<void> = setTimeout,
   output: Writable = process.stderr,
@@ -79,7 +91,7 @@ export async function runAndroidChecks(
 ) {
   for (let attempt = 1; ; attempt++) {
     output.write(`Gradle attempt ${attempt} of ${retrySeconds.length + 1}\n`);
-    const child = run("./gradlew", ["check", "assembleDebug", "--info"], {
+    const child = run("./gradlew", [...gradleTasks[job], "--info"], {
       cwd: "apps/android",
       stdio: ["ignore", "inherit", "pipe"],
     });
@@ -100,6 +112,8 @@ export async function runAndroidChecks(
 
 if (import.meta.main) {
   const command = process.argv[2];
-  if (command === "snapshot" || command === "downloads") trackDownloads(command);
-  else process.exitCode = await runAndroidChecks();
+  if (command === "snapshot" || command === "added") trackCaches(command);
+  else if (command !== undefined && Object.hasOwn(gradleTasks, command))
+    process.exitCode = await runAndroidChecks(command as AndroidJob);
+  else throw new Error(`Expected snapshot, added, ${Object.keys(gradleTasks).join(", ")}.`);
 }

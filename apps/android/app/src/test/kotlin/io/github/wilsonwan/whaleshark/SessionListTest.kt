@@ -83,6 +83,28 @@ class SessionListTest {
     }
 
     @Test
+    fun onlyQuietSessionsOfAnEarlierDayAreEarlier() {
+        val day = 24 * 60 * 60 * 1000L
+        val old = session(DONE, 10)
+        val list =
+            snapshot(
+                    "done" to old,
+                    "failed" to session(ERROR, 11),
+                    "today" to session(DONE, 12),
+                    "new" to old.copy(unread = true),
+                    "pinned" to old.copy(pinnedAt = 1),
+                    "working" to old.copy(state = WORKING),
+                    "waiting" to old.copy(state = NEEDS_YOU),
+                    "asleep" to old.copy(snoozedUntil = 2 * day),
+                )
+                .home(day + 11)
+        assertEquals(listOf("failed", "done"), list.earlier.map { it.row.id })
+        assertEquals(listOf("pinned", "today", "new", "working"), list.recent.map { it.row.id })
+        assertEquals(listOf("waiting"), list.waiting.map { it.row.id })
+        assertEquals(listOf("asleep"), list.snoozed.map { it.row.id })
+    }
+
+    @Test
     fun aSearchLooksInTheTitlesOfEveryGroup() {
         val all =
             snapshot(

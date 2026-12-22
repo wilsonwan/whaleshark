@@ -1,5 +1,5 @@
 import type { AgentLimits } from "@whaleshark/protocol";
-import type { Agent, ConnectionStatus } from "../sessions/data";
+import type { Agent, ConnectionStatus } from "../sessions";
 import { ready } from "../sessions/merged-source";
 
 export function connectionId(status: ConnectionStatus) {

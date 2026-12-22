@@ -21,7 +21,7 @@ import { useForge, useRead } from "./reads";
 import { Empty, ListBar, readingText, searchText } from "./ListParts";
 import { RowList } from "./ListRow";
 import { groupRows, isAsked, narrowed, usePeople } from "./groups";
-import { useSource } from "../sessions/data";
+import { useSource } from "../sessions";
 import { defaultFields, showOf } from "./show";
 import type { Reply } from "./source";
 

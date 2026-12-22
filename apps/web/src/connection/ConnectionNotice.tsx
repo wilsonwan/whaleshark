@@ -3,7 +3,7 @@ import { ConnectionHelp } from "./ConnectionHelp";
 import { localMachine, type ServerState } from "../desktop/server";
 import { useMachines, useMachinesStore } from "../machines/context";
 import { inSentence, useMachineName, useNoticeMachine } from "../machines/name";
-import { useConnection, useSource } from "../sessions/data";
+import { useConnection, useSource } from "../sessions";
 import { Button } from "../ui/Button";
 import { offer, ServerSetup, SetupMessage, useSetupResult, useSetupRows } from "./ServerSetup";
 import { noticeText, sideToUpdate, type NoticeText } from "./status";
@@ -44,7 +44,7 @@ function Notice({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <section
       aria-label="Connection"
-      className="mx-2 flex flex-col gap-2 rounded-lg border border-line bg-surface-2 p-3 text-small"
+      className="mx-2 flex flex-col gap-2 rounded-card bg-fill p-3 text-small"
     >
       <p className="font-medium text-primary">{title}</p>
       {children}

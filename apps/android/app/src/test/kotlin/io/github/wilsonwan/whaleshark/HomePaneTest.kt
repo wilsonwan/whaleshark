@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
@@ -10,10 +11,14 @@ import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
+import io.github.wilsonwan.whaleshark.protocol.SessionLine
+import io.github.wilsonwan.whaleshark.protocol.SessionLineKind
+import io.github.wilsonwan.whaleshark.protocol.SessionPull
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.annotation.Config
 
 class HomePaneTest : ShellFixture() {
     private val sources = mutableStateOf(emptyList<HomeSource>())
@@ -53,9 +58,9 @@ class HomePaneTest : ShellFixture() {
                         HomeActions(
                             { connection, session -> events += "open $connection $session" },
                             { filter.value = it },
-                            { events += "archives $it" },
                             { events += "add $it" },
                             Starter(false, { events += "start $it" }) {},
+                            refresh = Refresh(false) { events += "refresh" },
                         ),
                         currentTime = { now },
                     )
@@ -71,6 +76,25 @@ class HomePaneTest : ShellFixture() {
             .sortedBy { it.positionInRoot.y }
             .mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
             .filter { it.startsWith("session-") }
+
+    private fun heightWithTitle(title: String): Float {
+        show(source("m", project, "s" to session(SessionState.WORKING, 10, title = title)))
+        compose.waitForIdle()
+        return tag("session-s").getUnclippedBoundsInRoot().let { it.bottom - it.top }.value
+    }
+
+    private val longTitle = "Move the settings of the project to a page of their own"
+
+    @Test
+    fun aLongTitleStaysOnOneLine() {
+        assertEquals(heightWithTitle("Short"), heightWithTitle(longTitle), 0.5f)
+    }
+
+    @Test
+    @Config(fontScale = 2f)
+    fun aLongTitleWrapsWithLargeText() {
+        assertTrue(heightWithTitle(longTitle) > heightWithTitle("Short") + 40)
+    }
 
     @Test
     fun oneListHoldsEveryConnectionAndNamesThemOnlyWhenThereAreSeveral() {
@@ -102,34 +126,96 @@ class HomePaneTest : ShellFixture() {
                 "\u2068Last\u2069, app, agent, Working, on attic, not up to date"
             )
             .assertIsDisplayed()
-        compose.onNodeWithText("Was: Working", useUnmergedTree = true).assertExists()
+        mark("row-working").assertDoesNotExist()
+        compose.onNodeWithText("now", useUnmergedTree = true).assertExists()
     }
 
+    private fun mark(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true)
+
     @Test
-    fun needsYouCountsTheVisibleRowsAndKeepsStaleRequestsDistinct() {
-        val here =
+    fun aRowHasTheProjectOneSentenceAndOneMark() {
+        val pull = SessionPull(7, "open", "failed", 1, 0, null, false)
+        fun line(text: String) = SessionLine(SessionLineKind.STEP, text)
+        show(
             source(
                 "studio",
                 project,
-                "s" to session(SessionState.NEEDS_YOU, 10, "question", "Publish"),
+                "a" to
+                    session(SessionState.NEEDS_YOU, 0, "approval")
+                        .copy(line = SessionLine(SessionLineKind.REQUEST, "Wants to run git push")),
             )
-        val away =
-            source(
-                "attic",
-                project,
-                "s" to session(SessionState.NEEDS_YOU, 20, "approval", "Deploy"),
-                state = MachineState.Idle,
-            )
-        show(here, away)
-        val count = compose.onNodeWithTag("waiting-count", useUnmergedTree = true)
-        count.assertTextEquals("2")
-        compose.onNodeWithText("Question", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithText("Was: Approval", useUnmergedTree = true).assertIsDisplayed()
+        )
+        fun change(session: EntityData.Session) {
+            sources.value = listOf(source("studio", project, "a" to session))
+        }
+        compose
+            .onNodeWithText("app · Wants to run git push", useUnmergedTree = true)
+            .assertIsDisplayed()
+        mark("row-needs").assertIsDisplayed()
+        compose.onNodeWithText("1m", useUnmergedTree = true).assertDoesNotExist()
+        change(session(SessionState.WORKING).copy(line = line("Runs the tests"), pinnedAt = 1))
+        compose.onNodeWithText("app · Runs the tests", useUnmergedTree = true).assertIsDisplayed()
+        mark("row-working").assertIsDisplayed()
+        mark("row-pin").assertIsDisplayed()
+        mark("row-pull").assertDoesNotExist()
+        change(session(SessionState.DONE).copy(unread = true, pullRequest = pull))
+        compose.onNodeWithText("app", useUnmergedTree = true).assertIsDisplayed()
+        mark("row-new").assertIsDisplayed()
+        mark("row-pull").assertIsDisplayed()
+        change(session(SessionState.DONE))
+        compose.onNodeWithText("1m", useUnmergedTree = true).assertIsDisplayed()
+        for (word in listOf("Done", "Idle", "Stopped")) compose
+            .onNodeWithText(word, substring = true, useUnmergedTree = true)
+            .assertDoesNotExist()
+    }
+
+    @Test
+    fun earlierSessionsFoldAndTheSearchAndAProjectShowThem() {
+        now = 3 * 24 * 60 * 60 * 1000L
+        val old = "old" to session(SessionState.DONE, 10)
+        val older = "older" to session(SessionState.DONE, 9)
+        show(source("studio", project, old, older, "today" to session(SessionState.DONE, now)))
+        assertEquals(listOf("session-today"), shown())
+        val earlier = tag("earlier").assertTextEquals("Earlier", "2").assertHeightIsAtLeast(48.dp)
+        earlier.assert(hasStateDescription("Collapsed")).performClick()
+        assertEquals(listOf("session-today", "session-old", "session-older"), shown())
+        earlier.assert(hasStateDescription("Expanded")).performClick()
+        assertEquals(listOf("session-today"), shown())
         tap("search")
-        tag("session-search").performTextInput("publish")
-        count.assertTextEquals("1")
-        tag("session-search").performTextReplacement("missing")
-        count.assertDoesNotExist()
+        assertEquals(listOf("session-today", "session-old", "session-older"), shown())
+        tag("earlier").assertDoesNotExist()
+        tap("project-project")
+        tap("session-search-close")
+        assertEquals(listOf("session-today", "session-old", "session-older"), shown())
+        tap("chip-project")
+        assertEquals(listOf("session-today"), shown())
+    }
+
+    @Test
+    fun earlierSessionsOpenByThemselvesWhenThereAreNoOthers() {
+        now = 3 * 24 * 60 * 60 * 1000L
+        val old = "old" to session(SessionState.DONE, 10)
+        val older = "older" to session(SessionState.DONE, 9)
+        show(source("studio", project, old, older))
+        assertEquals(listOf("session-old", "session-older"), shown())
+        val today = "today" to session(SessionState.DONE, now)
+        sources.value = listOf(source("studio", project, old, older, today))
+        assertEquals(listOf("session-today", "session-old", "session-older"), shown())
+        sources.value = listOf(source("studio", project, old, older))
+        assertEquals(listOf("session-old", "session-older"), shown())
+        tap("earlier")
+        assertEquals(emptyList<String>(), shown())
+    }
+
+    @Test
+    fun theListRefreshesWithoutAPull() {
+        show(source("studio", project, "s" to session(SessionState.DONE, 10)))
+        val action = tag("sessions").fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        assertEquals(listOf("Refresh"), action.map { it.label })
+        compose.runOnIdle { action.single().action() }
+        assertEquals(listOf("refresh"), events)
+        tag("sessions").performTouchInput { swipeDown() }
+        assertEquals(listOf("refresh", "refresh"), events)
     }
 
     @Test
@@ -173,12 +259,16 @@ class HomePaneTest : ShellFixture() {
         compose.onNodeWithText("Needs you").assertIsDisplayed()
         compose.onNodeWithText("Recent").assertIsDisplayed()
         tag("chip-connection").assertDoesNotExist()
-        tap("filter")
+        tap("search")
+        tag("filter-all").assertIsSelected()
+        compose.onAllNodesWithTag("project-project").assertCountEquals(2)
         tap("filter-studio")
+        compose.onAllNodesWithTag("project-project").assertCountEquals(1)
         assertEquals(listOf("session-b", "session-a"), shown())
-        tap("filter")
-        tag("filter-options").performScrollToNode(hasTestTag("project-other"))
-        tap("project-other")
+        tag("project-other").performScrollTo().performClick().assertIsSelected()
+        assertEquals(listOf("session-b"), shown())
+        assertControls()
+        tap("session-search-close")
         assertEquals(listOf("session-b"), shown())
         tag("chip-project").assertContentDescriptionEquals("Remove filter: site")
         assertControls()
@@ -212,7 +302,7 @@ class HomePaneTest : ShellFixture() {
         compose.onNodeWithText("2m", useUnmergedTree = true).assertExists()
         compose.runOnIdle { change(now + 1000) }
         tag("session-s").assertDoesNotExist()
-        tag("snoozed").assertTextEquals("Snoozed (1)").assertHeightIsAtLeast(48.dp).performClick()
+        tag("snoozed").assertTextEquals("Snoozed", "1").assertHeightIsAtLeast(48.dp).performClick()
         tag("session-s").assertIsDisplayed()
         now += 1000
         compose.mainClock.advanceTimeBy(1000)

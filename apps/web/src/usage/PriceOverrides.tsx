@@ -2,7 +2,7 @@ import type { PriceRow } from "@whaleshark/protocol";
 import { useId, useState, useSyncExternalStore } from "react";
 import { plainText } from "../git/paths";
 import { useAgentList } from "../new-session/agents";
-import type { SessionSource, SourceState } from "../sessions/data";
+import type { SessionSource, SourceState } from "../sessions";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/SearchSelect";
 import { Input } from "../ui/Input";
@@ -85,7 +85,7 @@ export function PriceOverrides({
         reports. Agent-specific prices take precedence over general prices.
       </p>
       {rows.map((row, index) => (
-        <div key={index} className="action-row grid grid-cols-2 gap-2 rounded-lg bg-surface p-2">
+        <div key={index} className="action-row grid grid-cols-2 gap-2 rounded-card bg-fill p-2">
           {(["agent", "model", ...counts] as const).map((field) => {
             const error = checked.errors[index]![field];
             const id = prefix + index + field;

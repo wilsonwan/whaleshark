@@ -5,8 +5,7 @@ import {
   maxAgentTextLength,
   type PermissionMode,
 } from "@whaleshark/protocol";
-import { accessMismatch, threadAccess, turnAccess, modeError } from "./codex-modes.ts";
-import { cutString } from "./item-size.ts";
+import { accessMismatch, threadAccess, turnAccess, isModeError, modeError } from "./codex-modes.ts";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -19,6 +18,7 @@ import type {
   ModeSwitch,
   ModelSwitch,
 } from "./adapter.ts";
+import { letsThrough } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { findProgram, pathFolders } from "./agent-program.ts";
 import {
@@ -311,17 +311,21 @@ class CodexSession implements AdapterSession {
     };
     this.#open = { ...open, drop };
     this.#requests = new CodexRequests({
+      clean: open.clean,
       report: (event) => this.#report(event),
       send: (id, result) => this.#rpc.reply(id, result),
       fail: (text) => this.#giveUp(text),
       log: open.log,
+      asksPerson: (tool) => letsThrough(this.#mode) && !!tools?.asksPerson?.includes(tool),
     });
     this.#limits = new CodexLimits(clock, {
+      clean: open.clean,
       latestLimits: open.latestLimits,
       report: (event) => this.#report(event),
     });
     this.#mapping = new CodexMapping(
       {
+        clean: open.clean,
         requests: this.#requests,
         clock,
         scrubChild: (text) => this.#tools?.output?.childText(text) ?? text,
@@ -334,7 +338,7 @@ class CodexSession implements AdapterSession {
         },
         sandboxFailure: (text) => {
           if (this.#mode === "full-access") return;
-          const bounded = cutString(text.replace(/\p{Cc}/gu, " "), maxAgentTextLength);
+          const bounded = open.clean.line(text, maxAgentTextLength);
           this.#report({ type: "mode-refused", mode: this.#mode, text: bounded });
           return bounded;
         },
@@ -347,6 +351,7 @@ class CodexSession implements AdapterSession {
       open,
     );
     this.#rpc = new CodexRpc({
+      clean: open.clean,
       write: (text) => this.#agent?.write(text),
       unreadBytes: () => this.#agent?.stdin.writableLength ?? 0,
       onRequest: (id, method, params) =>
@@ -468,7 +473,7 @@ class CodexSession implements AdapterSession {
       this.#mode = mode;
       return { outcome: "switched" };
     } catch (error) {
-      const refusal = modeError(error);
+      const refusal = modeError(error, this.#open.clean);
       const available = !this.#over && !this.#failure;
       this.#giveUp(unconfirmed);
       return refusal && available ? { outcome: "refused", text: refusal } : failed;
@@ -489,14 +494,24 @@ class CodexSession implements AdapterSession {
     const change = this.#switching;
     if (params.threadId !== this.#thread) {
       if (!this.#lookingUp && (this.#thread || !this.#turn)) return;
-      const text = accessMismatch(this.#lookingUp ?? this.#mode, settings, settings.sandboxPolicy);
+      const text = accessMismatch(
+        this.#lookingUp ?? this.#mode,
+        settings,
+        settings.sandboxPolicy,
+        this.#open.clean,
+      );
       if (text) {
         if (this.#opening.size >= 64) return this.#giveUp(unconfirmed);
         this.#opening.set(structuredClone(params.threadId), text);
       }
       return;
     }
-    const text = accessMismatch(change?.mode ?? this.#mode, settings, settings.sandboxPolicy);
+    const text = accessMismatch(
+      change?.mode ?? this.#mode,
+      settings,
+      settings.sandboxPolicy,
+      this.#open.clean,
+    );
     if (change) {
       if (
         settings.approvalPolicy == null ||
@@ -667,7 +682,7 @@ class CodexSession implements AdapterSession {
       });
     } catch (error) {
       if (this.#turn !== turn || !(error instanceof CodexAnswerError)) throw error;
-      const refusal = modeError(error);
+      const refusal = modeError(error, this.#open.clean);
       if (refusal) return this.#refused(refusal);
       this.#mapping.turnRefused(error.message);
       return this.#report({ type: "turn-ended", outcome: "failed", error: error.message });
@@ -771,7 +786,12 @@ class CodexSession implements AdapterSession {
           { cwds: [this.#open.folder] },
           deadline - this.#clock.now(),
         );
-        const { commands, paths } = readSkills(answer, this.#open.folder, this.#open.drop);
+        const { commands, paths } = readSkills(
+          answer,
+          this.#open.folder,
+          this.#open.clean,
+          this.#open.drop,
+        );
         if (!this.#again) {
           this.#paths = paths;
           this.#report({ type: "commands", commands });
@@ -800,7 +820,7 @@ class CodexSession implements AdapterSession {
     try {
       result = await this.#request("thread/start", { ...threadAccess(mode), ephemeral: true });
     } catch (error) {
-      const refusal = modeError(error);
+      const refusal = modeError(error, this.#open.clean);
       if (refusal) this.#refused(refusal);
       throw error;
     }
@@ -810,7 +830,8 @@ class CodexSession implements AdapterSession {
     this.#mapping.subagents.exclude(id);
     await this.#request("thread/unsubscribe", { threadId: id });
     const model = typeof result.model === "string" ? this.#find(result.model) : undefined;
-    const mismatch = accessMismatch(mode, result, result.sandbox) ?? this.#opening.get(id);
+    const mismatch =
+      accessMismatch(mode, result, result.sandbox, this.#open.clean) ?? this.#opening.get(id);
     if (mismatch) {
       this.#refused(mismatch);
       throw new Error(mismatch);
@@ -825,7 +846,10 @@ class CodexSession implements AdapterSession {
     if (this.#suggestions) this.#suggestions.agent = agent;
     this.#initialized = true;
     const { reference } = this.#open;
-    const models = await readModels((params) => this.#request("model/list", params));
+    const models = await readModels(
+      (params) => this.#request("model/list", params),
+      this.#open.clean,
+    );
     const config = await readConfig(this.#rpc, this.#open.folder);
     this.#models = configuredModels(models, config);
     const model =
@@ -864,7 +888,7 @@ class CodexSession implements AdapterSession {
         }
       }
     } catch (error) {
-      const refusal = modeError(error);
+      const refusal = modeError(error, this.#open.clean);
       if (refusal) this.#refused(refusal);
       if (reference === undefined || !isThreadGone(error)) throw error;
       this.#report({ type: "conversation-gone" });
@@ -881,7 +905,8 @@ class CodexSession implements AdapterSession {
       return undefined;
     }
     const otherAccess =
-      accessMismatch(this.#mode, result, result.sandbox) ?? this.#opening.get(thread);
+      accessMismatch(this.#mode, result, result.sandbox, this.#open.clean) ??
+      this.#opening.get(thread);
     this.#opening.clear();
     if (otherAccess !== undefined) {
       this.#refused(otherAccess);
@@ -972,7 +997,7 @@ function toolsRefused(error: unknown) {
   return (
     error instanceof CodexAnswerError &&
     (error.code === -32600 || error.code === -32602) &&
-    !modeError(error) &&
+    !isModeError(error) &&
     !isThreadGone(error) &&
     /\b(?:mcp[_ ]?servers?|http_headers|tool_timeout_sec|startup_timeout_sec|approval_mode)\b/iu.test(
       error.message,

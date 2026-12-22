@@ -10,13 +10,13 @@ import { scheduleMachine } from "../sessions/current";
 import { moveAvailable, moveOpened } from "../worktrees/move-command";
 import { canCheck, check, downloadAction } from "../update/current";
 import { showToolsTab, toolsPaneFits } from "../shell/tools-tab";
-import { showFiles, searchFiles, refreshFiles, treeTarget, searchTarget } from "../files/context";
+import { showFiles, searchFiles, refreshFiles, treeTarget, searchTarget } from "../files";
 import { dictationShortcut } from "../dictation/display";
 import { canDictate, pressDictation, toggleDictation } from "../dictation/shortcut";
 import { agentPickerAvailable, openAgentPicker } from "../agent-line/picker";
 import { canCompact } from "../agent-line/compact";
 import { focusRequestAfterPalette, hasNextRequest, openNextRequest } from "../requests/navigation";
-import { families, runningBelow } from "../sessions/subagents";
+import { families, runningBelow } from "../sessions";
 import { stopAgent } from "../composer/StopDialog";
 import { actOnOpenSession, canActOnOpenSession } from "../sessions/open-actions";
 import { sessionDraft } from "../composer/drafts";
@@ -50,7 +50,7 @@ import {
 } from "../history/history";
 import { capabilitiesOf } from "../new-session/agents";
 import { newSessionKey } from "../new-session/memory";
-import { getAppearance, setAppearance } from "../theme/appearance";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import {
   canCreate,
   canClose,
@@ -60,7 +60,7 @@ import {
   switchTerminal,
   toggleTerminals,
   terminalFocus,
-} from "../terminals/context";
+} from "../terminals";
 import { toggleSidebar, toggleTools } from "../layout/layout";
 import { agentRunning, cleanupTarget, openedSession } from "../sessions/current";
 import {
@@ -289,22 +289,22 @@ export const commands: readonly Command[] = [
     id: "appearance.light",
     title: "Use light mode",
     words: ["theme", "colour", "color", "appearance"],
-    available: () => getAppearance().mode !== "light",
-    run: () => setAppearance({ mode: "light" }),
+    available: () => readSavedSetting("theme") !== "light",
+    run: () => writeSavedSetting("theme", "light"),
   },
   {
     id: "appearance.dark",
     title: "Use dark mode",
     words: ["theme", "colour", "color", "appearance"],
-    available: () => getAppearance().mode !== "dark",
-    run: () => setAppearance({ mode: "dark" }),
+    available: () => readSavedSetting("theme") !== "dark",
+    run: () => writeSavedSetting("theme", "dark"),
   },
   {
     id: "appearance.system",
     title: "Use the system colour scheme",
     words: ["theme", "mode", "color", "appearance", "automatic"],
-    available: () => getAppearance().mode !== "system",
-    run: () => setAppearance({ mode: "system" }),
+    available: () => readSavedSetting("theme") !== "system",
+    run: () => writeSavedSetting("theme", "system"),
   },
   {
     id: "session.moveToWorktree",

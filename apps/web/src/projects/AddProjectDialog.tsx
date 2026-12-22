@@ -14,11 +14,18 @@ import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
 import { CloneForm } from "./CloneForm";
 import { Tabs } from "../ui/Tabs";
-import { SourceProvider, useSource, useSourceState, useConnection } from "../sessions/data";
+import {
+  SourceProvider,
+  useSource,
+  useSourceState,
+  useConnection,
+  entryPath,
+  type FolderEntry,
+  type FolderListing,
+} from "../sessions";
 import { ready } from "../sessions/merged-source";
 import { MachineChoice } from "../machines/MachineChoice";
 import { useMachineName } from "../machines/name";
-import { entryPath, type FolderEntry, type FolderListing } from "../sessions/project-actions";
 import {
   clearCloneReview,
   closeAddProject,
@@ -481,8 +488,8 @@ export function FolderDialog({
           {addFailure && <PathText text={addFailure} />}
         </p>
       </div>
-      <div className="flex flex-col overflow-hidden rounded-lg border border-line">
-        <div className="flex items-center gap-1.5 border-b border-line bg-surface px-2.5 py-1.5">
+      <div className="flex flex-col overflow-hidden rounded-card border border-line">
+        <div className="flex items-center gap-1.5 border-b border-line bg-fill px-2.5 py-1.5">
           <span
             className="min-w-0 flex-1 truncate font-code text-code text-muted"
             title={plainText(location)}
@@ -530,10 +537,10 @@ export function FolderDialog({
                 }}
                 onDoubleClick={() => openEntry(entry)}
                 className={cx(
-                  "mx-1 flex h-7 items-center gap-2 rounded-md px-2 text-ui select-none",
+                  "mx-1 flex h-7 items-center gap-2 rounded-row px-2 text-ui select-none",
                   "[&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]",
                   entry.readable ? "cursor-default hover:bg-hover" : "cursor-default opacity-45",
-                  pathOf(entry) === selected && "bg-active font-medium",
+                  pathOf(entry) === selected && "bg-chosen font-medium",
                 )}
               >
                 <Folder className="text-subtle" />

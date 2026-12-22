@@ -1,4 +1,10 @@
-import { isMachineIcon, type MachineIcon } from "@whaleshark/protocol";
+import {
+  isMachineIcon,
+  methods as protocol,
+  serverIdSchema,
+  type MachineIcon,
+  type Params,
+} from "@whaleshark/protocol";
 import { callable } from "../desktop/callable";
 import { maxEntries, maxNameCharacters } from "./fields";
 import {
@@ -16,6 +22,8 @@ export interface MachineSummary {
   name: string;
   /** The last icon its server gave. */
   icon?: MachineIcon;
+  /** The id of the server there, and absent for one that has none or is a copy of another. */
+  serverId?: string;
   kind: "local" | "ssh";
   /** False after Disconnect, when the app keeps no link. */
   active: boolean;
@@ -50,6 +58,9 @@ export type MachineResult =
 
 export type MachineView = { user: string; hostname: string; port: number } | { error: string };
 
+/** An SSH address with the host keys that this computer is shown there. */
+export type Reached = NonNullable<Params<"phones.pair">["reached"]>;
+
 export interface DesktopMachines {
   server(id: string): DesktopServer;
   /** This computer first when available, then the saved connections in the order saved. */
@@ -65,6 +76,8 @@ export interface DesktopMachines {
   choose(id: string | null): void;
   chosen(): Promise<string | null>;
   describe(id: string): Promise<MachineView>;
+  /** Where this computer reaches a saved connection, unless another computer is in between. */
+  reached(id: string): Promise<Reached | undefined>;
   /** One step of the check of an SSH connection, run on this computer. Absent from older apps. */
   check?(id: string, step: CheckStep): Promise<StepResult>;
   storeProblem(): Promise<string | null>;
@@ -94,6 +107,7 @@ const methods = [
   "choose",
   "chosen",
   "describe",
+  "reached",
   "storeProblem",
 ] as const;
 
@@ -128,6 +142,8 @@ function readSummary(value: unknown): MachineSummary | undefined {
   const state = checked ?? { ...unreadableState, machine: id };
   const read: MachineSummary = { id, name, kind, active, state };
   if (isMachineIcon(summary.icon)) read.icon = summary.icon;
+  const serverId = serverIdSchema.safeParse(summary.serverId);
+  if (serverId.success) read.serverId = serverId.data;
   if (typeof summary.route === "number" && Number.isSafeInteger(summary.route) && summary.route > 0)
     read.route = summary.route;
   if (
@@ -285,6 +301,13 @@ export function readMachines(
         return readView(await raw.describe!(id));
       } catch {
         return { error: unreadableResultText };
+      }
+    },
+    reached: async (id) => {
+      try {
+        return protocol["phones.pair"].params.parse({ reached: await raw.reached!(id) }).reached;
+      } catch {
+        return undefined;
       }
     },
     storeProblem: async () => {

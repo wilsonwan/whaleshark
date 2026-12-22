@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { createMockSource } from "../sessions/mock";
 import { project, session } from "../test/sessions";
-import type { Outcome } from "../sessions/project-actions";
+import type { Outcome } from "../sessions";
 import { createMockTerminalSource } from "./mock-source";
 import { record } from "./test-data";
 import type { Frame } from "./source";

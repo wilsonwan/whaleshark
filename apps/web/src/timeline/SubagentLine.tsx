@@ -1,6 +1,6 @@
 import { createContext, useContext, useRef } from "react";
-import { Markdown } from "../markdown/Markdown";
-import type { Outcome } from "../sessions/project-actions";
+import { Markdown } from "../markdown";
+import type { Outcome } from "../sessions";
 import { Badge } from "../ui/Badge";
 import { cx } from "../ui/classes";
 import { count } from "../ui/count";
@@ -32,7 +32,7 @@ export function SubagentLine({ item }: { item: SubagentItem }) {
       <DisclosureButton
         ref={disclosure}
         {...trigger}
-        className="flex min-w-0 items-start gap-2 rounded-md px-1.5 py-1 text-ui [&>svg]:mt-0.5"
+        className="flex min-w-0 items-start gap-2 rounded-row px-1.5 py-1 text-ui [&>svg]:mt-0.5"
       >
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-2">

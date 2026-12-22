@@ -1,4 +1,5 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { writeSavedSetting } from "../saved-settings/store";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi, beforeEach, describe } from "vite-plus/test";
 import { resetOverlays } from "../shell/overlays";
 import { toggleBottom } from "../layout/layout";
@@ -6,12 +7,11 @@ import { draftFor, getDraft, resetDrafts, setDraft } from "../composer/drafts";
 import { type ServerState } from "../desktop/server";
 import { cleanupTarget } from "../sessions/current";
 import { plan, proposal } from "../test/cleanup";
-import { allSummary, directorySummary } from "../connection/status";
-import { getMemory, remember, resetNewSession } from "../new-session/memory";
-import { startNewSession } from "../new-session/start";
+import { allSummary, directorySummary } from "../connection";
+import { getMemory, newMachine, remember, resetNewSession } from "../new-session/memory";
+import { chooseTarget, startNewSession } from "../new-session/start";
 import { currentView, getHistory, showView } from "../history/history";
-import { ok, failed } from "../sessions/project-actions";
-import { missingMachine } from "../sessions/whole-id";
+import { ok, failed, missingMachine } from "../sessions";
 import { renderApp } from "../test/app";
 import { machinesConnected } from "../test/connections";
 import {
@@ -31,7 +31,6 @@ import {
   sessionEntity,
   machine as machineEntity,
 } from "../test/server";
-import { chooseSpeechMachine } from "../dictation/place";
 import { createWorkspace } from "./workspace";
 import { type Entity } from "@whaleshark/protocol";
 import { type Desktop } from "../desktop/desktop";
@@ -58,7 +57,7 @@ async function search(user: ReturnType<typeof renderApp>["user"], query: string)
 }
 
 test("the palette limits the sidebar to one connection without leaving a conversation or moving its recording, and the sidebar ends it", async () => {
-  chooseSpeechMachine(build);
+  writeSavedSetting("dictation.computer", build);
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
   await machinesConnected(workspace.source, 2);
@@ -141,8 +140,8 @@ async function desktopApp() {
   const pages = {
     open: vi.fn(),
     close: vi.fn(),
-    place: vi.fn(),
-    focus: vi.fn(),
+    whole: vi.fn(),
+    style: vi.fn(),
     shortcuts: vi.fn(),
     onChange: () => () => {},
   };
@@ -169,7 +168,7 @@ async function desktopApp() {
   return { workspace, user, a, b, local, remote, machines, pages };
 }
 
-test("a link loss keeps a read-only conversation that Enter leaves alone, and retirement prunes its history and draft", async () => {
+test("a link loss keeps a conversation to write in that Enter leaves alone, and retirement prunes its history and draft", async () => {
   const { user, b, local, remote, machines, workspace } = await desktopApp();
   await user.click(row(key)!);
   expect(view()).toEqual({ kind: "session", id: key });
@@ -182,10 +181,25 @@ test("a link loss keeps a read-only conversation that Enter leaves alone, and re
   });
   await screen.findByText("Forge is not connected");
   await waitFor(() => expect(row(key)?.textContent).toContain("reconnecting (last known state)"));
-  expect(screen.getByPlaceholderText("Send a message").hasAttribute("readonly")).toBe(true);
-  fireEvent.keyDown(screen.getByPlaceholderText("Send a message"), { key: "Enter" });
+  const field = screen.getByPlaceholderText<HTMLTextAreaElement>("Send a message");
+  await user.type(field, "goes on");
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(button("Send").getAttribute("aria-description")).toBe("Forge is not connected");
+  expect(button("Send").hasAttribute("data-disabled")).toBe(true);
+  expect(draftFor(key, forgeId).read().text).toBe("   remote draft   goes on");
+  act(() => {
+    b.setState(remote.state);
+    machines.set([local, remote]);
+  });
+  await act(async () => b.subscribed(1, { epoch: "e", seq: 1, reset: false, entities: [] }));
+  await waitFor(() => expect(button("Send").hasAttribute("data-disabled")).toBe(false));
   expect(send).not.toHaveBeenCalled();
-  expect(draftFor(key, forgeId).read().text).toBe("   remote draft   ");
+  expect(field.value).toBe("   remote draft   goes on");
+  act(() => {
+    b.setState(lost);
+    machines.set([local, { ...remote, state: lost }]);
+  });
+  await screen.findByText("Forge is not connected");
   expect(view()).toEqual({ kind: "session", id: key });
   act(() => machines.set([local, { ...remote, name: "Renamed", state: lost }]));
   expect(row(key)?.textContent).toContain("On Renamed");
@@ -195,6 +209,30 @@ test("a link loss keeps a read-only conversation that Enter leaves alone, and re
   expect(row("local/" + raw)).toBeTruthy();
   expect(getHistory().views).not.toContainEqual({ kind: "session", id: key });
   expect(draftFor(key, forgeId).read().text).toBe("");
+});
+
+test("a new session is written while its connection is off, and is shown again after the app starts again", async () => {
+  const first = await desktopApp();
+  act(() => chooseTarget(forgeId, forgeId + "/p1"));
+  act(() => showView({ kind: "new" }));
+  const lost = sshState(forgeId, { state: "unavailable", connectedBefore: true, message: "lost" });
+  act(() => {
+    first.b.setState(lost);
+    first.machines.set([first.local, { ...first.remote, state: lost }]);
+  });
+  const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  await first.user.type(field(), "Later{Enter}");
+  expect(field().value).toBe("Later");
+  await waitFor(() =>
+    expect(button("Send").getAttribute("aria-description")).toBe("Forge is not connected"),
+  );
+  expect(first.b.waiting()).not.toContain("sessions.start");
+  cleanup();
+  resetDrafts();
+  await desktopApp();
+  await waitFor(() => expect(field().value).toBe("Later"));
+  expect(newMachine()).toBe(forgeId);
+  expect(screen.getByRole("combobox", { name: "Project" }).textContent).toContain("Same");
 });
 
 test("Git, pull requests, Files, folders, uploads, fresh agents and setup use the owner's part", async () => {
@@ -378,9 +416,10 @@ test("the page provider and the terminal pane use the raw session suffix on its 
       }),
     ),
   );
-  await user.click(await screen.findByRole("button", { name: "Open page Chart" }));
-  expect(pages.open).toHaveBeenCalledWith(
-    expect.objectContaining({ machine: forgeId, session: raw, page: "page" }),
+  await waitFor(() =>
+    expect(pages.open).toHaveBeenCalledWith(
+      expect.objectContaining({ machine: forgeId, session: raw, page: "page" }),
+    ),
   );
 });
 
@@ -491,8 +530,10 @@ describe("leaving a machine", () => {
       expect(currentView(getHistory())).toEqual({ kind: "new" });
     });
 
-    test("keeps what was typed in a machine's sessions, until that machine has the session no more", async () => {
+    test("keeps what was typed in a machine's sessions, until that machine has their project no more", async () => {
       const harness = await renderDesktop({ sessions: ["s1", "s2"] });
+      draftFor("s1", "local").belongsTo("p1");
+      draftFor("s2", "local").belongsTo("p1");
       setDraft("s1", "half a message");
       setCommitDraft("s1", "half a commit");
       setDraft("s2", "another");
@@ -528,7 +569,18 @@ describe("leaving a machine", () => {
       });
       await flush();
       expect([getDraft("s1"), getCommitDraft("s1")]).toEqual(["half a message", "half a commit"]);
-      expect([getDraft("s2"), getCommitDraft("s2")]).toEqual(["", ""]);
+      expect([getDraft("s2"), getCommitDraft("s2")]).toEqual(["another", ""]);
+      act(() => fake.setState(connectedState(4)));
+      await act(async () => {
+        fake.subscribed(4, {
+          epoch: "e3",
+          seq: 1,
+          reset: true,
+          entities: [machineEntity("this", 1)] as Entity[],
+        });
+      });
+      await flush();
+      expect([getDraft("s1"), getDraft("s2")]).toEqual(["", ""]);
     });
 
     test("gives up a start whose message is sent, and keeps its text", async () => {
@@ -554,7 +606,7 @@ describe("leaving a machine", () => {
     });
   });
 
-  test("disconnecting or deleting a saved connection drops drafts and cancels uploads", async () => {
+  test("disconnecting a saved connection cancels uploads and keeps the text, and deleting it drops the drafts", async () => {
     const { machines } = await renderDesktop();
     const controller = new AbortController();
     const draft = draftFor("a", forgeId);
@@ -569,6 +621,7 @@ describe("leaving a machine", () => {
     );
     expect(draftFor("a", forgeId)).not.toBe(draft);
     expect(controller.signal.aborted).toBe(true);
+    expect(draftFor("a", forgeId).read()).toMatchObject({ text: "private", chips: [] });
     draftFor("a", forgeId).update({ text: "other" });
     act(() => machines.set([localSummary()]));
     expect(controller.signal.aborted).toBe(true);

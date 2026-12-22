@@ -1,4 +1,4 @@
-import { isMachineIcon, type MachineIcon } from "@whaleshark/protocol";
+import { isMachineIcon, serverIdSchema, type MachineIcon } from "@whaleshark/protocol";
 import { windowsIdentityMessage } from "../../../../packages/ssh-identity/windows";
 import { randomBytes } from "node:crypto";
 import { linux, type Platform } from "../platform";
@@ -14,6 +14,8 @@ export interface MachineEntry {
   connectAtStart: boolean;
   /** The last icon its server gave. */
   icon?: MachineIcon;
+  /** The id its server told, unless another connection holds that id for another server. */
+  serverId?: string;
 }
 
 export const maxEntries = 32;
@@ -53,6 +55,9 @@ export function connectionName(text: string): string {
   return Array.from(text).slice(0, maxNameCharacters).join("").trimEnd();
 }
 
+export const isServerId = (value: unknown): value is string =>
+  serverIdSchema.safeParse(value).success;
+
 export function newMachineId(): string {
   return randomBytes(6).toString("hex");
 }
@@ -80,7 +85,7 @@ export function checkEntry(
   const given = input as Record<string, unknown>;
   if (otherEntries.length >= maxEntries) return { ok: false, message: messages.tooMany };
 
-  const { name, host, user, port, identityFile, connectAtStart, id, icon } = given;
+  const { name, host, user, port, identityFile, connectAtStart, id, icon, serverId } = given;
   if (typeof host !== "string" || host === "") {
     return { ok: false, field: "host", message: messages.hostEmpty };
   }
@@ -142,6 +147,7 @@ export function checkEntry(
   if (port !== undefined) entry.port = port as number;
   if (!unset(identityFile)) entry.identityFile = identityFile as string;
   if (isMachineIcon(icon)) entry.icon = icon;
+  if (isServerId(serverId)) entry.serverId = serverId;
   return { ok: true, entry };
 }
 

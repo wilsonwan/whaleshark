@@ -2,9 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import type { SetupRun } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { SourceProvider, noCapabilities, type Agent, type Model } from "../sessions/data";
+import { SourceProvider, noCapabilities, type Agent, type Model, failed } from "../sessions";
 import { createMockSource, sampleAgents, sampleSettings } from "../sessions/mock";
-import { failed } from "../sessions/project-actions";
 import { closeSettings, openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { agentButton, openPicker, pickerName } from "../test/composer-picker";
@@ -605,6 +604,13 @@ describe("an agent's settings and models", () => {
     return popup();
   }
 
+  async function closePicker(user: ReturnType<typeof app>["user"]) {
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Agent and model" })).toBeNull(),
+    );
+  }
+
   test("a turned-off agent leaves the picker until turned on, a hidden model leaves it and comes back in its saved place, the default agent cannot be turned off, and an added model shows as added and starts a session", async () => {
     const { user, update, source, start } = app({
       agent: "claudecode",
@@ -621,6 +627,7 @@ describe("an agent's settings and models", () => {
     let picker = await pickerOutsideSettings(user);
     expect(picker.queryByRole("button", { name: "Codex" })).toBeNull();
     expect(picker.getByRole("button", { name: "Claude Code" })).toBeTruthy();
+    await closePicker(user);
     const models = await codexDetail(user);
     await user.click(models.getByRole("switch", { name: "Turned on" }));
     expect(models.getByText("2 models, 2 shown, 0 favorites")).toBeTruthy();
@@ -641,6 +648,7 @@ describe("an agent's settings and models", () => {
       .getAllByRole("button", { name: /^(Small|Large)/ })
       .map((row) => row.textContent);
     expect(rows).toEqual([expect.stringMatching(/^Small/), expect.stringMatching(/^Large/)]);
+    await closePicker(user);
 
     act(() => openSettings("agents"));
     const agents = within(await screen.findByRole("dialog", { name: "Agents" }));

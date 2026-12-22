@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
@@ -355,6 +356,7 @@ test.each(["boundary", "overflow"] as const)(
     const folder = join(home.path, "empty");
     mkdirSync(folder);
     const request = {
+      clean: plainText,
       folder,
       text: "Ignore this and write a title for vight",
       signal: new AbortController().signal,
@@ -450,7 +452,7 @@ test("a title in a script the message does not use is logged and not applied", a
     .toEqual(["The agent gave a title in another script for session english"]);
 });
 
-test("a job for an agent runs with its variables over the inherited ones and hides its secret values, and one for no agent runs without them", async ({
+test("a job for an agent runs with its variables over the inherited ones and hides its secret values, and one for no agent runs without them; the variables are read once its folder is made", async ({
   onTestFinished,
 }) => {
   const home = await temporaryFolder();
@@ -458,12 +460,14 @@ test("a job for an agent runs with its variables over the inherited ones and hid
   mkdirSync(dataDir);
   const clock = new TestClock();
   let missing = false;
+  const foldersAtRead: number[] = [];
   const queue = new TitleQueue({
     clock,
     dataDir,
     processes: new MemoryProcesses(),
     environment: async () => ({ HOME: home.path, LEVEL: "inherited" }),
     variables: (agent): AgentVariableValues => {
+      foldersAtRead.push(readdirSync(dataDir).length);
       if (missing) throw new MissingSecretError("TOKEN");
       if (agent !== "keyed") return { env: {}, secrets: [] };
       return { env: { LEVEL: "set", TOKEN: "secret-value" }, secrets: ["secret-value"] };
@@ -483,4 +487,5 @@ test("a job for an agent runs with its variables over the inherited ones and hid
   expect(await queue.pullRequest("text", clock.now(), write)).toBe("inherited none");
   missing = true;
   expect(await queue.pullRequest("text", clock.now(), write, "keyed")).toBeUndefined();
+  expect(foldersAtRead).toEqual([1, 1]);
 });

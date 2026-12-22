@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { certificateFiles, expectedDigest, verifySchemes } from "./apk-certificate.ts";
 import { readRelease } from "./android-setup-export.ts";
 import { releaseKind } from "./release-manifest.ts";
-import { appVersion, buildVersion, checkVersion } from "./release-version.ts";
+import { appVersion, buildVersion, checkVersion, nightlyVariable } from "./release-version.ts";
 
 const apk = "apps/android/app/build/outputs/apk/release/app-release.apk";
 const signingFolder = "whaleshark-signing";
@@ -210,7 +210,7 @@ export async function checkSigning(env: NodeJS.ProcessEnv, deps: CheckSigningDep
   for (const debugEnv of [partialEnv, missingStore]) {
     const debug = runGradle("./gradlew", ["assembleDebug", "--max-workers=4"], {
       cwd: "apps/android",
-      env: debugEnv,
+      env: { ...debugEnv, [nightlyVariable]: undefined },
       stdio: "ignore",
     });
     if (debug.status !== 0) throw new Error("Release signing settings broke the debug build.");

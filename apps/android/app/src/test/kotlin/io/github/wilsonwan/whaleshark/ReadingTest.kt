@@ -36,7 +36,8 @@ class ReadingSettingsTest {
 
     @Test
     fun choicesAreKeptAndMovesStayInsideTheList() = runTest {
-        val reading = ReadingSettings(backgroundScope, app)
+        val storage = NewestFirst()
+        val reading = ReadingSettings(backgroundScope, app, storage)
         reading.messages(TextSize.LARGEST)
         reading.code(TextSize.SMALLER)
         reading.font(CodeFont.TYPEWRITER)
@@ -48,15 +49,28 @@ class ReadingSettingsTest {
             listOf(Place.SESSIONS, Place.FORGE, Place.AUTOMATIONS, Place.USAGE),
             reading.places,
         )
-        val stored = app.getSharedPreferences("reading", 0)
-        val deadline = System.currentTimeMillis() + 5000
-        while (!stored.contains("hidden") && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        storage.runAll()
         val again = ReadingSettings(null, app)
         runBlocking { again.load() }
         assertEquals(TextSize.LARGEST, again.messages)
         assertEquals(TextSize.SMALLER, again.code)
         assertEquals(CodeFont.TYPEWRITER, again.font)
         assertEquals(reading.places, again.places)
+    }
+
+    @Test
+    fun theLastOfSeveralQuickChoicesIsTheOneKept() = runTest {
+        val storage = NewestFirst()
+        val reading = ReadingSettings(backgroundScope, app, storage)
+        reading.messages(TextSize.LARGER)
+        reading.messages(TextSize.LARGEST)
+        reading.move(Place.AUTOMATIONS, -1)
+        reading.move(Place.AUTOMATIONS, -1)
+        storage.runAll()
+        val again = ReadingSettings(null, app)
+        runBlocking { again.load() }
+        assertEquals(TextSize.LARGEST, again.messages)
+        assertEquals(reading.order, again.order)
     }
 }
 

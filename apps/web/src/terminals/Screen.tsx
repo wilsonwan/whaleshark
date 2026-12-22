@@ -13,9 +13,8 @@ import {
 import { matchesShortcut } from "../commands/shortcuts";
 import { plainText } from "../git/paths";
 import { clamp } from "../layout/layout";
-import type { Failure } from "../sessions/project-actions";
-import { useAppearance } from "../theme/appearance";
-import { useShowsDark } from "../theme/scheme";
+import type { Failure } from "../sessions";
+import { useAppearance, useShowsDark } from "../theme";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem } from "../ui/Menu";
 import { useTerminals } from "./context";
@@ -322,12 +321,12 @@ export default function Screen({
           {plainText(message)} <Button onClick={() => retry((n) => n + 1)}>Try again</Button>
         </p>
       ) : null}
-      <div className="relative min-h-0 flex-1 overflow-auto">
+      <div className="relative mx-2 mt-1 mb-2 min-h-0 flex-1 overflow-auto">
         <div data-cursor="" className="bg-accent-soft text-accent" />
         <div
           ref={element}
           data-terminal=""
-          className="h-full w-full bg-canvas font-code text-code text-primary"
+          className="h-full w-full bg-sheet font-code text-code text-primary"
         />
         {menu
           ? createPortal(

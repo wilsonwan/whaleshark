@@ -2,7 +2,7 @@ import { sampleLink } from "./mock-pull-requests";
 import { errorCode, type MethodName, type Result } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { readOutcome, type RequestOutcome } from "../desktop/server";
-import { appFailures } from "../sessions/project-actions";
+import { appFailures } from "../sessions";
 import { connectedState, fakeServer, onLocal } from "../test/server";
 import { createGitServerSource, gitWriteTimeoutsMs, noGitSupport } from "./server-source";
 

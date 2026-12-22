@@ -16,7 +16,7 @@ class ConversationHeaderTest : ConversationFixture() {
     @Test
     fun theMenuHoldsTheRowActionsAndDetails() = runTest {
         val fake = open(0) { change(conversation()) }
-        compose.onNodeWithText("test · ", substring = true).assertExists()
+        compose.onNodeWithText("Demo").assertExists()
         menu()
         for (label in
             listOf("Pin", "Rename", "Mark as unread", "Snooze", "Archive", "Details")) tag(

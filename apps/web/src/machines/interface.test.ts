@@ -48,6 +48,7 @@ function rawMachines() {
       hostname: "forge.example",
       port: 2222,
     })),
+    reached: vi.fn(async (_id: unknown): Promise<unknown> => undefined),
     storeProblem: vi.fn(async (): Promise<unknown> => null),
   };
   return { raw, push: (value: unknown) => changeListener(value), unsubscribe };
@@ -71,6 +72,7 @@ describe("reading the machines part", () => {
     "choose",
     "chosen",
     "describe",
+    "reached",
     "storeProblem",
   ])("is missing whole when %s is not a function", (name) => {
     const { raw } = rawMachines();
@@ -303,6 +305,25 @@ describe("the actions", () => {
     expect(await machines.describe(id)).toEqual({ error: unreadableResultText });
   });
 
+  test("where a machine is reached is passed on only when it can be read", async () => {
+    const { raw } = rawMachines();
+    const machines = readMachines(raw)!;
+    const at = {
+      host: "forge.example",
+      port: 2222,
+      keys: [{ type: "ssh-ed25519", encoded: "AA" }],
+    };
+    raw.reached.mockResolvedValueOnce(at);
+    expect(await machines.reached(id)).toEqual(at);
+    expect(raw.reached).toHaveBeenCalledWith(id);
+    for (const answer of [undefined, null, { ...at, port: 0 }, { host: "x" }, "x"]) {
+      raw.reached.mockResolvedValueOnce(answer);
+      expect(await machines.reached(id)).toBeUndefined();
+    }
+    raw.reached.mockRejectedValueOnce(new Error("bridge"));
+    expect(await machines.reached(id)).toBeUndefined();
+  });
+
   test("the error of a view is cut to the limit", async () => {
     const { raw } = rawMachines();
     raw.describe.mockResolvedValueOnce({ error: "é".repeat(maxNoteLength + 5) });
@@ -348,6 +369,16 @@ test("rejects invalid machine ids, mismatched kinds and names outside the saved 
   expect(await machines.chosen()).toBeNull();
   raw.remove.mockResolvedValueOnce({ ok: true, id: "invalid" });
   expect(await machines.remove(id)).toEqual({ ok: false, message: unreadableResultText });
+});
+
+test("a server's id is read when it is one, and left out otherwise", async () => {
+  const { raw } = rawMachines();
+  const serverId = "11111111-1111-4111-8111-111111111111";
+  raw.list.mockResolvedValueOnce([
+    { ...localSummary, serverId },
+    { ...sshSummary, serverId: "local" },
+  ]);
+  expect(await readMachines(raw)!.list()).toEqual([{ ...localSummary, serverId }, sshSummary]);
 });
 
 test("equal names get their address, in the list and in a pushed change", async () => {

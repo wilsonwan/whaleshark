@@ -3,13 +3,20 @@ import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
 import { createMockGitSource } from "../git/mock-source";
 import type { GitStatus } from "../git/source";
-import type { CleanupPlan, CleanupResult, MoveResult, WorktreeCheck } from "../sessions/data";
-import { failed, ok, type Outcome } from "../sessions/project-actions";
+import {
+  type CleanupPlan,
+  type CleanupResult,
+  type MoveResult,
+  type WorktreeCheck,
+  failed,
+  ok,
+  type Outcome,
+  folderOwner,
+} from "../sessions";
 import { createAgentSource, deferred, openSession, queueEntry } from "../test/agents";
 import { renderApp } from "../test/app";
 import { repositoryOf } from "../test/git";
 import { minute, needing, project, session, T0, useFakeClock } from "../test/sessions";
-import { folderOwner } from "../sessions/model";
 import { createMockSource } from "../sessions/mock";
 import { openSettings } from "../shell/overlays";
 import { plan, proposal } from "../test/cleanup";

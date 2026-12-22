@@ -2,19 +2,19 @@ import { Clock, Monitor, Moon, Settings, Sun } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Command } from "../commands/registry";
 import { composerOf, focusComposer } from "../composer/focus";
-import { directorySummary } from "../connection/status";
+import { directorySummary } from "../connection";
 import { showView } from "../history/history";
 import { ConnectionIcon } from "../machines/ConnectionIcon";
 import type { MachinesStore } from "../machines/store";
 import { newSessionKey, selectTarget } from "../new-session/memory";
 import { ProjectIcon } from "../projects/ProjectIcon";
-import type { SourceState } from "../sessions/data";
-import type { Project } from "../sessions/model";
+import type { SourceState, Project } from "../sessions";
 import { actOnOpenSession } from "../sessions/open-actions";
 import { snoozeChoices } from "../sessions/RowMenu";
 import { closePalette } from "../shell/overlays";
 import { openSetting, type SettingsItem } from "../settings/search";
-import { getAppearance, setAppearance, type Appearance } from "../theme/appearance";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
+import type { Mode } from "../theme";
 import type { AutomationName } from "./automations";
 
 export type Step = "new-session" | "appearance" | "automation" | "connection" | "snooze";
@@ -132,7 +132,7 @@ export function automationChoice(
   };
 }
 
-const modes: { mode: Appearance["mode"]; title: string; Icon: typeof Sun }[] = [
+const modes: { mode: Mode; title: string; Icon: typeof Sun }[] = [
   { mode: "system", title: "System", Icon: Monitor },
   { mode: "light", title: "Light", Icon: Sun },
   { mode: "dark", title: "Dark", Icon: Moon },
@@ -152,7 +152,7 @@ export function snoozeChoiceList(): Choice[] {
 }
 
 export function appearanceChoices(): Choice[] {
-  const current = getAppearance().mode;
+  const current = readSavedSetting("theme");
   return modes.map(({ mode, title, Icon }) => ({
     key: "appearance:" + mode,
     title,
@@ -160,7 +160,7 @@ export function appearanceChoices(): Choice[] {
     current: mode === current,
     icon: <Icon aria-hidden className={iconClass} strokeWidth={1.75} />,
     run: () => {
-      setAppearance({ mode });
+      writeSavedSetting("theme", mode);
       closePalette();
     },
   }));

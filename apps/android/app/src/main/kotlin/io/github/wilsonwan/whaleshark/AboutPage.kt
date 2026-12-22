@@ -52,6 +52,13 @@ internal fun AboutPage(
             }
             Group("Help")
             StartAgainRow()
+            NavRow(
+                "Documentation",
+                "about-guide",
+                trailing = { RowEnd(LineIcons.arrowUpRight, "Opens in your browser") },
+            ) {
+                context.openPage(GuidePage.START.url)
+            }
             NavRow("Report a problem", "about-report") { open(REPORT) }
             NavRow(
                 "Copy details for a bug report",
@@ -77,7 +84,7 @@ internal fun AboutPage(
             ) {
                 context.openPage(REPOSITORY)
             }
-            NavRow("Licence", "about-licence", "MIT") { open(LICENCE + "Whaleshark") }
+            NavRow("Licence", "about-licence", value = "MIT") { open(LICENCE + "Whaleshark") }
             NavRow("Open source licences", "about-licences") { open(LICENCES) }
         }
     }

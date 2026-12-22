@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import type { PermissionUpdate } from "@anthropic-ai/claude-agent-sdk";
 import {
   maxOptionLabelLength,
@@ -61,7 +62,7 @@ function describe1(
   options: CallOptions = {},
   seen = files(),
 ) {
-  const described = describeCall(tool, input, options, seen);
+  const described = describeCall(tool, input, options, seen, plainText);
   expect(requestDetailsSchema.safeParse(described.details).success).toBe(true);
   return described;
 }
@@ -116,17 +117,17 @@ describe("the modes", () => {
   });
 
   test("a reported mode that matches, as `manual` too, gives no text, and any other names the mode", () => {
-    expect(modeMismatch("ask", "default")).toBeUndefined();
-    expect(modeMismatch("ask", "manual")).toBeUndefined();
-    expect(modeMismatch("full-access", "bypassPermissions")).toBeUndefined();
-    expect(modeMismatch("auto", "default")).toBe(
+    expect(modeMismatch("ask", "default", plainText)).toBeUndefined();
+    expect(modeMismatch("ask", "manual", plainText)).toBeUndefined();
+    expect(modeMismatch("full-access", "bypassPermissions", plainText)).toBeUndefined();
+    expect(modeMismatch("auto", "default", plainText)).toBe(
       'Claude Code would not run in the mode auto: it started in its mode "default" instead.',
     );
-    expect(modeMismatch("auto", undefined)).toBe(
+    expect(modeMismatch("auto", undefined, plainText)).toBe(
       "Claude Code would not run in the mode auto: it did not say which mode it started in.",
     );
-    expect(modeMismatch("ask", 7)).toContain("did not say");
-    expect(modeMismatch("ask", "")).toContain("did not say");
+    expect(modeMismatch("ask", 7, plainText)).toContain("did not say");
+    expect(modeMismatch("ask", "", plainText)).toContain("did not say");
   });
 });
 
@@ -574,7 +575,13 @@ describe("switching the mode", () => {
     Object.assign(new Error(message), { errorClass: "control_request_failed" });
   const transport = Object.assign(new Error("Write failed"), { errorClass: "transport" });
 
-  test.each<[string, Parameters<typeof switchOutcome>, ReturnType<typeof switchOutcome>]>([
+  test.each<
+    [
+      string,
+      [Parameters<typeof switchOutcome>[0], Parameters<typeof switchOutcome>[1], boolean],
+      ReturnType<typeof switchOutcome>,
+    ]
+  >([
     [
       "a reply that names the mode asked for",
       ["accept-edits", { ok: true, response: { mode: "acceptEdits" } }, true],
@@ -650,13 +657,23 @@ describe("switching the mode", () => {
       },
     ],
   ])("%s gives its outcome", (_name, args, outcome) => {
-    expect(switchOutcome(...args)).toEqual(outcome);
+    expect(switchOutcome(...args, plainText)).toEqual(outcome);
   });
 
   test("a long error text is cut", () => {
-    const refused = switchOutcome("auto", { ok: false, error: answered("e".repeat(5000)) }, true);
+    const refused = switchOutcome(
+      "auto",
+      { ok: false, error: answered("e".repeat(5000)) },
+      true,
+      plainText,
+    );
     expect(refused.outcome === "refused" && Array.from(refused.text)).toHaveLength(500);
-    const failed = switchOutcome("auto", { ok: false, error: new Error("e".repeat(5000)) }, true);
+    const failed = switchOutcome(
+      "auto",
+      { ok: false, error: new Error("e".repeat(5000)) },
+      true,
+      plainText,
+    );
     expect(failed.outcome === "failed" && Array.from(failed.text).length).toBeLessThan(600);
     expect(failed.outcome === "failed" && failed.text).toContain("e".repeat(499) + "…");
   });

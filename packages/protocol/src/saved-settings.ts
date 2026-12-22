@@ -1,0 +1,198 @@
+import { cloudProviders } from "./dictation.ts";
+import { maxReadAloudSpeed, minReadAloudSpeed } from "./read-aloud.ts";
+
+const maxNames = 64;
+const maxNameLength = 64;
+const maxTextLength = 512;
+
+function oneOf<const Value extends string | number | null>(
+  values: readonly Value[],
+  initial: NoInfer<Value>,
+) {
+  return {
+    kind: "one-of" as const,
+    values,
+    initial,
+    read: (value: unknown) => values.find((known) => known === value),
+  };
+}
+
+function yesNo(initial: boolean) {
+  return {
+    kind: "yes-no" as const,
+    initial,
+    read: (value: unknown) => (typeof value === "boolean" ? value : undefined),
+  };
+}
+
+function numberFrom(limits: { min: number; max: number; whole: boolean }, initial: number) {
+  return {
+    kind: "number" as const,
+    ...limits,
+    initial,
+    read: (value: unknown) =>
+      typeof value === "number" &&
+      value >= limits.min &&
+      value <= limits.max &&
+      (!limits.whole || Number.isInteger(value))
+        ? value
+        : undefined,
+  };
+}
+
+const pixels = (min: number, initial: number) =>
+  numberFrom({ min, max: 100_000, whole: true }, initial);
+
+function text<const Initial extends string | null>(initial: Initial) {
+  return textOf("text", initial);
+}
+
+/**
+ * The computer the person chose, by the id of its server, or by the app's own id of the connection
+ * for a server that has none.
+ */
+function computer<const Initial extends string | null>(initial: Initial) {
+  return textOf("computer", initial);
+}
+
+function textOf<const Kind extends string, const Initial extends string | null>(
+  kind: Kind,
+  initial: Initial,
+) {
+  return {
+    kind,
+    max: maxTextLength,
+    initial,
+    read: (value: unknown): string | Initial | undefined => {
+      if (value === initial) return initial;
+      return typeof value === "string" && value !== "" && value.length <= maxTextLength
+        ? value
+        : undefined;
+    },
+  };
+}
+
+/** Reads as every name stored, also one this version does not know, and then the names missing. */
+function orderOf(names: readonly string[]) {
+  return {
+    kind: "order" as const,
+    names,
+    initial: names,
+    read: (value: unknown): readonly string[] | undefined =>
+      Array.isArray(value) &&
+      value.length <= maxNames &&
+      value.every((name) => typeof name === "string" && name.length <= maxNameLength)
+        ? [...new Set([...(value as string[]), ...names])]
+        : undefined,
+  };
+}
+
+const onDevice = <Values>(values: Values) => ({
+  belongs: "device" as const,
+  perComputer: false as const,
+  ...values,
+});
+const everywhere = <Values>(values: Values) => ({
+  belongs: "everywhere" as const,
+  perComputer: false as const,
+  ...values,
+});
+const everywherePerComputer = <Values>(values: Values) => ({
+  belongs: "everywhere" as const,
+  perComputer: true as const,
+  ...values,
+});
+
+const textSizes = ["small", "default", "large", "larger"] as const;
+const alerts = ["sound", "quiet", "quiet-away", "off"] as const;
+
+/**
+ * Every setting an app keeps for its person, by name. `belongs` tells one that stays on the device
+ * from one meant to follow the person to every device, and `perComputer` one that has a value for
+ * each computer. `read` gives the value when this version knows it, and undefined for any other.
+ */
+export const savedSettings = {
+  theme: everywhere(oneOf(["system", "light", "dark"], "system")),
+  font: everywhere(oneOf(["geist", "inter", "system"], "geist")),
+  codeFont: everywhere(oneOf(["match", "geist-mono", "jetbrains-mono", "system"], "match")),
+  interfaceSize: onDevice(oneOf(["compact", "default", "comfortable"], "default")),
+  messageTextSize: onDevice(oneOf(textSizes, "default")),
+  codeTextSize: onDevice(oneOf(textSizes, "default")),
+
+  "sidebar.order": everywhere(orderOf(["forge", "bots", "automations"])),
+  "sidebar.forge": everywhere(yesNo(true)),
+  "sidebar.bots": everywhere(yesNo(true)),
+  "sidebar.automations": everywhere(yesNo(true)),
+  "sidebar.grouping": everywhere(oneOf(["none", "project", "machine"], "none")),
+  "sidebar.icon": everywhere(oneOf(["project", "agent"], "project")),
+  "sidebar.width": onDevice(pixels(220, 296)),
+  "tools.width": onDevice(pixels(320, 680)),
+  "bottom.height": onDevice(pixels(120, 240)),
+
+  "details.plan": everywhere(yesNo(true)),
+  "details.context": everywhere(yesNo(true)),
+  "details.where": everywhere(yesNo(true)),
+  "details.started": everywhere(yesNo(true)),
+  "details.linked": everywhere(yesNo(true)),
+
+  "forge.pullRequests": everywhere(
+    oneOf(["needs-review", "mine", "assigned", "everything"], "needs-review"),
+  ),
+  "forge.issues": everywhere(oneOf(["assigned", "mine", "everything"], "assigned")),
+
+  "ask.archive": everywhere(yesNo(true)),
+  "ask.deleteAutomation": everywhere(yesNo(true)),
+  "ask.stopAgent": everywhere(yesNo(true)),
+  "ask.closeTerminal": everywhere(yesNo(true)),
+
+  "newSession.fetchFirst": everywhere(yesNo(true)),
+
+  /** The computer dictation runs on, or null until one is chosen. */
+  "dictation.computer": everywhere(computer(null)),
+  "dictation.cloud": everywherePerComputer(yesNo(false)),
+  /** The cloud provider last chosen there, kept while the local model is in use, or null. */
+  "dictation.provider": everywherePerComputer(oneOf([...cloudProviders, null], null)),
+  "dictation.sendRecordings": everywhere(yesNo(false)),
+  "dictation.shortcut": onDevice(oneOf(["auto", "toggle", "hold"], "auto")),
+  /** The id the browser engine gives a microphone, or empty for the system's default. */
+  "dictation.microphone": onDevice(text("")),
+
+  /** How long a pause ends a message, in milliseconds. */
+  "conversation.pause": everywhere(oneOf([600, 900, 1200, 1800], 900)),
+  "conversation.read": everywhere(oneOf(["full", "first"], "full")),
+
+  /**
+   * The computer whose model speaks, `local` for the one the app runs on, or `device` for a voice of
+   * the device itself.
+   */
+  "readAloud.from": everywhere(computer("local")),
+  /** A voice of the model, or null for its first. */
+  "readAloud.modelVoice": everywhere(text(null)),
+  /** The `voiceURI` of a voice of the device, or null for its default. */
+  "readAloud.deviceVoice": onDevice(text(null)),
+  "readAloud.speed": everywhere(
+    numberFrom({ min: minReadAloudSpeed, max: maxReadAloudSpeed, whole: false }, 1),
+  ),
+  "readAloud.skipCode": everywhere(yesNo(true)),
+
+  "notify.approval": onDevice(oneOf(alerts, "sound")),
+  "notify.question": onDevice(oneOf(alerts, "sound")),
+  "notify.finished": onDevice(oneOf(alerts, "quiet-away")),
+  "notify.failed": onDevice(oneOf(alerts, "sound")),
+  "notify.automation": onDevice(oneOf(alerts, "sound")),
+  "notify.badge": onDevice(yesNo(true)),
+
+  "shown.gettingStarted": onDevice(yesNo(false)),
+  /** The version whose release notes were read last, or null before the first start. */
+  "shown.notes": onDevice(text(null)),
+};
+
+type SavedSettings = typeof savedSettings;
+export type SavedSettingName = keyof SavedSettings;
+export type SavedSettingValue<Name extends SavedSettingName> = Exclude<
+  ReturnType<SavedSettings[Name]["read"]>,
+  undefined
+>;
+export type PerComputerSettingName = {
+  [Name in SavedSettingName]: SavedSettings[Name]["perComputer"] extends true ? Name : never;
+}[SavedSettingName];

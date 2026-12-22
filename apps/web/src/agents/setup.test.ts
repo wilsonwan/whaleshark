@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { noCapabilities, type Agent } from "../sessions/data";
+import { noCapabilities, type Agent } from "../sessions";
 import { sampleSetup } from "./mock";
 import { append, offers, preview, validLine } from "./setup";
 

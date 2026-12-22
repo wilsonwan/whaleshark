@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import type { Entity } from "@whaleshark/protocol";
 import { beforeEach, expect, test } from "vite-plus/test";
+import { guideLink } from "../help";
 import { showView } from "../history/history";
 import { createMockSource } from "../sessions/mock";
 import { createServerSource } from "../sessions/server-source";
@@ -54,6 +55,9 @@ test("a fresh profile opens on Getting started with the server step done, the re
   expect(
     within(section("First project")).getByRole("button", { name: "Clone by URL" }),
   ).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Read the guide" }).getAttribute("href")).toBe(
+    guideLink("docs/get-started.md"),
+  );
   expect(gettingStartedDone()).toBe(false);
   await user.click(screen.getByRole("button", { name: "Set up later" }));
   expect(gettingStartedDone()).toBe(true);

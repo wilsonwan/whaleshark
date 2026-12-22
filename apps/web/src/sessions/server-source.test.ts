@@ -768,6 +768,41 @@ describe("approvals through the directory", () => {
     expect(row).toMatchObject({ archivedAt: null, parent: null, pullRequest });
     expect(row).toStrictEqual(await read({ parent: null, limitWait: null, archivedAt: null }));
   });
+  test("a session has links only from a server that keeps several, counting none while none are linked", async () => {
+    const read = async (features: string[], data: object = {}) => {
+      const fake = fakeServer(connectedState(1, "0.0.0", features));
+      const source = createServerSource(fake.server);
+      await flush();
+      fake.subscribed(1, {
+        epoch: "e1",
+        seq: 1,
+        reset: true,
+        entities: [sessionEntity("s1", 1, data)],
+      });
+      await flush();
+      return source.getState()!.sessions[0]!;
+    };
+    expect(await read([])).not.toHaveProperty("links");
+    expect((await read(["session-links"])).links).toEqual({ pulls: 0, issues: 0, state: null });
+    const links = { pulls: 2, issues: 1, state: "from-later" };
+    expect((await read(["session-links"], { links })).links).toEqual(links);
+  });
+
+  test("a links request reaches the server, and its refusal and a lost connection come back", async () => {
+    const { fake, source } = await withEntities(sessionEntity("s1", 1));
+    const listed = source.links("links.list", { session: "s1" });
+    const empty = { pulls: [], issues: [], stacks: [] };
+    fake.replyTo("links.list", { outcome: "result", connection: 1, result: empty });
+    expect(await listed).toEqual({ ok: true, value: empty });
+    const added = source.links("links.add", { session: "s1", number: 4 });
+    fake.replyTo("links.add", { outcome: "error", code: "limit_reached", message: "Full." });
+    expect(await added).toMatchObject({ failure: { code: "limit_reached", message: "Full." } });
+    expect(await source.links("links.add", { session: "s1" })).toMatchObject({ ok: false });
+    const lost = source.links("links.refresh", { session: "s1" });
+    fake.replyTo("links.refresh", { outcome: "failure", reason: "connection_lost" });
+    expect(await lost).toMatchObject({ ok: false });
+  });
+
   test("a needs-you session holds its request summary, its agent and its mode", async () => {
     const { source } = await withEntities(
       sessionEntity("s1", 1, { state: "needs-you", request: summary("approval"), mode: "ask" }),

@@ -1,3 +1,4 @@
+import { plainText } from "../apps/server/src/clean-text.ts";
 import { reportFailure } from "./check-failure.ts";
 import { checkModel, requireModel, startCheckSession } from "./claude-code-check.ts";
 import { redPng } from "./claude-code-conversation-check.ts";
@@ -433,6 +434,7 @@ async function inspectHistory<T>(folder: string, check: (http: OpenCodeHttp) => 
   const server = await startOpenCode(
     program,
     {
+      clean: plainText,
       folder,
       sessionId: "OpenCode history check",
       env: {
@@ -484,7 +486,7 @@ async function inspectListing(
       "models listed without a new history entry",
       models.length > 0 && before === (await latestSession(http)),
     );
-    const catalogue = await new OpenCodeModels(http, systemSessionClock).list();
+    const catalogue = await new OpenCodeModels(http, systemSessionClock, plainText).list();
     const selected = models.find((m) => m.id === chosen);
     if (chosen && !selected) throw new Error("Unknown CHECK_MODEL for opencode: " + chosen);
     if (selected)
@@ -878,7 +880,11 @@ async function checkLimits(folder: string, result: CheckResult) {
     clock: systemSessionClock,
     environment: loginShellReader,
     check: async () =>
-      adapter.check({ env: await loginShellReader(), signal: AbortSignal.timeout(10000) }),
+      adapter.check({
+        clean: plainText,
+        env: await loginShellReader(),
+        signal: AbortSignal.timeout(10000),
+      }),
     log: console.log,
   });
   try {
@@ -1010,6 +1016,7 @@ async function isolatedToolsCheck(command: string, root: string, step: ToolsStep
     startOpenCode(
       program,
       {
+        clean: plainText,
         folder,
         env,
         sessionId: "check",
@@ -1069,7 +1076,7 @@ async function isolatedToolsCheck(command: string, root: string, step: ToolsStep
     await mkdir(folder);
     step("checking the OpenCode version");
     const adapter = openCodeAdapter({ locate: () => program });
-    const check = await adapter.check({ env, signal: controller.signal });
+    const check = await adapter.check({ clean: plainText, env, signal: controller.signal });
     if (check.state !== "ready") {
       console.log("SKIP OpenCode version missing, unreadable or unsupported.");
       return 0;

@@ -1,9 +1,9 @@
+import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { createMockDictationSource, sampleDictation } from "../dictation/mock-source";
 import type { Microphone } from "../dictation/microphone";
-import { changeChoice, deviceVoice, readChoice } from "../read-aloud/choice";
-import { createPlayer } from "../read-aloud/player";
+import { deviceVoice, createPlayer } from "../read-aloud";
 import { showView } from "../history/history";
 import { createWorkspace } from "../machines/workspace";
 import { createMockSource } from "../sessions/mock";
@@ -14,7 +14,6 @@ import { openSession } from "../test/git";
 import { project, session } from "../test/sessions";
 import { chunks, hush, joined, voice } from "../test/sound";
 import { dictationTranscriber, microphoneEars, playerMouth } from "./ports";
-import { changeConversationSettings, defaultSettings, readConversationSettings } from "./settings";
 import { leftNote } from "./VoiceConversation";
 
 const spoken: string[] = [];
@@ -52,7 +51,7 @@ beforeEach(() => {
     pause() {},
     resume() {},
   });
-  changeChoice({ from: deviceVoice });
+  writeSavedSetting("readAloud.from", deviceVoice);
 });
 
 afterEach(() => {
@@ -479,10 +478,10 @@ describe("reading a reply aloud", () => {
     );
     expect(within(page).getByRole("combobox", { name: "Voice" }).textContent).toContain("Heart");
     await user.click(within(page).getByRole("switch", { name: "Skip code blocks" }));
-    expect(readChoice().skipCode).toBe(false);
+    expect(readSavedSetting("readAloud.skipCode")).toBe(false);
     await user.click(within(page).getByRole("combobox", { name: "Voice" }));
     await user.click(await screen.findByRole("option", { name: /Michael/ }));
-    expect(readChoice().modelVoice).toBe("am_michael");
+    expect(readSavedSetting("readAloud.modelVoice")).toBe("am_michael");
     await user.click(within(page).getByRole("button", { name: "Play a sample" }));
     expect(await within(page).findByRole("button", { name: "Stop" })).toBeTruthy();
     await user.click(within(page).getByRole("button", { name: "Remove" }));
@@ -496,15 +495,7 @@ describe("reading a reply aloud", () => {
     await user.click(await screen.findByRole("option", { name: "1.8 seconds" }));
     await user.click(within(conversation).getByRole("combobox", { name: "Read answers" }));
     await user.click(await screen.findByRole("option", { name: "Only the first part" }));
-    expect(JSON.parse(localStorage.getItem("whaleshark.conversation")!)).toEqual({
-      pauseMs: 1800,
-      read: "first",
-    });
-    changeConversationSettings({ pauseMs: 1800, read: "first" });
-    expect(readConversationSettings()).toEqual({ pauseMs: 1800, read: "first" });
-    localStorage.setItem("whaleshark.conversation", JSON.stringify({ pauseMs: 5, read: "all" }));
-    expect(readConversationSettings()).toEqual(defaultSettings);
-    localStorage.setItem("whaleshark.conversation", "{");
-    expect(readConversationSettings()).toEqual(defaultSettings);
+    expect(readSavedSetting("conversation.pause")).toBe(1800);
+    expect(readSavedSetting("conversation.read")).toBe("first");
   });
 });

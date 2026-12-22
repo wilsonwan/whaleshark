@@ -1,6 +1,5 @@
 import type { PriceRow } from "@whaleshark/protocol";
-import type { SessionSource, SourceState } from "../sessions/data";
-import { ok } from "../sessions/project-actions";
+import { type SessionSource, type SourceState, ok } from "../sessions";
 import { counts, tokens, type Figures, type Row } from "./report";
 
 function empty(): Figures {

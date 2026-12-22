@@ -1,7 +1,7 @@
 import { openedGit } from "./holder";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { appFailures } from "../sessions/project-actions";
+import { appFailures } from "../sessions";
 import {
   head,
   repositoryOf,

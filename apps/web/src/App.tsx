@@ -6,18 +6,22 @@ import {
 import type { Workspace } from "./machines/workspace";
 import { SpeechSourcesContext } from "./dictation/place";
 import { DictationProvider } from "./dictation/source";
-import { splitId } from "./sessions/whole-id";
-import { TerminalProvider } from "./terminals/context";
-import type { TerminalSource } from "./terminals/source";
+import {
+  splitId,
+  SourceProvider,
+  type SessionSource,
+  type SourceChange,
+  type SourceState,
+} from "./sessions";
+import { TerminalProvider, type TerminalSource } from "./terminals";
 import { CSPProvider } from "@base-ui/react/csp-provider";
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore, useState } from "react";
 import { useGlobalShortcuts } from "./commands/keyboard";
-import { dropMissingDrafts, machineOf } from "./composer/drafts";
-import { SetupProvider } from "./connection/ServerSetup";
+import { dropMissingDrafts, followDrafts, machineOf } from "./composer/drafts";
+import { SetupProvider } from "./connection";
 import { startupDesktop, type Desktop } from "./desktop/desktop";
 import { dropMissingCommitDrafts } from "./git/drafts";
-import { FilesProvider } from "./files/context";
-import type { FilesSource } from "./files/source";
+import { FilesProvider, type FilesSource } from "./files";
 import { GitProvider, type GitSource } from "./git/source";
 import {
   currentView,
@@ -30,25 +34,19 @@ import { useMouseHistoryButtons } from "./history/mouse";
 import { PromptDialog } from "./machines/PromptDialog";
 import { MachinesProvider } from "./machines/context";
 import { keepConversations } from "./machines/memory";
+import { connectionTo, isConnected } from "./machines";
 import { createMachinesStore } from "./machines/store";
-import { Notifications } from "./notifications/Notifications";
+import { Notifications } from "./notifications";
 import { CommandPalette } from "./palette/CommandPalette";
 import { useNewMachine } from "./new-session/memory";
 import { abandonStart } from "./new-session/start";
 import { AddProjectDialog } from "./projects/AddProjectDialog";
 import { setCommandSource } from "./sessions/current";
-import {
-  SourceProvider,
-  type SessionSource,
-  type SourceChange,
-  type SourceState,
-} from "./sessions/data";
+import { ready } from "./sessions/merged-source";
 import { ownScope, useScopeChoice } from "./settings/scope";
 import { SettingsWindow } from "./settings/SettingsWindow";
-import { ReadAloudProvider } from "./read-aloud/context";
-import { useStartGate } from "./start/gate";
-import { deviceSpeech } from "./read-aloud/device";
-import { createPlayer, webAudioOutput } from "./read-aloud/player";
+import { ReadAloudProvider, deviceSpeech, createPlayer, webAudioOutput } from "./read-aloud";
+import { useStartGate } from "./start";
 import { CleanupOverlay } from "./worktrees/CleanupDialog";
 import { useOverlays } from "./shell/overlays";
 import { CrashBoundary } from "./shell/CrashBoundary";
@@ -95,7 +93,8 @@ function useDropMissing(source: SessionSource, forge: ForgeNavigation) {
         (view) => !view.project || projects.has(view.project),
       );
       if (source.forMachine) {
-        for (const row of state?.machines ?? []) dropMissingDrafts(row.id, ids);
+        for (const row of state?.machines ?? [])
+          if (ready(row.connection)) dropMissingDrafts(row.id, ids, projects);
         dropMissingCommitDrafts((id) => ids.has(id));
         return;
       }
@@ -104,14 +103,17 @@ function useDropMissing(source: SessionSource, forge: ForgeNavigation) {
       if (status.source === "server" && status.state.machine === null) return;
       sessionsOf.set(machineOf(status), ids);
       const exists = (id: string) => [...sessionsOf.values()].some((known) => known.has(id));
-      dropMissingDrafts(machineOf(status), ids);
+      if (ready(status)) dropMissingDrafts(machineOf(status), ids, projects);
       dropMissingCommitDrafts(exists);
     };
+    const stops = [source.subscribe(drop), source.subscribeConnection(() => drop())];
     drop();
-    return source.subscribe(drop);
+    return () => {
+      for (const stop of stops) stop();
+    };
   }, [source, forge]);
   return notice ? (
-    <div role="alert" className="fixed bottom-3 left-3 z-50 rounded-lg bg-surface-2 p-3">
+    <div role="alert" className="fixed bottom-3 left-3 z-50 rounded-card bg-fill-strong p-3">
       {notice}{" "}
       <button type="button" onClick={() => setNotice(undefined)}>
         Dismiss
@@ -185,7 +187,10 @@ function AppContent({
   useRetainHistory(source, forge);
   useStartGate(source);
   const readAloud = useMemo(() => {
-    const sourceFor = (machine: string) => workspace?.tools.get(machine)?.readAloud;
+    const sourceFor = (computer: string) => {
+      const reached = connectionTo(computer, workspace?.store.get().machines ?? [], isConnected);
+      return workspace?.tools.get(reached?.id ?? computer)?.readAloud;
+    };
     return {
       sourceFor,
       player: createPlayer({ sourceFor, output: webAudioOutput, speech: deviceSpeech }),
@@ -193,6 +198,7 @@ function AppContent({
   }, [workspace]);
   useEffect(() => () => readAloud.player.stop(), [readAloud]);
   useEffect(() => keepConversations(source), [source]);
+  useEffect(followDrafts, []);
   const part = desktop.server ? desktop.machines : undefined;
   const machines = useMemo(
     () => workspace?.store ?? (part ? createMachinesStore(part) : null),

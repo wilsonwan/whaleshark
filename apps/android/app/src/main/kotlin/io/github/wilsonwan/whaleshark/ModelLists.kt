@@ -59,6 +59,13 @@ internal class ModelLists(private val machine: MachineSessions) {
         val visit: Int = 0,
     )
 
+    /** The models last used on this connection, the newest first. */
+    val recent
+        get() = machine.recent
+
+    val machineId
+        get() = machine.machineId
+
     private var targets = emptySet<Target>()
     @Volatile private var source: Connected? = null
     private val pending = mutableMapOf<String, MutableSet<Target>>()
@@ -105,12 +112,18 @@ internal class ModelLists(private val machine: MachineSessions) {
         val added = next - targets
         targets = next
         results.keys.retainAll(next.map { it.agent }.toSet())
-        for (target in added) read(connection, target.agent)
+        for (target in added) {
+            val known = target.agent in shelf && results[target.agent] is SessionResult.Success
+            if (!known) read(connection, target.agent)
+        }
     }
 
     private var shelf = emptySet<String>()
 
-    /** Also reads the models of these agents, such as for the starred models they hold. */
+    /**
+     * Also reads the models of these agents, such as for the starred models they hold. A list that
+     * is known already is not read again.
+     */
     fun readAlso(agents: Set<String>) {
         if (agents == shelf) return
         shelf = agents

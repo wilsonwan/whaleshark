@@ -6,8 +6,7 @@ import {
   type McpDefinition,
   type McpServer,
 } from "@whaleshark/protocol";
-import type { SessionSource } from "../sessions/data";
-import { failed, ok } from "../sessions/project-actions";
+import { type SessionSource, failed, ok } from "../sessions";
 import { definition, fits, origin } from "./definition";
 import { stale, type Directory, type Dispatch } from "./source";
 

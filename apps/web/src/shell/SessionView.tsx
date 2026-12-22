@@ -3,20 +3,24 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { WorktreeNotice } from "../worktrees/SessionWorktree";
 import { CopyNotice } from "../worktrees/CopyNotice";
 import { Composer } from "../composer/Composer";
-import { useReadAloud } from "../read-aloud/context";
-import { PlayerBar } from "../read-aloud/PlayerBar";
-import { useConversationSession } from "../conversation/VoiceConversation";
+import { useReadAloud, PlayerBar } from "../read-aloud";
+import { useConversationSession } from "../conversation";
 import { composerColumn } from "../composer/MessageField";
 import { AgentLine } from "../agent-line/AgentLine";
 import { useListAgentsWhenShown } from "../new-session/agents";
 import { visitedProject } from "../new-session/memory";
 import { ApprovalsPanel } from "../requests/ApprovalsPanel";
 import { arrivalWords } from "../requests/model";
-import { useSource, type SessionSource } from "../sessions/data";
-import { ConversationProject, OriginLine, useOrigin } from "../sessions/Origin";
-import type { Session } from "../sessions/model";
+import {
+  useSource,
+  type SessionSource,
+  ConversationProject,
+  OriginLine,
+  useOrigin,
+  type Session,
+} from "../sessions";
 import { Timeline, type TimelineHandle } from "../timeline/Timeline";
-import { SubagentsSummary } from "../subagents/SubagentsSummary";
+import { SubagentsSummary } from "../subagents";
 
 const announcementsKept = 3;
 

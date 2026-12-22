@@ -2,10 +2,8 @@ import { z } from "zod";
 import { bestEffort } from "./best-effort.ts";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import {
-  pullRequestSchema,
-  pullRequestSummarySchema,
+  type LinksSummary,
   type PullRequestSummary,
-  type LinkedPullRequest,
   maxArchivedPageSessions,
   maxItemBytes,
   timelineItemSchema,
@@ -25,14 +23,7 @@ import {
   type WorktreeState,
 } from "@whaleshark/protocol";
 
-import type { ForgeRepository } from "./forge.ts";
-
-export interface StoredPullRequest {
-  forge: string;
-  repository: ForgeRepository;
-  linkedAt: number;
-  pullRequest: LinkedPullRequest;
-}
+import { LinkStore, linkColumns, pullSummaries } from "./link-store.ts";
 
 export interface SessionRecord {
   schedule?: string;
@@ -70,6 +61,7 @@ export interface SessionRecord {
   continueCount: number;
   archivedAt: number | null;
   pullRequest: PullRequestSummary | null;
+  links?: LinksSummary;
   worktree: SessionWorktree | null;
 }
 
@@ -197,10 +189,9 @@ const sessionAndWorktreeColumns = `${sessionColumns
   .join(", ")}, CASE WHEN s.state = 'error' THEN
     (SELECT json_extract(body, '$.limit') FROM timeline_items WHERE session_id = s.id
       AND json_extract(body, '$.kind') IN ('turn-end','agent-switch') ORDER BY seq DESC LIMIT 1)
-    END AS last_limit, json_set(pr.summary,'$.watch',json((SELECT summary FROM pull_request_watches WHERE session=s.id))) AS pull_request, s.worktree_id, w.branch AS worktree_branch, w.state AS worktree_state, w.folder AS worktree_folder, w.session_folder AS worktree_session_folder, w.repository AS worktree_repository`;
+    END AS last_limit, ${linkColumns}, s.worktree_id, w.branch AS worktree_branch, w.state AS worktree_state, w.folder AS worktree_folder, w.session_folder AS worktree_session_folder, w.repository AS worktree_repository`;
 
-const sessionsAndWorktrees =
-  "sessions s LEFT JOIN worktrees w ON w.id = s.worktree_id LEFT JOIN session_pull_requests pr ON pr.session_id = s.id";
+const sessionsAndWorktrees = "sessions s LEFT JOIN worktrees w ON w.id = s.worktree_id";
 
 const worktreeColumns =
   "id, project_id, session_id, repository, folder, session_folder, branch, base, base_commit, state, created, removed, last_turn_end";
@@ -266,10 +257,7 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
     continueAt: nullableNumber(row.continue_at),
     continueCount: Number(row.continue_count),
     archivedAt: nullableNumber(row.archived_at),
-    pullRequest:
-      typeof row.pull_request !== "string"
-        ? null
-        : pullRequestSummarySchema.parse(JSON.parse(row.pull_request)),
+    ...pullSummaries(row),
     worktree:
       typeof row.worktree_id === "string"
         ? {
@@ -344,6 +332,7 @@ export function archivedSessionCount(db: DatabaseSync): number {
 
 export class SessionStore {
   readonly db: DatabaseSync;
+  readonly links: LinkStore;
   #insertSession: StatementSync;
   #updateSession: StatementSync;
   #setReference: StatementSync;
@@ -372,6 +361,7 @@ export class SessionStore {
 
   constructor(db: DatabaseSync) {
     this.db = db;
+    this.links = new LinkStore(db);
     this.#insertSession = db.prepare(
       "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode, model, thinking_level, started_by, parent_id, schedule_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
@@ -607,61 +597,6 @@ export class SessionStore {
     );
   }
 
-  pullRequest(session: string): StoredPullRequest | undefined {
-    const row = this.db
-      .prepare("SELECT * FROM session_pull_requests WHERE session_id = ?")
-      .get(session);
-    if (!row) return undefined;
-    const checks: unknown = JSON.parse(String(row.checks));
-    return {
-      forge: String(row.forge),
-      repository: { host: String(row.host), owner: String(row.owner), name: String(row.name) },
-      linkedAt: Number(row.linked_at),
-      pullRequest: pullRequestSchema.parse({
-        ...row,
-        headCommit: row.head_commit,
-        linkedBy: row.linked_by,
-        checkedAt: row.checked_at,
-        checks,
-      }),
-    };
-  }
-
-  link(
-    session: string,
-    { forge, repository, linkedAt, pullRequest: pull }: StoredPullRequest,
-    change?: () => void,
-  ): PullRequestSummary {
-    return inTransaction(this.db, () => {
-      const row = this.db
-        .prepare(`
-        INSERT OR REPLACE INTO session_pull_requests
-          (session_id,forge,host,owner,name,number,url,title,state,head,base,head_commit,checks,linked_by,linked_at,checked_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING summary
-      `)
-        .get(
-          session,
-          forge,
-          repository.host,
-          repository.owner,
-          repository.name,
-          pull.number,
-          pull.url,
-          pull.title,
-          pull.state,
-          pull.head,
-          pull.base,
-          pull.headCommit,
-          JSON.stringify(pull.checks),
-          pull.linkedBy,
-          linkedAt,
-          pull.checkedAt,
-        );
-      change?.();
-      return pullRequestSummarySchema.parse(JSON.parse(String(row?.summary)));
-    });
-  }
-
   insertWorktree(worktree: StoredWorktree): void {
     this.db
       .prepare(
@@ -698,7 +633,9 @@ export class SessionStore {
   }
 
   attachWorktree(sessionId: string, worktreeId: string): void {
-    this.db.prepare("UPDATE sessions SET worktree_id = ? WHERE id = ?").run(worktreeId, sessionId);
+    this.db
+      .prepare("UPDATE sessions SET worktree_id = ?, checkout = NULL WHERE id = ?")
+      .run(worktreeId, sessionId);
     this.db
       .prepare("UPDATE worktrees SET state = 'ready', session_id = ? WHERE id = ?")
       .run(sessionId, worktreeId);
@@ -706,6 +643,7 @@ export class SessionStore {
 
   setWorktreeBranch(id: string, branch: string): void {
     this.db.prepare("UPDATE worktrees SET branch = ? WHERE id = ?").run(branch, id);
+    this.db.prepare("UPDATE sessions SET checkout = NULL WHERE worktree_id = ?").run(id);
   }
 
   setWorktreeState(id: string, state: WorktreeState, removed: number | null): void {

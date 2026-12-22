@@ -49,13 +49,13 @@ export class PiSteering {
   #last?: string;
   #queueLength = 0;
   #rpc: PiRpc;
-  #output: Pick<AdapterOpenOptions, "report" | "log">;
+  #output: Pick<AdapterOpenOptions, "report" | "log" | "clean">;
   #images: () => boolean | undefined;
   #extension: (name: string) => boolean | undefined;
   #resume: () => void;
   constructor(
     rpc: PiRpc,
-    output: Pick<AdapterOpenOptions, "report" | "log">,
+    output: Pick<AdapterOpenOptions, "report" | "log" | "clean">,
     images: () => boolean | undefined,
     extension: (name: string) => boolean | undefined,
     resume: () => void,
@@ -129,6 +129,7 @@ export class PiSteering {
         this.#output.log(
           piError(
             error instanceof Error ? error.message : undefined,
+            this.#output.clean,
             "Pi could not take the steer.",
           ),
         );
@@ -140,7 +141,7 @@ export class PiSteering {
     const current = this.#current;
     if (!current) return;
     if (!record.success) {
-      this.#output.log(piError(record.error, "Pi refused the steer."));
+      this.#output.log(piError(record.error, this.#output.clean, "Pi refused the steer."));
       this.#current = undefined;
     } else if (fields(record.data) && record.data.disposition === "handled") this.#taken();
     else {

@@ -15,11 +15,8 @@ import {
 import { useContext } from "react";
 import { PullTools } from "./PullActions";
 import { Watch, type WatchTarget } from "../git/Watch";
-import { useSessionReference } from "../sessions/data";
-import { openSession } from "../sessions/open";
-import { displayTitle } from "../sessions/title";
+import { useSessionReference, openSession, displayTitle, agoText } from "../sessions";
 import { Revealed } from "../ui/Revealed";
-import { agoText } from "../sessions/time";
 import type { Row } from "./navigation";
 
 export function rowName(row: Row) {
@@ -102,7 +99,7 @@ function SessionOn({ id, target }: { id: string; target?: WatchTarget }) {
       <button
         type="button"
         disabled={!session}
-        className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-small hover:bg-hover disabled:opacity-60"
+        className="flex min-w-0 items-center gap-2 rounded-row px-1 py-0.5 text-left text-small hover:bg-hover disabled:opacity-60"
         onClick={() => {
           if (source && session) openSession(source, session);
         }}

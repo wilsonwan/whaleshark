@@ -1,8 +1,7 @@
 import { Button as BaseButton } from "@base-ui/react/button";
 import { useRef, useState } from "react";
 import { useCapabilities } from "../new-session/agents";
-import { useSource } from "../sessions/data";
-import type { Session } from "../sessions/model";
+import { useSource, type Session } from "../sessions";
 import { Button } from "../ui/Button";
 import { count } from "../ui/count";
 import { cut } from "../ui/cut";

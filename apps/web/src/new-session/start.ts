@@ -1,4 +1,11 @@
-import { linkIssue } from "../sessions/issue-link";
+import {
+  linkIssue,
+  type SessionSource,
+  type StartOutcome,
+  type StartRequest,
+  type Session,
+  openSession,
+} from "../sessions";
 import {
   clearNewSessionAttachments,
   draftFor,
@@ -8,9 +15,6 @@ import {
 } from "../composer/drafts";
 import { focusComposer } from "../composer/focus";
 import { currentView, getHistory } from "../history/history";
-import type { SessionSource, StartOutcome, StartRequest } from "../sessions/data";
-import type { Session } from "../sessions/model";
-import { openSession } from "../sessions/open";
 import { getMemory, newMachine, selectTarget, newSessionKey, remember } from "./memory";
 
 export const goneText = "The new session is no longer on the server";

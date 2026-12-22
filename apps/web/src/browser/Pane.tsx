@@ -5,7 +5,7 @@ import { matchesShortcut, parseShortcut, shortcutCode } from "../commands/shortc
 import { placeNative } from "../shell/place-native";
 import { overlayOpen } from "../shell/overlays";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
-import { useSource } from "../sessions/data";
+import { useSource } from "../sessions";
 import { Switch } from "../ui/Switch";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
@@ -151,7 +151,7 @@ export function Pane({
   return (
     <div
       data-browser-pane=""
-      className="flex min-h-0 flex-1 flex-col bg-canvas"
+      className="flex min-h-0 flex-1 flex-col bg-sheet"
       onKeyDown={(event) => {
         if (event.key === "Escape" && event.target === input.current) {
           event.preventDefault();
@@ -292,7 +292,7 @@ export function Pane({
         ) : (
           children
         ))}
-      <div ref={body} className="min-h-0 flex-1" />
+      <div ref={body} className="mx-2 mb-2 min-h-0 flex-1" />
     </div>
   );
 }

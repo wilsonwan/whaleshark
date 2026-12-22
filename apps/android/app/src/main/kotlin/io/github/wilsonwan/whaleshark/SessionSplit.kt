@@ -107,7 +107,7 @@ internal class SessionSplit(
         releases++
     }
 
-    fun offset() = railWidth + visible - paneGap
+    fun offset() = railWidth + visible
 }
 
 internal fun Modifier.sessionListPane(split: SessionSplit) =
@@ -134,10 +134,10 @@ internal fun BoxScope.SessionGrip(split: SessionSplit) {
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.size(3.dp, 60.dp)
+            Modifier.size(3.dp, 36.dp)
                 .testTag("session-list-grip")
                 .background(
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f),
                     CircleShape,
                 )
         )

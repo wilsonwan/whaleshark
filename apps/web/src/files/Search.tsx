@@ -113,7 +113,7 @@ export function Search({ store }: { store: FilesStore }) {
                       type="button"
                       onKeyDown={navigate}
                       onClick={() => store.open(path, hit)}
-                      className="flex w-full gap-2 rounded-md px-2 py-1 text-left font-code hover:bg-hover"
+                      className="flex w-full gap-2 rounded-row px-2 py-1 text-left font-code hover:bg-hover"
                     >
                       <span className="text-muted">{hit.line}</span>
                       <span className="min-w-0 break-all whitespace-pre-wrap">

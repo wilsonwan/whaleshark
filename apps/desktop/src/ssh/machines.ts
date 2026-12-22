@@ -13,6 +13,8 @@ import {
   type MachineEntry,
 } from "./entry";
 import type { OpenSshGate } from "./openssh";
+import type { Reached } from "./reached";
+import { settleServers } from "./server-ids";
 import { storeProblemMessage, type MachineStore } from "./store";
 
 export interface MachineSummary {
@@ -20,6 +22,8 @@ export interface MachineSummary {
   name: string;
   /** The last icon the server gave. */
   icon?: MachineIcon;
+  /** The id of the server there, which saved choices name the computer by. */
+  serverId?: string;
   kind: "local" | "ssh";
   /** False after Disconnect, when the app keeps no link. */
   active: boolean;
@@ -54,6 +58,8 @@ export interface Machines {
   choose(id: unknown): void;
   chosen(): string | null;
   describe(id: unknown): Promise<MachineView>;
+  /** Where this computer reaches an SSH connection. Undefined for the local server. */
+  reached(id: unknown): Promise<Reached | undefined>;
   /** One step of the check of an SSH connection. The local server has none to check. */
   check(id: unknown, step: unknown): Promise<StepResult>;
   storeProblem(): string | null;
@@ -68,8 +74,11 @@ export interface RegistryOptions {
   /** Returns a connection that is not started. */
   connect(machine: { id: string; socket: string; entry: () => MachineEntry }): ServerConnection;
   describe(entry: MachineEntry): Promise<MachineView>;
+  reached?(entry: MachineEntry): Promise<Reached | undefined>;
   check?(entry: MachineEntry, step: CheckStep): Promise<StepResult>;
   online?: () => boolean;
+  /** Another text whenever the computer joined another network. */
+  network?: () => string;
   pollMs?: number;
   log?: (line: string) => void;
 }
@@ -91,7 +100,12 @@ function identified(input: unknown, saved: MachineEntry | undefined): unknown {
   const { host } = input as { host?: unknown };
   const fromHost = typeof host === "string" ? connectionName(host) : "";
   const keeps = saved && saved.name !== connectionName(saved.host);
-  return { ...input, name: keeps ? saved.name : fromHost, icon: saved?.icon };
+  return {
+    ...input,
+    name: keeps ? saved.name : fromHost,
+    icon: saved?.icon,
+    serverId: saved?.serverId,
+  };
 }
 
 export class MachineRegistry {
@@ -107,11 +121,14 @@ export class MachineRegistry {
   #pageNumber = 0;
   #selection = 1;
   #nextRoute = 1;
+  #localServerId: string | undefined;
+  #copies = new Set<string>();
 
   constructor(options: RegistryOptions) {
     this.#options = options;
     const read = options.store.read();
     this.#problem = read.problem;
+    this.#localServerId = read.data.localServerId;
     if (options.local) this.#addLink({ id: localMachine, connection: options.local, active: true });
     for (const entry of read.data.machines) this.#addEntry(entry, entry.connectAtStart);
     this.#current = this.#links.get(read.data.chosen ?? "");
@@ -122,6 +139,7 @@ export class MachineRegistry {
     const offState = link.connection.onStateChange(() => this.#changed());
     const offActivity = link.connection.directory.onChange(() => {
       this.#keepIdentity(full);
+      this.#keepServers();
       this.#changed();
     });
     const full: Link = {
@@ -154,13 +172,17 @@ export class MachineRegistry {
 
   start(): void {
     for (const link of this.#links.values()) if (link.active) link.connection.start();
-    const online = this.#options.online;
+    const { online, network = () => "" } = this.#options;
     if (online) {
       this.#wasOnline = online();
+      let joined = network();
       this.#poll = setInterval(() => {
         const now = online();
+        const joins = network();
         if (now && !this.#wasOnline) this.networkBack();
+        else if (now && joins !== joined) this.checkConnections(true);
         this.#wasOnline = now;
+        joined = joins;
       }, this.#options.pollMs ?? onlinePollMs);
       this.#poll.unref?.();
     }
@@ -169,7 +191,13 @@ export class MachineRegistry {
   networkBack(): void {
     for (const link of this.#links.values()) {
       if (link.entry && link.connection.waiting) link.connection.retry();
+      else link.connection.check(true);
     }
+  }
+
+  /** Checks every connection, as `ServerConnection.check` does. */
+  checkConnections(fresh: boolean): void {
+    for (const link of this.#links.values()) link.connection.check(fresh);
   }
 
   close(): void {
@@ -196,7 +224,7 @@ export class MachineRegistry {
 
   #persist(machines: MachineEntry[], chosen: string | undefined): boolean {
     try {
-      this.#options.store.write({ machines, chosen });
+      this.#options.store.write({ machines, chosen, localServerId: this.#localServerId });
       return true;
     } catch {
       this.#options.log?.("The saved connections could not be written");
@@ -240,6 +268,36 @@ export class MachineRegistry {
     this.#persist(this.#entries(), this.#current?.id);
   }
 
+  #serverId(link: Link): string | undefined {
+    return link.entry ? link.entry.serverId : this.#localServerId;
+  }
+
+  #keepServers(): void {
+    const links = [...this.#links.values()];
+    const { held, copies } = settleServers(
+      links.map((link) => ({
+        connection: link.id,
+        kept: this.#serverId(link),
+        told: link.connection.directory.server,
+      })),
+    );
+    if ([...copies].some((id) => !this.#copies.has(id)))
+      this.#options.log?.("Two connected servers have the same id, so they are kept apart");
+    this.#copies = copies;
+    const changed = links.filter((link) => held.get(link.id) !== this.#serverId(link));
+    if (!changed.length) return;
+    for (const link of changed) {
+      const serverId = held.get(link.id);
+      if (!link.entry) {
+        this.#localServerId = serverId;
+        continue;
+      }
+      const { serverId: _before, ...entry } = link.entry;
+      link.entry = { ...entry, ...(serverId && { serverId }) };
+    }
+    this.#persist(this.#entries(), this.#current?.id);
+  }
+
   list(): MachineSummary[] {
     return [...this.#links.values()].map((link) => {
       const { entry } = link;
@@ -248,6 +306,7 @@ export class MachineRegistry {
         id: link.id,
         name: this.#name(link),
         ...(icon && { icon }),
+        ...(this.#serverId(link) && { serverId: this.#serverId(link) }),
         kind: entry ? "ssh" : "local",
         active: link.active,
         route: link.routeNumber,
@@ -280,6 +339,7 @@ export class MachineRegistry {
     );
     if (!checked.ok) return checked;
     const { entry } = checked;
+    if (editing?.entry && !sameRoute(editing.entry, entry)) delete entry.serverId;
     const entries = editing
       ? this.#entries().map((saved) => (saved.id === entry.id ? entry : saved))
       : [...this.#entries(), entry];
@@ -316,6 +376,7 @@ export class MachineRegistry {
     this.#select(next);
     link.route.abort();
     link.connection.close();
+    this.#keepServers();
     this.#changed();
     return { ok: true, id: link.id };
   }
@@ -379,6 +440,11 @@ export class MachineRegistry {
     const entry = this.#link(id)?.entry;
     if (!entry) return { error: gone };
     return this.#options.describe(entry);
+  }
+
+  async reached(id: unknown): Promise<Reached | undefined> {
+    const entry = this.#link(id)?.entry;
+    return entry && this.#options.reached?.(entry);
   }
 
   async check(id: unknown, step: unknown): Promise<StepResult> {
@@ -505,6 +571,7 @@ export class MachineRegistry {
       choose: (id) => this.choose(id),
       chosen: () => this.#current?.id ?? null,
       describe: (id) => this.describe(id),
+      reached: (id) => this.reached(id),
       check: (id, step) => this.check(id, step),
       storeProblem: () => (this.#problem ? storeProblemMessage : null),
     };

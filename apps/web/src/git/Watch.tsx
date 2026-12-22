@@ -1,15 +1,18 @@
 import { methods, type Params, type PullRequestSummary } from "@whaleshark/protocol";
 import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
-import { type Outcome } from "../sessions/project-actions";
+import {
+  type Outcome,
+  actionState,
+  useSource,
+  type Session,
+  untilText,
+  displayTitle,
+  WatchActions,
+  splitId,
+} from "../sessions";
 import { viewVisit } from "../history/history";
 import { inSentence } from "../machines/name";
-import { actionState, useSource } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
-import type { Session } from "../sessions/model";
-import { untilText } from "../sessions/time";
-import { displayTitle } from "../sessions/title";
-import { WatchActions } from "../sessions/watch-actions";
-import { splitId } from "../sessions/whole-id";
 import { Revealed } from "../ui/Revealed";
 import { Switch } from "../ui/Switch";
 import { Tooltip } from "../ui/Tooltip";
@@ -17,7 +20,7 @@ import { Tooltip } from "../ui/Tooltip";
 type State = PullRequestSummary["watch"];
 const description =
   "Wake the session's agent when a check fails or someone comments. Stops after five wakes in a row that did not fix it.";
-function watchPosition(summary: Session["pullRequest"]) {
+function watchPosition(summary: WatchTarget["link"] | null) {
   const watch = summary?.watch;
   return JSON.stringify([summary?.state, watch?.state, watch?.reason, watch?.wakes, watch?.until]);
 }
@@ -56,6 +59,9 @@ export interface WatchTarget {
   verify: ((session: string) => Promise<Outcome<boolean>>) | null;
   reading?: () => boolean;
   identity: object;
+  /** The link when it is not the session's main pull request, and what to do once its watch changed. */
+  link?: Pick<NonNullable<Session["pullRequest"]>, "number" | "state" | "watch">;
+  changed?: () => void;
 }
 export function Watch({ session, target }: { session: Session; target: WatchTarget }) {
   const source = useSource();
@@ -64,7 +70,7 @@ export function Watch({ session, target }: { session: Session; target: WatchTarg
   const label = useId();
   const help = useId();
   const { repository, number, state, forge, identity } = target;
-  const summary = session.pullRequest;
+  const summary = target.link ?? session.pullRequest;
   const visit = viewVisit();
   const link = JSON.stringify([
     session.machine,
@@ -123,7 +129,9 @@ export function Watch({ session, target }: { session: Session; target: WatchTarg
   );
   const on = watch?.state === "on" || watch?.state === "paused";
   const checked =
-    busy && busy.link === link && watchPosition(busy.session.pullRequest) === position
+    busy &&
+    busy.link === link &&
+    (target.link || watchPosition(busy.session.pullRequest) === position)
       ? busy.on
       : on;
   const offline = target.offline || !ready(connection);
@@ -167,12 +175,16 @@ export function Watch({ session, target }: { session: Session; target: WatchTarg
         !row ||
         row.archivedAt !== null ||
         row.project !== session.project ||
-        row.pullRequest?.number !== number
+        (!target.link && row.pullRequest?.number !== number)
       )
         return;
       if (result.ok) {
-        if (before === revision.current && watchPosition(row.pullRequest) === position)
+        if (
+          before === revision.current &&
+          (target.link || watchPosition(row.pullRequest) === position)
+        )
           setReply({ watch: result.value.watch });
+        target.changed?.();
         return;
       }
       const { code, message } = result.failure;

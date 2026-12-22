@@ -1,6 +1,5 @@
-import { ConnectionNotice } from "../connection/ConnectionNotice";
-import { directorySummary, machineSummary, type Summary } from "../connection/status";
-import { useSource, useSourceState } from "../sessions/data";
+import { ConnectionNotice, directorySummary, machineSummary, type Summary } from "../connection";
+import { useSource, useSourceState } from "../sessions";
 import { ready } from "../sessions/merged-source";
 import { Button } from "../ui/Button";
 import { Select, type SelectItem } from "../ui/SearchSelect";
@@ -57,18 +56,15 @@ export function PageMachine({ onChoose }: { onChoose: (id: string) => void }) {
   const selected = options.find((option) => option.value === source.machineId);
   if (!source.forMachine || (selected && options.length === 1)) return null;
   return (
-    <span className="inline-flex max-w-full min-w-0 items-center text-small text-muted">
-      <span className="shrink-0">Applies to</span>
-      <Select
-        aria-label="Applies to"
-        className="not-hover:not-data-popup-open:bg-transparent!"
-        icon={<ConnectionIcon machine={selected?.value ?? null} />}
-        value={selected?.value ?? null}
-        placeholder="Choose a connection"
-        items={options}
-        onValueChange={onChoose}
-      />
-    </span>
+    <Select
+      aria-label="Applies to"
+      className="text-muted! not-hover:not-data-popup-open:bg-transparent!"
+      icon={<ConnectionIcon machine={selected?.value ?? null} />}
+      value={selected?.value ?? null}
+      placeholder="Choose a connection"
+      items={options}
+      onValueChange={onChoose}
+    />
   );
 }
 

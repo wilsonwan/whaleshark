@@ -2,7 +2,7 @@ import { act, screen, within } from "@testing-library/react";
 import { describe, expect, test } from "vite-plus/test";
 import { readState, type MachineState, type ServerState } from "../desktop/server";
 import type { MachineSummary } from "../machines/interface";
-import type { ConnectionStatus } from "../sessions/data";
+import type { ConnectionStatus } from "../sessions";
 import { createMockSource } from "../sessions/mock";
 import { createServerSource } from "../sessions/server-source";
 import { renderApp } from "../test/app";
@@ -222,6 +222,32 @@ describe("the Connections page", () => {
       "App protocol",
     ]);
     expect(row.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  test("says when the computer may go to sleep under a working agent", async () => {
+    const { fake, user } = await renderOnServer(connectedState(1));
+    const forge = machine("forge", 1);
+    await act(async () => {
+      fake.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: [forge] });
+    });
+    await flush();
+    const page = await openPage(user);
+    const row = within(page.getByRole("group", { name: "forge" }));
+    expect(row.queryByText(/may go to sleep/)).toBeNull();
+    let seq = 1;
+    const change = (awakeProblem?: string) => {
+      const data = { name: "forge", awakeProblem };
+      const entity = { kind: "machine", id: "machine-1", seq: seq + 1, data } as const;
+      act(() => fake.changed(1, "e", seq, ++seq, [entity]));
+    };
+    change("unavailable");
+    expect(row.getByText(/does not let the server keep it awake/)).toBeTruthy();
+    change("sign-in-screen");
+    expect(row.getByText(/sign-in screen has its own power settings/)).toBeTruthy();
+    change("later");
+    expect(row.getByText("The computer may go to sleep while an agent works.")).toBeTruthy();
+    change();
+    expect(row.queryByText(/may go to sleep/)).toBeNull();
   });
 
   test("when the server cannot be reached, shows the message and Try again", async () => {

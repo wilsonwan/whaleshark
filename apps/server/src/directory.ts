@@ -63,14 +63,14 @@ export class Directory {
   #archived = new Set<string>();
   #forgotten = 0;
   #listeners = new Set<{ listener: (change: DirectoryChanged) => void }>();
-  #observer?: SessionObserver;
+  #observers: SessionObserver[] = [];
 
   constructor(epoch = newEpoch()) {
     this.epoch = epoch;
   }
 
   observeSessions(observer: SessionObserver): void {
-    this.#observer = observer;
+    this.#observers.push(observer);
   }
 
   /** The `seq` of the last change. */
@@ -118,20 +118,22 @@ export class Directory {
     // A listener may end its own or another subscription while it is called; a Set visits only
     // the entries still in it.
     for (const entry of this.#listeners) entry.listener(event);
-    if (this.#observer?.scheduleChanged && entity.kind === "schedule") {
-      try {
-        this.#observer.scheduleChanged(previousSchedule, entity);
-      } catch {
-        this.#observer.log(`Could not observe the change to schedule ${entity.id}`);
+    for (const observer of this.#observers) {
+      if (entity.kind === "schedule") {
+        try {
+          observer.scheduleChanged?.(previousSchedule, entity);
+        } catch {
+          observer.log(`Could not observe the change to schedule ${entity.id}`);
+        }
       }
-    }
-    if (this.#observer && entity.kind === "session") {
-      try {
-        this.#observer.changed(previous, entity);
-      } catch {
-        this.#observer.log(
-          `Could not observe the change to session ${quote(entity.id, maxEntityIdLength)}`,
-        );
+      if (entity.kind === "session") {
+        try {
+          observer.changed(previous, entity);
+        } catch {
+          observer.log(
+            `Could not observe the change to session ${quote(entity.id, maxEntityIdLength)}`,
+          );
+        }
       }
     }
     return entity;
@@ -148,12 +150,12 @@ export class Directory {
       this.#entities.delete(name);
       this.#archived.delete(name);
       if (entity) this.#forgotten = Math.max(this.#forgotten, entity.seq);
-      try {
-        this.#observer?.removed?.(id);
-      } catch {
-        this.#observer?.log(
-          `Could not observe the removal of session ${quote(id, maxEntityIdLength)}`,
-        );
+      for (const observer of this.#observers) {
+        try {
+          observer.removed?.(id);
+        } catch {
+          observer.log(`Could not observe the removal of session ${quote(id, maxEntityIdLength)}`);
+        }
       }
     }
   }

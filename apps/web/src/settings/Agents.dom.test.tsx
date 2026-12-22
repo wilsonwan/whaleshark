@@ -9,9 +9,10 @@ import {
   type Agent,
   type Model,
   type SourceState,
-} from "../sessions/data";
+  failed,
+  type Outcome,
+} from "../sessions";
 import { createMockSource, sampleSettings, type MockSource } from "../sessions/mock";
-import { failed, type Outcome } from "../sessions/project-actions";
 import { openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { liveSource, onLocal, result } from "../test/server";
@@ -257,7 +258,13 @@ describe("Agents and agent tools", () => {
     });
 
     const clickButton = async (name: string) =>
-      fireEvent.click(await screen.findByRole("button", { name }));
+      fireEvent.click(
+        await waitFor(() => {
+          const button = screen.getByRole<HTMLButtonElement>("button", { name });
+          expect(button.disabled).toBe(false);
+          return button;
+        }),
+      );
     const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
     const typeField = (name: string, value: string) =>
       fireEvent.change(field(name), { target: { value } });
@@ -635,7 +642,7 @@ describe("Agents and agent tools", () => {
       expect(page.queryByRole("button", { name: "Use automatic" })).toBeNull();
       await user.click(trigger);
       expect(popup().queryByRole("button", { name: "Ultracode" })).toBeNull();
-      expect(popup().queryByRole("button", { name: "Permission mode" })).toBeNull();
+      expect(popup().queryByRole("group", { name: "Permissions" })).toBeNull();
       await user.click(popup().getByRole("button", { name: "Opus Default" }));
       expect(update).toHaveBeenLastCalledWith({
         newSessionAgent: { agent: "claudecode", model: "opus", thinkingLevel: null, fast: false },
@@ -687,7 +694,7 @@ describe("Agents and agent tools", () => {
       const { user, source } = app(small);
       const write = vi.spyOn(source.schedules!, "write");
       act(() => showView({ kind: "schedules", machine: "local" }));
-      await user.click(await screen.findByRole("button", { name: "New automation" }));
+      await user.click(await screen.findByRole("button", { name: "Blank automation" }));
       const set = await screen.findByRole(
         "button",
         { name: /^Agent and model, Codex Small High/ },
@@ -747,7 +754,7 @@ describe("Sessions page", () => {
       within(dialog)
         .getAllByRole("heading", { level: 3 })
         .map((heading) => heading.textContent),
-    ).toEqual(["New sessions", "Composer", "When a limit stops a turn"]);
+    ).toEqual(["New sessions", "Power", "Composer", "When a limit stops a turn"]);
     expect(
       within(group).getByText(
         "New sessions start in this mode, or in the nearest mode their agent offers.",
@@ -806,5 +813,9 @@ describe("Sessions page", () => {
     expect(page.getByText(/for Codex each one is an extra small request/u)).toBeTruthy();
     await user.click(suggest);
     expect(write).toHaveBeenLastCalledWith({ promptSuggestions: false });
+    const awake = page.getByRole("switch", { name: "Keep awake while an agent works" });
+    expect(awake.getAttribute("aria-checked")).toBe("true");
+    await user.click(awake);
+    expect(write).toHaveBeenLastCalledWith({ keepAwake: false });
   });
 });

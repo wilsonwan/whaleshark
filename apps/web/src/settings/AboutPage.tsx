@@ -1,5 +1,5 @@
 import { ArrowUpRight } from "lucide-react";
-import { useDesktop } from "../connection/ServerSetup";
+import { useDesktop } from "../connection";
 import { useCopy } from "../help/copy";
 import { openHelp } from "../help/dialogs";
 import { serverVersion, systemName, useFacts, versionText } from "../help/facts";
@@ -7,9 +7,9 @@ import { openPage, repository } from "../help/links";
 import { openLogs, useLogsFailure } from "../help/logs";
 import { detailsText } from "../help/report";
 import { useMachineName } from "../machines/name";
-import { useConnection, useSourceState } from "../sessions/data";
+import { useConnection, useSourceState } from "../sessions";
 import { closeSettings, showSettingsPage } from "../shell/overlays";
-import { openGettingStarted } from "../start/progress";
+import { openGettingStarted } from "../start";
 import { Button } from "../ui/Button";
 import { UpdateSettings } from "../update/Updates";
 import { appVersionLabel } from "./app-version";
@@ -50,7 +50,7 @@ function AppHeader() {
     <section
       aria-label="Whaleshark"
       {...{ [settingNameMark]: "Version" }}
-      className="flex flex-col gap-2 rounded-xl bg-elevated p-3.5 transition-colors duration-500 data-found:bg-accent-soft"
+      className="flex flex-col gap-2 rounded-card bg-fill p-3.5 transition-colors duration-500 data-found:bg-accent-soft"
     >
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <img alt="" src={icon} className="size-13 shrink-0" />
@@ -94,7 +94,7 @@ function ConnectionsGroup() {
   return (
     <div
       {...{ [settingNameMark]: "Connections" }}
-      className="rounded-xl transition-colors duration-500 data-found:bg-accent-soft"
+      className="rounded-card transition-colors duration-500 data-found:bg-accent-soft"
     >
       <SettingsGroup title="Connections">
         {rows.map((machine) => {

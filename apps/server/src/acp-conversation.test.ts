@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import {
   mkdirSync,
   mkdtempSync,
@@ -64,7 +65,11 @@ test("model listing authenticates with the fixed metadata and removes the sessio
     },
   );
   expect(
-    await adapter.listModels({ env: env(), signal: new AbortController().signal }),
+    await adapter.listModels({
+      clean: plainText,
+      env: env(),
+      signal: new AbortController().signal,
+    }),
   ).toHaveLength(4);
   expect(readdirSync(history())).toEqual([]);
 });
@@ -97,7 +102,7 @@ test.each(["no-delete", "trust-ask", "unsafe", "refuse-delete", "question-on-del
   async (script) => {
     const adapter = listing(script, script === "unsafe");
     await expect(
-      adapter.listModels({ env: env(), signal: new AbortController().signal }),
+      adapter.listModels({ clean: plainText, env: env(), signal: new AbortController().signal }),
     ).rejects.toThrow(/^The agent could not list its models and remove the temporary session\.$/);
     expect(adapter.capabilities.models).toBe(true);
     expect(readdirSync(history())).toHaveLength(script === "refuse-delete" ? 1 : 0);
@@ -108,7 +113,7 @@ test("forget requires the newly created id and fails on an unknown id", async ()
   const program = acpStandIn();
   writeFileSync(join(history(), "stand-in-session-1"), "5");
   const adapter = listing("ordinary", true);
-  await adapter.listModels({ env: env(), signal: new AbortController().signal });
+  await adapter.listModels({ clean: plainText, env: env(), signal: new AbortController().signal });
   expect(readdirSync(history())).toEqual(["stand-in-session-1"]);
   expect(
     await readExitCode({
@@ -125,7 +130,7 @@ test("a hanging delete honours abort", async () => {
   const clock = new TestClock();
   const adapter = listing("hang-delete", false, clock);
   const controller = new AbortController();
-  const result = adapter.listModels({ env: env(), signal: controller.signal });
+  const result = adapter.listModels({ clean: plainText, env: env(), signal: controller.signal });
   await vi.waitFor(() => expect(readdirSync(history())).toContain("deleting"), {
     timeout: 15000,
     interval: 1,
@@ -185,7 +190,7 @@ test("selectors require a unique category and id, a bounded list and levels for 
     currentValue: levelId,
     options: rows(levelId),
   };
-  const read = (...configOptions: unknown[]) => modelOptions({ configOptions });
+  const read = (...configOptions: unknown[]) => modelOptions({ configOptions }, plainText);
   const models = read(model, level, { category: "other", id: "a" })!.models;
   const first = models[0]!;
   expect(models).toHaveLength(100);
@@ -407,6 +412,7 @@ test("compaction patches are bounded and use only attributable context, never su
   const events: AdapterEvent[] = [];
   const drops: string[] = [];
   const mapping = new AcpMapping(hooks, {
+    clean: plainText,
     log: () => {},
     drop: (reason) => drops.push(reason),
     report: (event) => events.push(event),
@@ -465,6 +471,7 @@ test("compaction patches are bounded and use only attributable context, never su
 test("manual compaction belongs to the first valid id through its final patch", () => {
   const events: AdapterEvent[] = [];
   const mapping = new AcpMapping(hooks, {
+    clean: plainText,
     log: () => {},
     drop: () => {},
     report: (event) => events.push(event),
@@ -494,6 +501,7 @@ test("aborting during level inspection still removes the session", async () => {
   const clock = new TestClock();
   const controller = new AbortController();
   const result = listing("inspect-wait", false, clock).listModels({
+    clean: plainText,
     env: env(),
     signal: controller.signal,
   });
@@ -511,6 +519,7 @@ test("invalid compactions and unsafe context limits leave valid entries and term
   const events: AdapterEvent[] = [];
   const drops: string[] = [];
   const mapping = new AcpMapping(hooks, {
+    clean: plainText,
     log: () => {},
     report: (e) => events.push(e),
     drop: (r) => drops.push(r),
@@ -546,6 +555,7 @@ test("only syntactically safe ids reach the removal check, whose refusal prevent
   const accepts = vi.fn(() => false);
   const list = (script: string) =>
     listing(script, true, new TestClock(), accepts).listModels({
+      clean: plainText,
       env: env(),
       signal: new AbortController().signal,
     });

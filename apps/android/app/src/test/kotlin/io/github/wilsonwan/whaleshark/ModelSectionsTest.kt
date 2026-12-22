@@ -8,7 +8,10 @@ class ModelSectionsTest {
     private fun row(name: String, provider: String? = null, description: String? = null) =
         AgentModel("$provider/$name", name, description, false, emptyList(), null, provider)
 
-    private fun List<AgentModel>.shown() = map { listOfNotNull(it.name, it.provider) }
+    private fun search(rows: List<AgentModel>, text: String) =
+        searchEveryAgent(rows.map { FoundModel("a", it) }, text, emptyList()).map { (_, model) ->
+            listOfNotNull(model.name, model.provider)
+        }
 
     @Test
     fun sectionsFollowTheListingAndModelsWithoutAProviderComeFirst() {
@@ -45,16 +48,38 @@ class ModelSectionsTest {
                 listOf("Great North", "One"),
                 listOf("Nine", "Northwind"),
             ),
-            searchModels(rows, " NORTH ").shown(),
+            search(rows, " NORTH "),
         )
     }
 
     @Test
     fun theWordsOfASearchCanBeSharedBetweenTheNameAndTheProvider() {
         val rows = listOf(row("North 5", "One"), row("North 5", "Two"), row("Nine", "Two"))
-        assertEquals(listOf(listOf("North 5", "Two")), searchModels(rows, "north  two").shown())
-        assertTrue(searchModels(rows, "north three").isEmpty())
-        assertEquals(rows, searchModels(rows, " "))
+        assertEquals(listOf(listOf("North 5", "Two")), search(rows, "north  two"))
+        assertTrue(search(rows, "north three").isEmpty())
+    }
+
+    @Test
+    fun aSearchOverEveryAgentRanksNameThenProviderThenId() {
+        fun model(id: String, name: String, provider: String? = null) =
+            AgentModel(id, name, null, false, emptyList(), null, provider)
+        val all =
+            listOf(
+                FoundModel("a", model("north-1", "Zero")),
+                FoundModel("a", model("2", "Nine", "Northwind")),
+                FoundModel("b", model("3", "Great North")),
+                FoundModel("b", model("4", "North 5")),
+                FoundModel("c", model("5", "North 6")),
+                FoundModel("c", model("6", "North")),
+                FoundModel("c", model("7", "Other")),
+            )
+        fun found(text: String, vararg favoured: Int) =
+            searchEveryAgent(all, text, favoured.map { all[it].ref }).map(all::indexOf)
+        assertEquals(listOf(5, 3, 4, 2, 1, 0), found(" NORTH "))
+        assertEquals(listOf(5, 4, 3, 2, 1, 0), found("north", 0, 4, 3))
+        assertEquals(listOf(1), found("wind nine"))
+        assertEquals(emptyList<Int>(), found("north three"))
+        assertEquals(emptyList<Int>(), found(" "))
     }
 
     @Test

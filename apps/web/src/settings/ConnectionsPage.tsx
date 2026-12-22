@@ -1,10 +1,17 @@
-import { ConnectionHelp } from "../connection/ConnectionHelp";
+import {
+  ConnectionHelp,
+  ServerSetup,
+  SetupMessage,
+  useDesktop,
+  connectionSummary,
+  machineSummary,
+  awakeProblemText,
+  type Summary,
+} from "../connection";
 import { appVersionLabel } from "./app-version";
 import { protocolMajor } from "@whaleshark/protocol";
 import { Ellipsis } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { ServerSetup, SetupMessage, useDesktop } from "../connection/ServerSetup";
-import { connectionSummary, machineSummary, type Summary } from "../connection/status";
 import { localMachine, validMachine, type ServerState } from "../desktop/server";
 import { ConnectionDialog } from "../machines/ConnectionDialog";
 import { useMachines, useMachinesStore } from "../machines/context";
@@ -14,11 +21,11 @@ import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { IdentityDialog } from "../machines/IdentityDialog";
 import { RemoveDialog } from "../machines/RemoveDialog";
 import { StateDot } from "../machines/StateDot";
-import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions/data";
+import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions";
+import { Phones } from "../phones";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
-import { PairAndroid } from "./PairAndroid";
 import { ForwardSetting } from "./ForwardSetting";
 import { LeftOut, MachineScope } from "./MachineCaption";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
@@ -100,6 +107,7 @@ interface Row {
   summary: Summary;
   active: boolean;
   hostName: string | null;
+  awakeProblem?: string;
 }
 
 function MachineRow({
@@ -204,8 +212,14 @@ function MachineRow({
           ) : null}
         </dl>
       </details>
+      {row.awakeProblem && (
+        <p role="status" className="text-small text-muted">
+          {awakeProblemText(row.awakeProblem)}
+        </p>
+      )}
       <ServerSetup state={state} row />
       <SetupMessage id={row.id} />
+      {row.active ? <Phones machine={row.id} name={row.name} /> : null}
     </div>
   );
 }
@@ -228,8 +242,10 @@ export function ConnectionsPage() {
           This window shows sample data. It is not connected to a server.
         </p>
         <Access />
-        <SettingsGroup title="Phone">
-          <PairAndroid sample />
+        <SettingsGroup title="Phones">
+          <div className="px-3.5 py-1.5">
+            <Phones machine={localMachine} name="studio" sample />
+          </div>
         </SettingsGroup>
       </SettingsPageBody>
     );
@@ -239,6 +255,7 @@ export function ConnectionsPage() {
     state: status.state,
     summary: connectionSummary(status),
     hostName: status.hostName ?? status.machine,
+    ...(status.awakeProblem && { awakeProblem: status.awakeProblem }),
   };
   const rows: Row[] =
     store && machines.length > 0
@@ -255,6 +272,7 @@ export function ConnectionsPage() {
                   state: connection.state,
                   summary: connectionSummary(connection),
                   hostName: connection.hostName ?? connection.machine,
+                  ...(connection.awakeProblem && { awakeProblem: connection.awakeProblem }),
                 }
               : machine.id === chosen && machine.active
                 ? chosenRow
@@ -308,11 +326,6 @@ export function ConnectionsPage() {
         ))}
       </SettingsGroup>
       <Access />
-      {localServer !== false && (
-        <SettingsGroup title="Phone">
-          <PairAndroid />
-        </SettingsGroup>
-      )}
       {dialog?.kind === "check" ? (
         <ConnectionHelp machine={dialog.id} open onOpenChange={() => setDialog(null)} />
       ) : null}

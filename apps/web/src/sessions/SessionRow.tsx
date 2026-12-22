@@ -1,7 +1,7 @@
 import { maxTitleLength } from "@whaleshark/protocol";
 import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { linkColors } from "../ui/github";
-import { pullRequestDescription, pullRequestIcons } from "./PullRequestChip";
+import { pullRequestLook } from "./pull-request-look";
 import {
   Check,
   CircleAlert,
@@ -15,10 +15,9 @@ import {
 } from "lucide-react";
 import { AgentMark } from "../agent-line/AgentMark";
 import { ProjectIcon } from "../projects/ProjectIcon";
-import { useRowIcon } from "./row-icon";
 import { useIssueLink } from "./issue-link";
 import { useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
-import { machineDescription, directorySummary } from "../connection/status";
+import { machineDescription, directorySummary } from "../connection";
 import type { SourceMachine } from "./data";
 import { plainText } from "../git/paths";
 import { Tooltip } from "../ui/Tooltip";
@@ -32,6 +31,7 @@ import type { SelectKey } from "./selection";
 import { useOrigin } from "./Origin";
 import { displayTitle, newSessionTitle } from "./title";
 import { sinceText, untilText } from "./time";
+import { useSavedSetting } from "../saved-settings/store";
 
 export { newSessionTitle, titleBound } from "./title";
 
@@ -122,7 +122,7 @@ function StateDisplay({
     <span
       title={waiting ? waitingText(session, waiting) : stateText(session)}
       className={cx(
-        "ml-auto flex shrink-0 items-center gap-1 rounded-sm text-meta font-medium transition-[color,background-color,box-shadow]",
+        "ml-auto flex shrink-0 items-center gap-1 rounded-mark text-meta font-medium transition-[color,background-color,box-shadow]",
         kind && "bg-appr-badge ring-2 ring-appr-badge",
         color,
       )}
@@ -153,7 +153,7 @@ const rowBase =
   "flex w-full min-w-0 flex-col gap-1 rounded-(--sidebar-radius) px-(--sidebar-pad) py-2.5 text-left transition-colors outline-offset-[-2px]";
 function rowLook(current: boolean, selected = false) {
   if (selected) return "bg-accent-soft shadow-[inset_0_0_0_1px_var(--accent-border)]";
-  return current ? "bg-active shadow-[0_1px_5px_rgb(0_0_0/0.08)]" : "group-hover/card:bg-hover";
+  return current ? "bg-chosen shadow-[0_1px_5px_rgb(0_0_0/0.08)]" : "group-hover/card:bg-hover";
 }
 
 function ProjectLine({
@@ -165,7 +165,7 @@ function ProjectLine({
   project: string;
   machine?: SourceMachine;
 }) {
-  const lead = useRowIcon();
+  const [lead] = useSavedSetting("sidebar.icon");
   return (
     <span className="flex w-full items-center text-meta text-muted">
       <span className="me-(--sidebar-gap) flex w-(--sidebar-icon) shrink-0 items-center justify-center">
@@ -212,9 +212,9 @@ function TitleLine({
   children: ReactNode;
 }) {
   return (
-    <span className="flex w-full items-center gap-1.5">
+    <span className="flex w-full items-center gap-2.5">
       {session.unread && (
-        <span aria-hidden data-unread className="size-1.5 shrink-0 rounded-full bg-accent" />
+        <span aria-hidden data-unread className="-mr-1 size-1.5 shrink-0 rounded-full bg-accent" />
       )}
       {children}
       <StateDisplay session={session} waiting={waiting} />
@@ -223,9 +223,9 @@ function TitleLine({
 }
 
 function Details({ session, branch, time }: { session: Session; branch?: string; time: string }) {
-  const pr = session.pullRequest;
-  const Pull = pr && pullRequestIcons[pr.state];
-  const issue = useIssueLink(session);
+  const pull = pullRequestLook(session);
+  const startedFrom = useIssueLink(session);
+  const issue = session.links ? null : startedFrom;
   const Issue =
     issue?.state === "open" ? CircleDot : issue?.state === "completed" ? CircleCheck : CircleOff;
   const link =
@@ -248,9 +248,10 @@ function Details({ session, branch, time }: { session: Session; branch?: string;
           <Issue />#{issue.number}
         </span>
       )}
-      {pr && Pull && (
-        <span title={pullRequestDescription(pr)} className={cx(link, linkColors[pr.state])}>
-          <Pull data-icon={pr.state} />#{pr.number}
+      {pull && (
+        <span title={pull.description} className={cx(link, pull.color)}>
+          <pull.Icon data-icon={pull.icon} />
+          {pull.text}
         </span>
       )}
       <span className="min-w-6 shrink-0 text-right text-subtle">{time}</span>
@@ -296,6 +297,7 @@ export function SessionRow({
   keys,
 }: SessionRowProps) {
   const descriptionId = useId();
+  const pulls = pullRequestLook(session)?.description;
   const count = subagents && !subagents.open ? `${subagents.count} subagents running` : null;
   const launcher = useOrigin(session.parent ? null : session.startedBy, session.project);
   const started = launcher && `Started by ${launcher.name}`;
@@ -347,7 +349,7 @@ export function SessionRow({
       data-row-id={session.id}
       aria-label={rowName(session, project) + (selected ? ", selected" : "")}
       aria-describedby={
-        machine || session.pullRequest || tree || started || subagents ? descriptionId : undefined
+        machine || pulls || tree || started || subagents ? descriptionId : undefined
       }
       aria-current={current ? "page" : undefined}
       tabIndex={tabbable ? 0 : -1}
@@ -394,10 +396,10 @@ export function SessionRow({
         )}
       </TitleLine>
       <Details session={session} branch={branch} time={rowTime(session, section, now)} />
-      {machine || session.pullRequest || tree || started || subagents ? (
+      {machine || pulls || tree || started || subagents ? (
         <span id={descriptionId} className="sr-only">
           {[
-            session.pullRequest && pullRequestDescription(session.pullRequest),
+            pulls,
             tree,
             started,
             count,
@@ -486,7 +488,7 @@ export function RenamingRow({
             }
           }}
           onBlur={() => finish(true)}
-          className="-my-px h-5 min-w-0 flex-1 rounded-sm border border-line-strong bg-elevated px-1 text-ui font-medium text-primary outline-none"
+          className="-my-px h-5 min-w-0 flex-1 rounded-mark border border-line-strong bg-control px-1 text-ui font-medium text-primary outline-none"
         />
       </TitleLine>
       <Details session={session} branch={branch} time={rowTime(session, section, now)} />

@@ -195,6 +195,7 @@ export function testAdapter(
   const pending: PendingSwitch[] = [];
   const pendingModels: PendingModelSwitch[] = [];
   const manual = { switches: false, modelSwitches: false };
+  const opens = { held: 0 };
   const listings: CheckOptions[] = [];
   const listing: {
     models: readonly ReportedModel[];
@@ -207,6 +208,7 @@ export function testAdapter(
     hold?: Promise<void>;
     holdTurn?: Promise<void>;
     holdClose?: Promise<void>;
+    onClose?: () => void;
     reportOnClose?: readonly AdapterEvent[];
     switch?: Error;
   } = {};
@@ -239,7 +241,10 @@ export function testAdapter(
       return listing.models;
     },
     async open(options) {
-      if (failures.hold) await failures.hold;
+      if (failures.hold) {
+        opens.held++;
+        await failures.hold;
+      }
       if (failures.open) throw failures.open;
       const record: Opened = {
         options,
@@ -291,6 +296,7 @@ export function testAdapter(
         },
         async close() {
           record.closes++;
+          failures.onClose?.();
           for (const event of failures.reportOnClose ?? []) options.report(event);
           await failures.holdClose;
         },
@@ -306,6 +312,7 @@ export function testAdapter(
     adapter,
     opened,
     failures,
+    opens,
     pending,
     pendingModels,
     stops,

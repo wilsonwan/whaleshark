@@ -22,7 +22,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.core.content.edit
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.CloudProvider
 import io.github.wilsonwan.whaleshark.protocol.DictationEvent
@@ -31,10 +30,10 @@ import io.github.wilsonwan.whaleshark.protocol.cloudProviders
 import io.github.wilsonwan.whaleshark.protocol.readDictationEvent
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 internal const val LOCAL_ENGINE = "local"
 
@@ -65,18 +64,20 @@ internal fun dictationEngine(
     return chosen.takeIf { id -> state.cloud.any { it.id == id && it.usable() } } ?: LOCAL_ENGINE
 }
 
-/** The engine each connection's dictation uses, as the person chose it on this phone. */
+/** The engine each computer's dictation uses, as the person chose it on this phone. */
 @Stable
 internal class VoiceSettings(
-    private val scope: CoroutineScope? = null,
-    private val context: Context? = null,
+    scope: CoroutineScope? = null,
+    context: Context? = null,
+    io: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    private val store = OrderedPreferences("voice", scope, context, io)
+
     var engines by mutableStateOf(emptyMap<String, String>())
         private set
 
     private var changed = false
-
-    private fun store() = context?.getSharedPreferences("voice", Context.MODE_PRIVATE)
+    private val renamed = mutableMapOf<String, String>()
 
     /** How long a pause ends what is said in a voice conversation, in milliseconds. */
     var pauseMs by mutableIntStateOf(DEFAULT_PAUSE_MS)
@@ -90,25 +91,22 @@ internal class VoiceSettings(
         if (ms !in CONVERSATION_PAUSES) return
         changed = true
         pauseMs = ms
-        scope?.launch(Dispatchers.IO) { store()?.edit { putInt(PAUSE, ms) } }
+        store.save { putInt(PAUSE, ms) }
     }
 
     fun chooseFirstPart(only: Boolean) {
         changed = true
         firstPart = only
-        scope?.launch(Dispatchers.IO) { store()?.edit { putBoolean(FIRST_PART, only) } }
+        store.save { putBoolean(FIRST_PART, only) }
     }
 
     suspend fun load() {
-        val conversation =
-            withContext(Dispatchers.IO) {
-                store()?.let {
-                    it.getInt(PAUSE, DEFAULT_PAUSE_MS) to it.getBoolean(FIRST_PART, false)
-                }
-            }
+        val conversation = store.read {
+            it.getInt(PAUSE, DEFAULT_PAUSE_MS) to it.getBoolean(FIRST_PART, false)
+        }
         val stored =
-            withContext(Dispatchers.IO) {
-                store()?.all?.mapNotNull { (key, value) ->
+            store.read {
+                it.all.mapNotNull { (key, value) ->
                     val id = key.removePrefix(ENGINE)
                     (id to value as? String).takeIf { key.startsWith(ENGINE) && value is String }
                 }
@@ -120,17 +118,28 @@ internal class VoiceSettings(
         }
         engines =
             stored
-                .mapNotNull { (id, engine) -> engine?.let { id to it } }
+                .sortedBy { (id, _) -> id in renamed }
+                .mapNotNull { (id, engine) -> engine?.let { (renamed[id] ?: id) to it } }
                 .filter { (_, engine) -> engine == LOCAL_ENGINE || engine in cloudProviders }
                 .toMap()
     }
 
-    fun engine(connection: String) = engines[connection] ?: LOCAL_ENGINE
+    fun engine(computer: String) = engines[computer] ?: LOCAL_ENGINE
 
-    fun choose(connection: String, engine: String) {
+    fun choose(computer: String, engine: String) {
         changed = true
-        engines = engines + (connection to engine)
-        scope?.launch(Dispatchers.IO) { store()?.edit { putString(ENGINE + connection, engine) } }
+        engines = engines + (computer to engine)
+        store.save { putString(ENGINE + computer, engine) }
+    }
+
+    /**
+     * Gives the engine saved for one name of a computer to another. It replaces the one the new
+     * name has: the old name is only written to before the new one is known.
+     */
+    fun rename(from: String, to: String) {
+        renamed[from] = to
+        engines[from]?.let { engines = engines - from + (to to it) }
+        store.move(ENGINE + from, ENGINE + to)
     }
 
     private companion object {
@@ -220,7 +229,7 @@ private fun MachineDictation(machine: Machine, voice: VoiceSettings) {
                 )
                 return
             }
-    val chosen = voice.engine(machine.entry.id)
+    val chosen = voice.engine(machine.computer)
     val model = current.models.find { it.id == current.model }
     Choice(
         "Local model",
@@ -229,7 +238,7 @@ private fun MachineDictation(machine: Machine, voice: VoiceSettings) {
         chosen == LOCAL_ENGINE,
         "engine-${machine.entry.id}-local",
     ) {
-        voice.choose(machine.entry.id, LOCAL_ENGINE)
+        voice.choose(machine.computer, LOCAL_ENGINE)
     }
     if (engines)
         for (provider in current.cloud) {
@@ -246,7 +255,7 @@ private fun MachineDictation(machine: Machine, voice: VoiceSettings) {
                 chosen == provider.id,
                 "engine-${machine.entry.id}-${provider.id}",
             ) {
-                voice.choose(machine.entry.id, provider.id)
+                voice.choose(machine.computer, provider.id)
             }
             if (chosen == provider.id && !provider.usable())
                 CloudSetup(provider, name, machine.name) { key ->

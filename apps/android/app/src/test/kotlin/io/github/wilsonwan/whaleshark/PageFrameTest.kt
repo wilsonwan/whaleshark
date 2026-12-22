@@ -1,11 +1,16 @@
 package io.github.wilsonwan.whaleshark
 
+import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageInfo
+import android.graphics.Color
 import android.net.Uri
+import android.os.Looper
 import android.os.Message
+import android.view.MotionEvent
 import android.view.View
 import android.webkit.*
+import android.widget.FrameLayout
 import java.security.Principal
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
@@ -13,8 +18,8 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.*
 import org.robolectric.fakes.RoboWebSettings
@@ -29,6 +34,7 @@ internal class Resource(
     private val main: Boolean = true,
     private val verb: String = "GET",
     private val redirect: Boolean = false,
+    private val gesture: Boolean = true,
 ) : WebResourceRequest {
     override fun getUrl(): Uri = Uri.parse(address)
 
@@ -36,7 +42,7 @@ internal class Resource(
 
     override fun isRedirect() = redirect
 
-    override fun hasGesture() = true
+    override fun hasGesture() = gesture
 
     override fun getMethod() = verb
 
@@ -105,7 +111,7 @@ private class RecordingView(context: Context, private val atLoad: (RecordingView
                 override fun getSafeBrowsingEnabled() = safe
             }
             .apply {
-                javaScriptEnabled = true
+                javaScriptEnabled = false
                 blockNetworkLoads = false
                 allowFileAccess = true
                 allowContentAccess = true
@@ -116,7 +122,7 @@ private class RecordingView(context: Context, private val atLoad: (RecordingView
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                 mediaPlaybackRequiresUserGesture = false
                 cacheMode = WebSettings.LOAD_DEFAULT
-                builtInZoomControls = false
+                builtInZoomControls = true
                 displayZoomControls = true
             }
 
@@ -128,21 +134,45 @@ private class RecordingView(context: Context, private val atLoad: (RecordingView
     override fun getSettings(): RoboWebSettings = options
 
     override fun addJavascriptInterface(obj: Any, name: String) = fail()
+
+    override fun createWebMessageChannel(): Array<WebMessagePort> = throw AssertionError()
+
+    override fun postWebMessage(message: WebMessage, target: Uri) = fail()
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(shadows = [CookieCalls::class, SslCalls::class, AuthCalls::class])
+@Config(shadows = [PageCalls::class, CookieCalls::class, SslCalls::class, AuthCalls::class])
 class PageFrameTest {
-    private val frame = PageFrame(RuntimeEnvironment.getApplication())
+    private val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    private val frame = PageFrame(activity)
     private val html = "<p>🐋</p>"
     private var reason: PageStop? = null
     private var current = true
 
-    @Before fun setup() = provider()
+    @Before
+    fun setup() {
+        provider()
+        PageCalls.reset()
+        activity.setContentView(FrameLayout(activity).apply { addView(frame) })
+    }
+
+    private fun place(mode: Int = View.MeasureSpec.UNSPECIFIED) {
+        frame.measure(
+            View.MeasureSpec.makeMeasureSpec(380, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(900, mode),
+        )
+        frame.layout(0, 0, frame.measuredWidth, frame.measuredHeight)
+    }
+
+    private fun layout() {
+        place()
+        idle()
+    }
 
     private fun load(create: (Context) -> WebView = { WebView(it) }): WebView? {
         reason = null
         frame.load(html.encodeToByteArray(), { current }, { reason = it }, create)
+        layout()
         return frame.getChildAt(0) as? WebView
     }
 
@@ -182,7 +212,7 @@ class PageFrameTest {
 
     private fun checkSettings(view: RecordingView) {
         with(view.settings) {
-            assertFalse(javaScriptEnabled)
+            assertTrue(javaScriptEnabled)
             assertTrue(blockNetworkLoads)
             assertFalse(allowFileAccess)
             assertFalse(allowContentAccess)
@@ -194,13 +224,15 @@ class PageFrameTest {
             assertTrue(mediaPlaybackRequiresUserGesture)
             assertEquals(WebSettings.LOAD_NO_CACHE, cacheMode)
             assertFalse(safeBrowsingEnabled)
-            assertTrue(builtInZoomControls)
+            assertFalse(builtInZoomControls)
             assertFalse(displayZoomControls)
         }
         assertFalse(view.isSaveEnabled)
         assertFalse(view.isSaveFromParentEnabled)
         assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS, view.importantForAutofill)
         assertEquals(view to false, CookieCalls.setting)
+        assertEquals(WebView.RENDERER_PRIORITY_BOUND to true, view.calls.priority)
+        assertEquals(Color.TRANSPARENT, shadowOf(view).backgroundColor)
         assertNotNull(shadowOf(view).webViewClient)
         assertNotNull(shadowOf(view).webChromeClient)
         shadowOf(view).downloadListener.onDownloadStart("https://example.invalid", "", "", "", 1)
@@ -248,8 +280,10 @@ class PageFrameTest {
         assertEquals(
             mapOf(
                 "Content-Security-Policy" to
-                    "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; base-uri 'none'; form-action 'none'; sandbox",
+                    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts",
                 "Connection-Allowlist" to "()",
+                "Permissions-Policy" to
+                    "accelerometer=(), autoplay=(), camera=(), clipboard-read=(), clipboard-write=(), display-capture=(), encrypted-media=(), fullscreen=(), gamepad=(), geolocation=(), gyroscope=(), idle-detection=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), storage-access=(), window-management=()",
                 "X-DNS-Prefetch-Control" to "off",
                 "X-Content-Type-Options" to "nosniff",
                 "Referrer-Policy" to "no-referrer",
@@ -312,7 +346,12 @@ class PageFrameTest {
         val client = shadowOf(view).webViewClient
         assertTrue(client.shouldOverrideUrlLoading(view, Resource("$origin#part")))
         assertTrue(client.shouldOverrideUrlLoading(view, Resource("https://example.invalid")))
+        idle()
+        assertNull(reason)
         val chrome = shadowOf(view).webChromeClient
+        assertTrue(
+            chrome.onConsoleMessage(ConsoleMessage("", "", 1, ConsoleMessage.MessageLevel.LOG))
+        )
         val permission =
             object : PermissionRequest() {
                 var denied = false
@@ -344,5 +383,139 @@ class PageFrameTest {
         val prompt = Shadow.newInstanceOf(JsPromptResult::class.java)
         assertTrue(chrome.onJsPrompt(view, origin, "message", "default", prompt))
         assertTrue(shadowOf(prompt).wasCancelled())
+    }
+
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    @Test
+    fun aPageThatLeavesByItselfOrLosesItsProcessIsStopped() {
+        for (kind in listOf("navigation", "error", "http", "gone")) {
+            val view = load()!!
+            val client = shadowOf(view).webViewClient
+            val own = Resource(shadowOf(view).lastLoadedUrl)
+            val inner = Resource("https://other.invalid", main = false, gesture = false)
+            val other = Resource("https://other.invalid", gesture = false)
+            val response = WebResourceResponse("text/plain", "utf-8", null)
+            assertTrue(client.shouldOverrideUrlLoading(view, inner))
+            client.onReceivedError(view, inner, null)
+            client.onReceivedError(view, own, null)
+            client.onReceivedHttpError(view, inner, response)
+            client.onReceivedHttpError(view, own, response)
+            idle()
+            assertNull(kind, reason)
+            when (kind) {
+                "navigation" -> assertTrue(client.shouldOverrideUrlLoading(view, other))
+                "error" -> client.onReceivedError(view, other, null)
+                "http" -> client.onReceivedHttpError(view, other, response)
+                "gone" -> assertTrue(client.onRenderProcessGone(view, null))
+            }
+            idle()
+            assertEquals(kind, if (kind == "gone") PageStop.GONE else PageStop.BLOCKED, reason)
+            assertTrue(shadowOf(view).wasDestroyCalled())
+            assertEquals(0, frame.childCount)
+            assertTrue(client.onRenderProcessGone(view, null))
+        }
+    }
+
+    @Test
+    fun isAsHighAsThePageAndNeverHigherThanTheLimitSaysHowMuchThereIs() {
+        val heard = mutableListOf<Pair<Int, Boolean>>()
+        frame.measured = { height, cut -> heard += height to cut }
+        val view = load()!!
+        layout()
+        assertEquals(300 to false, heard.last())
+        view.calls.height = 460
+        layout()
+        assertEquals(460 to false, heard.last())
+        view.calls.height = 5000
+        layout()
+        assertEquals(400 to true, heard.last())
+        assertEquals(400, frame.height)
+        assertEquals(setOf(461), view.calls.limits.toSet())
+    }
+
+    @Test
+    fun theHeightFromBeforeThePageKnewItsWidthIsNotRead() {
+        val heard = mutableListOf<Pair<Int, Boolean>>()
+        frame.measured = { height, cut -> heard += height to cut }
+        frame.finished = { place() }
+        PageCalls.firstHeight = 5000
+        load()
+        layout()
+        assertEquals(setOf(300 to false), heard.toSet())
+    }
+
+    @Test
+    fun aWholePageTakesTheRoomAndItsOldHeightIsNotReadOnTheWayBack() {
+        val heard = mutableListOf<Int>()
+        var settled = 0
+        frame.settled = { settled++ }
+        val view = load()!!
+        frame.whole = true
+        assertTrue(view.settings.supportZoom() && view.settings.builtInZoomControls)
+        place(View.MeasureSpec.EXACTLY)
+        assertEquals(900, view.height)
+        idle()
+        idle()
+        layout()
+        assertEquals(1, settled)
+        frame.measured = { height, _ -> heard += height }
+        view.calls.height = 900
+        frame.whole = false
+        assertFalse(view.settings.supportZoom() || view.settings.builtInZoomControls)
+        place()
+        assertEquals(emptyList<Int>(), heard)
+        view.calls.height = 300
+        layout()
+        assertEquals(2, settled)
+        assertEquals(setOf(300), heard.toSet())
+        assertSame(view, frame.getChildAt(0))
+    }
+
+    @Test
+    fun aDragUpOrDownIsLeftToTheConversationAndOneSidewaysToThePage() {
+        load()
+        var kept = 0
+        val parent =
+            object : FrameLayout(frame.context) {
+                override fun requestDisallowInterceptTouchEvent(disallow: Boolean) {
+                    if (disallow) kept++
+                }
+            }
+        (frame.parent as FrameLayout).removeView(frame)
+        parent.addView(frame)
+        fun drag(x: Float, y: Float): Int {
+            kept = 0
+            val steps =
+                listOf(
+                    Triple(MotionEvent.ACTION_DOWN, 0f, 0f),
+                    Triple(MotionEvent.ACTION_MOVE, x, y),
+                    Triple(MotionEvent.ACTION_UP, x, y),
+                )
+            for ((action, right, down) in steps) {
+                val event = MotionEvent.obtain(0, 0, action, 100 + right, 100 + down, 0)
+                frame.dispatchTouchEvent(event)
+                frame.requestDisallowInterceptTouchEvent(false)
+                event.recycle()
+            }
+            return kept
+        }
+        assertEquals(0, drag(0f, 0f))
+        assertEquals(0, drag(5f, 40f))
+        assertEquals(1, drag(40f, 5f))
+        frame.requestDisallowInterceptTouchEvent(true)
+        assertEquals(1, kept)
+        frame.whole = true
+        frame.requestDisallowInterceptTouchEvent(true)
+        assertEquals(2, kept)
+    }
+
+    @Test
+    fun textFollowsTheSizeOfThePhone() {
+        frame.textZoom = 200
+        val view = load()!!
+        assertEquals(200, view.settings.textZoom)
+        frame.textZoom = 115
+        assertEquals(115, view.settings.textZoom)
     }
 }

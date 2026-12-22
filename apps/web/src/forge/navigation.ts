@@ -1,8 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { projectWork } from "./work";
 import { currentView, getHistory, goBack, showView } from "../history/history";
-import type { SessionSource, SourceMachine, SourceState } from "../sessions/data";
-import type { Project } from "../sessions/model";
+import type { SessionSource, SourceMachine, SourceState, Project } from "../sessions";
 import type {
   ForgePullRequestSummary,
   ForgeIssueSummary,

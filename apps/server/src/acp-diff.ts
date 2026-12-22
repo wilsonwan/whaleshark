@@ -1,5 +1,4 @@
 import type { DiffLine, FileChange, Hunk } from "@whaleshark/protocol";
-import { cutString } from "./item-size.ts";
 
 export const maxDiffTextBytes = 1024 * 1024;
 
@@ -54,7 +53,7 @@ export function fileChange(
   if (!outcome.shown) log(omittedLines[outcome.reason]);
   return {
     change,
-    path: ownString(cutString(path)),
+    path: ownString(path),
     binary: false,
     hunks: outcome.shown ? outcome.hunks : [],
     linesOmitted: 0,
@@ -370,5 +369,5 @@ function hunkOf(
 }
 
 function line(kind: DiffLine["kind"], text: string): DiffLine {
-  return { kind, text: ownString(cutString(text)) };
+  return { kind, text: ownString(text) };
 }

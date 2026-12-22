@@ -1,4 +1,4 @@
-import { useSourceState } from "../sessions/data";
+import { useSourceState } from "../sessions";
 import { useMachines } from "./context";
 
 /** Whether more than one connection is set up or known, so a connection's name tells rows apart. */

@@ -3,7 +3,7 @@ import { beforeEach, expect, test, vi, describe } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
 import { currentView, getHistory, goBack, goForward, showView } from "../history/history";
 import { createMockSource } from "../sessions/mock";
-import { failed, ok, type Outcome } from "../sessions/project-actions";
+import { failed, ok, type Outcome } from "../sessions";
 import { closePalette, openPalette } from "../shell/overlays";
 import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";

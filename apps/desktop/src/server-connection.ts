@@ -66,6 +66,10 @@ export const stableMs = 10_000;
 */
 export const maxTimedOutRequests = 100;
 export const notInstalledRecheckMs = 300_000;
+/** A connection that owes a check its answer and sends nothing for this long is dead. */
+export const checkTimeoutMs = 5_000;
+/** The least time between two attempts, or two checks, that checks ask for. */
+export const checkGapMs = 5_000;
 const notConnectedMessage = "Not connected.";
 /** The page may hold at most this many events, or this many bytes of them, unacknowledged. */
 export const maxUnackedEvents = 1000;
@@ -163,6 +167,10 @@ interface Attempt {
   transfers: Map<number, { detaching: boolean }>;
   dictation?: string;
   lastEnded?: string;
+  /** How many times the server sent something. */
+  received: number;
+  checking: boolean;
+  checkedAt: number;
 }
 
 /** The wait before the next attempt after this many failures in a row, at least 1. */
@@ -173,6 +181,12 @@ function backoffWait(failures: number, random: number, backoff: Backoff = localB
   );
   return full * (1 - waitSpread * random);
 }
+
+const waitsForChange: ReadonlySet<ConnectionState["state"]> = new Set([
+  "incompatible",
+  "needs-person",
+  "not-installed",
+]);
 
 const encoder = new TextEncoder();
 const uploadParams = attachmentsUploadParamsSchema.omit({ transfer: true });
@@ -213,6 +227,8 @@ export class ServerConnection {
   #pageGeneration = 0;
   #attempt: Attempt | undefined;
   #wait: Timer | undefined;
+  #waitEndsAt = 0;
+  #triedAt = 0;
   #failures = 0;
   #nextConnection: () => number;
   #connectedBefore = false;
@@ -377,6 +393,53 @@ export class ServerConnection {
     this.#connect(kind);
   }
 
+  /**
+    Asks an open connection for a sign of life and replaces it when none comes. A connection that
+    waits for its next attempt makes it now, or as soon as `checkGapMs` allows. One that waits for
+    something else than the network keeps waiting. `fresh` says that the network may be another one
+    since the last failures, so the waits begin again at the shortest.
+  */
+  check(fresh: boolean): void {
+    if (!this.#started || this.#closed) return;
+    if (fresh) this.#failures = 0;
+    if (this.#attempt) return this.#checkOpen(this.#attempt, fresh);
+    if (this.#wait === undefined || waitsForChange.has(this.#state.state)) return;
+    const pause = this.#triedAt + checkGapMs - Date.now();
+    if (pause > 0) return this.#shortenWait(pause);
+    clearTimeout(this.#wait);
+    this.#wait = undefined;
+    this.#connect();
+  }
+
+  #shortenWait(ms: number): void {
+    if (Date.now() + ms < this.#waitEndsAt) this.#schedule(ms);
+  }
+
+  #checkOpen(attempt: Attempt, fresh: boolean): void {
+    if (attempt.connection === undefined || attempt.checking) return;
+    const now = Date.now();
+    if (!fresh && now - attempt.checkedAt < checkGapMs) return;
+    attempt.checking = true;
+    attempt.checkedAt = now;
+    let { received } = attempt;
+    const timer = setInterval(() => {
+      if (attempt.received !== received) {
+        received = attempt.received;
+        return;
+      }
+      answered();
+      if (this.#attempt !== attempt) return;
+      this.#log("the connection does not answer, so the app connects again");
+      this.#failures = 0;
+      attempt.client.close();
+    }, checkTimeoutMs);
+    const answered = () => {
+      clearInterval(timer);
+      attempt.checking = false;
+    };
+    attempt.client.call("ping", {}).then(answered, answered);
+  }
+
   /** The page has passed this many more events to its listeners. */
   acknowledge(count: unknown): void {
     if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 1) return;
@@ -392,6 +455,9 @@ export class ServerConnection {
       const parsed = methods[method].params.safeParse(params === undefined ? {} : params);
       if (parsed.success && (this.directory.watching || !parsed.data.cursor))
         return this.directory.page();
+      const reply = await this.#request(method, params, options);
+      this.directory.heard(reply);
+      return reply;
     }
     if (method === "agents.list" && this.#attempt) {
       const listed = this.#attempt.browser.listing();
@@ -611,12 +677,16 @@ export class ServerConnection {
 
   #connect(kind: AttemptKind = "background"): void {
     if (this.#closed || this.#attempt) return;
+    this.#triedAt = Date.now();
     const browser = new BrowserShares();
     const attempt: Attempt = {
       browser,
       transfers: new Map(),
       timedOut: false,
       timedOutRequests: 0,
+      received: 0,
+      checking: false,
+      checkedAt: 0,
       client: new ClientConnection({
         app: this.#options.app,
         browserRead: browser.read,
@@ -670,7 +740,10 @@ export class ServerConnection {
           this.#attempt = undefined;
           this.#failed(connectFailureState(failure, this.#socket, this.#connectedBefore));
         },
-        data: (bytes) => attempt.client.receive(bytes),
+        data: (bytes) => {
+          attempt.received++;
+          attempt.client.receive(bytes);
+        },
         closed: () => attempt.client.streamClosed(),
         drained: () => attempt.client.drained(),
         exited: () => {
@@ -752,6 +825,7 @@ export class ServerConnection {
   #schedule(ms: number): void {
     if (this.#closed) return;
     clearTimeout(this.#wait);
+    this.#waitEndsAt = Date.now() + ms;
     this.#wait = setTimeout(() => {
       this.#wait = undefined;
       this.#connect();

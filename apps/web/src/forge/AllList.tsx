@@ -1,8 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { replaceView, showView } from "../history/history";
-import { useSource } from "../sessions/data";
-import type { Project } from "../sessions/model";
-import type { Failure } from "../sessions/project-actions";
+import { useSource, type Project, type Failure } from "../sessions";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Revealed } from "../ui/Revealed";

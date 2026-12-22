@@ -1,4 +1,4 @@
-import { LimitStop } from "../usage/LimitStop";
+import { LimitStop } from "../usage";
 import { quotedReply } from "./quote";
 import { maxMessageLength, type Attachment } from "@whaleshark/protocol";
 import { Mic, Square } from "lucide-react";
@@ -11,7 +11,6 @@ import { useDictationSource } from "../dictation/source";
 import { localMachine } from "../desktop/server";
 import { useNoticeMachine } from "../machines/name";
 import { activeRecording, dictate, finishBeforeSend, micBusy } from "./dictate";
-import { sendsRecordings, useSendRecordings } from "../dictation/send-recordings";
 import { useHearing } from "./hearing";
 import { DeafNotice } from "./DeafNotice";
 import { recordClip, stopRecording, turnIntoText } from "./recording";
@@ -24,28 +23,38 @@ import {
   useSourceState,
   type Delivery,
   type QueueEntry,
-} from "../sessions/data";
-import type { Session } from "../sessions/model";
+  type Session,
+  splitId,
+  families,
+  runningBelow,
+} from "../sessions";
 import { IconButton } from "../ui/IconButton";
-import { splitId } from "../sessions/whole-id";
 import { learn } from "./learning";
 import { corrections, spanLimit, type Span } from "./spans";
 import { Suggestion } from "./Suggestion";
 import { dismissPrediction, predictionOf, usePredictionDismissals } from "./prediction";
-import { isCurrentDraft, machineOf, readyFiles, uploaded, useDraft } from "./drafts";
+import {
+  isCurrentDraft,
+  machineOf,
+  readyFiles,
+  uploaded,
+  usableChips,
+  useDraft,
+  type Outgoing,
+} from "./drafts";
 import { blockedBy } from "./attachments";
 import { worktreeBlock } from "./worktree-block";
 import { MessageField, SendButton, type SendLabel } from "./MessageField";
 import { useQueue } from "./queue";
-import { families, runningBelow } from "../sessions/subagents";
 import { StopDialog } from "./StopDialog";
 import {
   ConversationButton,
   ConversationPanel,
   conversationSession,
   useConversationSession,
-} from "../conversation/VoiceConversation";
+} from "../conversation";
 import { QueueList } from "./QueueList";
+import { readSavedSetting, useSavedSetting } from "../saved-settings/store";
 
 /** The text as sent: spaces and line breaks trimmed from both ends. */
 export const messageText = (text: string) => text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
@@ -56,11 +65,11 @@ const sendLabels: Record<Delivery, SendLabel> = { start: "Send", steer: "Steer",
   Enter sends and Shift+Enter starts a new line. While the agent runs, Enter steers the turn
   when the agent can be steered and queues the message otherwise, Alt+Enter always queues, and
   the button at the right end stops the agent. What the user typed and has not sent is kept per
-  session for the life of the page.
+  session.
 */
 export function Composer({ session, onSent }: { session: Session; onSent: () => void }) {
   const source = useSource();
-  const { draft, machine, text, chips, taking, dictation } = useDraft(session.id);
+  const { draft, machine, text, chips, taking, dictation } = useDraft(session.id, session.project);
   const field = useRef<HTMLTextAreaElement | null>(null);
   const caretAtEnd = useRef(false);
   const id = session.id;
@@ -76,7 +85,8 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   const agentCapabilities = useCapabilities(source, session.agent);
   const hearing = useHearing(source, session.agent, session.model, agentCapabilities);
   const capabilities = { ...agentCapabilities, audio: hearing.hears };
-  const recordsAsIs = useSendRecordings() && hearing.hears;
+  const [sendsRecordings] = useSavedSetting("dictation.sendRecordings");
+  const recordsAsIs = sendsRecordings && hearing.hears;
   const hears = useRef(hearing.hears);
   hears.current = hearing.hears;
   useLayoutEffect(() => {
@@ -85,7 +95,8 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
       held,
       () => {
         if (conversationSession() === id) return;
-        if (sendsRecordings() && hears.current) return recordClip(draft, voice, source);
+        if (readSavedSetting("dictation.sendRecordings") && hears.current)
+          return recordClip(draft, voice, source);
         if (field.current) {
           field.current.focus();
           dictate(draft, speech(), voice, source, id, field.current);
@@ -125,7 +136,8 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
     : (blocked ??
       (dictation?.kind === "recording"
         ? "Stop the recording to attach it."
-        : blockedBy(chips, capabilities)));
+        : (blockedBy(chips, capabilities) ??
+          (!message && !usableChips(chips).length ? "Write a message" : undefined))));
   const deafChip = hearing.hears ? undefined : chips.find((chip) => chip.file.kind === "audio");
   const { entries, failure: queueFailure } = useQueue(session);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
@@ -172,6 +184,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
     files: readonly Attachment[],
     spans?: readonly Span[],
     quote?: string,
+    message?: Outgoing,
   ) => {
     const outgoing = quotedReply(quote, text);
     onSent();
@@ -186,7 +199,9 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
       : source.send(id, outgoing, delivery);
     void sent.then((outcome) => {
       if (!spans) draft.update({ taking: null });
+      const outgoing = draft.read().outgoing.filter((other) => other !== message);
       if (outcome.ok) {
+        draft.update({ outgoing });
         if (spans?.length) {
           const project = source.forMachine ? splitId(session.project)!.id : session.project;
           learn(
@@ -201,22 +216,28 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
       }
       const current = draft.read();
       const recording = activeRecording(draft);
-      const restore = !draft.occupied || recording || current.insertion;
+      const back = current.quote ? quotedReply(quote, text) : text;
+      const inBack = back.length - text.length;
+      const shift = back ? back.length + 1 : 0;
       draft.update({
         ...(recording?.send && { dictation: { ...recording, send: undefined } }),
-        ...(restore && {
-          quote,
-          insertion: text && current.text ? recording?.prepend(text, spans ?? []) : undefined,
-          text: [text, current.text].filter(Boolean).join("\n"),
-          spans: [
-            ...(spans ?? []),
-            ...current.spans.map((span) => {
-              const shift = text ? text.length + 1 : 0;
-              return { ...span, start: span.start + shift, end: span.end + shift };
-            }),
-          ].slice(-spanLimit),
-          chips: [...uploaded(files, outcome.failure), ...current.chips],
-        }),
+        outgoing,
+        quote: current.quote ?? quote,
+        insertion: back && current.text ? recording?.prepend(back, spans ?? []) : undefined,
+        text: [back, current.text].filter(Boolean).join("\n"),
+        spans: [
+          ...(spans ?? []).map((span) => ({
+            ...span,
+            start: span.start + inBack,
+            end: span.end + inBack,
+          })),
+          ...current.spans.map((span) => ({
+            ...span,
+            start: span.start + shift,
+            end: span.end + shift,
+          })),
+        ].slice(-spanLimit),
+        chips: [...uploaded(files, outcome.failure), ...current.chips],
         failure: outcome.failure.message,
       });
     });
@@ -225,7 +246,8 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   const send = (delivery: Delivery) => {
     const { text, chips, spans, quote } = draft.read();
     const current = messageText(text);
-    if (!canSend() || (!current && !chips.length) || blockedBy(chips, capabilities)) return;
+    if (!canSend() || (!current && !usableChips(chips).length) || blockedBy(chips, capabilities))
+      return;
     const files = readyFiles(chips);
     if (quote && Array.from(quotedReply(quote, current)).length > maxMessageLength) {
       draft.update({
@@ -233,7 +255,18 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
       });
       return;
     }
-    draft.update({ text: "", quote: undefined, chips: [], failure: null });
+    const outgoing: Outgoing = {
+      text: current,
+      quote,
+      chips: chips.filter((chip) => chip.state === "ready"),
+    };
+    draft.update({
+      text: "",
+      quote: undefined,
+      chips: [],
+      failure: null,
+      outgoing: [...draft.read().outgoing, outgoing],
+    });
     field.current?.focus();
     const trim = text.indexOf(current);
     deliver(
@@ -248,6 +281,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         }))
         .filter((span) => span.start < span.end),
       quote,
+      outgoing,
     );
   };
 
@@ -292,11 +326,17 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
           failure: outcome.failure.message,
         });
       } else if (action === "send" && here && canSend()) {
-        deliver(entry.text, "start", entry.attachments ?? []);
+        const message = { text: entry.text, chips: uploaded(entry.attachments) };
+        draft.update({ outgoing: [...draft.read().outgoing, message] });
+        deliver(entry.text, "start", entry.attachments ?? [], undefined, undefined, message);
       } else if (action !== "remove") {
         caretAtEnd.current = true;
         const text = [entry.text, draft.read().text].filter(Boolean).join("\n");
-        draft.update({ text, chips: uploaded(entry.attachments), taking: null });
+        draft.update({
+          text,
+          chips: [...uploaded(entry.attachments), ...draft.read().chips],
+          taking: null,
+        });
       }
       if (!here) return;
       field.current?.focus();
@@ -384,7 +424,8 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
                 dismiss: () => dismissPrediction(session),
               }
         }
-        readOnly={offline || taking === "send" || !!active}
+        readOnly={taking === "send" || !!active}
+        offline={offline ? fallback.name + " is not connected" : undefined}
         action={
           <>
             <IconButton

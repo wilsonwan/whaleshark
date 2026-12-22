@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -75,6 +76,7 @@ function setup() {
   const events: AdapterEvent[] = [];
   const clock = new TestClock();
   const open: AdapterOpenOptions = {
+    clean: plainText,
     env: {},
     folder: "/project",
     trusted: true,
@@ -701,11 +703,12 @@ test.each(["create", "resume", "no tools", "empty", "refused"])(
         : {
             ...grant(),
             preAllowed: kind === "empty" ? [] : ["show_message", "terminal_read", "ask_for_secret"],
+            asksPerson: kind === "empty" ? [] : ["schedule_create"],
           };
     const allows =
       kind === "refused"
         ? []
-        : (tools?.preAllowed ?? []).map((name) => ({
+        : [...(tools?.preAllowed ?? []), ...(tools?.asksPerson ?? [])].map((name) => ({
             action: "whaleshark_" + name,
             resource: "*",
             effect: "allow",
@@ -774,7 +777,7 @@ test.each(["create", "resume", "no tools", "empty", "refused"])(
       expect(writes.slice(initial)).toEqual(initial ? [expected, expected] : [expected]);
       if (mode !== "full-access") {
         const rules = writes.at(-1)!;
-        for (const name of ["show_message", "ask_for_secret"])
+        for (const name of ["show_message", "ask_for_secret", "schedule_create"])
           expect(effect(rules, "whaleshark_" + name, "*")).toBe(allows.length ? "allow" : "ask");
         for (const name of [
           "whaleshark_terminal_create",
@@ -1121,6 +1124,64 @@ test.each(["before", "after"])(
       type: "item-changed",
       content: { kind: "agent", text: "Last", streaming: false },
     });
+  },
+);
+
+test.each([
+  { first: "events", list: "running", input: 10, outcome: "done" },
+  { first: "events", list: "idle", input: 10, outcome: "failed" },
+  { first: "list", list: "running", input: 10, outcome: "done" },
+  { first: "list", list: "idle", input: 21, outcome: "failed" },
+])(
+  "usage counts once when the $first arrive first and the list is $list",
+  async ({ first, list, input, outcome }) => {
+    const page = pendingReply();
+    const { session, begin, reconnect, send, events, id, raw } = transport({
+      page: () => page.promise,
+    });
+    const tokens = { input: 21, output: 3, cache: { read: 0, write: 0 } };
+    const assistantMessageID = "msg_current";
+    const idle = { type: "idle", outcome: "failed", error: { type: "provider", message: "No." } };
+    await session.startTurn("test");
+    begin();
+    await reconnect();
+    const listed = async () => {
+      page.resolve(
+        Response.json({
+          data: [
+            ...(list === "idle" ? [idle] : []),
+            {
+              type: "assistant",
+              id: assistantMessageID,
+              model: { id: "sample", providerID: "test" },
+              time: { created: 1, completed: 2 },
+              content: [{ type: "text", text: "Listed" }],
+              tokens,
+              durable: { seq: 4 },
+            },
+            { type: "user", id: id() },
+          ],
+        }),
+      );
+      await waitFor(() =>
+        expect(events).toContainEqual(expect.objectContaining({ type: "item-added" })),
+      );
+    };
+    const streamed = async () => {
+      send(
+        "session.step.ended",
+        { assistantMessageID, tokens: { ...tokens, input: 10 } },
+        { id: "evt_step", created: 3, durable: { seq: 5 } },
+      );
+      send("session.execution.succeeded");
+      await waitFor(() =>
+        expect(raw.some((line) => line.includes("session.execution.succeeded"))).toBe(true),
+      );
+    };
+    for (const arrive of first === "list" ? [listed, streamed] : [streamed, listed]) await arrive();
+    await waitFor(() => expect(events.at(-1)).toMatchObject({ type: "turn-ended", outcome }));
+    await session.close();
+    expect(events.filter((event) => event.type === "usage")).toMatchObject([{ input }]);
   },
 );
 

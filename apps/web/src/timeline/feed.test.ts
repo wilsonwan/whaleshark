@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vite-plus/test";
-import type { SessionSource, TimelineListener } from "../sessions/data";
+import type { SessionSource, TimelineListener } from "../sessions";
 import { createMockSource } from "../sessions/mock";
 import { session } from "../test/sessions";
 import { agentItem, turnEndItem, userItem, version } from "../test/timeline";

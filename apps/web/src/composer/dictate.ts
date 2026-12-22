@@ -10,8 +10,7 @@ import { busyMessage, record, type Recording, type SetupCode } from "../dictatio
 import { watchSpeechChoice, type SpeechTarget } from "../dictation/place";
 import type { Microphone } from "../dictation/microphone";
 import type { DictationSource, WordList } from "../dictation/source";
-import type { SessionSource } from "../sessions/data";
-import { splitId } from "../sessions/whole-id";
+import { type SessionSource, splitId } from "../sessions";
 import { moveSpans, spanLimit, type Span } from "./spans";
 import type { Draft, Insertion } from "./drafts";
 

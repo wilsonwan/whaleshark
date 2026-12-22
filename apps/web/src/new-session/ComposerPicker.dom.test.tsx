@@ -14,8 +14,7 @@ import { renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
 import { showView } from "../history/history";
 import { createMockSource, sampleSettings } from "../sessions/mock";
-import type { Session } from "../sessions/model";
-import { noCapabilities, type Agent, type Model } from "../sessions/data";
+import { type Session, noCapabilities, type Agent, type Model } from "../sessions";
 
 test("searches, favorites and starts with the selected model, effort, speed and permissions", async () => {
   const agents: Agent[] = ["codex", "pi", "antigravity"].map((id) => ({
@@ -75,7 +74,6 @@ test("searches, favorites and starts with the selected model, effort, speed and 
   await user.keyboard("{ArrowRight}");
   expect(effort.getAttribute("aria-valuetext")).toBe("High");
   await user.click(button("Fast mode"));
-  await user.click(button("Permission mode"));
   await user.click(await screen.findByRole("button", { name: /Ask for everything/ }));
   await user.keyboard("{Escape}");
   await user.type(screen.getByRole("textbox", { name: "Message" }), "Hello");

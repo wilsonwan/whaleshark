@@ -1,18 +1,21 @@
 import { AudioLines, Mic, MicOff, Pause, Play, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { useDesktop } from "../connection/ServerSetup";
+import { useDesktop } from "../connection";
 import { localMachine } from "../desktop/server";
 import { unavailableLines } from "../dictation/display";
 import { useSpeechTarget, type SpeechEngine, type SpeechTarget } from "../dictation/place";
 import { useDictationSource, type DictationSource } from "../dictation/source";
-import { useReadAloudChoice } from "../read-aloud/choice";
-import { useReadAloud } from "../read-aloud/context";
-import { useVoiceReady } from "../read-aloud/ReadAloudButton";
+import { useSavedSetting } from "../saved-settings/store";
+import { useReadAloud, useVoiceReady } from "../read-aloud";
 import { agentRunning } from "../sessions/current";
-import { useSource, type AgentCapabilities, type SessionSource } from "../sessions/data";
+import {
+  useSource,
+  type AgentCapabilities,
+  type SessionSource,
+  type Session,
+  splitId,
+} from "../sessions";
 import { worktreeBlock } from "../composer/worktree-block";
-import type { Session } from "../sessions/model";
-import { splitId } from "../sessions/whole-id";
 import { getModelSetting } from "../settings/reveal";
 import { openSettings } from "../shell/overlays";
 import { IconButton } from "../ui/IconButton";
@@ -124,8 +127,8 @@ export function ConversationButton({ session }: { session: Session }) {
   const source = useSource();
   const speech = useSpeechTarget(source.machineId ?? localMachine);
   const tools = useReadAloud();
-  const choice = useReadAloudChoice();
-  const voiceReady = useVoiceReady(tools?.sourceFor(choice.from), choice.from);
+  const [from] = useSavedSetting("readAloud.from");
+  const voiceReady = useVoiceReady(tools?.sourceFor(from), from);
   if (!tools) return null;
   return (
     <IconButton
@@ -372,7 +375,7 @@ function Panel({
       ref={panel}
       aria-label="Voice conversation"
       data-phase={state.ended ? "ended" : state.paused ? "paused" : state.phase}
-      className="flex items-center gap-2 rounded-md border border-line bg-elevated px-3 py-1 text-small"
+      className="flex items-center gap-2 rounded-card bg-fill px-3 py-1 text-small"
     >
       <span aria-live="polite" className="flex min-w-0 flex-1 items-center gap-2">
         <span className="shrink-0 font-medium">{label}</span>

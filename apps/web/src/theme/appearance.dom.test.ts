@@ -1,13 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
-import {
-  defaultAppearance,
-  getAppearance,
-  initAppearance,
-  parseAppearance,
-  setAppearance,
-  storageKey,
-  subscribeAppearance,
-} from "./appearance";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
+import { getAppearance, initAppearance, subscribeAppearance } from "./appearance";
 
 const root = document.documentElement;
 
@@ -30,20 +23,15 @@ describe("appearance", () => {
     expect(rootState()).toEqual({ mode: "system", font: "geist", scale: "default", ...sizes });
   });
 
-  test("restores stored values onto the root", () => {
-    localStorage.setItem(
-      storageKey,
-      JSON.stringify({
-        mode: "dark",
-        font: "inter",
-        scale: "compact",
-        messageSize: "large",
-        codeSize: "small",
-        codeFont: "jetbrains-mono",
-      }),
-    );
+  test("restores saved values onto the root", () => {
+    writeSavedSetting("theme", "dark");
+    writeSavedSetting("font", "inter");
+    writeSavedSetting("interfaceSize", "compact");
+    writeSavedSetting("messageTextSize", "large");
+    writeSavedSetting("codeTextSize", "small");
+    writeSavedSetting("codeFont", "jetbrains-mono");
     initAppearance();
-    const stored = {
+    const saved = {
       mode: "dark",
       font: "inter",
       scale: "compact",
@@ -51,23 +39,15 @@ describe("appearance", () => {
       codeSize: "small",
       codeFont: "jetbrains-mono",
     };
-    expect(getAppearance()).toEqual(stored);
-    expect(rootState()).toEqual(stored);
+    expect(getAppearance()).toEqual(saved);
+    expect(rootState()).toEqual(saved);
   });
 
-  test("falls back per value when a stored value is unknown", () => {
-    localStorage.setItem(
-      storageKey,
-      JSON.stringify({ mode: "sepia", font: "system", scale: 2, messageSize: "huge", codeFont: 1 }),
-    );
+  test("follows a change made in another window", () => {
     initAppearance();
-    expect(getAppearance()).toEqual({ mode: "system", font: "system", scale: "default", ...sizes });
-  });
-
-  test("falls back to the defaults for a stored value that is not an object", () => {
-    for (const stored of ["not json", "null", "42", '"dark"', "[]", ""]) {
-      expect([stored, parseAppearance(stored)]).toEqual([stored, defaultAppearance]);
-    }
+    localStorage.setItem("whaleshark.setting.theme", '{"value":"dark"}');
+    window.dispatchEvent(new StorageEvent("storage", { key: "whaleshark.setting.theme" }));
+    expect(root.dataset.mode).toBe("dark");
   });
 
   test("falls back to the defaults when storage throws", () => {
@@ -78,8 +58,8 @@ describe("appearance", () => {
       throw new Error("blocked");
     });
     expect(() => initAppearance()).not.toThrow();
-    expect(getAppearance()).toEqual(defaultAppearance);
-    expect(() => setAppearance({ mode: "dark" })).not.toThrow();
+    expect(getAppearance()).toEqual({ mode: "system", font: "geist", scale: "default", ...sizes });
+    expect(() => writeSavedSetting("theme", "dark")).not.toThrow();
     expect(root.dataset.mode).toBe("dark");
   });
 
@@ -87,11 +67,13 @@ describe("appearance", () => {
     initAppearance();
     const listener = vi.fn();
     const unsubscribe = subscribeAppearance(listener);
-    setAppearance({ mode: "light" });
-    setAppearance({ font: "system" });
-    setAppearance({ scale: "comfortable" });
-    setAppearance({ messageSize: "larger", codeSize: "large", codeFont: "system" });
-    setAppearance({ codeFont: "system" });
+    writeSavedSetting("theme", "light");
+    writeSavedSetting("font", "system");
+    writeSavedSetting("interfaceSize", "comfortable");
+    writeSavedSetting("messageTextSize", "larger");
+    writeSavedSetting("codeTextSize", "large");
+    writeSavedSetting("codeFont", "system");
+    writeSavedSetting("codeFont", "system");
     unsubscribe();
     const changed = {
       mode: "light",
@@ -102,13 +84,13 @@ describe("appearance", () => {
       codeFont: "system",
     };
     expect(rootState()).toEqual(changed);
-    expect(JSON.parse(localStorage.getItem(storageKey) ?? "null")).toEqual(changed);
-    expect(listener).toHaveBeenCalledTimes(4);
+    expect(readSavedSetting("codeFont")).toBe("system");
+    expect(listener).toHaveBeenCalledTimes(7);
   });
 
   test("an unknown value in a change is ignored", () => {
     initAppearance();
-    setAppearance({ mode: "sepia" as never });
+    writeSavedSetting("theme", "sepia" as never);
     expect(root.dataset.mode).toBe("system");
   });
 });

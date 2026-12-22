@@ -1,14 +1,14 @@
-import { useFetchBeforeWorktree } from "../worktrees/fetch-before-start";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { machineOf } from "../composer/drafts";
 import { plainText } from "../git/paths";
-import { useSource, useConnection, type Base, type Bases } from "../sessions/data";
+import { useSource, useConnection, type Base, type Bases } from "../sessions";
 import { startFailure } from "../sessions/worktree-actions";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { BasePicker, BasesStatus, basesFailure, useBases } from "../worktrees/Bases";
 
 import { remember, useMemory, type WorktreeChoice } from "./memory";
+import { useSavedSetting } from "../saved-settings/store";
 
 export function offered(bases: Bases, base: Base) {
   if (base.kind === "current") return bases.current.commit !== null;
@@ -23,16 +23,28 @@ export function offered(bases: Bases, base: Base) {
   return (fallback.kind === "remote" && matches(fallback)) || bases.remote.some(matches);
 }
 
-export function useWorktreeChoice(project: string | null, starting: boolean) {
+/** `proposed` is the base an issue or a pull request gave, `null` for the usual one. */
+export function useWorktreeChoice(
+  project: string | null,
+  starting: boolean,
+  proposed?: Base | null,
+) {
   const source = useSource();
   const connection = useConnection();
   const machine = machineOf(connection);
   const { bases, failure, reload } = useBases(project, "new-session");
   const { choice: stored } = useMemory();
-  const choice =
+  const proposal = useMemo(
+    () =>
+      proposed === undefined
+        ? undefined
+        : { source, project, machine, checked: true, base: proposed },
+    [source, project, machine, proposed],
+  );
+  const choice: WorktreeChoice | undefined =
     stored?.source === source && stored.project === project && stored.machine === machine
       ? stored
-      : undefined;
+      : proposal;
   const byDefault = bases?.defaults.worktreeByDefault;
   useEffect(() => {
     if (byDefault && !choice) {
@@ -53,7 +65,7 @@ export function useWorktreeChoice(project: string | null, starting: boolean) {
   const checked = choice?.checked ?? byDefault ?? false;
   const selected =
     choice?.base && bases && offered(bases, choice.base) ? choice.base : bases?.default;
-  const fetchBeforeWorktree = useFetchBeforeWorktree();
+  const [fetchBeforeWorktree] = useSavedSetting("newSession.fetchFirst");
   const base = selected?.kind === "remote" ? { ...selected, fetch: fetchBeforeWorktree } : selected;
   const worktree = checked && base ? { base } : undefined;
   const error = worktree && startFailure(worktree);

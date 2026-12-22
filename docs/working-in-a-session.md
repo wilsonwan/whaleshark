@@ -1,0 +1,65 @@
+# Working in a session
+
+A session is one conversation with an agent in a project. It runs on the computer with the server.
+You can close the app or turn off your phone, and the agent goes on.
+
+## Ask
+
+Press **New session**, choose a project, write what you want, and press **Send**. Say what the result
+should be and what must stay as it is.
+
+- Press Shift+Enter for a new line.
+- A message you did not send stays in the box, also after you close the app. You can write while the
+  computer is not connected, and press **Send** when it is back.
+- Type `@` to name a file, or `/` for a command of the agent.
+- Use **Attach files or images** to add a picture or a file.
+- Press **Dictate** to speak instead of type. The first time, you download a speech model.
+- Press **Voice conversation** to talk and hear the answers.
+
+## Answer the agent
+
+Sometimes a session needs you. It waits until you answer.
+
+- **Approval:** the agent wants to run a command or change a file. Read it, then choose, for example
+  **Allow once** or **Deny**.
+- **Question:** choose an answer or write your own, then press **Send answer**. **Dismiss** lets the
+  agent go on without one.
+- **Secret:** the agent needs a password or key. Press **Provide** or **Decline**.
+
+## Steer, queue and stop
+
+You can write while the agent works.
+
+| What you want                      | Desktop             | Phone                                      |
+| ---------------------------------- | ------------------- | ------------------------------------------ |
+| Correct it now                     | **Steer**, or Enter | **Send now**                               |
+| Send a message when it is finished | Alt+Enter           | Hold **Send now**, then **Send when done** |
+| Stop it                            | **Stop**            | **Stop**                                   |
+
+Some agents cannot be corrected while they work. The button then says **Queue**, or **Send when
+done** on the phone. A message in the queue has **Edit**, **Send now** and **Remove**.
+
+## See what changed
+
+On the desktop, press **Tools pane** and open **Changes**. Choose what to see: **Last turn**, **This
+session**, **Not committed** or **Against base branch**. **Files** shows the whole project. The phone
+shows the changes of a session too.
+
+If you do not like a change, say so in the session, or undo it with Git.
+
+## Worktrees
+
+A worktree is a second copy of your project, with its own branch in Git. Use one when two agents work
+at the same time, or when your own folder must stay as it is.
+
+- Turn on **Worktree** before you send the first message.
+- In a session that already runs, choose **Move to worktree…**.
+- When you are done, choose **Remove worktree…**. Whaleshark warns you if work would be lost.
+
+A worktree does not hold files that Git ignores, such as installed packages. In **Settings**, then
+**Projects**, you can name ignored files to copy.
+
+## Keep order
+
+Press Ctrl+K to find a session, a project or a command. The menu of a session has **Pin**,
+**Snooze** and **Archive**. An archived session is not deleted.

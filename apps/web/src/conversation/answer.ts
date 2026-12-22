@@ -1,4 +1,4 @@
-import { spokenUnits, type SpokenUnit } from "../read-aloud/speech";
+import { spokenUnits, type SpokenUnit } from "../read-aloud";
 
 export type ReadLength = "full" | "first";
 

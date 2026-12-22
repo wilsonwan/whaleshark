@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { noCapabilities, type Agent, type Model } from "../sessions/data";
+import { noCapabilities, type Agent, type Model } from "../sessions";
 import {
   added,
   groupOf,

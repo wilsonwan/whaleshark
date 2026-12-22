@@ -1,5 +1,4 @@
-import type { SessionSource } from "../sessions/data";
-import type { Outcome } from "../sessions/project-actions";
+import type { SessionSource, Outcome } from "../sessions";
 import { readable, type Query, type Report } from "./report";
 
 interface Scan {

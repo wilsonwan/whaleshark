@@ -9,6 +9,7 @@ const issueComponents = [
   "Icon button",
   "Input",
   "Select",
+  "Search select",
   "Checkbox",
   "Radio group",
   "Switch",
@@ -16,10 +17,14 @@ const issueComponents = [
   "Tabs",
   "Tooltip",
   "Menu",
+  "Popover",
   "Dialog",
   "Badge",
   "Key hint",
   "Scroll area",
+  "Row",
+  "Section heading",
+  "Card that needs the owner",
 ];
 
 const rendered: Record<string, (section: HTMLElement) => Element[]> = {
@@ -27,6 +32,7 @@ const rendered: Record<string, (section: HTMLElement) => Element[]> = {
   "Icon button": (section) => within(section).getAllByRole("button", { name: "Settings" }),
   Input: (section) => within(section).getAllByRole("textbox", { name: "Search" }),
   Select: (section) => within(section).getAllByRole("combobox", { name: "Font" }),
+  "Search select": (section) => within(section).getAllByRole("combobox", { name: "Search fonts" }),
   Checkbox: (section) => within(section).getAllByRole("checkbox"),
   "Radio group": (section) => within(section).getAllByRole("radiogroup"),
   Switch: (section) => within(section).getAllByRole("switch"),
@@ -35,10 +41,15 @@ const rendered: Record<string, (section: HTMLElement) => Element[]> = {
   Tabs: (section) => within(section).getAllByRole("tab"),
   Tooltip: (section) => [...section.querySelectorAll("[data-base-ui-tooltip-trigger]")],
   Menu: (section) => [...section.querySelectorAll('button[aria-haspopup="menu"]')],
+  Popover: (section) => within(section).getAllByRole("button", { name: "Open popover" }),
   Dialog: (section) => [...section.querySelectorAll('button[aria-haspopup="dialog"]')],
   Badge: (section) => within(section).getAllByText("Working"),
   "Key hint": (section) => [...section.querySelectorAll("kbd")],
   "Scroll area": (section) => within(section).getAllByRole("region", { name: "Sessions" }),
+  Row: (section) => within(section).getAllByRole("button", { current: true }),
+  "Section heading": (section) => within(section).getAllByRole("heading", { name: "Yours" }),
+  "Card that needs the owner": (section) =>
+    within(section).getAllByRole("region", { name: "Run this command?" }),
 };
 
 test("the gallery shows every base component, colour token, type role and radius, with controls for the mode, font preset and UI scale", () => {
@@ -50,13 +61,20 @@ test("the gallery shows every base component, colour token, type role and radius
     expect(rendered[name]!(section).length, `${name} is not rendered`).toBeGreaterThan(0);
   }
   const tokens = colourTokenGroups.flatMap(({ tokens }) => tokens.map(([name]) => name));
-  expect(tokens).toHaveLength(40);
+  expect(tokens).toHaveLength(42);
   for (const token of tokens) expect(screen.getByText(token)).toBeTruthy();
   const typeRoles = screen.getByRole("region", { name: "Type roles" });
   for (const role of ["Title", "Prose", "UI", "Small", "Code", "Meta", "Micro"]) {
     expect(within(typeRoles).getByText(role)).toBeTruthy();
   }
-  for (const radius of ["--radius-sm", "--radius-md", "--radius-lg", "--radius-full"]) {
+  for (const radius of [
+    "--radius-mark",
+    "--radius-row",
+    "--radius-card",
+    "--radius-sheet",
+    "--radius-dialog",
+    "--radius-full",
+  ]) {
     expect(screen.getByText(radius)).toBeTruthy();
   }
   const header = screen.getByRole("banner");

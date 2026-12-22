@@ -1,15 +1,15 @@
 import { Monitor, Moon, Sun } from "lucide-react";
 import type { ReactNode } from "react";
+import { writeSavedSetting } from "../saved-settings/store";
 import {
   fontPresetLabels,
   fontPresets,
   modeLabels,
   modes,
-  setAppearance,
   uiScaleLabels,
   uiScales,
   useAppearance,
-} from "../theme/appearance";
+} from "../theme";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Select } from "../ui/Select";
 import { cx } from "../ui/classes";
@@ -18,8 +18,8 @@ import { colourTokenGroups } from "./tokens";
 
 export function Gallery() {
   return (
-    <div className="min-h-screen bg-canvas">
-      <header className="sticky top-0 z-10 border-b border-line bg-surface">
+    <div className="min-h-screen bg-sheet">
+      <header className="sticky top-0 z-10 border-b border-line bg-fill">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-3 px-6 py-3">
           <div className="mr-auto">
             <h1 className="text-title">Whaleshark</h1>
@@ -50,7 +50,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   const id = `section-${title.toLowerCase().replaceAll(" ", "-")}`;
   return (
     <section aria-labelledby={id} className="flex flex-col gap-4">
-      <h2 id={id} className="border-b border-line pb-2 text-micro text-subtle uppercase">
+      <h2 id={id} className="border-b border-line pb-2 text-title">
         {title}
       </h2>
       {children}
@@ -74,7 +74,7 @@ function AppearanceControls() {
           aria-labelledby="appearance-mode"
           options={modeOptions}
           value={appearance.mode}
-          onValueChange={(mode) => setAppearance({ mode })}
+          onValueChange={(mode) => writeSavedSetting("theme", mode)}
         />
       </Control>
       <Control label="Font" id="appearance-font">
@@ -83,7 +83,7 @@ function AppearanceControls() {
           className="w-52"
           items={fontPresets.map((font) => ({ value: font, label: fontPresetLabels[font] }))}
           value={appearance.font}
-          onValueChange={(font) => setAppearance({ font })}
+          onValueChange={(font) => writeSavedSetting("font", font)}
         />
       </Control>
       <Control label="UI scale" id="appearance-scale">
@@ -91,7 +91,7 @@ function AppearanceControls() {
           aria-labelledby="appearance-scale"
           options={uiScales.map((scale) => ({ value: scale, label: uiScaleLabels[scale] }))}
           value={appearance.scale}
-          onValueChange={(scale) => setAppearance({ scale })}
+          onValueChange={(scale) => writeSavedSetting("interfaceSize", scale)}
         />
       </Control>
     </div>
@@ -114,12 +114,12 @@ function Swatch({ token, scheme }: { token: string; scheme: "light" | "dark" }) 
   return (
     <span
       className={cx(
-        "flex rounded-md border border-line bg-canvas p-2",
+        "flex rounded-row border border-line bg-sheet p-2",
         scheme === "light" ? "scheme-light" : "scheme-dark",
       )}
     >
       <span
-        className={cx("block h-6 w-14 rounded-sm", shadow ? "bg-elevated" : "border border-line")}
+        className={cx("block h-6 w-14 rounded-mark", shadow ? "bg-control" : "border border-line")}
         style={shadow ? { boxShadow: `var(${token})` } : { background: `var(${token})` }}
       />
     </span>
@@ -164,7 +164,7 @@ const typeRoles: ReadonlyArray<{
   },
   {
     role: "Prose",
-    spec: "13.5px · 1.55 · 400",
+    spec: "14.5px · 1.6 · 400",
     samples: [
       [
         "text-prose",
@@ -174,7 +174,7 @@ const typeRoles: ReadonlyArray<{
   },
   {
     role: "UI",
-    spec: "13px · 1.45 · 400, 500, 600",
+    spec: "14px · 1.45 · 400, 500, 600",
     samples: [
       ["text-ui", "Add virtualized diff scroll"],
       ["text-ui font-medium", "Audit WebSocket reconnects"],
@@ -183,7 +183,7 @@ const typeRoles: ReadonlyArray<{
   },
   {
     role: "Small",
-    spec: "12px · 1.4 · 400, 500",
+    spec: "12.5px · 1.4 · 400, 500",
     samples: [
       ["text-small", "Default folder where Whaleshark creates managed worktrees."],
       ["text-small font-medium", "Stage all"],
@@ -191,7 +191,7 @@ const typeRoles: ReadonlyArray<{
   },
   {
     role: "Code",
-    spec: "12px · 1.55 · 400 mono",
+    spec: "12.5px · 1.55 · 400 mono",
     samples: [
       [
         "font-code text-code",
@@ -201,7 +201,7 @@ const typeRoles: ReadonlyArray<{
   },
   {
     role: "Meta",
-    spec: "11px · 1.35 · 400, 500",
+    spec: "11.5px · 1.35 · 400, 500",
     samples: [
       ["text-meta text-subtle", "build-linux · 14m · 1,234 tokens"],
       ["text-meta font-medium text-muted", "whaleshark"],
@@ -209,14 +209,14 @@ const typeRoles: ReadonlyArray<{
   },
   {
     role: "Micro",
-    spec: "10.5px · 1.3 · 700 uppercase",
-    samples: [["text-micro uppercase", "Needs you"]],
+    spec: "11px · 1.3 · 600",
+    samples: [["text-micro", "Needs you"]],
   },
 ];
 
 function TypeRoles() {
   return (
-    <div className="flex flex-col divide-y divide-line rounded-lg border border-line">
+    <div className="flex flex-col divide-y divide-line rounded-card border border-line">
       {typeRoles.map(({ role, spec, samples }) => (
         <div key={role} className="grid grid-cols-1 gap-2 px-4 py-3 md:grid-cols-[10rem_1fr]">
           <div className="flex flex-col">
@@ -237,9 +237,11 @@ function TypeRoles() {
 }
 
 const radii: ReadonlyArray<readonly [token: string, value: string, className: string]> = [
-  ["--radius-sm", "3px", "rounded-sm"],
-  ["--radius-md", "4px", "rounded-md"],
-  ["--radius-lg", "5px", "rounded-lg"],
+  ["--radius-mark", "5px", "rounded-mark"],
+  ["--radius-row", "10px", "rounded-row"],
+  ["--radius-card", "14px", "rounded-card"],
+  ["--radius-sheet", "16px", "rounded-sheet"],
+  ["--radius-dialog", "18px", "rounded-dialog"],
   ["--radius-full", "9999px", "rounded-full"],
 ];
 
@@ -248,7 +250,9 @@ function Radii() {
     <div className="flex flex-wrap gap-6">
       {radii.map(([token, value, className]) => (
         <div key={token} className="flex flex-col items-start gap-2">
-          <span className={cx("block size-14 border border-line-strong bg-surface-2", className)} />
+          <span
+            className={cx("block size-14 border border-line-strong bg-fill-strong", className)}
+          />
           <code className="text-code">{token}</code>
           <span className="text-meta text-subtle">{value}</span>
         </div>

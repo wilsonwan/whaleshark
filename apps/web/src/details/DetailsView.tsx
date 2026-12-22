@@ -1,3 +1,4 @@
+import { linksDescription } from "../links/words";
 import { Check, Circle, CircleDot, Copy, Eye } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { contextLevel, contextPercent, ringShare } from "../agent-line/context";
@@ -6,8 +7,7 @@ import { useGitSource } from "../git/source";
 import { showView } from "../history/history";
 import { useMachineName } from "../machines/name";
 import { useCapabilities } from "../new-session/agents";
-import { useSource, useSourceState } from "../sessions/data";
-import type { PlanStep, Session } from "../sessions/model";
+import { useSource, useSourceState, type PlanStep, type Session } from "../sessions";
 import { showToolsTab } from "../shell/tools-tab";
 import { useEarlier, useFeed } from "../timeline/use-feed";
 import { Button } from "../ui/Button";
@@ -16,16 +16,32 @@ import { count } from "../ui/count";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuCheckboxItem } from "../ui/Menu";
 import { Revealed } from "../ui/Revealed";
-import { detailBlocks, hideBlock, useHiddenBlocks, type DetailBlock } from "./blocks";
+import { useSavedSetting } from "../saved-settings/store";
 import { latestPlan } from "./plan";
 
-const blockTitles: Record<DetailBlock, string> = {
+const blockTitles = {
   plan: "Plan",
   context: "Context",
   where: "Where it runs",
   started: "Started by",
   linked: "Linked",
 };
+type DetailBlock = keyof typeof blockTitles;
+const detailBlocks = Object.keys(blockTitles) as DetailBlock[];
+
+function BlockChoice({ block }: { block: DetailBlock }) {
+  const [shown, show] = useSavedSetting(`details.${block}`);
+  return (
+    <MenuCheckboxItem checked={shown} onCheckedChange={show}>
+      {blockTitles[block]}
+    </MenuCheckboxItem>
+  );
+}
+
+function Shown({ block, children }: { block: DetailBlock; children: ReactNode }) {
+  const [shown] = useSavedSetting(`details.${block}`);
+  return shown ? children : null;
+}
 
 function Block({ block, children }: { block: DetailBlock; children: ReactNode }) {
   return (
@@ -231,18 +247,22 @@ function StartedBlock({ session, schedule }: { session: Session; schedule: strin
 const pullStates = { open: "Open", draft: "Draft", merged: "Merged", closed: "Closed" };
 
 function LinkedBlock({ session }: { session: Session }) {
-  const link = session.pullRequest;
-  if (!link) return null;
+  const { pullRequest: link, links } = session;
+  const several = links && links.pulls > 1;
+  if (!link && !several) return null;
   return (
     <Block block="linked">
       <p className="text-small">
-        Pull request #{link.number}, {pullStates[link.state]}.{" "}
+        {several
+          ? linksDescription(links)
+          : `Pull request #${link!.number}, ${pullStates[link!.state]}`}
+        .{" "}
         <button
           type="button"
           className="text-accent hover:underline"
           onClick={() => showToolsTab("pull-request")}
         >
-          Show the pull request
+          {several ? "Show the pull requests" : "Show the pull request"}
         </button>
       </p>
     </Block>
@@ -250,31 +270,31 @@ function LinkedBlock({ session }: { session: Session }) {
 }
 
 export function DetailsView({ session, branch }: { session: Session; branch?: string }) {
-  const hidden = useHiddenBlocks();
-  const shown = (block: DetailBlock) => !hidden.has(block);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 justify-end px-3">
         <Menu align="end" trigger={<IconButton label="Show in Details" icon={<Eye />} />}>
           {detailBlocks.map((block) => (
-            <MenuCheckboxItem
-              key={block}
-              checked={shown(block)}
-              onCheckedChange={(checked) => hideBlock(block, !checked)}
-            >
-              {blockTitles[block]}
-            </MenuCheckboxItem>
+            <BlockChoice key={block} block={block} />
           ))}
         </Menu>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-line">
-        {shown("plan") ? <PlanBlock session={session} /> : null}
-        {shown("context") ? <ContextBlock session={session} /> : null}
-        {shown("where") ? <WhereBlock session={session} branch={branch} /> : null}
-        {shown("started") && session.schedule ? (
-          <StartedBlock session={session} schedule={session.schedule} />
-        ) : null}
-        {shown("linked") ? <LinkedBlock session={session} /> : null}
+        <Shown block="plan">
+          <PlanBlock session={session} />
+        </Shown>
+        <Shown block="context">
+          <ContextBlock session={session} />
+        </Shown>
+        <Shown block="where">
+          <WhereBlock session={session} branch={branch} />
+        </Shown>
+        <Shown block="started">
+          {session.schedule && <StartedBlock session={session} schedule={session.schedule} />}
+        </Shown>
+        <Shown block="linked">
+          <LinkedBlock session={session} />
+        </Shown>
       </div>
     </div>
   );

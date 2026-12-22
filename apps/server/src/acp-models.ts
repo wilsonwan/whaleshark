@@ -12,12 +12,12 @@ import {
   type ThinkingLevel,
 } from "@whaleshark/protocol";
 import type { ModelSwitch } from "./adapter.ts";
+import type { TextCleaner } from "./clean-text.ts";
 import { readId } from "./acp-answers.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import type { AcpLink } from "./acp-stream.ts";
 import { acpTexts } from "./acp-texts.ts";
 import { isObject, type Fields } from "./acp-updates.ts";
-import { cutString } from "./item-size.ts";
 
 function selector(options: unknown[], category: string) {
   const matches = options.filter(
@@ -47,13 +47,11 @@ function* entries(options: unknown[]) {
   }
 }
 
-export function label(value: unknown, limit: number) {
-  return typeof value === "string" && value
-    ? cutString(value, limit).replace(/\p{Cc}/gu, " ")
-    : null;
+export function label(value: unknown, limit: number, clean: TextCleaner) {
+  return typeof value === "string" && value ? clean.line(value, limit) : null;
 }
 
-export function modelOptions(answer: unknown) {
+export function modelOptions(answer: unknown, clean: TextCleaner) {
   if (!isObject(answer) || !Array.isArray(answer.configOptions)) return;
   const model = selector(answer.configOptions, "model");
   const level = selector(answer.configOptions, "thought_level");
@@ -63,7 +61,7 @@ export function modelOptions(answer: unknown) {
     for (const entry of entries(level.options)) {
       const id = thinkingLevelIdSchema.safeParse(entry.value).data;
       if (id && !levels.some((row) => row.id === id))
-        levels.push({ id, name: label(entry.name, maxThinkingLevelNameLength) ?? id });
+        levels.push({ id, name: label(entry.name, maxThinkingLevelNameLength, clean) ?? id });
       if (levels.length === maxThinkingLevels) break;
     }
   const models: AgentModel[] = [];
@@ -74,8 +72,8 @@ export function modelOptions(answer: unknown) {
     const current = id === model.current;
     const parsed = agentModelSchema.safeParse({
       id,
-      name: label(entry.name, maxModelNameLength) ?? id,
-      description: label(entry.description, maxModelDescriptionLength),
+      name: label(entry.name, maxModelNameLength, clean) ?? id,
+      description: label(entry.description, maxModelDescriptionLength, clean),
       default: current,
       thinkingLevels: current ? levels : [],
       defaultThinkingLevel: current
@@ -120,19 +118,21 @@ function omitsModelOptions(answer: unknown) {
 export class AcpModels {
   readonly #hooks: AcpHooks;
   readonly #show: (id?: string, name?: string) => void;
+  readonly #clean: TextCleaner;
   #state?: Options;
   #initial?: Pair;
   #catalog?: AgentModel[];
   #selectedDefault?: Pair;
   #check?: (state: Options | undefined, answer: unknown) => void;
 
-  constructor(hooks: AcpHooks, show: (id?: string, name?: string) => void) {
+  constructor(hooks: AcpHooks, clean: TextCleaner, show: (id?: string, name?: string) => void) {
+    this.#clean = clean;
     this.#hooks = hooks;
     this.#show = show;
   }
 
   initialize(reply: unknown) {
-    this.#catalog = this.#hooks.initializeModels?.(reply);
+    this.#catalog = this.#hooks.initializeModels?.(reply, this.#clean);
   }
 
   get resetOnResume() {
@@ -144,7 +144,7 @@ export class AcpModels {
   }
 
   observe(answer: unknown, fresh = false) {
-    const state = modelOptions(answer);
+    const state = modelOptions(answer, this.#clean);
     this.#state = state;
     if (fresh) this.#initial = effective(state);
     const model = state?.current;

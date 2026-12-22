@@ -6,12 +6,15 @@ import {
   type Agent,
   type AgentState,
   type MachineSettings,
-} from "../sessions/data";
+  type Project,
+  type Session,
+  failed,
+  ok,
+  type Outcome,
+} from "../sessions";
 import { showView, currentView, getHistory } from "../history/history";
-import { permissionModes, type PermissionMode } from "../permissions/modes";
+import { permissionModes, type PermissionMode } from "../permissions";
 import { createMockSource, type MockOptions, sampleModels as mockModels } from "../sessions/mock";
-import type { Project, Session } from "../sessions/model";
-import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { newSessionView, renderApp } from "../test/app";
 import { agentWith, allCapabilities } from "../test/agents";
 import {
@@ -20,7 +23,7 @@ import {
   chooseMode,
   closePicker,
   effortSlider,
-  modeButton,
+  shownMode,
   openModes,
   openPicker,
   pickerName,
@@ -28,11 +31,11 @@ import {
   effort,
 } from "../test/composer-picker";
 import { project, session } from "../test/sessions";
-import { draftFor, uploaded } from "../composer/drafts";
+import { draftFor, resetDrafts, uploaded } from "../composer/drafts";
 import { createWorkspace } from "../machines/workspace";
 import { sampleBases } from "../sessions/mock-worktrees";
 import { machinesConnected } from "../test/connections";
-import { newSessionKey } from "./memory";
+import { newSessionKey, remember } from "./memory";
 
 const allModes = permissionModes.map((mode) => ({ mode, enforcedBy: "agent" as const }));
 
@@ -243,13 +246,13 @@ describe("the permission mode picker", () => {
     { mode: "full-access", enforcedBy: "app" },
   ] as const;
 
-  test("lists only the agent's modes in ladder order with who enforces them", async () => {
+  test("lists only the agent's modes in ladder order", async () => {
     const { user } = start({ agents: [agent("a", "ready", null, nearlyAll), agent("b")] });
     await listed();
-    expect((await openModes(user)).map((mode) => mode.textContent)).toEqual([
-      "Ask for everythingWhaleshark enforces this mode.",
-      "Accept editsThe agent enforces this mode.",
-      "Full accessWhaleshark enforces this mode.",
+    expect((await openModes(user)).map((mode) => mode.ariaLabel!.split(":")[0])).toEqual([
+      "Ask for everything",
+      "Accept edits",
+      "Full access",
     ]);
   });
 
@@ -260,11 +263,11 @@ describe("the permission mode picker", () => {
     });
     await listed();
     await chooseMode(user, "Ask for everything");
-    expect(modeButton()!.title).toBe("Ask for everything");
+    expect(shownMode()).toBe("Ask for everything");
     await chooseAgent(user, "Agent b");
-    expect(modeButton()!.title).toBe("Accept edits");
+    expect(shownMode()).toBe("Accept edits");
     await chooseAgent(user, "Agent a");
-    expect(modeButton()!.title).toBe("Auto");
+    expect(shownMode()).toBe("Auto");
   });
 });
 
@@ -383,7 +386,7 @@ describe("choosing the machine", () => {
     }
     async function expectChoices(choices: { mode: string; model: string; effort: string | null }) {
       const dialog = await openPicker(user);
-      expect(modeButton()!.title).toBe(choices.mode);
+      expect(shownMode()).toBe(choices.mode);
       expect(
         (await dialog.findByRole("button", { name: new RegExp("^" + choices.model) })).getAttribute(
           "aria-pressed",
@@ -539,6 +542,38 @@ describe("choosing a worktree", () => {
     await user.click(screen.getByText("Try again"));
     await user.click(checkbox());
     expect(picker()).toBeTruthy();
+  });
+  test("a pull request to work on keeps its project and branch after the app starts again", async () => {
+    const source = setup();
+    const base = { kind: "remote", remote: "origin", branch: "main" } as const;
+    const kept = draftFor(newSessionKey, "local");
+    kept.belongsTo("p1");
+    kept.update({
+      text: "Work on it",
+      from: { project: "p1", kind: "pullRequest", number: 7 },
+      base,
+    });
+    resetDrafts();
+    const start = vi.spyOn(source, "startSession").mockResolvedValue({
+      outcome: "not-started",
+      failure: { message: "Later" },
+    });
+    renderApp({ source });
+    expect((await screen.findByRole("combobox", { name: "Base" })).textContent).toContain(
+      "origin/main",
+    );
+    act(() => remember({ draft: "Work on it" }));
+    await waitFor(() => expect(send().disabled).toBe(false));
+    fireEvent.click(send());
+    await waitFor(() =>
+      expect(start).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          project: "p1",
+          from: { kind: "pullRequest", number: 7 },
+          worktree: { base: expect.objectContaining(base) },
+        }),
+      ),
+    );
   });
   test("fetch retry preserves every input except fetch, needs a press and goes away on edit", async () => {
     const source = setup(enabled());

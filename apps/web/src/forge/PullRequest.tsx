@@ -6,7 +6,7 @@ import { PullTools } from "./PullActions";
 import type { ForgePullRequest, ForgeThread } from "@whaleshark/protocol";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
-import { Markdown } from "../markdown/Markdown";
+import { Markdown } from "../markdown";
 import { Badge } from "../ui/Badge";
 import { Revealed } from "../ui/Revealed";
 import { Comments, Comment } from "./Comments";
@@ -30,9 +30,9 @@ function Thread({ thread: t }: { thread: ForgeThread }) {
     <div
       role="group"
       aria-label={plainText(t.path) + " " + t.side + place}
-      className="my-2 overflow-hidden rounded-lg border border-line bg-surface font-ui text-ui text-primary whitespace-normal"
+      className="my-2 overflow-hidden rounded-card bg-fill font-ui text-ui text-primary whitespace-normal"
     >
-      <p className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-2 px-3 py-1.5 text-small">
+      <p className="flex flex-wrap items-center gap-2 border-b border-line bg-fill-strong px-3 py-1.5 text-small">
         <span className="min-w-0 truncate font-medium">
           <PathText text={t.path} />
         </span>

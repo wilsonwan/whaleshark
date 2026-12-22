@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { setImmediate } from "node:timers/promises";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { contextCallMs, ContextReader, type ContextUsage } from "./claude-code-context.ts";
@@ -51,6 +52,7 @@ function reader(alive = () => true) {
     alive,
     report: (used, limit) => figures.push([used, limit]),
     log: (line) => logs.push(line),
+    quote: (text) => plainText.quote(text),
     clock,
   });
   return { context, clock, calls, figures, logs };

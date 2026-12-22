@@ -6,7 +6,6 @@ import { validId } from "./codex-prompts.ts";
 import { validThread } from "./codex-requests.ts";
 import { isFields, type Fields } from "./codex-rpc.ts";
 import { codexCounts } from "./codex-usage.ts";
-import { cutString } from "./item-size.ts";
 import { maxSubagents, omittedSubagents, SubagentProgress } from "./subagent-progress.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
@@ -189,6 +188,10 @@ export class CodexSubagents {
     this.#seen.clear();
   }
 
+  get clean() {
+    return this.#sink.clean;
+  }
+
   collaboration(item: Fields) {
     return { ids: new Set(receivers(item, this.#main, this.#main)), scrub: this.#scrubber(item) };
   }
@@ -196,7 +199,8 @@ export class CodexSubagents {
   #scrubber(item: Fields) {
     const receivers = new Set(Array.isArray(item.receiverThreadIds) ? item.receiverThreadIds : []);
     return (value: string) => {
-      const text = this.#sink.scrubChild?.(value) ?? value;
+      const clean = this.#sink.clean.whole(value);
+      const text = this.#sink.scrubChild?.(clean) ?? clean;
       return text.replace(/[A-Za-z0-9_-]+/gu, (word) =>
         word === this.#main ||
         word === item.senderThreadId ||
@@ -213,7 +217,7 @@ export class CodexSubagents {
   }
 
   #text(value: string, limit: number, scrub: (text: string) => string) {
-    return structuredClone(cutString(scrub(value).replace(/[\p{Cc}\p{Cs}]/gu, " "), limit));
+    return structuredClone(this.#sink.clean.line(scrub(value), limit).replace(/\p{Cs}/gu, " "));
   }
 
   #result(item: Fields, thread: string, scrub: (text: string) => string): Report | undefined {
@@ -226,7 +230,7 @@ export class CodexSubagents {
 
   #report(message: string, scrub: (text: string) => string) {
     const text = this.#text(message, limits.result + 1, scrub);
-    const result = cutString(text, limits.result);
+    const result = this.#sink.clean.cut(text, limits.result);
     return { result, resultCut: result !== text };
   }
 

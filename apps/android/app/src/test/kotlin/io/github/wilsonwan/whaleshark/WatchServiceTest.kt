@@ -30,8 +30,8 @@ class WatchServiceTest : ShellFixture() {
 
     private fun openExplanation() {
         tag("skip-notifications").assertDoesNotExist()
-        awaitTag("notification-setup")
-        tap("notification-setup")
+        awaitTag("session-s1")
+        openSettings("notifications")
         awaitTag("request-notifications")
         tap("request-notifications")
         awaitTag("skip-notifications")
@@ -192,7 +192,7 @@ class WatchServiceTest : ShellFixture() {
         owner.tap(Opening(NoticeDestination("m", "missing")))
         compose.onNodeWithText("This session no longer exists.").assertExists()
         owner.tap(Opening(NoticeDestination("gone", "s1")))
-        awaitTag("filter")
+        awaitTag("search")
     }
 
     @Test

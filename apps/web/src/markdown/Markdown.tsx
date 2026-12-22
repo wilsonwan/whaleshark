@@ -53,7 +53,7 @@ function inlines(nodes: readonly Inline[], options: Options): ReactNode[] {
         return <del key={index}>{inlines(node.children, options)}</del>;
       case "code":
         return (
-          <code key={index} className="rounded-sm bg-surface-2 px-1 py-px font-code text-[0.9em]">
+          <code key={index} className="rounded-mark bg-control px-1 py-px font-code text-[0.9em]">
             {text(node.value)}
           </code>
         );
@@ -172,7 +172,7 @@ function blocks(nodes: readonly Block[], streaming: boolean, options: Options): 
         return (
           <div key={index} className="max-w-full overflow-x-auto">
             <table className="border-collapse wrap-normal">
-              <thead className="bg-surface">
+              <thead className="bg-fill">
                 <tr data-leaf>
                   {node.head.map((cell, column) => (
                     <th

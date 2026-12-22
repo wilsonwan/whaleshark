@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
@@ -60,7 +61,14 @@ function agent(changes: Partial<AcpHooks> = {}, fixture: Fixture = {}, clock?: T
 
 function options(text = "Reply with the single word ok", signal = new AbortController().signal) {
   mkdirSync(dataDir, { mode: 0o700 });
-  return { env: env(), folder: dataDir, processes: new MemoryProcesses(), signal, text };
+  return {
+    env: env(),
+    clean: plainText,
+    folder: dataDir,
+    processes: new MemoryProcesses(),
+    signal,
+    text,
+  };
 }
 
 test("title construction needs verified isolation, cheapest model and removal", () => {

@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { phoneVariable } from "./attach.ts";
 import { findRunningBundle, installBundle } from "./bundle/install.ts";
 import { ExitError, exitCode } from "./exit.ts";
 import { entryPath, resolveDataDir } from "./paths.ts";
@@ -21,6 +22,8 @@ Commands:
   uninstall                   Stop the user service and remove it.
   status [--data-dir <path>]  Report the user service and whether a server answers.
   attach [--data-dir <path>]  Join standard input and output to the server's socket.
+  pair [--data-dir <path>] <id>
+                              Ask to let a phone in. A one-time key runs it over SSH.
   rollback [--dry-run] [--json]
                               Move the installed server back to the kept previous version,
                               restoring the database backup when the newer version migrated it.
@@ -84,6 +87,7 @@ export function runInstall(entry: string, context: ServiceContext): number {
 
 /** Runs a command, with what the server is built from, and ends the process with its exit code. */
 export async function runCli(argv: readonly string[], setup: ServerSetup): Promise<void> {
+  delete process.env[phoneVariable];
   process.on("uncaughtException", fail);
   process.on("unhandledRejection", fail);
   const command = parseCommand(argv);

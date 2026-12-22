@@ -8,9 +8,9 @@ import {
   useSource,
   useSourceState,
   type SessionSource,
-} from "../sessions/data";
-import { displayTitle } from "../sessions/title";
-import { openSession } from "../sessions/open";
+  displayTitle,
+  openSession,
+} from "../sessions";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import { ScheduleError, type Row, type Schedules, type Detail } from "./source";

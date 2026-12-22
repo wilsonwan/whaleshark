@@ -18,7 +18,7 @@ export function Switch({ label, mixed = false, className, ...props }: SwitchProp
       {...props}
       {...(mixed && mixedState)}
       className={cx(
-        "inline-flex h-4 w-7 shrink-0 items-center rounded-full bg-line-strong p-0.5 transition-colors",
+        "inline-flex h-5.5 w-9.5 shrink-0 items-center rounded-full bg-line-strong p-0.75 transition-colors",
         "data-checked:bg-accent",
         label === undefined && disabledLook,
         label === undefined && className,
@@ -27,8 +27,8 @@ export function Switch({ label, mixed = false, className, ...props }: SwitchProp
       <BaseSwitch.Thumb
         data-thumb
         className={cx(
-          "rounded-full bg-muted transition-[translate,background-color] data-checked:translate-x-3 data-checked:bg-accent-fg",
-          mixed ? "h-0.5 w-3 translate-x-1.5" : "size-3",
+          "rounded-full bg-muted transition-[translate,background-color] data-checked:translate-x-4 data-checked:bg-accent-fg",
+          mixed ? "h-0.5 w-4 translate-x-2" : "size-4",
         )}
       />
     </BaseSwitch.Root>

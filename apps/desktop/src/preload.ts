@@ -7,7 +7,6 @@ import {
   browserChannels,
   mcpSignInChannels,
   setupChannels,
-  pairingChannels,
   machinesChannels,
   microphoneDeniedChannel,
   openLogsChannel,
@@ -62,6 +61,13 @@ let updatePage: unknown;
 function updateAction(action: string) {
   return (...args: unknown[]) => ipcRenderer.invoke(updates.action, updatePage, action, ...args);
 }
+
+// A `<webview>` starts again when it moves, unless its element has this callback when it is defined.
+contextBridge.executeInMainWorld({
+  func: () => {
+    Object.assign(HTMLElement.prototype, { connectedMoveCallback() {} });
+  },
+});
 
 contextBridge.exposeInMainWorld("whaleshark", {
   ...(startup?.update && {
@@ -127,14 +133,6 @@ contextBridge.exposeInMainWorld("whaleshark", {
     },
     onScreenLock: (listener: unknown) => listen(windowChannels.screenLocked, listener),
   },
-  ...(startup?.localServer !== false && startup?.pairing
-    ? {
-        pairing: {
-          read: (port: unknown) => ipcRenderer.invoke(pairingChannels.read, port),
-          cancel: () => ipcRenderer.send(pairingChannels.cancel),
-        },
-      }
-    : {}),
   notifications: {
     supported: () => ipcRenderer.invoke(notificationChannels.supported),
     focused: () => ipcRenderer.invoke(notificationChannels.focused),
@@ -146,9 +144,9 @@ contextBridge.exposeInMainWorld("whaleshark", {
   },
   pages: {
     open: (key: unknown) => ipcRenderer.send(pageChannels.open, key),
-    place: (key: unknown, rect: unknown) => ipcRenderer.send(pageChannels.place, key, rect),
     close: (key: unknown) => ipcRenderer.send(pageChannels.close, key),
-    focus: (key: unknown) => ipcRenderer.send(pageChannels.focus, key),
+    whole: (key: unknown, whole: unknown) => ipcRenderer.send(pageChannels.whole, key, whole),
+    style: (style: unknown) => ipcRenderer.send(pageChannels.style, style),
     shortcuts: (list: unknown) => ipcRenderer.send(pageChannels.shortcuts, list),
     onChange: (listener: unknown) => listen(pageChannels.changed, listener),
   },
@@ -198,6 +196,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
     choose: (id: unknown) => ipcRenderer.send(machinesChannels.choose, id),
     chosen: () => ipcRenderer.invoke(machinesChannels.chosen),
     describe: (id: unknown) => ipcRenderer.invoke(machinesChannels.describe, id),
+    reached: (id: unknown) => ipcRenderer.invoke(machinesChannels.reached, id),
     check: (id: unknown, step: unknown) => ipcRenderer.invoke(machinesChannels.check, id, step),
     storeProblem: () => ipcRenderer.invoke(machinesChannels.storeProblem),
   },

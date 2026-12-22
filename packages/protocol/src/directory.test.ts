@@ -2,6 +2,7 @@ import { describe, expect, test } from "vite-plus/test";
 import {
   maxPlanStepLength,
   maxPlanSteps,
+  maxSessionLineLength,
   cursorSchema,
   machineIconOf,
   maxModelIdLength,
@@ -101,6 +102,14 @@ describe("entities", () => {
     expect(
       entityListSchema.parse([machine({ data: { name: "w", os: "linux" }, removed: false })]),
     ).toEqual([{ kind: "machine", id: "m1", seq: 1, data: { name: "w" } }]);
+  });
+
+  test("a server's id is a lowercase UUID, and may be absent", () => {
+    const withId = (serverId: unknown) => machine({ data: { name: "w", serverId } });
+    const valid = withId("11111111-1111-4111-8111-111111111111");
+    expect(entityListSchema.parse([valid, withId("local"), withId("A".repeat(36))])).toEqual([
+      valid,
+    ]);
   });
 
   test("an entity of a kind this version does not know is left out, without failing", () => {
@@ -424,5 +433,35 @@ describe("a session's plan", () => {
     expect(parse(Array.from({ length: maxPlanSteps + 1 }, () => step)).success).toBe(false);
     expect(parse([{ ...step, text: "x".repeat(maxPlanStepLength + 1) }]).success).toBe(false);
     expect(parse([{ ...step, text: "" }]).success).toBe(false);
+  });
+});
+
+describe("a session's line", () => {
+  const data = {
+    project: "p",
+    agent: "fake",
+    title: "",
+    state: "idle",
+    created: 1,
+    lastActivity: 1,
+  };
+  const read = (line: unknown) => entityKinds.session.data.parse({ ...data, line }).line;
+
+  test("is absent from an older server, and kept when sent", () => {
+    expect(entityKinds.session.data.parse(data)).not.toHaveProperty("line");
+    for (const kind of ["request", "step", "answer"]) {
+      expect(read({ kind, text: "Running pnpm test" })).toEqual({
+        kind,
+        text: "Running pnpm test",
+      });
+    }
+    expect(read(null)).toBeNull();
+  });
+
+  test("a kind or a shape this version does not know is nothing to show", () => {
+    expect(read({ kind: "forecast", text: "Rain" })).toBeNull();
+    expect(read({ kind: "forecast", degrees: 3 })).toBeNull();
+    expect(read({ kind: "step", text: "x".repeat(maxSessionLineLength + 1) })).toBeNull();
+    expect(read({ kind: "step", text: "" })).toBeNull();
   });
 });

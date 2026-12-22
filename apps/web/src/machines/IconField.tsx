@@ -15,7 +15,7 @@ function Choice({ value, label, children }: { value: string; label: string; chil
         value={value}
         aria-label={label}
         className={cx(
-          "flex h-7 min-w-7 shrink-0 cursor-default items-center justify-center gap-1.5 rounded-md border border-line px-1.5 text-small text-muted transition-colors select-none",
+          "flex h-7 min-w-7 shrink-0 cursor-default items-center justify-center gap-1.5 rounded-row border border-line px-1.5 text-small text-muted transition-colors select-none",
           "hover:bg-hover hover:text-primary data-checked:border-accent-border data-checked:bg-accent-soft data-checked:text-accent",
           inlineIcon,
         )}

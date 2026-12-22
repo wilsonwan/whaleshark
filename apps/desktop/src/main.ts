@@ -24,7 +24,7 @@ import {
   systemPreferences,
 } from "electron";
 import { mkdir } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, networkInterfaces } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Setup } from "./setup/actions";
@@ -40,11 +40,11 @@ import {
   installMicrophoneBridge,
   installMcpSignInBridge,
   installSetupBridge,
-  installPairingBridge,
   installMachinesBridge,
   installPromptsBridge,
   installServerBridge,
 } from "./server-bridge";
+import { checkWhenBack, networkOf } from "./back";
 import { ServerConnection, connectionNumbers } from "./server-connection";
 import { installSmokeChecks } from "./smoke";
 import { platformFor } from "./platform";
@@ -186,9 +186,11 @@ const registry = new MachineRegistry({
   gate: links.gate,
   connect: links.connect,
   describe: links.describe,
+  reached: links.reached,
   check: links.check,
   // Electron has no event for a change of this, and `net` works only once the app is ready.
   online: () => !app.isReady() || net.online,
+  network: () => networkOf(networkInterfaces()),
   log,
 });
 let browserChanged: ((revision: number) => void) | undefined;
@@ -244,7 +246,6 @@ function fail(reason: unknown) {
 async function openWindow() {
   await prepared;
   const workArea = screen.getPrimaryDisplay().workAreaSize;
-  const pairing = platform.localServer;
   const window = new BrowserWindow(
     windowOptions(
       join(__dirname, "preload.cjs"),
@@ -260,7 +261,6 @@ async function openWindow() {
         platform: platform.name,
         localServer: platform.localServer,
         sandboxOff,
-        pairing,
         sshMultiplexing: platform.sshMultiplexing,
       },
       linuxIcon,
@@ -269,6 +269,7 @@ async function openWindow() {
   window.on("page-title-updated", (event) => event.preventDefault());
   attachUpdates?.(window);
   window.once("closed", reportScreenLock(window, powerMonitor));
+  checkWhenBack(registry, window, powerMonitor);
   installWindowControls(ipcMain, window, () => {
     if (smoke) return;
     if (!app.isPackaged && app.commandLine.hasSwitch("web-dev-port")) {
@@ -330,7 +331,6 @@ async function openWindow() {
       window,
       () => systemPreferences.getMediaAccessStatus("microphone") === "denied",
     );
-  if (pairing) installPairingBridge(ipcMain, window, log);
   installMachinesBridge(ipcMain, window, registry.machines);
   installPromptsBridge(ipcMain, window, prompts, (address) => shell.openExternal(address));
   window.webContents.setWindowOpenHandler(windowOpenHandler((url) => shell.openExternal(url)));

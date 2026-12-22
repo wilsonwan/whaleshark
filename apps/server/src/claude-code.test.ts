@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -138,6 +139,7 @@ async function openSession(
     choices.adapter ??
     claudeCodeAdapter({ locate: () => standIn(standInVersion, ...(choices.flags ?? [])) });
   const session = await adapter.open({
+    clean: plainText,
     usageSoFar: choices.usageSoFar,
     sessionId: "s1",
     folder: project,
@@ -901,6 +903,7 @@ describe("models and effort", () => {
     const signal = new AbortController().signal;
     const env = { PATH: process.env.PATH ?? "", HOME: home };
     const listed = await claudeCodeAdapter({ locate: () => standIn(standInVersion) }).listModels({
+      clean: plainText,
       env,
       signal,
     });
@@ -910,7 +913,7 @@ describe("models and effort", () => {
       ["stand-in-refused", false],
     ]);
     await expect(
-      claudeCodeAdapter({ locate: () => undefined }).listModels({ env, signal }),
+      claudeCodeAdapter({ locate: () => undefined }).listModels({ clean: plainText, env, signal }),
     ).rejects.toThrow(notInstalledText);
   });
 
@@ -943,13 +946,19 @@ describe("models and effort", () => {
     });
     const adapter = claudeCodeAdapter({ locate: () => standIn(standInVersion), resets });
     expect(adapter.capabilities.spendReset).toBe(true);
-    const limits = await adapter.readLimits!({ env, signal });
+    const limits = await adapter.readLimits!({ clean: plainText, env, signal });
     expect(limits.banked).toBeNull();
     expect(limits.credits).toEqual([
       { kind: "weekly", count: 2, expiresAt: null, handle: expect.any(String) },
     ]);
-    await expect(adapter.spendReset!({ env, signal })).rejects.toThrow("Choose which");
-    await adapter.spendReset!({ env, signal }, undefined, limits.credits![0]!.handle);
+    await expect(adapter.spendReset!({ clean: plainText, env, signal })).rejects.toThrow(
+      "Choose which",
+    );
+    await adapter.spendReset!(
+      { clean: plainText, env, signal },
+      undefined,
+      limits.credits![0]!.handle,
+    );
     expect(agents).toEqual(Array(2).fill(`claude-cli/${standInVersion} (external, cli)`));
     expect(claudeCodeAdapter({ locate: () => undefined }).capabilities.spendReset).toBe(false);
   });
@@ -1498,6 +1507,29 @@ describe("Whaleshark's tools", () => {
       });
       expect(run.events.some((e) => e.type === "request")).toBe(false);
       expect(await answer).toMatchObject({ behavior: "allow", updatedInput: input });
+    }
+  });
+
+  test("a tool that asks the person itself goes without a second request, except in auto", async () => {
+    const create = "mcp__whaleshark__schedule_create";
+    const choices = { tools: { ...tools, asksPerson: ["schedule_create"] } };
+    for (const [mode, mcpServer, through] of [
+      ["ask", host, true],
+      ["accept-edits", host, true],
+      ["auto", host, false],
+      ["ask", { ...host, source: "user" }, false],
+    ] as const) {
+      const { run, ask } = await openedWithOptions(choices, mode);
+      const input = { name: "Review", check: "exit 1" };
+      const answer = ask(create, input, {
+        signal: new AbortController().signal,
+        toolUseID: "call",
+        requestId: "r",
+        mcpServer,
+      });
+      expect(run.events.some((e) => e.type === "request")).toBe(!through);
+      if (!through) run.session.answer("call", { kind: "approval", choice: "deny" });
+      expect(await answer).toMatchObject({ behavior: through ? "allow" : "deny" });
     }
   });
 

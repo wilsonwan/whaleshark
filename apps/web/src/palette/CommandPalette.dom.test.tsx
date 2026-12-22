@@ -3,10 +3,10 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { getLayout, toggleSidebar } from "../layout/layout";
 import { createMockSource, type MockOptions } from "../sessions/mock";
-import type { Session } from "../sessions/model";
+import type { Session } from "../sessions";
 import { renderApp } from "../test/app";
 import { minute, project, session } from "../test/sessions";
-import { getAppearance } from "../theme/appearance";
+import { getAppearance } from "../theme";
 import { useKeptHighlight } from "./kept-highlight";
 import { byUse, noteCommand, noteSession, openedSessions, recentSessions } from "./recent";
 

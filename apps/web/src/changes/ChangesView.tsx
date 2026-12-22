@@ -8,8 +8,7 @@ import {
   WrapText,
 } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { DiffView } from "../diff/DiffView";
-import { lineCounts, type FileChange } from "../diff/model";
+import { DiffView, lineCounts, type FileChange } from "../diff";
 import { errorCode } from "@whaleshark/protocol";
 import { gitStoreFor } from "../git/holder";
 import { diffContent, fileLists, hiddenDiffText, type FileRow } from "../git/model";
@@ -19,7 +18,7 @@ import { createQueue } from "../git/queue";
 import { plainText, splitPath } from "../git/paths";
 import { useGitSource, type BaseFiles, type DiffRequest, type GitDiff } from "../git/source";
 import { shownHunks } from "../requests/model";
-import type { Session } from "../sessions/model";
+import type { Session } from "../sessions";
 import { pathInside, useSessionFolder } from "../timeline/session-folder";
 import { useEarlier, useFeed } from "../timeline/use-feed";
 import { Button } from "../ui/Button";
@@ -88,7 +87,7 @@ function FileSection({ file, look }: { file: Shown; look: Look }) {
         aria-expanded={open}
         title={file.fullPath && plainText(file.fullPath)}
         onClick={() => look.toggle(file.key)}
-        className="sticky top-0 z-10 flex h-8 w-full items-center gap-1.5 border-b border-line bg-canvas px-3 text-left text-small hover:bg-hover"
+        className="sticky top-0 z-10 flex h-8 w-full items-center gap-1.5 border-b border-line bg-sheet px-3 text-left text-small hover:bg-hover"
       >
         <ChevronRight
           aria-hidden

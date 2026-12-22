@@ -1,21 +1,21 @@
 import { maxNoticeLength, type Tool } from "@whaleshark/protocol";
 import type { AdapterOpenOptions, ReportedTurnEnd } from "./adapter.ts";
-import { cutString, jsonBytes } from "./item-size.ts";
-import { quote } from "./log.ts";
+import type { TextCleaner } from "./clean-text.ts";
+import { jsonBytes } from "./item-size.ts";
 import { fields, type Fields } from "./pi-rpc.ts";
 import { finishedTool, piTool, resultText } from "./pi-tools.ts";
 
-export function piError(value: unknown, fallback = "Pi did not start the turn."): string {
+export function piError(
+  value: unknown,
+  clean: TextCleaner,
+  fallback = "Pi did not start the turn.",
+): string {
   if (typeof value !== "string") return fallback;
-  return (
-    cutString(value, 2000)
-      .replace(/\p{Cc}/gu, " ")
-      .trim() || fallback
-  );
+  return clean.line(value, 2000).trim() || fallback;
 }
 
 type BlockKind = "text" | "thinking";
-type Output = Pick<AdapterOpenOptions, "report" | "log"> & {
+type Output = Pick<AdapterOpenOptions, "report" | "log" | "clean"> & {
   drop: (reason: string, type: string, toolName: string) => void;
 };
 interface Call {
@@ -72,7 +72,7 @@ export class PiTurn {
     const result = fields(record.result) ? record.result : {};
     this.#manual = {
       aborted: record.aborted === true,
-      error: piError(record.errorMessage, ""),
+      error: piError(record.errorMessage, this.#output.clean, ""),
       before: count(result.tokensBefore),
       after: count(result.estimatedTokensAfter),
     };
@@ -88,7 +88,7 @@ export class PiTurn {
     aborted ||= !!event?.aborted;
     this.compactStart(trigger);
     const status = aborted ? "cancelled" : fields(result) ? "done" : "failed";
-    const failure = event?.error || piError(error, "Compaction failed");
+    const failure = event?.error || piError(error, this.#output.clean, "Compaction failed");
     this.#output.report({
       type: "item-changed",
       key: `${this.#number}/compact/${this.#compactions}`,
@@ -117,7 +117,7 @@ export class PiTurn {
   }
 
   notice(message: string) {
-    const text = cutString(message, maxNoticeLength);
+    const text = this.#output.clean.cut(message, maxNoticeLength);
     if (!text) return false;
     this.#output.report({
       type: "item-added",
@@ -160,13 +160,13 @@ export class PiTurn {
         if (typeof record.success !== "boolean") return false;
         this.#retryError = record.success
           ? undefined
-          : piError(record.finalError, "Pi could not retry the turn.");
+          : piError(record.finalError, this.#output.clean, "Pi could not retry the turn.");
         return true;
       case "extension_error":
         if (typeof record.extensionPath !== "string" || typeof record.event !== "string")
           return false;
         this.#output.log(
-          `Pi extension ${quote(record.extensionPath, 256)} failed on ${quote(record.event)}`,
+          `Pi extension ${this.#output.clean.quote(record.extensionPath, 256)} failed on ${this.#output.clean.quote(record.event)}`,
         );
         return true;
       default:
@@ -264,7 +264,7 @@ export class PiTurn {
     }
     this.#assistantError =
       message.stopReason === "error"
-        ? piError(message.errorMessage, "Pi could not finish the turn.")
+        ? piError(message.errorMessage, this.#output.clean, "Pi could not finish the turn.")
         : undefined;
     for (const { index, kind, text } of blocks) this.#block(index, kind, text, "finish");
     this.#blocks.clear();
@@ -283,19 +283,19 @@ export class PiTurn {
       !fields(args)
     )
       return false;
-    if (this.#calls.has(id)) return this.#calls.get(id)?.name === cutString(name);
+    if (this.#calls.has(id)) return this.#calls.get(id)?.name === this.#output.clean.keep(name);
     if (this.#calls.size >= 1000) {
       this.#output.drop("a Pi tool call past the first 1,000", type, name);
       return true;
     }
-    const tool = piTool(name, args, this.#output.log);
+    const tool = piTool(name, args, this.#output.clean, this.#output.log);
     if (!tool) return false;
     const bytes = jsonBytes(tool);
     if (this.#bytes + bytes > 16 * 1024 * 1024) {
       this.#output.drop("a Pi tool call beyond 16 MiB of running tools", type, name);
       return true;
     }
-    this.#calls.set(id, { name: tool.kind === "other" ? tool.name : name, tool, bytes });
+    this.#calls.set(id, { name: this.#output.clean.keep(name), tool, bytes });
     this.#bytes += bytes;
     this.#output.report({
       type: "item-added",
@@ -309,7 +309,7 @@ export class PiTurn {
     const id = record.toolCallId;
     if (typeof id !== "string" || typeof record.toolName !== "string") return false;
     const call = this.#calls.get(id);
-    if (!call || call.name !== cutString(record.toolName)) return false;
+    if (!call || call.name !== this.#output.clean.keep(record.toolName)) return false;
     const key = `${this.#number}/tool/${id}`;
     const partial = record.type === "tool_execution_update";
     const result = partial ? record.partialResult : record.result;

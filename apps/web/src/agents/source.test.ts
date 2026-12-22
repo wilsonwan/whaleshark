@@ -1,7 +1,6 @@
 import { expect, test, vi } from "vite-plus/test";
-import type { SetupEvent } from "../sessions/data";
+import { type SetupEvent, ok } from "../sessions";
 import { createMockSource, sampleAgents } from "../sessions/mock";
-import { ok } from "../sessions/project-actions";
 import { liveSource, result } from "../test/server";
 import { sampleSetup } from "./mock";
 

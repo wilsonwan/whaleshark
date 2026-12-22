@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { useSource, type SessionSource } from "../sessions/data";
+import { useSource, type SessionSource } from "../sessions";
 import type { Action, Directory, Target } from "./source";
 function changes() {
   const pending = new Set<string>();

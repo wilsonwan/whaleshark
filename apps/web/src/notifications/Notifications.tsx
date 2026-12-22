@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { currentView, getHistory } from "../history/history";
 import { updateLayout, withSidebar } from "../layout/layout";
 import type { MachinesStore } from "../machines/store";
-import { useSource } from "../sessions/data";
+import { useSource } from "../sessions";
 import type { DesktopNotifications } from "./desktop";
 import { watchNotifications } from "./watch";
 
@@ -32,13 +32,13 @@ export function Notifications({
   return missing ? (
     <div
       role="alert"
-      className="fixed bottom-3 left-3 z-50 flex items-center gap-2 rounded-lg bg-surface-2 px-3 py-1.5 text-small text-primary"
+      className="fixed bottom-3 left-3 z-50 flex items-center gap-2 rounded-card bg-fill-strong px-3 py-1.5 text-small text-primary"
     >
       This session no longer exists.
       <button
         type="button"
         aria-label="Dismiss"
-        className="rounded p-1 text-muted hover:bg-hover"
+        className="rounded-mark p-1 text-muted hover:bg-hover"
         onClick={() => setMissing(false)}
       >
         <X aria-hidden className="size-3.5" />

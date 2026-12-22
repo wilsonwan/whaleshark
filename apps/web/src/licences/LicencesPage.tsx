@@ -158,7 +158,7 @@ function LicenceText({ name, text }: { name: string; text: string }) {
       role="region"
       aria-label={`Licence of ${name}`}
       tabIndex={0}
-      className="max-h-96 overflow-y-auto rounded-md bg-surface p-3 font-code text-small whitespace-pre-wrap text-muted wrap-anywhere"
+      className="max-h-96 overflow-y-auto rounded-row bg-fill p-3 font-code text-small whitespace-pre-wrap text-muted wrap-anywhere"
     >
       {text}
     </pre>

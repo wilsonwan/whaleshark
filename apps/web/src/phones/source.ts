@@ -1,0 +1,232 @@
+import type {
+  MethodName,
+  PairedPhone,
+  PairingChange,
+  PairingCode,
+  PairingRefusal,
+  Params,
+  Result,
+} from "@whaleshark/protocol";
+import type { DesktopServer, ServerEventMessage, ServerState } from "../desktop/server";
+import type { Reached } from "../machines/interface";
+import { appFailures, failed, ok, type Outcome } from "../sessions";
+
+export const phonesFeature = "phones";
+/** The server scans its own host keys and asks its SSH server before it answers. */
+const pairTimeoutMs = 60_000;
+
+export type PhonesStatus =
+  | { status: "unavailable"; reason: "not-connected" | "old-server" | "reading" }
+  | { status: "failed"; message: string }
+  | { status: "available"; phones: readonly PairedPhone[] };
+
+/** Where a pairing is. All but `making`, `code`, `asked` and `let-in` are its end. */
+export type PairingStep =
+  | { step: "making" }
+  | { step: "code"; code: PairingCode }
+  | { step: "unavailable"; refusal: Omit<PairingRefusal, "state"> }
+  | { step: "asked"; name: string; number: string }
+  | { step: "let-in" | "connected" | "refused"; name: string }
+  | { step: "failed"; message: string }
+  | { step: "already" | "expired" | "left" | "lost" };
+
+export interface Pairing {
+  step(this: void): PairingStep;
+  subscribe(this: void, listener: () => void): () => void;
+  answer(letIn: boolean): Promise<void>;
+  /** Ends the code on the server, unless it already ended. */
+  close(): void;
+}
+
+export interface PhonesSource {
+  /** Shows sample data, with no server behind it. */
+  sample: boolean;
+  status(this: void): PhonesStatus;
+  subscribe(this: void, listener: () => void): () => void;
+  /** `port` is the SSH server's. The server finds it when missing. */
+  pair(port?: number): Pairing;
+  remove(id: string): Promise<Outcome<Result<"phones.remove">>>;
+  close(): void;
+}
+
+const running: ReadonlySet<PairingStep["step"]> = new Set(["making", "code", "asked", "let-in"]);
+
+function store<T>(first: T) {
+  let value = first;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => value,
+    set(next: T) {
+      value = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe(this: void, listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+function stepOf(change: PairingChange): PairingStep {
+  const { state, ...rest } = change;
+  return { step: state, ...rest } as PairingStep;
+}
+
+/** `reached` says where this app reaches the server's computer over SSH, if it does. */
+export function createPhonesSource(
+  server: DesktopServer,
+  reached: () => Promise<Reached | undefined> = async () => undefined,
+): PhonesSource {
+  const status = store<PhonesStatus>({ status: "unavailable", reason: "not-connected" });
+  const pairings = new Set<{
+    connection: number;
+    lost: () => void;
+    changed: (pairing: number, change: PairingChange) => void;
+  }>();
+  let connection: number | undefined;
+  let subscription = 0;
+  let seen = false;
+
+  async function request<M extends MethodName>(
+    method: M,
+    params: Params<M>,
+    timeoutMs?: number,
+  ): Promise<Outcome<Result<M>>> {
+    const on = connection;
+    if (on === undefined) return failed(appFailures.not_connected);
+    const reply = await server.request(method, params, timeoutMs ? { timeoutMs } : undefined);
+    if (reply.outcome === "error") return failed(reply.message, reply.code);
+    if (reply.outcome === "failure") return failed(appFailures[reply.reason], reply.reason);
+    return reply.connection === on ? ok(reply.result) : failed(appFailures.connection_lost);
+  }
+
+  function read() {
+    const asked = ++subscription;
+    void request("phones.subscribe", {}).then((reply) => {
+      if (asked !== subscription) return;
+      status.set(
+        reply.ok
+          ? { status: "available", phones: reply.value.phones }
+          : { status: "failed", message: reply.failure.message },
+      );
+    });
+  }
+
+  function applyState(next: ServerState) {
+    const on = next.state === "connected" ? next.connection : undefined;
+    if (on !== undefined && on === connection) return;
+    connection = on;
+    subscription++;
+    for (const pairing of pairings) if (pairing.connection !== on) pairing.lost();
+    if (next.state !== "connected")
+      return status.set({ status: "unavailable", reason: "not-connected" });
+    if (!next.features.includes(phonesFeature))
+      return status.set({ status: "unavailable", reason: "old-server" });
+    status.set({ status: "unavailable", reason: "reading" });
+    read();
+  }
+
+  function onEvent(event: ServerEventMessage) {
+    if (event.kind === "invalid") {
+      if (status.get().status === "available") read();
+      return;
+    }
+    if (event.connection !== connection) return;
+    if (event.name === "phones.changed") {
+      subscription++;
+      status.set({ status: "available", phones: event.data.phones });
+    } else if (event.name === "phones.pairing")
+      for (const pairing of pairings) pairing.changed(event.data.pairing, event.data.change);
+  }
+
+  const stopStates = server.onStateChange((next) => {
+    seen = true;
+    applyState(next);
+  });
+  const stopEvents = server.onEvent(onEvent);
+  void server.getState().then((first) => {
+    if (!seen) applyState(first);
+  });
+
+  function pair(port?: number): Pairing {
+    const step = store<PairingStep>({ step: "making" });
+    let number: number | undefined;
+    let closed = false;
+    let ends: ReturnType<typeof setTimeout> | undefined;
+    const finish = (last: PairingStep) => {
+      clearTimeout(ends);
+      if (!closed && running.has(step.get().step)) step.set(last);
+      if (!running.has(last.step)) pairings.delete(entry);
+    };
+    const entry = {
+      connection: connection ?? -1,
+      lost: () => finish({ step: "lost" }),
+      changed: (of: number, change: PairingChange) => {
+        if (of === number) finish(stepOf(change));
+      },
+    };
+    const cancel = (pairing: number) => void request("phones.cancel", { pairing });
+    async function make() {
+      if (connection === undefined) return finish({ step: "lost" });
+      const at = await reached().catch(() => undefined);
+      if (closed) return;
+      const reply = await request(
+        "phones.pair",
+        { ...(port !== undefined && { port }), ...(at && { reached: at }) },
+        pairTimeoutMs,
+      );
+      if (closed) {
+        if (reply.ok && reply.value.state === "code") cancel(reply.value.pairing);
+        return;
+      }
+      if (!reply.ok) return finish({ step: "failed", message: reply.failure.message });
+      if (reply.value.state === "unavailable") {
+        const { state: _, ...refusal } = reply.value;
+        return finish({ step: "unavailable", refusal });
+      }
+      const code = reply.value;
+      number = code.pairing;
+      finish({ step: "code", code });
+      ends = setTimeout(() => {
+        cancel(code.pairing);
+        finish({ step: "expired" });
+      }, code.expiresInMs);
+    }
+    pairings.add(entry);
+    void make();
+    return {
+      step: step.get,
+      subscribe: step.subscribe,
+      async answer(letIn) {
+        const now = step.get();
+        if (now.step !== "asked" || number === undefined) return;
+        const reply = await request("phones.answer", { pairing: number, letIn });
+        if (!reply.ok) finish({ step: "failed", message: reply.failure.message });
+        else if (!letIn) finish({ step: "refused", name: now.name });
+      },
+      close() {
+        if (closed) return;
+        closed = true;
+        clearTimeout(ends);
+        pairings.delete(entry);
+        if (number !== undefined && running.has(step.get().step)) cancel(number);
+      },
+    };
+  }
+
+  return {
+    sample: false,
+    status: status.get,
+    subscribe: status.subscribe,
+    pair,
+    remove: (id) => request("phones.remove", { id }),
+    close() {
+      stopStates();
+      stopEvents();
+      subscription++;
+      for (const pairing of pairings) pairing.lost();
+    },
+  };
+}

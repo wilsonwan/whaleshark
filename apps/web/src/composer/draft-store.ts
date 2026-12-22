@@ -1,0 +1,195 @@
+import {
+  attachmentSchema,
+  hideKeys,
+  worktreeBaseSchema,
+  type Attachment,
+  type WorktreeBase,
+} from "@whaleshark/protocol";
+
+export interface Place {
+  machine: string;
+  session: string;
+}
+
+export interface StartedFrom {
+  project: string;
+  kind: "issue" | "pullRequest";
+  number: number;
+}
+
+export interface SavedDraft {
+  /** When it was saved, in milliseconds since the epoch. */
+  at: number;
+  text: string;
+  quote?: string;
+  issue?: { project: string; number: number };
+  from?: StartedFrom;
+  base?: WorktreeBase;
+  project?: string;
+  /** Whether a key in it was masked. */
+  hidden?: true;
+  /** `since` is when the server had the file, in milliseconds since the epoch. */
+  files?: { file: Attachment; since: number }[];
+}
+
+export const mostSavedDrafts = 100;
+/** In UTF-16 code units, for all drafts together. */
+export const mostSavedCharacters = 2_000_000;
+/** How much a draft grows, in UTF-16 code units, before the limits are checked again for it. */
+export const uncheckedGrowth = 4_000;
+
+const prefix = "whaleshark.draft.";
+const keyOf = ({ machine, session }: Place) => prefix + JSON.stringify([machine, session]);
+
+function placeOf(key: string): Place | undefined {
+  if (!key.startsWith(prefix)) return undefined;
+  try {
+    const parts: unknown = JSON.parse(key.slice(prefix.length));
+    if (!Array.isArray(parts)) return undefined;
+    const [machine, session] = parts as unknown[];
+    return typeof machine === "string" && typeof session === "string"
+      ? { machine, session }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const record = (value: unknown) =>
+  typeof value === "object" && value !== null ? (value as Record<string, unknown>) : undefined;
+const string = (value: unknown) => (typeof value === "string" ? value : undefined);
+
+function itemOf(value: unknown) {
+  const { project, number } = record(value) ?? {};
+  return typeof project === "string" && typeof number === "number"
+    ? { project, number }
+    : undefined;
+}
+
+function parse(raw: string): SavedDraft | null {
+  let value: Record<string, unknown> | undefined;
+  try {
+    value = record(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+  if (typeof value?.text !== "string" || typeof value.at !== "number") return null;
+  const from = itemOf(value.from);
+  const kind = record(value.from)?.kind;
+  const base = worktreeBaseSchema.safeParse(value.base);
+  const files = (Array.isArray(value.files) ? (value.files as unknown[]) : []).flatMap((row) => {
+    const file = attachmentSchema.safeParse(record(row)?.file);
+    const since = record(row)?.since;
+    return file.success && typeof since === "number" ? [{ file: file.data, since }] : [];
+  });
+  return {
+    at: value.at,
+    text: value.text,
+    quote: string(value.quote),
+    issue: itemOf(value.issue),
+    ...(from && (kind === "issue" || kind === "pullRequest") && { from: { ...from, kind } }),
+    ...(base.success && { base: base.data }),
+    project: string(value.project),
+    ...(value.hidden === true && { hidden: true }),
+    files,
+  };
+}
+
+export function readDraft(place: Place): { raw: string | null; saved: SavedDraft | null } {
+  let raw: string | null;
+  try {
+    raw = localStorage.getItem(keyOf(place));
+  } catch {
+    raw = null;
+  }
+  return { raw, saved: raw === null ? null : parse(raw) };
+}
+
+function savedKeys() {
+  return Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)).filter(
+    (key) => key?.startsWith(prefix),
+  ) as string[];
+}
+
+export function savedPlaces(): Place[] {
+  try {
+    return savedKeys().flatMap((key) => placeOf(key) ?? []);
+  } catch {
+    return [];
+  }
+}
+
+function dropOldest(kept: string) {
+  const others = savedKeys()
+    .filter((key) => key !== kept)
+    .map((key) => ({ key, at: parse(localStorage.getItem(key) ?? "")?.at ?? 0 }));
+  const oldest = others.reduce<(typeof others)[number] | undefined>(
+    (first, row) => (!first || row.at < first.at ? row : first),
+    undefined,
+  );
+  if (oldest) localStorage.removeItem(oldest.key);
+  return !!oldest;
+}
+
+const checkedLengths = new Map<string, number>();
+
+function keepWithinLimits(key: string, length: number, isNew: boolean) {
+  const checked = checkedLengths.get(key);
+  if (!isNew && checked !== undefined && length <= checked + uncheckedGrowth) return;
+  while (overLimit() && dropOldest(key));
+  checkedLengths.set(key, length);
+}
+
+function overLimit() {
+  const keys = savedKeys();
+  const size = keys.reduce((sum, key) => sum + (localStorage.getItem(key)?.length ?? 0), 0);
+  return keys.length > mostSavedDrafts || size > mostSavedCharacters;
+}
+
+/**
+ * Saves a draft with every key in it masked, or removes it for `null`, and gives what is now
+ * stored. The oldest drafts make room when there is too much. When the browser stores nothing,
+ * the draft stays in memory only.
+ */
+export function writeDraft(place: Place, draft: Omit<SavedDraft, "at" | "hidden"> | null) {
+  const key = keyOf(place);
+  try {
+    if (!draft) {
+      localStorage.removeItem(key);
+      checkedLengths.delete(key);
+      return null;
+    }
+    const text = hideKeys(draft.text);
+    const quote = draft.quote && hideKeys(draft.quote);
+    const raw = JSON.stringify({
+      ...draft,
+      text,
+      quote,
+      ...((text !== draft.text || quote !== draft.quote) && { hidden: true }),
+      at: Date.now(),
+    } satisfies SavedDraft);
+    const isNew = localStorage.getItem(key) === null;
+    for (;;) {
+      try {
+        localStorage.setItem(key, raw);
+        break;
+      } catch (error) {
+        if (!dropOldest(key)) throw error;
+      }
+    }
+    keepWithinLimits(key, raw.length, isNew);
+    return raw;
+  } catch {
+    return readDraft(place).raw;
+  }
+}
+
+/** Calls `listener` when another window of the app saved or removed a draft. */
+export function watchDrafts(listener: (place: Place) => void) {
+  const onStorage = ({ key }: StorageEvent) => {
+    const place = key === null ? undefined : placeOf(key);
+    if (place) listener(place);
+  };
+  window.addEventListener("storage", onStorage);
+  return () => window.removeEventListener("storage", onStorage);
+}

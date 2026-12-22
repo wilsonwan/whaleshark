@@ -52,6 +52,23 @@ class VoiceSettingsTest {
         runBlocking { again.load() }
         assertEquals(mapOf("m1" to "groq", "m2" to LOCAL_ENGINE), again.engines)
     }
+
+    @Test
+    fun aRenamedComputerKeepsItsEngineAlsoBeforeTheLoad() = runTest {
+        val app = RuntimeEnvironment.getApplication()
+        val stored = app.getSharedPreferences("voice", 0)
+        stored.edit().putString("engine.m1", "groq").putString("engine.x", "openai").commit()
+        val voice = VoiceSettings(backgroundScope, app)
+        voice.rename("m1", "x")
+        runBlocking { voice.load() }
+        assertEquals(mapOf("x" to "groq"), voice.engines)
+        val deadline = System.currentTimeMillis() + 5000
+        while ("engine.m1" in stored.all && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertEquals(mapOf("engine.x" to "groq"), stored.all)
+        voice.rename("x", "y")
+        assertEquals("groq", voice.engine("y"))
+        assertEquals(LOCAL_ENGINE, voice.engine("x"))
+    }
 }
 
 class DictationPageTest : ShellFixture() {

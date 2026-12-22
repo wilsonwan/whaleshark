@@ -1,7 +1,7 @@
 import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { useEffect, useMemo, useState } from "react";
 import { RotateCw } from "lucide-react";
-import { useConnection, useSource, useSourceState, type SessionSource } from "../sessions/data";
+import { useConnection, useSource, useSourceState, type SessionSource } from "../sessions";
 import { useMachineName } from "../machines/name";
 import { useMinuteClock } from "../sessions/SessionLists";
 import { Select } from "../ui/SearchSelect";

@@ -44,6 +44,12 @@ export function machineIconOf(machine: {
 }): MachineIcon | undefined {
   return [machine.icon, machine.detectedIcon].find(isMachineIcon);
 }
+
+/** What is in the way when the server cannot keep its computer awake, or cannot be sure of it. */
+export const awakeProblems = ["unavailable", "sign-in-screen"] as const;
+export type AwakeProblem = (typeof awakeProblems)[number];
+export const maxAwakeProblemLength = 32;
+
 /** The longest project name, in characters. */
 export const maxProjectNameLength = 100;
 
@@ -85,6 +91,19 @@ export const pullRequestSummarySchema = z.object({
   watch: watchSummarySchema.nullable().optional(),
 });
 export type PullRequestSummary = z.output<typeof pullRequestSummarySchema>;
+
+/** An open word: a client treats one it does not know as it treats null. */
+export const linkWordSchema = z.string().regex(/^[a-z-]{1,32}$/);
+export const linksSummarySchema = z.object({
+  pulls: safeCount(),
+  issues: safeCount(),
+  /**
+   * The most urgent of the pull requests: `failed`, `attention`, `running`, `open` or `done`, in
+   * that order. Null without pull requests.
+   */
+  state: linkWordSchema.nullable(),
+});
+export type LinksSummary = z.output<typeof linksSummarySchema>;
 
 export const agentSettingsAccessSchema = z.enum(["default", "widened"]);
 export const agentAnswerScopeSchema = z.enum(["started", "any"]);
@@ -319,6 +338,27 @@ export const sessionHoldSchema = z.object({
 
 export type SessionHold = z.output<typeof sessionHoldSchema>;
 
+/** The longest text of a session's `line`, in characters. */
+export const maxSessionLineLength = 160;
+
+/**
+ * What is going on in a session: `request` is what it asks of the person, `step` what the agent
+ * does now, and `answer` how the agent's last answer starts, or why the last turn failed. The text
+ * is one line of plain text.
+ */
+export const sessionLineSchema = z.object({
+  kind: z.enum(["request", "step", "answer"]),
+  text: boundedText(maxSessionLineLength),
+});
+
+export type SessionLine = z.output<typeof sessionLineSchema>;
+
+/** A session's line as a client reads it: null when this version does not know its kind. */
+export const sessionLineReadSchema = z.unknown().transform((line): SessionLine | null => {
+  const known = sessionLineSchema.safeParse(line);
+  return known.success ? known.data : null;
+});
+
 /** The longest branch a session's worktree names, in UTF-8 bytes. */
 export const maxWorktreeBranchBytes = 255;
 
@@ -348,6 +388,11 @@ export const sessionWorktreeSchema = z.object({
   state: worktreeStateSchema,
 });
 
+/** A random id a server keeps for life: a lowercase UUID. Two copies of one data folder share it. */
+export const serverIdSchema = z
+  .string()
+  .regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/, "expected a lowercase UUID");
+
 /** Kinds are lowercase ASCII words. */
 export const entityKinds = {
   /** The machine the server runs on. There is exactly one, and it is never removed. */
@@ -366,6 +411,13 @@ export const entityKinds = {
       detectedIcon: boundedText(maxMachineIconLength).optional(),
       /** The number of archived sessions. Absent from older servers: unknown. */
       archivedSessions: safeCount().optional(),
+      /**
+       * What was in the way when the server last tried to keep its computer awake. An open string.
+       * Absent while nothing was, and from older servers.
+       */
+      awakeProblem: boundedText(maxAwakeProblemLength).optional(),
+      /** The server's id for life, unlike the entity's. Absent from older servers. */
+      serverId: serverIdSchema.optional(),
     }),
   },
   /**
@@ -432,6 +484,8 @@ export const entityKinds = {
          * one. Absent while there is none, and from older servers.
          */
         suggestion: promptSuggestionSchema.optional(),
+        /** Null while there is nothing to say. Absent from older servers: read as null. */
+        line: sessionLineReadSchema.optional(),
         /** Absent from older servers. */
         queue: sessionQueueSchema.optional(),
         /**
@@ -460,6 +514,8 @@ export const entityKinds = {
          */
         worktree: sessionWorktreeSchema.nullable().optional(),
         pullRequest: pullRequestSummarySchema.nullable().optional(),
+        /** Absent while nothing is linked, and from older servers. */
+        links: linksSummarySchema.optional(),
       })
       .transform((data) =>
         data.pullRequest?.watch === undefined
@@ -503,6 +559,8 @@ export const entityKinds = {
       agentAnswerScope: agentAnswerScopeSchema.optional(),
       /** Whether agents that can are asked for a predicted next prompt. Absent from older servers. */
       promptSuggestions: z.boolean().optional(),
+      /** Whether the server keeps its computer awake while an agent works. Absent from older servers. */
+      keepAwake: z.boolean().optional(),
       /** Absent from older servers. */
       agentPreferences: agentPreferencesSchema.optional(),
     }),

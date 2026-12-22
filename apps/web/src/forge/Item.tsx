@@ -1,5 +1,4 @@
-import { rememberIssue } from "../sessions/issue-link";
-import { ok } from "../sessions/project-actions";
+import { rememberIssue, ok, agoText } from "../sessions";
 import { Writes } from "./Writes";
 import { confirmSeen, isConfirmedSeen, rememberSeen } from "./seen";
 import { createdNotices } from "./work";
@@ -18,14 +17,13 @@ import {
 } from "react";
 import { githubAddress } from "../git/publish";
 import { showView } from "../history/history";
-import { Markdown } from "../markdown/Markdown";
+import { Markdown } from "../markdown";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import { registerActions, repositoryKey, setShownNumber, showListOf } from "./navigation";
 import { ForgeContext, useForge, useRead } from "./reads";
 import { date, SessionsOn } from "./Rows";
-import { agoText } from "../sessions/time";
 import { IconButton } from "../ui/IconButton";
 import { ArrowLeft, Plus } from "lucide-react";
 import {
@@ -416,11 +414,11 @@ function ItemMeta({ row, indent }: { row: Detail; indent: boolean }) {
           {"threads" in row ? (
             <>
               {row.state === "merged" ? "merged" : "wants to merge"}
-              <code className="max-w-60 truncate rounded-sm bg-surface-2 px-1 font-code text-code">
+              <code className="max-w-60 truncate rounded-mark bg-control px-1 font-code text-code">
                 <Revealed controls text={row.head} />
               </code>
               into
-              <code className="max-w-60 truncate rounded-sm bg-surface-2 px-1 font-code text-code">
+              <code className="max-w-60 truncate rounded-mark bg-control px-1 font-code text-code">
                 <Revealed controls text={row.base} />
               </code>
             </>

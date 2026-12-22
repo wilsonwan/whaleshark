@@ -9,7 +9,7 @@ import {
 import type { AcpCommand, AcpHooks } from "./acp-hooks.ts";
 import type { AcpProgram } from "./acp.ts";
 import type { CheckOptions } from "./adapter.ts";
-import { cutString } from "./item-size.ts";
+import type { TextCleaner } from "./clean-text.ts";
 import { limitsCommand } from "./limits-command.ts";
 import { log } from "./log.ts";
 
@@ -17,11 +17,9 @@ const failed = "Could not read the plan limits.";
 const windowSchema = limitWindowSchema.extend({
   percentUsed: z.number().nonnegative().nullable(),
 });
-function display(value: string) {
-  return cutString(value, maxLimitText).replace(/\p{Cc}/gu, " ");
-}
 
-function checked(value: Limits): Limits {
+function checked(value: Limits, clean: TextCleaner): Limits {
+  const display = (text: string) => clean.line(text, maxLimitText);
   const windows = new Map<string, LimitWindow>();
   let dropped = 0;
   for (const row of value.windows) {
@@ -78,7 +76,7 @@ export function acpLimits(read: NonNullable<AcpHooks["readLimits"]>, prepare: Pr
     try {
       const result = await read(await headlessCommand(options, prepare), options.signal);
       options.signal.throwIfAborted();
-      return checked(result);
+      return checked(result, options.clean);
     } catch {
       throw new Error(failed);
     }

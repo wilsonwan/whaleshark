@@ -174,7 +174,16 @@ class MachineSshTest {
         assertEquals(
             Hello(
                 1,
-                listOf("dictation", "dictation-engines", "favorites", "project-icons"),
+                listOf(
+                    "dictation",
+                    "dictation-engines",
+                    "favorites",
+                    "phones",
+                    "project-icons",
+                    "session-links",
+                    "schedule-checks",
+                    "automation-notifications",
+                ),
                 AppInfo("whaleshark-android", AttachFixture.APP_VERSION),
             ),
             server.received.first(),

@@ -1,9 +1,9 @@
 import { Check } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Agents } from "../agents/Agents";
-import { ConnectionNotice } from "../connection/ConnectionNotice";
-import { useDesktop } from "../connection/ServerSetup";
+import { ConnectionNotice, useDesktop } from "../connection";
 import { localMachine } from "../desktop/server";
+import { GuideLink } from "../help";
 import { showView } from "../history/history";
 import { focusComposer } from "../composer/focus";
 import { ConnectionDialog } from "../machines/ConnectionDialog";
@@ -12,7 +12,7 @@ import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import { canRun } from "../new-session/choose";
 import { newSessionKey } from "../composer/drafts";
 import { selectTarget } from "../new-session/memory";
-import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions/data";
+import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions";
 import { NewSessionAgentSetting } from "../settings/NewSessionAgent";
 import { SettingsGroup } from "../settings/SettingsGroup";
 import { openAddProject } from "../shell/overlays";
@@ -41,12 +41,12 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <section aria-label={title} className="rounded-xl bg-elevated">
+    <section aria-label={title} className="rounded-card bg-fill">
       <button
         type="button"
         aria-expanded={open}
         onClick={onToggle}
-        className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left hover:bg-hover"
+        className="flex w-full items-center gap-3 rounded-card px-4 py-3 text-left hover:bg-hover"
       >
         <span
           aria-hidden
@@ -129,6 +129,7 @@ function Steps({ client, machine }: { client: boolean; machine: string | null })
           <p className="text-muted">
             Three steps before a first session: a server, an agent that is ready, and a project.
           </p>
+          <GuideLink page="docs/get-started.md">Read the guide</GuideLink>
         </div>
         <Section
           number={1}

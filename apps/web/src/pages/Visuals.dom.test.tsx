@@ -1,0 +1,405 @@
+import { writeSavedSetting } from "../saved-settings/store";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { expect, test, vi } from "vite-plus/test";
+import { readDesktop } from "../desktop/desktop";
+import { showView } from "../history/history";
+import { getLayout } from "../layout/layout";
+import { createMockSource } from "../sessions/mock";
+import { renderApp } from "../test/app";
+import { openSession } from "../test/git";
+import { project, session } from "../test/sessions";
+import type { PageEvent, PageKey, PageStatus } from "./desktop";
+import { maxBeside, maxLive } from "./visuals";
+
+const page = (id = "a", title = "Chart", removed = false) => ({
+  kind: "page" as const,
+  id,
+  page: id,
+  title,
+  size: 6,
+  time: 1700000000000,
+  removed,
+});
+const many = (count: number) => Array.from({ length: count }, (_, i) => page("p" + i, "Page " + i));
+
+const visual = (title = "Chart") => screen.getByRole("figure", { name: "Visual: " + title });
+const button = (name: string, within_ = visual()) => within(within_).getByRole("button", { name });
+const tab = (title = "Chart") => screen.queryByRole("tab", { name: "Visual: " + title });
+
+type Report = PageStatus | { state: "attach"; url: string } | { state: "height"; height: number };
+
+async function setup(items = [page()], browser = false) {
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [session("s1"), session("s2")],
+    timelines: { s1: items },
+  });
+  const subscriptions = vi.spyOn(source, "subscribeTimeline");
+  let update: (value: PageEvent) => void = () => {};
+  const desktop = {
+    open: vi.fn<(key: PageKey) => void>(),
+    close: vi.fn<(key: PageKey) => void>(),
+    whole: vi.fn<(key: PageKey, whole: boolean) => void>(),
+    style: vi.fn(),
+    shortcuts: vi.fn(),
+    onChange: (listener: typeof update) => {
+      update = listener;
+      return () => {
+        update = () => {};
+      };
+    },
+  };
+  const { user } = renderApp({ source, desktop: browser ? {} : readDesktop({ pages: desktop }) });
+  await openSession("s1");
+  await screen.findAllByRole("figure");
+  const opened = () => desktop.open.mock.calls.map(([key]) => key);
+  const current = (id = "a") => opened().findLast((key) => key.page === id)!;
+  const loaded = (count: number) => waitFor(() => expect(opened()).toHaveLength(count));
+  const report = (event: Report | { state: "shortcut"; shortcut: "escape" | number }, id = "a") =>
+    act(() => update({ ...event, load: current(id).load } as PageEvent));
+  /** Shows a page as the desktop does, and gives the element it runs in. */
+  const show = async (height = 300, id = "a") => {
+    report({ state: "attach", url: "whaleshark-page://" + id }, id);
+    report({ state: "ready", height }, id);
+    const element = document.querySelector(`webview[src="whaleshark-page://${id}"]`)!;
+    await waitFor(() =>
+      expect(element.closest("[data-visual]")!.querySelector('[role="status"]')).toBeNull(),
+    );
+    return element as HTMLElement;
+  };
+  const reset = (next: ReturnType<typeof page>[]) =>
+    act(() => {
+      for (const [id, listener] of subscriptions.mock.calls)
+        if (id === "s1")
+          listener.reload({
+            items: next.map((item, i) => ({ ...item, seq: i + 1, rev: i + 1 })),
+            hasOlder: true,
+          });
+    });
+  const write = (item: ReturnType<typeof page>) =>
+    act(() => {
+      source.write("s1", item);
+    });
+  const choose = async (name: string, from = visual()) => {
+    await user.click(button("More about this visual", from));
+    await user.click(await screen.findByRole("menuitem", { name }));
+  };
+  return { user, desktop, source, opened, current, loaded, report, show, reset, write, choose };
+}
+
+const frame = (element: HTMLElement) =>
+  element.closest<HTMLElement>(".overflow-hidden")!.style.height;
+
+test("the browser shows only a quiet line with the title", async () => {
+  const title = "🦈".repeat(119) + "\u202e";
+  const { write } = await setup([page("a", title)], true);
+  const line = visual("🦈".repeat(119) + "[U+202E]");
+  expect(line.textContent).toContain("Visuals show in the desktop app and on the phone.");
+  expect(line.querySelector("[data-hidden-character]")).toBeTruthy();
+  expect(within(line).queryByRole("button")).toBeNull();
+  write(page("a", "New"));
+  expect(await screen.findByRole("figure", { name: "Visual: New" })).toBeTruthy();
+  write(page("a", "New", true));
+  await waitFor(() =>
+    expect(visual("New").textContent).toContain("This visual was removed to make room."),
+  );
+  expect(document.querySelector("webview,iframe")).toBeNull();
+});
+
+test("a visual loads by itself in the reply, waits quietly and takes the page's height", async () => {
+  const { loaded, current, report, desktop } = await setup();
+  await loaded(1);
+  expect(current()).toMatchObject({ machine: "local", session: "s1", page: "a", rev: 1 });
+  expect(desktop.whole).toHaveBeenLastCalledWith(current(), false);
+  expect(within(visual()).getByRole("status").textContent).toBe("Loading visual");
+  report({ state: "attach", url: "whaleshark-page://a" });
+  const element = visual().querySelector("webview") as HTMLElement;
+  expect(element.getAttribute("partition")).toBe("agent-pages");
+  expect(element.getAttribute("aria-label")).toBe("Visual: Chart");
+  report({ state: "ready", height: 300 });
+  await waitFor(() => expect(within(visual()).queryByRole("status")).toBeNull());
+  expect(frame(element)).toBe("300px");
+  expect(within(visual()).queryByRole("button", { name: "Show all" })).toBeNull();
+  report({ state: "height", height: 520 });
+  expect(frame(element)).toBe("520px");
+  expect(within(visual()).queryByRole("button", { name: "Show all" })).toBeNull();
+  report({ state: "height", height: 521 });
+  expect(frame(element)).toBe("460px");
+  expect(button("Show all")).toBeTruthy();
+});
+
+test.each(["Full screen", "Show all"])(
+  "%s shows the same running page over the window, and Escape in the page brings it back",
+  async (name) => {
+    const { loaded, show, report, desktop, current } = await setup();
+    await loaded(1);
+    const element = await show(900);
+    fireEvent.click(button(name));
+    const dialog = await screen.findByRole("dialog", { name: "Visual: Chart" });
+    expect(dialog.contains(element)).toBe(true);
+    expect(desktop.whole).toHaveBeenLastCalledWith(current(), true);
+    expect(button("Close", dialog)).toBeTruthy();
+    expect(button("More about this visual", dialog)).toBeTruthy();
+    report({ state: "shortcut", shortcut: "escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(visual().contains(element)).toBe(true);
+    expect(desktop.whole).toHaveBeenLastCalledWith(current(), false);
+    await waitFor(() => expect(document.activeElement).toBe(button("Full screen")));
+    expect(desktop.open).toHaveBeenCalledOnce();
+    expect(desktop.close).not.toHaveBeenCalled();
+  },
+);
+
+test("full screen closes with its button and with Escape in the app", async () => {
+  const { loaded, show, user } = await setup();
+  await loaded(1);
+  await show();
+  for (const close of [
+    () => user.click(button("Close", screen.getByRole("dialog"))),
+    () => user.keyboard("{Escape}"),
+  ]) {
+    fireEvent.click(button("Full screen"));
+    await screen.findByRole("dialog");
+    await close();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+});
+
+test("a visual moves beside the conversation and back while it keeps running", async () => {
+  const { loaded, show, desktop, current, choose } = await setup();
+  await loaded(1);
+  const element = await show();
+  const before = getLayout().state.tools;
+  await choose("Open beside");
+  expect(tab()!.getAttribute("aria-selected")).toBe("true");
+  const [reply, beside] = screen.getAllByRole("figure", { name: "Visual: Chart" });
+  expect(reply!.textContent).toBe("Open beside the conversationBring it back");
+  expect(beside!.contains(element)).toBe(true);
+  expect(desktop.whole).toHaveBeenLastCalledWith(current(), true);
+  await waitFor(() => expect(document.activeElement).toBe(button("Full screen", beside)));
+  fireEvent.click(button("Bring it back", reply));
+  expect(visual().contains(element)).toBe(true);
+  expect(tab()).toBeNull();
+  expect(getLayout().state.tools).toBe(before);
+  await waitFor(() => expect(document.activeElement).toBe(button("Full screen")));
+  await choose("Open beside");
+  fireEvent.click(screen.getByRole("button", { name: "Close visual Chart" }));
+  expect(visual().contains(element)).toBe(true);
+  expect(desktop.open).toHaveBeenCalledOnce();
+  expect(desktop.close).not.toHaveBeenCalled();
+});
+
+test("a visual beside the conversation goes full screen and back beside", async () => {
+  const { loaded, show, report, choose } = await setup();
+  await loaded(1);
+  const element = await show();
+  await choose("Open beside");
+  const beside = () => screen.getAllByRole("figure", { name: "Visual: Chart" })[1]!;
+  fireEvent.click(button("Full screen", beside()));
+  expect((await screen.findByRole("dialog")).contains(element)).toBe(true);
+  report({ state: "shortcut", shortcut: "escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(beside().contains(element)).toBe(true);
+});
+
+test("the menu holds what it should, beside and in the reply, and reloads", async () => {
+  const { loaded, show, user, choose, desktop, current } = await setup();
+  await loaded(1);
+  await show();
+  const names = async (from: HTMLElement) => {
+    await user.click(button("More about this visual", from));
+    const items = (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menuitem")).toBeNull());
+    return items;
+  };
+  expect(await names(visual())).toEqual(["Open beside", "Reload", "Other visuals"]);
+  const first = current();
+  await choose("Reload");
+  expect(desktop.close).toHaveBeenCalledExactlyOnceWith(first);
+  expect(desktop.open).toHaveBeenCalledTimes(2);
+  await choose("Open beside");
+  expect(await names(screen.getAllByRole("figure", { name: "Visual: Chart" })[1]!)).toEqual([
+    "Reload",
+    "Other visuals",
+  ]);
+});
+
+test("a press in a visual closes an open menu", async () => {
+  const { loaded, show, user } = await setup();
+  await loaded(1);
+  const element = await show();
+  await user.click(button("More about this visual"));
+  await screen.findAllByRole("menuitem");
+  fireEvent.focus(element);
+  await waitFor(() => expect(screen.queryByRole("menuitem")).toBeNull());
+});
+
+test("the menu opens the session's other visuals beside, also outside fetched history", async () => {
+  const { source, user, loaded, opened } = await setup();
+  await loaded(1);
+  const { id, ...summary } = page("b", "Outside");
+  const entries = Array.from({ length: 50 }, (_, i) => ({
+    ...summary,
+    id: id + i,
+    title: i ? "Old " + i : "Outside",
+    removed: i === 1,
+    createdAt: 50 - i,
+    updatedAt: 50 - i,
+  }));
+  vi.spyOn(source, "listPages").mockResolvedValue({ ok: true, value: entries });
+  await user.click(button("More about this visual"));
+  await user.click(await screen.findByRole("menuitem", { name: "Other visuals" }));
+  const option = await screen.findByRole("menuitem", { name: "Outside" });
+  expect(screen.getByRole("menuitem", { name: "Old 1" }).getAttribute("aria-disabled")).toBe(
+    "true",
+  );
+  act(() => option.focus());
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(tab("Outside")?.getAttribute("aria-selected")).toBe("true"));
+  await loaded(2);
+  expect(opened().at(-1)!.page).toBe("b0");
+});
+
+test("a new revision replaces the page in place, and removal says so", async () => {
+  const { write, loaded, show, desktop, current, report } = await setup();
+  await loaded(1);
+  const element = await show(300);
+  const first = current();
+  write(page());
+  await loaded(2);
+  expect(current().rev).toBe(2);
+  expect(desktop.close).toHaveBeenCalledExactlyOnceWith(first);
+  expect(element.isConnected).toBe(false);
+  const room = within(visual()).getByRole("status").parentElement!;
+  expect(frame(room)).toBe("300px");
+  await show(310);
+  write(page("a", "Chart", true));
+  expect(visual().textContent).toContain("This visual was removed to make room.");
+  expect(document.querySelector("webview")).toBeNull();
+  write(page());
+  await loaded(3);
+  report({ state: "error", code: "page_removed", message: "Removed" });
+  expect(visual().textContent).toContain("This visual was removed to make room.");
+});
+
+test.each(["stopped", "blocked", "unresponsive"] as const)(
+  "a page that is %s shows one calm box, and only a person tries again",
+  async (state) => {
+    const { loaded, show, report, reset, opened } = await setup();
+    await loaded(1);
+    await show();
+    report({ state });
+    expect(within(visual()).getByRole("status").textContent).toBe(
+      "This visual did not load.Try again",
+    );
+    expect(document.querySelector("webview")).toBeNull();
+    reset([page()]);
+    await openSession("s2");
+    await openSession("s1");
+    await act(async () => {});
+    expect(opened()).toHaveLength(1);
+    fireEvent.click(button("Try again"));
+    expect(opened()).toHaveLength(2);
+  },
+);
+
+test.each([
+  [{ state: "unsafe" }, /^Visuals cannot be shown safely by this build\.$/],
+  [{ state: "offline" }, /^Not connected to .+\.$/],
+  [
+    { state: "error", code: "unknown_method", message: "<b>x</b>" },
+    /^Update the server to show visuals\.$/,
+  ],
+  [
+    { state: "error", code: "not_found", message: "<b>x</b>" },
+    /^This visual did not load\.Try again$/,
+  ],
+] as const)("the box for %j has its own words and never the server's", async (event, text) => {
+  const { loaded, report } = await setup();
+  await loaded(1);
+  report(event);
+  expect(within(visual()).getByRole("status").textContent).toMatch(text);
+});
+
+test("a visual that was offline loads once the conversation is back", async () => {
+  const { loaded, report, reset } = await setup();
+  await loaded(1);
+  report({ state: "offline" });
+  reset([page()]);
+  await loaded(2);
+});
+
+test("only a few visuals run at once, and one let go keeps its height", async () => {
+  const { loaded, opened, show, report, desktop } = await setup(many(maxLive + 3));
+  await loaded(maxLive);
+  const { page: first } = opened()[0]!;
+  const element = await show(333, first);
+  const title = first.replace("p", "Page ");
+  report({ state: "evicted" }, first);
+  expect(element.isConnected).toBe(false);
+  expect(frame(within(visual(title)).getByRole("status"))).toBe("333px");
+  await loaded(maxLive + 1);
+  const running = opened().length - desktop.close.mock.calls.length;
+  expect(running).toBeLessThanOrEqual(maxLive + 1);
+});
+
+test("a visual beside or full screen is never let go", async () => {
+  const { loaded, opened, choose, desktop, show } = await setup(many(maxLive + 3));
+  await loaded(maxLive);
+  for (let i = 0; i < maxBeside; i++) await choose("Open beside", visual("Page " + i));
+  const beside = Array.from({ length: maxBeside }, (_, i) => "p" + i);
+  await waitFor(() =>
+    expect(opened().map((key) => key.page)).toEqual(expect.arrayContaining(beside)),
+  );
+  await show(300, "p8").catch(() => {});
+  const closed = desktop.close.mock.calls.map(([key]) => key.page);
+  for (const id of beside) expect(closed).not.toContain(id);
+  await choose("Open beside", visual("Page 4"));
+  expect(tab("Page 0")).toBeNull();
+  expect(tab("Page 1")).toBeTruthy();
+});
+
+test("leaving a session stops its visuals, and coming back starts them again", async () => {
+  const { loaded, choose, desktop, source } = await setup([page(), page("b", "Other")]);
+  await loaded(2);
+  await choose("Open beside", visual("Other"));
+  await openSession("s2");
+  expect(desktop.close).toHaveBeenCalledTimes(2);
+  await openSession("s1");
+  await loaded(4);
+  expect(tab("Other")!.getAttribute("aria-selected")).toBe("true");
+  act(() => showView({ kind: "new" }));
+  expect(desktop.close).toHaveBeenCalledTimes(4);
+  act(() => source.put({ sessions: [session("s1", { archivedAt: 1 })] }));
+  act(() => source.put({ sessions: [session("s1")] }));
+  await openSession("s1");
+  expect(tab("Other")).toBeNull();
+});
+
+test("an app shortcut pressed in a page works as in the app", async () => {
+  const { loaded, show, report, desktop } = await setup();
+  await loaded(1);
+  await show();
+  const keys = desktop.shortcuts.mock.calls.at(-1)![0] as { key: string; ctrl: boolean }[];
+  const shortcut = keys.findIndex((k) => k.ctrl && k.key === "k");
+  expect(shortcut).toBeGreaterThanOrEqual(0);
+  report({ state: "shortcut", shortcut });
+  expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeTruthy();
+  report({ state: "shortcut", shortcut });
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull());
+  report({ state: "shortcut", shortcut: "escape" });
+  expect(document.activeElement).toBe(button("Full screen"));
+});
+
+test("a change of the app's look reaches pages at once, without a new load", async () => {
+  const { loaded, show, desktop } = await setup();
+  await loaded(1);
+  await show();
+  const scheme = () => (desktop.style.mock.calls.at(-1)![0] as { scheme: string }).scheme;
+  act(() => writeSavedSetting("theme", "dark"));
+  expect(scheme()).toBe("dark");
+  act(() => writeSavedSetting("theme", "light"));
+  expect(scheme()).toBe("light");
+  expect(desktop.open).toHaveBeenCalledOnce();
+});

@@ -1,6 +1,6 @@
 import { chosenModel, defaultModel, findModel } from "../agent-line/choices";
 import { useModelList } from "../new-session/models";
-import type { AgentCapabilities, Model, SessionSource } from "../sessions/data";
+import type { AgentCapabilities, Model, SessionSource } from "../sessions";
 
 /**
  * Whether the agent, or the model it runs for the session, hears recordings. It reads the listing

@@ -2,24 +2,31 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { itemExamples, timelineItemSchema } from "@whaleshark/protocol";
 import { Profiler } from "react";
-import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { App } from "../App";
 import { createMockDictationSource } from "../dictation/mock-source";
 import { DictationProvider } from "../dictation/source";
-import type { FileChange, Hunk } from "../diff/model";
+import type { FileChange, Hunk } from "../diff";
 import { createMockGitSource } from "../git/mock-source";
 import { resetHistory, showView } from "../history/history";
 import { initLayout } from "../layout/layout";
 import { createMachinesStore } from "../machines/store";
 import { listAgents, useListAgentsWhenShown } from "../new-session/agents";
 import type { RequestRecord } from "../requests/model";
-import { SourceProvider, type TimelineListener, useSource, useSourceState } from "../sessions/data";
+import {
+  SourceProvider,
+  type TimelineListener,
+  useSource,
+  useSourceState,
+  type Session,
+  failed,
+  ok,
+  type Outcome,
+  timelineItem,
+} from "../sessions";
 import { mergedSource } from "../sessions/merged-source";
 import { createMockSource, type ItemDraft, olderPageDelay, type Script } from "../sessions/mock";
-import type { Session } from "../sessions/model";
-import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { addedFile } from "../sessions/sample-tools";
-import { timelineItem } from "../sessions/server-items";
 import { getOverlays, resetOverlays } from "../shell/overlays";
 import { createMockTerminalSource } from "../terminals/mock-source";
 import { record } from "../terminals/test-data";
@@ -36,7 +43,7 @@ import { approvalRequest, questionRequest, secretRequest, trustRequest } from ".
 import { agent, connectedState, fakeServer, machine, result, sessionEntity } from "../test/server";
 import { project, session, T0 } from "../test/sessions";
 import { agentItem, compactionItem, toolItem, userItem } from "../test/timeline";
-import { initAppearance } from "../theme/appearance";
+import { initAppearance } from "../theme";
 import { errorLimit } from "./CompactionLine";
 import { type EditCall, EditCards, FileActivity } from "./EditCards";
 import { TimelineEntry } from "./Items";
@@ -1719,6 +1726,69 @@ describe("the timeline in the app", () => {
     });
   });
 
+  describe("a visual in the conversation", () => {
+    const visual = { kind: "page", id: "v", page: "v", title: "Chart", size: 6, time: T0 } as const;
+
+    test("keeps what is read in place when it starts above the view and changes its height", async () => {
+      const { source } = setUp({
+        items: [
+          { ...visual, removed: false },
+          agentDraft("a1", "Read this"),
+          agentDraft("a2", "More"),
+        ],
+      });
+      const region = await open();
+      fakeScroll(region, { scrollHeight: 3000, clientHeight: 500 });
+      let height = 800;
+      const rows = [...region.querySelectorAll<HTMLElement>("[data-seq]")];
+      const tops = [() => 0, () => height, () => height + 300];
+      const ends = [() => height, () => height + 300, () => height + 600];
+      for (const [index, row] of rows.entries())
+        for (const element of [row, ...row.querySelectorAll<HTMLElement>("[data-body]")])
+          vi.spyOn(element, "getBoundingClientRect").mockImplementation(
+            () =>
+              new DOMRect(
+                0,
+                tops[index]!() - region.scrollTop,
+                700,
+                ends[index]!() - tops[index]!(),
+              ),
+          );
+      region.scrollTop = 2500;
+      fireEvent.scroll(region);
+      fireEvent.wheel(region, { deltaY: -100 });
+      region.scrollTop = 600;
+      fireEvent.scroll(region);
+      const before = rows[1]!.getBoundingClientRect().top;
+      height = 460;
+      source.write("a", agentDraft("a3", "Later"));
+      await nextFrame();
+      expect(rows[1]!.getBoundingClientRect().top).toBe(before);
+    });
+
+    test("scrolling up over it stops following the end", async () => {
+      const { source } = setUp({
+        items: [{ ...visual, removed: false }, agentDraft("a1", "Text")],
+      });
+      const region = await open();
+      const sizes = { scrollHeight: 2000, clientHeight: 500 };
+      fakeScroll(region, sizes);
+      region.scrollTop = 1500;
+      fireEvent.scroll(region);
+      const query = region.querySelector.bind(region);
+      vi.spyOn(region, "querySelector").mockImplementation((selector: string) =>
+        selector === "webview:hover" ? region : query(selector),
+      );
+      region.scrollTop = 900;
+      fireEvent.scroll(region);
+      sizes.scrollHeight = 2400;
+      source.write("a", agentDraft("a2", "Next"));
+      await nextFrame();
+      expect(region.scrollTop).toBe(900);
+      expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
+    });
+  });
+
   describe("following the end", () => {
     test("a tool revision stays before its independent notice, and notices respect scrolling", async () => {
       const tool = {
@@ -1981,14 +2051,6 @@ describe("the timeline in the app", () => {
           }
         },
       );
-      // With a ResizeObserver present, Base UI also reads animations, which jsdom lacks.
-      Object.defineProperty(Element.prototype, "getAnimations", {
-        configurable: true,
-        value: () => [],
-      });
-      onTestFinished(() => {
-        Reflect.deleteProperty(Element.prototype, "getAnimations");
-      });
       const { source } = setUp();
       const region = await open();
       expect(screen.getByText("No messages yet")).toBeTruthy();

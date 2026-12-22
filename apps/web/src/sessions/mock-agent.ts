@@ -1,4 +1,4 @@
-import type { FileChange } from "../diff/model";
+import type { FileChange } from "../diff";
 import {
   approvalChoices,
   type ClosedRecord,

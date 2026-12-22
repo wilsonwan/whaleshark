@@ -14,7 +14,7 @@
 }
 .usage-body small {
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 .usage-header,
 .usage-entry {
@@ -40,14 +40,14 @@
 }
 .usage-body article,
 .usage-plan {
-  background: var(--bg-surface);
+  background: var(--fill);
   padding: 20px;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   min-width: 0;
   overflow-wrap: anywhere;
 }
 .usage-action {
-  border-radius: 7px;
+  border-radius: var(--radius-full);
   padding: 6px 10px;
   color: var(--text-muted);
   transition: background-color 0.2s;
@@ -57,7 +57,7 @@
 .usage-action:hover,
 .usage-plan:hover,
 .usage-plan[aria-pressed="true"] {
-  background: var(--bg-hover);
+  background: var(--hover);
   color: var(--text-primary);
 }
 .usage-plans,
@@ -109,11 +109,11 @@
 .usage-detail h3 {
   margin-top: 24px;
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 .usage-entry {
   margin-top: 12px;
-  font-size: 13px;
+  font-size: var(--text-ui);
 }
 .usage-lower {
   grid-template-columns: 1fr 1.2fr;
@@ -140,7 +140,7 @@
   width: 65%;
   aspect-ratio: 1;
   border-radius: 50%;
-  background: var(--bg-surface);
+  background: var(--fill);
   font-weight: 550;
 }
 .usage-totals {
@@ -192,11 +192,11 @@
 }
 .usage-cursor > div {
   position: absolute;
-  background: var(--bg-elevated);
+  background: var(--bg-float);
   padding: 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-row);
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 1.7;
 }
 @container (max-width:950px) {

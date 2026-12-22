@@ -30,6 +30,12 @@ const colourTokens: Record<string, readonly [light: string, dark: string]> = {
   "--usage-output": ["#7a4fd0", "#b093f5"],
   "--usage-cache-read": ["#1f8a5b", "#5fcf9a"],
   "--usage-cache-write": ["#b9770a", "#ecb44e"],
+  "--chart-1": ["#1d5bd6", "#5b9bff"],
+  "--chart-2": ["#94601d", "#d58856"],
+  "--chart-3": ["#289581", "#7aeed3"],
+  "--chart-4": ["#69366f", "#a0619e"],
+  "--chart-5": ["#b48909", "#f8d354"],
+  "--chart-6": ["#941333", "#cd3e67"],
   "--qr-light": ["#ffffff", "#ffffff"],
   "--qr-dark": ["#000000", "#000000"],
   "--project-1": ["#cb3530", "#cb3530"],
@@ -45,39 +51,35 @@ const colourTokens: Record<string, readonly [light: string, dark: string]> = {
   "--project-11": ["#c82f6e", "#c82f6e"],
   "--project-12": ["#5d6f87", "#5d6f87"],
   "--project-fg": ["#ffffff", "#ffffff"],
-  "--bg-canvas": ["#ffffff", "#101216"],
-  "--bg-surface": ["#f5f6f8", "#16191f"],
-  "--bg-surface-2": ["#edeff3", "#1d222b"],
-  "--bg-elevated": ["#ffffff", "#151920"],
-  "--bg-hover": ["#eceff4", "#1e242e"],
-  "--bg-active": ["#ffffff", "#1c222d"],
-  "--border-subtle": ["#e2e6ec", "#242a35"],
-  "--border-strong": ["#cbd2dc", "#343d4c"],
-  "--text-primary": ["#111318", "#eceff4"],
-  "--text-muted": ["#5a6270", "#98a2b3"],
-  "--text-subtle": ["#636b79", "#848e9f"],
-  "--accent": ["#1d5bd6", "#5b9bff"],
-  "--accent-hover": ["#174bb4", "#78adff"],
-  "--accent-fg": ["#ffffff", "#101216"],
-  "--accent-soft": ["#ebf2ff", "#16243d"],
+  "--bg-window": ["#ebeef4", "#090b0f"],
+  "--bg-sheet": ["#ffffff", "#15181f"],
+  "--bg-fill": ["#f1f4f8", "#1f242d"],
+  "--bg-fill-strong": ["#e2e7ef", "#2a303b"],
+  "--bg-float": ["#ffffff", "#1e232c"],
+  "--bg-window-hover": ["#e1e6ee", "#181c23"],
+  "--border-subtle": ["#e3e7ee", "#262c36"],
+  "--border-strong": ["#bcc5d2", "#434d5e"],
+  "--text-primary": ["#12151b", "#eceff4"],
+  "--text-muted": ["#5b6472", "#97a1b1"],
+  "--text-subtle": ["#5e6775", "#8e98a8"],
+  "--accent": ["#1d5bd6", "#6ba6ff"],
+  "--accent-hover": ["#174bb4", "#85b6ff"],
+  "--accent-fg": ["#ffffff", "#0b1220"],
+  "--accent-soft": ["#e4eeff", "#1b2c49"],
   "--accent-border": ["#bfd6ff", "#25406e"],
-  "--btn-primary-bg": ["#1d5bd6", "#3b82f6"],
-  "--btn-primary-fg": ["#ffffff", "#101216"],
-  "--status-appr-bg": ["#fffaf0", "#1f1910"],
-  "--status-appr-border": ["#e9c580", "#5c4318"],
-  "--status-appr-badge-bg": ["#fef0d1", "#33250d"],
-  "--status-appr-badge-fg": ["#9a5404", "#f6b84c"],
-  "--status-working": ["#1d5bd6", "#6ea8ff"],
-  "--status-done": ["#157f4b", "#4ade80"],
-  "--status-error": ["#c93535", "#f87171"],
+  "--status-appr-border": ["#e3b765", "#7a5a20"],
+  "--status-appr-badge-bg": ["#fff3dc", "#30260f"],
+  "--status-appr-badge-fg": ["#8f5200", "#f6bc58"],
+  "--status-working": ["#1d5bd6", "#6ba6ff"],
+  "--status-done": ["#147c4b", "#4ade80"],
+  "--status-error": ["#c23232", "#f87171"],
   "--diff-add-bg": ["#ecfbf2", "#11281d"],
   "--diff-add-fg": ["#146b3e", "#6ee7a8"],
   "--diff-del-bg": ["#fef0f0", "#2c1518"],
   "--diff-del-fg": ["#b42b2b", "#fca5a5"],
   "--diff-hunk-bg": ["#f3f6fb", "#161c28"],
   "--diff-hunk-fg": ["#5a6882", "#7e92b5"],
-  "--user-msg-bg": ["#f2f4f8", "#1a1f28"],
-  "--user-msg-border": ["#e1e5ed", "#29303d"],
+  "--user-msg-bg": ["#dfeaff", "#1a3050"],
   "--syn-kw": ["#7c3aed", "#c4b5fd"],
   "--syn-fn": ["#1d5bd6", "#7dd3fc"],
   "--syn-str": ["#0f766e", "#6ee7b7"],
@@ -88,9 +90,11 @@ const colourTokens: Record<string, readonly [light: string, dark: string]> = {
 };
 
 const radii: Record<string, string> = {
-  "--radius-sm": "3px",
-  "--radius-md": "4px",
-  "--radius-lg": "5px",
+  "--radius-mark": "5px",
+  "--radius-row": "10px",
+  "--radius-card": "14px",
+  "--radius-sheet": "16px",
+  "--radius-dialog": "18px",
   "--radius-full": "9999px",
 };
 
@@ -171,21 +175,7 @@ function hexChannels(hex: string): Rgb {
   return [r!, g!, b!];
 }
 
-const colourMix = /^color-mix\(in srgb,\s*var\((--[\w-]+)\)\s+([\d.]+)%,\s*var\((--[\w-]+)\)\)$/;
-
-function colour(name: string, mode: "light" | "dark"): Rgb {
-  const [value] = declarations(name);
-  if (value?.startsWith("color-mix(")) {
-    const mix = colourMix.exec(value);
-    if (mix === null) throw new Error(`${name} is a color-mix() this test cannot read: ${value}`);
-    const share = Number(mix[2]) / 100;
-    const first = colour(mix[1]!, mode);
-    const second = colour(mix[3]!, mode);
-    const at = (index: 0 | 1 | 2) => first[index] * share + second[index] * (1 - share);
-    return [at(0), at(1), at(2)];
-  }
-  return hexChannels(token(name, mode));
-}
+const colour = (name: string, mode: "light" | "dark") => hexChannels(token(name, mode));
 
 function luminance(colour: Rgb) {
   const [r, g, b] = colour.map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
@@ -197,60 +187,45 @@ function contrast(foreground: Rgb, background: Rgb) {
   return (lighter! + 0.05) / (darker! + 0.05);
 }
 
-const surfaces = ["--bg-canvas", "--bg-surface", "--bg-surface-2", "--bg-elevated", "--bg-hover"];
+const surfaces = [
+  "--bg-window",
+  "--bg-window-hover",
+  "--bg-sheet",
+  "--bg-fill",
+  "--bg-fill-strong",
+  "--bg-float",
+];
+const restingSurfaces = ["--bg-window", "--bg-sheet", "--bg-fill", "--bg-float"];
+const syntax = ["--syn-kw", "--syn-fn", "--syn-str", "--syn-type", "--syn-num"];
 const pairs: Array<readonly [foreground: string, background: string]> = [
-  ...["--text-primary", "--text-muted"].flatMap((text) =>
-    surfaces.map((surface) => [text, surface] as const),
+  ...["--text-primary", "--text-muted", "--text-subtle"].flatMap((text) =>
+    [...surfaces, "--user-msg-bg", "--status-appr-badge-bg"].map(
+      (surface) => [text, surface] as const,
+    ),
   ),
-  ["--text-muted", "--bg-active"],
-  ["--text-primary", "--user-msg-bg"],
-  ["--text-primary", "--status-appr-bg"],
-  ...["--bg-canvas", "--bg-surface", "--bg-elevated", "--accent-soft"].map(
-    (surface) => ["--accent", surface] as const,
+  ...[...restingSurfaces, "--accent-soft"].map((surface) => ["--accent", surface] as const),
+  ...[...restingSurfaces, "--status-appr-badge-bg"].map(
+    (surface) => ["--status-appr-badge-fg", surface] as const,
   ),
-  ["--status-appr-badge-fg", "--status-appr-badge-bg"],
   ...["--status-working", "--status-done", "--status-error"].flatMap((status) =>
-    ["--bg-canvas", "--bg-surface"].map((surface) => [status, surface] as const),
+    restingSurfaces.map((surface) => [status, surface] as const),
   ),
   ["--diff-hunk-fg", "--diff-hunk-bg"],
-  ...[
-    "--diff-add-fg",
-    "--diff-del-fg",
-    "--syn-kw",
-    "--syn-fn",
-    "--syn-str",
-    "--syn-type",
-    "--syn-num",
-    "--text-primary",
-    "--text-muted",
-  ].flatMap((text) => ["--diff-add-bg", "--diff-del-bg"].map((line) => [text, line] as const)),
-  ...["--syn-kw", "--syn-fn", "--syn-str", "--syn-type", "--syn-num"].flatMap((syntax) =>
-    ["--bg-canvas", "--bg-surface", "--bg-elevated"].map((surface) => [syntax, surface] as const),
+  ...["--diff-add-fg", "--diff-del-fg", ...syntax, "--text-primary", "--text-muted"].flatMap(
+    (text) => ["--diff-add-bg", "--diff-del-bg"].map((line) => [text, line] as const),
   ),
-  ...[
-    "--bg-canvas",
-    "--bg-surface",
-    "--bg-surface-2",
-    "--bg-elevated",
-    "--bg-hover",
-    "--bg-active",
-    "--user-msg-bg",
-    "--accent-soft",
-    "--diff-add-bg",
-    "--diff-del-bg",
-    "--diff-hunk-bg",
-  ].map((background) => ["--text-subtle", background] as const),
+  ...syntax.flatMap((text) =>
+    ["--bg-sheet", "--bg-fill", "--bg-float"].map((surface) => [text, surface] as const),
+  ),
+  ...["--accent-soft", "--diff-add-bg", "--diff-del-bg", "--diff-hunk-bg"].map(
+    (background) => ["--text-subtle", background] as const,
+  ),
   ...["--accent", "--accent-hover", "--status-error"].map((fill) => ["--accent-fg", fill] as const),
-  ["--btn-primary-fg", "--btn-primary-bg"],
-  ["--btn-primary-fg", "--btn-primary-bg-hover"],
 ];
 
 /** Icons, such as a row's state icon and unread dot, need 3:1 on the surfaces rows sit on. */
 const iconPairs = ["--accent", "--status-working", "--status-done", "--status-error"].flatMap(
-  (icon) =>
-    ["--bg-surface", "--bg-surface-2", "--bg-hover", "--bg-active"].map(
-      (surface) => [icon, surface] as const,
-    ),
+  (icon) => surfaces.map((surface) => [icon, surface] as const),
 );
 
 /** The switch's thumb against its track, off and on, needs 3:1 like an icon. */
@@ -265,17 +240,6 @@ describe("contrast", () => {
   test("WCAG contrast is computed correctly", () => {
     expect(contrast(hexChannels("#000000"), hexChannels("#ffffff"))).toBeCloseTo(21, 5);
     expect(contrast(hexChannels("#777777"), hexChannels("#ffffff"))).toBeCloseTo(4.48, 2);
-  });
-
-  test("the primary button's hover fill is mixed from its two tokens", () => {
-    const expected = {
-      light: [0.86 * 0x1d + 0.14 * 0x11, 0.86 * 0x5b + 0.14 * 0x13, 0.86 * 0xd6 + 0.14 * 0x18],
-      dark: [0.86 * 0x3b + 0.14 * 0xec, 0.86 * 0x82 + 0.14 * 0xef, 0.86 * 0xf6 + 0.14 * 0xf4],
-    };
-    for (const mode of ["light", "dark"] as const) {
-      const bytes = colour("--btn-primary-bg-hover", mode).map((channel) => channel * 255);
-      bytes.forEach((byte, index) => expect(byte).toBeCloseTo(expected[mode][index]!, 6));
-    }
   });
 
   test("primary, muted and subtle text read as three levels in both modes", () => {
@@ -298,7 +262,7 @@ describe("contrast", () => {
     test.each(projectTiles)(`${mode}: the letter on %s reads, and the tile stands out`, (tile) => {
       const fill = colour(tile, mode);
       expect(contrast(colour("--project-fg", mode), fill)).toBeGreaterThanOrEqual(4.5);
-      for (const ground of ["--bg-surface", "--bg-active", "--bg-hover", "--bg-canvas"])
+      for (const ground of [...restingSurfaces, "--bg-window-hover"])
         expect(contrast(fill, colour(ground, mode))).toBeGreaterThanOrEqual(3);
     });
 

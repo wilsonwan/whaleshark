@@ -1,5 +1,5 @@
 import { Lightbulb, Clock } from "lucide-react";
-import { Markdown } from "../markdown/Markdown";
+import { Markdown } from "../markdown";
 import { DisclosureButton, useDisclosure } from "./Disclosure";
 import type { Thinking } from "./model";
 
@@ -22,7 +22,7 @@ export function ThinkingLine({ item, expanded = false }: { item: Thinking; expan
       <span className="text-muted">{name}</span>
     </>
   );
-  const rowClass = "flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-1.5 text-ui";
+  const rowClass = "flex h-7 w-full min-w-0 items-center gap-2 rounded-row px-1.5 text-ui";
 
   return (
     <article className="-mx-1.5 min-w-0">

@@ -53,11 +53,13 @@ class ComposerRulesTest {
     }
 
     @Test
-    fun holdsThirtyTwoDraftsAcrossMachinesEvictingTheOldestEdit() {
+    fun holdsAHundredDraftsAcrossMachinesEvictingTheOldestEdit() {
         val drafts = Drafts()
-        val keys = (0..32).map { DraftKey("machine-${it % 2}", "s${it/2}") }
-        keys.take(32).forEachIndexed { i, key -> drafts[key] = Draft("draft $i") }
-        keys.take(32).forEachIndexed { i, key -> assertEquals("draft $i", drafts[key].text) }
+        val keys = (0..MOST_DRAFTS).map { DraftKey("machine-${it % 2}", "s${it/2}") }
+        keys.take(MOST_DRAFTS).forEachIndexed { i, key -> drafts[key] = Draft("draft $i") }
+        keys.take(MOST_DRAFTS).forEachIndexed { i, key ->
+            assertEquals("draft $i", drafts[key].text)
+        }
         drafts[keys[0]] = Draft("edited")
         drafts[keys.last()] = Draft("latest")
         assertEquals("", drafts[keys[1]].text)
@@ -688,7 +690,7 @@ class ComposerRulesTest {
     }
 
     @Test
-    fun aPausedQuestionForgetsItsDraftOnDisconnectOrReplacement() = runTest {
+    fun aPausedQuestionKeepsItsDraftOverADisconnectButNotAReplacement() = runTest {
         open()
         machine.play("s", Turn.QUESTION)
         testScheduler.runCurrent()
@@ -702,7 +704,7 @@ class ComposerRulesTest {
         machine.connect()
         owner.selected.value = "s"
         testScheduler.runCurrent()
-        assertTrue(request.responses.single().written.empty)
+        assertEquals("unsent", request.responses.single().written.text)
         val previous = request
         pause()
         machine.play("s", Turn.QUESTION)

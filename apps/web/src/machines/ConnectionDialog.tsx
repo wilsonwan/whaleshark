@@ -1,5 +1,6 @@
 import { useId, useRef, useLayoutEffect, useState } from "react";
-import { useDesktop } from "../connection/ServerSetup";
+import { useDesktop } from "../connection";
+import { GuideLink } from "../help";
 import { focusWhenUncovered } from "../shell/overlays";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
@@ -143,6 +144,7 @@ export function ConnectionDialog({
           setDraft((current) => ({ ...current, connectAtStart: checked }))
         }
       />
+      <GuideLink page="docs/connect-a-computer.md">How to connect a computer</GuideLink>
     </form>
   );
   const submit = (

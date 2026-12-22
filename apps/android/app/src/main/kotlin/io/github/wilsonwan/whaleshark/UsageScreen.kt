@@ -9,12 +9,12 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +45,7 @@ import io.github.wilsonwan.whaleshark.theme.ColorToken
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import io.github.wilsonwan.whaleshark.theme.pageTitle
 import java.math.BigInteger
 import java.time.Instant
 import java.time.ZoneId
@@ -120,41 +121,39 @@ internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSou
                     onClick = refresh,
                 ),
             ),
-    ) {
-        Segments(
-            UsageMetric.entries.map { Segment(it.label, "usage-${it.name.lowercase()}") },
-            state.metric.ordinal,
-            Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp),
-        ) {
-            state.choose(UsageMetric.entries[it])
-        }
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val split = maxWidth >= 640.dp
-            PullToRefreshBox(
-                isRefreshing = pulled && state.loading,
-                onRefresh = {
-                    pulled = true
-                    refresh()
-                },
-                modifier = Modifier.fillMaxSize(),
+        refresh =
+            Refresh(pulled && state.loading) {
+                pulled = true
+                refresh()
+            },
+        switch = {
+            Segments(
+                UsageMetric.entries.map { Segment(it.label, "usage-${it.name.lowercase()}") },
+                state.metric.ordinal,
+                Modifier.padding(switchRoom()),
             ) {
-                if (state.metric == UsageMetric.LIMITS) Limits(state, shown, split)
-                else if (split)
-                    Row(Modifier.fillMaxSize()) {
-                        UsageList(Modifier.weight(1f), "usage-main") { overview(state, shown) }
-                        UsageList(Modifier.weight(1f), "usage-details") { details(state, shown) }
-                    }
-                else
-                    UsageList(Modifier.fillMaxSize(), "usage-main") {
-                        overview(state, shown)
-                        details(state, shown)
-                    }
+                state.choose(UsageMetric.entries[it])
             }
+        },
+    ) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val split = maxWidth >= 600.dp
+            if (state.metric == UsageMetric.LIMITS) Limits(state, shown, split)
+            else if (split)
+                Row(Modifier.fillMaxSize()) {
+                    UsageList(Modifier.weight(1f), "usage-main") { overview(state, shown) }
+                    UsageList(Modifier.weight(1f), "usage-details") { details(state, shown, true) }
+                }
+            else
+                UsageList(Modifier.fillMaxSize(), "usage-main") {
+                    overview(state, shown)
+                    details(state, shown, false)
+                }
             if (state.loading && !pulled)
                 LinearProgressIndicator(
                     Modifier.align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
+                        .padding(horizontal = 16.dp)
                         .testTag("usage-reading")
                         .semantics { contentDescription = "Reading usage" }
                 )
@@ -167,20 +166,41 @@ internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSou
 private fun UsageList(modifier: Modifier, tag: String, content: LazyListScope.() -> Unit) =
     LazyColumn(
         modifier.testTag(tag),
-        contentPadding = PaddingValues(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp),
         content = content,
     )
 
+private val sectionSide = 22.dp
+
+/** A part of the page, with a thin line above it unless it is the [first]. */
 @Composable
-private fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
-    Surface(
-        modifier.fillMaxWidth(),
-        MaterialTheme.shapes.large,
-        MaterialTheme.colorScheme.surfaceContainer,
-    ) {
-        Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp), content = content)
+private fun Section(
+    modifier: Modifier = Modifier,
+    first: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(modifier.fillMaxWidth()) {
+        if (!first) HorizontalDivider(Modifier.padding(horizontal = 8.dp))
+        Column(
+            Modifier.padding(horizontal = sectionSide, vertical = 16.dp),
+            Arrangement.spacedBy(8.dp),
+            content = content,
+        )
     }
+}
+
+private fun LazyListScope.note(content: @Composable () -> Unit) = item {
+    Box(Modifier.padding(horizontal = sectionSide, vertical = 6.dp)) { content() }
+}
+
+@Composable
+private fun Muted(text: String, modifier: Modifier = Modifier) =
+    Text(
+        text,
+        modifier,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodyMedium,
+    )
 
 @Composable
 private fun Small(text: String, modifier: Modifier = Modifier, color: Color? = null) =
@@ -193,7 +213,7 @@ private fun Small(text: String, modifier: Modifier = Modifier, color: Color? = n
 
 @Composable
 private fun CardTitle(text: String) =
-    Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+    Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
 
 private fun numbersFrom(at: Long, now: Long): String {
     val zone = ZoneId.systemDefault()
@@ -223,13 +243,13 @@ private fun LazyListScope.status(
     none: String,
 ) {
     for (one in shown) {
-        one.trouble(state.now())?.let { item { MessageLine(it) } }
+        one.trouble(state.now())?.let { note { MessageLine(it) } }
         if ((one.answer as? UsageAnswer.Report)?.cut == true)
-            item { MessageLine("${one.source.name} · Breakdown truncated") }
+            note { MessageLine("${one.source.name} · Breakdown truncated") }
         if (!empty && one.connection == null && one.answer == null)
-            item { Small("${one.source.name} · Not connected") }
+            note { Small("${one.source.name} · Not connected") }
         if (!empty && one.waiting && one.scanning)
-            item { Small("${one.source.name} · Reading history…") }
+            note { Small("${one.source.name} · Reading history…") }
     }
     val words =
         when {
@@ -240,7 +260,7 @@ private fun LazyListScope.status(
             shown.none { it.connection != null } -> "Not connected"
             else -> null
         }
-    if (words != null) item { Small(words, Modifier.testTag("usage-status")) }
+    if (words != null) note { Small(words, Modifier.testTag("usage-status")) }
 }
 
 private val List<UsageShown>.reports
@@ -251,6 +271,7 @@ private fun LazyListScope.overview(state: UsageState, shown: List<UsageShown>) {
         Segments(
             usageRanges.map { Segment(rangeLabel(it), "usage-range-$it") },
             usageRanges.indexOf(state.days),
+            Modifier.padding(horizontal = 16.dp),
             quiet = true,
         ) {
             state.chooseDays(usageRanges[it])
@@ -262,11 +283,11 @@ private fun LazyListScope.overview(state: UsageState, shown: List<UsageShown>) {
     if (used) item { Headline(state, reports) }
 }
 
-private fun LazyListScope.details(state: UsageState, shown: List<UsageShown>) {
+private fun LazyListScope.details(state: UsageState, shown: List<UsageShown>, first: Boolean) {
     val reports = shown.reports.map { it.report }
     if (reports.none { it.totals.turns > 0 }) return
     val total = combine(reports.map { it.totals }) ?: return
-    item { Totals(total) }
+    item { Totals(total, first) }
     item { TokenMix(total) }
     breakdown(state, reports)
 }
@@ -297,19 +318,18 @@ private fun Headline(state: UsageState, answers: List<UsageAnswer.Report>) {
     val hourly = state.days == 1
     val sessions =
         reports.takeIf { all -> all.all { it.sessions != null } }?.sumOf { it.sessions!! }
-    Card(Modifier.testTag("usage-headline")) {
-        Small(
+    Section(Modifier.testTag("usage-headline"), first = true) {
+        Muted(
             headline(total, tokens) + if (day == null) "" else ", " + dayLabel(buckets[day], hourly)
         )
         Text(
             if (day == null) amount(total, tokens)
             else format(lines.sumOf { it.second[day] }, tokens),
             Modifier.testTag("usage-total"),
-            fontSize = 28.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = pageTitle.copy(fontSize = 36.sp, lineHeight = 42.sp),
         )
         if (day == null && sessions != null)
-            Small("%,d".format(sessions) + if (sessions == 1L) " session" else " sessions")
+            Muted("%,d".format(sessions) + if (sessions == 1L) " session" else " sessions")
         if (lines.isNotEmpty()) {
             Chart(lines, buckets, tokens, day, hourly) {
                 state.day = if (it == day) null else buckets[it]
@@ -328,22 +348,24 @@ private fun Headline(state: UsageState, answers: List<UsageAnswer.Report>) {
     }
 }
 
+private val swatch = RoundedCornerShape(4.dp)
+
 @Composable
 private fun AgentAmount(agent: String, value: String) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 32.dp).semantics(mergeDescendants = true) {},
+        Modifier.fillMaxWidth().heightIn(min = 38.dp).semantics(mergeDescendants = true) {},
         Arrangement.spacedBy(8.dp),
         Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(8.dp).background(agentColor(agent), CircleShape))
-        AgentIcon(agent, size = 18.dp)
+        Box(Modifier.size(10.dp).background(agentColor(agent), swatch))
+        AgentIcon(agent, size = 20.dp)
         Text(
             usageAgentName(agent),
             Modifier.weight(1f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(value)
+        Text(value, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -450,7 +472,7 @@ private fun Chart(
 }
 
 @Composable
-private fun Totals(total: UsageFigures) {
+private fun Totals(total: UsageFigures, first: Boolean) {
     val savings = total.cacheSavingsMicros
     val figures =
         listOf(
@@ -460,13 +482,17 @@ private fun Totals(total: UsageFigures) {
             "Cached input" to compact(total.cacheRead),
             "Total tokens processed" to compact(total.tokens),
         )
-    Card(Modifier.testTag("usage-totals").semantics { contentDescription = "Totals" }) {
+    Section(Modifier.testTag("usage-totals").semantics { contentDescription = "Totals" }, first) {
         for (pair in figures.chunked(2)) Row(Modifier.fillMaxWidth()) {
             for ((label, value) in pair) Column(
                 Modifier.weight(1f).padding(vertical = 4.dp).semantics(mergeDescendants = true) {}
             ) {
-                Small(label)
-                Text(value, fontWeight = FontWeight.SemiBold)
+                Muted(label)
+                Text(
+                    value,
+                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.titleLarge,
+                )
             }
             if (pair.size == 1) Spacer(Modifier.weight(1f))
         }
@@ -482,7 +508,7 @@ private fun TokenMix(total: UsageFigures) {
         else (it.pick(total) * BigInteger.valueOf(10_000) / size).toDouble() / 100
     }
     val track = MaterialTheme.colorScheme.surfaceContainerHighest
-    Card(Modifier.testTag("usage-mix")) {
+    Section(Modifier.testTag("usage-mix")) {
         CardTitle("Token mix")
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(20.dp), Alignment.CenterVertically) {
             Box(
@@ -530,9 +556,9 @@ private fun TokenMix(total: UsageFigures) {
                         Arrangement.spacedBy(8.dp),
                         Alignment.CenterVertically,
                     ) {
-                        Box(Modifier.size(8.dp).background(palette[part.color], CircleShape))
+                        Box(Modifier.size(10.dp).background(palette[part.color], swatch))
                         Text(part.label, Modifier.weight(1f))
-                        Text("%.1f%%".format(parts[i]))
+                        Text("%.1f%%".format(parts[i]), fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -570,7 +596,7 @@ private fun Breakdown(state: UsageState, reports: List<UsageReport>) {
     val agents = reports.flatMap { report -> report.trend.orEmpty().map { it.agent } }.distinct()
     var choosing by remember { mutableStateOf(false) }
     val groups = listOf("Model", "Project", "Session")
-    Card(Modifier.testTag("usage-breakdown")) {
+    Section(Modifier.testTag("usage-breakdown")) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { CardTitle("Breakdown") }
             Box {
@@ -579,6 +605,7 @@ private fun Breakdown(state: UsageState, reports: List<UsageReport>) {
                     "usage-by",
                     label = "Breakdown by ${groups[state.by.ordinal]}",
                     opens = true,
+                    filled = true,
                 ) {
                     choosing = true
                 }
@@ -615,7 +642,7 @@ private fun Breakdown(state: UsageState, reports: List<UsageReport>) {
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(amount(row.figures, tokens))
+                    Text(amount(row.figures, tokens), fontWeight = FontWeight.Medium)
                 }
                 Track(share, color)
             }
@@ -629,7 +656,7 @@ private fun Breakdown(state: UsageState, reports: List<UsageReport>) {
 private fun Track(share: Float, color: Color) {
     Box(
         Modifier.fillMaxWidth()
-            .height(6.dp)
+            .height(8.dp)
             .background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape)
     ) {
         Box(Modifier.fillMaxWidth(share).fillMaxHeight().background(color, CircleShape))
@@ -656,9 +683,10 @@ private fun Limits(state: UsageState, shown: List<UsageShown>, split: Boolean) {
             if (unread) reading else "No plan limits reported",
         )
         val rows = if (split) plans.chunked(2) else plans.map { listOf(it) }
-        items(rows, key = { row -> row.joinToString { it.key } }) { row ->
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), Arrangement.spacedBy(12.dp)) {
-                for (plan in row) PlanCard(plan, now, Modifier.weight(1f).fillMaxHeight())
+        itemsIndexed(rows, { _, row -> row.joinToString { it.key } }) { index, row ->
+            if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 8.dp))
+            Row(Modifier.fillMaxWidth()) {
+                for (plan in row) PlanPart(plan, now, Modifier.weight(1f))
                 if (row.size == 1 && split) Spacer(Modifier.weight(1f))
             }
         }
@@ -666,24 +694,27 @@ private fun Limits(state: UsageState, shown: List<UsageShown>, split: Boolean) {
 }
 
 @Composable
-private fun PlanCard(plan: Plan, now: Long, modifier: Modifier) {
+private fun PlanPart(plan: Plan, now: Long, modifier: Modifier) {
     val colors = LocalWhalesharkColors.current
-    Card(modifier.testTag("usage-plan-${plan.agent}")) {
+    Section(modifier.testTag("usage-plan-${plan.agent}"), first = true) {
         Row(
-            Modifier.semantics(mergeDescendants = true) {},
-            Arrangement.spacedBy(8.dp),
+            Modifier.padding(bottom = 6.dp).semantics(mergeDescendants = true) {},
+            Arrangement.spacedBy(10.dp),
             Alignment.CenterVertically,
         ) {
             AgentIcon(plan.agent)
-            Text(usageAgentName(plan.agent), fontWeight = FontWeight.SemiBold)
-            planName(plan.agent, plan.limits.plan)?.let { Small(it) }
+            Text(usageAgentName(plan.agent), style = MaterialTheme.typography.titleMedium)
+            planName(plan.agent, plan.limits.plan)?.let { Muted(it) }
         }
         for (window in plan.limits.windows) {
             val left = window.percentUsed?.let { Math.round((100 - it) * 10) / 10.0 }
             val resets = window.resetsAt?.takeIf { it > now }
+            val low = left != null && left < 15
             Column(
-                Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
-                Arrangement.spacedBy(6.dp),
+                Modifier.fillMaxWidth().padding(bottom = 10.dp).semantics(
+                    mergeDescendants = true
+                ) {},
+                Arrangement.spacedBy(5.dp),
             ) {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -691,26 +722,32 @@ private fun PlanCard(plan: Plan, now: Long, modifier: Modifier) {
                     Alignment.CenterVertically,
                 ) {
                     Text(windowName(plan.agent, window), Modifier.weight(1f))
-                    resets?.let { Small("Resets in " + timeLeft(it - now)) }
                     left?.let {
                         Text(
                             (if (it == Math.floor(it)) it.toLong().toString() else it.toString()) +
                                 "% left",
                             color =
-                                if (it < 15) colors[ColorTokens.statusApprBadgeFg]
+                                if (low) colors[ColorTokens.statusApprBadgeFg]
                                 else Color.Unspecified,
+                            fontWeight = FontWeight.Medium,
                         )
                     }
                 }
-                left?.let { Track((it / 100).toFloat(), agentColor(plan.agent)) }
+                left?.let {
+                    Track(
+                        (it / 100).toFloat(),
+                        if (low) colors[ColorTokens.highlightIcon] else agentColor(plan.agent),
+                    )
+                }
+                resets?.let { Muted("Resets in " + timeLeft(it - now)) }
             }
         }
         val resets = resets(plan, now)
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-            Small(plan.names.joinToString(", "), Modifier.weight(1f))
+            Muted(plan.names.joinToString(", "), Modifier.weight(1f))
             when {
-                !plan.current -> Small("Previous reading")
-                resets.isNotEmpty() -> Small(resets.joinToString(" · "))
+                !plan.current -> Muted("Previous reading")
+                resets.isNotEmpty() -> Muted(resets.joinToString(" · "))
             }
         }
     }

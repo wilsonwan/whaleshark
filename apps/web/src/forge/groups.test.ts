@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import type { Project } from "../sessions/model";
+import type { Project } from "../sessions";
 import { groupRows, type People } from "./groups";
 import type { Row } from "./navigation";
 

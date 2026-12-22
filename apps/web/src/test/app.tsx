@@ -1,11 +1,10 @@
 import { render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { onTestFinished, vi } from "vite-plus/test";
-import { chooseTerminalSource } from "../terminals/choose";
+import { chooseTerminalSource, type TerminalSource } from "../terminals";
 import { createMockTerminalSource } from "../terminals/mock-source";
-import type { TerminalSource } from "../terminals/source";
 import { createMockFilesSource } from "../files/mock-source";
-import type { FilesSource } from "../files/source";
+import type { FilesSource } from "../files";
 import type { Workspace } from "../machines/workspace";
 import { App } from "../App";
 import type { Desktop, DesktopWindow } from "../desktop/desktop";
@@ -14,14 +13,14 @@ import { DictationProvider, type DictationSource } from "../dictation/source";
 import { createMockGitSource } from "../git/mock-source";
 import type { GitSource } from "../git/source";
 import { resetHistory } from "../history/history";
-import { finishGettingStarted } from "../start/progress";
+import { finishGettingStarted } from "../start";
 import { initLayout } from "../layout/layout";
 import { resetNewSession } from "../new-session/memory";
-import type { SessionSource } from "../sessions/data";
+import type { SessionSource } from "../sessions";
 import { createMockSource } from "../sessions/mock";
 import { chooseScope } from "../settings/scope";
 import { resetOverlays } from "../shell/overlays";
-import { initAppearance } from "../theme/appearance";
+import { initAppearance } from "../theme";
 
 export const newSessionView = () => document.querySelector('[data-view="new-session"]');
 

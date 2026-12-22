@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { mkdirSync, symlinkSync, mkdtempSync, truncateSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,15 +32,12 @@ test("the starting model uses Pi's levels, others use their own definitions", ()
     { ...model, id: "z", reasoning: false },
     { ...model, id: "w" },
   ];
-  const models = piModels(rows, state, [
-    "",
-    "off",
-    "off",
-    "hi gh",
-    "high",
-    "-flag",
-    "a".repeat(33),
-  ]);
+  const models = piModels(
+    rows,
+    state,
+    ["", "off", "off", "hi gh", "high", "-flag", "a".repeat(33)],
+    plainText,
+  );
   expect(models).toHaveLength(4);
   expect(models[0]).toEqual({
     id: "p/x/y",
@@ -63,7 +61,7 @@ test("the starting model uses Pi's levels, others use their own definitions", ()
     [false, "off"],
     [false, null],
   ]);
-  expect(piModels([model], state, ["low"])[0]?.defaultThinkingLevel).toBeNull();
+  expect(piModels([model], state, ["low"], plainText)[0]?.defaultThinkingLevel).toBeNull();
 });
 
 test("full model and command lists fit their frames and preserve the first valid unique commands", () => {
@@ -73,7 +71,7 @@ test("full model and command lists fit their frames and preserve the first valid
     id: String(i).padStart(98, "a"),
     name: "🐋".repeat(201),
   }));
-  const models = piModels(rows, { model: rows[0] }, levels);
+  const models = piModels(rows, { model: rows[0] }, levels, plainText);
   expect(models[0]?.thinkingLevels.map((l) => l.id)).toEqual(levels.slice(0, 10));
   expect(models[0]?.name).toBe("🐋".repeat(199) + "…");
   expect(agentsModelsResultSchema.parse({ models }).models).toHaveLength(100);
@@ -92,6 +90,7 @@ test("full model and command lists fit their frames and preserve the first valid
       entries[0],
       ...entries,
     ],
+    plainText,
     () => {},
   )?.commands;
   expect(sessionsCommandsResultSchema.parse({ commands, known: true }).commands).toHaveLength(500);
@@ -101,7 +100,7 @@ test("full model and command lists fit their frames and preserve the first valid
     hint: null,
   });
   expect(jsonBytes({ commands })).toBeLessThan(4 * 1024 * 1024);
-  expect(piCommands(null, () => {})).toBeUndefined();
+  expect(piCommands(null, plainText, () => {})).toBeUndefined();
 });
 
 test("image data, file paths and escaped text fit exactly at 16 MiB, one more byte fails", () => {

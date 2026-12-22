@@ -21,9 +21,9 @@ const sessionRowLabel = new RegExp(
   `^(.+), ${smokeSessionName}, ${smokeAgentName}, (${sessionStates.join("|")})(?:, working in the background: pnpm build in the background)?(, unread)?(, pinned)?$`,
 );
 
-const expectedCanvas = {
-  light: "rgb(255, 255, 255)",
-  dark: "rgb(16, 18, 22)",
+const expectedWindow = {
+  light: "rgb(235, 238, 244)",
+  dark: "rgb(9, 11, 15)",
 } as const;
 
 const bundledFonts = ["Geist Variable", "Geist Mono Variable"] as const;
@@ -724,14 +724,16 @@ function choiceIn(popup: ParentNode, label: string): HTMLButtonElement | null {
 
 async function chooseMode(view: View, label: string) {
   const picker = await openPopup(() => agentPicker(document, view), agentPickerLabel);
-  const mode = () =>
-    picker.querySelector<HTMLButtonElement>('button[aria-label="Permission mode"]:enabled');
-  const modes = await openPopup(mode, "Permissions");
-  await until(() => choiceIn(modes, label) !== null, `the permission mode ${label}`);
-  choiceIn(modes, label)!.click();
+  const choice = () =>
+    picker.querySelector<HTMLButtonElement>(
+      `[aria-label="Permission mode"] button[aria-label^="${label}:"]:not([aria-disabled])`,
+    );
+  const shown = () => picker.querySelector("[data-permission-mode]")?.textContent;
+  await until(() => choice() !== null, `the permission mode ${label}`);
+  choice()!.click();
   await until(
-    () => mode()?.title === label && agentPicker(document, view) !== null,
-    () => `the permission mode to be ${label}, not "${mode()?.title}"`,
+    () => shown() === label && agentPicker(document, view) !== null,
+    () => `the permission mode to be ${label}, not "${shown()}"`,
   );
   await closePopup(agentPickerLabel);
 }
@@ -754,7 +756,7 @@ async function chooseModel(view: View, model: string, level: string) {
     await moved;
   }
   await until(
-    () => agentPickerText(document, view)?.endsWith(`${model} ${level}`) === true,
+    () => `${agentPickerText(document, view)},`.includes(`${model} ${level},`),
     () => `the picker to show ${model} ${level}, not "${agentPickerText(document, view)}"`,
   );
   await closePopup(agentPickerLabel);
@@ -1465,9 +1467,9 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
       () => matchMedia(`(prefers-color-scheme: ${scheme})`).matches,
       `the system scheme to become ${scheme}`,
     );
-    const canvas = getComputedStyle(document.documentElement).backgroundColor;
-    if (canvas !== expectedCanvas[scheme]) {
-      throw new Error(`In ${scheme}, the canvas is ${canvas}, not ${expectedCanvas[scheme]}`);
+    const shown = getComputedStyle(document.documentElement).backgroundColor;
+    if (shown !== expectedWindow[scheme]) {
+      throw new Error(`In ${scheme}, the window is ${shown}, not ${expectedWindow[scheme]}`);
     }
   }
   if (clientVersion !== undefined) {

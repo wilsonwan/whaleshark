@@ -5,11 +5,12 @@ import {
   type ConnectionStatus,
   type SessionSource,
   type SourceState,
-} from "../sessions/data";
+  orders,
+  type Session,
+  openSession,
+  families,
+} from "../sessions";
 import { ready } from "../sessions/merged-source";
-import { orders, type Session } from "../sessions/model";
-import { openSession } from "../sessions/open";
-import { families } from "../sessions/subagents";
 
 export function waitingSessions(state: SourceState | undefined, connection: ConnectionStatus) {
   if (!state) return [];

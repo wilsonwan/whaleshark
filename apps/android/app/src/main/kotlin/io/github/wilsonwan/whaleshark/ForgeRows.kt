@@ -2,7 +2,6 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -10,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -25,10 +23,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.wilsonwan.whaleshark.protocol.ForgeDetail
 import io.github.wilsonwan.whaleshark.protocol.ForgeIssue
 import io.github.wilsonwan.whaleshark.protocol.ForgePull
@@ -71,22 +72,41 @@ private fun openOrClosed(state: String) =
     if (state == "open") ForgeState(LineIcons.circleDot, "Open", ColorTokens.githubOpen)
     else ForgeState(LineIcons.circleCheck, "Closed", ColorTokens.githubMerged)
 
-/** The mark at the start of a row and the state at the end of its second line. */
-private fun ForgeRow.marks(): Pair<ForgeState, ForgeState?> =
+/** What the state of a row asks for or tells, or null for one that is over or only open. */
+private fun ForgeRow.news(): ForgeState? =
     when (this) {
-        is ForgePull -> {
-            val kind =
-                when (state) {
-                    "merged" -> ForgeState(LineIcons.gitMerge, "", ColorTokens.githubMerged)
-                    "closed" -> ForgeState(LineIcons.gitPullRequest, "", ColorTokens.githubClosed)
-                    "draft" -> ForgeState(LineIcons.gitPullRequest, "", null)
-                    else -> ForgeState(LineIcons.gitPullRequest, "", ColorTokens.githubOpen)
-                }
-            kind to forgeState()
-        }
-        is ForgeIssue -> openOrClosed(state).let { it to it.takeIf { state != "open" } }
-        is ForgeDetail -> openOrClosed(state).let { it to it.takeIf { state != "open" } }
-        is ForgeRun -> forgeState() to forgeState()
+        is ForgePull ->
+            forgeState().takeIf { (state == "open" || state == "draft") && it.words != "Open" }
+        is ForgeRun -> forgeState()
+        is ForgeIssue,
+        is ForgeDetail -> null
+    }
+
+private fun ForgeRow.kindIcon() =
+    when (this) {
+        is ForgePull ->
+            when (state) {
+                "merged" -> LineIcons.gitMerge
+                "closed" -> LineIcons.gitPullRequestClosed
+                else -> LineIcons.gitPullRequest
+            }
+        is ForgeIssue -> openOrClosed(state).icon
+        is ForgeDetail -> openOrClosed(state).icon
+        is ForgeRun -> forgeState().icon
+    }
+
+private fun ForgeRow.kind(): ForgeState =
+    when (this) {
+        is ForgePull ->
+            when (state) {
+                "merged" -> ForgeState(LineIcons.gitMerge, "", ColorTokens.githubMerged)
+                "closed" -> ForgeState(LineIcons.gitPullRequest, "", ColorTokens.githubClosed)
+                "draft" -> ForgeState(LineIcons.gitPullRequest, "", null)
+                else -> ForgeState(LineIcons.gitPullRequest, "", ColorTokens.githubOpen)
+            }
+        is ForgeIssue -> openOrClosed(state)
+        is ForgeDetail -> openOrClosed(state)
+        is ForgeRun -> forgeState()
     }
 
 internal fun ForgeRow.rowTitle() = forgeLine(title)
@@ -110,92 +130,65 @@ private fun ForgeRow.facts(): List<String> =
 internal fun ForgeState.tint(): Color =
     color?.let { LocalWhalesharkColors.current[it] } ?: MaterialTheme.colorScheme.onSurfaceVariant
 
-/**
- * A row of a pull request, an issue or a run: what it is, its title, age and state. With [lead] the
- * row starts with it, as the project icon, and the kind mark moves to the second line.
- */
+/** The second line of a row: its state in the state's colour, its number, [project] and facts. */
 @Composable
-internal fun ForgeItem(
-    row: ForgeRow,
-    now: Long,
-    modifier: Modifier = Modifier,
-    lead: (@Composable () -> Unit)? = null,
-) {
-    val colors = MaterialTheme.colorScheme
-    val (kind, state) = row.marks()
-    Row(
-        modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-        Arrangement.spacedBy(if (lead == null) 14.dp else 13.dp),
-        if (lead == null) Alignment.Top else Alignment.CenterVertically,
-    ) {
-        if (lead != null) lead()
-        else
-            Box(Modifier.padding(top = 2.dp).size(24.dp), contentAlignment = Alignment.Center) {
-                Icon(kind.icon, contentDescription = null, Modifier.size(22.dp), tint = kind.tint())
+private fun ForgeRow.line(project: String): AnnotatedString {
+    val news = news()
+    val color = news?.tint() ?: Color.Unspecified
+    return remember(this, project, color) {
+        val facts = facts()
+        buildAnnotatedString {
+            if (news != null) {
+                withStyle(SpanStyle(color)) { append(news.words) }
+                append(" · ")
             }
-        Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
+            append(forgeLine((listOf(facts.first(), project) + facts.drop(1)).joinToString(" · ")))
+        }
+    }
+}
+
+/** A row of a pull request, an issue or a run: what it is, its title, age, state and project. */
+@Composable
+internal fun ForgeItem(row: ForgeRow, project: String, now: Long, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+        Arrangement.spacedBy(16.dp),
+        Alignment.CenterVertically,
+    ) {
+        Icon(
+            row.kindIcon(),
+            contentDescription = null,
+            Modifier.padding(start = 4.dp).size(20.dp),
+            tint = row.news()?.tint() ?: colors.onSurfaceVariant,
+        )
+        Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     remember(row) { row.rowTitle() },
                     Modifier.weight(1f),
                     inlineContent = marks,
-                    maxLines = 1,
+                    maxLines = rowLines(),
                     overflow = TextOverflow.Ellipsis,
-                    style =
-                        if (lead == null) MaterialTheme.typography.bodyLarge
-                        else MaterialTheme.typography.bodyLarge.copy(fontSize = 15.5.sp),
-                    fontWeight = if (lead == null) FontWeight.SemiBold else FontWeight.Medium,
+                    style = MaterialTheme.typography.bodyLarge,
                 )
                 Text(
                     ago(row.updatedAt, now),
-                    Modifier.padding(start = 10.dp),
+                    Modifier.padding(start = 12.dp),
                     color = colors.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            Row(
-                Modifier.fillMaxWidth(),
-                Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (lead != null)
-                    Icon(
-                        kind.icon,
-                        contentDescription = null,
-                        Modifier.size(15.dp),
-                        tint = kind.tint(),
-                    )
-                Text(
-                    remember(row) { row.rowFacts() },
-                    Modifier.weight(1f),
-                    inlineContent = marks,
-                    color = colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                if (state != null) StateWords(state)
-            }
+            Text(
+                row.line(project),
+                Modifier.testTag("forge-line"),
+                inlineContent = marks,
+                color = colors.onSurfaceVariant,
+                maxLines = rowLines(),
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
-    }
-}
-
-@Composable
-private fun StateWords(state: ForgeState) {
-    val tint = state.tint()
-    Row(
-        Modifier.widthIn(max = 200.dp).padding(start = 10.dp).testTag("forge-state"),
-        Arrangement.spacedBy(5.dp),
-        Alignment.CenterVertically,
-    ) {
-        Icon(state.icon, contentDescription = null, Modifier.size(16.dp), tint = tint)
-        Text(
-            state.words,
-            color = tint,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodyMedium,
-        )
     }
 }
 
@@ -279,7 +272,7 @@ private val ForgeRow.labelNames
 @Composable
 internal fun ForgeHeader(row: ForgeRow, now: Long, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    val (kind, _) = row.marks()
+    val kind = row.kind()
     Column(modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(

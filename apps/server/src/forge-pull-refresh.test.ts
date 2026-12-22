@@ -42,12 +42,12 @@ test("close and reopen bypass the interval, coalesce behind a draft refresh and 
       () =>
         expect(
           logs.filter(
-            (line) => line.startsWith("pullRequests.refresh") && line.includes("(force)"),
+            (line) => line.startsWith("pullRequests.refresh") && line.includes("(change)"),
           ),
         ).toHaveLength(count),
       { timeout: 10000 },
     );
-  const reads = () => gh.api().filter((c) => c.args[1] === path);
+  const reads = () => gh.items();
   const state = async () =>
     (await handlers["pullRequests.get"]({ session }, call)).pullRequest?.state;
   const close = () => handlers["forge.setPullRequestState"]({ ...params, state: "closed" }, call);
@@ -58,7 +58,7 @@ test("close and reopen bypass the interval, coalesce behind a draft refresh and 
     await refresh();
     gh.clock.advance(14999);
     await refresh();
-    expect(reads()).toHaveLength(0);
+    expect(reads()).toHaveLength(1);
     gh.answer(none, {
       ...script,
       UpdatePullRequest: [closed, opened, closed, opened, closed],
@@ -78,18 +78,18 @@ test("close and reopen bypass the interval, coalesce behind a draft refresh and 
     expect(await state()).toBe("open");
     const draft = await handlers["forge.setDraft"]({ ...params, draft: true }, call);
     expect(draft.pullRequest.state).toBe("draft");
-    await vi.waitFor(() => expect(reads()).toHaveLength(3), { timeout: 10000 });
+    await vi.waitFor(() => expect(reads()).toHaveLength(4), { timeout: 10000 });
     await close();
     await reopen();
-    expect(reads()).toHaveLength(3);
+    expect(reads()).toHaveLength(4);
     gh.release();
     await waitFor(4);
-    expect(reads()).toHaveLength(4);
+    expect(reads()).toHaveLength(5);
     expect(await state()).toBe("open");
     const success = await close();
     expect(success.pullRequest.state).toBe("closed");
     await waitFor(5);
-    expect(logs.some((line) => line.includes("(force) ended with forge_failed"))).toBe(true);
+    expect(logs.some((line) => line.includes("(change) ended with forge_failed"))).toBe(true);
     expect(await state()).toBe("open");
   } finally {
     gh.release();

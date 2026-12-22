@@ -3,7 +3,7 @@ import { machineOf } from "../composer/drafts";
 import { composerOf } from "../composer/focus";
 import { getLayout, toggleBottom } from "../layout/layout";
 import { openedSession } from "../sessions/current";
-import { useSource } from "../sessions/data";
+import { useSource } from "../sessions";
 import { overlayOpen } from "../shell/overlays";
 import type { Selection, TerminalList } from "./list";
 import { createMockTerminalSource } from "./mock-source";

@@ -7,6 +7,7 @@ import {
   encodeStreamControl,
   encodeStreamData,
   itemExamples,
+  hiddenKeyExamples,
   keyShapeExamples,
   maxAgentIdLength,
   maxAppTextLength,
@@ -26,6 +27,7 @@ import {
   machineIcons,
   maxDisplayNameLength,
   maxMachineIconLength,
+  maxAwakeProblemLength,
   maxMachineNameLength,
   maxModeIdLength,
   maxPathLength,
@@ -164,6 +166,7 @@ export const packageSource: ExportSource = {
     maxEntityIdLength,
     maxEpochLength,
     maxMachineIconLength,
+    maxAwakeProblemLength,
     maxDisplayNameLength,
     maxMachineNameLength,
     maxProjectNameLength,
@@ -309,6 +312,7 @@ export function exportText(source: ExportSource = packageSource): string {
       "https://example.test/?scope=a|b",
     ].map((address) => ({ address, valid: setupLinkSchema.safeParse(address).success })),
     keyShapes: keyShapeExamples,
+    hiddenKeys: hiddenKeyExamples,
   });
   const bytes = Buffer.byteLength(text);
   if (bytes > maxExportBytes) {

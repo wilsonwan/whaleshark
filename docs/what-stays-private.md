@@ -1,0 +1,45 @@
+# What stays private
+
+There is no Whaleshark account and no Whaleshark service in the middle. Your apps connect straight to
+your own computers.
+
+## What stays on your computers
+
+- Your sessions, projects and settings are kept on the computer with the server, in the folder
+  `~/.whaleshark`.
+- The text of a message you did not send stays on the device you wrote it on.
+- The apps reach another computer only over SSH, which encrypts what they send.
+- The private half of the phone's key stays on the phone.
+- Whaleshark collects no usage statistics and sends no crash reports.
+- Dictation with a **Local model** turns speech into text on the computer you choose. The sound goes
+  no further.
+
+## What goes to others
+
+- **The company behind the agent** gets what the agent sends it: your messages, and the code and
+  output that it reads. Its rules apply, not ours. Look them up before you use private code. Whaleshark can also ask it about your sign-in and your limits.
+- **Short texts**, such as the title of a session, are written by a model as well. The text goes to
+  the company of the session's agent, or to the one you choose as **Title writer**.
+- **Dictation**, if you choose **Cloud**, sends your recordings to the company you choose.
+- **GitHub** gets what you publish, and is asked about the pull requests of your projects, if you are
+  signed in there.
+- **Git** can contact the place your project comes from, for example before it makes a worktree.
+- **MCP servers and other tools** that you add get what the agent sends them.
+
+## What the apps download
+
+- Once a day, the app asks GitHub if there is a new version. GitHub sees your internet address. You
+  can turn this off in **Settings**, then **About**.
+- Speech models, voices, agents and the server are downloaded when you ask for them.
+
+## What agents can do
+
+An agent works as your user on the computer with the server. In **Full access** it can read and
+change everything your user can, also outside the project. Choose a
+[permission mode](agents.md#permission-modes) that fits, and give it a user without private files if
+you want more distance.
+
+## Problem reports
+
+The app sends no report by itself. A [report](when-something-does-not-work.md#report-a-problem) opens as
+a page on GitHub. It becomes public when you submit it.

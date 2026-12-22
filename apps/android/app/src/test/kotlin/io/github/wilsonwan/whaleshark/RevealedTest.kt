@@ -1,19 +1,15 @@
 package io.github.wilsonwan.whaleshark
 
-import java.io.File
 import org.junit.Assert.*
 import org.junit.Test
 
 class RevealedTest {
     @Test
     fun matchesTheProtocolAndLeavesOrdinaryTextAlone() {
-        val line =
-            File("../../../packages/protocol/README.md").readLines().single {
-                it.contains("each bidirectional control and zero-width character")
-            }
+        val rule = System.getProperty("whaleshark.hiddenCharacterRule")!!
         val characters =
             Regex("""U\+([0-9A-F]{4})(?: to U\+([0-9A-F]{4}))?""")
-                .findAll(line)
+                .findAll(rule)
                 .flatMap {
                     val first = it.groupValues[1].toInt(16)
                     val last = it.groupValues[2].toIntOrNull(16) ?: first

@@ -5,6 +5,9 @@ const [command, ...args] = argv.slice(2);
 if (command === "attach") {
   const { runAttach } = await import("./attach.ts");
   await runAttach(args);
+} else if (command === "pair") {
+  const { runPairCommand } = await import("./phones/pair-command.ts");
+  await runPairCommand(args);
 } else {
   const [
     { checkCacheMs },
@@ -18,6 +21,8 @@ if (command === "attach") {
     { maxProjects },
     { idleCloseMs, maxSessions },
     { firstTools },
+    { systemSleepBlock },
+    { accountPhones },
   ] = await Promise.all([
     import("./agent-checks.ts"),
     import("./agent-environment.ts"),
@@ -30,6 +35,8 @@ if (command === "attach") {
     import("./projects.ts"),
     import("./sessions.ts"),
     import("./tools/first-tools.ts"),
+    import("./awake/sleep-block.ts"),
+    import("./phones/account.ts"),
   ]);
   await runCli(argv.slice(2), {
     migrations,
@@ -44,6 +51,8 @@ if (command === "attach") {
         dictation: { list: modelList, program: () => ({ backend: "real" }) },
         serviceManager: true,
         tools: firstTools(),
+        sleepBlock: systemSleepBlock,
+        phones: accountPhones(parts),
       }),
     hostName: systemHostName,
   });

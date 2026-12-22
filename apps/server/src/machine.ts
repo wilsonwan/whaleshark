@@ -3,7 +3,13 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { hostname } from "node:os";
-import { maxMachineNameLength, type MachineEntity, type MachineIcon } from "@whaleshark/protocol";
+import type { DatabaseSync } from "node:sqlite";
+import {
+  maxMachineNameLength,
+  type AwakeProblem,
+  type MachineEntity,
+  type MachineIcon,
+} from "@whaleshark/protocol";
 import type { Directory } from "./directory.ts";
 import { quote } from "./log.ts";
 import { detectMachineIcon } from "./machine-icon.ts";
@@ -93,6 +99,11 @@ export function machineName(hostName: string): string {
   return characters.slice(0, maxMachineNameLength).join("").trimEnd();
 }
 
+/** The id the server keeps for life. A migration made it. */
+export function readServerId(db: DatabaseSync): string {
+  return db.prepare("SELECT id FROM server").get()!.id as string;
+}
+
 export interface MachineOptions {
   directory: Directory;
   /** Reads the host name. A read that throws gives no name. */
@@ -100,7 +111,7 @@ export interface MachineOptions {
   /** Called once, at start. One that throws finds nothing. */
   detectIcon?: () => MachineIcon | undefined;
   log: (line: string) => void;
-  /** The machine's id. A random one, made at start, unless a test gives its own. */
+  /** The id of the machine's entity. A random one, made at start, unless a test gives its own. */
   id?: string;
 }
 
@@ -116,6 +127,8 @@ export class Machine {
   #icon: MachineIcon | "" = "";
   #detectedIcon: MachineIcon | undefined;
   #archivedSessions: number | undefined;
+  #awakeProblem: AwakeProblem | undefined;
+  #serverId: string | undefined;
 
   constructor(options: MachineOptions) {
     this.#options = options;
@@ -128,10 +141,11 @@ export class Machine {
   }
 
   /**
-   * Puts the machine in the directory, with the number of archived sessions when one is given. A
-   * host name that cannot be read gives `unknown`.
+   * Puts the machine in the directory, with the number of archived sessions and the server's id when
+   * they are given. A host name that cannot be read gives `unknown`.
    */
-  start(archivedSessions?: number): MachineEntity {
+  start(archivedSessions?: number, serverId?: string): MachineEntity {
+    this.#serverId = serverId;
     this.#hostName = machineName(this.#read() ?? "");
     this.#detectedIcon = this.#detect();
     this.#archivedSessions = archivedSessions;
@@ -187,6 +201,14 @@ export class Machine {
     this.#put(this.#hostName);
   }
 
+  setAwakeProblem(problem: AwakeProblem | undefined): void {
+    if (this.#hostName === undefined)
+      throw new Error("Start the machine before saying what it cannot do");
+    if (problem === this.#awakeProblem) return;
+    this.#awakeProblem = problem;
+    this.#put(this.#hostName);
+  }
+
   #read(): string | undefined {
     try {
       return this.#options.readHostName();
@@ -213,6 +235,8 @@ export class Machine {
         icon: this.#icon,
         ...(this.#detectedIcon && { detectedIcon: this.#detectedIcon }),
         ...(this.#archivedSessions !== undefined && { archivedSessions: this.#archivedSessions }),
+        ...(this.#awakeProblem && { awakeProblem: this.#awakeProblem }),
+        ...(this.#serverId && { serverId: this.#serverId }),
       },
     }) as MachineEntity;
   }

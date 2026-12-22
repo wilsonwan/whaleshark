@@ -1,6 +1,6 @@
 import { errorCode, type Params, type Result } from "@whaleshark/protocol";
 import type { DesktopServer, ServerState } from "../desktop/server";
-import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
+import { appFailures, failed, ok, type Outcome } from "../sessions";
 import type {
   CommitResult,
   DiffRequest,
@@ -9,6 +9,7 @@ import type {
   GitSource,
   GitStatus,
   PathsChange,
+  PullRequestReading,
   PullResult,
   PushResult,
   WriteResult,
@@ -50,10 +51,12 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
   let machine = "";
   let connection: number | null = null;
   let stateSeen = false;
+  let several = false;
   const listeners = new Set<() => void>();
 
   function applyState(state: ServerState) {
     const next = state.state === "connected" ? state.connection : null;
+    several = state.state === "connected" && state.features.includes("session-links");
     if (next === connection && machine === state.machine) return;
     machine = state.machine ?? "";
     connection = next;
@@ -92,6 +95,9 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
     return failed(appFailures[outcome.reason]);
   }
 
+  const reading = (outcome: Outcome<Result<"pullRequests.get">>): Outcome<PullRequestReading> =>
+    outcome.ok && several ? ok({ ...outcome.value, several }) : outcome;
+
   const writeParams = (session: string, change: PathsChange) =>
     "paths" in change
       ? { target: { session }, paths: [...change.paths] }
@@ -102,9 +108,9 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
     machine: () => machine,
     account: (refresh) =>
       call("forge.account", { forge: "github", ...(refresh ? { refresh: true } : {}) }),
-    getPullRequest: (session) => call("pullRequests.get", { session }),
-    refreshPullRequest: (session, force) =>
-      call("pullRequests.refresh", { session, ...(force ? { force: true } : {}) }),
+    getPullRequest: async (session) => reading(await call("pullRequests.get", { session })),
+    refreshPullRequest: async (session, force) =>
+      reading(await call("pullRequests.refresh", { session, ...(force ? { force: true } : {}) })),
     generate: (session, comparison) =>
       call("pullRequests.generate", { ...comparison, session }, 135_000),
     publish: (session, fields) => call("pullRequests.publish", { ...fields, session }, 600_000),

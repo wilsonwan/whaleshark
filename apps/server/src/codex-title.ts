@@ -72,7 +72,16 @@ function ordinaryItem(item: unknown): item is Fields {
 
 async function shortText(
   program: CodexProgram,
-  { env, signal, processes, folder, text, model = "gpt-6-luna", thinkingLevel }: TitleOptions,
+  {
+    env,
+    signal,
+    clean,
+    processes,
+    folder,
+    text,
+    model = "gpt-6-luna",
+    thinkingLevel,
+  }: TitleOptions,
   instructions: string,
   clock: SessionClock,
 ) {
@@ -93,6 +102,7 @@ async function shortText(
     finish();
   }
   const rpc = new CodexRpc({
+    clean,
     clock,
     write: (line) => agent?.write(line),
     unreadBytes: () => agent?.stdin.writableLength ?? 0,
@@ -194,8 +204,9 @@ async function shortText(
     });
     signal.throwIfAborted();
     await initialise(rpc, true);
-    const models = await readModels((params) =>
-      rpc.request("model/list", params, requestTimeoutMs),
+    const models = await readModels(
+      (params) => rpc.request("model/list", params, requestTimeoutMs),
+      clean,
     );
     const selected = titleModelChoice(
       models.map((entry) => entry.listed),

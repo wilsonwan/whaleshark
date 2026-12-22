@@ -5,12 +5,12 @@ export const colourTokenGroups: ReadonlyArray<{
   {
     group: "Surfaces",
     tokens: [
-      ["--bg-canvas", "Main reading and conversation area"],
-      ["--bg-surface", "Sidebar, tab strips, card headers"],
-      ["--bg-surface-2", "Nested blocks, chips, inline code"],
-      ["--bg-elevated", "Cards, inputs, menus, dialogs"],
-      ["--bg-hover", "Hover fill of rows and buttons"],
-      ["--bg-active", "Selected row or tab"],
+      ["--bg-window", "Behind everything: the window and the sidebar"],
+      ["--bg-window-hover", "Hover on the window's background"],
+      ["--bg-sheet", "The page itself"],
+      ["--bg-fill", "Quiet fill on a sheet: cards, fields, buttons, code"],
+      ["--bg-fill-strong", "Stronger fill: pressed or chosen"],
+      ["--bg-float", "What floats: menus, dialogs, tooltips"],
     ],
   },
   {
@@ -36,17 +36,14 @@ export const colourTokenGroups: ReadonlyArray<{
       ["--accent-fg", "Text or icon on a solid accent or error fill, an on switch's thumb"],
       ["--accent-soft", "Tinted accent fill"],
       ["--accent-border", "Border of tinted accent elements"],
-      ["--btn-primary-bg", "Primary button fill"],
-      ["--btn-primary-fg", "Primary button text and icon"],
     ],
   },
   {
     group: "Status",
     tokens: [
-      ["--status-appr-bg", "Approval and question card fill"],
-      ["--status-appr-border", "Approval card border"],
-      ["--status-appr-badge-bg", "Approval badge fill"],
-      ["--status-appr-badge-fg", "Approval badge text"],
+      ["--status-appr-border", "Border of a card that needs the owner"],
+      ["--status-appr-badge-bg", "Fill of what needs the owner"],
+      ["--status-appr-badge-fg", "Text of what needs the owner"],
       ["--status-working", "Running"],
       ["--status-done", "Done, passing, added"],
       ["--status-error", "Failed, error"],
@@ -62,7 +59,6 @@ export const colourTokenGroups: ReadonlyArray<{
       ["--diff-hunk-bg", "Hunk header fill"],
       ["--diff-hunk-fg", "Hunk header text"],
       ["--user-msg-bg", "User message fill"],
-      ["--user-msg-border", "User message border"],
     ],
   },
   {
@@ -73,6 +69,17 @@ export const colourTokenGroups: ReadonlyArray<{
       ["--syn-str", "Code: strings"],
       ["--syn-type", "Code: types"],
       ["--syn-num", "Code: numbers"],
+    ],
+  },
+  {
+    group: "Charts",
+    tokens: [
+      ["--chart-1", "First series of a chart in a visual"],
+      ["--chart-2", "Second series"],
+      ["--chart-3", "Third series"],
+      ["--chart-4", "Fourth series"],
+      ["--chart-5", "Fifth series"],
+      ["--chart-6", "Sixth series"],
     ],
   },
   {

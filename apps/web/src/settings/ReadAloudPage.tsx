@@ -1,12 +1,21 @@
 import { useState, useSyncExternalStore } from "react";
 import { downloadPercent, formatSize } from "../dictation/display";
+import { computerOf, connectionTo, isConnected, oncePerComputer } from "../machines";
 import { useMachines } from "../machines/context";
-import { changeChoice, deviceVoice, speeds, useReadAloudChoice } from "../read-aloud/choice";
-import { usePlayerState, useReadAloud } from "../read-aloud/context";
-import { useDeviceVoices, voiceFor } from "../read-aloud/device";
-import { speedLabel } from "../read-aloud/PlayerBar";
-import { unavailableLines, type ReadAloudSource, type ReadAloudStatus } from "../read-aloud/source";
-import type { Outcome } from "../sessions/project-actions";
+import {
+  deviceVoice,
+  speeds,
+  usePlayerState,
+  useReadAloud,
+  useDeviceVoices,
+  voiceFor,
+  speedLabel,
+  unavailableLines,
+  type ReadAloudSource,
+  type ReadAloudStatus,
+} from "../read-aloud";
+import { useSavedSetting } from "../saved-settings/store";
+import type { Outcome } from "../sessions";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import { Select, type SelectItem } from "../ui/Select";
@@ -31,23 +40,28 @@ function useStatus(source: ReadAloudSource | undefined): ReadAloudStatus | undef
 export function ReadAloudPage() {
   const tools = useReadAloud();
   const { machines } = useMachines();
-  const choice = useReadAloudChoice();
+  const [chosenFrom, setFrom] = useSavedSetting("readAloud.from");
+  const [modelVoice, setModelVoice] = useSavedSetting("readAloud.modelVoice");
+  const [ownVoice, setOwnVoice] = useSavedSetting("readAloud.deviceVoice");
+  const [speed, setSpeed] = useSavedSetting("readAloud.speed");
+  const [skipCode, setSkipCode] = useSavedSetting("readAloud.skipCode");
   const deviceVoices = useDeviceVoices();
   const player = usePlayerState();
-  const connections = machines
-    .filter((machine) => machine.active)
-    .toSorted((a, b) => Number(b.kind === "local") - Number(a.kind === "local"));
+  const connections = oncePerComputer(
+    machines.filter((machine) => machine.active),
+    isConnected,
+  ).toSorted((a, b) => Number(b.kind === "local") - Number(a.kind === "local"));
   const fromItems: SelectItem<string>[] = [
     ...connections.map((machine) => ({
-      value: machine.id,
+      value: computerOf(machine),
       label: machine.kind === "local" ? "This computer's model" : `${machine.name}'s model`,
       ...(machine.kind === "local" && { note: machine.name }),
     })),
     ...(deviceVoices.length ? [{ value: deviceVoice, label: "This device's voice" }] : []),
   ];
-  const from = fromItems.some((item) => item.value === choice.from)
-    ? choice.from
-    : fromItems[0]?.value;
+  const chosen = connectionTo(chosenFrom, connections, isConnected);
+  const wanted = chosen ? computerOf(chosen) : chosenFrom;
+  const from = fromItems.some((item) => item.value === wanted) ? wanted : fromItems[0]?.value;
   const source = from && from !== deviceVoice ? tools?.sourceFor(from) : undefined;
   const status = useStatus(source);
   const state = status?.status === "available" ? status.state : undefined;
@@ -65,8 +79,8 @@ export function ReadAloudPage() {
         })) ?? []);
   const voice =
     from === deviceVoice
-      ? (voiceFor(deviceVoices, choice.deviceVoice)?.voiceURI ?? null)
-      : (choice.modelVoice ?? voiceItems[0]?.value ?? null);
+      ? (voiceFor(deviceVoices, ownVoice)?.voiceURI ?? null)
+      : (modelVoice ?? voiceItems[0]?.value ?? null);
   const ready = from === deviceVoice ? voice !== null : state?.model.download.state === "ready";
   const sampling = player?.target?.item === sampleTarget.item;
   const playing = sampling && player?.status !== "idle";
@@ -89,7 +103,7 @@ export function ReadAloudPage() {
               items={fromItems}
               value={from ?? null}
               disabled={!fromItems.length}
-              onValueChange={(value) => changeChoice({ from: value })}
+              onValueChange={setFrom}
               className="w-64"
             />
           )}
@@ -108,9 +122,7 @@ export function ReadAloudPage() {
               items={voiceItems}
               value={voice}
               disabled={!voiceItems.length}
-              onValueChange={(value) =>
-                changeChoice(from === deviceVoice ? { deviceVoice: value } : { modelVoice: value })
-              }
+              onValueChange={from === deviceVoice ? setOwnVoice : setModelVoice}
               className="w-64"
             />
           )}
@@ -121,8 +133,8 @@ export function ReadAloudPage() {
             <Select
               aria-labelledby={id}
               items={speedItems}
-              value={String(choice.speed)}
-              onValueChange={(value) => changeChoice({ speed: Number(value) })}
+              value={String(speed)}
+              onValueChange={(value) => setSpeed(Number(value))}
               className="w-24"
             />
           )}
@@ -131,11 +143,7 @@ export function ReadAloudPage() {
           name="Skip code blocks"
           description="Code blocks are passed over. Code inside a sentence is still read."
           control={(id) => (
-            <Switch
-              aria-labelledby={id}
-              checked={choice.skipCode}
-              onCheckedChange={(skipCode) => changeChoice({ skipCode })}
-            />
+            <Switch aria-labelledby={id} checked={skipCode} onCheckedChange={setSkipCode} />
           )}
         />
         <SettingsRow
@@ -152,7 +160,7 @@ export function ReadAloudPage() {
                   units: [{ text: sampleText, leaf: 0 }],
                   from,
                   voice,
-                  speed: choice.speed,
+                  speed,
                 });
               }}
             >

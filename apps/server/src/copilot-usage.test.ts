@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { copilotPlan } from "./copilot-usage.ts";
 import { existsSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -284,7 +285,7 @@ function cleaned() {
 const adapter = (version = copilotStandInVersion) =>
   acpAdapter(copilot, { locate: () => acpStandIn({ version }) });
 const read = (signal = new AbortController().signal) =>
-  adapter().readLimits!({ env: { HOME: home }, signal });
+  adapter().readLimits!({ clean: plainText, env: { HOME: home }, signal });
 
 test.each([
   ["a non-finite entitlement", '"entitlementRequests":1e400,"remainingPercentage":40'],
@@ -395,7 +396,11 @@ test("the exchange enforces version, stream bounds, EOF, status and abort", asyn
   const failed = "Could not read the plan limits.";
   reply({ stdout: 262144, stderr: 65536 });
   await expect(
-    adapter("1.0.124").readLimits!({ env: { HOME: home }, signal: new AbortController().signal }),
+    adapter("1.0.124").readLimits!({
+      clean: plainText,
+      env: { HOME: home },
+      signal: new AbortController().signal,
+    }),
   ).rejects.toThrow(failed);
   expect(existsSync(reads())).toBe(false);
   expect((await read()).windows).toHaveLength(1);

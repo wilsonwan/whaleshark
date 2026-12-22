@@ -1,6 +1,6 @@
 import type { MethodName, Params, ReadAloudState, Result } from "@whaleshark/protocol";
 import type { DesktopServer, ServerEventMessage, ServerState } from "../desktop/server";
-import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
+import { appFailures, failed, ok, type Outcome } from "../sessions";
 
 export const readAloudFeature = "read-aloud";
 export const resubscribeMs = 5000;

@@ -1,4 +1,4 @@
-import { OriginLine, useOrigin } from "../sessions/Origin";
+import { OriginLine, useOrigin } from "../sessions";
 import { Check, CircleMinus, Hand } from "lucide-react";
 import type { ReactNode } from "react";
 import { requestTitle, type QuestionAnswer, type RequestRecord } from "../requests/model";
@@ -46,7 +46,7 @@ export function answerText(answer: QuestionAnswer | undefined): string {
 function Answers({ record }: { record: RequestRecord & { details: { kind: "question" } } }) {
   const answers = "answers" in record ? record.answers : [];
   return (
-    <dl className="mt-1 flex flex-col gap-2 rounded-lg border border-line bg-surface px-3 py-2">
+    <dl className="mt-1 flex flex-col gap-2 rounded-card bg-fill px-3 py-2">
       {record.details.questions.map((question, index) => (
         <div key={index} className="flex min-w-0 flex-col gap-0.5">
           <dt className="text-small text-muted wrap-anywhere">{question.text}</dt>
@@ -88,7 +88,7 @@ export function RequestLine({ item }: { item: RequestItem }) {
       )}
     </>
   );
-  const rowClass = "flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-1.5 text-ui";
+  const rowClass = "flex h-7 w-full min-w-0 items-center gap-2 rounded-row px-1.5 text-ui";
   const name = `${title}, ${end}`;
 
   return (

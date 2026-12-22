@@ -17,11 +17,9 @@ import * as schema from "./forge-write-input.ts";
 import { maxBodyBytes } from "./relay-buffers.ts";
 import { fitText } from "./session-results.ts";
 
-type LinkTarget = Parameters<ForgeTools["link"]>[0];
-type Destination = Omit<LinkTarget, "clean">;
+type Destination = Parameters<ForgeTools["create"]>[0];
 interface Context {
   forge: ForgeTools;
-  clean: LinkTarget["clean"];
   destination: Destination;
   result: ForgeResults;
   sessions: ToolSessions;
@@ -113,30 +111,8 @@ function write<Input extends object>(
             },
           },
         };
-        const clean: LinkTarget["clean"] = (pull) => {
-          const { number, state, head, base, headCommit, checks } = pull;
-          if (unsafe({ number, head, base, headCommit }, scrub)) unavailable();
-          return {
-            number,
-            state,
-            head,
-            base,
-            headCommit,
-            title: Array.from(scrub(pull.title)).slice(0, 300).join(""),
-            url: result.address(pull.url).url ?? null,
-            checks: {
-              ...checks,
-              items: checks.items.map(({ name, state, url, run, job }) => ({
-                name: Array.from(scrub(name)).slice(0, 200).join(""),
-                state,
-                url: result.address(url).url ?? null,
-                ...(run && job && result.exact(run) && result.exact(job) && { run, job }),
-              })),
-            },
-          };
-        };
         const value = await run(
-          { forge, destination, result, sessions, clean, partial: (code) => logDetail?.(code) },
+          { forge, destination, result, sessions, partial: (code) => logDetail?.(code) },
           input,
         );
         signal.throwIfAborted();
@@ -251,41 +227,53 @@ async function update(
   }
 }
 
-export const forgeWriteTools = [
-  write(
-    "pull_request_link",
-    "Link a pull request",
-    "Link this session to a pull request by number.",
+const linkWords = {
+  pullRequest: { tool: "pull_request", item: "a pull request" },
+  issue: { tool: "issue", item: "an issue" },
+};
+
+function linkTool(kind: keyof typeof linkWords) {
+  const { tool, item } = linkWords[kind];
+  return write(
+    tool + "_link",
+    "Link " + item,
+    `Link this session to ${item} by number in this repository or by url. Earlier links stay.`,
     schema.link,
-    async (context, { number }) => {
-      const pull = await freshPull(context, number);
-      const { title, state } = await context.forge.link(
-        { ...context.destination, clean: context.clean },
-        pull,
-      );
-      return { number, title, state, linkedBy: "tool" };
-    },
-  ),
+    ({ forge, destination }, input) => forge.link(destination, kind, input),
+  );
+}
+
+function unlinkTool(kind: keyof typeof linkWords) {
+  const { tool, item } = linkWords[kind];
+  return write(
+    tool + "_unlink",
+    "Unlink " + item,
+    `Remove ${item} from this session's links by number or url. It stays on the forge.`,
+    schema.link,
+    ({ forge, destination }, input) => forge.unlink(destination, kind, input),
+  );
+}
+
+export const forgeWriteTools = [
+  linkTool("pullRequest"),
+  unlinkTool("pullRequest"),
   write(
     "pull_request_create",
     "Create a pull request",
     "Open or reuse a pull request for the already pushed current branch. Draft defaults to false.",
     schema.create,
-    async ({ forge, destination, result, clean }, { title, body, base, draft = false }) => {
+    async ({ forge, destination, result }, { title, body, base, draft = false }) => {
       if (
         !result.exact(destination.tool.checkout.branch) &&
         destination.tool.checkout.branch !== null
       )
         unavailable();
-      const { number, url, created } = await forge.create(
-        { ...destination, clean },
-        {
-          title: title.trim(),
-          body,
-          base,
-          draft,
-        },
-      );
+      const { number, url, created } = await forge.create(destination, {
+        title: title.trim(),
+        body,
+        base,
+        draft,
+      });
       const value = { number, url: result.address(url).url, created };
       return encodedBytes(value) <= maxResultBytes ? value : { number, created };
     },
@@ -380,6 +368,14 @@ export const forgeWriteTools = [
         milestone,
         parent,
       });
+      const { number, title: created, state } = issue;
+      const { url: linkedUrl = null } = result.address(issue.url);
+      forge.linkIssue(destination, {
+        number,
+        title: Array.from(result.scrub(created)).slice(0, 300).join(""),
+        state,
+        url: linkedUrl,
+      });
       const metadata = metadataFailed && Array.from(result.scrub(metadataFailed));
       const link = parentFailed && Array.from(result.scrub(parentFailed));
       const render = (size: number, url?: string | null) => ({
@@ -393,6 +389,8 @@ export const forgeWriteTools = [
       return fitText(1000, (size) => render(size, url));
     },
   ),
+  linkTool("issue"),
+  unlinkTool("issue"),
   write(
     "issue_comment",
     "Comment on an issue",

@@ -11,10 +11,11 @@ import {
   type ConnectionStatus,
   type MoveResult,
   type SessionSource,
-} from "../sessions/data";
-import { folderOwner, type Session } from "../sessions/model";
-import type { Failure } from "../sessions/project-actions";
-import { displayTitle } from "../sessions/title";
+  folderOwner,
+  type Session,
+  type Failure,
+  displayTitle,
+} from "../sessions";
 import { paletteInvoker } from "../shell/overlays";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -363,7 +364,7 @@ export function useMove(
       {reports.length > 0 && (
         <div
           aria-live="polite"
-          className="floating-layer fixed bottom-4 left-1/2 z-50 max-h-[50dvh] max-w-lg -translate-x-1/2 overflow-auto rounded-md p-3 text-small wrap-anywhere"
+          className="floating-layer fixed bottom-4 left-1/2 z-50 max-h-[50dvh] max-w-lg -translate-x-1/2 overflow-auto rounded-card p-3 text-small wrap-anywhere"
         >
           {reports.map(({ target: t, result }, index) => (
             <section key={index}>

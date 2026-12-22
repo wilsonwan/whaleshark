@@ -115,7 +115,7 @@ function DetailsBox({ details, follow }: { details: ToolDetails; follow: boolean
       tabIndex={0}
       aria-label="Details"
       role="region"
-      className="mt-1 max-h-[320px] overflow-auto rounded-lg border border-line bg-surface outline-offset-[-2px]"
+      className="mt-1 max-h-[320px] overflow-auto rounded-card bg-fill outline-offset-[-2px]"
     >
       <div className="w-max min-w-full font-code text-code">
         {details.input !== null ? (
@@ -233,7 +233,7 @@ export function ToolLine({ call, full = false }: { call: LineCall; full?: boolea
       )}
     </>
   );
-  const rowClass = "flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-1.5 text-ui";
+  const rowClass = "flex h-7 w-full min-w-0 items-center gap-2 rounded-row px-1.5 text-ui";
 
   return (
     <article className="-mx-1.5 min-w-0">

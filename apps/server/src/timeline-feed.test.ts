@@ -340,6 +340,7 @@ describe("ordering", () => {
       "items to 1",
       "state working",
       "items to 2",
+      "state working",
       "items to 4",
       "state stopped",
     ]);

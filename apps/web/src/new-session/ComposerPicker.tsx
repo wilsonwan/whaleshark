@@ -7,7 +7,6 @@ import {
   ChevronDown,
   ChevronRight,
   Search,
-  Shield,
   Star,
   TriangleAlert,
   Zap,
@@ -25,9 +24,8 @@ import {
   toChoice,
   unsetLevel,
 } from "../agent-line/choices";
-import { modeItems } from "../permissions/ModePicker";
-import { modeName, type PermissionMode } from "../permissions/modes";
-import { useSource, useSourceState, type Agent, type Model } from "../sessions/data";
+import { ModeIcon, PermissionRow, modeName, type PermissionMode } from "../permissions";
+import { useSource, useSourceState, type Agent, type Model } from "../sessions";
 import { offeredAgents, pickerModels } from "../agents/preferences";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
@@ -47,9 +45,9 @@ function agentName(agent: Agent) {
 }
 
 const iconButton =
-  "grid size-8 shrink-0 place-items-center rounded-md hover:bg-hover aria-pressed:bg-accent-soft aria-pressed:text-accent disabled:opacity-40 [&_svg]:size-4";
+  "grid size-8 shrink-0 place-items-center rounded-row hover:bg-hover aria-pressed:bg-accent-soft aria-pressed:text-accent disabled:opacity-40 [&_svg]:size-4";
 const rowButton =
-  "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-hover aria-pressed:bg-accent-soft aria-pressed:text-accent disabled:opacity-45";
+  "flex min-w-0 flex-1 items-center gap-2 rounded-row px-2 py-2 text-left hover:bg-hover aria-pressed:bg-accent-soft aria-pressed:text-accent disabled:opacity-45";
 
 const navigable = "button[data-model-stop]:not(:disabled)";
 
@@ -93,6 +91,8 @@ interface Props {
     switchReason?: string;
     switchAgent: (id: string) => void;
     changeModel: (model: string | null, level: string | null, fast?: boolean) => void;
+    /** The mode a switch that still runs goes to. */
+    nextMode?: PermissionMode;
     /** Why the session may not use the mode, or undefined when it may. */
     modeRefusal: (mode: PermissionMode) => string | undefined;
     changeMode: (mode: PermissionMode) => void;
@@ -161,7 +161,6 @@ export function ComposerPicker({
   const { favorites, toggleFavorite, refused, setRefused } = useModelFavorites(source);
   const [stars, setStars] = useState(false);
   const [query, setQuery] = useState("");
-  const [permissions, setPermissions] = useState(false);
   const [toggled, setToggled] = useState<Readonly<Record<string, boolean>>>({});
   const search = useRef<HTMLInputElement>(null);
   const rows = useRef<HTMLDivElement>(null);
@@ -189,6 +188,7 @@ export function ComposerPicker({
           : list.status === "loading"
             ? "Loading agents"
             : "No agent available");
+  const limitedMode = mode === "full-access" ? null : mode;
   const writerName = writer && agent && model !== null ? agentName(agent) : null;
   const displayTitle = writerName ? `${writerName} · ${title}` : title;
   const providers = modelProviders(models);
@@ -268,7 +268,7 @@ export function ComposerPicker({
     return (
       <div
         key={JSON.stringify([item.agent, item.model])}
-        className={cx("flex items-center rounded-md", selected && "bg-accent-soft")}
+        className={cx("flex items-center rounded-row", selected && "bg-accent-soft")}
       >
         <button
           data-model-stop
@@ -324,7 +324,6 @@ export function ComposerPicker({
         setRefused(undefined);
         setStars(false);
         setToggled({});
-        setPermissions(false);
       }}
     >
       <Popover.Trigger
@@ -337,10 +336,11 @@ export function ComposerPicker({
           effort?.name ?? "",
         ]
           .filter(Boolean)
-          .join(" ")}
+          .join(" ")
+          .concat(limitedMode ? `, ${modeName(limitedMode)}` : "")}
         title={provider ? `${displayTitle} · ${provider}` : undefined}
         className={cx(
-          "ml-auto flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-small hover:bg-hover data-popup-open:bg-hover",
+          "ml-auto flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-row px-2 text-small hover:bg-hover data-popup-open:bg-hover",
           apiSelected && "max-w-64!",
         )}
       >
@@ -358,6 +358,16 @@ export function ComposerPicker({
         {fast && (
           <Zap aria-label="Fast mode" className="size-3.5 fill-current text-highlight-icon" />
         )}
+        {limitedMode && (
+          <span title={modeName(limitedMode)} className="shrink-0 text-muted">
+            <ModeIcon
+              mode={limitedMode}
+              role="img"
+              aria-label={modeName(limitedMode)}
+              className="size-3.5"
+            />
+          </span>
+        )}
         {arrow && <ChevronDown aria-hidden className="ml-1 size-3.5 shrink-0 text-muted" />}
       </Popover.Trigger>
       <Popover.Portal>
@@ -369,7 +379,7 @@ export function ComposerPicker({
                 ? (search.current ?? true)
                 : true
             }
-            className="floating-layer flex max-h-[min(24rem,var(--available-height))] w-[min(492px,var(--available-width))] flex-col overflow-hidden rounded-xl text-small"
+            className="floating-layer flex max-h-[min(27.5rem,var(--available-height))] w-[min(492px,var(--available-width))] flex-col overflow-hidden rounded-card text-small"
           >
             <div className="flex min-h-0 flex-1">
               <div
@@ -440,7 +450,7 @@ export function ComposerPicker({
                       {!canRun(item) && (
                         <TriangleAlert
                           aria-label={states[item.state]}
-                          className="absolute -right-2 -bottom-1.5 size-3! fill-appr-badge-fg text-surface"
+                          className="absolute -right-2 -bottom-1.5 size-3! fill-appr-badge-fg text-fill"
                         />
                       )}
                     </span>
@@ -543,7 +553,7 @@ export function ComposerPicker({
                                 data-model-stop
                                 aria-expanded={isOpen(section)}
                                 aria-label={`${section.provider}, ${section.rows.length} ${section.rows.length === 1 ? "model" : "models"}`}
-                                className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-meta font-medium text-muted hover:bg-hover"
+                                className="flex w-full min-w-0 items-center gap-1.5 rounded-row px-2 py-1.5 text-left text-meta font-medium text-muted hover:bg-hover"
                                 onClick={() =>
                                   keepSections({ [section.provider!]: !isOpen(section) })
                                 }
@@ -577,92 +587,55 @@ export function ComposerPicker({
                 {refused}
               </p>
             )}
-            <div
-              className={cx(
-                "flex shrink-0 flex-wrap items-center gap-1 border-t border-line p-2",
-                writer && "empty:hidden",
-              )}
-            >
-              {current && current.levels.length > 0 && (
-                <EffortSlider
-                  key={current.id}
-                  items={levelItems(current, null)}
-                  chosen={level}
-                  standard={current.defaultLevel}
-                  disabled={disabled}
-                  onChoose={(value) => update(value, fast)}
-                />
-              )}
-              {toggleUltracode && agent?.id === "claudecode" && (
-                <button
-                  type="button"
-                  aria-pressed={ultracode}
-                  disabled={disabled}
-                  title="Ultracode requires Claude Code Workflows and a supported model"
-                  className="ml-auto h-7 rounded-md border border-line-strong px-2 text-small font-medium hover:bg-hover aria-pressed:bg-active disabled:opacity-45"
-                  onClick={toggleUltracode}
-                >
-                  <span className={ultracode ? "ultracode-shimmer" : undefined}>Ultracode</span>
-                </button>
-              )}
-              {!writer && (!controls || agent?.id === "claudecode") && current?.fast && (
-                <button
-                  className={cx(
-                    iconButton,
-                    !(toggleUltracode && agent?.id === "claudecode") && "ml-auto",
-                  )}
-                  aria-label="Fast mode"
-                  disabled={disabled}
-                  title="Fast mode"
-                  aria-pressed={fast}
-                  onClick={() => update(level, !fast)}
-                >
-                  <Zap className={fast ? "fill-current text-highlight-icon" : ""} />
-                </button>
-              )}
-              {agent && mode && (
-                <Popover.Root open={permissions} onOpenChange={setPermissions}>
-                  <Popover.Trigger
+            <div className="flex shrink-0 flex-col gap-1 border-t border-line p-2 not-has-[button,input]:not-has-[[role=group]]:hidden">
+              <div className="flex flex-wrap items-center gap-1 empty:hidden">
+                {current && current.levels.length > 0 && (
+                  <EffortSlider
+                    key={current.id}
+                    items={levelItems(current, null)}
+                    chosen={level}
+                    standard={current.defaultLevel}
+                    disabled={disabled}
+                    onChoose={(value) => update(value, fast)}
+                  />
+                )}
+                {toggleUltracode && agent?.id === "claudecode" && (
+                  <button
+                    type="button"
+                    aria-pressed={ultracode}
+                    disabled={disabled}
+                    title="Ultracode requires Claude Code Workflows and a supported model"
+                    className="ml-auto h-7 rounded-full bg-control px-3 text-small font-medium hover:bg-control-hover aria-pressed:bg-chosen disabled:opacity-45"
+                    onClick={toggleUltracode}
+                  >
+                    <span className={ultracode ? "ultracode-shimmer" : undefined}>Ultracode</span>
+                  </button>
+                )}
+                {!writer && (!controls || agent?.id === "claudecode") && current?.fast && (
+                  <button
                     className={cx(
                       iconButton,
-                      agent.id !== "claudecode" && (!!controls || !current?.fast) && "ml-auto",
+                      !(toggleUltracode && agent?.id === "claudecode") && "ml-auto",
                     )}
-                    aria-label="Permission mode"
-                    title={modeName(mode)}
+                    aria-label="Fast mode"
+                    disabled={disabled}
+                    title="Fast mode"
+                    aria-pressed={fast}
+                    onClick={() => update(level, !fast)}
                   >
-                    <Shield />
-                  </Popover.Trigger>
-                  <Popover.Portal>
-                    <Popover.Positioner side="top" align="end" sideOffset={6} className="z-50">
-                      <Popover.Popup
-                        aria-label="Permissions"
-                        className="floating-layer max-h-(--available-height) overflow-auto rounded-lg p-1 text-small"
-                      >
-                        {modeItems(agent.modes ?? []).map((item) => (
-                          <button
-                            key={item.value}
-                            className={cx(rowButton, "w-full")}
-                            disabled={disabled || !!controls?.modeRefusal(item.value)}
-                            aria-pressed={mode === item.value}
-                            onClick={() => {
-                              if (controls) controls.changeMode(item.value);
-                              else onPickMode?.(item.value);
-                              setPermissions(false);
-                            }}
-                          >
-                            <span className="flex flex-1 flex-col">
-                              {item.label}
-                              <span className="text-meta text-muted">
-                                {controls?.modeRefusal(item.value) ?? item.detail}
-                              </span>
-                            </span>
-                            {mode === item.value && <Check className="size-4" />}
-                          </button>
-                        ))}
-                      </Popover.Popup>
-                    </Popover.Positioner>
-                  </Popover.Portal>
-                </Popover.Root>
+                    <Zap className={fast ? "fill-current text-highlight-icon" : ""} />
+                  </button>
+                )}
+              </div>
+              {agent && mode && (
+                <PermissionRow
+                  agent={agent}
+                  mode={mode}
+                  next={controls?.nextMode}
+                  disabled={disabled}
+                  refusal={controls?.modeRefusal}
+                  onChoose={controls?.changeMode ?? onPickMode}
+                />
               )}
             </div>
           </Popover.Popup>
@@ -759,7 +732,7 @@ function EffortSlider({
       </span>
       <Slider.Control
         className={cx(
-          "flex h-8 min-w-0 flex-1 touch-none items-center rounded-md px-1.5 select-none",
+          "flex h-8 min-w-0 flex-1 touch-none items-center rounded-row px-1.5 select-none",
           unset && "has-focus-visible:outline-2 has-focus-visible:outline-accent",
         )}
       >
@@ -824,7 +797,7 @@ function EffortSlider({
               return item ? item.label + (item.value === standard ? ", default" : "") : "";
             }}
             className={cx(
-              "size-4.5 rounded-full border border-accent bg-elevated has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent",
+              "size-4.5 rounded-full border border-accent bg-float has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent",
               preview === null &&
                 "motion-safe:transition-[inset-inline-start] duration-150 ease-out",
               untouched && "pointer-events-none",

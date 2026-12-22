@@ -1,12 +1,11 @@
 import { Browser, BrowserLabel } from "../browser/Browser";
-import { ChangesView } from "../changes/ChangesView";
+import { ChangesView } from "../changes";
 import { DetailsView } from "../details/DetailsView";
-import { FilesView } from "../files/FilesView";
+import { FilesView } from "../files";
 import { Maximize2, Minimize2, Plus, X } from "lucide-react";
 import { plainText } from "../git/paths";
-import { PagePanel } from "../pages/PagePanel";
-import { usePageTabs } from "../pages/PageProvider";
-import type { PageTab } from "../pages/tabs";
+import { useVisuals } from "../pages/context";
+import { VisualPanel } from "../pages/VisualPanel";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import {
@@ -21,9 +20,8 @@ import { GitView } from "../git/GitView";
 import { PullRequestView } from "../git/PullRequestView";
 import { gitStoreFor, retireGitStore, setGitCommandSource, useGitDirectory } from "../git/holder";
 import { useGitSource } from "../git/source";
-import { useSourceState } from "../sessions/data";
-import { folderOwner, type Session } from "../sessions/model";
-import { SubagentsView } from "../subagents/SubagentsView";
+import { useSourceState, folderOwner, type Session } from "../sessions";
+import { SubagentsView } from "../subagents";
 import { Tabs, type TabItem } from "../ui/Tabs";
 import { KeyHint } from "../ui/KeyHint";
 import { Menu, MenuItem } from "../ui/Menu";
@@ -144,8 +142,6 @@ const toolsTabs: readonly ToolsTabEntry[] = [
   },
 ];
 
-const none: PageTab[] = [];
-const empty = () => none;
 const skip = () => () => {};
 const noSnapshot = () => null;
 
@@ -168,7 +164,7 @@ function TabList({ tabs, open }: { tabs: readonly ToolTab[]; open: (tab: ToolTab
           key={tab}
           type="button"
           onClick={() => open(tab)}
-          className="flex h-8 items-center justify-between rounded-md px-2 text-left hover:bg-hover"
+          className="flex h-8 items-center justify-between rounded-row px-2 text-left hover:bg-hover"
         >
           {toolTabLabels[tab]}
           <KeyHint>{toolTabKeys[tab]}</KeyHint>
@@ -221,12 +217,26 @@ function AddTab({ tabs, open }: { tabs: readonly ToolTab[]; open: (tab: ToolTab)
 
 const noRepositoryReason = "No Git repository in this project";
 
-export function ToolsPane({ session, shown }: { session: Session | null; shown: boolean }) {
+const barWithTabsOnTheirOwnLineWhenNarrow =
+  "min-h-(--bar-height) px-(--bar-inset) @max-[26rem]:flex-wrap-reverse @max-[26rem]:justify-end @max-[26rem]:gap-y-0 @max-[26rem]:py-2 @max-[26rem]:[&>:first-child]:basis-full";
+
+export function ToolsPane({
+  session,
+  shown,
+  desktop,
+  controls,
+}: {
+  session: Session | null;
+  shown: boolean;
+  desktop: boolean;
+  /** The window's own controls, at the end of the row of tabs. */
+  controls: ReactNode;
+}) {
   const source = useGitSource();
   const tab = useToolsTab();
   const shows = useSyncExternalStore(subscribeToolsTab, getToolsTabShows, getToolsTabShows);
-  const book = usePageTabs();
-  const pages = useSyncExternalStore(book?.subscribe ?? skip, book?.snapshot ?? empty, empty);
+  const visuals = useVisuals();
+  const beside = visuals?.besides() ?? [];
   const directory = useSourceState();
   const branch = session ? folderOwner(session, directory?.sessions).worktree?.branch : undefined;
   const gone = session ? goneWorktree(session, directory?.sessions) : undefined;
@@ -259,7 +269,7 @@ export function ToolsPane({ session, shown }: { session: Session | null; shown: 
     const asked = getToolsTab();
     if (isToolTab(asked) && !arrangementFor(key).open.includes(asked)) openToolTab(key, asked);
   }, [shows, key]);
-  const values: ToolsTab[] = [...openTabs, ...(book ? pages.map((page) => page.value) : [])];
+  const values: ToolsTab[] = [...openTabs, ...beside.map((visual) => visual.value)];
   const selected = values.includes(tab) ? tab : values[0];
   const closeTab = (entry: ToolTab) => {
     if (entry === selected) {
@@ -316,30 +326,32 @@ export function ToolsPane({ session, shown }: { session: Session | null; shown: 
       panel: shown && selected === value ? entry.panel(session, branch, gone) : null,
     };
   });
-  if (book)
-    for (const page of pages) {
-      const title = plainText(page.title);
+  if (visuals)
+    for (const visual of beside) {
+      const title = plainText(visual.title);
       items.push({
-        value: page.value,
-        name: "Page: " + title,
+        value: visual.value,
+        name: "Visual: " + title,
         label: (
           <>
-            Page: <Revealed text={page.title} />
+            Visual: <Revealed text={visual.title} />
           </>
         ),
         after: (
-          <IconButton label={"Close page " + title} icon={<X />} onClick={() => book.close(page)} />
+          <IconButton
+            label={"Close visual " + title}
+            icon={<X />}
+            onClick={() => visuals.bringBack(visual)}
+          />
         ),
         panel:
-          shown && selected === page.value ? (
-            <PagePanel key={page.value} book={book} tab={page} />
+          shown && selected === visual.value ? (
+            <VisualPanel key={visual.value} visuals={visuals} visual={visual} />
           ) : null,
       });
     }
   const end = (
     <>
-      <AddTab tabs={closedTabs} open={openTab} />
-      <span className="min-w-2 flex-1" />
       <IconButton
         label={wide ? "Show the conversation" : "Make wide"}
         icon={wide ? <Minimize2 /> : <Maximize2 />}
@@ -347,19 +359,25 @@ export function ToolsPane({ session, shown }: { session: Session | null; shown: 
         shortcut={wide ? "Esc" : undefined}
         onClick={() => setToolsWide(!wide)}
       />
+      {controls}
     </>
   );
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-canvas">
+    <div className="@container flex min-h-0 flex-1 flex-col">
       <Tabs
         aria-label="Tool tabs"
         tabs={items}
         value={selected}
         onValueChange={showToolsTab}
-        end={end}
+        bar={{
+          drags: desktop,
+          className: barWithTabsOnTheirOwnLineWhenNarrow,
+          beside: <AddTab tabs={closedTabs} open={openTab} />,
+          end: <div className="flex shrink-0 items-center gap-1">{end}</div>,
+        }}
         className={[
-          items.length ? "min-h-0 flex-1 pt-2" : "pt-2",
-          "[&>[role=tablist]]:flex-wrap [&>[role=tablist]]:gap-y-1 [&>[role=tablist]]:px-3 [&_[role=tab]]:shrink-0",
+          "gap-1!",
+          items.length ? "min-h-0 flex-1" : "",
           "[&>[role=tabpanel]]:flex [&>[role=tabpanel]]:min-h-0 [&>[role=tabpanel]]:flex-1 [&>[role=tabpanel]]:flex-col",
         ].join(" ")}
       />

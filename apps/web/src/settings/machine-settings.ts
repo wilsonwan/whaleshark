@@ -5,14 +5,14 @@ import {
   trustNames,
   type PermissionMode,
   type ProjectTrust,
-} from "../permissions/modes";
+} from "../permissions";
 import type {
   AgentPreferences,
   BranchNamingChoice,
   NewSessionAgent,
   TitleWriter,
 } from "@whaleshark/protocol";
-import type { MachineSettings, SettingsChange } from "../sessions/data";
+import type { MachineSettings, SettingsChange } from "../sessions";
 import type { Setting } from "./setting";
 
 type Key = keyof MachineSettings;
@@ -147,6 +147,7 @@ export const worktreeSweep = flag("worktreeSweep", worktrees);
 export const continueAfterLimit = flag("continueAfterLimit");
 export const snoozeUntilLimit = flag("snoozeUntilLimit");
 export const promptSuggestions = flag("promptSuggestions");
+export const keepAwake = flag("keepAwake");
 export const allowPortForwardStreams = flag("allowPortForwardStreams");
 export const subagentDepth = count("subagentDepth");
 export const subagentsRunning = count("subagentsRunning");

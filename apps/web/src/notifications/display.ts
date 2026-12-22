@@ -1,15 +1,8 @@
-import type { Notification } from "@whaleshark/protocol";
+import type { Notification, SavedSettingValue } from "@whaleshark/protocol";
 import { plainText } from "../git/paths";
 
 export type Kind = "approval" | "question" | "finished" | "failed" | "automation";
-export type Setting = "off" | "quiet" | "sound" | "quiet-away";
-export const defaults: Record<Kind, Setting> = {
-  approval: "sound",
-  question: "sound",
-  finished: "quiet-away",
-  failed: "sound",
-  automation: "sound",
-};
+export type Setting = SavedSettingValue<`notify.${Kind}`>;
 
 function kindOf({ cause, request }: Notification): Kind | undefined {
   if (cause === "needs-you") return request?.kind === "question" ? "question" : "approval";
@@ -40,7 +33,7 @@ export function display(
   focused: boolean,
   open: boolean,
   first: boolean,
-  settings = defaults,
+  settings: Record<Kind, Setting>,
 ) {
   const kind = kindOf(notification);
   if (!kind || (focused && open)) return;

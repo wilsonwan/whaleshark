@@ -12,6 +12,7 @@ describe("window options", () => {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      webviewTag: true,
     });
   });
 

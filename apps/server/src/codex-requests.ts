@@ -7,6 +7,7 @@ import {
 } from "@whaleshark/protocol";
 import type { AdapterEvent } from "./adapter.ts";
 import { maxEarlyNotifications, maxOpenItems } from "./codex-mapping-limits.ts";
+import type { TextCleaner } from "./clean-text.ts";
 import { codexPrompt, codexResult, validId, type Edit } from "./codex-prompts.ts";
 import {
   editApproval,
@@ -17,7 +18,7 @@ import {
   type Fields,
   type RpcId,
 } from "./codex-rpc.ts";
-import { cutString, jsonBytes } from "./item-size.ts";
+import { jsonBytes } from "./item-size.ts";
 import { maxOpenRequests, tooManyRequestsText, unshownRequestText } from "./requests.ts";
 import { maxSubagents } from "./subagent-progress.ts";
 
@@ -26,12 +27,25 @@ const maxBytes = maxItemBytes * maxOpenRequests;
 const overflow = "Codex sent more request data than Whaleshark can keep.";
 const collision = "Codex used the same request identifier for different requests.";
 const cancel = { action: "cancel", content: null, _meta: null };
+const accept = { action: "accept", content: null, _meta: null };
+
+function askedTool({ serverName, _meta }: Fields): string | undefined {
+  return serverName === "whaleshark" &&
+    isFields(_meta) &&
+    _meta.codex_approval_kind === "mcp_tool_call" &&
+    typeof _meta.tool_name === "string"
+    ? _meta.tool_name
+    : undefined;
+}
 
 interface Sink {
+  clean: TextCleaner;
   report(event: AdapterEvent): void;
   log(text: string): void;
   fail(text: string): void;
   send(id: RpcId, result?: Fields): boolean;
+  /** Whether the tool asks the person itself, so that Codex may call it. */
+  asksPerson?(tool: string): boolean;
 }
 
 type Call = {
@@ -112,7 +126,7 @@ export class CodexRequests {
     this.#sink.report({
       type: "item-added",
       key: randomUUID(),
-      content: { kind: "notice", text: cutString(text, maxNoticeLength) },
+      content: { kind: "notice", text: this.#sink.clean.cut(text, maxNoticeLength) },
     });
   }
 
@@ -310,12 +324,17 @@ export class CodexRequests {
     const current = validId(params.turnId) && this.active(thread, params.turnId);
     if (method === elicitation) {
       this.#remove(id, call);
+      const tool = askedTool(params);
+      if (current && tool !== undefined && this.#sink.asksPerson?.(tool)) {
+        this.#send(id, accept);
+        return;
+      }
       this.#send(id, cancel);
       this.#sink.log("Whaleshark cannot show an MCP elicitation from Codex.");
       if (current) {
         const server =
           typeof params.serverName === "string"
-            ? cutString(params.serverName.replace(/\p{Cc}/gu, " "), maxToolNameLength)
+            ? this.#sink.clean.line(params.serverName, maxToolNameLength)
             : "an MCP server";
         this.#notice(`Whaleshark cannot show the request from ${server}.`);
       }
@@ -327,7 +346,7 @@ export class CodexRequests {
     }
     const editKey = method === editApproval ? thread + ":" + params.itemId : undefined;
     const edit = editKey ? this.#edits.get(editKey)?.edit : undefined;
-    const prompt = secret ? undefined : codexPrompt(method, params, child, edit);
+    const prompt = secret ? undefined : codexPrompt(method, params, child, this.#sink.clean, edit);
     if (!prompt || "unsupported" in prompt) {
       this.#remove(id, call);
       this.#send(id);

@@ -303,6 +303,16 @@ test("each directory resumes its own cursor, resyncs gaps, and keeps stale rows 
   expect(state().archivedCount).toBeNull();
 });
 
+test("a links request goes to the session's own machine with its id there", async () => {
+  const { source, b } = await live();
+  const listed = source.links("links.list", { session: key });
+  const { params } = b.requests.find((request) => request.method === "links.list")!;
+  expect([forgeId + "/" + (params as { session: string }).session]).toEqual([key]);
+  const empty = { pulls: [], issues: [], stacks: [] };
+  b.replyTo("links.list", result(empty));
+  expect(await listed).toEqual(ok(empty));
+});
+
 test("a rename keeps the source, a route edit immediately discards it and its outstanding replies", async () => {
   const { source, b, machines, server, fakes } = await live();
   const bound = source.forMachine(forgeId);

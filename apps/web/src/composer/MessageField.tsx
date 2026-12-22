@@ -10,7 +10,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { useSource, useSourceState, type AgentCapabilities } from "../sessions/data";
+import { useSource, useSourceState, type AgentCapabilities } from "../sessions";
 import { IconButton } from "../ui/IconButton";
 import { KeyHint } from "../ui/KeyHint";
 import { Tooltip } from "../ui/Tooltip";
@@ -23,7 +23,7 @@ import { useSuggestions } from "./Suggestions";
 import { registerComposer } from "./focus";
 import { SavedPrompts } from "./SavedPrompts";
 import { Menu, MenuItem } from "../ui/Menu";
-import { useAppearance } from "../theme/appearance";
+import { useAppearance } from "../theme";
 
 export const composerColumn = "mx-auto w-full max-w-[calc(780px+32px)] shrink-0 px-[16px]";
 
@@ -60,7 +60,7 @@ export function SendButton({
         disabled={disabled || !!reason || finishing}
         aria-description={reason}
         focusableWhenDisabled={!!reason}
-        className="flex size-7 shrink-0 items-center justify-center rounded-full bg-btn-primary text-btn-primary-fg transition-colors not-data-disabled:hover:bg-btn-primary-hover disabled:cursor-default disabled:opacity-45 data-disabled:cursor-default data-disabled:opacity-45 [&_svg]:size-4 [&_svg]:stroke-[2]"
+        className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg transition-colors not-data-disabled:hover:bg-accent-hover disabled:cursor-default disabled:opacity-45 data-disabled:cursor-default data-disabled:opacity-45 [&_svg]:size-4 [&_svg]:stroke-[2]"
       >
         {finishing ? <Clock aria-hidden /> : <ArrowUp aria-hidden />}
       </BaseButton>
@@ -83,6 +83,7 @@ export function MessageField({
   prediction,
   action,
   readOnly,
+  offline,
   fieldRef,
 }: {
   compact?: boolean;
@@ -102,6 +103,8 @@ export function MessageField({
   prediction?: { text: string; accept: () => void; dismiss: () => void };
   action: ReactNode;
   readOnly?: boolean;
+  /** Why nothing can go to the server now. Text can still be written. */
+  offline?: string;
   fieldRef?: RefObject<HTMLTextAreaElement | null>;
 }) {
   const own = useRef<HTMLTextAreaElement | null>(null);
@@ -115,7 +118,7 @@ export function MessageField({
     field,
     value,
     onChange,
-    readOnly ? null : target,
+    readOnly || offline ? null : target,
     target?.session && capabilities.commands ? agent : undefined,
   );
   const predicted = prediction && value === "" && !readOnly ? prediction : undefined;
@@ -137,7 +140,9 @@ export function MessageField({
   };
   const add = (files: FileList | null) => {
     if (!files?.length || readOnly || taking !== null) return;
-    const error = addFiles(source, draft, files, capabilities);
+    const error = offline
+      ? `${offline}. Attach files when it is.`
+      : addFiles(source, draft, files, capabilities);
     draft.update({ failure: error || null });
     field.current?.focus();
   };
@@ -235,7 +240,7 @@ export function MessageField({
     <div className="flex flex-col gap-1.5">
       {suggestions.list}
       <div
-        className={`flex min-h-10 flex-col gap-1 border bg-elevated py-1.5 pr-1.5 ${compact ? "focus-within:composer-surface rounded-2xl pl-1.5" : "rounded-lg pl-3"} ${dragging ? "border-accent" : "border-line-strong focus-within:border-accent-border"}`}
+        className={`flex min-h-10 flex-col gap-1 border bg-fill py-1.5 pr-1.5 ${compact ? "focus-within:composer-surface rounded-card pl-1.5" : "rounded-card pl-3"} ${dragging ? "border-accent" : "border-line-strong focus-within:border-accent-border"}`}
         onDragOver={(event) => {
           if (!event.dataTransfer.types.includes("Files")) return;
           event.preventDefault();
@@ -257,7 +262,7 @@ export function MessageField({
         {dragging && <span className="text-small text-accent">Drop to attach</span>}
         {quote && (
           <div
-            className="flex min-w-0 items-start gap-2 rounded-xl bg-surface px-2 py-1 text-small text-muted"
+            className="flex min-w-0 items-start gap-2 rounded-card bg-fill px-2 py-1 text-small text-muted"
             role="group"
             aria-label="Quoted message"
           >
@@ -311,7 +316,7 @@ export function MessageField({
             {canAttach && (
               <MenuItem
                 icon={<Paperclip />}
-                disabled={taking !== null}
+                disabled={taking !== null || !!offline}
                 onClick={() => chooser.current?.click()}
               >
                 Attach files or images
@@ -394,7 +399,7 @@ export function MessageField({
             chip.state !== "uploading" &&
             chip.announcement !== undefined && (
               <span key={chip.announcement}>
-                <Revealed text={chip.state === "failed" ? chip.message : "Attachment ready"} />
+                <Revealed text={chip.state === "ready" ? "Attachment ready" : chip.message} />
               </span>
             ),
         )}

@@ -1,11 +1,10 @@
-import { useFetchBeforeWorktree, setFetchBeforeWorktree } from "../worktrees/fetch-before-start";
 import { useRef, useState } from "react";
 import { PathText } from "../git/PathText";
 import { FolderDialog } from "../projects/AddProjectDialog";
-import { useConnection, useSource } from "../sessions/data";
+import { useConnection, useSource } from "../sessions";
 import { machineSettingsError } from "../sessions/worktree-actions";
 import { Button } from "../ui/Button";
-import { cx, disabledLook } from "../ui/classes";
+import { cx, disabledLook, fieldLook } from "../ui/classes";
 import { Switch } from "../ui/Switch";
 import { connected, type CleanupTarget } from "../worktrees/cleanup";
 import { CleanupDialog } from "../worktrees/CleanupDialog";
@@ -24,6 +23,7 @@ import { useScope } from "./scope";
 import { useDraft, useSetting } from "./setting";
 import { NumberSetting, SelectSetting, SettingRow, SwitchSetting } from "./SettingRows";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
+import { useSavedSetting } from "../saved-settings/store";
 
 const parsePrefix = (text: string) => {
   const error = machineSettingsError({ branchPrefix: text });
@@ -75,11 +75,7 @@ function BranchInstructions() {
         <textarea
           aria-labelledby={id}
           rows={3}
-          className={cx(
-            "block w-full resize-y rounded-md border border-line bg-elevated px-2 py-1.5 text-small text-primary transition-colors",
-            "placeholder:text-subtle focus:border-line-strong",
-            disabledLook,
-          )}
+          className={cx(fieldLook, "block w-full resize-y px-3 py-2 text-small", disabledLook)}
           disabled={state.disabled && !state.saving}
           readOnly={state.saving}
           placeholder={
@@ -207,7 +203,7 @@ function Cleanup() {
 }
 
 export function WorktreesPage() {
-  const fetchBeforeWorktree = useFetchBeforeWorktree();
+  const [fetchBeforeWorktree, setFetchBeforeWorktree] = useSavedSetting("newSession.fetchFirst");
   return (
     <SettingsPageBody>
       <MachineCaption />

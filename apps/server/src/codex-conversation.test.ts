@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,7 +42,7 @@ const row = {
 
 describe("model list", () => {
   test("maps the wire model and levels in order, without shortening identifiers", () => {
-    const mapped = readModel(row);
+    const mapped = readModel(row, plainText);
     expect(mapped?.listed).toEqual({
       id: "abc",
       name: "title ",
@@ -62,10 +63,13 @@ describe("model list", () => {
       ].map((name, index) => ({ id: efforts[index], name })),
     });
     for (const model of ["", "a".repeat(101), "a\t", "α", false])
-      expect(readModel({ ...row, model })).toBeUndefined();
-    expect(readModel({ ...row, hidden: true })).toBeUndefined();
+      expect(readModel({ ...row, model }, plainText)).toBeUndefined();
+    expect(readModel({ ...row, hidden: true }, plainText)).toBeUndefined();
     expect(
-      readModel({ model: "abc", defaultReasoningEffort: "other", inputModalities: ["text"] }),
+      readModel(
+        { model: "abc", defaultReasoningEffort: "other", inputModalities: ["text"] },
+        plainText,
+      ),
     ).toEqual({
       listed: {
         id: "abc",
@@ -79,7 +83,9 @@ describe("model list", () => {
       audio: false,
       effort: "other",
     });
-    expect(readModel({ model: "ear", inputModalities: ["text", "image", "audio"] })).toMatchObject({
+    expect(
+      readModel({ model: "ear", inputModalities: ["text", "image", "audio"] }, plainText),
+    ).toMatchObject({
       listed: { id: "ear", audio: true },
       images: true,
       audio: true,
@@ -94,7 +100,7 @@ describe("model list", () => {
     };
     const response = { data: Array(101).fill(big), nextCursor: "more" };
     expect(jsonBytes(response)).toBeLessThan(maxCodexLine);
-    const models = await readModels(async () => response);
+    const models = await readModels(async () => response, plainText);
     expect(models).toHaveLength(100);
     expect(Array.from(models[0]!.listed.name)).toHaveLength(200);
     expect(Array.from(models[0]!.listed.description!)).toHaveLength(1000);
@@ -103,22 +109,27 @@ describe("model list", () => {
       expect(params.limit).toBe(100);
       if (calls > 0) expect(params.cursor).toBe(String(calls));
       return { data: [], nextCursor: String(++calls) };
-    });
+    }, plainText);
     expect(calls).toBe(100);
   });
   test("rejects invalid pages, repeated cursors and a cursor past 4096 characters before another request, and accepts 4096", async () => {
     for (const response of [{}, { data: [], nextCursor: 1 }, { data: [], nextCursor: "repeat" }])
-      await expect(readModels(async () => response)).rejects.toThrow();
+      await expect(readModels(async () => response, plainText)).rejects.toThrow();
     let calls = 0;
     await expect(
-      readModels(async () => ({ data: [], nextCursor: ++calls === 1 ? "x".repeat(4097) : null })),
+      readModels(
+        async () => ({ data: [], nextCursor: ++calls === 1 ? "x".repeat(4097) : null }),
+        plainText,
+      ),
     ).rejects.toThrow("cursor");
     expect(calls).toBe(1);
     const cursor = "x".repeat(4096);
-    const result = await readModels(async (params) =>
-      params.cursor === cursor
-        ? { data: [row], nextCursor: null }
-        : { data: [], nextCursor: cursor },
+    const result = await readModels(
+      async (params) =>
+        params.cursor === cursor
+          ? { data: [row], nextCursor: null }
+          : { data: [], nextCursor: cursor },
+      plainText,
     );
     expect(result).toHaveLength(1);
   });
@@ -164,6 +175,7 @@ const skills = (entries: unknown[]) =>
       ],
     },
     "here",
+    plainText,
     () => {},
   );
 describe("skill inputs", () => {
@@ -194,7 +206,7 @@ describe("skill inputs", () => {
     expect(Array.from(commands[1]!.description!)).toHaveLength(1000);
     expect(jsonBytes({ data: [{ skills: entries }] })).toBeLessThan(maxCodexLine);
     expect(skills([]).commands).toEqual([]);
-    expect(() => readSkills({ data: [] }, "here", () => {})).toThrow();
+    expect(() => readSkills({ data: [] }, "here", plainText, () => {})).toThrow();
   });
   test("only an initial whole command changes and a mention survives", async () => {
     const { paths } = skills([skill]);
@@ -325,6 +337,7 @@ test("only matched receipts and safe current usage survive early or foreign noti
   const events: AdapterEvent[] = [];
   const receipts: string[] = [];
   const mapping = new CodexMapping({
+    clean: plainText,
     report: (e) => events.push(e),
     drop: () => {},
     receipt: (id) => receipts.push(id),
@@ -368,7 +381,11 @@ test("only matched receipts and safe current usage survive early or foreign noti
 describe("manual compaction", () => {
   function manual() {
     const events: AdapterEvent[] = [];
-    const mapping = new CodexMapping({ report: (event) => events.push(event), drop: () => {} });
+    const mapping = new CodexMapping({
+      clean: plainText,
+      report: (event) => events.push(event),
+      drop: () => {},
+    });
     const scope = { threadId: "a", turnId: "t" };
     const sample = (used: number) =>
       mapping.notification("thread/tokenUsage/updated", {
@@ -447,6 +464,7 @@ describe("manual compaction", () => {
       locate: () => codexStandIn(codexStandInVersion),
       clock,
     }).open({
+      clean: plainText,
       sessionId: "s",
       folder: home,
       env: { HOME: home },

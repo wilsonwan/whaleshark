@@ -19,6 +19,8 @@ describe("compatibility", () => {
       "favorites",
       "read-aloud",
       "automation-notifications",
+      "session-links",
+      "phones",
     ]);
   });
 
@@ -34,6 +36,8 @@ describe("compatibility", () => {
       "favorites",
       "read-aloud",
       "automation-notifications",
+      "session-links",
+      "phones",
     ]);
   });
 
@@ -59,6 +63,8 @@ describe("compatibility", () => {
       "favorites",
       "read-aloud",
       "automation-notifications",
+      "session-links",
+      "phones",
     ]);
   });
 

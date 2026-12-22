@@ -2,9 +2,14 @@ package io.github.wilsonwan.whaleshark.watch
 
 import io.github.wilsonwan.whaleshark.protocol.*
 
+private const val AUTOMATION_FAILED = "automation-failed"
+
 const val HOUR = 3_600_000L
 
 fun DirectorySnapshot.sessionData(id: String) = session(id)?.data as? EntityData.Session
+
+operator fun DirectorySnapshot.contains(subject: NoticeSubject) =
+    if (subject.automation) schedule(subject.id) != null else session(subject.id) != null
 
 fun watched(snapshot: DirectorySnapshot, wall: Long): Set<String> = buildSet {
     for (entity in snapshot.entities.values) {
@@ -89,13 +94,21 @@ class Watch {
 
     fun delivered(notice: SessionNotice, snapshot: DirectorySnapshot) {
         if (notice.cause !in setOf("finished", "failed")) return
-        if ((snapshot.sessionData(notice.session)?.queue?.count ?: 0) == 0L)
-            settling.remove(notice.session)
+        if ((snapshot.sessionData(notice.subject.id)?.queue?.count ?: 0) == 0L)
+            settling.remove(notice.subject.id)
         if (settling.isEmpty()) finish()
     }
 }
 
-fun SessionNotice.matches(row: EntityData.Session?): Boolean {
+fun SessionNotice.matches(directory: DirectorySnapshot): Boolean =
+    if (subject.automation) cause == AUTOMATION_FAILED && directory.schedule(subject.id).failed()
+    else matches(directory.sessionData(subject.id))
+
+/** Whether the last run failed. One that starts now does not take that back until it ends. */
+private fun EntityData.Schedule?.failed() =
+    this?.lastRun?.outcome == RunOutcome.FAILED || this?.lastRun?.outcome == RunOutcome.STARTING
+
+internal fun SessionNotice.matches(row: EntityData.Session?): Boolean {
     if (row == null || !row.unread || row.archivedAt != null) return false
     return when (cause) {
         "finished",
@@ -113,6 +126,7 @@ fun SessionNotice.words() =
     when (cause) {
         "finished" -> "Finished"
         "failed" -> "Failed"
+        AUTOMATION_FAILED -> "Automation failed"
         else ->
             when (request?.kind) {
                 "approval" -> "Needs you: Approval"

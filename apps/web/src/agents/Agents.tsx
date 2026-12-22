@@ -8,7 +8,7 @@ import {
   useSource,
   type Agent,
   type SessionSource,
-} from "../sessions/data";
+} from "../sessions";
 import { MachineCaption } from "../settings/MachineCaption";
 import { useScope } from "../settings/scope";
 import { SettingsGroup, SettingsPageBody } from "../settings/SettingsGroup";
@@ -184,7 +184,7 @@ function AgentList({ setups, name }: { setups: Setups; name: string }) {
                         aria-expanded={open}
                         aria-controls={open ? detailId : undefined}
                         aria-label={`${agent.name} settings and models`}
-                        className="-ml-1 flex size-6 items-center justify-center rounded-md text-muted hover:bg-hover"
+                        className="-ml-1 flex size-6 items-center justify-center rounded-row text-muted hover:bg-hover"
                         onClick={() => setOpened(open ? null : agent.id)}
                       >
                         <ChevronRight

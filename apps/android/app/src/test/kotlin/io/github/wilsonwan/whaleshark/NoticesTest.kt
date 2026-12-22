@@ -293,4 +293,76 @@ class NoticesTest {
         assertTrue(WatchFiles(storage.root, 1).restore(0).isEmpty())
         assertFalse(file.exists())
     }
+
+    private val automation = NoticeSubject("a".repeat(22), automation = true)
+
+    private fun postAutomation(name: String?, screen: NoticeDestination? = null, id: String = "1") =
+        notices.show(
+            "m",
+            "private machine",
+            DirectorySnapshot(
+                Cursor("epoch", 1),
+                listOf(
+                        Entity(
+                            automation.id,
+                            1,
+                            EntityData.Schedule(true, 9, 1, LastRun(RunOutcome.FAILED, 1)),
+                        )
+                    )
+                    .associateBy { it.key },
+            ),
+            SessionNotice(id, automation, "automation-failed", null, 1),
+            NoticeDelivery.ALERT,
+            screen,
+            name,
+        )
+
+    private fun title(notification: Notification) =
+        notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
+
+    @Test
+    fun aFailedAutomationHasItsNameAndOpensIt() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val target = NoticeDestination("m", automation)
+        postAutomation("Morning briefing", target)
+        assertTrue(active.isEmpty())
+        postAutomation(null)
+        fun shown() = active.single { it.id == 1 }.notification
+        assertEquals("An automation", title(shown()))
+        notices.named("m", automation.id, "Morning briefing")
+        assertEquals("Morning briefing", title(shown()))
+        assertEquals("automations", shown().channelId)
+        redacted(shown())
+        assertEquals(target, shadowOf(shown().contentIntent).savedIntent.opening()?.target)
+        val restored = Notices(app)
+        restored.reconcile("m", DirectorySnapshot(Cursor("epoch", 1), emptyMap()))
+        assertTrue(active.isEmpty())
+    }
+
+    @Test
+    fun appLockKeepsTheNameOfAnAutomationOutOfItsNotice() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val hiding = Notices(app) { true }
+        hiding.show(
+            "m",
+            "machine",
+            DirectorySnapshot(
+                Cursor("epoch", 1),
+                mapOf(
+                    EntityKey("schedule", automation.id) to
+                        Entity(
+                            automation.id,
+                            1,
+                            EntityData.Schedule(true, 9, 1, LastRun(RunOutcome.FAILED, 1)),
+                        )
+                ),
+            ),
+            SessionNotice("1", automation, "automation-failed", null, 1),
+            NoticeDelivery.ALERT,
+            null,
+            "Morning briefing",
+        )
+        hiding.named("m", automation.id, "Morning briefing")
+        assertEquals("An automation", title(active.single { it.id == 1 }.notification))
+    }
 }

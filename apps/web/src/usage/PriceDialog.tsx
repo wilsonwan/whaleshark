@@ -1,7 +1,7 @@
 import { ConnectionIcon } from "../machines/ConnectionIcon";
 import { CircleDollarSign } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useSourceState, type MachineSettings, type SessionSource } from "../sessions/data";
+import { useSourceState, type MachineSettings, type SessionSource } from "../sessions";
 import { Dialog } from "../ui/Dialog";
 import { Select } from "../ui/SearchSelect";
 import { range } from "./dashboard";

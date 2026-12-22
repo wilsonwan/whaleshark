@@ -1,4 +1,4 @@
-import type { ChangeKind, FileChange } from "../diff/model";
+import type { ChangeKind, FileChange } from "../diff";
 import type { Tool, ToolCall, ToolStatus } from "./model";
 import { count } from "../ui/count";
 

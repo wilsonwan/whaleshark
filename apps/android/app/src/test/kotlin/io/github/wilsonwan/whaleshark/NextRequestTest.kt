@@ -28,6 +28,26 @@ class NextRequestTest : ShellFixture() {
     private val next
         get() = tag("next-request")
 
+    private val menu
+        get() =
+            compose.onNode(
+                hasContentDescription("Menu") and hasAnyAncestor(hasTestTag("conversation"))
+            )
+
+    /** Looks in the menu of the conversation, where nothing about requests is when none waits. */
+    private fun assertOthersWait(count: Int) {
+        menu.performClick()
+        val sessions = if (count == 1) "session" else "sessions"
+        if (count == 0) next.assertDoesNotExist()
+        else next.assertTextEquals("Next request · $count other $sessions waiting")
+        compose.closeMenu()
+    }
+
+    private fun goToNext() {
+        menu.performClick()
+        next.performClick()
+    }
+
     private val selected
         get() = shell.machines.value!!.single().sessions!!.selected.value
 
@@ -55,7 +75,7 @@ class NextRequestTest : ShellFixture() {
         flush()
         tag("session-s2").assertIsSelected()
         assertEquals("s2", selected)
-        next.assert(hasStateDescription("1 other session waiting"))
+        assertOthersWait(1)
         systemBack()
         flush()
         composer.assertIsDisplayed()
@@ -89,8 +109,7 @@ class NextRequestTest : ShellFixture() {
             .performClick()
         flush()
         toggle.assertIsDisplayed()
-        next.assertIsDisplayed()
-        tag("session-files").assertDoesNotExist()
+        assertOthersWait(1)
     }
 
     @Test
@@ -118,23 +137,23 @@ class NextRequestTest : ShellFixture() {
         next.assertDoesNotExist()
         tap("session-s4")
         flush()
-        next.assert(hasStateDescription("3 other sessions waiting"))
+        assertOthersWait(3)
         for (id in listOf("s1", "s3", "s2", "s1")) {
-            next.performClick()
+            goToNext()
             flush()
             assertEquals(id, selected)
-            next.assert(hasStateDescription("2 other sessions waiting"))
+            assertOthersWait(2)
         }
         assertTrue(fake.params("sessions.answer").isEmpty())
     }
 
-    @Test fun theOpeningHeaderReservesTheSameSpaceWithoutActions() = openingHeader(compact = false)
+    @Test fun theOpeningHeaderReservesTheSameSpaceWithoutActions() = openingHeader()
 
     @Test
     @Config(qualifiers = "w320dp-h700dp")
-    fun theCompactOpeningHeaderLeavesFilesInTheMenu() = openingHeader(compact = true)
+    fun theCompactOpeningHeaderLeavesFilesInTheMenu() = openingHeader()
 
-    private fun openingHeader(compact: Boolean) = runTest {
+    private fun openingHeader() = runTest {
         val fake = openList()
         val title = "Review folder permissions and run all of the tests on each platform"
         fake.change(FakeMachine.session("s2").sessionData { put("title", title) })
@@ -148,10 +167,10 @@ class NextRequestTest : ShellFixture() {
             activity.setContent {
                 WhalesharkTheme {
                     val action =
-                        nextRequestAction(listOf(machine.source()), machine, "s2", shell) { _, _ ->
+                        nextRequest(listOf(machine.source()), machine, "s2", shell) { _, _ ->
                             error("Unexpected navigation")
                         }
-                    if (preview.value) OpeningSession(machine, "s2", true, action)
+                    if (preview.value) OpeningSession(machine, "s2", true, null)
                     else ConversationPane(machine, "s2", {}, action) {}
                 }
             }
@@ -169,21 +188,22 @@ class NextRequestTest : ShellFixture() {
         preview.value = false
         flush()
         assertEquals(before, heading.getUnclippedBoundsInRoot())
-        next.assertIsDisplayed().assert(hasStateDescription("1 other session waiting"))
+        assertOthersWait(1)
         tag("back").assertIsDisplayed()
-        if (compact) tag("session-files").assertDoesNotExist()
-        else tag("session-files").assertIsDisplayed()
+        tag("session-files").assertDoesNotExist()
+        menu.performClick()
+        tag("session-files").assertIsDisplayed()
     }
 
     @Test
     @Config(qualifiers = "w411dp-h900dp")
-    fun jumpLeavesTheOtherHeaderActionsInPlaceAndExpiresWhenSwitching() = jumpHeader(false)
+    fun jumpLeavesTheHeaderInPlaceAndExpiresWhenSwitching() = jumpHeader()
 
     @Test
     @Config(qualifiers = "w320dp-h700dp")
-    fun theCompactHeaderKeepsTheTitleAndActionsReachableWhileReading() = jumpHeader(true)
+    fun theCompactHeaderKeepsTheTitleAndActionsReachableWhileReading() = jumpHeader()
 
-    private fun jumpHeader(compact: Boolean) = runTest {
+    private fun jumpHeader() = runTest {
         val fake = openList()
         val title = "Review folder permissions and run all of the tests on each platform"
         fake.change(FakeMachine.session("s1").sessionData { put("title", title) })
@@ -206,11 +226,8 @@ class NextRequestTest : ShellFixture() {
         tap("session-s1")
         flush()
         awaitTag("item-line-36")
-        val menu = compose.onNodeWithContentDescription("Menu")
-        val nextBounds = next.getUnclippedBoundsInRoot()
         val menuBounds = menu.getUnclippedBoundsInRoot()
-        val files = tag("session-files")
-        val filesBounds = if (compact) null else files.getUnclippedBoundsInRoot()
+        val headingBounds = compose.onNodeWithText(title).getUnclippedBoundsInRoot()
         val list = tag("timeline")
         val history = list.getUnclippedBoundsInRoot()
         val composer = tag("message").getUnclippedBoundsInRoot()
@@ -233,24 +250,19 @@ class NextRequestTest : ShellFixture() {
         assertEquals(48.dp, jump.bottom - jump.top)
         val heading = compose.onNodeWithText(title).getUnclippedBoundsInRoot()
         assertTrue(heading.right - heading.left >= 92.dp)
-        assertTrue(heading.right <= jump.left)
-        assertTrue(jump.right <= next.getUnclippedBoundsInRoot().left)
-        assertTrue(jump.bottom <= history.top)
+        assertEquals(headingBounds, heading)
+        assertTrue(jump.top >= history.top && jump.right <= history.right)
+        assertTrue(jump.bottom <= composer.top)
         assertEquals(history, list.getUnclippedBoundsInRoot())
         assertEquals(composer, tag("message").getUnclippedBoundsInRoot())
         tag("back").assertIsDisplayed()
         menu.assertIsDisplayed()
-        if (compact) {
-            files.assertDoesNotExist()
-            menu.performClick()
-            tag("menu-Files").assertIsDisplayed()
-            tap("menu-Details")
-            dismissSheet("Details")
-        } else {
-            assertEquals(nextBounds, next.getUnclippedBoundsInRoot())
-            assertEquals(menuBounds, menu.getUnclippedBoundsInRoot())
-            assertEquals(filesBounds, files.getUnclippedBoundsInRoot())
-        }
+        assertEquals(menuBounds, menu.getUnclippedBoundsInRoot())
+        menu.performClick()
+        tag("session-files").assertIsDisplayed()
+        tap("menu-Details")
+        dismissSheet("Details")
+        menu.performClick()
         val stale =
             checkNotNull(control.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
         val switch = checkNotNull(next.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
@@ -276,7 +288,7 @@ class NextRequestTest : ShellFixture() {
         tag("written-0").assertExists()
         val history = fake.hold("timeline.subscribe")
         val details = fake.hold("timeline.fetch")
-        next.performClick()
+        goToNext()
 
         val pending = tag("request-loading")
         fun checkPending() {
@@ -301,7 +313,7 @@ class NextRequestTest : ShellFixture() {
         tag("timeline-loading").assertDoesNotExist()
         tag("choice-0").assertIsDisplayed()
         compose
-            .onNode(hasText("Approval needed") and hasAnyAncestor(hasTestTag("request")))
+            .onNode(hasText("Run tests") and hasAnyAncestor(hasTestTag("request")))
             .assert(
                 SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
             )
@@ -322,31 +334,23 @@ class NextRequestTest : ShellFixture() {
         tag("message").performTextReplacement("Unsent")
         fake.play("s1", Turn.QUESTION)
         flush()
-        next.assertDoesNotExist()
+        assertOthersWait(0)
         tag("written-0").performTextReplacement("Half written")
         fake.play("s2", Turn.TOOL)
         fake.play("s2", Turn.TRUST)
         fake.play("s3", Turn.APPROVAL)
         flush()
-        next
-            .assertContentDescriptionEquals("Next request")
-            .assertHasClickAction()
-            .assert(hasStateDescription("2 other sessions waiting"))
-            .assertWidthIsAtLeast(48.dp)
-            .assertHeightIsAtLeast(48.dp)
+        assertOthersWait(2)
         tag("session-files").assertDoesNotExist()
-        compose
-            .onNodeWithContentDescription("Menu")
-            .assertIsDisplayed()
-            .assertWidthIsAtLeast(48.dp)
-            .performClick()
+        menu.assertIsDisplayed().assertWidthIsAtLeast(48.dp).performClick()
+        next.assertHasClickAction().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
         compose.onAllNodes(hasContentDescription("Files") or hasText("Files")).assertCountEquals(1)
-        tag("menu-Files").assertTextEquals("Files").performClick()
+        tag("session-files").assertTextEquals("Files").performClick()
         flush()
         tag("files").assertIsDisplayed()
         tap("back")
         flush()
-        next.performClick()
+        goToNext()
         flush()
         assertEquals("s3", selected)
         tag("choice-0").assertIsDisplayed()
@@ -355,12 +359,13 @@ class NextRequestTest : ShellFixture() {
         flush()
         assertEquals("s3", selected)
         tag("request").assertDoesNotExist()
-        next.performClick()
+        goToNext()
         flush()
         assertEquals("s1", selected)
-        tag("message").assertTextContains("Unsent")
         tag("written-0").assertTextContains("Half written")
-        next.assert(hasStateDescription("1 other session waiting"))
+        compose.collapseRequest()
+        tag("message").assertTextContains("Unsent")
+        assertOthersWait(1)
         assertEquals(1, fake.params("sessions.answer").size)
         tap("back")
         tag("home").assertIsDisplayed()
@@ -387,22 +392,19 @@ class NextRequestTest : ShellFixture() {
         SavedMachines(app.noBackupFilesDir, app.engine.knownHosts)
             .write(listOf(entry, entry.copy(id = "n", name = "studio")))
         shell.load()
-        tap("filter")
-        tap("filter-m")
-        tap("filter")
-        tap("project-p")
+        filterBy("filter-m", "project-p")
         tap("session-s")
         flush()
         tag("session-s").assertIsSelected()
-        next.assert(hasStateDescription("1 other session waiting")).performClick()
+        assertOthersWait(1)
+        goToNext()
         flush()
         tag("choice-0").assertIsDisplayed()
         compose.onNodeWithText("studio · Demo").assertIsDisplayed()
-        next.assertDoesNotExist()
+        assertOthersWait(0)
         tag("chip-connection").assertContentDescriptionEquals("Remove filter: office")
         tag("chip-project").assertContentDescriptionEquals("Remove filter: Demo")
         tag("session-s").assertIsNotSelected()
-        tag("session-files").assertIsDisplayed()
         compose.openDetails()
         tag("details").assertExists()
         dismissSheet("Details")
@@ -413,28 +415,29 @@ class NextRequestTest : ShellFixture() {
     }
 
     @Test
-    fun filesStaysOnTheBarAndAClosedRequestDoesNotReturnWhileTheDirectoryCatchesUp() = runTest {
+    fun filesIsInTheMenuAndAClosedRequestDoesNotReturnWhileTheDirectoryCatchesUp() = runTest {
         val fake = openList()
         fake.play("s1", Turn.QUESTION)
         fake.play("s2", Turn.APPROVAL)
         tap("session-s1")
         flush()
-        tag("session-files").assertContentDescriptionEquals("Files").assertWidthIsAtLeast(48.dp)
-        compose.onNodeWithContentDescription("Menu").performClick()
-        tag("menu-Files").assertDoesNotExist()
+        tag("session-files").assertDoesNotExist()
+        menu.performClick()
+        tag("session-files").assertTextEquals("Files").assertHeightIsAtLeast(48.dp)
         tap("menu-Details")
         dismissSheet("Details")
         val answer = fake.hold("sessions.answer")
         fake.failNext("sessions.answer", "request_closed", "Already answered")
         tap("dismiss-request")
         flush()
+        menu.performClick()
         next.assertIsNotEnabled()
         answer.complete(Unit)
         flush()
         next.assertIsEnabled().performClick()
         flush()
         assertEquals("s2", selected)
-        next.assertDoesNotExist()
+        assertOthersWait(0)
         assertEquals(1, fake.params("sessions.answer").size)
     }
 
@@ -446,7 +449,7 @@ class NextRequestTest : ShellFixture() {
         fake.play("s2", Turn.APPROVAL)
         fake.play("s3", Turn.QUESTION)
         flush()
-        next.assert(hasStateDescription("2 other sessions waiting"))
+        assertOthersWait(2)
         val machine = checkNotNull(shell.machines.value!!.single().sessions)
         val directory = fake.directory.snapshot.value
         val summary = checkNotNull(directory.sessionData("s2")?.request)
@@ -455,13 +458,14 @@ class NextRequestTest : ShellFixture() {
         val connection = checkNotNull(machine.connection)
         assertTrue(request.reserve(connection))
         flush()
-        next.assert(hasStateDescription("1 other session waiting"))
+        assertOthersWait(1)
         request.finish(connection, SessionResult.Success(Unit))
         flush()
-        next.assert(hasStateDescription("1 other session waiting")).performClick()
+        assertOthersWait(1)
+        goToNext()
         flush()
         assertEquals("s3", selected)
-        next.assertDoesNotExist()
+        assertOthersWait(0)
     }
 
     @Test
@@ -472,6 +476,7 @@ class NextRequestTest : ShellFixture() {
         flush()
         fake.play("s2", Turn.QUESTION)
         flush()
+        menu.performClick()
         val oldTap = checkNotNull(next.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
         fake.change(
             FakeMachine.session("s2").sessionData {
@@ -487,17 +492,18 @@ class NextRequestTest : ShellFixture() {
         compose.runOnUiThread { oldTap() }
         flush()
         assertEquals("s1", selected)
+        if (compose.onAllNodes(isPopup()).fetchSemanticsNodes().isEmpty()) menu.performClick()
         val tap = checkNotNull(next.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
         fake.drop()
         compose.runOnUiThread { tap() }
         flush()
-        next.assertDoesNotExist()
+        assertOthersWait(0)
         assertEquals("s1", selected)
         fake.connect()
         flush()
-        next.assertIsDisplayed()
+        assertOthersWait(1)
         fake.change(FakeMachine.session("s2").sessionData { put("state", "needs-you") })
         flush()
-        next.assertDoesNotExist()
+        assertOthersWait(0)
     }
 }

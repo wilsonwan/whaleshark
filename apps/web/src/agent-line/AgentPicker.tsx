@@ -3,7 +3,7 @@ import { errorCode } from "@whaleshark/protocol";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useOfferedAgents, useKnownAgent, type AgentList } from "../new-session/agents";
 import { canRun } from "../new-session/choose";
-import { modeName } from "../permissions/modes";
+import { modeName, useSessionMode } from "../permissions";
 import { noSwitchMode, switchBlock, switchMode } from "../sessions/agent-switch";
 import {
   useConnection,
@@ -12,9 +12,10 @@ import {
   type Agent,
   type ConnectionStatus,
   type SessionSource,
-} from "../sessions/data";
-import type { Session } from "../sessions/model";
-import { appFailures, type Failure } from "../sessions/project-actions";
+  type Session,
+  appFailures,
+  type Failure,
+} from "../sessions";
 import { Button } from "../ui/Button";
 import { cut } from "../ui/cut";
 import { Dialog } from "../ui/Dialog";
@@ -22,7 +23,6 @@ import { Revealed } from "../ui/Revealed";
 import type { SelectItem } from "../ui/Select";
 import { ComposerPicker } from "../new-session/ComposerPicker";
 import { useModelList } from "../new-session/models";
-import { useSessionMode } from "../permissions/ModePicker";
 import { useSelectAction } from "../ui/useSelectAction";
 import { sessionDraft } from "../composer/drafts";
 import { chosenModel, descriptionLimit, nameLimit, findModel, keptLevel } from "./choices";
@@ -240,6 +240,7 @@ export function AgentPicker({ session }: { session: Session }) {
           switchReason: reason,
           switchAgent: select,
           changeModel,
+          nextMode: permission.next,
           modeRefusal: permission.refusal,
           changeMode: permission.choose,
         }}

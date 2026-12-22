@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { useDesktop } from "../connection/ServerSetup";
+import { useDesktop } from "../connection";
 import type { Desktop } from "../desktop/desktop";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import {
@@ -8,7 +8,7 @@ import {
   useSource,
   useSourceState,
   type ConnectionStatus,
-} from "../sessions/data";
+} from "../sessions";
 import type { ReportFacts } from "./report";
 
 export function systemName(desktop: Desktop) {

@@ -1,6 +1,6 @@
 import { subagentLimits as limits, type Subagent } from "@whaleshark/protocol";
 import type { AdapterEvent, SubagentStop } from "./adapter.ts";
-import { cutString } from "./item-size.ts";
+import { fitsText, type TextCleaner } from "./clean-text.ts";
 import { maxSubagents, omittedSubagents, SubagentProgress } from "./subagent-progress.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
@@ -44,29 +44,12 @@ function count(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-function plain(value: string, id: string, output?: unknown): string {
+function withoutIds(value: string, id: string, output?: unknown): string {
   const text = typeof output === "string" && output ? value.replaceAll(output, "…") : value;
-  return text.replaceAll(id, "…").replace(/\p{Cc}/gu, " ");
-}
-
-function display(value: unknown, limit: number, id: string, output?: unknown): string | null {
-  return typeof value === "string" ? cutString(plain(value, id, output), limit) : null;
+  return text.replaceAll(id, "…");
 }
 
 const failedTask = "The subagent failed";
-
-function failure(value: unknown, id: string, output?: unknown): string | undefined {
-  if (typeof value !== "string" || !value) return undefined;
-  if (value.includes(id) || (typeof output === "string" && output && value.includes(output)))
-    return failedTask;
-  return display(value, limits.error, id) || undefined;
-}
-
-function reportOf(value: string): Report {
-  const text = value.replace(/\p{Cc}/gu, " ");
-  const result = cutString(text, limits.result);
-  return { result, resultCut: result !== text };
-}
 
 const failedStop: SubagentStop = {
   outcome: "failed",
@@ -76,6 +59,7 @@ const failedStop: SubagentStop = {
 export class ClaudeCodeTasks {
   #report: (event: AdapterEvent) => void;
   #clock: SessionClock;
+  #clean: TextCleaner;
   #tasks = new Map<string, Task>();
   #calls = new Map<string, PendingCall>();
   #pairs = new Map<string, Task>();
@@ -83,9 +67,39 @@ export class ClaudeCodeTasks {
   #omitted = 0;
   #serial = 0;
 
-  constructor(report: (event: AdapterEvent) => void, clock: SessionClock = systemSessionClock) {
+  constructor(
+    report: (event: AdapterEvent) => void,
+    clean: TextCleaner,
+    clock: SessionClock = systemSessionClock,
+  ) {
+    this.#clean = clean;
     this.#report = report;
     this.#clock = clock;
+  }
+
+  #whole(value: string, id: string, output?: unknown): string {
+    return withoutIds(this.#clean.whole(value), id, output);
+  }
+
+  #display(value: unknown, limit: number, id: string, output?: unknown): string | null {
+    return typeof value === "string"
+      ? this.#clean.line(this.#whole(value, id, output), limit)
+      : null;
+  }
+
+  #failure(value: unknown, id: string, output?: unknown): string | undefined {
+    if (typeof value !== "string" || !value) return undefined;
+    if (value.includes(id) || (typeof output === "string" && output && value.includes(output)))
+      return failedTask;
+    return this.#display(value, limits.error, id) || undefined;
+  }
+
+  #reportOf(value: string): Report {
+    const text = this.#clean.whole(value);
+    return {
+      result: this.#clean.line(text, limits.result),
+      resultCut: !fitsText(text, limits.result),
+    };
   }
 
   hold(tool: string, show: () => void): boolean {
@@ -100,7 +114,7 @@ export class ClaudeCodeTasks {
   }
 
   toolResult(tool: string, text: string, failed: boolean, show?: () => void): void {
-    const end = { ...reportOf(text), failed };
+    const end = { ...this.#reportOf(text), failed };
     const task = this.#pairs.get(tool);
     if (task) task.toolEnd ??= end;
     else if (show) {
@@ -154,8 +168,13 @@ export class ClaudeCodeTasks {
           progress: {
             tokens: usage.total_tokens,
             toolUses: usage.tool_uses,
-            lastTool: display(message.last_tool_name, limits.lastTool, id, message.output_file),
-            summary: display(message.summary, limits.summary, id, message.output_file),
+            lastTool: this.#display(
+              message.last_tool_name,
+              limits.lastTool,
+              id,
+              message.output_file,
+            ),
+            summary: this.#display(message.summary, limits.summary, id, message.output_file),
           },
         };
         current.progress.update(() => this.#change(current));
@@ -166,7 +185,7 @@ export class ClaudeCodeTasks {
         this.#pair(current, tool, inTurn);
         if (typeof patch.is_backgrounded === "boolean") current.background = patch.is_backgrounded;
         if (patch.status === "failed") {
-          current.failureText = failure(patch.error, id, message.output_file);
+          current.failureText = this.#failure(patch.error, id, message.output_file);
           this.#end(current, "failed");
         } else if (patch.status === "completed") this.#end(current, "done");
         else if (patch.status === "killed") this.#end(current, "stopped");
@@ -248,9 +267,9 @@ export class ClaudeCodeTasks {
       notified: false,
       content: {
         kind: "subagent",
-        name: display(message.subagent_type, limits.name, id, message.output_file) || null,
+        name: this.#display(message.subagent_type, limits.name, id, message.output_file) || null,
         description:
-          display(message.description, limits.description, id, message.output_file) ?? "",
+          this.#display(message.description, limits.description, id, message.output_file) ?? "",
         depth: count(depth) && depth > 0 ? Math.min(limits.depth, depth) : null,
         status: "running",
         progress: null,
@@ -302,13 +321,13 @@ export class ClaudeCodeTasks {
     }
     current.notified = true;
     if (status === "failed" || content.status === "failed")
-      current.failureText = failure(current.failureText ?? summary, current.id, output);
+      current.failureText = this.#failure(current.failureText ?? summary, current.id, output);
     current.content = { ...content, progress: figures, duration };
     this.#end(
       current,
       status === "completed" ? "done" : status,
       typeof summary === "string"
-        ? reportOf(plain(summary, current.id, output))
+        ? this.#reportOf(this.#whole(summary, current.id, output))
         : { result: null, resultCut: false },
     );
     const stop = current.stop;
@@ -387,9 +406,9 @@ export class ClaudeCodeTasks {
   #settle(task: Task, interrupted: boolean): void {
     const end = task.toolEnd;
     if (!task.background && !task.notified && end) {
-      if (end.failed) task.failureText ??= failure(end.result, task.id);
+      if (end.failed) task.failureText ??= this.#failure(end.result, task.id);
       this.#end(task, end.failed ? "failed" : "done", {
-        result: plain(end.result ?? "", task.id),
+        result: this.#whole(end.result ?? "", task.id),
         resultCut: end.resultCut,
       });
     } else if (interrupted || !task.background) this.#end(task, "stopped");

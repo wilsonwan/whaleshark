@@ -1,8 +1,14 @@
-import { families, runningBelow } from "../sessions/subagents";
-import { actionState, useSource, useConnection, type ConnectionStatus } from "../sessions/data";
+import {
+  families,
+  runningBelow,
+  actionState,
+  useSource,
+  useConnection,
+  type ConnectionStatus,
+  type SessionSource,
+} from "../sessions";
 import { useLayoutEffect, useState } from "react";
 import { agentRunning, openedSession } from "../sessions/current";
-import type { SessionSource } from "../sessions/data";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { asksFirst } from "../settings/confirmations";

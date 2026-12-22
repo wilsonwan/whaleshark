@@ -23,7 +23,7 @@ import {
   useSessionServers,
   waitForState,
   waitForOpenRequests,
-  withoutTitleOrSuggestionChanges,
+  withoutTextChanges,
 } from "./test-session-server.ts";
 import { withTimeout, type ProtocolClient, type ServerProcess } from "./test-support.ts";
 
@@ -173,7 +173,7 @@ describe("on one server", () => {
     const [request] = await asked(client, session, "approval");
     await answer(client, session, request?.request as string, allowOnce);
     await waitForEnd(client, session, from);
-    const seen = withoutTitleOrSuggestionChanges(client, from).flatMap((event) => {
+    const seen = withoutTextChanges(client, from).flatMap((event) => {
       if (event.name === "timeline.changed") {
         return event.data.items.flatMap((item) =>
           item.kind === "request" ? [`item:${item.outcome}`] : [],

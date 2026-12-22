@@ -66,9 +66,16 @@ class MainActivity : ComponentActivity() {
         refreshNotifications()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(HALF_ANSWERS, (application as WhalesharkApp).answers.save())
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        val answers = (application as WhalesharkApp).answers
+        savedInstanceState?.getString(HALF_ANSWERS)?.let(answers::restore)
         if (savedInstanceState == null) intent.opening()?.let(watch::tap)
         setContent {
             WhalesharkTheme {
@@ -83,3 +90,5 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+private const val HALF_ANSWERS = "half-answers"

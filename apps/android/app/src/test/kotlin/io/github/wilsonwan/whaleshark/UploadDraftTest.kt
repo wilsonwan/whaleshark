@@ -261,7 +261,8 @@ class UploadDraftTest {
             testScheduler.runCurrent()
             when (action) {
                 "remove" -> input.draft.chips.reversed().forEach { input.remove(input.draft, it) }
-                "evict" -> repeat(32) { machine.drafts[DraftKey("other", "$it")] = Draft("keep") }
+                "evict" ->
+                    repeat(MOST_DRAFTS) { machine.drafts[DraftKey("other", "$it")] = Draft("keep") }
                 "machine" -> machine.drafts.removeMachine(machine.machineId)
                 else -> composer.draft = Draft()
             }
@@ -341,10 +342,10 @@ class UploadDraftTest {
         assertFalse(drafts.reserve(oldest))
         drafts.release(oldest, Draft("sending"))
         drafts.beginSend(oldest)
-        repeat(32) { drafts[DraftKey("test", "$it")] = Draft("other") }
+        repeat(MOST_DRAFTS) { drafts[DraftKey("test", "$it")] = Draft("other") }
         assertEquals("sending", drafts[oldest].text)
         assertTrue(drafts[DraftKey("test", "0")].empty)
-        assertEquals("other", drafts[DraftKey("test", "31")].text)
+        assertEquals("other", drafts[DraftKey("test", "${MOST_DRAFTS - 1}")].text)
     }
 
     @Test
@@ -374,7 +375,7 @@ class UploadDraftTest {
     @Test
     fun fullDraftStoreReleasesSelectionsWithoutUploading() = runTest {
         open()
-        repeat(32) { assertTrue(machine.drafts.reserve(DraftKey("other", "$it"))) }
+        repeat(MOST_DRAFTS) { assertTrue(machine.drafts.reserve(DraftKey("other", "$it"))) }
         var released = 0
         input.add(picked("file") { released++ })
         testScheduler.runCurrent()

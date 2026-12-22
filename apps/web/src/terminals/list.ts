@@ -1,6 +1,6 @@
 import { maxTerminals, type Terminal } from "@whaleshark/protocol";
 import { plainText } from "../git/paths";
-import type { Failure } from "../sessions/project-actions";
+import type { Failure } from "../sessions";
 import { asksFirst } from "../settings/confirmations";
 import type { Change, TerminalPort } from "./source";
 

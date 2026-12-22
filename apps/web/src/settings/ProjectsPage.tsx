@@ -1,5 +1,5 @@
 import { useRepository } from "../mcp/Repository";
-import { directorySummary, machinePlace } from "../connection/status";
+import { directorySummary, machinePlace } from "../connection";
 import { useSeveralMachines } from "../machines/several";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import { RemoveProjectDialog } from "../projects/RemoveProjectDialog";
@@ -8,9 +8,8 @@ import { ProjectVariables } from "./ProjectVariables";
 import { ProjectWorktrees } from "./ProjectWorktrees";
 import { Ellipsis, FolderPlus } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { projectTrusts, trustNames, type ProjectTrust } from "../permissions/modes";
-import { SourceProvider, useSource, useSourceState } from "../sessions/data";
-import type { Project } from "../sessions/model";
+import { projectTrusts, trustNames, type ProjectTrust } from "../permissions";
+import { SourceProvider, useSource, useSourceState, type Project } from "../sessions";
 import { openAddProject, openWordList, revealed, useOverlays } from "../shell/overlays";
 import { Button } from "../ui/Button";
 import { Menu, MenuCheckboxItem, MenuItem, MenuSeparator } from "../ui/Menu";
@@ -338,7 +337,7 @@ function NameField({
           }
         }}
         onBlur={() => void save(true)}
-        className="-my-px h-6 min-w-0 rounded-sm border border-line-strong bg-elevated px-1 text-ui font-medium text-primary outline-none"
+        className="-my-px h-6 min-w-0 rounded-mark border border-line-strong bg-control px-1 text-ui font-medium text-primary outline-none"
       />
       <p
         id={failureId}

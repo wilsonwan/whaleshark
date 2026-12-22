@@ -6,7 +6,7 @@ import { isFavorite, useModelFavorites } from "../new-session/favorites";
 import { listAgents } from "../new-session/agents";
 import { listModels, useModelList } from "../new-session/models";
 import { openAllLimit } from "../new-session/model-sections";
-import { useSource, useSourceState, type Agent, type Model } from "../sessions/data";
+import { useSource, useSourceState, type Agent, type Model } from "../sessions";
 import { agentPreferences } from "../settings/machine-settings";
 import type { SettingState } from "../settings/setting";
 import { Badge } from "../ui/Badge";
@@ -34,7 +34,7 @@ import { EnvironmentVariables } from "../settings/EnvironmentVariables";
 import { plainText } from "../git/paths";
 
 const iconButton =
-  "flex size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-hover disabled:opacity-50";
+  "flex size-7 shrink-0 items-center justify-center rounded-row text-muted hover:bg-hover disabled:opacity-50";
 
 type Preferences = SettingState<NonNullable<ReturnType<typeof agentPreferences.read>>>;
 
@@ -212,7 +212,7 @@ function AgentModels({
           setDragged(null);
         }}
         className={cx(
-          "flex min-h-8 items-center gap-2 rounded-md px-1",
+          "flex min-h-8 items-center gap-2 rounded-row px-1",
           dragged === model.id && "opacity-50",
           !usable && "text-muted",
         )}

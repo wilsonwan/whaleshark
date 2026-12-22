@@ -8,8 +8,37 @@ import { encodedBytes, listed } from "./catalogue.ts";
 import { catalogueOf } from "./find-tools.ts";
 import { firstTools } from "./first-tools.ts";
 import { scheduleTools } from "./schedule-tools.ts";
-import { setup, project } from "./test-session-tools.ts";
+import { setup as sessionSetup, project } from "./test-session-tools.ts";
 import { tick } from "./test-secrets.ts";
+
+const setup = (options: Parameters<typeof sessionSetup>[0] = {}) =>
+  sessionSetup({ mode: "full-access", ...options });
+type Harness = ReturnType<typeof setup>;
+
+async function begin(h: Harness, session = h.caller) {
+  h.sessions.send({ session, text: "begin" });
+  await tick();
+}
+
+function openQuestion(h: Harness, session = h.caller) {
+  const items = h.sessions.fetch({ session }).items;
+  const item = items.findLast((item) => item.kind === "request" && item.outcome === "open");
+  if (item?.kind !== "request" || item.details.kind !== "approval") return undefined;
+  const { subject } = item.details;
+  if (subject.kind !== "tool") throw new Error("Not a tool");
+  return { request: item.request, details: item.details, name: subject.name, text: subject.input! };
+}
+
+async function answered<T>(h: Harness, pending: Promise<T>, choice: "allow" | "deny" = "allow") {
+  await tick();
+  const { request, ...question } = openQuestion(h)!;
+  h.sessions.answer({
+    session: h.caller,
+    request,
+    answer: { kind: "approval", choice },
+  });
+  return { question, result: await pending };
+}
 
 const task = {
   name: "Review",
@@ -33,8 +62,8 @@ type Created = { id: string; nextDueAt: number };
 type Page = { schedules: { id: string }[]; next: number | null };
 const catalogue = catalogueOf(firstTools());
 
-test("only listing project schedules is pre-allowed and all four load on demand", () => {
-  expect(scheduleTools).toHaveLength(4);
+test("only listing project schedules is pre-allowed and all five load on demand", () => {
+  expect(scheduleTools).toHaveLength(5);
   for (const entry of scheduleTools) {
     const read = entry.name === "schedule_list";
     expect(entry).toMatchObject({
@@ -44,6 +73,7 @@ test("only listing project schedules is pre-allowed and all four load on demand"
       askFirst: !read,
     });
     expect(catalogue.preAllowed.includes(entry.name)).toBe(read);
+    expect(catalogue.asksPerson.includes(entry.name)).toBe(!read);
     expect(encodedBytes(listed(entry).inputSchema)).toBeLessThanOrEqual(4096);
     expect(entry.input.safeParse({ session: "forged" }).success).toBe(false);
   }
@@ -63,6 +93,8 @@ test("strict nested shapes, bounded choices, Unicode lengths and offset dates", 
     { prompt: repeat(8001) },
     { check: "" },
     { check: "\0" },
+    { check: "echo safe\rrm -r work" },
+    { check: "\u001b[8mhidden" },
     { check: "\ud800" },
     { check: repeat(16385) },
   ])
@@ -281,28 +313,215 @@ test("a subagent cannot save and a fourth launcher can only continue itself", as
   await h.result("schedule_create", task, caller);
 });
 
-test("a check stays unapproved even in full access and is skipped until approved by a person", async () => {
-  const { sessions, caller, result, call, clock } = setup({ mode: "full-access" });
-  const created = await result<Created & { note: string }>("schedule_create", {
-    ...task,
-    check: "exit 1",
-  });
-  const { id } = created;
-  expect(created.note).toBe(
-    "Its check script runs only after the user approves it in Automations.",
-  );
-  const schedules = sessions.schedules!;
-  expect(schedules.get(id).schedule.check).toMatchObject({ script: "exit 1", approved: false });
-  expect(sessions.fetch({ session: caller }).items).toMatchObject([
-    { kind: "notice", text: expect.stringContaining("approval") },
-    { kind: "notice", text: expect.stringContaining("Set") },
+const script =
+  "# only on Mondays\nset -e\n[ -f work ] || exit 1\ncat work\n" + "# end\n".repeat(2500);
+const scripted = { ...task, name: "Watch work", check: script };
+
+test.each(["ask", "accept-edits", "auto"] as const)(
+  "in %s the person sees the whole script and when it runs, and a refusal makes nothing",
+  async (mode) => {
+    const h = setup({ mode });
+    await begin(h);
+    const refused = await answered(h, h.call("schedule_create", scripted), "deny");
+    expect(refused.question).toMatchObject({
+      name: "schedule_create",
+      details: { title: "Make the automation “Watch work”?" },
+    });
+    expect(refused.question.text).toContain("When: every 15 minutes, next ");
+    expect(refused.question.text).toContain("Where: this session");
+    expect(refused.question.text).toContain(":\n" + script + "\n");
+    expect(refused.question.text).toContain("Private prompt");
+    expect(refused.result).toEqual({ error: "not_allowed: The person did not allow this" });
+    expect(h.sessions.schedules!.visible(project)).toEqual([]);
+
+    const { result } = await answered(h, h.result<Created>("schedule_create", scripted));
+    expect(h.sessions.schedules!.get(result.id).schedule).toMatchObject({
+      enabled: true,
+      check: { script, approved: true },
+    });
+  },
+);
+
+test("the question, the notice and the list name the agent of a new session as people know it", async () => {
+  const h = setup({ mode: "ask" });
+  await begin(h);
+  Object.assign(h.agent.adapter, { name: "Known Agent" });
+  const { question } = await answered(h, h.call("schedule_create", fresh));
+  const where = "a new Known Agent session in this project";
+  expect(question.text).toContain(`Where: ${where}`);
+  const notices = h.sessions.fetch({ session: h.caller }).items.filter((i) => i.kind === "notice");
+  expect(JSON.stringify(notices)).toContain(`every 15 minutes, ${where}.`);
+  expect(await h.result("schedule_list", {})).toMatchObject({ schedules: [{ target: where }] });
+});
+
+test("in full access a script runs from the start, without a question", async () => {
+  const h = setup();
+  const created = await h.result<Created>("schedule_create", { ...task, check: "exit 1" });
+  expect(created).toEqual({ id: created.id, nextDueAt: created.nextDueAt });
+  h.clock.advance(15 * minute);
+  expect(h.sessions.schedules!.runs({ id: created.id }).runs).toMatchObject([
+    { outcome: "starting" },
   ]);
-  expect(await call("schedule_run_now", { id })).toEqual(refusal("not_allowed"));
-  clock.advance(15 * minute);
-  expect(schedules.runs({ id }).runs).toMatchObject([{ outcome: "skipped" }]);
-  expect(await result("schedule_list", {})).toMatchObject({
-    schedules: [{ id, lastRun: { at: clock.now(), outcome: "skipped" } }],
+  expect(h.sessions.fetch({ session: h.caller }).items.map((item) => item.kind)).toEqual([
+    "notice",
+  ]);
+});
+
+test("without a script only the modes that ask ask, and auto leaves it to the agent", async () => {
+  for (const mode of ["ask", "accept-edits"] as const) {
+    const h = setup({ mode });
+    await begin(h);
+    const { question } = await answered(h, h.result("schedule_create", task));
+    expect(question.text).not.toContain("Script");
+    expect(question.details.reason).toBeNull();
+  }
+  const h = setup({ mode: "auto" });
+  await h.result("schedule_create", task);
+  expect(openQuestion(h)).toBeUndefined();
+});
+
+test("nothing is made when nobody can be asked", async () => {
+  const h = setup({ mode: "ask" });
+  expect(await h.call("schedule_create", scripted)).toEqual(refusal("session_busy"));
+  await begin(h);
+  const controller = new AbortController();
+  const pending = h.call("schedule_create", scripted, h.caller, controller.signal);
+  await tick();
+  expect(openQuestion(h)).toBeDefined();
+  controller.abort();
+  expect(await pending).toEqual({ error: cancelledText });
+  await tick();
+  expect(openQuestion(h)).toBeUndefined();
+  expect(h.sessions.schedules!.visible(project)).toEqual([]);
+});
+
+test("a secret given while the question is open keeps the script from being saved", async () => {
+  const h = setup({ mode: "ask" });
+  await begin(h);
+  const value = "temporary-private-value";
+  const pending = h.call("schedule_create", { ...task, check: "echo " + value });
+  await tick();
+  const { request } = openQuestion(h)!;
+  const asked = h.sessions.askForSecret(
+    h.caller,
+    { label: "Example", reason: null },
+    new AbortController().signal,
+  );
+  const secret = h.sessions
+    .fetch({ session: h.caller })
+    .items.find((item) => item.kind === "request" && item.details.kind === "secret");
+  if (secret?.kind !== "request") throw new Error("No secret request");
+  h.sessions.answer({
+    session: h.caller,
+    request: secret.request,
+    answer: { kind: "secret", value },
   });
+  await asked;
+  h.sessions.answer({
+    session: h.caller,
+    request,
+    answer: { kind: "approval", choice: "allow" },
+  });
+  expect(await pending).toEqual(refusal("invalid_input"));
+  expect(h.sessions.schedules!.visible(project)).toEqual([]);
+});
+
+test("a change keeps the history, and sets only what was given", async () => {
+  const h = setup();
+  const { id } = await h.result<Created>("schedule_create", task);
+  await h.result("schedule_run_now", { id });
+  await tick();
+  const schedules = h.sessions.schedules!;
+  const before = schedules.get(id).schedule;
+  const moved = await h.result<object>("schedule_update", {
+    id,
+    when: { daily: { times: ["09:00"], days: ["mon"], zone: "Europe/London" } },
+  });
+  const after = schedules.get(id).schedule;
+  expect(moved).toEqual({
+    id,
+    enabled: true,
+    nextDueAt: after.nextDueAt,
+    localTime: expect.stringMatching(/09:00:00 \(Europe\/London\)$/),
+  });
+  expect(after).toMatchObject({ name: before.name, prompt: before.prompt, check: null });
+  expect(schedules.runs({ id }).runs).toHaveLength(1);
+
+  await h.result("schedule_update", { id, name: "New", prompt: "Other", check: "exit 1" });
+  expect(schedules.get(id).schedule).toMatchObject({
+    name: "New",
+    prompt: "Other",
+    check: { script: "exit 1" },
+    trigger: after.trigger,
+  });
+  expect(await h.result("schedule_update", { id, check: null, enabled: false })).toEqual({
+    id,
+    enabled: false,
+    nextDueAt: null,
+  });
+  expect(schedules.get(id).schedule).toMatchObject({ check: null, enabled: false });
+  expect(h.sessions.fetch({ session: h.caller }).items).toContainEqual(
+    expect.objectContaining({ text: expect.stringContaining("Turned off the automation") }),
+  );
+});
+
+test("a change is refused for another's automation, an empty change and bad values", async () => {
+  const h = setup();
+  const { id } = await h.result<Created>("schedule_create", task);
+  expect(await h.call("schedule_update", { id, enabled: false }, h.start())).toEqual(
+    refusal("not_allowed"),
+  );
+  for (const change of [{}, { when: { everyMinutes: 1 } }, { check: "" }, { target: "self" }])
+    expect(await h.call("schedule_update", { id, ...change })).toHaveProperty("error");
+  expect(await h.call("schedule_update", { id: "x".repeat(22), enabled: true })).toEqual(
+    refusal("not_found"),
+  );
+});
+
+test("in auto a changed script, a new time for a script and turning one on ask, the rest does not", async () => {
+  const h = setup({ mode: "auto" });
+  await begin(h);
+  const create = answered(h, h.result<Created>("schedule_create", { ...task, check: "exit 1" }));
+  const { id } = (await create).result;
+  await h.result("schedule_update", { id, name: "Other" });
+  await h.result("schedule_update", { id, enabled: false });
+  for (const change of [
+    { enabled: true },
+    { when: { everyMinutes: 60 } },
+    { check: "exit 2" },
+  ] as const) {
+    const { question } = await answered(h, h.result("schedule_update", { id, ...change }));
+    expect(question.details.title).toBe("Change the automation “Other”?");
+    expect(question.text).toContain("Script that runs first, on this computer:\nexit ");
+  }
+  const { question } = await answered(h, h.result("schedule_run_now", { id }));
+  expect(question.text).toContain("exit 2");
+});
+
+test("a change that a person made while the question was open wins", async () => {
+  const h = setup({ mode: "ask" });
+  await begin(h);
+  const { id } = (await answered(h, h.result<Created>("schedule_create", task))).result;
+  const schedules = h.sessions.schedules!;
+  const pending = h.call("schedule_update", { id, name: "Theirs" });
+  await tick();
+  expect(openQuestion(h)?.text).toContain("New name: Theirs");
+  await schedules.update({ id, prompt: "Edited by hand" });
+  expect((await answered(h, pending)).result).toEqual(refusal("conflict"));
+  expect(schedules.get(id).schedule).toMatchObject({ name: "Review", prompt: "Edited by hand" });
+});
+
+test("in a mode that asks, deleting and running now ask as well", async () => {
+  const h = setup({ mode: "accept-edits" });
+  await begin(h);
+  const { id } = (await answered(h, h.result<Created>("schedule_create", task))).result;
+  const run = await answered(h, h.call("schedule_run_now", { id }), "deny");
+  expect(run.question.details.title).toBe("Run the automation “Review” now?");
+  expect(run.result).toEqual(refusal("not_allowed"));
+  expect(h.sessions.schedules!.runs({ id }).runs).toEqual([]);
+  const { question } = await answered(h, h.result("schedule_delete", { id }));
+  expect(question.details.title).toBe("Delete the automation “Review”?");
+  expect(h.sessions.schedules!.visible(project)).toEqual([]);
 });
 
 test("manual schedule claims are atomic across calls and restart, without advancing timed work", async () => {
@@ -335,7 +554,8 @@ test("manual schedule claims are atomic across calls and restart, without advanc
 
 test("an accepted schedule run outlives the grant and stays busy throughout an agent check", async () => {
   const h = setup({ mode: "ask" });
-  const { id } = await h.result<Created>("schedule_create", fresh);
+  await begin(h);
+  const { id } = (await answered(h, h.result<Created>("schedule_create", fresh))).result;
   const wait = pause();
   await h.sessions.schedules!.update({ id, enabled: false });
   const check = pause();
@@ -345,13 +565,13 @@ test("an accepted schedule run outlives the grant and stays busy throughout an a
     return { state: "ready", version: "1", message: "ok" };
   };
   h.clock.advance(10 * minute);
-  await h.result("schedule_run_now", { id });
+  await answered(h, h.result("schedule_run_now", { id }));
   await check.promise;
   const grant = h.grant(h.caller);
   h.tokens.remove(grant);
   endCalls(grant, agentClosedText);
   h.clock.jump(minute);
-  expect(await h.call("schedule_run_now", { id })).toEqual(refusal("busy"));
+  expect((await answered(h, h.call("schedule_run_now", { id }))).result).toEqual(refusal("busy"));
   wait.resolve();
   await tick();
   const run = h.sessions.schedules!.runs({ id }).runs[0]!;
@@ -474,7 +694,7 @@ async function scheduledEighthHop() {
   const h = setup();
   let from = h.caller;
   for (let n = 1; n <= 7; n++) {
-    const session = h.sessions.start({ agent: "test", project, mode: "accept-edits" }).session.id;
+    const session = h.sessions.start({ agent: "test", project, mode: "full-access" }).session.id;
     await h.result("session_send", { session, text: "next" }, from);
     from = session;
   }
@@ -492,7 +712,7 @@ test("scheduled self keeps hop eight through queueing, deletion and restart and 
   await h.result("schedule_delete", { id: self.id }, session);
   const store = new SessionStore(h.db);
   expect(store.queue(session)).toMatchObject([
-    { schedule: self.id, origin: { session, ceiling: "accept-edits", hops: 8 } },
+    { schedule: self.id, origin: { session, ceiling: "full-access", hops: 8 } },
   ]);
   await h.sessions.close();
   const after = setup({ db: h.db });
@@ -623,7 +843,7 @@ test("a queued self continuation keeps a higher hop count reached before drain",
   await tick();
   const { id } = await h.result<Created>("schedule_create", task);
   await h.result("schedule_run_now", { id });
-  const other = h.sessions.start({ project, agent: "test", mode: "accept-edits" }).session.id;
+  const other = h.sessions.start({ project, agent: "test", mode: "full-access" }).session.id;
   await h.result("session_send", { session, text: "steer", delivery: "steer" }, other);
   h.agent.report({ type: "message-taken", key: h.agent.last().steers[0]!.key });
   expect(h.sessions.conversation().checkMessage(session, { mode: "ask" }).hops).toBe(2);
@@ -637,7 +857,8 @@ test("a queued self continuation keeps a higher hop count reached before drain",
 
 test("a timed start counts a failed attempt and still attributes the next launch to its creator after edits", async () => {
   const h = setup({ mode: "ask" });
-  const { id } = await h.result<Created>("schedule_create", fresh);
+  await begin(h);
+  const { id } = (await answered(h, h.result<Created>("schedule_create", fresh))).result;
   const schedules = h.sessions.schedules!;
   await schedules.update({
     id,

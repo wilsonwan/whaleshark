@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useConnection, useSource, useSourceState } from "../sessions/data";
+import { useConnection, useSource, useSourceState, type Session } from "../sessions";
 import { ready } from "../sessions/merged-source";
-import type { Session } from "../sessions/model";
 import { Revealed } from "../ui/Revealed";
 import { forgeRegion } from "../git/PullRequestSection";
 import { Item } from "./Item";
@@ -12,6 +11,14 @@ import { projectWork } from "./work";
 
 const noLinks = () => {};
 
+export interface PullLink {
+  number: number;
+  url: string | null;
+  /** The key of the repository the item must be in. */
+  repository: string;
+  linked: () => boolean;
+}
+
 /**
   The Forge item view of the session's pull request, for the Pull request tab, with `extras` under
   its header. It reads and writes through the same Forge code and guards, and gives way when the
@@ -19,22 +26,26 @@ const noLinks = () => {};
 */
 export function SessionPull({
   session,
+  link,
   extras,
   onShown,
   onRefresh,
 }: {
   session: Session;
+  /** One of the session's pull requests. The main one when absent. */
+  link?: PullLink;
   extras?: ReactNode;
   onShown?: (shown: boolean) => void;
   onRefresh?: () => void;
 }) {
-  const number = session.pullRequest?.number;
+  const number = link ? link.number : session.pullRequest?.number;
   if (number === undefined) return null;
   return (
     <Linked
       key={session.id + "#" + number}
       session={session}
       number={number}
+      link={link}
       extras={extras}
       onShown={onShown}
       onRefresh={onRefresh}
@@ -45,12 +56,14 @@ export function SessionPull({
 function Linked({
   session,
   number,
+  link,
   extras,
   onShown,
   onRefresh,
 }: {
   session: Session;
   number: number;
+  link?: PullLink;
   extras?: ReactNode;
   onShown?: (shown: boolean) => void;
   onRefresh?: () => void;
@@ -69,6 +82,7 @@ function Linked({
   const state = useSourceState();
   const latest = useRef({ state, session });
   latest.current = { state, session };
+  const { url = null, repository } = link ?? {};
   const view = useMemo<ForgeView>(
     () => ({
       kind: "forge",
@@ -76,9 +90,10 @@ function Linked({
       project: session.project,
       tab: "pullRequests",
       item: String(number),
-      origin: { session: session.id, url: null },
+      ...(repository !== undefined && { repository }),
+      origin: { session: session.id, url },
     }),
-    [session.machine, session.project, session.id, number],
+    [session.machine, session.project, session.id, number, repository, url],
   );
   const forge = useMemo(() => source.forge(view.project), [source, view.project]);
   const [message, unavailable] = useState<string>();
@@ -99,7 +114,8 @@ function Linked({
       mounted.current &&
       source.getConnection() === connection &&
       (forge.current?.() ?? true) &&
-      linked?.pullRequest?.number === number &&
+      !!linked &&
+      (link ? link.linked() : linked.pullRequest?.number === number) &&
       !!latest.current.state?.projects.some((p) => p.id === view.project)
     );
   };

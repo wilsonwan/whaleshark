@@ -1,10 +1,10 @@
 import { errorCode, type Params } from "@whaleshark/protocol";
-import { loadMicrophone, type Microphone } from "../dictation/microphone";
+import type { Microphone } from "../dictation/microphone";
 import { busyMessage, encodePcm, microphoneFailure } from "../dictation/record";
 import type { DictationEvent, DictationSource } from "../dictation/source";
-import { deviceVoice, readChoice } from "../read-aloud/choice";
-import type { Player, ReadTarget } from "../read-aloud/player";
+import { chosenVoice, type Player, type ReadTarget } from "../read-aloud";
 import type { Ears, Mouth, Said, Transcriber, Transcription } from "./conversation";
+import { readSavedSetting } from "../saved-settings/store";
 
 /** The microphone with the browser engine's echo cancellation. */
 export function microphoneEars(
@@ -16,7 +16,13 @@ export function microphoneEars(
       const abort = new AbortController();
       let stop: () => Promise<void>;
       try {
-        stop = await microphone.start(loadMicrophone(), chunk, lost, abort.signal, true);
+        stop = await microphone.start(
+          readSavedSetting("dictation.microphone"),
+          chunk,
+          lost,
+          abort.signal,
+          true,
+        );
       } catch (error) {
         throw new Error(await microphoneFailure(source, error));
       }
@@ -128,7 +134,6 @@ export function playerMouth(player: Player, session: string): Mouth {
   return {
     say(units, item = "conversation") {
       const target: ReadTarget = { session, item };
-      const { from, modelVoice, deviceVoice: device, speed } = readChoice();
       return new Promise<Said>((resolve) => {
         let begun = false;
         const unsubscribe = player.subscribe(() => {
@@ -147,9 +152,7 @@ export function playerMouth(player: Player, session: string): Mouth {
         player.play({
           target,
           units,
-          from,
-          voice: from === deviceVoice ? device : modelVoice,
-          speed,
+          ...chosenVoice(),
         });
       });
     },

@@ -1,7 +1,7 @@
 import { Pause, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { lengthText } from "../dictation/wav";
-import { useSource } from "../sessions/data";
+import { useSource } from "../sessions";
 import { IconButton } from "../ui/IconButton";
 import type { Chip } from "./drafts";
 

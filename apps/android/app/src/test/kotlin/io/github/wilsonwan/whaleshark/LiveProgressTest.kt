@@ -27,7 +27,7 @@ class LiveSessionsTest {
     @Test
     fun theSessionThatNeedsYouLeadsThenTheNewest() {
         val sessions = running("old", "new", "ask", "gone")
-        assertEquals(listOf("ask", "new", "old"), sessions.map { it.target.session })
+        assertEquals(listOf("ask", "new", "old"), sessions.map { it.target.id })
         assertEquals("Needs you: Approval", sessions.first().status)
         assertEquals(NoticeDestination("m", "new"), sessions[1].target)
         assertEquals("notes", sessions[1].project)

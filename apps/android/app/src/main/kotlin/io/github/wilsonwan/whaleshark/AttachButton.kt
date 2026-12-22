@@ -12,13 +12,27 @@ import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDoc
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.result.contract.ActivityResultContracts.TakePicture
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.RetainedEffect
 import androidx.compose.runtime.retain.retain
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import java.io.File
@@ -26,7 +40,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal const val ATTACH = "Attach files or images"
+private const val ATTACH = "Attach a file"
+private const val DISABLED_ALPHA = 0.38f
 
 private const val captureFlags =
     Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -118,6 +133,7 @@ internal fun AttachButton(
     current: () -> Boolean,
     requested: Boolean = false,
     consumed: () -> Unit = {},
+    permissions: Permissions? = null,
     add: (List<PickedFile>, List<String>) -> Unit,
 ) {
     val select = LocalSelection.current ?: rememberSelection()
@@ -234,27 +250,97 @@ internal fun AttachButton(
             }
         }
 
-        Box {
-            IconAction(LineIcons.plus, ATTACH, "attach", enabled = picker.pending == null) {
-                if (current()) menu = true
+        PlusMenu(
+            menu,
+            { if (!it || current()) menu = it },
+            enabled = picker.pending == null,
+            permissions = permissions,
+            files = {
+                open(Pick.Documents) { select(picker, files) }
+            },
+            pictures =
+                if (!images) null
+                else
+                    ({
+                        Source("Camera", "attach-camera", LineIcons.camera) {
+                            val allowed =
+                                context.checkSelfPermission(Manifest.permission.CAMERA) ==
+                                    PackageManager.PERMISSION_GRANTED
+                            if (allowed) open(Pick.Prepare) {}
+                            else
+                                open(Pick.Permission) {
+                                    permission.launch(Manifest.permission.CAMERA)
+                                }
+                        }
+                        Source("Photos", "attach-photo", LineIcons.image) {
+                            open(Pick.Photo) { select(picker, files) }
+                        }
+                    }),
+        )
+    }
+}
+
+/** The permission mode the box shows, and the way to change it. */
+internal class Permissions(val mode: String, val enabled: Boolean, val open: () -> Unit)
+
+@Composable
+internal fun PlusButton(tag: String, enabled: Boolean = true, press: () -> Unit) {
+    Box(
+        Modifier.size(touchTarget)
+            .clip(CircleShape)
+            .clickable(enabled, role = Role.Button, onClick = press)
+            .testTag(tag)
+            .semantics { contentDescription = "Add" },
+        contentAlignment = Alignment.Center,
+    ) {
+        val color = LocalContentColor.current
+        QuietDisc {
+            Icon(
+                LineIcons.plus,
+                contentDescription = null,
+                Modifier.size(iconSize),
+                tint = if (enabled) color else color.copy(alpha = DISABLED_ALPHA),
+            )
+        }
+    }
+}
+
+/** With [pictures], attaching a file asks first where the file comes from. */
+@Composable
+internal fun PlusMenu(
+    open: Boolean,
+    change: (Boolean) -> Unit,
+    enabled: Boolean = true,
+    permissions: Permissions?,
+    files: (() -> Unit)? = null,
+    pictures: (@Composable () -> Unit)? = null,
+) {
+    var sources by remember(open) { mutableStateOf(false) }
+    Box {
+        PlusButton("attach", enabled) { change(true) }
+        RoundMenu(open, { change(false) }) {
+            if (sources && pictures != null) {
+                pictures()
+                Source("Files", "attach-file", LineIcons.file) { files?.invoke() }
+                return@RoundMenu
             }
-            RoundMenu(menu, { menu = false }) {
-                if (images) {
-                    Source("Camera", "attach-camera", LineIcons.camera) {
-                        val allowed =
-                            context.checkSelfPermission(Manifest.permission.CAMERA) ==
-                                PackageManager.PERMISSION_GRANTED
-                        if (allowed) open(Pick.Prepare) {}
-                        else open(Pick.Permission) { permission.launch(Manifest.permission.CAMERA) }
-                    }
-                    Source("Photos", "attach-photo", LineIcons.image) {
-                        open(Pick.Photo) { select(picker, files) }
-                    }
+            if (files != null)
+                Source(ATTACH, "attach-source", LineIcons.paperclip) {
+                    if (pictures == null) files() else sources = true
                 }
-                Source("Files", "attach-file", LineIcons.file) {
-                    open(Pick.Documents) { select(picker, files) }
+            if (files != null && permissions != null)
+                HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            if (permissions != null)
+                MenuItem(
+                    "Permissions",
+                    permissions.mode.modeIcon(),
+                    "box-permissions",
+                    permissions.mode.modeName(),
+                    permissions.enabled,
+                ) {
+                    change(false)
+                    permissions.open()
                 }
-            }
         }
     }
 }

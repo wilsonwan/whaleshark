@@ -1,5 +1,5 @@
 import { errorCode, type PullRequestSummary } from "@whaleshark/protocol";
-import { failed, ok, type Outcome } from "../sessions/project-actions";
+import { failed, ok, type Outcome } from "../sessions";
 import { commit, push, stage, type MockRepository } from "./mock-repository";
 import type { LinkedPullRequest, Published, PublishFields, PullRequestReading } from "./source";
 

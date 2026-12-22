@@ -39,7 +39,7 @@ export function MessageList(props: MessageListProps) {
       <Popover.Trigger
         title="Your messages"
         aria-label="Your messages"
-        className="rounded-md border border-line bg-surface p-1.5 text-muted hover:bg-hover hover:text-primary"
+        className="rounded-row bg-fill p-1.5 text-muted hover:bg-hover hover:text-primary"
       >
         <ListTree aria-hidden className="size-3.5" />
       </Popover.Trigger>
@@ -47,7 +47,7 @@ export function MessageList(props: MessageListProps) {
         <Popover.Positioner sideOffset={6} align="end" className="z-50">
           <Popover.Popup
             aria-label="Your messages"
-            className="floating-layer flex max-h-[min(60dvh,32rem)] w-88 max-w-[calc(100vw-2rem)] flex-col rounded-xl p-1.5 text-small"
+            className="floating-layer flex max-h-[min(60dvh,32rem)] w-88 max-w-[calc(100vw-2rem)] flex-col rounded-card p-1.5 text-small"
           >
             <Messages
               {...props}
@@ -71,14 +71,14 @@ function Messages({ timeline, loading, loadOlder, now, onOpen }: MessageListProp
   const more = timeline.hasOlder || messages.length > wanted;
   return (
     <>
-      <h2 className="px-2 py-1 text-micro text-subtle uppercase">Your messages</h2>
+      <h2 className="px-2 py-1 text-small text-muted">Your messages</h2>
       <ul className="flex min-h-0 flex-col overflow-y-auto">
         {messages.slice(0, wanted).map((message) => (
           <li key={message.id}>
             <button
               type="button"
               onClick={() => onOpen(message.seq)}
-              className="flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left outline-offset-[-2px] hover:bg-hover"
+              className="flex w-full flex-col gap-0.5 rounded-row px-2 py-1.5 text-left outline-offset-[-2px] hover:bg-hover"
             >
               <span className="line-clamp-2 wrap-anywhere">
                 <Revealed text={summary(message)} />

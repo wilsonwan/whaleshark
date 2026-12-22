@@ -32,7 +32,14 @@ import {
   writeStandInSsh,
   type StandInScript,
 } from "../apps/desktop/src/ssh/stand-in";
-import { entry, helper, temporaryFolder, until } from "../apps/desktop/src/ssh/test-support";
+import {
+  entry,
+  helper,
+  processesWith,
+  temporaryFolder,
+  trackedSpawn,
+  until,
+} from "../apps/desktop/src/ssh/test-support";
 import { probeScript, scripts, rollbackScript } from "../apps/desktop/src/setup/scripts";
 import { parseProbe, localVersions } from "../apps/desktop/src/setup/probe";
 import { runRemote, localRollback, type Step, type RemoteRun } from "../apps/desktop/src/setup/run";
@@ -159,7 +166,14 @@ esac
   const prompts = new AskpassServer();
   const app = { name: "test", version: bundleVersion };
   const logs: string[] = [];
-  const links = sshLinks({ env, prompts, app, log: (line) => logs.push(line) });
+  const processes = trackedSpawn();
+  const links = sshLinks({
+    env,
+    prompts,
+    app,
+    spawn: processes.spawn,
+    log: (line) => logs.push(line),
+  });
   expect(await prompts.listen(links.folder, process.execPath, helper)).toBe(true);
   const questions: Prompt[] = [];
   const page = {
@@ -228,6 +242,8 @@ esac
     dispose: async () => {
       registry.close();
       prompts.close();
+      processes.killAll();
+      await until(() => processesWith(root).length === 0, "every process of the test to end");
       await remove();
     },
   };

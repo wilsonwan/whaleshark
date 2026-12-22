@@ -1,6 +1,6 @@
-import { checkPageFocus, reportPageFailure } from "./page-smoke-checks";
 import { browserSmoke } from "./browser/smoke";
-import { placeView } from "./view-placement";
+import { livePageSmoke } from "./page-live-smoke";
+import { pageShell, type Profile } from "./page-shell";
 import { prepareResolver } from "./page-test-resolver";
 import { readdirSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -16,7 +16,7 @@ import { logLimit, namesInLog } from "./page-log";
 import { waitForEmptyDownloads } from "./smoke-page";
 import {
   pageResponse,
-  pageView,
+  pageScheme,
   preparePages,
   restrictPageSession,
   registerPageScheme,
@@ -161,28 +161,34 @@ function fixture(
     : script;
 }
 
-type Profile = Awaited<ReturnType<typeof preparePages>>;
-function testView(profile: Profile, mode: string, win: BrowserWindow) {
-  const { partition } = profile;
-  assert.deepEqual(partition.getPreloadScripts(), []);
-  const view = pageView(partition);
-  const wc = view.webContents;
-  if (mode !== "all") {
-    wc.setWebRTCIPHandlingPolicy("default");
-    if (mode !== "navigation") {
-      wc.removeAllListeners("will-frame-navigate");
-      wc.removeAllListeners("will-navigate");
-      wc.removeAllListeners("will-redirect");
-    }
-  }
-  win.contentView.addChildView(view);
-  return {
-    wc,
-    close: () => {
-      win.contentView.removeChildView(view);
-      wc.close({ waitForBeforeUnload: false });
+type Show = Awaited<ReturnType<typeof pageShell>>;
+
+/** Shows a page as the app does. Every mode but "all" then takes away the guards on its contents. */
+function testPage(
+  show: Show,
+  profile: Profile,
+  mode: string,
+  html: string,
+  before?: (wc: WebContents) => void,
+  allowPopups = false,
+) {
+  assert.deepEqual(profile.partition.getPreloadScripts(), []);
+  return show(
+    profile,
+    html,
+    (wc) => {
+      if (mode !== "all") {
+        wc.setWebRTCIPHandlingPolicy("default");
+        if (mode !== "navigation") {
+          wc.removeAllListeners("will-frame-navigate");
+          wc.removeAllListeners("will-navigate");
+          wc.removeAllListeners("will-redirect");
+        }
+      }
+      before?.(wc);
     },
-  };
+    allowPopups,
+  );
 }
 
 async function run() {
@@ -236,50 +242,65 @@ async function run() {
   await netLog.startLogging(path, { captureMode: "everything", maxFileSize: logLimit });
   const win = new BrowserWindow({
     show: false,
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webviewTag: true,
+    },
   });
   await win.loadURL("about:blank");
+  const show = pageShell(win);
   const file = join(home, "data", "test.txt");
   await writeFile(file, "test");
   for (const mode of ["off", "all", "csp", "handlers"] as const) {
-    await capabilities(win, guards[mode], mode, pathToFileURL(file).href);
+    for (const allowPopups of [false, true])
+      await capabilities(show, guards[mode], mode, pathToFileURL(file).href, allowPopups);
   }
-  await responsiveness(win, profiles.all);
   await waitForEmptyDownloads(() => readdirSync(join(home, "downloads")));
   for (const { mode, probe, ports, host } of checks) {
-    const { wc, close } = testView(guards[mode], mode, win);
     const target = "http://" + host + ":" + ports.tcp + "/";
-    const { url } = guards[mode].serve(requestPage(probe, target));
-    await wc.loadURL(url);
+    const { wc, url, loaded, close } = await testPage(
+      show,
+      guards[mode],
+      mode,
+      requestPage(probe, target),
+    );
+    await loaded;
     if (mode === "all") await suppressLinks(wc);
     const preconnect =
       probe === "preconnect" && mode === "off" ? once(wc.session, "preconnect") : null;
     await exercise(wc, probe, mode, url);
     if (preconnect) assert.equal((await preconnect)[1], target);
     if (mode === "off" && probe !== "preconnect") await ports.received;
-    close();
+    await close();
   }
   for (const { mode, probe, child, name, ports } of attempts) {
-    const { serve } = profiles[mode];
-    const { wc, close } = testView(profiles[mode], mode, win);
-    const { url } = serve(fixture(probe, name, ports, child));
     let attempted = false;
-    const started = new Promise<string>((resolve, reject) => {
-      wc.on("console-message", (details) => {
-        if (details.message === "attempted") {
-          attempted = true;
-          if (probe.includes("hint")) resolve("started");
-        } else if (details.message === "started") resolve("started");
-        else if (details.message.startsWith("failed ")) resolve(details.message);
-      });
-      wc.on("render-process-gone", (_event, details) =>
-        attempted
-          ? resolve(details.reason)
-          : reject(new Error("No attempt before " + details.reason)),
-      );
+    let settle!: (result: string | Error) => void;
+    const started = new Promise<string | Error>((resolve) => {
+      settle = resolve;
     });
-    void wc.loadURL(url).catch(() => {});
+    const { wc, close } = await testPage(
+      show,
+      profiles[mode],
+      mode,
+      fixture(probe, name, ports, child),
+      (wc) => {
+        wc.on("console-message", (details) => {
+          if (details.message === "attempted") {
+            attempted = true;
+            if (probe.includes("hint")) settle("started");
+          } else if (details.message === "started") settle("started");
+          else if (details.message.startsWith("failed ")) settle(details.message);
+        });
+        wc.on("render-process-gone", (_event, details) =>
+          settle(attempted ? details.reason : new Error("No attempt before " + details.reason)),
+        );
+      },
+    );
     const result = await started;
+    if (result instanceof Error) throw result;
     assert(
       result === "started" || (result === "killed" && (mode === "header" || mode === "all")),
       result,
@@ -293,7 +314,7 @@ async function run() {
       !probe.endsWith("name")
     ) {
       await ports.received;
-      close();
+      await close();
     }
   }
   assert.equal(win.webContents.getURL(), "about:blank");
@@ -320,6 +341,8 @@ async function run() {
     }
     ports.close();
   }
+  profiles.all.partition.protocol.unhandle(pageScheme);
+  await livePageSmoke();
   await browserSmoke(win, dns.tcp);
   dns.close();
   console.log("Agent page checks passed");
@@ -331,7 +354,7 @@ app
   .then(
     () => app.exit(0),
     (error: unknown) => {
-      reportPageFailure(error);
+      console.error("Agent page checks failed", error);
       app.exit(1);
     },
   );
@@ -394,38 +417,46 @@ async function exercise(wc: WebContents, probe: string, mode: string, url: strin
 }
 
 async function capabilities(
-  win: BrowserWindow,
+  show: Show,
   profile: Profile,
   mode: "off" | "all" | "csp" | "handlers",
   file: string,
+  allowPopups: boolean,
 ) {
-  const { wc, close } = testView(profile, mode === "handlers" ? "all" : mode, win);
   let opened = 0,
     downloaded = 0;
-  const partition = wc.session;
+  const { partition } = profile;
   const deny = (e: Electron.Event) => {
     if (mode === "handlers") assert(e.defaultPrevented, "The download was not prevented");
     downloaded++;
     e.preventDefault();
   };
   partition.on("will-download", deny);
-  if (mode !== "handlers")
-    wc.setWindowOpenHandler(() => {
-      opened++;
-      return { action: "deny" };
-    });
   const isolated = "!window.process && !window.require && !window.whaleshark && !window.opener";
-  const { url } = profile.serve(
+  let settle!: (isolated: boolean) => void;
+  const frame = new Promise<boolean>((resolve) => {
+    settle = resolve;
+  });
+  const { wc, loaded, close } = await testPage(
+    show,
+    profile,
+    mode === "handlers" ? "all" : mode,
     '<body><iframe srcdoc="<script>console.log((' +
       isolated +
       ")?'isolated':'exposed')</script>\"></iframe></body>",
+    (wc) => {
+      if (mode !== "handlers")
+        wc.setWindowOpenHandler(() => {
+          opened++;
+          return { action: "deny" };
+        });
+      wc.on("console-message", ({ message }) => {
+        if (message === "isolated" || message === "exposed") settle(message === "isolated");
+      });
+    },
+    allowPopups,
   );
-  const frame = new Promise<boolean>((resolve) =>
-    wc.on("console-message", (e) => {
-      if (e.message === "isolated" || e.message === "exposed") resolve(e.message === "isolated");
-    }),
-  );
-  await wc.loadURL(url);
+  await loaded;
   assert(await frame, "The child frame was not isolated");
   assert(await wc.executeJavaScript(isolated), "The page was not isolated");
   assert.equal(
@@ -457,51 +488,9 @@ async function capabilities(
   if (ready) await ready;
 
   assert.deepEqual(storage, [!!ready, !!ready]);
-  assert.equal(opened, Number(mode === "off"));
+  assert.equal(opened, Number(mode === "off" && allowPopups));
   assert.equal(downloaded, Number(!!ready));
   assert.equal(BrowserWindow.getAllWindows().length, 1);
   partition.off("will-download", deny);
-  close();
-}
-
-async function responsiveness(win: BrowserWindow, profile: Profile) {
-  const view = pageView(profile.partition);
-  const wc = view.webContents;
-  const events: (number | "escape")[] = [];
-  const placed = placeView(
-    win,
-    view,
-    () => [{ key: "k", ctrl: true, alt: false, shift: false }],
-    (key) => events.push(key),
-  );
-  await wc.loadURL(
-    profile.serve(
-      "<body><script>window.keys=[];window.onkeydown=e=>keys.push(e.key)</script></body>",
-    ).url,
-  );
-  placed.place({ x: 0, y: 0, width: 100, height: 100 });
-
-  placed.focus();
-  await checkPageFocus(wc);
-  await wc.executeJavaScript(
-    'dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true}));keys=[]',
-  );
-  assert.deepEqual(events, []);
-  wc.sendInputEvent({ type: "keyDown", keyCode: "K", modifiers: ["control"] });
-  wc.sendInputEvent({ type: "keyDown", keyCode: "A" });
-  await wc.executeJavaScript(
-    "new Promise(done=>keys.length?done():addEventListener('keydown',()=>done(),{once:true}))",
-  );
-  assert.deepEqual(events, [0]);
-  assert.deepEqual(await wc.executeJavaScript("keys"), ["a"]);
-  assert.notEqual(wc.getOSProcessId(), win.webContents.getOSProcessId());
-  const looping = new Promise<void>((resolve) =>
-    wc.on("console-message", (e) => {
-      if (e.message === "loop") resolve();
-    }),
-  );
-  void wc.executeJavaScript('console.log("loop");while(true){}').catch(() => {});
-  await looping;
-  assert.equal(await win.webContents.executeJavaScript("1+1"), 2);
-  placed.end();
+  await close();
 }

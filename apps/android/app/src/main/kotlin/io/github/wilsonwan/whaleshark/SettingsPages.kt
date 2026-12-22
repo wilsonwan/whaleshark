@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
@@ -48,7 +49,8 @@ internal fun Group(title: String, caption: String? = null) {
         Text(
             title,
             Modifier.semantics { heading() },
-            color = MaterialTheme.colorScheme.primary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.Normal,
             style = MaterialTheme.typography.titleSmall,
         )
         if (caption != null) Caption(caption)
@@ -97,20 +99,16 @@ internal fun SwitchRow(
 
 @Composable
 internal fun InfoRow(title: String, value: String, tag: String) {
-    Column(Modifier.fillMaxWidth().testTag(tag).padding(horizontal = 20.dp, vertical = 12.dp)) {
-        Text(title, style = MaterialTheme.typography.bodyLarge)
-        Text(
-            value,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-    }
+    RowText(
+        title,
+        Modifier.fillMaxWidth().testTag(tag).padding(horizontal = 20.dp, vertical = 12.dp),
+        value = value,
+    )
 }
 
 @Composable
 internal fun AppearancePage(back: (() -> Unit)?) {
     val phone = LocalPhoneSettings.current
-    val icon = LocalSessionIcon.current
     Page("Appearance", back, Modifier.testTag("appearance")) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             Group("Theme", "System follows the light or dark setting of this phone.")
@@ -120,17 +118,6 @@ internal fun AppearancePage(back: (() -> Unit)?) {
                 Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
             ) {
                 phone.choose(Theme.entries[it])
-            }
-            Group(
-                "Icon in session lists",
-                "The icon in front of each session: its project's or its agent's.",
-            )
-            Segments(
-                SessionIcon.entries.map { Segment(it.label, "session-icon-$it") },
-                SessionIcon.entries.indexOf(icon.value),
-                Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-            ) {
-                icon.choose(SessionIcon.entries[it])
             }
             Group("Sessions")
             SwitchRow(
@@ -238,10 +225,10 @@ internal fun NewSessionsPage(
             NavRow(
                 "Agent and model",
                 "preset",
-                presetText(sessions, settings.newSessionAgent),
+                value = presetText(sessions, settings.newSessionAgent),
                 enabled = enabled,
             ) {
-                sheet = "preset"
+                writer.presetSheet.show()
             }
         settings.titleWriter?.let { titleWriter ->
             key(sessions) {
@@ -253,7 +240,7 @@ internal fun NewSessionsPage(
         NavRow(
             "Default permission mode",
             "default-mode",
-            settings.defaultPermissionMode.modeName(),
+            value = settings.defaultPermissionMode.modeName(),
             enabled = enabled,
         ) {
             sheet = "mode"
@@ -261,7 +248,7 @@ internal fun NewSessionsPage(
         NavRow(
             "Default project trust",
             "default-trust",
-            trustNames.getValue(settings.defaultProjectTrust),
+            value = trustNames.getValue(settings.defaultProjectTrust),
             enabled = enabled,
         ) {
             sheet = "trust"
@@ -292,6 +279,18 @@ internal fun NewSessionsPage(
                 }
             }
         }
+        settings.keepAwake?.let {
+            Group("Power")
+            SwitchRow(
+                "Keep awake while an agent works",
+                "keep-awake",
+                it,
+                "The computer does not go to sleep by itself until every agent is done or waits for you. Closing the lid, choosing Sleep and a low battery still put it to sleep.",
+                enabled = enabled,
+            ) { on ->
+                writer.save(SettingsChange(keepAwake = on))
+            }
+        }
         settings.promptSuggestions?.let {
             Group("Composer")
             SwitchRow(
@@ -304,9 +303,10 @@ internal fun NewSessionsPage(
                 writer.save(SettingsChange(promptSuggestions = on))
             }
         }
+        if (writer.presetSheet.open)
+            PresetSheet(sessions, settings.newSessionAgent, writer.presetSheet)
         val close = { sheet = null }
         when (sheet) {
-            "preset" -> PresetSheet(sessions, settings.newSessionAgent, close)
             "mode" ->
                 Sheet("Default permission mode", close) {
                     Caption(
@@ -365,7 +365,7 @@ internal fun presetText(sessions: MachineSessions, preset: NewSessionAgent?): St
 internal fun PresetSheet(
     sessions: MachineSessions,
     preset: NewSessionAgent?,
-    close: () -> Unit,
+    sheet: AgentSheetState,
     titleWriter: TitleWriter? = null,
     api: TitleApi? = null,
 ) {
@@ -374,11 +374,9 @@ internal fun PresetSheet(
     val connection = sessions.connection
     LaunchedEffect(connection) { connection?.let { sessions.agents.refresh(it) } }
     val agents = sessions.agents.cached.filter { !titles || it.canWriteTitles }
-    var browsing by rememberSaveable { mutableStateOf(preset?.agent) }
-    var starting by rememberSaveable { mutableStateOf(false) }
     val agent =
         agents.find {
-            it.id == (browsing ?: preset?.agent) && (!titles || it.state == AgentState.READY)
+            it.id == preset?.agent && (!titles || it.state == AgentState.READY)
         } ?: agents.firstOrNull { it.state == AgentState.READY }
     val lists = sessions.models
     DisposableEffect(lists, agent?.id) { onDispose(agent?.let { lists.hold(it.id) } ?: {}) }
@@ -392,16 +390,6 @@ internal fun PresetSheet(
                 )
             else SettingsChange(newSessionAgent = next)
         )
-    LaunchedEffect(starting, agent, models) {
-        if (titles && starting && browsing != agent?.id) starting = false
-        else if (starting && agent != null && (!agent.models || models != null)) {
-            starting = false
-            val model = models?.let {
-                startingModel(it, sessions.agentPreferences.current?.get(agent.id))
-            }
-            save(NewSessionAgent(agent.id, model?.id, model?.defaultThinkingLevel))
-        }
-    }
     val mine = preset?.takeIf { it.agent == agent?.id }
     val choices =
         AgentChoices(
@@ -411,7 +399,7 @@ internal fun PresetSheet(
             agent?.id,
             mine?.let { ModelChoice(it.model, it.thinkingLevel, it.fast) } ?: ModelChoice(),
             mode = null,
-            busy = writer.saving || starting,
+            busy = writer.saving,
             modeBusy = true,
             failure = writer.failure.takeUnless { titles },
             chooseModel = { next ->
@@ -430,15 +418,10 @@ internal fun PresetSheet(
             chooseMode = {},
             agents = agents,
             starting = true,
-            chooseAgent = { id ->
-                browsing = id
-                starting = preset?.agent != id
-            },
             stars = sessions.stars.on(connection),
-            chooseFavorite = { favorite ->
-                browsing = favorite.agent
-                val model = offered(favorite.agent)?.find { it.id == favorite.model }
-                save(NewSessionAgent(favorite.agent, favorite.model, model?.defaultThinkingLevel))
+            chooseOther = { (id, wanted) ->
+                val model = ModelChoice(wanted).running(offered(id).orEmpty())
+                save(NewSessionAgent(id, model?.id ?: wanted, model?.defaultThinkingLevel))
             },
             speed = !titles,
             ultracode = false,
@@ -452,24 +435,21 @@ internal fun PresetSheet(
     AgentSheet(
         choices,
         Running(choices),
-        title = if (titles) "Title writer" else "Agent and model",
-        options = {
-            if (titleWriter != null) {
-                TitleOptions(titleWriter, api, writer.saving, writer.titleWriterFailure) {
-                    starting = false
-                    writer.save(SettingsChange(titleWriter = it))
-                }
-            } else
-                Option(
-                    "Automatic",
-                    "preset-automatic",
-                    preset == null,
-                    detail = "The agent used last, or the first ready one",
-                ) {
+        sheet,
+        title = if (titles) "Title writer" else "Model",
+        automatic =
+            Automatic("The agent used last, or the first ready one", preset == null) {
                     writer.save(SettingsChange(clearNewSessionAgent = true))
                 }
-        },
-        close = close,
+                .takeUnless { titles },
+        options =
+            titleWriter?.let {
+                {
+                    TitleOptions(it, api, writer.saving, writer.titleWriterFailure) { next ->
+                        writer.save(SettingsChange(titleWriter = next))
+                    }
+                }
+            },
     )
 }
 
@@ -498,7 +478,7 @@ internal fun WorktreesPage(
             NavRow(
                 "Branch names",
                 "branch-naming",
-                branchNames.getValue(naming),
+                value = branchNames.getValue(naming),
                 enabled = enabled,
             ) {
                 sheet = "naming"
@@ -540,7 +520,8 @@ internal fun WorktreesPage(
             NavRow(
                 "Propose worktrees not used for",
                 "idle-days",
-                "$days days. Inactivity alone never causes automatic removal.",
+                "Inactivity alone never causes automatic removal.",
+                "$days days",
                 enabled = enabled,
             ) {
                 sheet = "idle"

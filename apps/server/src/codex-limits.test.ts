@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
@@ -154,7 +155,7 @@ test("rejects bad readings without clearing a good one or disclosing account dat
   for (const bad of ["prompt", "malformed"]) {
     mode(bad);
     await expect(
-      adapter.readLimits!({ env, signal: new AbortController().signal }),
+      adapter.readLimits!({ clean: plainText, env, signal: new AbortController().signal }),
     ).rejects.toThrow(/Codex (reported no usable|returned an unreadable|could not read)/u);
   }
   cleaned();
@@ -189,7 +190,7 @@ test.each(["read", "abort"])("cancels and cleans up a hanging %s without retry",
   const { cache, adapter, clock, env } = setup();
   mode("hang");
   const controller = new AbortController();
-  const check = { env, signal: controller.signal };
+  const check = { env, clean: plainText, signal: controller.signal };
   const result = adapter.readLimits!(check).catch((e: unknown) => e);
   await vi.waitFor(() => expect(calls()).toHaveLength(1), { timeout: 10000, interval: 5 });
   if (stage === "abort") controller.abort();
@@ -225,7 +226,7 @@ test("abort before launch, missing executable and failed spawn all give a bounde
     const adapter = codexAdapter({ locate });
     const signal =
       locate()?.command === process.execPath ? AbortSignal.abort() : new AbortController().signal;
-    await expect(adapter.readLimits!({ env, signal })).rejects.toThrow(
+    await expect(adapter.readLimits!({ clean: plainText, env, signal })).rejects.toThrow(
       "Codex could not read the plan limits",
     );
   }
@@ -251,13 +252,13 @@ test("bounds figures and display text, ignores credits and uses stable ids for n
     rateLimitsByLimitId: { codex: rateLimits, ...named },
     unknown: "unused",
   };
-  const result = codexLimits(reply);
+  const result = codexLimits(reply, plainText);
   expect(result.windows).toHaveLength(16);
   expect(result.plan).toBe("🐋".repeat(99) + "…");
   const ids = result.windows.map((w) => w.id);
   expect(new Set(ids).size).toBe(16);
   expect(ids.every((id) => /^[ -~]{1,64}$/u.test(id))).toBe(true);
-  expect(codexLimits(reply).windows.map((w) => w.id)).toEqual(ids);
+  expect(codexLimits(reply, plainText).windows.map((w) => w.id)).toEqual(ids);
   const clean = normaliseLimits(result, () => {});
   expect(clean.windows[0]).toMatchObject({ percentUsed: 0, resetsAt: 0, lengthMs: 60000 });
   expect(clean.windows[1]).toMatchObject({
@@ -268,7 +269,10 @@ test("bounds figures and display text, ignores credits and uses stable ids for n
   expect(clean.windows[2]).toMatchObject({ scope: "a " + "🐋".repeat(97) + "…", percentUsed: 1.3 });
   for (const availableCount of [0, 1000, 1001, -1, 1.1, "4", null]) {
     expect(
-      codexLimits({ rateLimits, rateLimitResetCredits: { availableCount, credits: [{}] } }).banked,
+      codexLimits(
+        { rateLimits, rateLimitResetCredits: { availableCount, credits: [{}] } },
+        plainText,
+      ).banked,
     ).toBe(availableCount === 0 || availableCount === 1000 ? availableCount : null);
   }
   const partial = {
@@ -276,7 +280,7 @@ test("bounds figures and display text, ignores credits and uses stable ids for n
     secondary: { usedPercent: -1, windowDurationMins: 0, resetsAt: -1 },
     credits: { balance: "5" },
   };
-  expect(codexLimits({ rateLimits: partial })).toMatchObject({
+  expect(codexLimits({ rateLimits: partial }, plainText)).toMatchObject({
     plan: null,
     banked: null,
     windows: [{ percentUsed: 40, resetsAt: null, lengthMs: null }],
@@ -290,9 +294,9 @@ test("bounds figures and display text, ignores credits and uses stable ids for n
     { windowDurationMins: 1.1 },
     { usedPercent: "5" },
   ])
-    expect(() => codexLimits({ rateLimits: { primary } })).toThrow();
+    expect(() => codexLimits({ rateLimits: { primary } }, plainText)).toThrow();
   for (const bad of [null, {}, { rateLimits, rateLimitsByLimitId: [] }])
-    expect(() => codexLimits(bad)).toThrow();
+    expect(() => codexLimits(bad, plainText)).toThrow();
 });
 
 test("two sessions merge sparse updates by arrival and a delayed window cannot undo a read", async () => {
@@ -300,6 +304,7 @@ test("two sessions merge sparse updates by arrival and a delayed window cannot u
   const events: ReportedLimits[] = [];
   const live = () =>
     new CodexLimits(clock, {
+      clean: plainText,
       latestLimits: () => cache.latest("codex"),
       report(event) {
         if (event.type !== "limits") throw new Error("Unexpected event");
@@ -361,6 +366,7 @@ test("two sessions merge sparse updates by arrival and a delayed window cannot u
 test("a sparse update retains pending figures and a window arriving exactly at ten seconds is immediate", async () => {
   const { clock, cache } = setup();
   const live = new CodexLimits(clock, {
+    clean: plainText,
     latestLimits: () => cache.latest("codex"),
     report(event) {
       if (event.type === "limits") cache.merge("codex", event.limits);
@@ -387,7 +393,10 @@ test("a sparse update retains pending figures and a window arriving exactly at t
   expect(live.pendingReset()).toBe(now + 900_000);
   cache.merge(
     "codex",
-    codexLimits({ rateLimits: { primary: { usedPercent: 20, resetsAt: now / 1000 + 1800 } } }),
+    codexLimits(
+      { rateLimits: { primary: { usedPercent: 20, resetsAt: now / 1000 + 1800 } } },
+      plainText,
+    ),
   );
   expect(live.pendingReset()).toBeNull();
   send({ usedPercent: 100 });

@@ -1,11 +1,9 @@
 import { Square, Terminal as TerminalIcon } from "lucide-react";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { machineOf } from "../composer/drafts";
-import { connectionId } from "../files/context";
-import { useConnection, useSource } from "../sessions/data";
-import { splitId } from "../sessions/whole-id";
-import { useTerminals } from "../terminals/context";
-import { terminalList } from "../terminals/list";
+import { connectionId } from "../files";
+import { useConnection, useSource, splitId } from "../sessions";
+import { useTerminals, terminalList } from "../terminals";
 import { Revealed } from "../ui/Revealed";
 import { formatDuration } from "./tools";
 
@@ -44,7 +42,7 @@ export function Jobs({ session }: { session: string }) {
           <Elapsed start={t.createdAt} />
           <button
             type="button"
-            className="flex items-center gap-1 rounded px-1.5 py-1 hover:bg-hover hover:text-error"
+            className="flex items-center gap-1 rounded-mark px-1.5 py-1 hover:bg-hover hover:text-error"
             aria-label={"Stop " + t.job}
             onClick={() => void list.close(t, true)}
           >

@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { readFileSync } from "node:fs";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
@@ -46,6 +47,7 @@ function start(hooks: Pick<AcpHooks, "name" | "tool">, options: { turn?: boolean
   const toolKinds = new Map<string, string>();
   const finished = new Set<string>();
   const mapping = new AcpMapping(hooks, {
+    clean: plainText,
     report(event) {
       events.push(event);
       if (event.type === "item-added" || event.type === "item-changed") {
@@ -1160,6 +1162,7 @@ describe("the mapping", () => {
     test("nothing is shown before a session is set", () => {
       const run = start(hooks, { turn: false });
       const mapping = new AcpMapping(hooks, {
+        clean: plainText,
         report: (event) => run.events.push(event),
         drop: (reason) => run.drops.push(reason),
         log: (line) => run.logs.push(line),
@@ -1470,7 +1473,7 @@ describe("the mapping", () => {
 
   describe("how a prompt's answer ends the turn", () => {
     const answer = (stopReason: unknown, log: (line: string) => void = () => {}) =>
-      promptAnswerEnd(name, { stopReason }, log);
+      promptAnswerEnd(name, { stopReason }, plainText, log);
 
     test("each known stop reason ends the turn its own way", () => {
       const ends: [string, ReportedTurnEnd][] = [
@@ -1509,12 +1512,14 @@ describe("the mapping", () => {
       const short = promptAnswerEnd(
         name,
         { error: { code: -32603, message: "It broke." } },
+        plainText,
         () => {},
       );
       expect(short).toEqual({ outcome: "failed", error: "It broke." });
       const long = promptAnswerEnd(
         name,
         { error: { code: -32603, message: "m".repeat(5000) } },
+        plainText,
         () => {},
       );
       expect(long.outcome === "failed" && Array.from(long.error)).toHaveLength(2000);
@@ -1524,6 +1529,7 @@ describe("the mapping", () => {
       const end = promptAnswerEnd(
         name,
         { error: { code: -32000, message: "token abc123 expired" } },
+        plainText,
         () => {},
       );
       expect(end).toEqual({ outcome: "failed", error: acpTexts.signedOutTurn(name) });
@@ -1566,6 +1572,7 @@ describe("what the mapping remembers", () => {
     return heapUsed + external;
   };
   const silent = {
+    clean: plainText,
     report: () => {},
     drop: () => {},
     log: () => {},

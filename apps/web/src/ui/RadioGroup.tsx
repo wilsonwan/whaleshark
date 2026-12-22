@@ -1,7 +1,7 @@
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup as BaseRadioGroup } from "@base-ui/react/radio-group";
 import type { ReactNode } from "react";
-import { controlLabel, cx } from "./classes";
+import { controlLabel, cx, radioDotLook, radioLook } from "./classes";
 import { OptionText } from "./OptionText";
 
 export interface RadioOption<Value extends string> {
@@ -46,7 +46,7 @@ export function RadioGroup<Value extends string>({
         if (chosen) onValueChange?.(chosen.value);
       }}
       disabled={disabled}
-      className={cx("flex max-w-full min-w-0 flex-col items-start gap-2", className)}
+      className={cx("flex max-w-full min-w-0 flex-col items-start gap-2.5", className)}
     >
       {options.map((option) => (
         <label
@@ -60,13 +60,9 @@ export function RadioGroup<Value extends string>({
           <Radio.Root
             value={option.value}
             disabled={option.disabled}
-            className={cx(
-              "flex size-3.5 shrink-0 items-center justify-center rounded-full border border-line-strong bg-elevated",
-              "transition-colors data-checked:border-accent",
-              option.description !== undefined && "mt-0.5",
-            )}
+            className={cx(radioLook, option.description !== undefined && "mt-0.5")}
           >
-            <Radio.Indicator className="size-1.5 rounded-full bg-accent data-unchecked:hidden" />
+            <Radio.Indicator className={radioDotLook} />
           </Radio.Root>
           <OptionText label={option.label} description={option.description} />
         </label>

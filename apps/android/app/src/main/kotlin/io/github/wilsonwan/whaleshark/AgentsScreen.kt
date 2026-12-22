@@ -44,6 +44,7 @@ internal fun AgentsScreen(
     machine: Machine,
     back: (() -> Unit)?,
     choose: @Composable () -> Unit = {},
+    first: String? = null,
 ) {
     val connection = machine.state() as? Connected
     val agents = machine.sessions?.agents
@@ -61,7 +62,7 @@ internal fun AgentsScreen(
         return
     }
     val result = connection?.let { agents?.current(it) }
-    var opened by rememberSaveable { mutableStateOf<String?>(null) }
+    var opened by rememberSaveable { mutableStateOf(first) }
     val listed = (result as? SessionResult.Success)?.value
     val lastListed = remember(connection) { LastList() }
     if (listed != null) lastListed.agents = listed

@@ -31,12 +31,19 @@
   --color-github-closed: var(--github-closed);
   --color-github-merged: var(--github-merged);
   --color-github-open: var(--github-open);
-  --color-canvas: var(--bg-canvas);
-  --color-surface: var(--bg-surface);
-  --color-surface-2: var(--bg-surface-2);
-  --color-elevated: var(--bg-elevated);
-  --color-hover: var(--bg-hover);
-  --color-active: var(--bg-active);
+  --color-window: var(--bg-window);
+  --color-sheet: var(--bg-sheet);
+  --color-fill: var(--fill);
+  --color-fill-strong: var(--bg-fill-strong);
+  --color-float: var(--bg-float);
+  --color-control: var(--control);
+  --color-control-hover: color-mix(in srgb, var(--control) 93%, var(--text-primary));
+  --color-control-chosen: light-dark(
+    var(--bg-sheet),
+    color-mix(in srgb, var(--control) 88%, var(--text-primary))
+  );
+  --color-hover: var(--hover);
+  --color-chosen: var(--chosen);
 
   --color-line: var(--border-subtle);
   --color-line-strong: var(--border-strong);
@@ -50,11 +57,7 @@
   --color-accent-fg: var(--accent-fg);
   --color-accent-soft: var(--accent-soft);
   --color-accent-border: var(--accent-border);
-  --color-btn-primary: var(--btn-primary-bg);
-  --color-btn-primary-hover: var(--btn-primary-bg-hover);
-  --color-btn-primary-fg: var(--btn-primary-fg);
 
-  --color-appr: var(--status-appr-bg);
   --color-appr-border: var(--status-appr-border);
   --color-appr-badge: var(--status-appr-badge-bg);
   --color-appr-badge-fg: var(--status-appr-badge-fg);
@@ -70,7 +73,6 @@
   --color-diff-hunk: var(--diff-hunk-bg);
   --color-diff-hunk-fg: var(--diff-hunk-fg);
   --color-user-msg: var(--user-msg-bg);
-  --color-user-msg-border: var(--user-msg-border);
   --color-backdrop: var(--backdrop);
   --color-syn-kw: var(--syn-kw);
   --color-syn-fn: var(--syn-fn);
@@ -90,23 +92,57 @@
   --text-title: calc(15px * var(--ui-scale));
   --text-title--line-height: 1.35;
   --text-title--font-weight: 600;
-  --text-prose: calc(13.5px * var(--ui-scale) * var(--message-scale));
-  --text-prose--line-height: 1.55;
-  --text-ui: calc(13px * var(--ui-scale));
+  --text-prose: calc(14.5px * var(--ui-scale) * var(--message-scale));
+  --text-prose--line-height: 1.6;
+  --text-ui: calc(14px * var(--ui-scale));
   --text-ui--line-height: 1.45;
-  --text-small: calc(12px * var(--ui-scale));
+  --text-small: calc(12.5px * var(--ui-scale));
   --text-small--line-height: 1.4;
-  --text-code: calc(12px * var(--ui-scale) * var(--code-scale));
+  --text-code: calc(12.5px * var(--ui-scale) * var(--code-scale));
   --text-code--line-height: 1.55;
-  --text-meta: calc(11px * var(--ui-scale));
+  --text-meta: calc(11.5px * var(--ui-scale));
   --text-meta--line-height: 1.35;
-  --text-micro: calc(10.5px * var(--ui-scale));
+  --text-micro: calc(11px * var(--ui-scale));
   --text-micro--line-height: 1.3;
-  --text-micro--font-weight: 700;
-  --text-micro--letter-spacing: 0.05em;
+  --text-micro--font-weight: 600;
 
   --default-transition-duration: var(--motion-fast);
   --default-transition-timing-function: ease-out;
+}
+
+@layer base {
+  :root,
+  .bg-sheet {
+    --fill: var(--bg-fill);
+    --control: var(--bg-fill);
+    --hover: var(--bg-fill);
+    --chosen: var(--bg-fill-strong);
+  }
+
+  .bg-window {
+    --fill: var(--bg-window-hover);
+    --control: light-dark(var(--bg-sheet), var(--bg-fill));
+    --hover: var(--bg-window-hover);
+    --chosen: light-dark(var(--bg-sheet), var(--bg-fill));
+  }
+
+  .bg-float,
+  .floating-layer {
+    --fill: light-dark(var(--bg-fill), var(--bg-fill-strong));
+    --control: light-dark(var(--bg-fill), var(--bg-fill-strong));
+    --hover: var(--bg-fill-strong);
+    --chosen: var(--bg-fill-strong);
+  }
+
+  .bg-fill,
+  .bg-user-msg {
+    --control: light-dark(
+      var(--bg-fill-strong),
+      color-mix(in srgb, var(--fill) 92%, var(--text-primary))
+    );
+    --hover: var(--control);
+    --chosen: var(--control);
+  }
 }
 
 @layer base {
@@ -114,7 +150,7 @@
     font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
     color: var(--text-primary);
-    background-color: var(--bg-canvas);
+    background-color: var(--bg-window);
   }
 
   body {
@@ -194,7 +230,7 @@
 
 @utility floating-layer {
   border: 1px solid var(--border-subtle);
-  background-color: var(--bg-elevated);
+  background-color: var(--bg-float);
   color: var(--text-primary);
   box-shadow: var(--shadow-float);
   transform-origin: var(--transform-origin, center);
@@ -206,7 +242,7 @@
   &[data-starting-style],
   &[data-ending-style] {
     opacity: 0;
-    scale: 0.985;
+    scale: 0.96;
   }
 
   &[data-instant] {
@@ -281,12 +317,26 @@
   max-height: calc(100dvh - var(--palette-top) - 24px);
 }
 
+@utility visual-cut {
+  mask-image: linear-gradient(to top, transparent, var(--text-primary) calc(var(--spacing) * 24));
+}
+
 @utility settings-layer {
   top: 50%;
   left: 50%;
   translate: -50% -50%;
-  width: min(1440px, 100vw - 96px);
-  height: min(1000px, 100dvh - 64px);
+  width: min(1280px, 100vw - 40px);
+  height: calc(90dvh - 40px);
+}
+
+@utility sheet {
+  overflow: hidden;
+  border: 1px solid light-dark(transparent, var(--border-subtle));
+  border-radius: var(--radius-sheet);
+}
+
+@utility no-drag {
+  -webkit-app-region: no-drag;
 }
 
 [data-drag-region] {
@@ -294,13 +344,17 @@
 }
 
 [data-reading] {
-  border-radius: 4px;
+  border-radius: var(--radius-mark);
   background-color: var(--accent-soft);
   box-shadow: 0 0 0 4px var(--accent-soft);
 }
 
 [data-drag-region] :is(button, input, a, [role="separator"], [tabindex]) {
   -webkit-app-region: no-drag;
+}
+
+:root[data-resizing] webview {
+  pointer-events: none;
 }
 
 :root[data-resizing="vertical"] * {
@@ -399,11 +453,11 @@
 }
 
 :root {
-  --bar-height: calc(var(--spacing) * 11);
-  --bar-inset: calc(var(--spacing) * 2);
-  --icon-button-size: calc(var(--spacing) * 7);
+  --bar-height: calc(var(--spacing) * 12.5);
+  --bar-inset: calc(var(--spacing) * 3);
+  --icon-button-size: calc(var(--spacing) * 8);
   --icon-button-icon: calc(var(--spacing) * 4);
-  --icon-button-radius: var(--radius-md);
+  --icon-button-radius: var(--radius-full);
 }
 
 .sidebar-metrics {
@@ -413,7 +467,7 @@
   --sidebar-gap: calc(var(--spacing) * 2.5);
   --sidebar-glyph: calc(var(--spacing) * 3);
   --sidebar-row: calc(var(--sidebar-pad) * 2 + var(--sidebar-icon));
-  --sidebar-radius: var(--radius-md);
+  --sidebar-radius: var(--radius-row);
   --sidebar-stroke: 1.5;
   --bar-inset: var(--sidebar-inset);
   --icon-button-size: var(--sidebar-row);

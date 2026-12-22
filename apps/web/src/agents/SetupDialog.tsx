@@ -3,7 +3,7 @@ import { SetupProviders } from "./SetupProviders";
 import { useLayoutEffect, useRef, useState, type ClipboardEvent } from "react";
 import { blockViewChange } from "../history/history";
 import type { AgentList } from "../new-session/agents";
-import { useConnection, type Agent } from "../sessions/data";
+import { useConnection, type Agent } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
@@ -42,7 +42,7 @@ function Output({ text }: { text: string }) {
         follow.current = viewport.scrollHeight - viewport.scrollTop <= viewport.clientHeight + 1;
       }}
     >
-      <ScrollArea aria-label="Setup output" className="h-52 rounded-lg bg-surface">
+      <ScrollArea aria-label="Setup output" className="h-52 rounded-card bg-fill">
         <pre
           ref={content}
           className="p-3 font-code text-code wrap-anywhere whitespace-pre-wrap select-text"
@@ -338,7 +338,7 @@ export function SetupDialog(props: Props) {
                   ? `Whaleshark will run this command on ${machine}, as you:`
                   : `Whaleshark will run ${agent.name}'s own sign-in on ${machine}, as you:`}
               </p>
-              <pre className="rounded-lg bg-surface p-3 font-code text-code wrap-anywhere whitespace-pre-wrap select-text">
+              <pre className="rounded-card bg-fill p-3 font-code text-code wrap-anywhere whitespace-pre-wrap select-text">
                 <Revealed text={before.command} />
               </pre>
             </>

@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { localMachine } from "../desktop/server";
 import { currentView, getHistory, showView } from "../history/history";
-import type { SessionSource } from "../sessions/data";
+import type { SessionSource } from "../sessions";
 import { finishGettingStarted, gettingStartedDone } from "./progress";
 
 export type StartDecision = "wait" | "show" | "finished";

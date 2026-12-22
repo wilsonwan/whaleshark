@@ -1,6 +1,7 @@
+import { writeSavedSetting } from "../saved-settings/store";
 import { FitAddon } from "@xterm/addon-fit";
 import { connectedState, fakeServer, result } from "../test/server";
-import type { ConnectionStatus } from "../sessions/data";
+import type { ConnectionStatus } from "../sessions";
 import { record } from "./test-data";
 import { tooMuchPaste } from "./input";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -13,14 +14,9 @@ import { createMockTerminalSource } from "./mock-source";
 import { getLayout, layoutStorageKey } from "../layout/layout";
 import { commandById, runCommand } from "../commands/registry";
 import { getOverlays } from "../shell/overlays";
-import { setAsksFirst } from "../settings/confirmations";
 import { restoreRealTimers } from "../test/timers";
 
 beforeEach(() => {
-  Object.defineProperty(Element.prototype, "getAnimations", {
-    configurable: true,
-    value: () => [],
-  });
   vi.stubGlobal("matchMedia", () => ({
     matches: false,
     addListener() {},
@@ -40,7 +36,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   restoreRealTimers();
-  Reflect.deleteProperty(Element.prototype, "getAnimations");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -106,7 +101,7 @@ test("explicit open starts once, attaches, keeps shell keys, passes app shortcut
   expect(getLayout().state.bottom).toBe(true);
   await user.click(within(dialog).getByText("Close"));
   await waitFor(() => expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull());
-  setAsksFirst("closeTerminal", false);
+  writeSavedSetting("ask.closeTerminal", false);
   await user.click(button("New terminal"));
   await ready();
   fireEvent.keyDown(input(), { key: "b", ctrlKey: true, altKey: true });

@@ -11,7 +11,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
@@ -33,8 +32,7 @@ private sealed interface ModelRow {
         override val key = "provider:$provider"
     }
 
-    data class Offered(val model: AgentModel, val sectioned: Boolean, val found: Boolean) :
-        ModelRow {
+    data class Offered(val model: AgentModel) : ModelRow {
         override val key = "model:${model.id}"
     }
 }
@@ -42,18 +40,15 @@ private sealed interface ModelRow {
 private fun modelRows(
     models: List<AgentModel>,
     choice: ModelChoice,
-    query: String,
     opened: Set<String>,
     closed: Set<String>,
 ): List<ModelRow> {
-    if (query.isNotBlank())
-        return searchModels(models, query).map { ModelRow.Offered(it, false, found = true) }
     val running = choice.running(models)
     val sections = modelSections(models)
     return buildList {
         if (models.none { it.default }) add(ModelRow.AgentDefault)
         if (choice.model != null && running == null) add(ModelRow.Gone(choice.model))
-        if (sections == null) models.mapTo(this) { ModelRow.Offered(it, false, found = false) }
+        if (sections == null) models.mapTo(this) { ModelRow.Offered(it) }
         for ((provider, rows) in sections.orEmpty()) {
             val open =
                 when (provider) {
@@ -63,104 +58,70 @@ private fun modelRows(
                     else -> models.size <= OPEN_ALL_LIMIT || running in rows
                 }
             if (provider != null) add(ModelRow.Heading(provider, rows.size, open))
-            if (open) rows.mapTo(this) { ModelRow.Offered(it, provider != null, found = false) }
+            if (open) rows.mapTo(this) { ModelRow.Offered(it) }
         }
     }
 }
 
-private val sectionInset = 28.dp
-
 /** Null stands for the agent's own default. */
 @Composable
 internal fun ColumnScope.ModelOptions(
-    agent: String,
     models: List<AgentModel>,
     choice: ModelChoice,
-    query: String,
-    marked: Boolean = true,
-    stars: ModelStars? = null,
+    marked: Boolean,
+    star: @Composable (AgentModel) -> Unit,
     choose: (AgentModel?) -> Unit,
 ) {
     var opened by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var closed by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val running = choice.running(models)
     val rows =
-        remember(models, choice, query, opened, closed) {
-            modelRows(models, choice, query, opened.toSet(), closed.toSet())
+        remember(models, choice, opened, closed) {
+            modelRows(models, choice, opened.toSet(), closed.toSet())
         }
-    val severalProviders = remember(models) { modelSections(models) != null }
-    key(query) {
-        val selected = rows.indexOfFirst { it is ModelRow.Offered && it.model == running }
-        val state = rememberLazyListState(if (query.isEmpty()) maxOf(0, selected - 2) else 0)
-        LazyColumn(
-            Modifier.weight(1f).selectableGroup().testTag("model-options"),
-            state,
-            contentPadding = PaddingValues(vertical = 8.dp),
-        ) {
-            if (rows.isEmpty())
-                item {
-                    Text(
-                        if (models.isEmpty()) "No models" else "No matching models",
-                        Modifier.padding(16.dp),
+    val selected = rows.indexOfFirst { marked && it is ModelRow.Offered && it.model == running }
+    LazyColumn(
+        Modifier.weight(1f).selectableGroup().testTag("model-options"),
+        rememberLazyListState(maxOf(0, selected - 2)),
+        contentPadding = PaddingValues(bottom = 16.dp),
+    ) {
+        items(rows, key = { it.key }) { row ->
+            when (row) {
+                ModelRow.AgentDefault ->
+                    SheetRow(
+                        AGENT_DEFAULT,
+                        "model-default",
+                        chooses(marked && choice.model == null) { choose(null) },
+                        selected = marked && choice.model == null,
+                        plain = true,
                     )
-                }
-            else if (query.isBlank() && !severalProviders)
-                item {
-                    Text(
-                        agent,
-                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics {
-                            heading()
-                        },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.titleSmall,
+                is ModelRow.Gone ->
+                    SheetRow(
+                        row.id.oneLine(),
+                        "model-gone",
+                        chooses(selected = true, enabled = false) {},
+                        selected = true,
+                        plain = true,
                     )
-                }
-            items(rows, key = { it.key }) { row ->
-                when (row) {
-                    ModelRow.AgentDefault ->
-                        Option(
-                            AGENT_DEFAULT,
-                            "model-default",
-                            selected = marked && choice.model == null,
-                        ) {
-                            choose(null)
-                        }
-                    is ModelRow.Gone ->
-                        Option(row.id, "model-gone", selected = true, enabled = false)
-                    is ModelRow.Heading ->
-                        ProviderHeading(row) {
-                            val provider = row.provider
-                            opened = if (row.open) opened - provider else opened + provider
-                            closed = if (row.open) closed + provider else closed - provider
-                        }
-                    is ModelRow.Offered -> {
-                        val model = row.model
-                        val provider = model.provider.takeIf { row.found && severalProviders }
-                        Option(
-                            model.name.oneLine(),
-                            "model-id-${model.id}",
-                            selected = marked && model == running,
-                            mark = DEFAULT_MARK.takeIf { model.default },
-                            detail =
-                                listOfNotNull(provider, model.ownDescription)
-                                    .joinToString(" · ") { it.oneLine() }
-                                    .takeIf { it.isNotEmpty() },
-                            inset = if (row.sectioned) sectionInset else 0.dp,
-                            trailing =
-                                stars?.let {
-                                    {
-                                        StarToggle(
-                                            it.stars.starred(it.favorite(model).agent, model.id),
-                                            model.name,
-                                        ) {
-                                            it.stars.toggle(it.favorite(model))
-                                        }
-                                    }
-                                },
-                        ) {
-                            choose(model)
-                        }
+                is ModelRow.Heading ->
+                    ProviderHeading(row) {
+                        val provider = row.provider
+                        opened = if (row.open) opened - provider else opened + provider
+                        closed = if (row.open) closed + provider else closed - provider
                     }
+                is ModelRow.Offered -> {
+                    val model = row.model
+                    val runs = marked && model == running
+                    SheetRow(
+                        model.name.oneLine(),
+                        "model-id-${model.id}",
+                        chooses(runs) { choose(model) },
+                        selected = runs,
+                        plain = true,
+                        mark = DEFAULT_MARK.takeIf { model.default },
+                        detail = model.ownDescription?.oneLine()?.takeIf { it.isNotEmpty() },
+                        trailing = { star(model) },
+                    )
                 }
             }
         }
@@ -173,7 +134,7 @@ private fun ProviderHeading(heading: ModelRow.Heading, toggle: () -> Unit) {
     val name = provider.oneLine()
     Row(
         Modifier.fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 60.dp)
             .clickable(onClickLabel = if (open) "Close" else "Open", onClick = toggle)
             .testTag("provider-$provider")
             .clearAndSetSemantics {
@@ -186,20 +147,18 @@ private fun ProviderHeading(heading: ModelRow.Heading, toggle: () -> Unit) {
                     true
                 }
             }
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .rowRoom()
+            .padding(vertical = 8.dp),
         Arrangement.spacedBy(8.dp),
         Alignment.CenterVertically,
     ) {
         val muted = MaterialTheme.colorScheme.onSurfaceVariant
-        Icon(
-            LineIcons.chevronRight,
-            contentDescription = null,
-            Modifier.size(20.dp).rotate(if (open) 90f else 0f),
-            tint = muted,
-        )
-        ProvideTextStyle(MaterialTheme.typography.titleSmall) {
-            Box(Modifier.weight(1f, fill = false)) { Revealed(name) }
-            Text("$count", color = muted)
+        CompositionLocalProvider(LocalContentColor provides muted) {
+            ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+                Box(Modifier.weight(1f)) { Revealed(name) }
+                Text("$count")
+            }
         }
+        RowEnd(if (open) LineIcons.chevronDown else LineIcons.chevronRight)
     }
 }

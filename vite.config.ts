@@ -1,14 +1,22 @@
+import { matchesGlob } from "node:path";
 import { defineConfig } from "vite-plus";
 import { BaseSequencer, type TestSpecification } from "vite-plus/test/node";
 import {
   assignShards,
+  discoverTestFiles,
+  filesInArea,
   loadDurations,
   normalizeTestPath,
+  parseTestArea,
   resolveCiMaxWorkers,
   testFilePatterns,
 } from "./scripts/test-shards.ts";
 
 const domTests = "apps/*/src/**/*.dom.test.{ts,tsx}";
+const area = process.env.WHALESHARK_TEST_AREA;
+const areaTests = area
+  ? filesInArea(discoverTestFiles(import.meta.dirname), parseTestArea(area))
+  : undefined;
 
 class DurationSequencer extends BaseSequencer {
   override async shard(files: TestSpecification[]): Promise<TestSpecification[]> {
@@ -25,6 +33,16 @@ class DurationSequencer extends BaseSequencer {
     return assigned.flatMap((rel) => byPath.get(rel) ?? []);
   }
 }
+
+const storedButNoSetting = [
+  "apps/web/src/composer/draft-store.ts",
+  "apps/web/src/layout/layout.ts",
+  "apps/web/src/new-session/favorites.ts",
+  "apps/web/src/palette/recent.ts",
+  "apps/web/src/sessions/issue-link.ts",
+  "apps/web/src/shell/tool-tabs.ts",
+  "apps/web/src/timeline/ReaderControls.tsx",
+];
 
 const maxWorkers = resolveCiMaxWorkers(process.env);
 
@@ -125,6 +143,23 @@ export default defineConfig({
         },
       },
       { files: ["apps/web/**"], rules: { "react-hooks/rules-of-hooks": "error" } },
+      {
+        files: ["apps/web/src/**"],
+        excludeFiles: [
+          "**/*.test.{ts,tsx}",
+          "apps/web/src/test/**",
+          "apps/web/src/saved-settings/**",
+          ...storedButNoSetting,
+        ],
+        rules: { "workspace/saved-settings": "error" },
+      },
+      {
+        files: [
+          "apps/server/src/{acp,antigravity,claude-code,codex,copilot,grok,opencode,pi}{,-*}.ts",
+        ],
+        excludeFiles: ["**/*.test.ts", "**/*stand-in*", "**/*test-support*"],
+        rules: { "workspace/clean-before-cut": "error" },
+      },
     ],
     ignorePatterns: ["apps/android/**", "scripts/lint/fixtures/**"],
     options: { typeAware: true, typeCheck: true },
@@ -136,14 +171,14 @@ export default defineConfig({
       {
         test: {
           name: "node",
-          include: [...testFilePatterns],
+          include: areaTests ?? [...testFilePatterns],
           exclude: [domTests],
         },
       },
       {
         test: {
           name: "dom",
-          include: [domTests],
+          include: areaTests?.filter((file) => matchesGlob(file, domTests)) ?? [domTests],
           environment: "jsdom",
           setupFiles: ["apps/web/src/test/dom-setup.ts"],
         },

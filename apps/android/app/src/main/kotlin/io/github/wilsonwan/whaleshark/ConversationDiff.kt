@@ -102,7 +102,7 @@ internal fun DiffText(
             LineKind.REMOVED ->
                 LineStyle("-", "removed", ColorTokens.diffDelBg, ColorTokens.diffDelFg)
             LineKind.CONTEXT ->
-                LineStyle(" ", "unchanged", ColorTokens.bgSurface, ColorTokens.textPrimary)
+                LineStyle(" ", "unchanged", ColorTokens.bgFill, ColorTokens.textPrimary)
         }
     val pieces =
         remember(line, coordinates) {

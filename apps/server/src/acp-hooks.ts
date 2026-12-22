@@ -1,6 +1,7 @@
 import type { AgentModel, FileChange, Limits, PermissionMode, Tool } from "@whaleshark/protocol";
 import type { AgentAdapter, Usage } from "./adapter.ts";
 import type { LimitsExchange } from "./limits-exchange.ts";
+import type { TextCleaner } from "./clean-text.ts";
 import type { OpeningHooks } from "./acp-opening.ts";
 import type { ProgramRunOptions, Version } from "./agent-versions.ts";
 
@@ -86,8 +87,8 @@ export interface AcpHooks {
   /** Requires session/delete. Without this, forget must remove even a prompted title session. */
   readonly titleDelete?: boolean;
   readonly models?: boolean;
-  readonly initializeModels?: (reply: unknown) => AgentModel[];
-  readonly headlessModels?: (run: AcpCommand) => Promise<AgentModel[]>;
+  readonly initializeModels?: (reply: unknown, clean: TextCleaner) => AgentModel[];
+  readonly headlessModels?: (run: AcpCommand, clean: TextCleaner) => Promise<AgentModel[]>;
   readonly inspectLevels?: boolean;
   readonly reopenMode?: AgentAdapter["reopenMode"];
   readonly sessionModelDefaults?: boolean;

@@ -15,6 +15,7 @@ import type {
 import type { AgentEnvironment } from "./agent-environment.ts";
 import type { OwnMcpServers } from "./mcp/configuration.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
+import type { TextCleaner } from "./clean-text.ts";
 
 export interface AgentAdapter {
   readonly setup?: {
@@ -110,6 +111,8 @@ export interface TitleOptions extends CheckOptions {
 
 export interface CheckOptions {
   env: AgentEnvironment;
+  /** Shortens every text of the agent that the result, an error or a log line holds. */
+  clean: TextCleaner;
   signal: AbortSignal;
 }
 
@@ -186,6 +189,8 @@ export interface AdapterOpenOptions {
   /** Writes a line to the raw log, for debugging only. */
   rawLog: (text: string) => void;
   log: (line: string) => void;
+  /** Shortens every text of the agent that the adapter reports or logs. */
+  clean: TextCleaner;
   env: AgentEnvironment;
   /** Given to every agent process the adapter starts, so that a killed server's are found. */
   processes: AgentProcessRecorder;
@@ -205,11 +210,21 @@ export interface AdapterTools {
   token: string;
   /** The catalogue's tools that change nothing: an agent that can pre-allow tools pre-allows them. */
   preAllowed: readonly string[];
+  /**
+   * The catalogue's tools that ask the person themselves in the modes `ask` and `accept-edits`: in
+   * those modes, and only in those, an adapter lets their calls through without asking.
+   */
+  asksPerson?: readonly string[];
   servers: readonly { name: string; url: string }[];
   /** Confirms a selection once. Later calls can only withdraw servers. */
   confirmServers?: (names: readonly string[]) => void;
   /** Ends this grant early if the agent cannot take the tools. */
   release?: () => void;
+}
+
+/** Whether a tool of `asksPerson` asks in this mode, so that the agent need not ask as well. */
+export function letsThrough(mode: PermissionMode): boolean {
+  return mode === "ask" || mode === "accept-edits";
 }
 
 export interface AdapterSession {
@@ -382,8 +397,8 @@ export type AdapterEvent =
    */
   | { type: "context"; used: number; limit: number }
   /**
-   * The agent's whole plan: each report replaces the one before. Steps past the protocol's limits
-   * are cut by the server.
+   * The agent's whole plan: each report replaces the one before. The server puts each step on one
+   * line and cuts what is past the protocol's limits.
    */
   | { type: "plan"; steps: readonly PlanStep[] }
   | { type: "message-pending"; key: string; pending: boolean }

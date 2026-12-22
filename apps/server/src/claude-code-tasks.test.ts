@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
 import { ClaudeCodeTasks } from "./claude-code-tasks.ts";
@@ -6,7 +7,7 @@ import { TestClock } from "./test-sessions.ts";
 function setup() {
   const clock = new TestClock();
   const events: AdapterEvent[] = [];
-  const tasks = new ClaudeCodeTasks((event) => events.push(event), clock);
+  const tasks = new ClaudeCodeTasks((event) => events.push(event), plainText, clock);
   const send = (subtype: string, fields: Record<string, unknown> = {}, inTurn = true) =>
     tasks.message({ task_id: "test-task", subtype, ...fields }, inTurn, false);
   const start = (fields: Record<string, unknown> = {}, inTurn = true) =>

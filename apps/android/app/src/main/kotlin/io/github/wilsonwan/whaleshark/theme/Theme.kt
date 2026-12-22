@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark.theme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 
@@ -11,8 +12,18 @@ fun WhalesharkTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    CompositionLocalProvider(LocalWhalesharkColors provides WhalesharkColors(darkTheme)) {
-        MaterialExpressiveTheme(colorScheme = tokenColorScheme(darkTheme), content = content)
+    val look = lookColors(darkTheme)
+    CompositionLocalProvider(
+        LocalWhalesharkColors provides WhalesharkColors(darkTheme),
+        LocalLookColors provides look,
+    ) {
+        MaterialExpressiveTheme(
+            colorScheme = tokenColorScheme(darkTheme).with(look),
+            motionScheme = MotionScheme.standard(),
+            shapes = lookShapes,
+            typography = lookTypography,
+            content = content,
+        )
     }
 }
 
@@ -26,41 +37,41 @@ fun tokenColorScheme(dark: Boolean): ColorScheme {
             onPrimaryContainer = accent.value(),
             inversePrimary = if (dark) accent.light else accent.dark,
             secondary = textMuted.value(),
-            onSecondary = bgCanvas.value(),
-            secondaryContainer = bgSurface2.value(),
+            onSecondary = bgSheet.value(),
+            secondaryContainer = bgFillStrong.value(),
             onSecondaryContainer = textPrimary.value(),
             tertiary = statusDone.value(),
             onTertiary = accentFg.value(),
             tertiaryContainer = diffAddBg.value(),
             onTertiaryContainer = diffAddFg.value(),
-            background = bgCanvas.value(),
+            background = bgSheet.value(),
             onBackground = textPrimary.value(),
-            surface = bgSurface.value(),
+            surface = bgFill.value(),
             onSurface = textPrimary.value(),
-            surfaceVariant = bgSurface2.value(),
+            surfaceVariant = bgFillStrong.value(),
             onSurfaceVariant = textMuted.value(),
             surfaceTint = accent.value(),
             inverseSurface = textPrimary.value(),
-            inverseOnSurface = bgCanvas.value(),
+            inverseOnSurface = bgSheet.value(),
             error = statusError.value(),
             onError = accentFg.value(),
             errorContainer = diffDelBg.value(),
             onErrorContainer = diffDelFg.value(),
             outline = borderStrong.value(),
             outlineVariant = borderSubtle.value(),
-            scrim = bgCanvas.dark,
-            surfaceBright = bgElevated.value(),
-            surfaceDim = if (dark) bgCanvas.dark else bgSurface.light,
-            surfaceContainer = bgSurface2.value(),
-            surfaceContainerHigh = bgHover.value(),
+            scrim = bgSheet.dark,
+            surfaceBright = bgFloat.value(),
+            surfaceDim = if (dark) bgSheet.dark else bgFill.light,
+            surfaceContainer = bgFillStrong.value(),
+            surfaceContainerHigh = bgWindowHover.value(),
             surfaceContainerHighest = borderSubtle.value(),
-            surfaceContainerLow = bgSurface.value(),
-            surfaceContainerLowest = bgCanvas.value(),
+            surfaceContainerLow = bgFill.value(),
+            surfaceContainerLowest = bgSheet.value(),
             primaryFixed = accentSoft.light,
             primaryFixedDim = accentBorder.light,
             onPrimaryFixed = textPrimary.light,
             onPrimaryFixedVariant = accent.light,
-            secondaryFixed = bgSurface2.light,
+            secondaryFixed = bgFillStrong.light,
             secondaryFixedDim = borderStrong.light,
             onSecondaryFixed = textPrimary.light,
             onSecondaryFixedVariant = textMuted.light,

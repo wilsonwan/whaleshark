@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import { platformFor, type Platform } from "../platform";
 import { FakeSocket } from "../fake-socket";
 import {
+  checkTimeoutMs,
   ServerConnection,
   connectionNumbers,
   sshBackoff,
@@ -84,6 +85,7 @@ function setup(options: Options = {}) {
   const gate = { refresh: vi.fn(async () => ({ ok: true as const })) };
   const entriesSeen: MachineEntry[] = [];
   let online = true;
+  let network = "192.0.2.7";
   const registry = new MachineRegistry({
     local:
       options.platform?.localServer === false
@@ -97,6 +99,7 @@ function setup(options: Options = {}) {
     },
     describe: async (entry) => ({ user: "u", hostname: entry.host, port: 22 }),
     online: () => online,
+    network: () => network,
     pollMs: onlinePollMs,
   });
   const pageStates: ConnectionState[] = [];
@@ -125,6 +128,7 @@ function setup(options: Options = {}) {
     changes,
     entriesSeen,
     setOnline: (value: boolean) => (online = value),
+    join: (value: string) => (network = value),
     saved: () =>
       JSON.parse(
         new MachineStore(folder).path &&
@@ -712,6 +716,31 @@ describe("connect, disconnect and Try again", () => {
 });
 
 describe("the network coming back", () => {
+  const pings = (t: ReturnType<typeof setup>, machineId: string) =>
+    t
+      .last(machineId)
+      .requests()
+      .filter((message) => message.method === "ping").length;
+
+  test("checks every open connection, also when the computer joins another network", async () => {
+    const t = setup({ entries: [machine(1), machine(2)] });
+    await connected(t, id(1));
+    await connected(t, id(2));
+    await vi.advanceTimersByTimeAsync(onlinePollMs * 3);
+    expect(pings(t, id(1))).toBe(0);
+    t.join("198.51.100.4");
+    await vi.advanceTimersByTimeAsync(onlinePollMs * 3);
+    expect([pings(t, id(1)), pings(t, id(2))]).toEqual([1, 1]);
+    await vi.advanceTimersByTimeAsync(checkTimeoutMs + sshBackoff.firstWaitMs);
+    expect(t.count(id(1))).toBe(2);
+    await connected(t, id(1));
+    t.setOnline(false);
+    await vi.advanceTimersByTimeAsync(onlinePollMs);
+    t.setOnline(true);
+    await vi.advanceTimersByTimeAsync(onlinePollMs);
+    expect(pings(t, id(1))).toBe(1);
+  });
+
   const fail = (t: ReturnType<typeof setup>, machineId: string) =>
     t
       .last(machineId)
@@ -1172,5 +1201,90 @@ describe("a client without a local server", () => {
     await empty();
     t.registry.close();
     expect(setup({ platform }).machines.chosen()).toBeNull();
+  });
+});
+
+describe("the id of a server", () => {
+  const server = "11111111-1111-4111-8111-111111111111";
+  const other = "22222222-2222-4222-8222-222222222222";
+  const ids = (t: ReturnType<typeof setup>) => t.machines.list().map((item) => item.serverId);
+  const entity = (serverId?: string) => ({
+    kind: "machine" as const,
+    id: "m",
+    seq: 1,
+    data: { name: "forge", ...(serverId && { serverId }) },
+  });
+  function tells(t: ReturnType<typeof setup>, at: string, epoch: string, serverId?: string) {
+    t.last(at).send({
+      type: "event",
+      name: "directory.changed",
+      data: { epoch, previous: 0, seq: 1, entities: [entity(serverId)] },
+    });
+  }
+
+  test("is remembered with the connection, through a disconnect, an older server and a restart of the app", async () => {
+    const t = setup({ entries: [machine(1)] });
+    await connected(t, "local");
+    tells(t, "local", "e1", server);
+    await connected(t, id(1));
+    tells(t, id(1), "e2", other);
+    expect(ids(t)).toEqual([server, other]);
+    tells(t, id(1), "e3");
+    t.machines.disconnect(id(1));
+    expect(ids(t)).toEqual([server, other]);
+    t.registry.close();
+    const next = setup();
+    expect(ids(next)).toEqual([server, other]);
+    next.registry.close();
+  });
+
+  test("is shared by two ways to one server, and not by a copy", async () => {
+    const t = setup({ entries: [machine(1), machine(2)] });
+    for (const at of ["local", id(1), id(2)]) await connected(t, at);
+    tells(t, "local", "e1", server);
+    tells(t, id(1), "e2", server);
+    tells(t, id(2), "e1", server);
+    expect(ids(t)).toEqual([server, undefined, server]);
+    t.last("local").end();
+    t.last(id(2)).end();
+    await settle();
+    expect(ids(t)).toEqual([server, undefined, server]);
+  });
+
+  test("is forgotten when the connection is edited to go elsewhere, and freed when it is removed", async () => {
+    const t = setup({ entries: [machine(1), machine(2)] });
+    for (const at of [id(1), id(2)]) await connected(t, at);
+    tells(t, id(1), "e1", server);
+    tells(t, id(2), "e2", server);
+    t.machines.save({ ...machine(1), connectAtStart: false });
+    expect(ids(t)).toEqual([undefined, server, undefined]);
+    t.machines.save({ ...machine(1), host: "moved.test", serverId: server });
+    expect(ids(t)[1]).toBeUndefined();
+    t.machines.remove(id(1));
+    expect(ids(t)).toEqual([undefined, server]);
+  });
+
+  test("is learned when the page catches up after the server was updated", async () => {
+    const t = setup();
+    await connected(t, "local");
+    const state = t.machines.list()[0]!.state;
+    if (state.state !== "connected") throw new Error("Not connected");
+    const cursor = { epoch: "e0", seq: 3 };
+    const reply = t.server.request(
+      "directory.subscribe",
+      { cursor },
+      {},
+      "local",
+      state.connection,
+    );
+    await settle();
+    const sent = t.last("local").requests().at(-1)!;
+    t.last("local").send({
+      type: "reply",
+      id: sent.id,
+      result: { epoch: "e1", seq: 1, reset: true, entities: [entity(server)] },
+    });
+    await reply;
+    expect(ids(t)).toEqual([server]);
   });
 });

@@ -83,7 +83,7 @@ the version in the files already changed to its previous value. Preserve any
 unrelated edits. Run `pnpm version:set` with the chosen version once all four
 agree, then check the diff again. The command refuses mismatched inputs.
 
-Review all four values in a pull request. Check that **release-dry-run** builds
+Review all four values in a pull request. Check that **Release rehearsal: stable** builds
 both server archives, the AppImage, the Windows installer and a throwaway-signed
 test APK, then checks the draft files. Its one-day artefacts are for testing only.
 
@@ -136,6 +136,9 @@ mapping lasts 90 days and stays out of the release.
 5. Upload only `SHA256SUMS.sig` to the draft. Verify the nine assets and publish
    on the GitHub website. Without a valid signature neither the desktop app nor
    the Android app updates to the release.
+6. After the first release, replace the paragraph that starts with "There is no release to download
+   yet" in the [README](README.md#install) with a link to the
+   [Releases page](https://github.com/wilsonwan/whaleshark/releases).
 
 ## Nightlies
 

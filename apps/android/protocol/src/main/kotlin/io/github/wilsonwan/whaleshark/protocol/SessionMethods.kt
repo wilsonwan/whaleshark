@@ -46,6 +46,8 @@ data class Agent(
     val commands: Boolean = false,
     val setup: AgentSetup? = null,
     val canWriteTitles: Boolean = false,
+    /** Whether it is given Whaleshark's tools, or null when an older server does not say. */
+    val tools: Boolean? = null,
 )
 
 data class StartedSession(val id: String, val data: EntityData.Session)
@@ -92,6 +94,7 @@ private fun readAgent(f: Fields): Agent {
         offers("commands"),
         f.optional("setup", ::readAgentSetup),
         f.json["canWriteTitles"] == JsonPrimitive(true),
+        f.optional("tools") { _, _ -> f.boolean("tools") },
     )
 }
 
@@ -115,6 +118,11 @@ object SessionMethods {
     val setupInput = SessionMethod("agents.setupInput") { Unit }
     val setupStop = SessionMethod("agents.setupStop") { Unit }
     val setupRuns = SessionMethod("agents.setupRuns", ::readSetupRuns)
+    val schedule = SessionMethod("schedules.get") { readSchedule(it.fields("schedule")) }
+    val updateSchedule = SessionMethod("schedules.update") { readSchedule(it.fields("schedule")) }
+    val deleteSchedule = SessionMethod("schedules.delete") { Unit }
+    val runSchedule = SessionMethod("schedules.runNow") { readScheduleRun(it.fields("run")) }
+    val scheduleRuns = SessionMethod("schedules.runs", ::readScheduleRuns)
     val folders = SessionMethod("folders.list", ::readFolders)
     val addProject = SessionMethod("projects.add", ::readProjectResult)
     val renameProject = SessionMethod("projects.rename", ::readProjectResult)
@@ -249,7 +257,13 @@ object SessionMethods {
                 dictationConfigure,
                 dictationSetKey,
                 dictationConsent,
+                Phones.arrived,
                 notifications,
+                schedule,
+                updateSchedule,
+                deleteSchedule,
+                runSchedule,
+                scheduleRuns,
                 folders,
                 addProject,
                 renameProject,

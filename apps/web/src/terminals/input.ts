@@ -1,5 +1,5 @@
 import { maxTerminalInputBytes } from "@whaleshark/protocol";
-import type { Failure, Outcome } from "../sessions/project-actions";
+import type { Failure, Outcome } from "../sessions";
 
 const encoder = new TextEncoder();
 const pasteLimit = 1024 * 1024;

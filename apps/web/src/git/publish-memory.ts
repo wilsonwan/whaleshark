@@ -1,4 +1,4 @@
-import type { Outcome } from "../sessions/project-actions";
+import type { Outcome } from "../sessions";
 import type { PublishDraft } from "./publish";
 import type { GitSource, Published } from "./source";
 import type { WriteAction } from "./store";

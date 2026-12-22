@@ -33,6 +33,7 @@ internal fun ForgeScreen(
     active: () -> Boolean,
     create: () -> Unit,
     linked: (String) -> Unit,
+    visiting: Boolean,
     side: (@Composable () -> Unit)?,
 ) {
     val sessions = machine?.sessions
@@ -83,7 +84,7 @@ internal fun ForgeScreen(
     }
     Box(Modifier.fillMaxSize().testTag("forge")) {
         if (machine == null || sessions == null || nav == null) {
-            Panes(frame.listWidth, home, side)
+            Panes(frame.listWidth, home, side) { ForgeHint(overview.tab) }
             return@Box
         }
         RetainedEffect(nav) { onRetire { nav.close() } }
@@ -106,7 +107,7 @@ internal fun ForgeScreen(
                 if (directory.projectList(null).projects.any { it.id == id })
                     nav.open(id, kept.tab, kept.item)
             }
-            Panes(frame.listWidth, home, side)
+            Panes(frame.listWidth, home, side) { ForgeHint(overview.tab) }
             return@Box
         }
         val view by key(store) { store.state.collectAsState() }
@@ -132,7 +133,7 @@ internal fun ForgeScreen(
                     store.begin(ForgeOperation.CREATE, view)
                 }
             }
-            Panes(frame.listWidth, home, side)
+            Panes(frame.listWidth, home, side) { ForgeHint(overview.tab) }
             return@Box
         }
         val enabled = online && Part.ACCOUNT !in view.busy && view.login != null
@@ -166,7 +167,7 @@ internal fun ForgeScreen(
                 }
             }
         }
-        val whole = view.selection.path != null || view.selection.log != null
+        val whole = visiting || view.selection.path != null || view.selection.log != null
         val item: @Composable () -> Unit = {
             val proposal =
                 retain(store, view.version, view.proposalRevision, state) {
@@ -292,6 +293,18 @@ internal val ForgeTab.label
             ForgeTab.ISSUES -> "Issues"
             ForgeTab.RUNS -> "Runs"
         }
+
+@Composable
+private fun ForgeHint(tab: ForgeTab) =
+    Page(null, null) {
+        when (tab) {
+            ForgeTab.PULLS -> Quiet(LineIcons.gitPullRequest, "Choose a pull request", hintSize)
+            ForgeTab.ISSUES -> Quiet(LineIcons.circleDot, "Choose an issue", hintSize)
+            ForgeTab.RUNS -> Quiet(LineIcons.circlePlay, "Choose a run", hintSize)
+        }
+    }
+
+private val hintSize = Modifier.fillMaxHeight()
 
 /** The tab's items as they read inside a sentence. */
 internal val ForgeTab.items

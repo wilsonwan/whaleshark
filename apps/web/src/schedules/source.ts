@@ -8,7 +8,7 @@ import {
   type scheduleMethods,
 } from "@whaleshark/protocol";
 import type { RequestOutcome } from "../desktop/server";
-import type { ConnectionStatus } from "../sessions/data";
+import type { ConnectionStatus } from "../sessions";
 
 type Method = keyof typeof scheduleMethods;
 type Request = <M extends Method>(method: M, params: Params<M>) => Promise<RequestOutcome<M>>;
@@ -16,6 +16,8 @@ type Summary = Extract<Entity, { kind: "schedule" }>;
 export type Row = Omit<Summary, "data"> & { data: Exclude<Summary["data"], { removed: true }> };
 export type Detail = Omit<Schedule, "check" | "prompt"> & { waiting: boolean };
 export const updateAdvice = "Update the server on this connection to use automations.";
+export const oldScriptAdvice =
+  "The script does not run yet. Whaleshark on this computer is older and waits for an approval that this app no longer asks for. Update it there, then turn this on.";
 export const uncertain =
   "The connection was lost or timed out. The change may have gone through. Check before trying again.";
 export class ScheduleError extends Error {

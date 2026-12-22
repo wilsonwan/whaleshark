@@ -1,5 +1,5 @@
 import { eventKey } from "../commands/shortcuts";
-import { loadShortcutMode } from "./shortcut-mode";
+import { readSavedSetting } from "../saved-settings/store";
 
 interface Control {
   toggle: () => void;
@@ -27,7 +27,7 @@ export function registerDictation(
 ) {
   const toggle = () => (listening() ? finish() : start());
   function press() {
-    const mode = loadShortcutMode();
+    const mode = readSavedSetting("dictation.shortcut");
     if (mode === "toggle") return toggle();
     const running = listening();
     held.current = { mode, since: Date.now(), running };

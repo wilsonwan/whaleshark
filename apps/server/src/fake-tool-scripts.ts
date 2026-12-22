@@ -395,15 +395,25 @@ export const toolScripts: Record<string, ToolScript> = {
     await findSecretTool(tools);
     const value = await tools.call(secretTool, askArguments, { redacted: true });
     if (value.kind !== "result" || value.isError) return player.emit(done);
-    await tools.call("find_tools", { query: "issue_comment pull_request_link" });
+    await tools.call("find_tools", { query: "issue_comment pull_request_link issue_link" });
     await tools.call("issue_comment", { number: 42, body: value.text }, { redacted: true });
     await tools.call("pull_request_link", { number: 42 });
+    await tools.call("issue_link", { url: "https://github.com/acme/widget/issues/7" });
     await player.emit(done);
   },
 
   async "tools-forge-link"(player, tools) {
     await tools.call("find_tools", { query: "pull_request_link" });
     await tools.call("pull_request_link", { number: 42 });
+    await player.emit(done);
+  },
+
+  async "tools-forge-unlink"(player, tools) {
+    await tools.call("find_tools", { query: "pull_request_unlink issue_link issue_unlink" });
+    await tools.call("issue_link", { number: 42 });
+    await tools.call("issue_link", { url: "https://github.com/acme/widget/issues/7" });
+    await tools.call("pull_request_unlink", { url: "https://github.com/acme/widget/pull/42" });
+    await tools.call("pull_request_unlink", { number: 42 });
     await player.emit(done);
   },
 

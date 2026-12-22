@@ -10,12 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  highlight,
-  highlightedNow,
-  type CodeToken,
-  type HighlightedCode,
-} from "../markdown/highlight";
+import { highlight, highlightedNow, type CodeToken, type HighlightedCode } from "../markdown";
 import { cx } from "../ui/classes";
 import { useKeepInPlace, useScrollRoot } from "../ui/keep-in-place";
 import { Revealed } from "../ui/Revealed";
@@ -227,7 +222,7 @@ function useRowTokens(lang: string | null, rows: Row[], seen: boolean) {
 }
 
 const rowBackground: Record<DiffLineKind, string> = {
-  context: "bg-elevated",
+  context: "bg-fill",
   added: "bg-diff-add",
   removed: "bg-diff-del",
 };
@@ -343,7 +338,7 @@ function SplitSide({
   wrap: boolean;
   repeated: boolean;
 }) {
-  if (!row) return <div aria-hidden className="min-w-0 bg-canvas" />;
+  if (!row) return <div aria-hidden className="min-w-0 bg-sheet" />;
   const drawn = drawnTokens(tokens, row.text);
   return (
     <div

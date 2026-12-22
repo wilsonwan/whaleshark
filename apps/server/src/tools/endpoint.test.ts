@@ -283,6 +283,7 @@ test("a client that lists once sees exactly the offered tools on every connectio
       "find_tools",
       "show_message",
       "keep_working",
+      "show_page",
       "test_lookup",
       "test_wait",
       "test_turn_wait",
@@ -293,7 +294,12 @@ test("a client that lists once sees exactly the offered tools on every connectio
     expect(tools.preAllowed).not.toContain("test_turn_wait");
     expect(tools.preAllowed).toContain("test_lookup");
     const search = { name: "find_tools", arguments: { query: "test_lookup" } };
-    expect(await dynamic.names()).toEqual(["find_tools", "show_message", "keep_working"]);
+    expect(await dynamic.names()).toEqual([
+      "find_tools",
+      "show_message",
+      "keep_working",
+      "show_page",
+    ]);
     const notification = vi.fn();
     client.setNotificationHandler(ToolListChangedNotificationSchema, notification);
     const changed = dynamic.listChanged();

@@ -1,4 +1,4 @@
-import type { CleanupPlan } from "../sessions/data";
+import type { CleanupPlan } from "../sessions";
 
 export const proposal = (session: string) =>
   ({

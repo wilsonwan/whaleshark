@@ -27,9 +27,10 @@ class UploadControlsTest : ConversationFixture() {
         settle()
         await(hasText("Waiting for uploads"))
         val send = compose.onNodeWithTag("send")
+        compose.onNodeWithTag("choice-0").assertIsEnabled()
+        compose.collapseRequest()
         send.assertDoesNotExist()
         compose.onNodeWithTag("stop").assertIsEnabled()
-        compose.onNodeWithTag("choice-0").assertIsEnabled()
         compose
             .onNode(hasText("ahidden character U+202E") and hasText("Uploading 1 B of 1 B"))
             .assert(polite)

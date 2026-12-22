@@ -6,10 +6,9 @@ import {
   maxMessageAttachmentBytes,
   maxMessageAttachments,
 } from "@whaleshark/protocol";
-import type { AgentCapabilities, SessionSource } from "../sessions/data";
-import { appFailures } from "../sessions/project-actions";
+import { type AgentCapabilities, type SessionSource, appFailures } from "../sessions";
 import { cut } from "../ui/cut";
-import { machineOf, type Chip, type Draft, type FileInfo } from "./drafts";
+import { machineOf, usableChips, type Chip, type Draft, type FileInfo } from "./drafts";
 
 export function sizeText(bytes: number) {
   if (bytes < 1024) return `${bytes} ${bytes === 1 ? "byte" : "bytes"}`;
@@ -18,7 +17,8 @@ export function sizeText(bytes: number) {
   return `${value.toLocaleString("en-GB", { maximumFractionDigits: 1 })} ${mib ? "MiB" : "KiB"}`;
 }
 
-export function blockedBy(chips: readonly Chip[], chosen?: AgentCapabilities) {
+export function blockedBy(all: readonly Chip[], chosen?: AgentCapabilities) {
+  const chips = usableChips(all);
   if (chips.some((chip) => chip.state === "uploading")) return "Waiting for uploads";
   if (chips.some((chip) => chip.state === "failed")) return "Remove the attachments that failed";
   if (chosen && !chosen.audio && chips.some(({ file }) => file.kind === "audio"))
@@ -34,7 +34,8 @@ export function blockedBy(chips: readonly Chip[], chosen?: AgentCapabilities) {
   return undefined;
 }
 
-function refusal(chips: readonly Chip[], file: FileInfo, capabilities: AgentCapabilities) {
+function refusal(all: readonly Chip[], file: FileInfo, capabilities: AgentCapabilities) {
+  const chips = usableChips(all);
   if (chips.length >= maxMessageAttachments)
     return `A message takes at most ${maxMessageAttachments} attachments.`;
   if (Array.from(file.name).length > maxAttachmentNameLength)

@@ -1,10 +1,10 @@
 import { linkColors } from "../ui/github";
-import { ok } from "../sessions/project-actions";
-import { Watch } from "./Watch";
+import { ok, type Session } from "../sessions";
+import { Watch, type WatchTarget } from "./Watch";
 import { showView } from "../history/history";
-import type { Session } from "../sessions/model";
 import { ArrowUp, CircleCheck, CircleDashed, CircleX, Clock, RefreshCw } from "lucide-react";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { repositoryKey } from "../forge/navigation";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Tooltip } from "../ui/Tooltip";
@@ -97,58 +97,34 @@ function Checks({ checks }: { checks: LinkedPullRequest["checks"] }) {
 /** The accessible name of the Forge item view that shows pull request `number`. */
 export const forgeRegion = (number: number) => "Pull request #" + number + " on GitHub";
 
-function linkOf(snapshot: GitSnapshot) {
-  const url = githubAddress(snapshot.reading?.pullRequest?.url);
-  return { link: snapshot.reading?.pullRequest, url };
-}
-
-/** Watch this pull request and Push to update, for the session's linked pull request. */
-export function PullRequestUpdates({
+/** Watch this pull request and Push to update. `own` says it is in the repository Push goes to. */
+export function PullUpdates({
   session,
+  link,
+  target,
+  own = true,
   store,
-  snapshot,
   repository,
   moment,
-}: PullRequestProps & { session: Session }) {
-  const git = useGitSource();
-  const connection = git.connection();
-  const { reading } = snapshot;
-  const { link } = linkOf(snapshot);
-  if (!reading || !link) return null;
+}: {
+  session: Session;
+  link: Pick<LinkedPullRequest, "number" | "state" | "head">;
+  target: WatchTarget;
+  own?: boolean;
+  store: GitStore;
+  repository: GitRepository | null;
+  moment: Moment;
+}) {
   const update =
+    own &&
     (link.state === "open" || link.state === "draft") &&
-    link.head === repository.branch &&
+    link.head === repository?.branch &&
     repository.upstream &&
     !repository.upstream.gone &&
     (repository.upstream.ahead ?? 0) > 0;
   return (
     <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
-      <Watch
-        session={session}
-        target={{
-          repository: reading.linkedRepository,
-          number: link.number,
-          state: link.state,
-          identity: store,
-          offline: !moment.connected,
-          stale: snapshot.readingConnection !== connection,
-          current: () => store.isAttached() && git.connection() === connection,
-          verify: async (id) => {
-            const result = await git.getPullRequest(id);
-            if (!result.ok) return result;
-            const { linkedRepository: repo, pullRequest: pull } = result.value;
-            return ok(
-              !!repo &&
-                repo.forge === reading.linkedRepository?.forge &&
-                repo.owner.toLowerCase() === reading.linkedRepository.owner.toLowerCase() &&
-                repo.name.toLowerCase() === reading.linkedRepository.name.toLowerCase() &&
-                pull?.number === link.number &&
-                (pull.state === "open" || pull.state === "draft"),
-            );
-          },
-          refresh: () => store.readPullRequest("force"),
-        }}
-      />
+      <Watch session={session} target={target} />
       {update ? (
         <ActionButton
           label={`Push to update #${link.number}`}
@@ -159,6 +135,121 @@ export function PullRequestUpdates({
         />
       ) : null}
     </div>
+  );
+}
+
+/** `PullUpdates` for the session's main pull request, as Git reads it. */
+export function PullRequestUpdates({
+  session,
+  store,
+  snapshot,
+  repository,
+  moment,
+}: PullRequestProps & { session: Session }) {
+  const git = useGitSource();
+  const connection = git.connection();
+  const { reading } = snapshot;
+  const link = snapshot.reading?.pullRequest;
+  if (!reading || !link) return null;
+  return (
+    <PullUpdates
+      session={session}
+      link={link}
+      store={store}
+      repository={repository}
+      moment={moment}
+      target={{
+        repository: reading.linkedRepository,
+        number: link.number,
+        state: link.state,
+        identity: store,
+        offline: !moment.connected,
+        stale: snapshot.readingConnection !== connection,
+        current: () => store.isAttached() && git.connection() === connection,
+        verify: async (id) => {
+          const result = await git.getPullRequest(id);
+          if (!result.ok) return result;
+          const { linkedRepository: repo, pullRequest: pull } = result.value;
+          return ok(
+            !!repo &&
+              repo.forge === reading.linkedRepository?.forge &&
+              repo.owner.toLowerCase() === reading.linkedRepository.owner.toLowerCase() &&
+              repo.name.toLowerCase() === reading.linkedRepository.name.toLowerCase() &&
+              pull?.number === link.number &&
+              (pull.state === "open" || pull.state === "draft"),
+          );
+        },
+        refresh: () => store.readPullRequest("force"),
+      }}
+    />
+  );
+}
+
+/** One pull request without its Forge view. `repository` is null when Forge cannot show it here. */
+export function PullRequestSummary({
+  session,
+  link,
+  repository,
+  updates,
+  moment,
+  onRefresh,
+}: {
+  session: Session;
+  link: LinkedPullRequest;
+  /** Absent when only its number names it. */
+  repository?: { owner: string; name: string } | null;
+  updates: ReactNode;
+  moment: Moment;
+  onRefresh: () => void;
+}) {
+  const url = githubAddress(link.url);
+  return (
+    <>
+      <div className="flex items-start gap-2">
+        <strong>
+          #{link.number} {plainText(link.title)}
+        </strong>
+        <Badge>
+          <span className={linkColors[link.state]}>{states[link.state]}</span>
+        </Badge>
+      </div>
+      <p className="text-muted">
+        {plainText(link.head)} → {plainText(link.base)}
+      </p>
+      <Checks checks={link.checks} />
+      {updates}
+      <div className="flex flex-wrap items-center gap-2">
+        {repository !== null && (
+          <Button
+            onClick={() =>
+              showView({
+                kind: "forge",
+                machine: session.machine,
+                project: session.project,
+                tab: "pullRequests",
+                item: String(link.number),
+                ...(repository && { repository: repositoryKey(repository) }),
+                origin: { session: session.id, url },
+              })
+            }
+          >
+            Open in Forge
+          </Button>
+        )}
+        {url ? (
+          <a className="underline" target="_blank" rel="noreferrer" href={url}>
+            Open on GitHub
+          </a>
+        ) : null}
+        <ActionButton
+          label="Refresh"
+          icon={<RefreshCw />}
+          availability={refreshAvailability(moment)}
+          tooltip="Refresh pull request"
+          onClick={onRefresh}
+        />
+      </div>
+    </>
   );
 }
 
@@ -182,7 +273,7 @@ export function PullRequestSection({
     if (wasOpen.current && !form) (trigger.current ?? section.current)?.focus();
     wasOpen.current = !!form;
   }, [form]);
-  const { link, url } = linkOf(snapshot);
+  const link = snapshot.reading?.pullRequest;
   const error =
     reading?.repository && account && account.state !== "signed-in"
       ? diagnostic(account.message)
@@ -204,58 +295,24 @@ export function PullRequestSection({
       ref={section}
       tabIndex={-1}
       aria-label="Pull request"
-      className="mx-3 mt-2 flex flex-col items-start gap-1.5 rounded-lg bg-surface px-2 py-2 text-small wrap-anywhere"
+      className="mx-3 mt-2 flex flex-col items-start gap-1.5 rounded-card bg-fill px-2 py-2 text-small wrap-anywhere"
     >
       {link && inForge ? null : link ? (
-        <>
-          <div className="flex items-start gap-2">
-            <strong>
-              #{link.number} {plainText(link.title)}
-            </strong>
-            <Badge>
-              <span className={linkColors[link.state]}>{states[link.state]}</span>
-            </Badge>
-          </div>
-          <p className="text-muted">
-            {plainText(link.head)} → {plainText(link.base)}
-          </p>
-          <Checks checks={link.checks} />
-          <PullRequestUpdates
-            session={session}
-            store={store}
-            snapshot={snapshot}
-            repository={repository}
-            moment={moment}
-          />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              onClick={() =>
-                showView({
-                  kind: "forge",
-                  machine: session.machine,
-                  project: session.project,
-                  tab: "pullRequests",
-                  item: String(link.number),
-                  origin: { session: session.id, url },
-                })
-              }
-            >
-              Open in Forge
-            </Button>
-            {url ? (
-              <a className="underline" target="_blank" rel="noreferrer" href={url}>
-                Open on GitHub
-              </a>
-            ) : null}
-            <ActionButton
-              label="Refresh"
-              icon={<RefreshCw />}
-              availability={refreshAvailability(moment)}
-              tooltip="Refresh pull request"
-              onClick={() => store.readPullRequest("force")}
+        <PullRequestSummary
+          session={session}
+          link={link}
+          moment={moment}
+          onRefresh={() => store.readPullRequest("force")}
+          updates={
+            <PullRequestUpdates
+              session={session}
+              store={store}
+              snapshot={snapshot}
+              repository={repository}
+              moment={moment}
             />
-          </div>
-        </>
+          }
+        />
       ) : reading && !reading.repository ? (
         <p>
           This repository has no remote on GitHub, so a pull request cannot be published from here.

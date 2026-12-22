@@ -1,8 +1,8 @@
 export const pageChannels = {
   open: "pages:open",
   close: "pages:close",
-  place: "pages:place",
-  focus: "pages:focus",
+  whole: "pages:whole",
+  style: "pages:style",
   shortcuts: "pages:shortcuts",
   changed: "pages:changed",
 } as const;

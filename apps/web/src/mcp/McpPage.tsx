@@ -6,7 +6,7 @@ import { useMachinesStore } from "../machines/context";
 import { inSentence, useMachineName } from "../machines/name";
 import { validMachine } from "../desktop/server";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
-import { useSource, useSourceState, useConnection } from "../sessions/data";
+import { useSource, useSourceState, useConnection } from "../sessions";
 import { MachineCaption } from "../settings/MachineCaption";
 import { SettingsPageBody, SettingsGroup } from "../settings/SettingsGroup";
 import { Badge } from "../ui/Badge";

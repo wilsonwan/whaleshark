@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -173,6 +174,7 @@ async function openWith(
     },
   );
   const session = await adapter.open({
+    clean: plainText,
     sessionId: "order",
     tools,
     folder,
@@ -1055,7 +1057,12 @@ test("permission selectors require one select even without a policy hook", () =>
 });
 
 test("an opening hook requires explicit confirmation even when the mode is allowed", () => {
-  const modes = new AcpModes({ ...grok, modeAllowed: () => true }, "auto", new TestClock());
+  const modes = new AcpModes(
+    { ...grok, modeAllowed: () => true },
+    "auto",
+    new TestClock(),
+    plainText,
+  );
   expect(modes.open(modeState("auto"))?.outcome).toBe("refused");
 });
 
@@ -1494,7 +1501,7 @@ test.each(["session closes", "output ends"])(
 );
 
 test("Copilot immediately withdraws verification on an unsolicited mode change", () => {
-  const modes = new AcpModes(copilot, "ask", new TestClock());
+  const modes = new AcpModes(copilot, "ask", new TestClock(), plainText);
   modes.open(copilotSettings("off"));
   expect(modes.verified).toBe(true);
   expect(
@@ -2236,6 +2243,7 @@ test("the last ten seconds of a listing are reserved for cleanup", async () => {
     },
   );
   const listing = adapter.listModels({
+    clean: plainText,
     env: { HOME: home, PATH: "" },
     signal: new AbortController().signal,
   });

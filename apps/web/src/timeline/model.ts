@@ -1,5 +1,5 @@
 import type { Attachment, TimelineItem as ProtocolItem } from "@whaleshark/protocol";
-import type { FileChange } from "../diff/model";
+import type { FileChange } from "../diff";
 import type { RequestRecord } from "../requests/model";
 
 /*

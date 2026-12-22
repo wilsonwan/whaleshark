@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import type { ForgeComment, ForgeIssue } from "@whaleshark/protocol";
-import { Markdown } from "../markdown/Markdown";
+import { Markdown } from "../markdown";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import { Ago } from "./Rows";
@@ -37,7 +37,7 @@ export function Avatar({ login }: { login: string }) {
   return (
     <span
       aria-hidden
-      className="flex size-6 shrink-0 items-center justify-center rounded-full bg-surface-2 text-meta font-medium text-muted uppercase"
+      className="flex size-6 shrink-0 items-center justify-center rounded-full bg-fill-strong text-meta font-medium text-muted uppercase"
     >
       {Array.from(login)[0]}
     </span>
@@ -51,10 +51,7 @@ export function Comment({ item, bare = false }: { item: ForgeComment; bare?: boo
   return (
     <article
       key={item.id}
-      className={cx(
-        "flex flex-col gap-2 px-3 py-2.5",
-        !bare && "rounded-lg border border-line bg-surface",
-      )}
+      className={cx("flex flex-col gap-2 px-3 py-2.5", !bare && "rounded-card bg-fill")}
     >
       <p className="flex items-center gap-2 text-small">
         <Avatar login={login} />

@@ -4,26 +4,31 @@ import { unavailableServer, type MachineState } from "../desktop/server";
 import { retireCloudRequests } from "../dictation/cloud-actions";
 import { createDictationServerSource } from "../dictation/server-source";
 import { createMockReadAloud } from "../read-aloud/mock";
-import { createReadAloudServerSource, type ReadAloudSource } from "../read-aloud/source";
+import { createReadAloudServerSource, type ReadAloudSource } from "../read-aloud";
 import { chooseDictationSource } from "../dictation/choose";
 import { createMockDictationSource, intervalTicker } from "../dictation/mock-source";
 import type { DictationSource } from "../dictation/source";
 import { createMockFilesSource, sampleFolder, sampleFilePaths } from "../files/mock-source";
-import { createFilesServerSource } from "../files/server-source";
-import type { FilesSource } from "../files/source";
+import { createFilesServerSource, type FilesSource } from "../files";
 import { createMockGitSource } from "../git/mock-source";
 import { sampleGitRepositories } from "../git/sample-repositories";
 import { createGitServerSource } from "../git/server-source";
 import type { GitSource } from "../git/source";
-import type { ConnectionStatus, SessionSource } from "../sessions/data";
+import {
+  type ConnectionStatus,
+  type SessionSource,
+  failed,
+  appFailures,
+  type Outcome,
+  missingMachine,
+  splitId,
+} from "../sessions";
 import { mergedSource, ready } from "../sessions/merged-source";
 import { createMockSource } from "../sessions/mock";
-import { failed, appFailures, type Outcome } from "../sessions/project-actions";
 import { sampleSet } from "../sessions/sample";
 import { createServerSource } from "../sessions/server-source";
-import { missingMachine, splitId } from "../sessions/whole-id";
 import { createMockTerminalSource } from "../terminals/mock-source";
-import { createTerminalServerSource, type TerminalSource } from "../terminals/source";
+import { createTerminalServerSource, type TerminalSource } from "../terminals";
 import type { DesktopMachines, MachineSummary } from "./interface";
 import { createMachinesStore } from "./store";
 
@@ -89,6 +94,7 @@ function sampleMachines(desktopServer?: Desktop["server"], client = false) {
       for (const listener of listeners) listener(rows);
     },
     describe: async () => ({ error: "Sample data" }),
+    reached: async () => undefined,
     storeProblem: async () => null,
   };
   return desktop;

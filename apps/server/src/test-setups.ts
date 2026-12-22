@@ -29,6 +29,7 @@ import { testReadAloud } from "./read-aloud/test-voice.ts";
 import { titleAnswers, type TitleAnswer } from "./test-title.ts";
 import { fakeAdapter, fakeAdapterWith } from "./fake-agent.ts";
 import { fakeModels, refusedModelPrefix } from "./fake-scripts.ts";
+import { loopbackPhones } from "./phones/test-sshd.ts";
 import { firstTools } from "./tools/first-tools.ts";
 import { badTools, testTools } from "./tools/test-catalogue.ts";
 import {
@@ -64,6 +65,19 @@ const realHandlers = (parts: ServerParts): Handlers =>
     environment: serverEnvironmentReader,
     dictation: fakeDictation,
     tools: firstTools(),
+  });
+
+const phonesHandlers = (parts: ServerParts): Handlers =>
+  createHandlers(parts, {
+    maxProjects,
+    maxSessions,
+    idleCloseMs,
+    checkCacheMs,
+    adapters: [],
+    environment: serverEnvironmentReader,
+    dictation: fakeDictation,
+    tools: firstTools(),
+    phones: loopbackPhones(parts),
   });
 
 export const standInPath = fileURLToPath(new URL("./claude-code-stand-in.ts", import.meta.url));
@@ -329,6 +343,11 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "git.pull": noProjects,
     "git.push": noProjects,
     "pullRequests.get": noProjects,
+    "links.list": noProjects,
+    "links.refresh": noProjects,
+    "links.get": noProjects,
+    "links.add": noProjects,
+    "links.remove": noSessions,
     "pullRequests.watch": noProjects,
     "pullRequests.refresh": noProjects,
     "pullRequests.generate": noProjects,
@@ -397,6 +416,13 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "forge.log": noProjects,
     "forge.logSearch": noProjects,
     "forge.logEnd": noProjects,
+    "phones.subscribe": noSessions,
+    "phones.pair": noSessions,
+    "phones.answer": noSessions,
+    "phones.cancel": noSessions,
+    "phones.remove": noSessions,
+    "phones.ask": noSessions,
+    "phones.arrived": noSessions,
     "forge.markSeen": noProjects,
   };
 };
@@ -932,6 +958,28 @@ export const testSetups: Record<string, ServerSetup> = {
       };
     },
   },
+  awake: {
+    migrations,
+    hostName: systemHostName,
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs,
+        checkCacheMs,
+        adapters: [fakeAdapter],
+        environment: serverEnvironmentReader,
+        dictation: fakeDictation,
+        tools: firstTools(),
+        sleepBlock: () => {
+          parts.log("Sleep blocked");
+          return {
+            check: async () => "unavailable",
+            release: () => parts.log("Sleep allowed"),
+          };
+        },
+      }),
+  },
   "worktree-cleanup": {
     migrations,
     hostName: systemHostName,
@@ -1021,6 +1069,9 @@ export const testSetups: Record<string, ServerSetup> = {
     }),
     hostName: systemHostName,
   },
+  // The real migrations and handlers, letting phones in through the SSH server of a test, with the
+  // keys in the folder that HOME names.
+  phones: { migrations, handlers: phonesHandlers, hostName: systemHostName },
   "host-name-file": { migrations, handlers: realHandlers, hostName: hostNameFromFile },
   // The real migrations and handlers, with a host name that changes at every read.
   "rapid-host-name": { migrations, handlers: realHandlers, hostName: rapidHostName() },

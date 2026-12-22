@@ -1,5 +1,5 @@
 import { useLayoutEffect } from "react";
-import { useDesktop } from "../connection/ServerSetup";
+import { useDesktop } from "../connection";
 import { openHelp } from "../help/dialogs";
 import { openPage, releasePage, releases } from "../help/links";
 import { settingNameMark } from "../settings/reveal";
@@ -79,7 +79,7 @@ export function UpdateNotice() {
   return (
     <section
       aria-label="Update"
-      className="mx-2 mb-2 flex max-h-40 flex-col gap-2 overflow-auto rounded-lg border border-line bg-surface-2 p-3 text-small"
+      className="mx-2 mb-2 flex max-h-40 flex-col gap-2 overflow-auto rounded-card bg-fill p-3 text-small"
     >
       <Details state={state} later={() => update?.later(state.version!, state.offerId!)} />
     </section>
@@ -122,7 +122,7 @@ export function UpdateSettings() {
             />
             <div
               {...{ [settingNameMark]: "Check now" }}
-              className="flex items-start gap-4 rounded-md px-3.5 py-1.5 text-small transition-colors duration-500 data-found:bg-accent-soft"
+              className="flex items-start gap-4 rounded-row px-3.5 py-1.5 text-small transition-colors duration-500 data-found:bg-accent-soft"
             >
               <div className="flex min-w-0 flex-1 flex-col gap-2 py-1.25">
                 {state.problem && (

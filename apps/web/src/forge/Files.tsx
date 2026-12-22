@@ -1,8 +1,8 @@
 import { PullTools } from "./PullActions";
-import { failed } from "../sessions/project-actions";
+import { failed } from "../sessions";
 import type { ForgeThread } from "@whaleshark/protocol";
 import { useEffectEvent, useContext, useLayoutEffect, useState, type ReactNode } from "react";
-import { DiffView } from "../diff/DiffView";
+import { DiffView } from "../diff";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
 import { hiddenDiffText, lineCountsText } from "../git/model";
@@ -121,7 +121,7 @@ export function Files({
       {page && page.items.length > 0 && (
         <ul
           aria-label="Changed files"
-          className="max-h-64 divide-y divide-line overflow-auto rounded-lg border border-line bg-surface"
+          className="max-h-64 divide-y divide-line overflow-auto rounded-card bg-fill"
         >
           {page.items.map((f) => (
             <li key={f.path}>
@@ -132,7 +132,7 @@ export function Files({
                 onClick={() => open(f.path)}
                 className={cx(
                   "flex w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left text-small hover:bg-hover",
-                  f.path === path && "bg-active",
+                  f.path === path && "bg-chosen",
                 )}
               >
                 <span className="min-w-0 truncate">
@@ -160,9 +160,9 @@ export function Files({
       {path && (
         <section
           aria-label={"Changes in " + plainText(path)}
-          className="overflow-hidden rounded-lg border border-line"
+          className="overflow-hidden rounded-card border border-line"
         >
-          <h3 className="sticky top-0 z-10 flex h-8 items-center gap-2 border-b border-line bg-canvas px-3 text-small font-medium">
+          <h3 className="sticky top-0 z-10 flex h-8 items-center gap-2 border-b border-line bg-sheet px-3 text-small font-medium">
             <span className="min-w-0 truncate">
               <PathText text={path} />
             </span>

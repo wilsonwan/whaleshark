@@ -1,11 +1,9 @@
 import { Pane } from "./Pane";
 import { List } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useDesktop } from "../connection/ServerSetup";
+import { useDesktop } from "../connection";
 import { useMachines, useMachinesStore } from "../machines/context";
-import { useConnection } from "../sessions/data";
-import type { Session } from "../sessions/model";
-import { splitId } from "../sessions/whole-id";
+import { useConnection, type Session, splitId } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
@@ -313,12 +311,7 @@ function Forwards({
           const disabled = row.state !== "open" || !!reason;
           const close = () => void act({ action: "close", id });
           return (
-            <li
-              key={id}
-              tabIndex={-1}
-              data-forward={id}
-              className="rounded-md border border-line bg-elevated p-3"
-            >
+            <li key={id} tabIndex={-1} data-forward={id} className="rounded-card bg-fill p-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-code wrap-anywhere">
                   <Revealed text={snapshot.name} />:{remote}

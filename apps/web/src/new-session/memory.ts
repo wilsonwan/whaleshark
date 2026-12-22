@@ -1,7 +1,6 @@
-import { splitId } from "../sessions/whole-id";
-import { draftFor, newSessionKey } from "../composer/drafts";
-import type { PermissionMode } from "../permissions/modes";
-import type { Base, SessionSource } from "../sessions/data";
+import { splitId, type Base, type SessionSource } from "../sessions";
+import { draftFor, lastNewSession, newSessionKey } from "../composer/drafts";
+import type { PermissionMode } from "../permissions";
 import { useSyncExternalStore } from "react";
 
 export { newSessionKey };
@@ -55,10 +54,20 @@ const empty: NewSessionMemory = {
 };
 
 let memory = empty;
+let returned = false;
 const saved = new Map<string, NewSessionMemory>();
 
 export function newMachine() {
   return memory.machine ?? (memory.project && splitId(memory.project)?.machine) ?? "local";
+}
+
+/** Once the connections are known, goes to the one with the unsent new session written last. */
+export function returnToWritten(machines: readonly string[]) {
+  if (returned || !machines.length) return;
+  returned = true;
+  if (memory.machine !== null || memory.project !== null) return;
+  const last = lastNewSession(new Set(machines));
+  if (last) remember(last.project ? { project: last.project } : { machine: last.machine });
 }
 
 export function useNewMachine() {
@@ -146,5 +155,6 @@ export function useMemory(): NewSessionMemory {
 
 export function resetNewSession() {
   saved.clear();
+  returned = false;
   remember(empty);
 }

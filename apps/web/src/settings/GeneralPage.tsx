@@ -1,9 +1,4 @@
-import {
-  groupingItems,
-  useSidebarGrouping,
-  setSidebarGrouping,
-} from "../sessions/sidebar-grouping";
-import { rowIconItems, setRowIcon, useRowIcon } from "../sessions/row-icon";
+import { useSavedSetting } from "../saved-settings/store";
 import { Monitor, Moon, Sun } from "lucide-react";
 import {
   codeFontLabels,
@@ -12,21 +7,30 @@ import {
   fontPresets,
   modeLabels,
   modes,
-  setAppearance,
   textSizeLabels,
   textSizePercent,
   textSizes,
   uiScaleLabels,
   uiScales,
-  useAppearance,
   type UiScale,
-} from "../theme/appearance";
+} from "../theme";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Switch } from "../ui/Switch";
-import { confirmations, setAsksFirst, useAsksFirst, type Confirmation } from "./confirmations";
+import { confirmations, type Confirmation } from "./confirmations";
 import { Select } from "../ui/SearchSelect";
 import { SidebarEntriesSetting } from "./SidebarEntriesSetting";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
+
+const groupingItems = [
+  { value: "none", label: "None" },
+  { value: "project", label: "Project" },
+  { value: "machine", label: "Connection" },
+] as const;
+
+const rowIconItems = [
+  { value: "project", label: "Project" },
+  { value: "agent", label: "Agent" },
+] as const;
 
 const modeIcons = { system: <Monitor />, light: <Sun />, dark: <Moon /> };
 const modeOptions = modes.map((mode) => ({
@@ -50,9 +54,14 @@ const sizeItems = textSizes.map((size) => ({
 const codeFontItems = codeFonts.map((font) => ({ value: font, label: codeFontLabels[font] }));
 
 export function GeneralPage() {
-  const appearance = useAppearance();
-  const grouping = useSidebarGrouping();
-  const rowIcon = useRowIcon();
+  const [theme, setTheme] = useSavedSetting("theme");
+  const [font, setFont] = useSavedSetting("font");
+  const [scale, setScale] = useSavedSetting("interfaceSize");
+  const [messageSize, setMessageSize] = useSavedSetting("messageTextSize");
+  const [codeSize, setCodeSize] = useSavedSetting("codeTextSize");
+  const [codeFont, setCodeFont] = useSavedSetting("codeFont");
+  const [grouping, setGrouping] = useSavedSetting("sidebar.grouping");
+  const [rowIcon, setRowIcon] = useSavedSetting("sidebar.icon");
   return (
     <SettingsPageBody>
       <SettingsGroup title="Appearance">
@@ -63,8 +72,8 @@ export function GeneralPage() {
             <SegmentedControl
               aria-labelledby={id}
               options={modeOptions}
-              value={appearance.mode}
-              onValueChange={(mode) => setAppearance({ mode })}
+              value={theme}
+              onValueChange={setTheme}
             />
           )}
         />
@@ -76,8 +85,8 @@ export function GeneralPage() {
               aria-labelledby={id}
               className="w-56"
               items={fontItems}
-              value={appearance.font}
-              onValueChange={(font) => setAppearance({ font })}
+              value={font}
+              onValueChange={setFont}
             />
           )}
         />
@@ -89,8 +98,8 @@ export function GeneralPage() {
               aria-labelledby={id}
               className="w-56"
               items={scaleItems}
-              value={appearance.scale}
-              onValueChange={(scale) => setAppearance({ scale })}
+              value={scale}
+              onValueChange={setScale}
             />
           )}
         />
@@ -102,8 +111,8 @@ export function GeneralPage() {
               aria-labelledby={id}
               className="w-56"
               items={sizeItems}
-              value={appearance.messageSize}
-              onValueChange={(messageSize) => setAppearance({ messageSize })}
+              value={messageSize}
+              onValueChange={setMessageSize}
             />
           )}
         />
@@ -115,8 +124,8 @@ export function GeneralPage() {
               aria-labelledby={id}
               className="w-56"
               items={sizeItems}
-              value={appearance.codeSize}
-              onValueChange={(codeSize) => setAppearance({ codeSize })}
+              value={codeSize}
+              onValueChange={setCodeSize}
             />
           )}
         />
@@ -127,8 +136,8 @@ export function GeneralPage() {
               aria-labelledby={id}
               className="w-56"
               items={codeFontItems}
-              value={appearance.codeFont}
-              onValueChange={(codeFont) => setAppearance({ codeFont })}
+              value={codeFont}
+              onValueChange={setCodeFont}
             />
           )}
         />
@@ -144,7 +153,7 @@ export function GeneralPage() {
               className="w-56"
               items={groupingItems}
               value={grouping}
-              onValueChange={setSidebarGrouping}
+              onValueChange={setGrouping}
             />
           )}
         />
@@ -171,17 +180,11 @@ export function GeneralPage() {
 }
 
 function ConfirmationSetting({ confirmation }: { confirmation: Confirmation }) {
-  const asks = useAsksFirst(confirmation);
+  const [asks, setAsks] = useSavedSetting(`ask.${confirmation}`);
   return (
     <SettingsRow
       {...confirmations[confirmation]}
-      control={(id) => (
-        <Switch
-          aria-labelledby={id}
-          checked={asks}
-          onCheckedChange={(checked) => setAsksFirst(confirmation, checked)}
-        />
-      )}
+      control={(id) => <Switch aria-labelledby={id} checked={asks} onCheckedChange={setAsks} />}
     />
   );
 }

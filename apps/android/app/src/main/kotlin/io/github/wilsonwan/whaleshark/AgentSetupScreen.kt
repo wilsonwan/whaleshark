@@ -75,7 +75,7 @@ internal fun SetupActions(agent: Agent, connection: Connected, setups: AgentSetu
                 ) {
                     expanded = true
                 }
-                DropdownMenu(expanded, { expanded = false }) {
+                RoundMenu(expanded, { expanded = false }) {
                     DropdownMenuItem(
                         text = { Text("Sign in again") },
                         onClick = {

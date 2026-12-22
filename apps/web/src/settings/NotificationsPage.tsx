@@ -1,6 +1,7 @@
 import { useMemo, useSyncExternalStore } from "react";
-import { useDesktop } from "../connection/ServerSetup";
-import { notificationSettings } from "../notifications/settings";
+import { useDesktop } from "../connection";
+import { notificationSupport } from "../notifications";
+import { useSavedSetting } from "../saved-settings/store";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/SearchSelect";
 import { Switch } from "../ui/Switch";
@@ -26,11 +27,10 @@ const choices = [
 
 export function NotificationsPage() {
   const { notifications } = useDesktop();
-  const settings = useMemo(() => notificationSettings(notifications), [notifications]);
-  const { preferences, supported, badgeSupported } = useSyncExternalStore(
-    settings.subscribe,
-    settings.get,
-  );
+  const support = useMemo(() => notificationSupport(notifications), [notifications]);
+  const { supported, badgeSupported } = useSyncExternalStore(support.subscribe, support.get);
+  const [automation, setAutomation] = useSavedSetting("notify.automation");
+  const [badge, setBadge] = useSavedSetting("notify.badge");
   return (
     <SettingsPageBody>
       <SettingsGroup title="Desktop notifications">
@@ -40,20 +40,12 @@ export function NotificationsPage() {
           </p>
         )}
         {rows.map(([kind, name, description]) => (
-          <SettingsRow
+          <AlertRow
             key={kind}
+            kind={kind}
             name={name}
-            description={<span className="whitespace-normal">{description}</span>}
-            control={(id) => (
-              <Select
-                aria-labelledby={id}
-                className="w-72"
-                disabled={!supported}
-                items={choices}
-                value={preferences[kind]}
-                onValueChange={(value) => settings.change({ [kind]: value })}
-              />
-            )}
+            description={description}
+            disabled={!supported}
           />
         ))}
         <SettingsRow
@@ -67,8 +59,8 @@ export function NotificationsPage() {
             <Switch
               aria-labelledby={id}
               disabled={!supported}
-              checked={preferences.automation !== "off"}
-              onCheckedChange={(on) => settings.change({ automation: on ? "sound" : "off" })}
+              checked={automation !== "off"}
+              onCheckedChange={(on) => setAutomation(on ? "sound" : "off")}
             />
           )}
         />
@@ -76,11 +68,7 @@ export function NotificationsPage() {
           <SettingsRow
             name="Count sessions that need you on the app's icon"
             control={(id) => (
-              <Switch
-                aria-labelledby={id}
-                checked={preferences.badge}
-                onCheckedChange={(badge) => settings.change({ badge })}
-              />
+              <Switch aria-labelledby={id} checked={badge} onCheckedChange={setBadge} />
             )}
           />
         )}
@@ -118,5 +106,35 @@ export function NotificationsPage() {
         </p>
       </SettingsGroup>
     </SettingsPageBody>
+  );
+}
+
+function AlertRow({
+  kind,
+  name,
+  description,
+  disabled,
+}: {
+  kind: (typeof rows)[number][0];
+  name: string;
+  description: string;
+  disabled: boolean;
+}) {
+  const [alert, setAlert] = useSavedSetting(`notify.${kind}`);
+  return (
+    <SettingsRow
+      name={name}
+      description={<span className="whitespace-normal">{description}</span>}
+      control={(id) => (
+        <Select
+          aria-labelledby={id}
+          className="w-72"
+          disabled={disabled}
+          items={choices}
+          value={alert}
+          onValueChange={setAlert}
+        />
+      )}
+    />
   );
 }

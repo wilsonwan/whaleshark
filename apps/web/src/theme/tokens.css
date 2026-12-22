@@ -23,6 +23,12 @@
   --usage-cache-read: light-dark(#1f8a5b, #5fcf9a);
   --usage-cache-write: light-dark(#b9770a, #ecb44e);
 
+  --chart-1: light-dark(#1d5bd6, #5b9bff);
+  --chart-2: light-dark(#94601d, #d58856);
+  --chart-3: light-dark(#289581, #7aeed3);
+  --chart-4: light-dark(#69366f, #a0619e);
+  --chart-5: light-dark(#b48909, #f8d354);
+  --chart-6: light-dark(#941333, #cd3e67);
   --qr-light: light-dark(#ffffff, #ffffff);
   --qr-dark: light-dark(#000000, #000000);
   --project-1: light-dark(#cb3530, #cb3530);
@@ -39,37 +45,33 @@
   --project-12: light-dark(#5d6f87, #5d6f87);
   --project-fg: light-dark(#ffffff, #ffffff);
 
-  --bg-canvas: light-dark(#ffffff, #101216);
-  --bg-surface: light-dark(#f5f6f8, #16191f);
-  --bg-surface-2: light-dark(#edeff3, #1d222b);
-  --bg-elevated: light-dark(#ffffff, #151920);
-  --bg-hover: light-dark(#eceff4, #1e242e);
-  --bg-active: light-dark(#ffffff, #1c222d);
+  --bg-window: light-dark(#ebeef4, #090b0f);
+  --bg-sheet: light-dark(#ffffff, #15181f);
+  --bg-fill: light-dark(#f1f4f8, #1f242d);
+  --bg-fill-strong: light-dark(#e2e7ef, #2a303b);
+  --bg-float: light-dark(#ffffff, #1e232c);
+  --bg-window-hover: light-dark(#e1e6ee, #181c23);
 
-  --border-subtle: light-dark(#e2e6ec, #242a35);
-  --border-strong: light-dark(#cbd2dc, #343d4c);
+  --border-subtle: light-dark(#e3e7ee, #262c36);
+  --border-strong: light-dark(#bcc5d2, #434d5e);
 
-  --text-primary: light-dark(#111318, #eceff4);
-  --text-muted: light-dark(#5a6270, #98a2b3);
-  --text-subtle: light-dark(#636b79, #848e9f);
+  --text-primary: light-dark(#12151b, #eceff4);
+  --text-muted: light-dark(#5b6472, #97a1b1);
+  --text-subtle: light-dark(#5e6775, #8e98a8);
 
-  --accent: light-dark(#1d5bd6, #5b9bff);
-  --accent-hover: light-dark(#174bb4, #78adff);
-  --accent-fg: light-dark(#ffffff, #101216);
-  --accent-soft: light-dark(#ebf2ff, #16243d);
+  --accent: light-dark(#1d5bd6, #6ba6ff);
+  --accent-hover: light-dark(#174bb4, #85b6ff);
+  --accent-fg: light-dark(#ffffff, #0b1220);
+  --accent-soft: light-dark(#e4eeff, #1b2c49);
   --accent-border: light-dark(#bfd6ff, #25406e);
 
-  --btn-primary-bg: light-dark(#1d5bd6, #3b82f6);
-  --btn-primary-fg: light-dark(#ffffff, #101216);
-
-  --status-appr-bg: light-dark(#fffaf0, #1f1910);
-  --status-appr-border: light-dark(#e9c580, #5c4318);
-  --status-appr-badge-bg: light-dark(#fef0d1, #33250d);
-  --status-appr-badge-fg: light-dark(#9a5404, #f6b84c);
+  --status-appr-border: light-dark(#e3b765, #7a5a20);
+  --status-appr-badge-bg: light-dark(#fff3dc, #30260f);
+  --status-appr-badge-fg: light-dark(#8f5200, #f6bc58);
   --highlight-icon: light-dark(#b86a00, #f5b544);
-  --status-working: light-dark(#1d5bd6, #6ea8ff);
-  --status-done: light-dark(#157f4b, #4ade80);
-  --status-error: light-dark(#c93535, #f87171);
+  --status-working: light-dark(#1d5bd6, #6ba6ff);
+  --status-done: light-dark(#147c4b, #4ade80);
+  --status-error: light-dark(#c23232, #f87171);
 
   --diff-add-bg: light-dark(#ecfbf2, #11281d);
   --diff-add-fg: light-dark(#146b3e, #6ee7a8);
@@ -78,8 +80,7 @@
   --diff-hunk-bg: light-dark(#f3f6fb, #161c28);
   --diff-hunk-fg: light-dark(#5a6882, #7e92b5);
 
-  --user-msg-bg: light-dark(#f2f4f8, #1a1f28);
-  --user-msg-border: light-dark(#e1e5ed, #29303d);
+  --user-msg-bg: light-dark(#dfeaff, #1a3050);
 
   --syn-kw: light-dark(#7c3aed, #c4b5fd);
   --syn-fn: light-dark(#1d5bd6, #7dd3fc);
@@ -91,8 +92,6 @@
   --shadow-float: 0 12px 36px light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.5));
   --backdrop: light-dark(rgb(17 19 24 / 0.2), rgb(0 0 0 / 0.5));
 
-  --btn-primary-bg-hover: color-mix(in srgb, var(--btn-primary-bg) 86%, var(--text-primary));
-
   --font-sans: "Geist Variable", system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, monospace;
 
@@ -100,7 +99,7 @@
   --message-scale: 1;
   --code-scale: 1;
 
-  --motion-fast: 140ms;
+  --motion-fast: 160ms;
   --motion-panel: 190ms;
 
   color-scheme: light dark;
@@ -108,9 +107,11 @@
 
 @theme static {
   --radius-*: initial;
-  --radius-sm: 3px;
-  --radius-md: 4px;
-  --radius-lg: 5px;
+  --radius-mark: 5px;
+  --radius-row: 10px;
+  --radius-card: 14px;
+  --radius-sheet: 16px;
+  --radius-dialog: 18px;
   --radius-full: 9999px;
 }
 

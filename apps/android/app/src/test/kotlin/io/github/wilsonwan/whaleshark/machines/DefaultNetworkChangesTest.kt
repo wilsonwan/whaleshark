@@ -5,7 +5,7 @@ import org.junit.Test
 
 class DefaultNetworkChangesTest {
     private var changes = 0
-    private val networks = DefaultNetworkChanges<String> { changes++ }
+    private val networks = DefaultNetworkChanges<String>(online = true) { changes++ }
 
     @Test
     fun theFirstNetworkIsNoChange() {
@@ -13,6 +13,14 @@ class DefaultNetworkChangesTest {
         assertEquals(0, changes)
         networks.available("wifi")
         assertEquals(0, changes)
+    }
+
+    @Test
+    fun theFirstNetworkIsAChangeForAPhoneThatHadNone() {
+        val offline = DefaultNetworkChanges<String>(online = false) { changes++ }
+        offline.available("wifi")
+        offline.available("wifi")
+        assertEquals(1, changes)
     }
 
     @Test

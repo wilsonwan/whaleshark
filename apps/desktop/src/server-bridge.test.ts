@@ -7,14 +7,12 @@ import {
   installReleaseNotesBridge,
   installMicrophoneBridge,
   installSetupBridge,
-  installPairingBridge,
   installPromptsBridge,
   installMachinesBridge,
   installServerBridge,
   type ServerIpc,
 } from "./server-bridge";
 import {
-  pairingChannels,
   microphoneDeniedChannel,
   openLogsChannel,
   releaseNotesChannel,
@@ -239,6 +237,7 @@ describe("the machines bridge", () => {
       choose: vi.fn(),
       chosen: vi.fn(() => "local"),
       describe: vi.fn(async () => ({ error: "x" })),
+      reached: vi.fn(async () => undefined),
       check: vi.fn(async () => ({ outcome: "passed" as const, detail: "ok" })),
       storeProblem: vi.fn(() => null),
     } satisfies Machines;
@@ -265,6 +264,8 @@ describe("the machines bridge", () => {
     expect(send(machinesChannels.remove, own, "x")).toMatchObject({ ok: true });
     expect(send(machinesChannels.chosen, own)).toBe("local");
     expect(await send(machinesChannels.describe, own, "x")).toEqual({ error: "x" });
+    await send(machinesChannels.reached, own, "x");
+    expect(machines.reached).toHaveBeenCalledWith("x");
     expect(await send(machinesChannels.check, own, "x", "port")).toEqual({
       outcome: "passed",
       detail: "ok",
@@ -298,6 +299,7 @@ describe("the machines bridge", () => {
       machinesChannels.remove,
       machinesChannels.chosen,
       machinesChannels.describe,
+      machinesChannels.reached,
       machinesChannels.check,
       machinesChannels.storeProblem,
       machinesChannels.connect,
@@ -414,92 +416,6 @@ test("only the main frame can change a machine or receive progress", async () =>
   expect(send(setupChannels.action, own, ...args)).toBeUndefined();
   expect(send(serverChannels.install, own, entry.id)).toBeUndefined();
   expect(install).not.toHaveBeenCalled();
-});
-
-function pairingWindow() {
-  const { send, ipc, window, own } = setup();
-  const events = new EventEmitter();
-  const webContents = Object.assign(window.webContents, { on: events.on.bind(events) });
-  return { send, ipc, window: { ...window, webContents }, own, events };
-}
-
-test("pairing is local to the main frame and limits read starts across cancellation", async () => {
-  vi.useFakeTimers();
-  try {
-    const { send, ipc, window, own, events } = pairingWindow();
-    const log = vi.fn();
-    const read = vi.fn(async (_port: number, _signal: AbortSignal) => ({
-      kind: "code" as const,
-      name: "studio",
-      text: "private",
-      omitted: [],
-      addresses: [{ address: "10.1.2.3", type: "ssh-rsa", fingerprint: "key", tailnet: false }],
-    }));
-    installPairingBridge(ipc, window, log, read);
-    const other = { ...own, senderFrame: {} };
-    const { read: channel, cancel } = pairingChannels;
-    for (const port of [0, -1, 1.5, 65536, "22", null])
-      expect(await send(channel, own, port)).toBeUndefined();
-    await send(channel, other, 22);
-    await send(channel, own, 22, "remote");
-    expect(read).not.toHaveBeenCalled();
-    expect(await send(channel, own, 22)).toMatchObject({ kind: "code" });
-    expect(log.mock.calls).toEqual([["Pairing: code, 1 addresses"]]);
-    send(cancel, own);
-    const delayed = send(channel, own, 65535);
-    send(cancel, other);
-    await vi.advanceTimersByTimeAsync(4999);
-    expect(read).toHaveBeenCalledOnce();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(await delayed).toMatchObject({ kind: "code", retryAfterMs: 5000 });
-    expect(read.mock.calls[1]![0]).toBe(65535);
-    const pending = send(channel, own, 23);
-    send(cancel, own);
-    expect(await pending).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(read).toHaveBeenCalledTimes(2);
-    for (const action of ["cancel", "did-navigate", "render-process-gone", "destroyed"]) {
-      const response = send(channel, own, 22);
-      const signal = read.mock.calls.at(-1)![1];
-      expect(signal.aborted).toBe(false);
-      if (action === "cancel") send(cancel, own);
-      else events.emit(action);
-      expect(signal.aborted).toBe(true);
-      expect(await response).toBeUndefined();
-      await vi.advanceTimersByTimeAsync(5000);
-    }
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-test("a slow status lookup does not let two batches of key scans start together", async () => {
-  vi.useFakeTimers();
-  try {
-    const { send, ipc, window, own } = pairingWindow();
-    const starts: number[] = [];
-    const read = async (_port: number, _signal: AbortSignal, scanStarted: () => void) => {
-      if (!starts.length) await new Promise((resolve) => setTimeout(resolve, 5000));
-      starts.push(performance.now());
-      scanStarted();
-      await new Promise((resolve) => setTimeout(resolve, 1200));
-      return { kind: "no-answer" as const };
-    };
-    installPairingBridge(ipc, window, vi.fn(), read);
-    const first = send(pairingChannels.read, own, 22);
-    await vi.advanceTimersByTimeAsync(5000);
-    await vi.advanceTimersByTimeAsync(1200);
-    expect(await first).toMatchObject({ retryAfterMs: 3800 });
-    const second = send(pairingChannels.read, own, 22);
-    await vi.advanceTimersByTimeAsync(3799);
-    expect(starts).toEqual([5000]);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(starts).toEqual([5000, 10000]);
-    await vi.advanceTimersByTimeAsync(1200);
-    expect(await second).toMatchObject({ retryAfterMs: 3800 });
-  } finally {
-    vi.useRealTimers();
-  }
 });
 
 test("only the main frame can ask for microphone denial without arguments", () => {

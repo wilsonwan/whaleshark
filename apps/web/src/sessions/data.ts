@@ -33,7 +33,7 @@ import {
   type ReactNode,
 } from "react";
 import type { ServerState } from "../desktop/server";
-import type { OfferedMode, PermissionMode, ProjectTrust } from "../permissions/modes";
+import type { OfferedMode, PermissionMode, ProjectTrust } from "../permissions";
 import type { Answer, Request } from "../requests/model";
 import type { TimelineItem, TimelinePage } from "../timeline/model";
 import type { Project, Session } from "./model";
@@ -66,6 +66,7 @@ export interface MachineSettings {
   allowPortForwardStreams?: boolean;
   agentPreferences?: AgentPreferences;
   promptSuggestions?: boolean;
+  keepAwake?: boolean;
 }
 
 export type Bases = Result<"worktrees.bases">;
@@ -90,6 +91,7 @@ export type SettingsChange =
   | { continueAfterLimit: boolean }
   | { snoozeUntilLimit: boolean }
   | { promptSuggestions: boolean }
+  | { keepAwake: boolean }
   | { allowPortForwardStreams: boolean }
   | { worktreeIdleDays: number }
   | { worktreeSweep: boolean }
@@ -204,6 +206,8 @@ export type ConnectionStatus =
       /** The icon chosen on the server, and empty while none is. Absent as `hostName` is. */
       icon?: string;
       detectedIcon?: string;
+      /** What was in the way when the server last tried to keep its computer awake. */
+      awakeProblem?: string;
       /** True while a subscription has replied on the current connection. */
       live: boolean;
       syncFailed?: boolean;
@@ -360,6 +364,13 @@ export type StartOutcome =
   | { outcome: "not-started"; failure: Failure }
   | { outcome: "not-sent"; session: string; copied?: Copied; failure: Failure };
 
+export type LinkMethod =
+  | "links.list"
+  | "links.refresh"
+  | "links.get"
+  | "links.add"
+  | "links.remove";
+
 export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   forge: (project: string) => import("../forge/source").RoutedForge;
   schedules?: import("../schedules/source").Schedules;
@@ -371,6 +382,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   repoMcp?: (target: Target, project: string) => Promise<Outcome<Result<"mcp.repoFiles">>>;
   currentMcp?: (target: Target, project?: string) => boolean;
   watch: (params: Params<"pullRequests.watch">) => Promise<Outcome<Result<"pullRequests.watch">>>;
+  /** For a session that has `links`. */
+  links: <M extends LinkMethod>(method: M, params: Params<M>) => Promise<Outcome<Result<M>>>;
   reloadDirectory?: () => void;
   canSignInMcp?: boolean;
   forMachine?: (id: string) => SessionSource;

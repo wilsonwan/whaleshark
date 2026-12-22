@@ -4,7 +4,7 @@ import { ComposerPicker } from "../new-session/ComposerPicker";
 import { memoryFor, newMachine, useMemory } from "../new-session/memory";
 import { startingChoice, useModelsOf, usePreset, type Preset } from "../new-session/starting";
 import { plainText } from "../git/paths";
-import { SourceProvider, useSource } from "../sessions/data";
+import { SourceProvider, useSource } from "../sessions";
 import { Button } from "../ui/Button";
 import { newSessionAgent } from "./machine-settings";
 import type { SettingsTarget } from "./scope";

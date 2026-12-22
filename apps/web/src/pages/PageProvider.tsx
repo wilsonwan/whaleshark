@@ -1,20 +1,11 @@
-import {
-  createContext,
-  useContext,
-  useLayoutEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
+import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { useMachines } from "../machines/context";
-import { useSource, useConnection, useSourceState } from "../sessions/data";
-import type { Session } from "../sessions/model";
+import { useSource, useConnection, useSourceState, type Session, splitId } from "../sessions";
+import { VisualsContext } from "./context";
 import type { DesktopPages } from "./desktop";
-import { splitId } from "../sessions/whole-id";
-import { PageTabs } from "./tabs";
-
-const Context = createContext<PageTabs | null>(null);
-export const usePageTabs = () => useContext(Context);
+import { FullScreen } from "./FullScreen";
+import { sendStyle } from "./style";
+import { Visuals } from "./visuals";
 
 export function PageProvider({
   desktop,
@@ -30,26 +21,26 @@ export function PageProvider({
   const connection = useConnection();
   const machine = connection.source === "server" ? connection.state.machine : "local";
   const { machines } = useMachines();
-  const [saved] = useState(() => new Map<string, PageTabs>());
+  const [saved] = useState(() => new Map<string, Visuals>());
   const id =
-    session?.archivedAt === null &&
-    (!machines.length || machines.some((m) => m.id === machine && m.active))
+    session && (!machines.length || machines.some((m) => m.id === machine && m.active))
       ? session.id
       : null;
   const key = JSON.stringify([machine, id]);
-  const tabs = useMemo(
+  const visuals = useMemo(
     () =>
       id === null || machine === null
         ? null
         : (saved.get(key) ??
-          new PageTabs(machine, id, desktop, source.forMachine ? splitId(id)?.id : id)),
+          new Visuals(machine, id, desktop, source.forMachine ? splitId(id)?.id : id)),
     [id, machine, desktop, key, saved, source],
   );
+  useLayoutEffect(() => desktop && sendStyle(desktop), [desktop]);
   useLayoutEffect(() => {
-    if (!tabs) return;
-    saved.set(key, tabs);
-    return tabs.attach(source);
-  }, [tabs, source, key, saved]);
+    if (!visuals) return;
+    saved.set(key, visuals);
+    return visuals.attach(source);
+  }, [visuals, source, key, saved]);
   useLayoutEffect(() => {
     for (const [name, book] of saved) {
       if (
@@ -62,5 +53,10 @@ export function PageProvider({
         saved.delete(name);
     }
   }, [state, machine, machines, saved, source]);
-  return <Context.Provider value={tabs}>{children}</Context.Provider>;
+  return (
+    <VisualsContext.Provider value={visuals}>
+      {children}
+      <FullScreen />
+    </VisualsContext.Provider>
+  );
 }

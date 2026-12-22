@@ -7,15 +7,19 @@ import { ComposerPicker } from "../new-session/ComposerPicker";
 import { memoryFor, newMachine } from "../new-session/memory";
 import { useModelsOf, usePreset } from "../new-session/starting";
 import { offered } from "../new-session/WorktreeChoice";
-import { modeItems } from "../permissions/ModePicker";
-import { isPermissionMode } from "../permissions/modes";
+import { modeItems, isPermissionMode } from "../permissions";
 import { ProjectIcon } from "../projects/ProjectIcon";
-import { useSource, useSourceState, useSessionReference, type Base } from "../sessions/data";
-import { splitId } from "../sessions/whole-id";
-import { displayTitle } from "../sessions/title";
+import {
+  useSource,
+  useSourceState,
+  useSessionReference,
+  type Base,
+  splitId,
+  displayTitle,
+} from "../sessions";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
-import { cx } from "../ui/classes";
+import { cx, fieldLook } from "../ui/classes";
 import { Input } from "../ui/Input";
 import { hiddenRanges, Revealed } from "../ui/Revealed";
 import { SegmentedControl } from "../ui/SegmentedControl";
@@ -25,6 +29,7 @@ import { BasePicker, BasesStatus, useBases } from "../worktrees/Bases";
 import { check, localZone, preserve, type Definition, type Field, type Time } from "./form";
 import { whole } from "./Links";
 import { dayText } from "./timing";
+import { oldScriptAdvice } from "./source";
 
 /** What a new automation starts with, from a template or a copy. */
 export interface Draft {
@@ -204,14 +209,14 @@ export function hidden(text: string) {
     );
   });
 }
-export function ScriptText({ text }: { text: string }) {
+function ScriptText({ text }: { text: string }) {
   return (
     <pre className="font-code whitespace-pre-wrap wrap-anywhere">
       <Revealed text={text} controls />
     </pre>
   );
 }
-export const scriptRule =
+const scriptRule =
   "Exit 0 runs the automation with the script's output added to the prompt. Exit 1 skips this run. Anything else counts as failed.";
 
 export function Editor({
@@ -393,7 +398,7 @@ export function Editor({
                 </span>
               </span>
               <textarea
-                className="min-h-48 w-full flex-1 resize-y rounded-lg border border-line bg-surface p-2 font-normal focus:outline-line-strong"
+                className={cx(fieldLook, "min-h-48 w-full flex-1 resize-y px-3 py-2 font-normal")}
                 rows={12}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
@@ -463,7 +468,7 @@ export function Editor({
                 />
               </Group>
               <Group label="Agent and model" error={errorOf("agent")}>
-                <div className="min-w-0 rounded-md bg-surface [&>button]:ml-0! [&>button]:w-full">
+                <div className="min-w-0 rounded-row bg-fill [&>button]:ml-0! [&>button]:w-full">
                   <ComposerPicker
                     list={list}
                     agent={entry}
@@ -558,7 +563,7 @@ export function Editor({
                 <p className="text-small text-muted">{scriptRule}</p>
                 <textarea
                   aria-label="Script"
-                  className="w-full rounded-lg border border-line bg-surface p-2 font-code focus:outline-line-strong"
+                  className={cx(fieldLook, "w-full px-3 py-2 font-code")}
                   rows={7}
                   value={script}
                   onChange={(e) => setScript(e.target.value)}
@@ -569,18 +574,8 @@ export function Editor({
                     <ScriptText text={text} />
                   </>
                 )}
-                {text !== original?.check?.script ? (
-                  <p className="text-small text-muted">
-                    {draft?.script && text === draft.script
-                      ? "The script must be approved before it runs. Saving approves it, so read it first."
-                      : "Saving approves this script."}
-                  </p>
-                ) : (
-                  !original.check.approved && (
-                    <p className="text-small text-muted">
-                      This script still needs a review. Saving will not approve it.
-                    </p>
-                  )
+                {original?.check?.approved === false && text === original.check.script && (
+                  <p className="text-small text-muted">{oldScriptAdvice}</p>
                 )}
               </>
             )}

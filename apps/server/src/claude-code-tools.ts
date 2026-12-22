@@ -54,7 +54,7 @@ export function toolFailure(applied: boolean | undefined, servers: unknown): str
   return undefined;
 }
 
-// SDK 0.3.339 ends the session before the first prompt if initialize omits this flag,
+// SDK 0.3.353 ends the session before the first prompt if initialize omits this flag,
 // although SDKControlInitializeResponse defines absence as not applied.
 export function initializationLine(message: unknown, line: string): string {
   if (

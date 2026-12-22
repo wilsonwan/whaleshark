@@ -1,6 +1,6 @@
 import type { Method, PullEdit } from "./pull-draft";
 import type { ForgeIssue } from "@whaleshark/protocol";
-import type { Failure } from "../sessions/project-actions";
+import type { Failure } from "../sessions";
 import type { Draft, Form } from "./draft";
 import type { ForgeView } from "./navigation";
 

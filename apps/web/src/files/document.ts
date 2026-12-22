@@ -1,4 +1,4 @@
-import type { Failure } from "../sessions/project-actions";
+import type { Failure } from "../sessions";
 import type { FilesReadResult, SearchLine } from "./source";
 
 const limit = 8 * 1024 * 1024;

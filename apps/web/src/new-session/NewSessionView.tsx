@@ -13,14 +13,13 @@ import {
 import { defaultModel, findModel, keptLevel } from "../agent-line/choices";
 import { ComposerPicker } from "./ComposerPicker";
 import { MachineChoice } from "../machines/MachineChoice";
-import { ConnectionNotice } from "../connection/ConnectionNotice";
+import { ConnectionNotice } from "../connection";
 import { inSentence } from "../machines/name";
 import { ready } from "../sessions/merged-source";
 import { openAddProject } from "../shell/overlays";
 import { activeRecording, dictate, micBusy } from "../composer/dictate";
 import { DeafNotice } from "../composer/DeafNotice";
 import { recordClip, stopRecording, turnIntoText } from "../composer/recording";
-import { sendsRecordings, useSendRecordings } from "../dictation/send-recordings";
 import { DictationBar } from "../composer/DictationBar";
 import { useDictationSource } from "../dictation/source";
 import { dictationShortcut } from "../dictation/display";
@@ -30,6 +29,7 @@ import { commandById } from "../commands/registry";
 import {
   clearNewSessionAttachments,
   readyFiles,
+  usableChips,
   useDraft,
   type Chip,
   type Draft,
@@ -37,7 +37,7 @@ import {
 import { blockedBy } from "../composer/attachments";
 import { messageText } from "../composer/Composer";
 import { composerColumn, MessageField, SendButton } from "../composer/MessageField";
-import { modeName, startingMode } from "../permissions/modes";
+import { modeName, startingMode } from "../permissions";
 import {
   noCapabilities,
   useConnection,
@@ -45,7 +45,7 @@ import {
   useSourceState,
   type Model,
   type StartRequest,
-} from "../sessions/data";
+} from "../sessions";
 import { Button } from "../ui/Button";
 import { KeyHint } from "../ui/KeyHint";
 import { Select } from "../ui/Select";
@@ -55,6 +55,7 @@ import { newSessionKey, remember, useMemory } from "./memory";
 import { carriedText, pickedMode, startingChoice, useModelsOf, usePreset } from "./starting";
 import { useWorktreeChoice } from "./WorktreeChoice";
 import { chooseTarget, startNewSession } from "./start";
+import { readSavedSetting, useSavedSetting } from "../saved-settings/store";
 
 function Shortcut({ commandId }: { commandId: string }) {
   const command = commandById(commandId);
@@ -69,10 +70,10 @@ function Shortcut({ commandId }: { commandId: string }) {
 function StartContent() {
   return (
     <div className="flex w-full min-w-0 flex-col items-center gap-5">
-      <span className="flex size-14 items-center justify-center rounded-xl bg-btn-primary text-btn-primary-fg">
+      <span className="flex size-14 items-center justify-center rounded-card bg-accent text-accent-fg">
         <Fish aria-hidden className="size-7" strokeWidth={1.5} />
       </span>
-      <p className="max-w-full truncate text-title tracking-[0.08em] uppercase">Whaleshark</p>
+      <p className="max-w-full truncate text-title">Whaleshark</p>
       <div className="flex w-56 max-w-full flex-col gap-2">
         <Shortcut commandId="session.new" />
         <Shortcut commandId="palette.open" />
@@ -153,14 +154,26 @@ export function NewSessionView() {
     state?.projects.filter((row) => !source.forMachine || row.machine === target?.id) ?? [];
   if (source.forMachine)
     projects.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-  const { draft: inputs, machine, chips, text, dictation } = useDraft(newSessionKey);
-  const available = startingProject(projects, rememberedProject);
+  const {
+    draft: inputs,
+    machine,
+    chips,
+    text,
+    dictation,
+    from,
+    base: proposedBase,
+  } = useDraft(newSessionKey);
+  const wantedProject = rememberedProject ?? inputs.project ?? null;
+  const available = startingProject(projects, wantedProject);
   const project =
-    source.forMachine && inputs.occupied && available !== rememberedProject ? null : available;
+    source.forMachine && inputs.occupied && available !== wantedProject ? null : available;
   const chosenProject = projects.find((row) => row.id === project);
   useLayoutEffect(() => {
     if (target && live && project && project !== rememberedProject) remember({ project });
   }, [target, live, project, rememberedProject]);
+  useLayoutEffect(() => {
+    if (project) inputs.belongsTo(project);
+  }, [inputs, project]);
   const agents = list.status === "listed" ? pickable(list.agents, rememberedAgent) : [];
   const preset = usePreset(source, list.status === "listed" ? list.agents : null);
   const choice = startingChoice(agents, { agent: rememberedAgent, pickedModel, prepared }, preset);
@@ -200,9 +213,15 @@ export function NewSessionView() {
     : null;
   const switchedNote = [modelNote, modeNote].filter(Boolean).join(" ") || null;
   const hears = !!chosenAgent?.capabilities.audio || !!running?.audio;
-  const reason = blockedBy(chips, chosenAgent && { ...chosenAgent.capabilities, audio: hears });
+  const offline = live || !target ? undefined : `${target.name} is not connected`;
+  const reason =
+    offline ?? blockedBy(chips, chosenAgent && { ...chosenAgent.capabilities, audio: hears });
   const deafChip = hears ? undefined : chips.find((chip) => chip.file.kind === "audio");
-  const tree = useWorktreeChoice(project, starting);
+  const tree = useWorktreeChoice(
+    project,
+    starting,
+    from && from.project === project ? (proposedBase ?? null) : undefined,
+  );
   const fast = !!(choice?.fast && modelEntry?.fast);
   const [ultraMachine, setUltraMachine] = useState<string | null>(null);
   const ultracode = agent === "claudecode" && machine === ultraMachine;
@@ -230,7 +249,7 @@ export function NewSessionView() {
     (!source.forMachine || !offersModels || models.status !== "loading") &&
     tree.ready &&
     !reason &&
-    (message !== "" || chips.length > 0) &&
+    (message !== "" || usableChips(chips).length > 0) &&
     project !== null &&
     agent !== null &&
     !starting;
@@ -243,7 +262,7 @@ export function NewSessionView() {
       project,
       agent,
       text: message,
-      ...(chips.length && { attachments: readyFiles(chips).map((file) => file.id) }),
+      ...(usableChips(chips).length && { attachments: readyFiles(chips).map((file) => file.id) }),
       mode,
       model,
       thinkingLevel: level,
@@ -312,7 +331,8 @@ export function NewSessionView() {
             }}
             onSend={() => send()}
             placeholder="Describe a task or ask a question"
-            readOnly={starting || !live || !!activeRecording(inputs)}
+            readOnly={starting || (!!source.forMachine && !target) || !!activeRecording(inputs)}
+            offline={offline}
             action={
               <>
                 {target && (
@@ -471,7 +491,8 @@ function NewDictation({
   hears: boolean;
   disabled: boolean;
 }) {
-  const recordsAsIs = useSendRecordings() && hears;
+  const [sendsRecordings] = useSavedSetting("dictation.sendRecordings");
+  const recordsAsIs = sendsRecordings && hears;
   const hearing = useRef(hears);
   hearing.current = hears;
   const voice = useDictationSource();
@@ -485,7 +506,8 @@ function NewDictation({
       held,
       () => {
         if (!ready(source.getConnection())) return;
-        if (sendsRecordings() && hearing.current) return recordClip(draft, voice, source);
+        if (readSavedSetting("dictation.sendRecordings") && hearing.current)
+          return recordClip(draft, voice, source);
         if (!field.current) return;
         field.current.focus();
         dictate(draft, speech(), voice, source, newSessionKey, field.current, { project, agent });

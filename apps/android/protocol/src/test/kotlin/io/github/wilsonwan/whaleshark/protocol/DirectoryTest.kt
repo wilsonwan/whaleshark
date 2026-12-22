@@ -107,13 +107,30 @@ class DirectoryTest {
                 .single()
                 .data,
         )
+        val id = "11111111-1111-4111-8111-111111111111"
+        assertEquals(
+            EntityData.Machine("Studio", serverId = id),
+            read(data(""","serverId":"$id"""")).getOrThrow().single().data,
+        )
         for (bad in
             listOf(
+                ""","serverId":"local" """,
                 ""","hostName":"" """,
                 ""","detectedIcon":"" """,
                 ""","icon":"${"a".repeat(33)}" """,
                 ""","detectedIcon":"${"a".repeat(33)}" """,
             )) assertLeftOut(data(bad))
+    }
+
+    @Test
+    fun awakeProblemIsOptionalAndBounded() {
+        fun data(problem: String) =
+            entity("machine", """{"name":"box","awakeProblem":"$problem"}""")
+        assertEquals(
+            EntityData.Machine("box", awakeProblem = "later"),
+            read(data("later")).getOrThrow().single().data,
+        )
+        for (bad in listOf("", "a".repeat(33))) assertLeftOut(data(bad))
     }
 
     @Test
@@ -207,6 +224,26 @@ class DirectoryTest {
             readSession(""","suggestion":"Run the tests again"""").suggestion,
         )
         assertLeftOut(session(""","suggestion":null"""), session(""","suggestion":3"""))
+    }
+
+    @Test
+    fun readsTheLineOfASessionAndLeavesOutOneItDoesNotKnow() {
+        fun line(json: String) = readSession(""","line":$json""").line
+        val long = "a".repeat(160)
+        for (kind in SessionLineKind.entries) assertEquals(
+            SessionLine(kind, long),
+            line("""{"kind":"${kind.wire}","text":"$long"}"""),
+        )
+        assertEquals(null, readSession().line)
+        for (unknown in
+            listOf(
+                "null",
+                "3",
+                """{"kind":"later","text":"a"}""",
+                """{"kind":"step"}""",
+                """{"kind":"step","text":""}""",
+                """{"kind":"step","text":"${long}a"}""",
+            )) assertEquals(null, line(unknown))
     }
 
     @Test
@@ -395,7 +432,7 @@ class DirectoryTest {
                         "newSessionAgent":{"agent":"codex","model":"m","thinkingLevel":null,"fast":true},
                         "worktreeFolder":null,"branchPrefix":"","branchNaming":"semantic",
                         "branchInstructions":"Say why","continueAfterLimit":true,
-                        "snoozeUntilLimit":false,"promptSuggestions":true,"worktreeSweep":false,
+                        "snoozeUntilLimit":false,"promptSuggestions":true,"keepAwake":false,"worktreeSweep":false,
                         "worktreeIdleDays":14,
                         "later":1}""",
                     )
@@ -415,6 +452,7 @@ class DirectoryTest {
                 continueAfterLimit = true,
                 snoozeUntilLimit = false,
                 promptSuggestions = true,
+                keepAwake = false,
                 worktreeSweep = false,
                 worktreeIdleDays = 14,
             ),

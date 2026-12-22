@@ -57,7 +57,7 @@ private const val MOST_WIDGET_BYTES = 256 * 1024L
 private fun LiveSession.json() =
     JSONObject()
         .put("machine", target.machine)
-        .put("session", target.session)
+        .put("session", target.id)
         .put("title", title)
         .put("project", project)
         .put("connection", connection)

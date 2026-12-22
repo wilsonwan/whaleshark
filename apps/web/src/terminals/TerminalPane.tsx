@@ -10,12 +10,10 @@ import {
 } from "react";
 import type { Terminal } from "@whaleshark/protocol";
 import { machineOf } from "../composer/drafts";
-import { connectionSummary } from "../connection/status";
-import { connectionId } from "../files/context";
+import { connectionSummary } from "../connection";
+import { connectionId } from "../files";
 import { plainText } from "../git/paths";
-import { splitId } from "../sessions/whole-id";
-import { useSource, useConnection, useSourceState } from "../sessions/data";
-import type { Session } from "../sessions/model";
+import { splitId, useSource, useConnection, useSourceState, type Session } from "../sessions";
 
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -121,7 +119,7 @@ function SessionTerminals({
   });
   return (
     <>
-      <div className="flex h-8 shrink-0 items-center gap-0.5 bg-surface px-2">
+      <div className="flex h-8 shrink-0 items-center gap-0.5 bg-fill px-2">
         {selected ? (
           <Tabs
             aria-label="Terminals"
@@ -230,7 +228,7 @@ export function TerminalPane({ session }: { session: Session | null }) {
   if (!session)
     return (
       <>
-        <div className="flex h-9 shrink-0 justify-end bg-surface px-2">{hide}</div>
+        <div className="flex h-9 shrink-0 justify-end bg-fill px-2">{hide}</div>
         <p className="sr-only">Open a session to use a terminal</p>
       </>
     );
@@ -238,7 +236,7 @@ export function TerminalPane({ session }: { session: Session | null }) {
   if (gone)
     return (
       <>
-        <div className="flex h-9 shrink-0 justify-end bg-surface px-2">{hide}</div>
+        <div className="flex h-9 shrink-0 justify-end bg-fill px-2">{hide}</div>
         <p className="m-auto p-4 text-muted">{goneWorktreeText[gone]}</p>
       </>
     );

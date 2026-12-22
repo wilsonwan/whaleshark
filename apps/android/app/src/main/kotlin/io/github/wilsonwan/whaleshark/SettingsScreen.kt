@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -14,9 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
@@ -33,52 +32,32 @@ internal class SettingsEntry(
     val place: Boolean = false,
 )
 
+/** About stands by itself, under a line. */
+private const val ABOUT = ""
+
 internal val settingsEntries =
     listOf(
         SettingsEntry(
             "appearance",
             "Appearance",
-            "App",
+            "This phone",
             LineIcons.moon,
-            "theme colour color mode light dark system icon session lists project agent",
+            "theme colour color mode light dark system full screen sessions",
         ),
         SettingsEntry(
             "dictation",
             "Dictation",
-            "App",
+            "This phone",
             LineIcons.mic,
             "voice speech microphone cloud model key clean up",
         ),
         SettingsEntry(
             "notifications",
             "Notifications",
-            "App",
+            "This phone",
             LineIcons.bell,
             "alerts approval question finished failed sound",
         ),
-        SettingsEntry(
-            "connections",
-            "Connections",
-            "Work",
-            LineIcons.server,
-            "machines servers ssh connect add",
-        ),
-        SettingsEntry(
-            "new-sessions",
-            "New sessions",
-            "Work",
-            LineIcons.squarePen,
-            "agent model thinking level title writer model api permission mode trust project limit reset continue snooze composer suggest next prompt prediction",
-        ),
-        SettingsEntry(
-            "worktrees",
-            "Worktrees",
-            "Work",
-            LineIcons.gitBranch,
-            "branch names prefix semantic custom instructions fetch cleanup remove merged folder",
-        ),
-        SettingsEntry("mcp", "MCP servers", "Work", LineIcons.wrench, "tools servers"),
-        SettingsEntry("key", "Phone key", "This phone", LineIcons.keyRound, "ssh public key copy"),
         SettingsEntry(
             "lock",
             "App lock",
@@ -86,17 +65,40 @@ internal val settingsEntries =
             LineIcons.lockKeyhole,
             "lock unlock fingerprint screen lock hide titles privacy",
         ),
+        SettingsEntry("key", "Phone key", "This phone", LineIcons.keyRound, "ssh public key copy"),
+        SettingsEntry(
+            "connections",
+            "Connections",
+            "Agents",
+            LineIcons.server,
+            "machines servers ssh connect add",
+        ),
+        SettingsEntry(
+            "new-sessions",
+            "New sessions",
+            "Agents",
+            LineIcons.squarePen,
+            "agent model thinking level title writer model api permission mode trust project limit reset continue snooze composer suggest next prompt prediction",
+        ),
+        SettingsEntry(
+            "worktrees",
+            "Worktrees",
+            "Agents",
+            LineIcons.gitBranch,
+            "branch names prefix semantic custom instructions fetch cleanup remove merged folder",
+        ),
+        SettingsEntry("mcp", "MCP servers", "Agents", LineIcons.plug, "tools servers"),
         SettingsEntry(
             "about",
             "About",
-            "This phone",
+            ABOUT,
             LineIcons.info,
             "version copy check for updates now release notes what's new connections server getting started help report a problem bug issue details source code github project licence license mit open source licences licenses legal notices",
         ),
         SettingsEntry(
             "projects",
             "Projects",
-            "Side sheet",
+            "Menu",
             LineIcons.folder,
             "folders trust add rename",
             place = true,
@@ -104,7 +106,7 @@ internal val settingsEntries =
         SettingsEntry(
             "agents",
             "Agents",
-            "Side sheet",
+            "Menu",
             LineIcons.bot,
             "setup sign in install",
             place = true,
@@ -112,7 +114,7 @@ internal val settingsEntries =
         SettingsEntry(
             "archived",
             "Archived sessions",
-            "Side sheet",
+            "Menu",
             LineIcons.archive,
             "archive restore old",
             place = true,
@@ -134,46 +136,40 @@ internal fun SettingsScreen(
     page: String?,
     machine: Machine?,
     connections: Int,
+    notifies: Boolean?,
     back: () -> Unit,
     open: (page: String) -> Unit,
 ) {
-    var query by rememberSaveable { mutableStateOf("") }
-    val values = settingsValues(machine, connections)
-    Page("Settings", back, Modifier.testTag("settings")) {
-        OutlinedTextField(
-            query,
-            { query = it },
-            Modifier.fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .testTag("settings-search"),
-            placeholder = { Text("Search settings") },
-            leadingIcon = { Icon(LineIcons.search, contentDescription = null) },
-            trailingIcon =
-                if (query.isEmpty()) null
-                else
-                    ({
-                        IconAction(LineIcons.x, "Clear search", "settings-search-clear") {
-                            query = ""
-                        }
-                    }),
-            singleLine = true,
-            shape = MaterialTheme.shapes.extraLarge,
-        )
-        val shown = settingsMatches(query)
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
+    var query by rememberSaveable { mutableStateOf<String?>(null) }
+    val values = settingsValues(machine, connections, notifies)
+    Page(
+        "Settings",
+        back,
+        Modifier.testTag("settings"),
+        actions =
+            listOf(
+                HeaderAction(LineIcons.search, "Search settings", "settings-search-open") {
+                    query = ""
+                }
+            ),
+        search =
+            query?.let {
+                HeaderSearch(it, "Search settings", "settings-search", { text -> query = text }) {
+                    query = null
+                }
+            },
+    ) {
+        val shown = settingsMatches(query.orEmpty())
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 12.dp)) {
             if (shown.isEmpty())
                 item(key = "none", contentType = "none") {
                     Quiet(LineIcons.search, "No settings match.")
                 }
             for ((group, entries) in shown.groupBy { it.group }) {
                 item(key = "group-$group", contentType = "group") {
-                    Text(
-                        group,
-                        Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp)
-                            .semantics { heading() },
-                        color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.titleSmall,
-                    )
+                    if (group == ABOUT)
+                        HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
+                    else SectionHeading(group, side = 20.dp)
                 }
                 items(entries, key = { it.id }, contentType = { "row" }) { entry ->
                     NavRow(
@@ -193,7 +189,13 @@ internal fun SettingsScreen(
 
 /** The short current value of each page, where there is one. */
 @Composable
-private fun settingsValues(machine: Machine?, connections: Int): Map<String, String> {
+private fun settingsValues(
+    machine: Machine?,
+    connections: Int,
+    notifies: Boolean?,
+): Map<String, String> {
+    val lock = LocalAppLock.current?.settings?.collectAsState()?.value
+    fun onOff(on: Boolean) = if (on) "On" else "Off"
     val phone = LocalPhoneSettings.current
     val directory = machine?.directory()
     val settings =
@@ -202,6 +204,8 @@ private fun settingsValues(machine: Machine?, connections: Int): Map<String, Str
     val sessions = machine?.sessions
     return buildMap {
         put("appearance", phone.theme.label)
+        notifies?.let { put("notifications", onOff(it)) }
+        lock?.let { put("lock", onOff(it.enabled)) }
         put("connections", if (connections == 0) "None" else "$connections")
         if (settings != null && sessions != null && settings.knowsNewSessionAgent)
             put("new-sessions", presetText(sessions, settings.newSessionAgent))
@@ -254,6 +258,14 @@ internal fun ConnectionPage(
                 Arrangement.spacedBy(6.dp),
             ) {
                 ConnectionStatus(state, !connected && directory.cursor != null)
+                directory.machine?.awakeProblem?.let {
+                    Text(
+                        awakeProblemText(it),
+                        Modifier.testTag("awake-problem"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
                 for (address in machine.entry.addresses) Text(
                     "${machine.entry.user}@$address",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

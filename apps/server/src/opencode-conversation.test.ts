@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { mkdirSync, symlinkSync, writeFileSync, truncateSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -39,9 +40,12 @@ test("valid model pairs and listed defaults keep the provider, model and variant
     model,
     { ...model, id: "other", variants: [] },
   ];
-  const mapped = openCodeModels(rows, model, [
-    { info: { model: { providerID: "test", model: "a/b", variant: "high" } } },
-  ]).map((r) => r.model);
+  const mapped = openCodeModels(
+    rows,
+    model,
+    [{ info: { model: { providerID: "test", model: "a/b", variant: "high" } } }],
+    plainText,
+  ).map((r) => r.model);
   expect(mapped).toEqual([
     {
       id: "test/a/b",
@@ -64,14 +68,15 @@ test("valid model pairs and listed defaults keep the provider, model and variant
     },
   ]);
   expect(
-    openCodeModels([model], { ...model, variant: "absent" }, [])[0].model.defaultThinkingLevel,
+    openCodeModels([model], { ...model, variant: "absent" }, [], plainText)[0].model
+      .defaultThinkingLevel,
   ).toBeNull();
 });
 
 test("a model's level stays unknown until a variant is set or the model has the one OpenCode runs unset", () => {
   const level = (variants: string[]) =>
-    openCodeModels([{ ...model, variants: variants.map((id) => ({ id })) }], null, [])[0].model
-      .defaultThinkingLevel;
+    openCodeModels([{ ...model, variants: variants.map((id) => ({ id })) }], null, [], plainText)[0]
+      .model.defaultThinkingLevel;
   expect(level(["low", "high"])).toBeNull();
   expect(level(["default", "high"])).toBe("default");
 });
@@ -82,9 +87,9 @@ test("models are named by provider and follow OpenCode's order of providers, the
     providerID,
     id: "m" + index,
   }));
-  const models = openCodeModels(rows, null, []).map((row) => row.model);
+  const models = openCodeModels(rows, null, [], plainText).map((row) => row.model);
   const named = (reply: unknown) =>
-    nameProviders(models, reply).map((row) => [row.id, row.provider]);
+    nameProviders(models, reply, plainText).map((row) => [row.id, row.provider]);
   expect(
     named({ data: [{ id: "one", name: "First" }, null, { id: "two", name: "Second" }] }),
   ).toEqual([
@@ -117,7 +122,9 @@ test("maximum model and command lists fit a frame and cut each label by code poi
       ...Array.from({ length: 11 }, (_, n) => ({ id: String(n).padStart(32, "x"), name: long })),
     ],
   }));
-  const models = openCodeModels(rows, null, []).map((row) => agentModelSchema.parse(row.model));
+  const models = openCodeModels(rows, null, [], plainText).map((row) =>
+    agentModelSchema.parse(row.model),
+  );
   expect(models).toHaveLength(100);
   expect(models[0].thinkingLevels).toHaveLength(10);
   expect(Array.from(models[0].thinkingLevels[0].name)).toHaveLength(100);
@@ -128,7 +135,9 @@ test("maximum model and command lists fit a frame and cut each label by code poi
     description: long,
     hint: long,
   }));
-  const commands = openCodeCommands({ data }, vi.fn())!.map((c) => agentCommandSchema.parse(c));
+  const commands = openCodeCommands({ data }, plainText, vi.fn())!.map((c) =>
+    agentCommandSchema.parse(c),
+  );
   expect(commands).toHaveLength(500);
   expect(Array.from(commands[0].hint!)).toHaveLength(200);
   expect(Array.from(commands[0].description!)).toHaveLength(1000);
@@ -144,8 +153,8 @@ test("maximum model and command lists fit a frame and cut each label by code poi
 test("command names, lists, duplicates and argument boundaries", () => {
   const drop = vi.fn();
   for (const data of [null, "invalid", [null], {}])
-    expect(openCodeCommands({ data }, drop)).toBeUndefined();
-  expect(openCodeCommands({ data: [] }, drop)).toEqual([]);
+    expect(openCodeCommands({ data }, plainText, drop)).toBeUndefined();
+  expect(openCodeCommands({ data: [] }, plainText, drop)).toEqual([]);
   const commands = openCodeCommands(
     {
       data: ["", "/bad", "bad name", "bad\x01", "a".repeat(101), "check", "check"].map((name) => ({
@@ -154,6 +163,7 @@ test("command names, lists, duplicates and argument boundaries", () => {
         hint: "",
       })),
     },
+    plainText,
     drop,
   );
   expect(commands).toEqual([{ name: "check", description: null, hint: null }]);

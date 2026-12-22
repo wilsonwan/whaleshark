@@ -1,6 +1,7 @@
 import type { DiffLine, FileChange, Hunk, Tool } from "@whaleshark/protocol";
 import { parsePatch } from "./git-diff.ts";
-import { cutString, jsonBytes, maxContentBytes } from "./item-size.ts";
+import type { TextCleaner } from "./clean-text.ts";
+import { jsonBytes, maxContentBytes } from "./item-size.ts";
 import { fields as isObject } from "./opencode-http.ts";
 
 export type Fields = Record<string, unknown>;
@@ -82,7 +83,7 @@ function inputChanges(name: string, input: Fields | undefined): FileChange[] {
   return [change(path, "modified", [])];
 }
 
-export function startTool(name: string, input?: Fields): Tool {
+export function startTool(name: string, input: Fields | undefined, clean: TextCleaner): Tool {
   const output = { output: null, outputTruncated: false };
   switch (name) {
     case "shell":
@@ -118,7 +119,7 @@ export function startTool(name: string, input?: Fields): Tool {
         kind: "other",
         name,
         summary: null,
-        input: input ? cutString(JSON.stringify(input)) : null,
+        input: input ? clean.cut(JSON.stringify(input)) : null,
         ...output,
       };
   }

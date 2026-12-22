@@ -1,5 +1,5 @@
 import { useCallback, useState, useSyncExternalStore } from "react";
-import { useSource } from "../sessions/data";
+import { useSource } from "../sessions";
 import { cx } from "../ui/classes";
 import { projectTile } from "./tile";
 
@@ -19,7 +19,7 @@ export function ProjectIcon({
     () => source.projectIcon(project),
   );
   const [broken, setBroken] = useState<string | null>(null);
-  const box = cx(size, "shrink-0 rounded-sm");
+  const box = cx(size, "shrink-0 rounded-mark");
   if (url !== null && url !== broken)
     return (
       <img

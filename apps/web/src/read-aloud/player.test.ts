@@ -1,6 +1,6 @@
 import type { Params, Result } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
-import { failed, ok, type Outcome } from "../sessions/project-actions";
+import { failed, ok, type Outcome } from "../sessions";
 import { deviceVoice } from "./choice";
 import {
   createPlayer,

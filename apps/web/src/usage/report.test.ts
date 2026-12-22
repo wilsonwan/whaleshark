@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vite-plus/test";
 import { readOutcome } from "../desktop/server";
 import { createMockSource } from "../sessions/mock";
-import { ok, failed } from "../sessions/project-actions";
+import { ok, failed } from "../sessions";
 import { liveSource, result } from "../test/server";
 import { project, session } from "../test/sessions";
 import { blank, draft, validate } from "./prices";

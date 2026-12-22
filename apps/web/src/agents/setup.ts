@@ -7,7 +7,7 @@ import {
   type EventData,
   type SetupRun,
 } from "@whaleshark/protocol";
-import type { Agent, AgentState } from "../sessions/data";
+import type { Agent, AgentState } from "../sessions";
 
 export const states: Record<AgentState, string> = {
   ready: "Ready",

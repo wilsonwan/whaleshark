@@ -6,7 +6,6 @@ import {
   mcpSignInChannels,
   setupChannels,
   microphoneDeniedChannel,
-  pairingChannels,
   machinesChannels,
   promptChannels,
   releaseNotesChannel,
@@ -23,8 +22,11 @@ const ipcRenderer = {
   off: vi.fn(),
 };
 
+const executeInMainWorld = vi.fn((_script: { func: () => void }) => {});
+
 vi.mock("electron", () => ({
   contextBridge: {
+    executeInMainWorld,
     exposeInMainWorld: (_name: string, api: typeof exposed) => Object.assign(exposed, api),
   },
   ipcRenderer,
@@ -168,26 +170,37 @@ test("prompt listeners get the current question, and button actions send only th
   expect(ipcRenderer.off).toHaveBeenCalledWith(promptChannels.changed, expect.any(Function));
 });
 
+test("an element that moves in the document can keep running, and the shell gets nothing else", () => {
+  expect(executeInMainWorld).toHaveBeenCalledOnce();
+  const { func, ...rest } = executeInMainWorld.mock.calls[0]![0];
+  expect(rest).toEqual({});
+  class Element {}
+  vi.stubGlobal("HTMLElement", Element);
+  func();
+  vi.unstubAllGlobals();
+  expect(Object.keys(Element.prototype)).toEqual(["connectedMoveCallback"]);
+});
+
 test("the pages interface exposes only view controls and state changes", () => {
   const pages = exposed.pages!;
   expect(Object.keys(pages).sort()).toEqual([
     "close",
-    "focus",
     "onChange",
     "open",
-    "place",
     "shortcuts",
+    "style",
+    "whole",
   ]);
   const key = { machine: "local", session: "s", page: "p", load: 1 };
   pages.open!(key);
-  pages.place!(key, null);
-  pages.focus!(key);
+  pages.whole!(key, true);
+  pages.style!({ scheme: "dark" });
   pages.close!(key);
   pages.shortcuts!([]);
   expect(ipcRenderer.send.mock.calls).toEqual([
     ["pages:open", key],
-    ["pages:place", key, null],
-    ["pages:focus", key],
+    ["pages:whole", key, true],
+    ["pages:style", { scheme: "dark" }],
     ["pages:close", key],
     ["pages:shortcuts", []],
   ]);
@@ -233,22 +246,6 @@ test("setup keeps the named machine, arguments and a removable progress listener
   expect(listener).toHaveBeenCalledExactlyOnceWith(event);
   stop();
   expect(ipcRenderer.off).toHaveBeenCalledWith(setupChannels.progress, forward);
-});
-
-test("only a pairing-capable desktop exposes read and cancel", async () => {
-  expect(exposed.pairing).toBeUndefined();
-  process.argv.push(startupSwitch + JSON.stringify({ pairing: true }));
-  try {
-    vi.resetModules();
-    await import("./preload");
-    expect(await exposed.pairing!.read!(2222)).toBe("answer");
-    exposed.pairing!.cancel!();
-    expect(ipcRenderer.invoke).toHaveBeenCalledWith(pairingChannels.read, 2222);
-    expect(ipcRenderer.send).toHaveBeenCalledWith(pairingChannels.cancel);
-  } finally {
-    process.argv.pop();
-    delete exposed.pairing;
-  }
 });
 
 test("the notifications part forwards only values and both listeners can unsubscribe", async () => {
@@ -327,7 +324,6 @@ test("the Windows preload exposes only remote capabilities and a no-argument mic
       JSON.stringify({
         platform: "windows",
         localServer: false,
-        pairing: true,
         carriedServer: { version: "1.0.0" },
       }),
   );
@@ -335,7 +331,6 @@ test("the Windows preload exposes only remote capabilities and a no-argument mic
     vi.resetModules();
     await import("./preload");
     expect(exposed).toMatchObject({ platform: "windows", localServer: false });
-    expect(exposed).not.toHaveProperty("pairing");
     expect(exposed).not.toHaveProperty("carriedServer");
     expect(exposed.server).not.toHaveProperty("install");
     const check = exposed.microphoneDenied as unknown as (...args: unknown[]) => Promise<boolean>;

@@ -106,6 +106,7 @@ describe("on the real server", () => {
           icon: "",
           ...(detectMachineIcon() && { detectedIcon: detectMachineIcon() }),
           archivedSessions: 0,
+          serverId: expect.stringMatching(/^[0-9a-f-]{36}$/) as string,
         },
       },
       {
@@ -133,6 +134,7 @@ describe("on the real server", () => {
           agentAnswerScope: "started",
           agentPreferences: {},
           promptSuggestions: true,
+          keepAwake: true,
         },
       },
       {
@@ -184,6 +186,7 @@ describe("the machine's names", () => {
 
   const machineOf = (result: DirectorySubscribeResult) =>
     result.entities.find((entity) => entity.kind === "machine");
+  const serverIdOf = (result: DirectorySubscribeResult) => machineOf(result)?.data.serverId;
 
   test("a changed host name reaches a subscriber when a change is published, and a client that was away catches up", async () => {
     const watching = await subscribe();
@@ -210,7 +213,13 @@ describe("the machine's names", () => {
             kind: "machine",
             id: machine?.id,
             seq: watching.result.seq + 1,
-            data: { name: "second-name", hostName: "second-name", icon: "", archivedSessions: 0 },
+            data: {
+              name: "second-name",
+              hostName: "second-name",
+              icon: "",
+              archivedSessions: 0,
+              serverId: serverIdOf(watching.result),
+            },
           },
         ],
       },
@@ -229,7 +238,13 @@ describe("the machine's names", () => {
           kind: "machine",
           id: machine?.id,
           seq: away.result.seq + 1,
-          data: { name: "second-name", hostName: "second-name", icon: "", archivedSessions: 0 },
+          data: {
+            name: "second-name",
+            hostName: "second-name",
+            icon: "",
+            archivedSessions: 0,
+            serverId: serverIdOf(watching.result),
+          },
         },
       ],
     });
@@ -281,6 +296,8 @@ describe("the machine's names", () => {
     expect(again.result.epoch).toBe(loggedEpoch(server));
     expect(again.result.entities).toHaveLength(4);
     expect(machineOf(again.result)?.id).not.toBe(machineOf(before.result)?.id);
+    expect(serverIdOf(before.result)).toBeDefined();
+    expect(serverIdOf(again.result)).toBe(serverIdOf(before.result));
     expect(machineOf(again.result)).toMatchObject({
       data: { name: "Studio", hostName: "third-name", icon: "laptop" },
     });

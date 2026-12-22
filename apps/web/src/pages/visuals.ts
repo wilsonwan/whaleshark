@@ -1,0 +1,441 @@
+import { commandBindings, nativeCommand } from "../commands/native";
+import { plainText } from "../git/paths";
+import { getLayout, subscribeLayout, updateLayout, withTools } from "../layout/layout";
+import type { SessionSource } from "../sessions";
+import {
+  getToolsTab,
+  selectToolsTab,
+  showToolsTab,
+  subscribeToolsTab,
+  type ToolsTab,
+} from "../shell/tools-tab";
+import type { TimelineItem } from "../timeline/model";
+import type { DesktopPages, PageKey, PageStatus } from "./desktop";
+import { echoMs, ReplyHeight } from "./reply-height";
+import { Surface } from "./surface";
+
+interface Summary {
+  page: string;
+  title: string;
+  rev?: number;
+  removed: boolean;
+}
+
+export type Place = "reply" | "beside" | "full";
+
+export interface Visual extends Summary {
+  /** The tab it has in the side panel while it is beside the conversation. */
+  value: ToolsTab;
+  used: number;
+  key?: PageKey;
+  status: PageStatus | { state: "idle" | "loading" };
+  beside: boolean;
+  surface?: Surface;
+  /** Whether the page has been measured since it loaded. */
+  shown: boolean;
+  height: ReplyHeight;
+  timer?: ReturnType<typeof setTimeout>;
+  places: Partial<Record<Place, HTMLElement>>;
+  /** The visual's place in the reply, while that is near the screen. */
+  near?: Element;
+}
+
+export interface Full {
+  visual: Visual;
+  /** Where the visual was, for it to grow out of. */
+  from: DOMRect | null;
+  /** Whether it is on its way back there. */
+  closing: boolean;
+}
+
+/** The most pages that run at once, wherever they show. */
+export const maxLive = 6;
+/** The most visuals beside the conversation, so that some may always run in the reply. */
+export const maxBeside = 4;
+/** The place a page gets before its height is known, in CSS pixels. */
+const firstHeight = 240;
+/** How long scrolling must rest before visuals start or stop, in milliseconds. */
+const rankMs = 80;
+
+/** How long a page gets to lay itself out in the reply before it shows, in milliseconds. */
+const readyMs = 60;
+
+export const visualName = (title: string) => "Visual: " + plainText(title);
+
+const live = (visual: Visual) =>
+  visual.status.state === "loading" || visual.status.state === "ready";
+const failed = (visual: Visual) =>
+  ["stopped", "blocked", "unresponsive", "unsafe"].includes(visual.status.state) ||
+  (visual.status.state === "error" && visual.status.code !== "page_removed");
+
+function fromCentre(element: Element) {
+  const { top, bottom } = element.getBoundingClientRect();
+  return Math.abs((top + bottom) / 2 - window.innerHeight / 2);
+}
+
+let serial = 0;
+
+/** The visuals of one session: which of them run, and where each one shows. */
+export class Visuals {
+  readonly machine: string;
+  readonly session: string;
+  readonly desktop?: DesktopPages;
+  selected: ToolsTab = "git";
+  full: Full | null = null;
+  #visuals = new Map<string, Visual>();
+  #beside: Visual[] = [];
+  #listeners = new Set<() => void>();
+  #version = 0;
+  #used = 0;
+  #ranking: ReturnType<typeof setTimeout> | undefined;
+  #attached = false;
+  /** Whether the side panel was opened only to show a visual. */
+  #openedPanel = false;
+  private readonly raw: string;
+  constructor(machine: string, session: string, desktop?: DesktopPages, raw = session) {
+    this.raw = raw;
+    this.machine = machine;
+    this.session = session;
+    this.desktop = desktop;
+  }
+  snapshot = () => this.#version;
+  besides = () => this.#beside;
+  subscribe = (listener: () => void) => {
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  };
+  #publish() {
+    this.#version++;
+    for (const listener of this.#listeners) listener();
+  }
+  #placeOf(visual: Visual): Place {
+    if (this.full?.visual === visual) return "full";
+    return visual.beside ? "beside" : "reply";
+  }
+  #settlePlace(visual: Visual) {
+    visual.surface?.move(visual.places[this.#placeOf(visual)]);
+  }
+  /** Moves a visual, and gives the page the room of its new place. */
+  #moved(visual: Visual) {
+    this.#settlePlace(visual);
+    if (visual.key) this.desktop?.whole(visual.key, this.#placeOf(visual) !== "reply");
+    if (this.#placeOf(visual) === "reply") this.#remeasureSoon(visual);
+    this.#rankSoon();
+  }
+  #release(visual: Visual) {
+    if (visual.key) this.desktop?.close(visual.key);
+    visual.key = undefined;
+    visual.surface?.remove();
+    visual.surface = undefined;
+    visual.shown = false;
+    clearTimeout(visual.timer);
+  }
+  #reset(visual: Visual) {
+    this.#release(visual);
+    visual.status = { state: visual.removed ? "removed" : "idle" };
+  }
+  get(page: string) {
+    return this.#visuals.get(page);
+  }
+  /** Notes a visual the conversation holds. Gives the one object that stands for it. */
+  hold(summary: Summary): Visual {
+    const held = this.#visuals.get(summary.page);
+    if (held) return held;
+    const visual: Visual = {
+      ...summary,
+      value: `page:${JSON.stringify([this.machine, this.session, summary.page])}`,
+      used: 0,
+      status: { state: summary.removed ? "removed" : "idle" },
+      beside: false,
+      shown: false,
+      height: new ReplyHeight(firstHeight),
+      places: {},
+    };
+    this.#visuals.set(summary.page, visual);
+    return visual;
+  }
+  /** Tells where a visual can show. Call the result before that place leaves the document. */
+  enter(visual: Visual, place: Place, element: HTMLElement) {
+    visual.places[place] = element;
+    this.#settlePlace(visual);
+    return () => {
+      if (visual.places[place] === element) visual.places[place] = undefined;
+      visual.surface?.leave(element);
+    };
+  }
+  /** Tells whether a visual's place in the reply is near the screen. */
+  near(visual: Visual, element: Element | undefined) {
+    visual.near = element;
+    this.#rankSoon();
+  }
+  #rankSoon() {
+    clearTimeout(this.#ranking);
+    if (this.#attached) this.#ranking = setTimeout(() => this.#rank(), rankMs);
+  }
+  /** Runs the visuals closest to the middle of the screen, and lets the others go. */
+  #rank() {
+    const all = [...this.#visuals.values()];
+    const kept = all.filter((visual) => this.#placeOf(visual) !== "reply" && !visual.removed);
+    const wanted = all
+      .filter(
+        (visual) =>
+          visual.near &&
+          this.#placeOf(visual) === "reply" &&
+          !failed(visual) &&
+          (live(visual) || visual.status.state === "idle"),
+      )
+      .map((visual) => ({ visual, distance: fromCentre(visual.near!) }))
+      .sort((a, b) => a.distance - b.distance)
+      .slice(0, Math.max(0, maxLive - kept.length))
+      .map(({ visual }) => visual);
+    const running = new Set([...kept, ...wanted]);
+    let changed = false;
+    for (const visual of all)
+      if (live(visual) && !running.has(visual)) {
+        this.#reset(visual);
+        changed = true;
+      }
+    if (changed) this.#publish();
+    for (const visual of running) if (visual.status.state === "idle") this.load(visual);
+  }
+  load(visual: Visual) {
+    if (!this.desktop || visual.removed) return;
+    this.#release(visual);
+    const { machine } = this;
+    const session = this.raw;
+    visual.key = { machine, session, page: visual.page, load: ++serial, rev: visual.rev };
+    visual.status = { state: "loading" };
+    this.desktop.open(visual.key);
+    this.desktop.whole(visual.key, this.#placeOf(visual) !== "reply");
+    this.#publish();
+  }
+  #measured(visual: Visual) {
+    clearTimeout(visual.timer);
+    visual.shown = true;
+    visual.height.measured(visual.height.content, performance.now());
+    if (visual.height.unsettled)
+      visual.timer = setTimeout(() => {
+        visual.height.rested(performance.now());
+        this.#publish();
+      }, echoMs);
+  }
+  /** Takes the last height known, unless the page tells a new one first. */
+  #remeasureSoon(visual: Visual, wait = echoMs) {
+    clearTimeout(visual.timer);
+    visual.timer = setTimeout(() => {
+      this.#measured(visual);
+      this.#publish();
+    }, wait);
+  }
+  show(summary: Summary) {
+    if (summary.removed) return;
+    const visual = this.hold(summary);
+    if (summary.rev !== undefined) this.#update(visual, summary, true);
+    else {
+      visual.title = summary.title;
+      if (
+        visual.removed ||
+        visual.status.state === "removed" ||
+        (visual.status.state === "error" && visual.status.code === "page_removed")
+      ) {
+        visual.removed = false;
+        visual.rev = undefined;
+        this.#reset(visual);
+      }
+    }
+    this.openBeside(visual);
+  }
+  openBeside(visual: Visual) {
+    if (this.full?.visual === visual) this.full = null;
+    if (!visual.beside) {
+      if (this.#beside.length === maxBeside)
+        this.bringBack(this.#beside.reduce((a, b) => (a.used < b.used ? a : b)));
+      visual.beside = true;
+      this.#beside = [...this.#beside, visual];
+    }
+    visual.used = ++this.#used;
+    if (!getLayout().state.tools) this.#openedPanel = true;
+    this.#moved(visual);
+    this.#publish();
+    showToolsTab(visual.value);
+    this.#keepFocus(visual);
+  }
+  bringBack(visual: Visual) {
+    if (!visual.beside) return;
+    visual.beside = false;
+    this.#beside = this.#beside.filter((other) => other !== visual);
+    if (this.selected === visual.value) selectToolsTab(this.#beside.at(-1)?.value ?? "git");
+    this.#moved(visual);
+    this.#publish();
+    this.#keepFocus(visual);
+    if (this.#beside.length || !this.#openedPanel) return;
+    this.#openedPanel = false;
+    updateLayout((state, window) => withTools(state, false, window));
+  }
+  openFull(visual: Visual) {
+    const from = visual.places[this.#placeOf(visual)]?.getBoundingClientRect() ?? null;
+    this.full = { visual, from, closing: false };
+    this.#moved(visual);
+    this.#publish();
+  }
+  leaveFull() {
+    if (!this.full || this.full.closing) return;
+    this.full = { ...this.full, closing: true };
+    this.#publish();
+  }
+  closeFull() {
+    const visual = this.full?.visual;
+    if (!visual) return;
+    this.full = null;
+    this.#moved(visual);
+    this.#publish();
+    setTimeout(() => this.#focusControls(visual));
+  }
+  /** Where a full screen visual goes back to. */
+  home(visual: Visual) {
+    return visual.places[visual.beside ? "beside" : "reply"]?.getBoundingClientRect() ?? null;
+  }
+  #update(visual: Visual, item: Summary, snapshot: boolean) {
+    if (item.rev === undefined || item.rev <= (visual.rev ?? 0)) return;
+    const firstRevision = visual.rev === undefined;
+    visual.title = item.title;
+    visual.surface?.rename(visualName(item.title));
+    visual.rev = item.rev;
+    visual.removed = item.removed;
+    if (snapshot && firstRevision && failed(visual) && !item.removed) return;
+    this.#reset(visual);
+    this.#rankSoon();
+  }
+  #changed(item: TimelineItem, snapshot = false) {
+    if (item.kind !== "page") return;
+    const visual = this.#visuals.get(item.page);
+    if (visual) this.#update(visual, item, snapshot);
+  }
+  attach(source: SessionSource) {
+    this.#attached = true;
+    selectToolsTab(this.selected);
+    const unselect = subscribeToolsTab(() => {
+      this.selected = getToolsTab();
+      const visual = this.#beside.find((other) => other.value === this.selected);
+      if (visual) visual.used = ++this.#used;
+    });
+    let panel = getLayout().state.tools;
+    const unlayout = subscribeLayout(() => {
+      const shown = getLayout().state.tools;
+      const closed = panel && !shown;
+      panel = shown;
+      if (!closed) return;
+      this.#openedPanel = false;
+      for (const visual of this.#beside) this.bringBack(visual);
+    });
+    const unwatch = source.subscribeTimeline(this.session, {
+      item: (item) => {
+        this.#changed(item);
+        this.#publish();
+      },
+      reload: (page) => {
+        const items = new Map(
+          page.items.flatMap((item) => (item.kind === "page" ? [[item.page, item]] : [])),
+        );
+        for (const visual of this.#visuals.values()) {
+          const item = items.get(visual.page);
+          const waits = failed(visual) && visual.status.state !== "error";
+          const current = visual.status.state === "ready" && (!item || item.rev === visual.rev);
+          if (!waits && !current) {
+            visual.rev = undefined;
+            visual.removed = false;
+            this.#reset(visual);
+          }
+          if (item) this.#update(visual, item, true);
+        }
+        this.#rankSoon();
+        this.#publish();
+      },
+    });
+    const registered = commandBindings();
+    this.desktop?.shortcuts(registered);
+    const unlisten = this.desktop?.onChange((event) => {
+      const visual = [...this.#visuals.values()].find((v) => v.key?.load === event.load);
+      if (!visual) return;
+      switch (event.state) {
+        case "shortcut":
+          if (event.shortcut === "escape") {
+            if (this.full?.visual === visual) this.leaveFull();
+            else this.#focusControls(visual);
+          } else {
+            const combo = registered[event.shortcut];
+            if (combo) nativeCommand(combo);
+          }
+          return;
+        case "attach":
+          visual.surface = new Surface(event.url, visualName(visual.title));
+          this.#settlePlace(visual);
+          return;
+        case "height":
+          visual.height.content = event.height;
+          if (this.#placeOf(visual) === "reply") this.#measured(visual);
+          else visual.shown = true;
+          break;
+        case "ready":
+          visual.status = event;
+          if (event.title !== undefined) visual.title = event.title;
+          visual.height.content = event.height;
+          this.#remeasureSoon(visual, event.height ? readyMs : echoMs);
+          break;
+        case "evicted":
+          this.#reset(visual);
+          this.#rankSoon();
+          break;
+        case "offline":
+        case "removed":
+        case "unsafe":
+        case "stopped":
+        case "blocked":
+        case "unresponsive":
+        case "error":
+          this.#release(visual);
+          visual.status = event;
+      }
+      this.#publish();
+    });
+    this.#rankSoon();
+    return () => {
+      this.#attached = false;
+      clearTimeout(this.#ranking);
+      unwatch();
+      unlayout();
+      unselect();
+      unlisten?.();
+      this.full = null;
+      for (const visual of this.#visuals.values()) {
+        if (failed(visual) && visual.status.state !== "error") this.#release(visual);
+        else {
+          visual.removed = false;
+          this.#reset(visual);
+        }
+      }
+      this.#publish();
+      selectToolsTab("git");
+    };
+  }
+  /** Takes the focus out of a page and gives it to the app's own buttons for it. */
+  #focusControls(visual: Visual) {
+    visual.places[this.#placeOf(visual)]
+      ?.closest("[data-visual]")
+      ?.querySelector<HTMLElement>("[data-visual-controls] button")
+      ?.focus();
+  }
+  /**
+    Moves the focus along with a visual when the button that moved it is gone. The tools pane takes
+    a few frames before anything in it can have the focus.
+  */
+  #keepFocus(visual: Visual, frames = 10) {
+    requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return;
+      this.#focusControls(visual);
+      if (frames > 1) this.#keepFocus(visual, frames - 1);
+    });
+  }
+}

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { type Params, type Result } from "@whaleshark/protocol";
-import { SourceProvider } from "../sessions/data";
+import { SourceProvider } from "../sessions";
 import { createMockSource } from "../sessions/mock";
 import { createServerSource } from "../sessions/server-source";
 import { openSettings } from "../shell/overlays";
@@ -128,7 +128,7 @@ function iconIn(element: Element) {
   return icon?.getAttribute("src") ?? icon?.getAttribute("data-letter");
 }
 
-test("the session row and title, the project picker and the projects page show each project's icon", async () => {
+test("the session row, the project picker and the projects page show each project's icon", async () => {
   const { user } = renderApp({
     source: createMockSource(
       {
@@ -148,8 +148,6 @@ test("the session row and title, the project picker and the projects page show e
 
   const row = screen.getByRole("button", { name: /^Trim the wick,/ });
   expect(iconIn(row)).toBe(picture);
-  await user.click(row);
-  expect(iconIn(screen.getByRole("main"))).toBe(picture);
 
   act(() => openSettings("projects"));
   const page = await screen.findByRole("dialog", { name: "Projects" });

@@ -164,7 +164,7 @@ internal class Widgets(
 
     private fun frame(layout: Int, title: String, known: Known<*>, empty: Int) =
         RemoteViews(context.packageName, layout).apply {
-            tint(android.R.id.background, "setBackgroundTintList", ColorTokens.bgSurface)
+            tint(android.R.id.background, "setBackgroundTintList", ColorTokens.bgFill)
             setTextViewText(R.id.widget_title, title)
             color(R.id.widget_title, "setTextColor", ColorTokens.textPrimary)
             setTextViewText(
@@ -232,7 +232,7 @@ internal class Widgets(
                 R.id.widget_row,
                 Intent()
                     .putExtra("machine", session.target.machine)
-                    .putExtra("session", session.target.session),
+                    .putExtra("session", session.target.id),
             )
             items.addItem(index.toLong(), row)
         }

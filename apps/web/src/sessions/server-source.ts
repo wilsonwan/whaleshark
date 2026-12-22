@@ -42,7 +42,7 @@ import type {
   ServerEventMessage,
   ServerState,
 } from "../desktop/server";
-import { receiveNotifications } from "../notifications/receive";
+import { receiveNotifications } from "../notifications";
 import { requestClosedText, type Request, type SummaryKind } from "../requests/model";
 import type { TimelineItem } from "../timeline/model";
 import {
@@ -151,11 +151,11 @@ function planStep(step: { text: string; state: string }): PlanStep {
 function sessionOf(
   { id, data }: Pick<SessionEntity, "id" | "data">,
   agentName: string,
-  machine: string,
+  server: ServerState,
 ): Session {
   const fields = {
     id,
-    machine,
+    machine: server.machine ?? "local",
     project: data.project,
     ...(data.parent !== undefined && { parent: data.parent }),
     ...(data.limitWait && { limitWait: data.limitWait }),
@@ -181,6 +181,10 @@ function sessionOf(
     hold: data.hold ?? null,
     worktree: data.worktree ?? null,
     pullRequest: data.pullRequest ?? null,
+    ...(server.state === "connected" &&
+      server.features.includes("session-links") && {
+        links: data.links ?? { pulls: 0, issues: 0, state: null },
+      }),
   };
   if (data.state === "needs-you") {
     if (!data.request) return { ...fields, state: "working" };
@@ -387,6 +391,7 @@ export function createServerSource(
       ...(machine?.data.hostName !== undefined && { hostName: machine.data.hostName }),
       ...(machine?.data.icon !== undefined && { icon: machine.data.icon }),
       ...(machine?.data.detectedIcon !== undefined && { detectedIcon: machine.data.detectedIcon }),
+      ...(machine?.data.awakeProblem !== undefined && { awakeProblem: machine.data.awakeProblem }),
       live,
       tooOld,
       ...(syncFailed && { syncFailed }),
@@ -426,7 +431,7 @@ export function createServerSource(
     versions.set(entity.id, { epoch, seq: entity.seq });
     touch(entity.id);
     awaited = awaited.filter((id) => id !== entity.id);
-    const session = sessionOf(entity, nameOf(entity.data.agent), state.machine ?? "local");
+    const session = sessionOf(entity, nameOf(entity.data.agent), state);
     const before = sessions.get(session.id);
     if (JSON.stringify(before) === JSON.stringify(session)) return undefined;
     sessions.set(session.id, session);
@@ -517,6 +522,7 @@ export function createServerSource(
           snoozeUntilLimit,
           agentPreferences,
           promptSuggestions,
+          keepAwake,
         } = entity.data;
         const next = {
           defaultPermissionMode,
@@ -543,6 +549,7 @@ export function createServerSource(
           ...(agentPreferences !== undefined && { agentPreferences }),
           ...(snoozeUntilLimit !== undefined && { snoozeUntilLimit }),
           ...(promptSuggestions !== undefined && { promptSuggestions }),
+          ...(keepAwake !== undefined && { keepAwake }),
         };
         if (JSON.stringify(settings) !== JSON.stringify(next)) changedSettings = next;
         settings = next;
@@ -1641,7 +1648,7 @@ export function createServerSource(
     removeProject: (id) => call("projects.remove", { id }, (result) => result.kept, 180_000),
     listBases: (project) => call("worktrees.bases", { project }, (result) => result, 45_000),
     moveToWorktree: async (session, branch) => {
-      const machine = state.machine ?? "local";
+      const server = state;
       const reply = await ask(
         "sessions.moveToWorktree",
         branch ? { session, branch } : { session },
@@ -1653,7 +1660,7 @@ export function createServerSource(
       if (result.session.id !== session) return failed(appFailures.invalid, "invalid");
       return ok({
         ...result,
-        session: sessionOf(result.session, nameOf(result.session.data.agent), machine),
+        session: sessionOf(result.session, nameOf(result.session.data.agent), server),
       });
     },
     worktreeDetails: (session) => call("sessions.worktree", { session }, (result) => result),
@@ -1779,6 +1786,17 @@ export function createServerSource(
           appFailures[reply.reason],
           reply.reason === "not_connected" ? reply.reason : "uncertain",
         );
+      return reply.outcome === "result" ? ok(reply.result) : failed(reply.message, reply.code);
+    },
+    async links(method, params) {
+      const on = connection;
+      if (closed || !live || on === undefined)
+        return failed(appFailures.not_connected, "not_connected");
+      if (!methods[method].params.safeParse(params).success)
+        return failed("The request is invalid.", "invalid_params");
+      const reply = await ask(method, params, { connection: on, timeoutMs: 45_000 });
+      if (closed || on !== connection) return failed(appFailures.connection_lost);
+      if (reply.outcome === "failure") return failed(appFailures[reply.reason], reply.reason);
       return reply.outcome === "result" ? ok(reply.result) : failed(reply.message, reply.code);
     },
     reloadDirectory: () => {

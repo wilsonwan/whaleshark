@@ -1,5 +1,5 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
-import type { Outcome } from "../sessions/project-actions";
+import type { Outcome } from "../sessions";
 import { dictationMessage } from "./display";
 import type { CloudSettings, DictationSource } from "./source";
 

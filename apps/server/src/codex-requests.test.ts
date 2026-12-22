@@ -1,3 +1,4 @@
+import { plainText } from "./clean-text.ts";
 import { expect, test, describe } from "vite-plus/test";
 import { maxItemBytes, requestDetailsSchema, type Answer } from "@whaleshark/protocol";
 import type { AdapterEvent } from "./adapter.ts";
@@ -27,7 +28,7 @@ const question = {
 const allow: Answer = { kind: "approval", choice: "allow-once" };
 const deny: Answer = { kind: "approval", choice: "deny" };
 
-function setup(early = false) {
+function setup(early = false, asksPerson?: (tool: string) => boolean) {
   const events: AdapterEvent[] = [];
   const report = (e: AdapterEvent) => events.push(e);
   const sent: Fields[] = [];
@@ -37,18 +38,22 @@ function setup(early = false) {
   const fail = (s: string) => errors.push(s);
   const state = { unread: 0 };
   const requests = new CodexRequests({
+    clean: plainText,
     report,
     fail,
     log: (s) => logs.push(s),
     send: (id, result): boolean => rpc.reply(id, result),
+    asksPerson,
   });
   const mapping = new CodexMapping({
+    clean: plainText,
     report,
     drop: () => {},
     requests,
     overflow: () => fail("overflow"),
   });
   const rpc = new CodexRpc({
+    clean: plainText,
     write: (line) => sent.push(JSON.parse(line)),
     rawLog: (line) => raw.push(line),
     drop: () => {},
@@ -286,6 +291,28 @@ test("an MCP request without an active turn is cancelled without an unrelated no
   expect(h.events[0]).toMatchObject({
     content: { text: expect.stringContaining("x".repeat(199) + "…") },
   });
+});
+test("Codex may call a tool that asks the person itself, and no other", () => {
+  const h = setup(false, (tool) => tool === "schedule_create");
+  const meta = { codex_approval_kind: "mcp_tool_call", tool_name: "schedule_create" };
+  const from = { serverName: "whaleshark", mode: "form", message: "Allow?", _meta: meta };
+  h.ask(elicitation, from);
+  expect(h.sent).toEqual([{ id: 1, result: { action: "accept", content: null, _meta: null } }]);
+  expect(h.events).toEqual([]);
+  const others = [
+    { ...from, serverName: "example" },
+    { ...from, turnId: "another" },
+    { ...from, _meta: null },
+    { ...from, _meta: { ...meta, tool_name: "terminal_send" } },
+    { ...from, _meta: { ...meta, codex_approval_kind: "other" } },
+  ];
+  others.forEach((params, index) => h.ask(elicitation, params, index + 2));
+  expect(h.sent.slice(1)).toEqual(
+    others.map((_, index) => ({
+      id: index + 2,
+      result: { action: "cancel", content: null, _meta: null },
+    })),
+  );
 });
 test("early resolutions keep their order and only matching threads withdraw", () => {
   const h = setup(true);
