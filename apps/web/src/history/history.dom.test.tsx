@@ -26,7 +26,7 @@ const disabled = (button: HTMLElement) => button.getAttribute("aria-disabled") =
 
 function shown() {
   if (newSessionView()) return null;
-  return main().querySelector(".font-semibold")?.textContent ?? null;
+  return main().querySelector("[data-page-title]")?.textContent ?? null;
 }
 
 describe("back and forward", () => {

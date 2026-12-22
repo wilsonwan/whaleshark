@@ -1,6 +1,4 @@
 import { GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft } from "lucide-react";
-import { showToolsTab } from "../shell/tools-tab";
-import { cx } from "../ui/classes";
 import { attentionColor, linksDescription, linkState } from "../links/words";
 import { linkColors } from "../ui/github";
 import type { Session } from "./model";
@@ -66,25 +64,4 @@ export function pullRequestLook({
         ? ", " + linkState(state)!.words
         : ""),
   };
-}
-
-export function PullRequestChip({ session }: { session: Session }) {
-  const look = pullRequestLook(session);
-  if (!look) return null;
-  const { Icon, text, color, dot, description } = look;
-  return (
-    <button
-      type="button"
-      aria-label={"Show " + description}
-      className={cx(
-        "inline-flex shrink-0 items-center gap-1 rounded-row px-1.5 py-0.5 text-small font-medium hover:bg-hover",
-        color,
-      )}
-      onClick={() => showToolsTab("pull-request")}
-    >
-      <Icon aria-hidden className="size-3.5" />
-      {text}
-      {dot && <span aria-hidden className={cx("size-1.5 rounded-full", dot)} />}
-    </button>
-  );
 }

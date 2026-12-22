@@ -70,7 +70,7 @@ function Content({ visuals, full }: { visuals: Visuals; full: Full }) {
     <div ref={content} data-visual={visual.page} className="flex min-h-0 flex-1 flex-col">
       <div
         data-drag-region=""
-        className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-2"
+        className="flex h-(--bar-height) shrink-0 items-center gap-2 border-b border-line px-2"
       >
         <IconButton label="Close" icon={<X />} shortcut="Esc" onClick={() => visuals.leaveFull()} />
         <span className="min-w-0 flex-1 truncate font-semibold">

@@ -57,18 +57,15 @@ export function PageMachine({ onChoose }: { onChoose: (id: string) => void }) {
   const selected = options.find((option) => option.value === source.machineId);
   if (!source.forMachine || (selected && options.length === 1)) return null;
   return (
-    <span className="inline-flex max-w-full min-w-0 items-center gap-1.5 text-small text-muted">
-      <span className="shrink-0">Applies to</span>
-      <Select
-        aria-label="Applies to"
-        className="not-hover:not-data-popup-open:bg-transparent!"
-        icon={<ConnectionIcon machine={selected?.value ?? null} />}
-        value={selected?.value ?? null}
-        placeholder="Choose a connection"
-        items={options}
-        onValueChange={onChoose}
-      />
-    </span>
+    <Select
+      aria-label="Applies to"
+      className="text-muted! not-hover:not-data-popup-open:bg-transparent!"
+      icon={<ConnectionIcon machine={selected?.value ?? null} />}
+      value={selected?.value ?? null}
+      placeholder="Choose a connection"
+      items={options}
+      onValueChange={onChoose}
+    />
   );
 }
 
