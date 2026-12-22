@@ -7,6 +7,7 @@ import { entryPath, serverArgs } from "./paths.ts";
 import { programDir, unitPath } from "./service.ts";
 import {
   removeIsolatedEnvironment,
+  startProcess,
   startServer,
   temporaryFolder,
   withTimeout,
@@ -22,6 +23,18 @@ test("a usage error exits with code 2 and prints the usage text", async () => {
   expect(code).toBe(2);
   expect(command.stderr()).toContain("Usage: pnpm server <command> [options]");
   expect(command.stderr()).toContain("Exiting with code 2");
+});
+
+test("a command that a phone runs does not keep the phone's id", async () => {
+  const cli = new URL("./cli.ts", import.meta.url).href;
+  const script = `const { runCli } = await import(${JSON.stringify(cli)});
+    await runCli(["none"], {});
+    console.log("id:", process.env.WHALESHARK_PHONE);`;
+  const command = startProcess(["--input-type=module", "-e", script], {
+    env: { WHALESHARK_PHONE: "a".repeat(32) },
+  });
+  await withTimeout(command.exited, 10_000, "the command to exit");
+  expect(command.stdout()).toBe("id: undefined\n");
 });
 
 test("commands parse their options", () => {

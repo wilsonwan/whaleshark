@@ -19,6 +19,8 @@ const phoneLine = new RegExp(`^restrict,.* ${keyType} ${key} whaleshark-phone-([
 /**
  * Names the phone to `attach`, and runs what the phone asked for as SSH would without it. An open
  * connection can still start commands after its key is gone, so each command looks for the line.
+ * Lines with this text are in people's files, so `parseOwnLine` must keep reading it when it
+ * changes.
  */
 const phoneCommand = (id: string) =>
   `sh -c 'WHALESHARK_PHONE=${id}; export WHALESHARK_PHONE; ` +

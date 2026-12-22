@@ -77,6 +77,46 @@ describe.skipIf(withoutSshd)("phones over a real SSH server", { timeout: 60_000 
     expect((await other.run("echo in", { args: otherArgs })).stdout).toBe("in\n");
   });
 
+  test("Remove ends the whole SSH connection of the phone, and no other", async () => {
+    await start("phones");
+    installProgram(home, entryPath, dataDir);
+    const app = await connect();
+    const open = async (name: string) => {
+      const phone = holder();
+      await letIn(app, phone, name);
+      const shared = ["-S", join(root, `${name}.sock`)];
+      const connection = phone.spawn([...shared, "-M", "-N"]);
+      const ended = new Promise<void>((resolve) => connection.once("close", () => resolve()));
+      const again = () => phone.run("echo in", { args: shared });
+      await expect
+        .poll(async () => (await phone.run(undefined, { args: [...shared, "-O", "check"] })).code)
+        .toBe(0);
+      return { phone, shared, ended, again };
+    };
+    const [attached, busy, other] = [await open("one"), await open("two"), await open("three")];
+    await attached.phone.attach(attached.shared);
+    await other.phone.attach(other.shared);
+    const command = busy.phone.spawn(busy.shared, "echo on; cat");
+    await new Promise((resolve) => command.stdout?.once("data", resolve));
+    expect(await list(app)).toMatchObject([
+      { name: "one", connected: true },
+      { name: "two", connected: false },
+      { name: "three", connected: true },
+    ]);
+
+    for (const [index, removed] of [attached, busy].entries()) {
+      expect((await removed.again()).stdout).toBe("in\n");
+      const phone = (await list(app)).find(({ name }) => name === ["one", "two"][index])!;
+      await app.client.call("phones.remove", { id: phone.id });
+      await withTimeout(removed.ended, 10_000, "the SSH connection to end");
+      const after = await removed.again();
+      expect(after.code).toBe(255);
+      expect(after.stdout).toBe("");
+    }
+    expect((await other.again()).stdout).toBe("in\n");
+    expect(await list(app)).toMatchObject([{ name: "three", connected: true }]);
+  });
+
   test("a refused phone is told, and its key does not work", async () => {
     await start("phones");
     const app = await connect();
