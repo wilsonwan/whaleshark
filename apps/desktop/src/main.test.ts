@@ -9,7 +9,7 @@ import { EventEmitter } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { pairingChannels, startupSwitch } from "./server-channels";
+import { startupSwitch } from "./server-channels";
 import { instanceFor } from "./instance";
 import { setStandIn, standInReady, writeStandInSsh } from "./ssh/stand-in";
 import { MachineStore } from "./ssh/store";
@@ -225,45 +225,40 @@ test("quitting the app ends the window's pages", async () => {
 test.each([
   ["win32", false],
   ["linux", true],
-] as const)(
-  "pairing availability on %s matches the installed handler",
-  async (platform, enabled) => {
-    const original = Object.getOwnPropertyDescriptor(process, "platform")!;
-    try {
-      vi.spyOn(app, "whenReady").mockResolvedValue();
-      Object.defineProperty(process, "platform", { ...original, value: platform });
-      const socket = vi.spyOn(await import("./socket-carrier"), "socketCarrier");
-      const path = vi.spyOn(await import("./data-dir"), "socketPathFor");
-      const bundle = vi.spyOn(await import("./carried-server"), "carriedServer");
-      const start = vi.spyOn(
-        (await import("./server-connection")).ServerConnection.prototype,
-        "start",
-      );
-      if (!enabled) vi.stubEnv("SystemRoot", "");
-      await startPackaged();
-      const args = openWindow.mock.calls[0]![0].webPreferences!.additionalArguments!;
-      const startup = args.find((arg) => arg.startsWith(startupSwitch))!;
-      expect(JSON.parse(startup.slice(startupSwitch.length))).toMatchObject({
-        pairing: enabled,
-        localServer: enabled,
-        platform: enabled ? "linux" : "windows",
-      });
-      for (const action of [path, socket, bundle, menu, installer, start])
-        expect(action).toHaveBeenCalledTimes(Number(enabled));
-      if (!enabled) {
-        expect(app.setAppUserModelId).toHaveBeenCalledBefore(openWindow);
-        expect(app.setDesktopName).not.toHaveBeenCalled();
-        expect(JSON.parse(startup.slice(startupSwitch.length))).not.toHaveProperty("carriedServer");
-      }
-      expect(JSON.parse(startup.slice(startupSwitch.length)).sshMultiplexing).toBe(
-        platform !== "win32",
-      );
-      expect(handle.mock.calls.some(([channel]) => channel === pairingChannels.read)).toBe(enabled);
-    } finally {
-      Object.defineProperty(process, "platform", original);
+] as const)("%s starts a local server only where it can run", async (platform, enabled) => {
+  const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+  try {
+    vi.spyOn(app, "whenReady").mockResolvedValue();
+    Object.defineProperty(process, "platform", { ...original, value: platform });
+    const socket = vi.spyOn(await import("./socket-carrier"), "socketCarrier");
+    const path = vi.spyOn(await import("./data-dir"), "socketPathFor");
+    const bundle = vi.spyOn(await import("./carried-server"), "carriedServer");
+    const start = vi.spyOn(
+      (await import("./server-connection")).ServerConnection.prototype,
+      "start",
+    );
+    if (!enabled) vi.stubEnv("SystemRoot", "");
+    await startPackaged();
+    const args = openWindow.mock.calls[0]![0].webPreferences!.additionalArguments!;
+    const startup = args.find((arg) => arg.startsWith(startupSwitch))!;
+    expect(JSON.parse(startup.slice(startupSwitch.length))).toMatchObject({
+      localServer: enabled,
+      platform: enabled ? "linux" : "windows",
+    });
+    for (const action of [path, socket, bundle, menu, installer, start])
+      expect(action).toHaveBeenCalledTimes(Number(enabled));
+    if (!enabled) {
+      expect(app.setAppUserModelId).toHaveBeenCalledBefore(openWindow);
+      expect(app.setDesktopName).not.toHaveBeenCalled();
+      expect(JSON.parse(startup.slice(startupSwitch.length))).not.toHaveProperty("carriedServer");
     }
-  },
-);
+    expect(JSON.parse(startup.slice(startupSwitch.length)).sshMultiplexing).toBe(
+      platform !== "win32",
+    );
+  } finally {
+    Object.defineProperty(process, "platform", original);
+  }
+});
 
 test("MCP confirmation defaults to Cancel, Escape declines and quitting stops sign-in", async () => {
   vi.spyOn(app, "whenReady").mockResolvedValue();

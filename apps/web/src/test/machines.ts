@@ -12,6 +12,7 @@ import type {
   MachineSummary,
   MachineView,
   CheckStep,
+  Reached,
   StepResult,
 } from "../machines/interface";
 import { connectedState, fakeServer, socket } from "./server";
@@ -73,6 +74,7 @@ export function fakeMachines(
     choose: vi.fn((_id: string | null) => {}),
     chosen: vi.fn(async () => "local"),
     describe: vi.fn(async (_id: string) => view),
+    reached: vi.fn(async (_id: string): Promise<Reached | undefined> => undefined),
     check: vi.fn(async (_id: string, step: CheckStep): Promise<StepResult> =>
       step === "port"
         ? {
@@ -107,6 +109,8 @@ export function fakeMachines(
   return {
     part,
     mocks,
+    /** The server behind a connection, once the app asked for it. */
+    fake: (id: string) => servers.get(id)!,
     set(next: MachineSummary[]) {
       list = next;
       for (const [id, fake] of servers) {
