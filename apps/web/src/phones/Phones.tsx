@@ -137,7 +137,7 @@ export function Phones({
               <Row
                 icon={<Smartphone />}
                 title={phone.name}
-                detail={lines(phone, now)}
+                detail={<span className="whitespace-normal">{lines(phone, now)}</span>}
                 end={
                   <Button
                     size="small"

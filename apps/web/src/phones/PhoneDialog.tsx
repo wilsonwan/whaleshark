@@ -119,17 +119,18 @@ function PortForm({ onPort }: { onPort: (port: number) => void }) {
         if (valid) onPort(port);
       }}
     >
-      <label className="flex items-center gap-2 text-muted">
+      <label className="flex min-w-0 items-center gap-2 text-muted">
         SSH runs on another port
-        <Input
-          className="w-20"
-          inputMode="numeric"
-          value={text}
-          aria-invalid={text !== "" && !valid}
-          onChange={(event) => setText(event.target.value)}
-        />
+        <span className="w-20 shrink-0">
+          <Input
+            inputMode="numeric"
+            value={text}
+            aria-invalid={text !== "" && !valid}
+            onChange={(event) => setText(event.target.value)}
+          />
+        </span>
       </label>
-      <Button size="small" type="submit" disabled={!valid}>
+      <Button className="shrink-0" size="small" type="submit" disabled={!valid}>
         Use this port
       </Button>
     </form>

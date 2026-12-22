@@ -9,6 +9,7 @@ export const PairingQr = memo(function PairingQr({
 }) {
   const { size, data } = encode(code.text, { ecc: "M", boostEcc: true, maxVersion: 25, border: 4 });
   const pixels = Math.floor(384 / size) * size;
+  const shown = `min(${pixels}px, 100dvh - 308px)`;
   let path = "";
   for (const [y, row] of data.entries()) {
     for (let x = 0; x < size;) {
@@ -29,6 +30,7 @@ export const PairingQr = memo(function PairingQr({
       height={pixels}
       viewBox={`0 0 ${size} ${size}`}
       shapeRendering="crispEdges"
+      style={{ width: shown, height: shown }}
       className="shrink-0 bg-(--qr-light)"
     >
       <path d={path} fill="var(--qr-dark)" />

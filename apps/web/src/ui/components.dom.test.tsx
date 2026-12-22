@@ -142,6 +142,18 @@ describe("Dialog", () => {
     await user.click(await screen.findByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
+
+  test("starts on closed details, not on a control hidden in them", async () => {
+    setup(
+      <Dialog open title="General">
+        <details>
+          <summary>Details</summary>
+          <Button>Copy</Button>
+        </details>
+      </Dialog>,
+    );
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText("Details")));
+  });
 });
 
 describe("Select", () => {
