@@ -262,7 +262,9 @@ class ComposerDictationTest {
                 "revision" -> fake.piece("xx", revise = true)
                 "edit" -> owner.draft = Draft("edited")
                 "evict" ->
-                    repeat(MOST_DRAFTS) { machine.drafts[DraftKey("desk", "row$it")] = Draft("other") }
+                    repeat(MOST_DRAFTS) {
+                        machine.drafts[DraftKey("desk", "row$it")] = Draft("other")
+                    }
                 "archive" -> fake.archive("s")
                 "remove" -> fake.removeSession("s")
                 "restart" -> fake.restart()
