@@ -3,11 +3,8 @@ import { errorCode } from "@whaleshark/protocol";
 import type { ForgeRepository } from "./forge.ts";
 import { untilAborted } from "./forge-run.ts";
 import { MethodError } from "./method-error.ts";
+import { repositoryKey } from "./repository-key.ts";
 import type { SessionClock } from "./timeline.ts";
-
-export function repositoryKey({ host, owner, name }: ForgeRepository) {
-  return JSON.stringify([host, owner.toLowerCase(), name.toLowerCase()]);
-}
 
 interface Entry {
   repository: string;

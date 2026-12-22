@@ -213,7 +213,7 @@ test("send only selected edit, state and merge fields and confirm the returned s
 });
 
 test("review, resolve and squash refresh both linked directory rows inside the ordinary interval", async () => {
-  const { gh, client, peer, params, script, api } = fresh();
+  const { gh, client, peer, params, script } = fresh();
   const sessions: string[] = [];
   for (let i = 0; i < 2; i++) {
     const session = await startSession(peer, "fake", params.target.project);
@@ -236,6 +236,7 @@ test("review, resolve and squash refresh both linked directory rows inside the o
   });
   await client.call("forge.resolveThread", { ...input, thread: thread.id, resolved: true });
   gh.answer(none, { ...script, [path]: { json: { ...pull, state: "closed", merged_at: date } } });
+  const reads = gh.items().length;
   await client.call("forge.merge", { ...input, ...head, method: "squash" });
   await vi.waitFor(
     () => {
@@ -246,7 +247,7 @@ test("review, resolve and squash refresh both linked directory rows inside the o
     },
     { timeout: 10000 },
   );
-  expect(api().filter((c) => c.args[1] === path)).toHaveLength(2);
+  expect(gh.items()).toHaveLength(reads + 2);
 });
 
 test("invalid or redacted requests cannot start gh, sign-in or destination changes cannot write and no write logs its values", async () => {

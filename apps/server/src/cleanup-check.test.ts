@@ -6,9 +6,10 @@ import { CleanupChecks, type Candidate } from "./cleanup-check.ts";
 import { CleanupWindow } from "./cleanup-window.ts";
 import type { GitOutput, RunGit } from "./git-run.ts";
 import { commitAll, git, write } from "./git-test-support.ts";
+import { LinkStore } from "./link-store.ts";
 import { MethodError } from "./method-error.ts";
 import type { Call } from "./methods.ts";
-import { closed, none, open, prepare, pull } from "./pull-request-test-support.ts";
+import { closed, none, open, prepare, pull, pulls } from "./pull-request-test-support.ts";
 import { SessionStore } from "./session-store.ts";
 import { memoryDatabase, setupHandlers } from "./test-connection.ts";
 import { dataDir, folder, home, root, useSessionServers } from "./test-session-server.ts";
@@ -59,6 +60,7 @@ async function forgeScene() {
     ...answers,
     [open("squash")]: { json: [] },
     [closed("squash")]: { json: [found] },
+    [pulls + "/42"]: { json: found },
     [open("direct")]: { json: [] },
     [closed("direct")]: { json: [] },
   });
@@ -104,7 +106,7 @@ test("only a merged link on the recorded branch and current tip counts, even wit
   const { plan, gh, db, squash, env } = await forgeScene();
   await plan();
   const store = new SessionStore(db);
-  const stored = store.pullRequest(squash.session)!;
+  const stored = store.links.main(squash.session)!;
   const proposed = async () =>
     (await plan()).proposed.some((item) => item.session === squash.session);
   const before = gh.api().length;
@@ -112,12 +114,28 @@ test("only a merged link on the recorded branch and current tip counts, even wit
   expect(await proposed()).toBe(true);
   expect(gh.api()).toHaveLength(before);
   for (const fields of [{ state: "open" as const }, { head: "other" }, { headCommit: base }]) {
-    store.link(squash.session, { ...stored, pullRequest: { ...stored.pullRequest, ...fields } });
+    store.links.savePull(
+      squash.session,
+      { ...stored, pullRequest: { ...stored.pullRequest, ...fields } },
+      "named",
+    );
+    expect(await proposed()).toBe(false);
+  }
+  const { pullRequest } = stored;
+  for (const other of [
+    { ...stored, pullRequest: { ...pullRequest, number: 43, head: "other" } },
+    { ...stored, pullRequest: { ...pullRequest, number: 44 }, details: { fromFork: true } },
+  ]) {
+    store.links.savePull(squash.session, other, "named");
     expect(await proposed()).toBe(false);
   }
   const headCommit = git(env, folder, "rev-parse", "HEAD").trim();
   git(env, folder, "update-ref", "refs/heads/squash", headCommit);
-  store.link(squash.session, { ...stored, pullRequest: { ...stored.pullRequest, headCommit } });
+  store.links.savePull(
+    squash.session,
+    { ...stored, pullRequest: { ...stored.pullRequest, headCommit } },
+    "named",
+  );
   expect(await proposed()).toBe(false);
 });
 
@@ -152,7 +170,7 @@ function checksScene() {
     clock,
     runGit,
     targets: { folder: async () => root, repository: async () => ({ root, gitDir: repository }) },
-    sessions: { pullRequest: () => undefined },
+    sessions: { links: new LinkStore(memoryDatabase()) },
   });
   return { checks, window, record, result, runGit };
 }

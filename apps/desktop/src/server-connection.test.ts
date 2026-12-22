@@ -94,6 +94,7 @@ describe("hello and states", () => {
         "favorites",
         "read-aloud",
         "automation-notifications",
+        "session-links",
         "clientRequests",
         "browserActions",
       ],
