@@ -47,7 +47,7 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import io.github.wilsonwan.whaleshark.theme.rowCorner
 
-private const val STALE_ALPHA = 0.6f
+internal const val STALE_ALPHA = 0.6f
 
 /** A connection as the lists of sessions show it. */
 internal data class HomeSource(

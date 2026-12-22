@@ -22,7 +22,7 @@ enum class NoticeDelivery {
 class NoticeHistory {
     private data class Seen(val id: String, val permissionOnly: Boolean)
 
-    private val last = mutableMapOf<String, Seen>()
+    private val last = mutableMapOf<NoticeSubject, Seen>()
     private var epoch: String? = null
     private var first = true
 
@@ -36,7 +36,7 @@ class NoticeHistory {
             first = true
             epoch = directory.cursor?.epoch
         }
-        last.keys.removeAll { directory.session(it) == null }
+        last.keys.removeAll { it !in directory }
     }
 
     /**
@@ -58,7 +58,7 @@ class NoticeHistory {
         val seen = mutableSetOf<String>()
         last.values.mapTo(seen) { it.id }
         fun take(n: SessionNotice, standing: Boolean) {
-            val previous = last[n.session]
+            val previous = last[n.subject]
             val retry =
                 grant &&
                     standing &&
@@ -74,17 +74,14 @@ class NoticeHistory {
                 }
             if (!standing) live.add(n)
             val missing = deliver(n, mode)
-            if (
-                directory.session(n.session) != null &&
-                    (n.session in last || last.size < MAX_ENTITIES)
-            )
-                last[n.session] = Seen(n.id, missing)
+            if (n.subject in directory && (n.subject in last || last.size < MAX_ENTITIES))
+                last[n.subject] = Seen(n.id, missing)
         }
         val standing = reply?.notifications.orEmpty()
-        val through = mutableMapOf<String, Int>()
+        val through = mutableMapOf<NoticeSubject, Int>()
         for (n in standing) {
             val overlap = events.indexOfLast { it.epoch == current && it.notification.id == n.id }
-            through[n.session] =
+            through[n.subject] =
                 when {
                     overlap >= 0 -> overlap
                     freshStream || n.id in seen -> -1
@@ -96,7 +93,7 @@ class NoticeHistory {
         for ((index, event) in events.withIndex()) {
             if (event.epoch != current) continue
             val n = event.notification
-            if (index <= (through[n.session] ?: -1)) continue
+            if (index <= (through[n.subject] ?: -1)) continue
             take(n, false)
         }
         return live

@@ -1,6 +1,7 @@
 import {
   agentIdSchema,
   errorCode,
+  maxAgentTextLength,
   maxBaseNameBytes,
   maxModelIdLength,
   maxNoticeLength,
@@ -141,12 +142,20 @@ function describe(time: Schedule["trigger"]["time"]) {
   );
 }
 
-function recipient(target: Schedule["target"], caller: string) {
+function agentName(server: Conversation, agent: string) {
+  try {
+    return cutString(server.adapter(agent).name, maxAgentTextLength);
+  } catch {
+    return agent;
+  }
+}
+
+function recipient(server: Conversation, target: Schedule["target"], caller: string) {
   if (target.kind === "self")
     return target.session === caller ? "this session" : "another session in this project";
   return (
     "a new " +
-    target.agent +
+    agentName(server, target.agent) +
     " session in this project" +
     (target.worktree ? " in a new worktree" : "")
   );
@@ -188,6 +197,7 @@ function whenWords(schedule: Pick<Schedule, "trigger" | "enabled" | "nextDueAt">
 }
 
 async function askPerson(
+  server: Conversation,
   { sessions, session, signal }: Pick<ToolCall<never>, "sessions" | "session" | "signal">,
   question: {
     tool: string;
@@ -202,7 +212,7 @@ async function askPerson(
   const input = [
     ...(newName === undefined ? [] : [`New name: ${newName}`]),
     `When: ${whenWords(schedule)}`,
-    `Where: ${recipient(schedule.target, session)}`,
+    `Where: ${recipient(server, schedule.target, session)}`,
     ...(check ? [`Script that runs first, on this computer:\n${check.script}`] : []),
     `Message to the agent:\n${schedule.prompt}`,
   ].join("\n\n");
@@ -264,7 +274,7 @@ function notice(
   sessions.addNotice(
     caller,
     clean(
-      `${action} the automation "${schedule.name}": ${describe(schedule.trigger.time)}, ${recipient(schedule.target, caller)}.`,
+      `${action} the automation "${schedule.name}": ${describe(schedule.trigger.time)}, ${recipient(server, schedule.target, caller)}.`,
       maxNoticeLength,
     ),
   );
@@ -296,6 +306,7 @@ async function allowed(
   const clean = cleaner(server, caller, schedule);
   checkValues(server, caller, [schedule.check?.script]);
   await askPerson(
+    server,
     { sessions, session: caller, signal },
     {
       tool: action.tool,
@@ -358,6 +369,7 @@ export const scheduleTools = [
         async () => {
           if (!mustAsk(server, caller, !!input.check)) return;
           await askPerson(
+            server,
             { sessions, session: caller, signal },
             {
               tool: "schedule_create",
@@ -416,6 +428,7 @@ export const scheduleTools = [
           const scrubbed = cleaner(server, caller, current);
           checkValues(server, caller, [script]);
           await askPerson(
+            server,
             { sessions, session: caller, signal },
             {
               tool: "schedule_update",
@@ -459,7 +472,7 @@ export const scheduleTools = [
             madeByThisSession: createdBy.kind === "agent" && createdBy.session === caller,
             enabled,
             trigger: clean(describe(schedule.trigger.time), 300),
-            target: clean(recipient(schedule.target, caller), 300),
+            target: clean(recipient(server, schedule.target, caller), 300),
             nextDueAt,
             lastRun,
           };

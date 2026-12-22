@@ -36,6 +36,7 @@ import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.ForgeTab
 import io.github.wilsonwan.whaleshark.protocol.LinkedKind
+import io.github.wilsonwan.whaleshark.protocol.NoticeSubject
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.MainScope
 
@@ -89,7 +90,12 @@ private const val BAR_IN = 150
 private const val BAR_OUT = 100
 private const val SETTINGS = "page/settings"
 private const val IN_SETTINGS = "settings/"
+private const val IN_AUTOMATIONS = "automation/"
 private const val NOTIFICATION_SETUP = "notification-setup"
+
+private fun String.automationMachine() = substringBeforeLast('/')
+
+private fun String.automationId() = substringAfterLast('/')
 
 /** The pages about one connection, which close when it is gone. */
 private val connectionPages = setOf("connection", "edit", "server", "help")
@@ -111,6 +117,9 @@ internal fun ShellScreen(shell: Shell) {
     var composing by rememberSaveable { mutableStateOf(false) }
     var composingOn by rememberSaveable { mutableStateOf<String?>(null) }
     var refusal by rememberSaveable { mutableStateOf<Refusal?>(null) }
+    var automation by rememberSaveable { mutableStateOf<String?>(null) }
+    var fromAutomation by rememberSaveable { mutableStateOf(false) }
+    var failedRun by rememberSaveable { mutableStateOf(false) }
     val homeView = rememberHomeView()
     val sheet = rememberSideSheet()
     val watch = activity?.watch
@@ -129,14 +138,22 @@ internal fun ShellScreen(shell: Shell) {
             ?: machines?.firstOrNull()
     val source = currentMachine?.sessions
     fun bare() = over == null && place == Place.SESSIONS && pages.isEmpty() && !composing
-    val uncovered =
+    val seen =
         window.isWindowFocused &&
             foreground == Lifecycle.State.RESUMED &&
             activity?.covers == 0 &&
-            source?.visuals?.full == null &&
-            bare()
+            source?.visuals?.full == null
+    val uncovered = seen && bare()
+    val shownAutomation = automation?.takeIf {
+        seen && place == Place.AUTOMATIONS && pages.isEmpty()
+    }
     val screen =
-        if (uncovered && currentMachine != null)
+        if (shownAutomation != null)
+            NoticeDestination(
+                shownAutomation.automationMachine(),
+                NoticeSubject(shownAutomation.automationId(), automation = true),
+            )
+        else if (uncovered && currentMachine != null)
             session?.let { NoticeDestination(currentMachine.entry.id, it) }
         else null
     DisposableEffect(watch, screen) {
@@ -162,6 +179,7 @@ internal fun ShellScreen(shell: Shell) {
     }
     fun openSession(machine: Machine, id: String) {
         leaveLinks()
+        fromAutomation = false
         pending = null
         over = null
         composing = false
@@ -187,6 +205,7 @@ internal fun ShellScreen(shell: Shell) {
         pending = null
         if (next == place && next == Place.SESSIONS && pages.isEmpty()) homeView.toTop()
         leaveLinks()
+        fromAutomation = false
         pages = emptyList()
         composing = false
         place = next
@@ -215,10 +234,19 @@ internal fun ShellScreen(shell: Shell) {
             if (!watch.opening.compareAndSet(request, null)) return@LaunchedEffect
             val target = request.target
             val machine = all.find { it.entry.id == target?.machine }
+            if (machine != null && target?.subject?.automation == true) {
+                currentMachine?.sessions?.visuals?.closeFull()
+                show()
+                sheet.open = false
+                automation = "${machine.entry.id}/${target.id}"
+                failedRun = true
+                place = Place.AUTOMATIONS
+                return@LaunchedEffect
+            }
             machine?.sessions?.visuals?.closeFull()
             selected = machine?.entry?.id
             session = null
-            pending = target?.session.takeIf { machine != null }
+            pending = target?.id.takeIf { machine != null }
             over = null
             composing = false
             pages = emptyList()
@@ -298,12 +326,16 @@ internal fun ShellScreen(shell: Shell) {
                     place = Place.SESSIONS
                 }
             place == Place.FORGE && subjectMachine?.sessions?.forge?.back() == true -> Unit
+            place == Place.AUTOMATIONS && automation != null -> automation = null
             place != Place.SESSIONS -> {
                 visited?.links?.visiting = false
                 place = Place.SESSIONS
             }
             over != null -> over = null
-            session != null -> session = null
+            session != null -> {
+                session = null
+                if (fromAutomation) go(Place.AUTOMATIONS)
+            }
             else -> archived?.sessions?.archives?.close()
         }
     }
@@ -451,6 +483,7 @@ internal fun ShellScreen(shell: Shell) {
                                     archived?.sessions?.archives?.close()
                                 }
                                 Place.FORGE -> about?.sessions?.forge?.close()
+                                Place.AUTOMATIONS -> automation = null
                                 else -> Unit
                             }
                         go(next)
@@ -532,6 +565,11 @@ internal fun ShellScreen(shell: Shell) {
                         }
                     val latestStarter = rememberUpdatedState(starter)
                     val gettingStarted by rememberUpdatedState(showsGettingStarted(all))
+                    val refreshAll =
+                        Refresh(homeRefresh.going) {
+                            homeRefresh.start(all) { connect(it.entry) }
+                        }
+                    var creating by remember { mutableStateOf<AutomationStart?>(null) }
                     val home: @Composable (Frame) -> Unit = { homeFrame ->
                         val showing = archived
                         if (gettingStarted)
@@ -605,10 +643,7 @@ internal fun ShellScreen(shell: Shell) {
                                         if (wide && opened != null && starter != null)
                                             ({ starter.toggle(true) })
                                         else null,
-                                    refresh =
-                                        Refresh(homeRefresh.going) {
-                                            homeRefresh.start(all) { connect(it.entry) }
-                                        },
+                                    refresh = refreshAll,
                                 ),
                                 opening = pending != null,
                                 notice = {
@@ -623,6 +658,73 @@ internal fun ShellScreen(shell: Shell) {
                                         }
                                 },
                             )
+                        }
+                    }
+                    val automationPage: @Composable (String) -> Unit = { shown ->
+                        val owner = sources.find { it.id == shown.automationMachine() }
+                        if (owner == null)
+                            Page(null, back.takeIf { !wide }) {
+                                Quiet(
+                                    LineIcons.calendarClock,
+                                    AUTOMATION_REMOVED,
+                                    Modifier.weight(1f),
+                                )
+                            }
+                        else
+                            key(owner.sessions, shown) {
+                                AutomationPage(
+                                    owner,
+                                    shown.automationId(),
+                                    all.size > 1,
+                                    failedRun,
+                                    back.takeIf { !wide },
+                                    { if (automation == shown) automation = null },
+                                ) { id ->
+                                    all.find { it.entry.id == owner.id }
+                                        ?.let {
+                                            openSession(it, id)
+                                            fromAutomation = true
+                                        }
+                                }
+                            }
+                    }
+                    val automations: @Composable (Frame, (@Composable () -> Unit)?) -> Unit =
+                        { itsFrame, side ->
+                            val shown = automation
+                            val list: @Composable () -> Unit = {
+                                AutomationsScreen(
+                                    itsFrame,
+                                    sources,
+                                    shown.takeIf { itsFrame.wide },
+                                    refreshAll,
+                                    { connection, id ->
+                                        failedRun = false
+                                        automation = "$connection/$id"
+                                    },
+                                ) {
+                                    creating = it
+                                }
+                            }
+                            Panes(
+                                itsFrame.listWidth,
+                                list,
+                                side
+                                    ?: shown
+                                        ?.takeIf { itsFrame.wide }
+                                        ?.let { ({ automationPage(it) }) },
+                            ) {
+                                Page(null, null) {
+                                    Quiet(
+                                        LineIcons.calendarClock,
+                                        "Choose an automation",
+                                        Modifier.fillMaxHeight(),
+                                    )
+                                }
+                            }
+                        }
+                    creating?.let { start ->
+                        CreateWithAgent(start, sources, { creating = null }) { id ->
+                            all.find { it.entry.id == id }?.let(::compose)
                         }
                     }
                     val inSettings = pages.firstOrNull() == "settings"
@@ -678,7 +780,12 @@ internal fun ShellScreen(shell: Shell) {
                                     ?.let { "session/$selected/$it" },
                                 over,
                             ) +
-                            listOfNotNull("$place".takeIf { place != Place.SESSIONS }) +
+                            listOfNotNull(
+                                "$place".takeIf { place != Place.SESSIONS },
+                                automation
+                                    ?.takeIf { !wide && place == Place.AUTOMATIONS }
+                                    ?.let { "$IN_AUTOMATIONS$it" },
+                            ) +
                             if (beside) emptyList()
                             else
                                 pages.mapIndexed { index, it ->
@@ -973,8 +1080,17 @@ internal fun ShellScreen(shell: Shell) {
                                                                     side,
                                                                 )
                                                         }
-                                                        route == "${Place.AUTOMATIONS}" ||
-                                                            route == "${Place.BOTS}" ->
+                                                        route == "${Place.AUTOMATIONS}" ->
+                                                            automations(routeFrame, side)
+                                                        route.startsWith(IN_AUTOMATIONS) ->
+                                                            automationPage(
+                                                                remember(route) {
+                                                                    route.removePrefix(
+                                                                        IN_AUTOMATIONS
+                                                                    )
+                                                                }
+                                                            )
+                                                        route == "${Place.BOTS}" ->
                                                             ComingSoon(
                                                                 routeFrame,
                                                                 side,

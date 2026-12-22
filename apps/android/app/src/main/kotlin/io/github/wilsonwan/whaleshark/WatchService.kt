@@ -162,7 +162,13 @@ internal class WatchOwner(
         val feed =
             NoticeFeed(own, stream, ::refresh, elapsed) { n, mode ->
                 val directory = stream.directory.snapshot.value
-                notices.show(id, connection.name, directory, n, mode, onScreen)
+                val book = checkNotNull(machine.sessions).automations
+                val name = book.name(n.subject.id)
+                if (n.subject.automation && name == null)
+                    own.launch {
+                        book.learnName(n.subject.id)?.let { notices.named(id, n.subject.id, it) }
+                    }
+                notices.show(id, connection.name, directory, n, mode, onScreen, name)
             }
 
         fun observe() {
