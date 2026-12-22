@@ -264,9 +264,17 @@ val hiddenCharacterRule =
             }
         }
 
+val visualStyle =
+    providers
+        .fileContents(
+            rootProject.layout.projectDirectory.file("../../packages/protocol/src/visual-style.ts")
+        )
+        .asText
+
 tasks.withType<Test>().configureEach {
     maxParallelForks = 2
     inputs.files(robolectricAndroidAll)
+    systemProperty("whaleshark.visualStyle", visualStyle.get())
     systemProperty("whaleshark.hiddenCharacterRule", hiddenCharacterRule.get())
     inputs
         .files(

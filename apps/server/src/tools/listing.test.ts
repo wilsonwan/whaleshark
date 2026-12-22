@@ -44,7 +44,7 @@ test("the first connection fixes the listing choice even after it closes", async
   const { connect, h } = await fixture();
   const { client, access, tools } = await connect(h.caller, false);
   const core = await tools.names();
-  expect(core).toEqual(["find_tools", "show_message", "keep_working"]);
+  expect(core).toEqual(["find_tools", "show_message", "keep_working", "show_page"]);
   expect(() => access.listToolsOnce!()).toThrow(/already/i);
   expect(await tools.names()).toEqual(core);
   await client.close();

@@ -102,7 +102,7 @@ internal fun Conversation(
     agent: String,
     connected: Boolean,
     epoch: String?,
-    openPage: (ItemContent.Page) -> Unit,
+    visuals: Visuals?,
     machine: MachineSessions,
     showLoading: Boolean,
     reopen: () -> Unit,
@@ -193,7 +193,7 @@ internal fun Conversation(
                     uncovered() &&
                         lifecycle.value == Lifecycle.State.RESUMED &&
                         latest &&
-                        machine.page == null
+                        visuals?.full == null
                 }
             onDispose(hide)
         }
@@ -264,6 +264,13 @@ internal fun Conversation(
     if (state.current && rows.isEmpty() && !works)
         Quiet(LineIcons.messagesSquare, "No messages yet.")
     val open = remember { { key: String -> opened = key } }
+    fun keep(key: String, grown: Float) {
+        val first = list.layoutInfo.visibleItemsInfo.firstOrNull()
+        if (near && !page.snapshot.detached) list.requestScrollToItem(counted(page))
+        else if (first?.key == key && list.firstVisibleItemScrollOffset > 0)
+            list.dispatchRawDelta(grown)
+    }
+    ShowVisuals(visuals)
     Box(Modifier.fillMaxSize()) {
         MessageText {
             LazyColumn(
@@ -286,7 +293,8 @@ internal fun Conversation(
                             row,
                             agent,
                             cache,
-                            openPage,
+                            visuals,
+                            { grown -> keep(row.key, grown) },
                             open,
                             book?.own,
                             { machine.links.visit(store.session, it) },

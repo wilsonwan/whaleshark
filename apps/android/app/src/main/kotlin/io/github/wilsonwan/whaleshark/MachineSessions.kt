@@ -103,7 +103,8 @@ internal class MachineSessions(
     val timeline = opened.asStateFlow()
     private val retryStore = MutableStateFlow<TimelineStore?>(null)
 
-    var page by mutableStateOf<PageViewer?>(null)
+    /** The visuals of the open conversation. */
+    var visuals by mutableStateOf<Visuals?>(null)
         private set
 
     /** The selected session, once it went away with its removed project. */
@@ -111,17 +112,9 @@ internal class MachineSessions(
 
     private var selectedProject: Pair<String, String>? = null
 
-    fun openPage(store: TimelineStore, id: String, title: String) {
-        if (opened.value !== store || selected.value != store.session) return
-        if (page == null) store.setViewingPage(true)
-        page?.release()
-        page = PageViewer(this, store, id, title).also { it.observe() }
-    }
-
-    fun closePage() {
-        page?.store?.setViewingPage(false)
-        page?.release()
-        page = null
+    private fun showVisuals(store: TimelineStore?) {
+        visuals?.close()
+        visuals = store?.let { Visuals(this, it) }
     }
 
     fun pendingRequest(id: String, epoch: String) =
@@ -172,9 +165,12 @@ internal class MachineSessions(
                         selectedProject = null
                     }
                 newSession.updateDirectory(snapshot)
-                page?.let {
-                    if (row == null || it.store.session != id || it.epoch != epoch) closePage()
-                    else it.observe()
+                visuals?.let {
+                    when {
+                        row == null || it.store.session != id -> showVisuals(null)
+                        it.epoch != epoch -> showVisuals(it.store)
+                        else -> it.observe()
+                    }
                 }
                 val controls =
                     if (id != null && row != null && epoch != null) composerFor(id, epoch) else null
@@ -206,7 +202,7 @@ internal class MachineSessions(
         scope.launch {
             timeline.collectLatest { store ->
                 store?.snapshot?.collect {
-                    page?.observe()
+                    visuals?.observe()
                     composers[store.session]?.request?.checkTimeline()
                 }
             }
@@ -225,11 +221,12 @@ internal class MachineSessions(
                 val store = opened.value
                 if (store?.session == id && (store == null || retry !== store)) return@collect
                 retryStore.compareAndSet(retry, null)
-                closePage()
+                showVisuals(null)
                 opened.value = null
                 store?.close()
                 opened.value =
                     if (id != null && directory.session(id) != null) actions.open(id) else null
+                showVisuals(opened.value)
             }
         }
     }
@@ -240,7 +237,7 @@ internal class MachineSessions(
         drafts.forge.retire(link, removed = true)
         dictation.shutdown()
         setups.leave()
-        closePage()
+        showVisuals(null)
         scope.cancel()
     }
 }
