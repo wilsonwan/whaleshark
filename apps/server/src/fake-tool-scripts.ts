@@ -407,6 +407,15 @@ export const toolScripts: Record<string, ToolScript> = {
     await player.emit(done);
   },
 
+  async "tools-forge-unlink"(player, tools) {
+    await tools.call("find_tools", { query: "pull_request_unlink issue_link issue_unlink" });
+    await tools.call("issue_link", { number: 42 });
+    await tools.call("issue_link", { url: "https://github.com/acme/widget/issues/7" });
+    await tools.call("pull_request_unlink", { url: "https://github.com/acme/widget/pull/42" });
+    await tools.call("pull_request_unlink", { number: 42 });
+    await player.emit(done);
+  },
+
   async "tools-forge-create"(player, tools) {
     await tools.call("find_tools", { query: "pull_request_create" });
     await tools.call("pull_request_create", { title: "  Publish ", body: "", draft: true });

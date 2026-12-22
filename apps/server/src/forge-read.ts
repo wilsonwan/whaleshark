@@ -2,10 +2,11 @@ import { errorCode, type GitTarget, type ParsedParams, type Result } from "@whal
 import { stat } from "node:fs/promises";
 import { refCommit } from "./git-write.ts";
 import type { DatabaseSync } from "node:sqlite";
-import { ForgeCursors, repositoryKey } from "./forge-cache.ts";
+import { ForgeCursors } from "./forge-cache.ts";
 import type { ForgePage, ForgeRepository, Forges, UnlinkedPull } from "./forge.ts";
 import { startText } from "./forge-start.ts";
 import { MethodError } from "./method-error.ts";
+import { repositoryKey } from "./repository-key.ts";
 
 export type ForgeDestination = {
   repository: Result<"forge.issue">["repository"];

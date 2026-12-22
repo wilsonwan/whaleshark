@@ -83,6 +83,7 @@ describe("client connection", () => {
           "favorites",
           "read-aloud",
           "automation-notifications",
+          "session-links",
         ],
         app: { name: "test-client", version: "1.2.3" },
       },

@@ -1,8 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { PullRequestWatch } from "@whaleshark/protocol";
-import type { Check, PullRequest } from "./forge.ts";
-import { repositoryKey } from "./forge-cache.ts";
-import type { StoredPullRequest } from "./session-store.ts";
+import type { Check, PullDetails, PullRequest } from "./forge.ts";
 
 export interface Cursor {
   at: number;
@@ -27,6 +25,7 @@ export type Failure = Pick<Check, "name" | "run" | "job"> & {
 };
 export interface Reading {
   pull: PullRequest;
+  details?: PullDetails;
   checks: (Check & { id: string; at: number })[];
   comments: Comment[];
   more: boolean;
@@ -53,13 +52,6 @@ export interface Watch {
   account?: string;
 }
 
-export function sameLink(a: StoredPullRequest, b: StoredPullRequest) {
-  return (
-    a.forge === b.forge &&
-    repositoryKey(a.repository) === repositoryKey(b.repository) &&
-    a.pullRequest.number === b.pullRequest.number
-  );
-}
 export function summary(w: Watch) {
   return {
     state: w.stopped ? "stopped" : w.pause ? "paused" : "on",
@@ -79,24 +71,38 @@ export function full(w?: Watch): PullRequestWatch | null {
       }
     : null;
 }
-export function getWatch(db: DatabaseSync, id: string): Watch | undefined {
-  const row = db.prepare("SELECT data FROM pull_request_watches WHERE session=?").get(id);
+export function getWatch(db: DatabaseSync, link: number): Watch | undefined {
+  const row = db.prepare("SELECT data FROM pull_request_watches WHERE link=?").get(link);
   return row ? (JSON.parse(String(row.data)) as Watch) : undefined;
 }
-export function saveWatch(db: DatabaseSync, id: string, w?: Watch) {
-  if (!w) db.prepare("DELETE FROM pull_request_watches WHERE session=?").run(id);
+export function saveWatch(db: DatabaseSync, link: number, w?: Watch) {
+  if (!w) db.prepare("DELETE FROM pull_request_watches WHERE link=?").run(link);
   else
-    db.prepare(
-      "INSERT OR REPLACE INTO pull_request_watches(session,data,summary) VALUES(?,?,?)",
-    ).run(id, JSON.stringify(w), JSON.stringify(summary(w)));
+    db.prepare("INSERT OR REPLACE INTO pull_request_watches(link,data,summary) VALUES(?,?,?)").run(
+      link,
+      JSON.stringify(w),
+      JSON.stringify(summary(w)),
+    );
+}
+const watchesOf =
+  "SELECT w.link, l.session_id AS session, w.data FROM pull_request_watches w JOIN session_pull_requests l ON l.id = w.link WHERE json_extract(w.summary,'$.state') <> 'stopped'";
+function storedWatches(rows: Record<string, unknown>[]) {
+  return rows.map((row) => ({
+    link: Number(row.link),
+    session: String(row.session),
+    watch: JSON.parse(String(row.data)) as Watch,
+  }));
 }
 export function activeWatches(db: DatabaseSync) {
-  return db
-    .prepare(
-      "SELECT session,data FROM pull_request_watches WHERE json_extract(summary,'$.state') <> 'stopped'",
-    )
-    .all()
-    .map((row) => ({ session: String(row.session), watch: JSON.parse(String(row.data)) as Watch }));
+  return storedWatches(db.prepare(watchesOf).all());
+}
+export function sessionWatches(db: DatabaseSync, session: string) {
+  return storedWatches(db.prepare(watchesOf + " AND l.session_id = ?").all(session));
+}
+export function clearWatches(db: DatabaseSync, session: string) {
+  db.prepare(
+    "DELETE FROM pull_request_watches WHERE link IN (SELECT id FROM session_pull_requests WHERE session_id = ?)",
+  ).run(session);
 }
 export function outstanding(w: Watch) {
   return w.last?.turn !== undefined || w.last?.entry !== undefined;

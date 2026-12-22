@@ -395,7 +395,9 @@ const listedSession = (
   seq: number,
   id: string,
   state: string,
-  fields: Partial<Record<keyof typeof listFields | "worktree" | "pullRequest" | "parent", unknown>>,
+  fields: Partial<
+    Record<keyof typeof listFields | "worktree" | "pullRequest" | "links" | "parent", unknown>
+  >,
   title = "",
 ) => ({
   ...session(seq, id, state, 1765451100000),
@@ -676,6 +678,7 @@ const directoryChanged = [
             pending: 1,
             watch: { state: "on", wakes: 1 },
           },
+          links: { pulls: 3, issues: 1, state: "attention" },
         },
         "Fix the build",
       ),
@@ -2584,7 +2587,7 @@ const timelineChanged = [
         kind: "user",
         automatic: "watch",
         automaticId: "12",
-        text: "Pull request #12 needs attention (watching is on; wake 1 of 5).",
+        text: "Pull request #12 in acme/widget needs attention (watching is on; wake 1 of 5).",
       },
     ],
   },
@@ -3751,6 +3754,128 @@ const pullPublish = {
   ],
 };
 
+const linkRepository = { forge: "github", host: "github.com", owner: "acme", name: "widget" };
+const pullLink = {
+  repository: linkRepository,
+  number: 42,
+  url: "https://github.com/acme/widget/pull/42",
+  title: "Fix login",
+  linkedBy: "branch",
+  linkedAt: 1765451100000,
+  checkedAt: 1765451200000,
+  state: "open",
+  head: "topic",
+  base: "main",
+  urgency: "attention",
+  checks: { summary: "passed", counts: { passed: 3, failed: 0, pending: 0, skipped: 1 } },
+  conflict: false,
+  review: "changes-requested",
+  reviewRequested: false,
+  ready: false,
+  stack: { id: "7", position: 1, size: 2 },
+  watch: activeWatch,
+  main: true,
+};
+const upperLink = {
+  ...pullLink,
+  number: 43,
+  url: "https://github.com/acme/widget/pull/43",
+  title: "Show the login error",
+  linkedBy: "stack",
+  state: "draft",
+  head: "topic-errors",
+  base: "topic",
+  urgency: "running",
+  checks: { summary: "pending", counts: { passed: 1, failed: 0, pending: 2, skipped: 0 } },
+  conflict: null,
+  review: "required",
+  stack: { id: "7", position: 2, size: 2 },
+  watch: null,
+  main: false,
+};
+const mergedLink = {
+  ...pullLink,
+  number: 12,
+  url: null,
+  title: "Name the cookie",
+  linkedBy: "person",
+  state: "merged",
+  head: "cookie",
+  urgency: "done",
+  conflict: null,
+  review: null,
+  stack: null,
+  watch: null,
+  main: false,
+};
+const issueLink = {
+  repository: linkRepository,
+  number: 41,
+  url: "https://github.com/acme/widget/issues/41",
+  title: "Login expires",
+  linkedBy: "started",
+  linkedAt: 1765451100000,
+  checkedAt: 1765451200000,
+  state: "open",
+};
+const sessionLinks = {
+  pulls: [pullLink, upperLink, mergedLink],
+  issues: [issueLink],
+  stacks: [{ id: "7", repository: linkRepository, base: "main", size: 2, pulls: [42, 43] }],
+};
+const noLinks = { pulls: [], issues: [], stacks: [] };
+const linkExamples = {
+  "links.list": { params: [{ session: sessionId }], result: [sessionLinks, noLinks] },
+  "links.refresh": {
+    params: [{ session: sessionId }, { session: sessionId, force: true }],
+    result: [
+      { ...sessionLinks, problems: [] },
+      {
+        ...sessionLinks,
+        problems: [
+          {
+            kind: "pullRequest",
+            repository: linkRepository,
+            number: 12,
+            code: "not-found",
+            message: "GitHub has no such item.",
+          },
+        ],
+      },
+    ],
+  },
+  "links.get": {
+    params: [{ session: sessionId, repository: linkRepository, number: 42 }],
+    result: [
+      {
+        link: pullLink,
+        pullRequest: { ...linkedPull, linkedBy: "branch", state: "open" },
+      },
+    ],
+  },
+  "links.add": {
+    params: [
+      { session: sessionId, number: 41 },
+      { session: sessionId, number: 42, repository: linkRepository },
+      { session: sessionId, url: "https://github.com/acme/widget/pull/42" },
+    ],
+    result: [
+      {
+        added: { kind: "issue", repository: linkRepository, number: 41 },
+        links: { ...noLinks, issues: [issueLink] },
+      },
+      {
+        added: { kind: "pullRequest", repository: linkRepository, number: 42 },
+        links: sessionLinks,
+      },
+    ],
+  },
+  "links.remove": {
+    params: [{ session: sessionId, kind: "issue", repository: linkRepository, number: 41 }],
+    result: [{ links: { ...sessionLinks, issues: [] } }],
+  },
+};
+
 const forgeAccount = {
   params: [{ forge: "github" }, { forge: "github", refresh: true }],
   result: [
@@ -4441,6 +4566,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("pullRequests.refresh", 1820, pullRefresh.params),
     ...requests("pullRequests.generate", 1840, pullGenerate.params),
     ...requests("pullRequests.publish", 1830, pullPublish.params),
+    ...Object.entries(linkExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 9200 + index * 10, examples.params),
+    ),
     ...requests("forge.account", 1700, forgeAccount.params),
     ...Object.entries(forgeExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 1900 + index * 10, examples.params),
@@ -4578,6 +4706,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       "A title and description are already being written for this session.",
     ),
     ...replies(1830, pullPublish.result),
+    ...Object.values(linkExamples).flatMap(({ result }, index) =>
+      replies(9200 + index * 10, result),
+    ),
     refusal(
       1831,
       "same_branch",
@@ -5560,6 +5691,7 @@ export const methodExamples: Record<
   "pullRequests.refresh": pullRefresh,
   "pullRequests.generate": pullGenerate,
   "pullRequests.publish": pullPublish,
+  ...linkExamples,
   "forge.account": forgeAccount,
   ...forgeExamples,
   "files.list": filesList,

@@ -136,7 +136,7 @@ test("the comparison uses the merge base, first user text alone and newest commi
   expect(args).not.toContain("fetch");
   expect(run("for-each-ref")).toBe(before);
   expect(gh.calls()).toEqual([]);
-  expect(store.pullRequest(session)).toBeUndefined();
+  expect(store.links.main(session)).toBeUndefined();
   expect(logs.join("\n")).not.toMatch(/private-|Proposed title|topic/);
 });
 

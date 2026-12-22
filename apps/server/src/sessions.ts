@@ -101,7 +101,6 @@ import {
   type SessionRecord,
   type SessionWorktree,
   type StoredItem,
-  type StoredPullRequest,
   type Unread,
 } from "./session-store.ts";
 import { cutString, fitContent } from "./item-size.ts";
@@ -147,7 +146,17 @@ import {
 import { UsageHistory, type UsageTurn } from "./usage/history.ts";
 import { cancelledText, needsTurnText, stoppingText, turnStoppedText } from "./tools/calls.ts";
 import { releasing } from "./tools/releasing.ts";
-import { getWatch, saveWatch, summary as watchSummary, type Watch } from "./watch-state.ts";
+import {
+  clearWatches,
+  getWatch,
+  saveWatch,
+  sessionWatches,
+  stop as stopWatch,
+  updateHead,
+  type Watch,
+} from "./watch-state.ts";
+import { isOpen, type Checkout, type LinkKey, type LinkKind } from "./link-state.ts";
+import { type LinkMode, type NewIssueLink, type NewPullLink } from "./link-store.ts";
 import { WorktreePresence, worktreeMissing, worktreeRemoved } from "./worktree-presence.ts";
 
 /** The most sessions that are not archived the production server holds. */
@@ -950,6 +959,7 @@ export class Sessions implements ToolSessions {
     this.#options.log(
       `Started the session ${record.id} in the project ${record.project} with the agent ${record.agent}`,
     );
+    if (params.from) this.onStartedFrom?.(record.id);
     return { session: session(record, undefined, 0) };
   }
 
@@ -1595,13 +1605,12 @@ export class Sessions implements ToolSessions {
       : { archivedAt: null, archiveGroup: null };
     const publish = inTransaction(this.#options.db, () => {
       for (const live of affected) this.#store.updateSession({ ...live.record, ...change });
-      if (archived) for (const live of affected) saveWatch(this.#options.db, live.record.id);
+      if (archived) for (const live of affected) clearWatches(this.#options.db, live.record.id);
       if (archived) for (const live of affected) this.#options.archiveJobs?.(live.record.id);
       if (archived) return this.#schedules?.archive(affected.map((live) => live.record.id));
     });
     publish?.();
     for (const live of affected) {
-      const watch = live.record.pullRequest?.watch;
       live.record = { ...live.record, ...change };
       this.#put(live);
       if (!archived) {
@@ -1609,7 +1618,7 @@ export class Sessions implements ToolSessions {
         continue;
       }
       const { id } = live.record;
-      this.onWatchChange?.(id, !!watch && watch.state !== "stopped");
+      this.onArchived?.(id);
       this.#options.archived?.(id);
       this.#sessions.delete(id);
       this.#holdArchived(live);
@@ -4430,26 +4439,32 @@ export class Sessions implements ToolSessions {
   }
 
   pullRequest(session: string) {
-    return this.#store.pullRequest(session);
+    return this.#store.links.main(session);
   }
 
-  onWatchChange?: (id: string, archived?: boolean) => void;
-  onWatchLink?: (id: string, link: StoredPullRequest) => () => void;
+  get links() {
+    return this.#store.links;
+  }
+
+  onArchived?: (id: string) => void;
+  /** Told after a commit, with the links whose watch the change ended. */
+  onPullsSaved?: (session: string, links: number[], ended: number[]) => void;
+  onPullRemoved?: (link: number) => void;
+  onStartedFrom?: (session: string) => void;
+
   #resetWatch(live: Live) {
-    if (!live.record.pullRequest?.watch) return;
-    const w = getWatch(this.#options.db, live.record.id);
-    if (w && !w.stopped && w.wakes) {
-      w.wakes = 0;
-      saveWatch(this.#options.db, live.record.id, w);
-    }
+    if (!live.record.links?.pulls) return;
+    const { db } = this.#options;
+    for (const { link, watch } of sessionWatches(db, live.record.id))
+      if (watch.wakes) saveWatch(db, link, { ...watch, wakes: 0 });
   }
   #releaseWatch(live: Live, key: string | number, turn?: number) {
-    if (!live.record.pullRequest?.watch) return;
-    const w = getWatch(this.#options.db, live.record.id);
-    if (w?.last && (w.last.entry === key || w.last.turn === key)) {
-      w.last.entry = undefined;
-      w.last.turn = turn;
-      saveWatch(this.#options.db, live.record.id, w);
+    if (!live.record.links?.pulls) return;
+    const { db } = this.#options;
+    for (const { link, watch } of sessionWatches(db, live.record.id)) {
+      const { last } = watch;
+      if (last && (last.entry === key || last.turn === key))
+        saveWatch(db, link, { ...watch, last: { ...last, entry: undefined, turn } });
     }
   }
   watchReady(id: string) {
@@ -4464,32 +4479,71 @@ export class Sessions implements ToolSessions {
       delivery.check,
     );
   }
-  publishWatch(id: string) {
+  publishLinks(id: string) {
     const live = this.#get(id);
-    if (this.#syncWatch(live)) this.#put(live);
+    if (this.#syncLinks(live)) this.#put(live);
   }
-  #syncWatch(live: Live) {
-    const pull = live.record.pullRequest;
-    if (!pull) return false;
-    const w = getWatch(this.#options.db, live.record.id);
-    const watch = w ? watchSummary(w) : null;
-    if (isDeepStrictEqual(watch, pull.watch)) return false;
-    live.record = { ...live.record, pullRequest: { ...pull, watch } };
+  #syncLinks(live: Live) {
+    const { pullRequest, links } = this.#store.links.summaries(live.record.id);
+    if (
+      isDeepStrictEqual(pullRequest, live.record.pullRequest) &&
+      isDeepStrictEqual(links, live.record.links)
+    )
+      return false;
+    live.record = { ...live.record, pullRequest, links };
     return true;
   }
-  link(session: string, link: StoredPullRequest, watch?: Watch) {
-    const live = this.#get(session);
-    const publish = watch ? undefined : this.onWatchLink?.(session, link);
-    const summary = this.#store.link(session, link, () => {
-      if (watch) saveWatch(this.#options.db, session, watch);
-      else publish?.();
+  setCheckout(session: string, checkout: Checkout) {
+    this.#get(session);
+    if (this.#store.links.setCheckout(session, checkout)) this.publishLinks(session);
+  }
+  /** Stores a pull request with what its watch saw, in one change. */
+  saveWatched(session: string, link: NewPullLink, id: number, watch: Watch) {
+    inTransaction(this.#options.db, () => {
+      this.#store.links.savePull(session, link, "update");
+      saveWatch(this.#options.db, id, watch);
     });
-    const saved = getWatch(this.#options.db, session);
-    summary.watch = saved ? watchSummary(saved) : null;
-    if (!watch) this.onWatchChange?.(session);
-    if (isDeepStrictEqual(summary, live.record.pullRequest)) return;
-    live.record = { ...live.record, pullRequest: summary };
-    this.#put(live);
+    this.publishLinks(session);
+  }
+  saveLinks(
+    session: string,
+    changes: { pulls?: readonly NewPullLink[]; issues?: readonly NewIssueLink[] },
+    mode: LinkMode,
+  ) {
+    this.#get(session);
+    const { db } = this.#options;
+    const { links } = this.#store;
+    const { pulls = [], issues = [] } = changes;
+    const saved: number[] = [];
+    const ended: number[] = [];
+    inTransaction(db, () => {
+      for (const pull of pulls) {
+        const id = links.savePull(session, pull, mode);
+        if (id === undefined) continue;
+        saved.push(id);
+        const watch = getWatch(db, id);
+        if (!watch || watch.stopped) continue;
+        const { state, headCommit } = pull.pullRequest;
+        updateHead(watch, headCommit);
+        if (!isOpen({ state })) {
+          stopWatch(watch, state);
+          ended.push(id);
+        }
+        saveWatch(db, id, watch);
+      }
+      for (const issue of issues) links.saveIssue(session, issue, mode);
+    });
+    this.onPullsSaved?.(session, saved, ended);
+    this.publishLinks(session);
+  }
+  removeLink(session: string, kind: LinkKind, key: LinkKey) {
+    this.#get(session);
+    const { links } = this.#store;
+    const id = kind === "pullRequest" ? links.pull(session, key)?.id : undefined;
+    const removed = inTransaction(this.#options.db, () => links.remove(session, kind, key));
+    if (id !== undefined) this.onPullRemoved?.(id);
+    this.publishLinks(session);
+    return removed;
   }
 
   #data(live: Live): Session["data"] {
@@ -4521,7 +4575,7 @@ export class Sessions implements ToolSessions {
   }
 
   #put(live: Live): void {
-    this.#syncWatch(live);
+    if (live.record.links?.pulls) this.#syncLinks(live);
     live.line.offer(this.#latestLine(live));
     this.#options.directory.put({ kind: "session", id: live.record.id, data: this.#data(live) });
     if (this.#waiting.size && this.#data(live).state !== "working") {
@@ -5101,6 +5155,7 @@ function session(
       ...((limitWait(record) || !record.pullRequest) && { limitWait: limitWait(record) }),
       ...((record.archivedAt !== null || !record.pullRequest) && { archivedAt: record.archivedAt }),
       pullRequest: record.pullRequest,
+      ...(record.links && { links: record.links }),
       worktree:
         record.worktree === null
           ? null

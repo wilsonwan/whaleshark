@@ -233,7 +233,7 @@ test(`migration ${originVersion} backs up version ${previousVersion} and keeps e
     for (const copy of [old, current]) {
       expect(copy.prepare("SELECT count(*) AS n FROM sessions").get()?.n).toBe(2);
       expect(copy.prepare("SELECT * FROM usage").all()).toEqual(usage);
-      expect(copy.prepare("SELECT * FROM session_pull_requests").all()).toEqual(links);
+      expect(copy.prepare("SELECT * FROM session_pull_requests").all()).toMatchObject(links);
       expect(copy.prepare("SELECT * FROM word_list_terms").all()).toEqual(terms);
     }
   } finally {

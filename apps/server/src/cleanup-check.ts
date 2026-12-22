@@ -15,6 +15,8 @@ import {
   type Run,
 } from "./git-target.ts";
 import { refCommit } from "./git-write.ts";
+import { ofBranch } from "./link-state.ts";
+import { pullPlace } from "./link-store.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import type { StoredWorktree } from "./session-store.ts";
@@ -141,7 +143,7 @@ interface Options {
   clock: SessionClock;
   runGit: RunGit;
   targets: Pick<GitTargets, "folder" | "repository">;
-  sessions: Pick<Sessions, "pullRequest">;
+  sessions: Pick<Sessions, "links">;
 }
 
 export class CleanupChecks {
@@ -225,9 +227,15 @@ export class CleanupChecks {
     if ((await ancestor(record.baseCommit)) !== 1) return;
     const matched = (evidence: Merge) => ({ tip, evidence });
     window.check();
-    const pull = sessions.pullRequest(record.session)?.pullRequest;
-    if (pull?.state === "merged" && pull.head === record.branch && pull.headCommit === tip)
-      return matched({ kind: "pullRequest", number: pull.number });
+    const checkout = { ...sessions.links.checkout(record.session), branch: record.branch };
+    const pull = sessions.links
+      .pulls(record.session)
+      .map(pullPlace)
+      .find(
+        ({ state, link, ...place }) =>
+          state === "merged" && link.pullRequest.headCommit === tip && ofBranch(place, checkout),
+      );
+    if (pull) return matched({ kind: "pullRequest", number: pull.number });
     const { base } = record;
     const baseRef =
       base.kind === "remote" && fits(base.remote) && fits(base.branch)

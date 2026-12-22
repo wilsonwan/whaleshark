@@ -37,6 +37,7 @@ const browserReads = [
   "listChangedFiles",
   "readFileDiff",
   "readStartItem",
+  "readItems",
   "listComments",
   "readComment",
   "listChoices",
@@ -707,6 +708,7 @@ function apiReply(
         : milliseconds(headers.get("x-ratelimit-reset")),
     );
   }
+  if (operation === "readItems" && graphError && http === "200") return json;
   if (http === "403" || hasGraphError("FORBIDDEN")) {
     const fallback = "This GitHub sign-in may not do that in this repository.";
     throw new MethodError(
