@@ -22,7 +22,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.core.content.edit
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.CloudProvider
 import io.github.wilsonwan.whaleshark.protocol.DictationEvent
@@ -31,10 +30,10 @@ import io.github.wilsonwan.whaleshark.protocol.cloudProviders
 import io.github.wilsonwan.whaleshark.protocol.readDictationEvent
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 internal const val LOCAL_ENGINE = "local"
 
@@ -68,15 +67,16 @@ internal fun dictationEngine(
 /** The engine each connection's dictation uses, as the person chose it on this phone. */
 @Stable
 internal class VoiceSettings(
-    private val scope: CoroutineScope? = null,
-    private val context: Context? = null,
+    scope: CoroutineScope? = null,
+    context: Context? = null,
+    io: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    private val store = OrderedPreferences("voice", scope, context, io)
+
     var engines by mutableStateOf(emptyMap<String, String>())
         private set
 
     private var changed = false
-
-    private fun store() = context?.getSharedPreferences("voice", Context.MODE_PRIVATE)
 
     /** How long a pause ends what is said in a voice conversation, in milliseconds. */
     var pauseMs by mutableIntStateOf(DEFAULT_PAUSE_MS)
@@ -90,25 +90,22 @@ internal class VoiceSettings(
         if (ms !in CONVERSATION_PAUSES) return
         changed = true
         pauseMs = ms
-        scope?.launch(Dispatchers.IO) { store()?.edit { putInt(PAUSE, ms) } }
+        store.save { putInt(PAUSE, ms) }
     }
 
     fun chooseFirstPart(only: Boolean) {
         changed = true
         firstPart = only
-        scope?.launch(Dispatchers.IO) { store()?.edit { putBoolean(FIRST_PART, only) } }
+        store.save { putBoolean(FIRST_PART, only) }
     }
 
     suspend fun load() {
-        val conversation =
-            withContext(Dispatchers.IO) {
-                store()?.let {
-                    it.getInt(PAUSE, DEFAULT_PAUSE_MS) to it.getBoolean(FIRST_PART, false)
-                }
-            }
+        val conversation = store.read {
+            it.getInt(PAUSE, DEFAULT_PAUSE_MS) to it.getBoolean(FIRST_PART, false)
+        }
         val stored =
-            withContext(Dispatchers.IO) {
-                store()?.all?.mapNotNull { (key, value) ->
+            store.read {
+                it.all.mapNotNull { (key, value) ->
                     val id = key.removePrefix(ENGINE)
                     (id to value as? String).takeIf { key.startsWith(ENGINE) && value is String }
                 }
@@ -130,7 +127,7 @@ internal class VoiceSettings(
     fun choose(connection: String, engine: String) {
         changed = true
         engines = engines + (connection to engine)
-        scope?.launch(Dispatchers.IO) { store()?.edit { putString(ENGINE + connection, engine) } }
+        store.save { putString(ENGINE + connection, engine) }
     }
 
     private companion object {
