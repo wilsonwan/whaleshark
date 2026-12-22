@@ -66,6 +66,7 @@ export interface MachineSettings {
   allowPortForwardStreams?: boolean;
   agentPreferences?: AgentPreferences;
   promptSuggestions?: boolean;
+  keepAwake?: boolean;
 }
 
 export type Bases = Result<"worktrees.bases">;
@@ -90,6 +91,7 @@ export type SettingsChange =
   | { continueAfterLimit: boolean }
   | { snoozeUntilLimit: boolean }
   | { promptSuggestions: boolean }
+  | { keepAwake: boolean }
   | { allowPortForwardStreams: boolean }
   | { worktreeIdleDays: number }
   | { worktreeSweep: boolean }
@@ -204,6 +206,8 @@ export type ConnectionStatus =
       /** The icon chosen on the server, and empty while none is. Absent as `hostName` is. */
       icon?: string;
       detectedIcon?: string;
+      /** What was in the way when the server last tried to keep its computer awake. */
+      awakeProblem?: string;
       /** True while a subscription has replied on the current connection. */
       live: boolean;
       syncFailed?: boolean;

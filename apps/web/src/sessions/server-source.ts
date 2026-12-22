@@ -391,6 +391,7 @@ export function createServerSource(
       ...(machine?.data.hostName !== undefined && { hostName: machine.data.hostName }),
       ...(machine?.data.icon !== undefined && { icon: machine.data.icon }),
       ...(machine?.data.detectedIcon !== undefined && { detectedIcon: machine.data.detectedIcon }),
+      ...(machine?.data.awakeProblem !== undefined && { awakeProblem: machine.data.awakeProblem }),
       live,
       tooOld,
       ...(syncFailed && { syncFailed }),
@@ -521,6 +522,7 @@ export function createServerSource(
           snoozeUntilLimit,
           agentPreferences,
           promptSuggestions,
+          keepAwake,
         } = entity.data;
         const next = {
           defaultPermissionMode,
@@ -547,6 +549,7 @@ export function createServerSource(
           ...(agentPreferences !== undefined && { agentPreferences }),
           ...(snoozeUntilLimit !== undefined && { snoozeUntilLimit }),
           ...(promptSuggestions !== undefined && { promptSuggestions }),
+          ...(keepAwake !== undefined && { keepAwake }),
         };
         if (JSON.stringify(settings) !== JSON.stringify(next)) changedSettings = next;
         settings = next;

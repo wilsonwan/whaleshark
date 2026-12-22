@@ -4,7 +4,12 @@ import { protocolMajor } from "@whaleshark/protocol";
 import { Ellipsis } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { ServerSetup, SetupMessage, useDesktop } from "../connection/ServerSetup";
-import { connectionSummary, machineSummary, type Summary } from "../connection/status";
+import {
+  awakeProblemText,
+  connectionSummary,
+  machineSummary,
+  type Summary,
+} from "../connection/status";
 import { localMachine, validMachine, type ServerState } from "../desktop/server";
 import { ConnectionDialog } from "../machines/ConnectionDialog";
 import { useMachines, useMachinesStore } from "../machines/context";
@@ -100,6 +105,7 @@ interface Row {
   summary: Summary;
   active: boolean;
   hostName: string | null;
+  awakeProblem?: string;
 }
 
 function MachineRow({
@@ -204,6 +210,11 @@ function MachineRow({
           ) : null}
         </dl>
       </details>
+      {row.awakeProblem && (
+        <p role="status" className="text-small text-muted">
+          {awakeProblemText(row.awakeProblem)}
+        </p>
+      )}
       <ServerSetup state={state} row />
       <SetupMessage id={row.id} />
     </div>
@@ -239,6 +250,7 @@ export function ConnectionsPage() {
     state: status.state,
     summary: connectionSummary(status),
     hostName: status.hostName ?? status.machine,
+    ...(status.awakeProblem && { awakeProblem: status.awakeProblem }),
   };
   const rows: Row[] =
     store && machines.length > 0
@@ -255,6 +267,7 @@ export function ConnectionsPage() {
                   state: connection.state,
                   summary: connectionSummary(connection),
                   hostName: connection.hostName ?? connection.machine,
+                  ...(connection.awakeProblem && { awakeProblem: connection.awakeProblem }),
                 }
               : machine.id === chosen && machine.active
                 ? chosenRow

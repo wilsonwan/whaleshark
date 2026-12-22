@@ -269,6 +269,7 @@ export const sampleSettings: MachineSettings = {
   snoozeUntilLimit: false,
   agentPreferences: {},
   promptSuggestions: true,
+  keepAwake: true,
 };
 
 export const sampleAgents: readonly Agent[] = [

@@ -1,4 +1,9 @@
-import { continueAfterLimit, promptSuggestions, snoozeUntilLimit } from "./machine-settings";
+import {
+  continueAfterLimit,
+  keepAwake,
+  promptSuggestions,
+  snoozeUntilLimit,
+} from "./machine-settings";
 import { MachineCaption } from "./MachineCaption";
 import { DefaultPermissionMode } from "./MachineSetting";
 import { openSettings } from "../shell/overlays";
@@ -18,6 +23,13 @@ export function SessionsPage() {
           .
         </p>
         <DefaultPermissionMode />
+      </SettingsGroup>
+      <SettingsGroup title="Power">
+        <SwitchSetting
+          setting={keepAwake}
+          name="Keep awake while an agent works"
+          description="The computer does not go to sleep by itself until every agent is done or waits for you. Closing the lid, choosing Sleep and a low battery still put it to sleep."
+        />
       </SettingsGroup>
       <SettingsGroup title="Composer">
         <SwitchSetting

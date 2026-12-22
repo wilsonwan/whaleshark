@@ -203,3 +203,13 @@ export function allSummary(machines: readonly import("../sessions/data").SourceM
   }
   return summary;
 }
+
+const awakeProblems: Partial<Record<string, string>> = {
+  unavailable: "It does not let the server keep it awake.",
+  "sign-in-screen":
+    "Its sign-in screen has its own power settings. While a person is signed in there, it stays awake.",
+};
+
+export function awakeProblemText(problem: string): string {
+  return `The computer may go to sleep while an agent works. ${awakeProblems[problem] ?? ""}`.trim();
+}
