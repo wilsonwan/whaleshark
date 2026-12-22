@@ -1,0 +1,57 @@
+name: Prepare Android
+description: Install Java and the Android SDK, and restore the Gradle caches without saving any
+inputs:
+  build-cache:
+    description: The Android job whose build results to restore
+    required: true
+outputs:
+  downloads-key:
+    value: ${{ steps.downloads.outputs.cache-primary-key }}
+  libraries-key:
+    value: ${{ steps.libraries.outputs.cache-primary-key }}
+  libraries-hit:
+    value: ${{ steps.libraries.outputs.cache-hit }}
+  build-key:
+    value: ${{ steps.build.outputs.cache-primary-key }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: "21"
+    - shell: bash
+      run: node scripts/check-gradle-wrapper.ts
+    - id: downloads
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      continue-on-error: true
+      with:
+        path: |
+          ~/.gradle/wrapper/dists
+          !~/.gradle/wrapper/dists/**/*.lck
+          ~/.gradle/caches/modules-2/files-*
+          ~/.gradle/caches/modules-2/metadata-*
+        key: android-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/gradle/libs.versions.toml', 'apps/android/gradle/verification-metadata.xml', 'apps/android/**/*.gradle.kts', 'apps/android/gradle.properties') }}-
+        restore-keys: android-${{ runner.os }}-${{ runner.arch }}-
+    - id: libraries
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      continue-on-error: true
+      with:
+        path: |
+          ~/.gradle/caches/*/transforms
+          !~/.gradle/caches/*/transforms/**/*.lock
+          !~/.gradle/caches/*/transforms/**/gc.properties
+        key: android-libraries-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/gradle/libs.versions.toml', 'apps/android/gradle/verification-metadata.xml') }}
+        restore-keys: android-libraries-${{ runner.os }}-${{ runner.arch }}-
+    - id: build
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      continue-on-error: true
+      with:
+        path: |
+          ~/.gradle/caches/build-cache-*
+          !~/.gradle/caches/build-cache-*/*.lock
+          !~/.gradle/caches/build-cache-*/gc.properties
+        key: android-build-${{ inputs.build-cache }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/gradle/libs.versions.toml', 'apps/android/gradle/verification-metadata.xml', 'apps/android/**/*.gradle.kts', 'apps/android/gradle.properties') }}-
+        restore-keys: android-build-${{ inputs.build-cache }}-${{ runner.os }}-${{ runner.arch }}-
+    - shell: bash
+      run: node scripts/android-sdk.ts

@@ -124,6 +124,7 @@ test.each([
   "apps/desktop/src/update/signed-list.ts",
   ".node-version",
   ".github/actions/install/action.yml",
+  ".github/actions/android/action.yml",
 ])("%s sets android", (path) => {
   expect(jobsForPaths([path]).android).toBe(true);
 });
@@ -396,7 +397,9 @@ test("every job has a fixed name, so a skipped job never shows an unfilled expre
     "package-windows": "Windows installer",
     package: "Linux app and server",
     "bundle-arm64": "Server for ARM",
-    android: "Android",
+    "android-tests": "Android: app tests",
+    "android-lint": "Android: lint and debug app",
+    "android-release": "Android: release build",
     "release-dry-run": "Release rehearsal: stable",
     "release-dry-run-nightly": "Release rehearsal: nightly",
     gate: undefined,
@@ -418,6 +421,7 @@ test.each([
   ".github/workflows/release-build.yml",
   ".github/workflows/android-release.yml",
   ".github/actions/install/action.yml",
+  ".github/actions/android/action.yml",
   "scripts/release-files.ts",
   "scripts/set-version.ts",
   "scripts/android-signing.ts",
