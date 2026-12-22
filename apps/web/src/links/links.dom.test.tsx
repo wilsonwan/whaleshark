@@ -159,6 +159,29 @@ test("two are watched at once, unlinking one leaves the other's watch, and Undo 
   await waitFor(() => expect([pressed(97), pressed(100)]).toEqual(["true", "false"]));
 });
 
+test.each(["just opened", "back from one of them", "showing one that is gone"])(
+  "with two pull requests and the tab %s, unlinking one keeps the list with its Undo, which brings it back",
+  async (when) => {
+    const all = sampleLinks(Date.now());
+    const two = { ...all, pulls: all.pulls.filter(({ number }) => [100, 102].includes(number)) };
+    const gone = when === "showing one that is gone";
+    const { sessions } = await start(() => (gone ? all : two));
+    await screen.findByRole("list", { name: /^Pull requests/ });
+    if (when !== "just opened") await press(row(gone ? 97 : 100));
+    if (gone) act(() => sessions.setLinks("s1", two));
+    else if (when !== "just opened") await press(back());
+    await screen.findByRole("list", { name: "Pull requests, 2" });
+    await choose(102, "Unlink");
+    await screen.findByRole("list", { name: "Pull requests, 1" });
+    const heading = screen.getByRole("heading", { name: "Pull requests and issues" });
+    expect(document.activeElement).toBe(heading);
+    await press(screen.getByRole("button", { name: "Undo" }));
+    await screen.findByRole("list", { name: "Pull requests, 2" });
+    expect(row(102)).toBeTruthy();
+    expect(document.activeElement).toBe(heading);
+  },
+);
+
 test("Undo goes away after a while, and a failed unlink says why and keeps the row", async () => {
   const { sessions } = await start();
   await screen.findByRole("list", { name: /^Pull requests/ });

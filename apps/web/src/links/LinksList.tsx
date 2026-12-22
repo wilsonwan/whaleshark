@@ -257,6 +257,7 @@ export function LinksList({
   home,
   focused,
   onOpen,
+  onUnlink,
 }: {
   session: Session;
   state: LinksState;
@@ -265,6 +266,8 @@ export function LinksList({
   /** The key of the row that takes the focus when the list appears. */
   focused?: string;
   onOpen: (key: string) => void;
+  /** Called before the unlink is sent, as the session can change before its reply. */
+  onUnlink: () => void;
 }) {
   const source = useSource();
   const { links, problems, failure, connected, refreshing } = state;
@@ -312,6 +315,7 @@ export function LinksList({
   const unlink = (kind: Kind, item: LinkItem) =>
     act(linkKey(kind, item), async () => {
       const { repository, number } = item;
+      onUnlink();
       const outcome = await state.remove({ kind, repository, number });
       if (!outcome.ok) return outcome.failure.message;
       setRemoved({ kind, item, watched: "watch" in item && isWatched(item) });

@@ -1,6 +1,7 @@
 import { ArrowLeft, Link2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { MainPullRequest } from "../git/MainPullRequest";
+import { useSource, type SessionSource } from "../sessions/data";
 import type { Session } from "../sessions/model";
 import { Button } from "../ui/Button";
 import { LinkDetail } from "./LinkDetail";
@@ -10,7 +11,13 @@ import { counted, linkKey, type LinkCounts } from "./words";
 
 type Choice = "opening" | { list: true; from?: string } | { key: string };
 
-const chosen = new Map<string, Choice>();
+const choices = new WeakMap<SessionSource, Map<string, Choice>>();
+
+function choicesOf(source: SessionSource) {
+  const known = choices.get(source) ?? new Map<string, Choice>();
+  choices.set(source, known);
+  return known;
+}
 
 function Bar({
   label,
@@ -53,6 +60,7 @@ export function LinkedItems({
   branch?: string;
 }) {
   const state = useLinks(session);
+  const chosen = choicesOf(useSource());
   const memory = `${session.machine}:${session.id}`;
   const [choice, setChoice] = useState<Choice>(() => chosen.get(memory) ?? "opening");
   const moved = useRef(false);
@@ -60,6 +68,11 @@ export function LinkedItems({
     moved.current = true;
     chosen.set(memory, next);
     setChoice(next);
+  };
+  const stayOnList = () => {
+    moved.current = false;
+    chosen.set(memory, "opening");
+    setChoice({ list: true });
   };
   const several = counts.pulls > 1;
   const link =
@@ -130,6 +143,7 @@ export function LinkedItems({
           home={git.snapshot.reading?.repository ?? null}
           focused={several ? listed?.from : undefined}
           onOpen={(key) => choose({ key })}
+          onUnlink={stayOnList}
         />
       )}
     />
