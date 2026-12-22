@@ -593,13 +593,15 @@ test("a rollback shows its preview first and waits for an idle machine to restor
     unmount();
   }
 });
-test("only a confirmed request tries lingering", async () => {
+test("only a confirmed request sets the server to keep running", async () => {
   const { user, api } = remoteSetup({ ...older, system: { ...system, tools: [...system.tools] } });
   await screen.findByText(/server stops when you log out of Forge/);
-  await user.click(screen.getByRole("button", { name: "Turn on lingering" }));
+  await user.click(screen.getByRole("button", { name: "Keep it running" }));
   expect(api.enableLinger).not.toHaveBeenCalled();
-  const dialog = within(await screen.findByRole("dialog", { name: "Turn on lingering on Forge" }));
-  await user.click(dialog.getByRole("button", { name: "Turn on lingering" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Keep the server running on Forge" }),
+  );
+  await user.click(dialog.getByRole("button", { name: "Keep it running" }));
   expect(api.enableLinger).toHaveBeenCalledExactlyOnceWith(forgeId);
 });
 test("an unknown install is rechecked on each new connection until the probe succeeds", async () => {

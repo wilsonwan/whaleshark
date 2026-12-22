@@ -278,7 +278,10 @@ export class Setup {
           `${name} needs an administrator for this. Run sudo loginctl enable-linger <user> on ${name}, then press Check again.`,
         );
       await this.#probe(job, "background");
-      return { ok: true, message: "Checked lingering on " + name + "." };
+      return {
+        ok: true,
+        message: "Checked whether the server on " + name + " keeps running when you log out.",
+      };
     }
     if (action === "rollbackPreview" || action === "rollback") {
       const previous = this.#previews.get(signal);

@@ -215,7 +215,7 @@ internal fun NewSessionsPage(
             confirmButton = { Action("OK", "api-interrupted") { interrupted = null } },
         )
     }
-    ServerPage("New sessions", "new-sessions", machine, machines, pick, back) {
+    ServerPage("Sessions", "new-sessions", machine, machines, pick, back) {
         sessions,
         settings,
         enabled ->

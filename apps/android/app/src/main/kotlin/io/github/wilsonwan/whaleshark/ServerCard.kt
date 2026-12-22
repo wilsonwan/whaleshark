@@ -82,11 +82,9 @@ internal fun ServerCard(machine: Machine, panel: ServerPanel, dialogs: ServerDia
         if (facts.current != null)
             when (facts.linger) {
                 "no" -> {
-                    Text(
-                        "The server stops when you log out of $name. To keep it running, turn on lingering."
-                    )
+                    Text("The server stops when you log out of $name.")
                     var sent by remember(panel, view) { mutableStateOf(false) }
-                    Action("Turn on lingering", "server-linger", enabled = !view.busy && !sent) {
+                    Action("Keep it running", "server-linger", enabled = !view.busy && !sent) {
                         if (!sent) sent = panel.sendIfCurrent(ServerCommand.LINGER, view)
                     }
                 }
@@ -234,7 +232,7 @@ internal fun ServerReport(
                 ?: when (progress.action) {
                     Operation.PREVIEW -> "Checking the previous version"
                     Operation.ROLLBACK -> "Rolling back"
-                    Operation.LINGER -> "Turning on lingering"
+                    Operation.LINGER -> "Setting the server to keep running"
                     else -> "Preparing setup…"
                 }
         )
@@ -243,7 +241,7 @@ internal fun ServerReport(
         is Outcome.RolledBack -> Text(result.change.message)
         is Outcome.UnexpectedRollback ->
             Text(result.message, color = MaterialTheme.colorScheme.error)
-        Outcome.Enabled -> Text("Lingering is on.")
+        Outcome.Enabled -> Text("The server now keeps running when you log out.")
         Outcome.Cancelled -> Text("Setup cancelled.")
         else -> Unit
     }

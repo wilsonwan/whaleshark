@@ -311,7 +311,7 @@ export const stepNames = {
   update: "Updating",
   rollbackPreview: "Checking the previous version",
   rollback: "Rolling back",
-  enableLinger: "Turning on lingering",
+  enableLinger: "Setting the server to keep running",
 };
 export type Progress = { machine: string; step: keyof typeof stepNames; waiting?: boolean };
 export interface DesktopSetup {

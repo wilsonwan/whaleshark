@@ -21,9 +21,9 @@ Start with the check in the app. It tries each step and says which one fails.
 | **This build of the app carries no server release**      | You built this app yourself                        | [Install the server by hand](../CONTRIBUTING.md#install-the-server-from-a-checkout)                    |
 | **Not supported**                                        | The server cannot run there                        | Read the reason. See [What you need](../README.md#what-you-need)                                       |
 | **This app and the server cannot work together**         | One of them is too old                             | Update the one it names                                                                                |
-| **The server stops when you log out**                    | Linux ends your programs when you leave            | Press **Turn on lingering**                                                                            |
+| **The server stops when you log out**                    | Linux ends your programs when you leave            | Press **Keep it running**                                                                              |
 
-If **Turn on lingering** needs an administrator, run this on the Linux computer, with your user name:
+If **Keep it running** needs an administrator, run this on the Linux computer, with your user name:
 
 ```sh
 sudo loginctl enable-linger sam

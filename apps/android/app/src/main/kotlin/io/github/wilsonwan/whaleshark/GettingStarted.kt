@@ -206,7 +206,7 @@ internal fun GettingStarted(
                     },
                 {
                     if (machine == null)
-                        MainAction("Scan the code", "start-scan", LineIcons.scanLine) {
+                        MainAction("Scan a code", "start-scan", LineIcons.scanLine) {
                             open("scan", null)
                         }
                     else MainAction("Continue", "start-next") { go(1) }

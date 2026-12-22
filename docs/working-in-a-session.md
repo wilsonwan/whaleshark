@@ -30,14 +30,13 @@ Sometimes a session needs you. It waits until you answer.
 
 You can write while the agent works.
 
-| What you want                      | Desktop             | Phone                                      |
-| ---------------------------------- | ------------------- | ------------------------------------------ |
-| Correct it now                     | **Steer**, or Enter | **Send now**                               |
-| Send a message when it is finished | Alt+Enter           | Hold **Send now**, then **Send when done** |
-| Stop it                            | **Stop**            | **Stop**                                   |
+| What you want                      | Desktop                | Phone                                      |
+| ---------------------------------- | ---------------------- | ------------------------------------------ |
+| Correct it now                     | **Send now**, or Enter | **Send now**                               |
+| Send a message when it is finished | Alt+Enter              | Hold **Send now**, then **Send when done** |
+| Stop it                            | **Stop**               | **Stop**                                   |
 
-Some agents cannot be corrected while they work. The button then says **Queue**, or **Send when
-done** on the phone. A message in the queue has **Edit**, **Send now** and **Remove**.
+Some agents cannot be corrected while they work. The button then says **Send when done**. A message in the queue has **Edit**, **Send now** and **Remove**.
 
 ## See what changed
 
