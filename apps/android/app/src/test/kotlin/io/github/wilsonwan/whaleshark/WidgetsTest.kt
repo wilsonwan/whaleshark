@@ -44,11 +44,11 @@ class WidgetDataTest {
                 setOf("a", "b"),
                 9,
             )
-        assertEquals(listOf("4", "3", "2"), merged.items.map { it.target.session })
+        assertEquals(listOf("4", "3", "2"), merged.items.map { it.target.id })
         assertEquals(9, merged.at)
         assertTrue(merged.live)
         val offline = mergeSessions(merged, emptyMap(), setOf("a"), 20)
-        assertEquals(listOf("4", "3"), offline.items.map { it.target.session })
+        assertEquals(listOf("4", "3"), offline.items.map { it.target.id })
         assertEquals(9, offline.at)
         assertFalse(offline.live)
         val many =

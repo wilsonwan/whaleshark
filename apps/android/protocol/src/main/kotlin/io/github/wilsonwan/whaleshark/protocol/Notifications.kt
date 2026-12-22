@@ -5,13 +5,24 @@ import kotlinx.serialization.json.JsonObject
 
 data class NoticeRequest(val id: String, val kind: String)
 
+/** What a notice is about: a session, or with [automation] an automation. */
+data class NoticeSubject(val id: String, val automation: Boolean = false)
+
 data class SessionNotice(
     val id: String,
-    val session: String,
+    val subject: NoticeSubject,
     val cause: String,
     val request: NoticeRequest?,
     val at: Long,
-)
+) {
+    constructor(
+        id: String,
+        session: String,
+        cause: String,
+        request: NoticeRequest?,
+        at: Long,
+    ) : this(id, NoticeSubject(session), cause, request, at)
+}
 
 data class SentNotification(val epoch: String, val notification: SessionNotice)
 
@@ -23,6 +34,14 @@ private fun Fields.noticeId() =
     string("id").also {
         if (!requestId.matches(it)) invalid(at("id"), "invalid notification or request id")
     }
+
+private fun Fields.subject(): NoticeSubject {
+    if ("schedule" !in json) return NoticeSubject(text("session", Limits.MAX_ENTITY_ID_LENGTH))
+    presentIf("session", false)
+    val id = string("schedule")
+    if (!isScheduleId(id)) invalid(at("schedule"), "expected an automation id")
+    return NoticeSubject(id, automation = true)
+}
 
 private fun readNotice(f: Fields): SessionNotice {
     val cause = f.text("cause", 64)
@@ -36,7 +55,7 @@ private fun readNotice(f: Fields): SessionNotice {
     if (cause == "needs-you" && request == null) invalid(f.at("request"), "expected a request")
     return SessionNotice(
         f.noticeId(),
-        f.text("session", Limits.MAX_ENTITY_ID_LENGTH),
+        f.subject(),
         cause,
         request,
         f.count("at"),

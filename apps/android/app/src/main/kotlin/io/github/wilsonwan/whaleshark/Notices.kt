@@ -19,23 +19,52 @@ private const val STOPPED = 4
 private const val REFUSAL = 5
 private const val GROUP = "sessions"
 private const val BACKGROUND = "background"
+private const val AUTOMATIONS = "automations"
+private const val AN_AUTOMATION = "An automation"
+
+private val SessionNotice.channel
+    get() =
+        when {
+            subject.automation -> AUTOMATIONS
+            cause == "needs-you" -> "needs-you"
+            else -> "turns"
+        }
+
 internal const val TAP = "io.github.wilsonwan.whaleshark.NoticeTap"
 private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 
-internal data class NoticeDestination(val machine: String, val session: String) {
+internal data class NoticeDestination(val machine: String, val subject: NoticeSubject) {
+    constructor(machine: String, session: String) : this(machine, NoticeSubject(session))
+
+    val id
+        get() = subject.id
+
     val tag
-        get() = "${machine.length}:$machine$session"
+        get() = "${machine.length}:$machine${subject.extra}$id"
+
+    /** The name under which an intent or a notification carries [id]. */
+    fun into(intent: Intent): Intent =
+        intent
+            .putExtra("machine", machine)
+            .putExtra(if (subject.automation) "automation" else "session", id)
 }
+
+private val NoticeSubject.extra
+    get() = if (automation) "automation/" else ""
+
+private fun subject(read: (String) -> String?): NoticeSubject? =
+    read("automation")?.let { NoticeSubject(it, automation = true) }
+        ?: read("session")?.let(::NoticeSubject)
 
 internal class Opening(val target: NoticeDestination?)
 
 internal fun Intent.opening(): Opening? {
     if (component?.className != TAP) return null
     val machine = getStringExtra("machine") ?: return Opening(null)
-    val session = getStringExtra("session") ?: return null
-    if (machine.length !in 1..128 || session.codePointCount(0, session.length) !in 1..200)
+    val subject = subject(::getStringExtra) ?: return null
+    if (machine.length !in 1..128 || subject.id.codePointCount(0, subject.id.length) !in 1..200)
         return null
-    return Opening(NoticeDestination(machine, session))
+    return Opening(NoticeDestination(machine, subject))
 }
 
 internal fun noticeText(raw: String, limit: Int = 100): String = buildString {
@@ -98,6 +127,7 @@ internal class Notices(
         }
         channel("needs-you", "Needs you", NotificationManager.IMPORTANCE_HIGH)
         channel("turns", "Finished turns", NotificationManager.IMPORTANCE_DEFAULT)
+        channel(AUTOMATIONS, "Failed automations", NotificationManager.IMPORTANCE_DEFAULT)
         channel(BACKGROUND, "Background connection", NotificationManager.IMPORTANCE_LOW)
         val active = manager.activeNotifications.sortedBy { it.postTime }
         for (item in active) {
@@ -108,7 +138,7 @@ internal class Notices(
             val key =
                 NoticeDestination(
                     extras.getString("machine").orEmpty(),
-                    extras.getString("session").orEmpty(),
+                    subject(extras::getString) ?: NoticeSubject(""),
                 )
             val token = extras.getString("token")
             if (token == null || key.tag != item.tag) {
@@ -122,7 +152,7 @@ internal class Notices(
             val notice =
                 SessionNotice(
                     extras.getString("id").orEmpty(),
-                    key.session,
+                    key.subject,
                     extras.getString("cause").orEmpty(),
                     request,
                     n.`when`,
@@ -148,7 +178,7 @@ internal class Notices(
                 .setClassName(context, TAP)
                 .setIdentifier(key?.tag ?: "machines")
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        if (key != null) intent.putExtra("machine", key.machine).putExtra("session", key.session)
+        key?.into(intent)
         return PendingIntent.getActivity(context, 0, intent, FLAGS)
     }
 
@@ -235,8 +265,7 @@ internal class Notices(
     fun reconcile(machine: String, directory: DirectorySnapshot) {
         remove { key, child ->
             key.machine == machine &&
-                (child.epoch != directory.cursor?.epoch ||
-                    !child.notice.matches(directory.sessionData(key.session)))
+                (child.epoch != directory.cursor?.epoch || !child.notice.matches(directory))
         }
     }
 
@@ -281,34 +310,37 @@ internal class Notices(
         n: SessionNotice,
         mode: NoticeDelivery,
         onScreen: NoticeDestination?,
+        automation: String? = null,
     ): Boolean {
-        val key = NoticeDestination(machine, n.session)
+        val key = NoticeDestination(machine, n.subject)
         if (mode == NoticeDelivery.SKIP || key == onScreen) return false
         val epoch = directory.cursor?.epoch ?: return false
         val old = children[key]
         if (old?.epoch == epoch && old.notice.id == n.id) return false
-        val entity = directory.session(n.session) ?: return false
-        val row = directory.sessionRow(entity) ?: return false
-        if (!n.matches(row.session)) return false
+        val row = directory.session(n.subject.id)?.let(directory::sessionRow)
+        if (row == null && !n.subject.automation || !n.matches(directory)) return false
         val needs = n.cause == "needs-you"
-        val channel = if (needs) "needs-you" else "turns"
         if (
-            manager.getNotificationChannel(channel)?.importance ==
+            manager.getNotificationChannel(n.channel)?.importance ==
                 NotificationManager.IMPORTANCE_NONE
         )
             return false
         if (!allowed) return !granted && needs
-        val title = if (hidden()) "Session in " + noticeText(row.project) else noticeText(row.title)
-        val text = n.words()
+        val title =
+            when {
+                row == null -> noticeText(automation.takeUnless { hidden() } ?: AN_AUTOMATION)
+                hidden() -> "Session in " + noticeText(row.project)
+                else -> noticeText(row.title)
+            }
         val token = UUID.randomUUID().toString()
         val child =
             Child(
                 n,
-                "$title · $text",
+                "$title · ${n.words()}",
                 token,
                 epoch,
                 title,
-                noticeText(name.take(202) + " · " + row.project),
+                noticeText(listOfNotNull(name.take(202), row?.project).joinToString(" · ")),
             )
         children.remove(key)?.actions?.cancel()
         children[key] = child
@@ -316,6 +348,26 @@ internal class Notices(
         render(key, child, silent = mode == NoticeDelivery.SILENT, initial = true)
         summary()
         return false
+    }
+
+    /** Puts the name of an automation on its notice, once it was read. */
+    fun named(machine: String, id: String, name: String) {
+        val key = NoticeDestination(machine, NoticeSubject(id, automation = true))
+        val old = children[key]?.takeIf { it.title == AN_AUTOMATION } ?: return
+        if (hidden()) return
+        val title = noticeText(name)
+        val child =
+            Child(
+                old.notice,
+                "$title · ${old.notice.words()}",
+                old.token,
+                old.epoch,
+                title,
+                old.subText,
+            )
+        children[key] = child
+        render(key, child)
+        summary()
     }
 
     fun follow(id: String, machine: MachineSessions, saved: () -> Boolean) {
@@ -328,12 +380,12 @@ internal class Notices(
                 continue
             }
             val current = machine.link.directory.snapshot.value
-            val summary = current.sessionData(key.session)?.request
+            val summary = current.sessionData(key.id)?.request
             if (
                 summary == null ||
                     summary.kind !in setOf("approval", "question", "trust") ||
                     current.cursor?.epoch != child.epoch ||
-                    !child.notice.matches(current.sessionData(key.session))
+                    !child.notice.matches(current)
             ) {
                 child.actions?.cancel()
                 if (child.actions != null) render(key, child)
@@ -379,14 +431,12 @@ internal class Notices(
     ) {
         val n = child.notice
         val needs = n.cause == "needs-you"
-        val channel = if (needs) "needs-you" else "turns"
-        val machine = key.machine
+        val channel = n.channel
         val token = child.token
         val epoch = child.epoch
         val extras =
             Bundle().apply {
-                putString("machine", machine)
-                putString("session", n.session)
+                putAll(checkNotNull(key.into(Intent()).extras))
                 putString("epoch", epoch)
                 putString("id", n.id)
                 putString("cause", n.cause)
@@ -395,7 +445,12 @@ internal class Notices(
                 putString("token", token)
                 putString("line", child.line)
             }
-        val publicText = if (needs) "A session needs you" else "A session " + n.cause
+        val publicText =
+            when {
+                n.subject.automation -> "An automation failed"
+                needs -> "A session needs you"
+                else -> "A session " + n.cause
+            }
         val notification =
             privateBuilder(channel, publicText)
                 .setContentTitle(child.title)
@@ -438,7 +493,11 @@ internal class Notices(
             SUMMARY,
             privateBuilder("turns", "Session notifications")
                 .setSilent(true)
-                .setContentText("${children.size} sessions")
+                .setContentText(
+                    if (children.keys.any { it.subject.automation })
+                        "${children.size} notifications"
+                    else "${children.size} sessions"
+                )
                 .setGroup(GROUP)
                 .setGroupSummary(true)
                 .setContentIntent(tap())

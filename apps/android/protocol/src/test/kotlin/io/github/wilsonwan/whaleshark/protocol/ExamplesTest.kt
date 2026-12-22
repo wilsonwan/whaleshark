@@ -18,7 +18,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExamplesTest {
-    private val knownKinds = setOf("machine", "project", "session", "settings", "favorites", "mcp")
+    private val knownKinds =
+        setOf("machine", "project", "session", "schedule", "settings", "favorites", "mcp")
 
     private fun examples(table: JsonObject, name: String): JsonArray {
         val list = table.getValue(name).jsonArray

@@ -96,7 +96,7 @@ class ShortcutsShellTest : ShellFixture() {
         assertTrue(shortcuts.size <= 4)
         val open = checkNotNull(shortcuts[1].intent).opening()
         assertEquals("m", open?.target?.machine)
-        assertTrue(open?.target?.session.orEmpty().startsWith("s"))
+        assertTrue(open?.target?.id.orEmpty().startsWith("s"))
     }
 
     @Test

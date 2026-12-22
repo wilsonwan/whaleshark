@@ -1,0 +1,406 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.protocol.NoticeSubject
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.ScriptedSchedules
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+import org.robolectric.annotation.Config
+
+class AutomationsScreenTest : ShellFixture() {
+    private val hour = 3_600_000L
+    private val now = System.currentTimeMillis()
+
+    private fun id(name: String) = ScriptedSchedules.id(name)
+
+    private fun TestScope.settle() = repeat(4) { flush() }
+
+    private fun text(value: String) = compose.onNodeWithText(value, substring = true)
+
+    private fun FakeMachine.usual() {
+        automations(
+            schedules.add(
+                "failed",
+                "Nightly report",
+                runs =
+                    listOf(
+                        ScriptedSchedules.run("r2", "failed", now - hour, "The project is gone"),
+                        ScriptedSchedules.run("r1", "started", now - 25 * hour, session = "s"),
+                    ),
+            ),
+            schedules.add(
+                "ended",
+                "Follow up",
+                enabled = false,
+                disabledReason = "its session no longer exists",
+                target = ScriptedSchedules.continues("gone"),
+            ),
+            schedules.add("good", "Morning briefing", prompt = "Tell me what changed."),
+            schedules.add("off", "Old check", enabled = false),
+        )
+    }
+
+    private suspend fun TestScope.open(prepare: FakeMachine.() -> Unit): FakeMachine {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s")))
+        fake.prepare()
+        fake.connect()
+        supply(fake)
+        openSavedMachine()
+        testScheduler.runCurrent()
+        tap("place-AUTOMATIONS")
+        settle()
+        return fake
+    }
+
+    private fun top(name: String) =
+        tag("automation-${id(name)}").fetchSemanticsNode().positionInRoot.y
+
+    @Test
+    fun theListPutsTroubleFirstAndTheSwitchTurnsOneOff() = runTest {
+        val fake = open { usual() }
+        text("Needs attention").assertExists()
+        assertTrue(top("failed") < top("good") && top("ended") < top("good"))
+        assertTrue(top("good") < top("off"))
+        tag("automation-${id("failed")}")
+            .assert(hasText("Nightly report"))
+            .assert(hasText("Demo"))
+            .assert(hasText("Failed 1h ago", substring = true))
+        tag("automation-${id("ended")}")
+            .assert(hasText("Turned off: its session no longer exists", substring = true))
+
+        val held = fake.hold("schedules.update")
+        tap("automation-switch-${id("good")}")
+        settle()
+        tag("automation-switch-${id("good")}").assertIsOff().assertIsNotEnabled()
+        held.complete(Unit)
+        settle()
+        tag("automation-switch-${id("good")}").assertIsOff().assertIsEnabled()
+        assertEquals(JsonPrimitive(false), fake.params("schedules.update").single()["enabled"])
+
+        fake.failNext("schedules.update", "busy_now", "The server is stopping.")
+        tap("automation-switch-${id("good")}")
+        settle()
+        tag("automation-switch-${id("good")}").assertIsOff()
+        tag("automation-failure").assertTextEquals("The server is stopping.")
+        assertControls()
+    }
+
+    @Test
+    fun searchAndFilter() = runTest {
+        open { usual() }
+        tap("automation-search-open")
+        tag("automation-search").performTextInput("morning")
+        settle()
+        tag("automation-${id("good")}").assertExists()
+        tag("automation-${id("failed")}").assertDoesNotExist()
+        tag("automation-search").performTextClearance()
+        tag("automations-FAILED").performScrollTo().performClick()
+        settle()
+        tag("automation-${id("failed")}").assertExists()
+        tag("automation-${id("ended")}").assertDoesNotExist()
+        tap("automation-search-close")
+        settle()
+        tag("automation-${id("good")}").assertDoesNotExist()
+        tap("automation-filter")
+        settle()
+        tag("automation-${id("good")}").assertExists()
+    }
+
+    @Test
+    fun thePageSaysWhatItDoesAndWhyARunFailed() = runTest {
+        val fake = open { usual() }
+        tap("automation-${id("failed")}")
+        settle()
+        val page = tag("automation-page")
+        tag("automation-prompt").assertTextEquals("Look at the open issues.")
+        text("Weekdays at").assertExists()
+        tag("automation-last-failure").assertTextEquals("The last run failed: The project is gone")
+        page.performScrollToNode(hasTestTag("run-${id("r2")}"))
+        tag("run-${id("r2")}").assert(hasText("Failed")).assert(hasNoClickAction())
+        compose
+            .onNode(hasTestTag("run-${id("r2")}") and hasText("The project is gone"))
+            .assertExists()
+        page.performScrollToNode(hasTestTag("run-${id("r1")}"))
+        tap("run-${id("r1")}")
+        settle()
+        assertEquals(
+            "s",
+            compose.runOnIdle { shell.machines.value!!.single().sessions!!.selected.value },
+        )
+
+        systemBack()
+        settle()
+        tag("automation-page").assertExists()
+        systemBack()
+        settle()
+        tag("automation-page").assertDoesNotExist()
+        tag("automations").assertExists()
+        assertTrue(fake.params("schedules.runs").isNotEmpty())
+    }
+
+    @Test
+    fun runNowAddsTheRunAndSaysWhyItCannot() = runTest {
+        val fake = open { usual() }
+        tap("automation-${id("good")}")
+        settle()
+        fake.failNext("schedules.runNow", "busy", "Another run is starting.")
+        tap("automation-run")
+        settle()
+        text("Cannot start another run yet. Another run is starting.").assertExists()
+        tap("automation-run")
+        settle()
+        tag("automation-failure").assertDoesNotExist()
+        tag("automation-page").performScrollToNode(hasTestTag("run-${id("manual-1")}"))
+        text("Run by hand").assertExists()
+        tag("automation-page").performScrollToIndex(0)
+        tag("automation-run").assertIsNotEnabled()
+
+        fake.change(
+            fake.schedules.ran(
+                "good",
+                ScriptedSchedules.run(
+                    "manual-1",
+                    "failed",
+                    now,
+                    "The script failed",
+                    manual = true,
+                    output = "no token",
+                ),
+            )
+        )
+        settle()
+        tag("automation-page").performScrollToNode(hasTestTag("run-${id("manual-1")}"))
+        compose
+            .onNode(
+                hasTestTag("run-${id("manual-1")}") and
+                    hasText("The script failed", substring = true)
+            )
+            .assertExists()
+        text("no token").assertDoesNotExist()
+        tap("run-output-${id("manual-1")}")
+        text("no token").assertExists()
+    }
+
+    @Test
+    fun deletingAsksOnceAndGoesBackToTheList() = runTest {
+        val fake = open { usual() }
+        tap("automation-${id("off")}")
+        settle()
+        tap("menu-Old check")
+        tap("automation-delete")
+        text("Delete Old check and its run history?").assertExists()
+        tap("cancel")
+        assertTrue(fake.params("schedules.delete").isEmpty())
+        tap("menu-Old check")
+        tap("automation-delete")
+        tap("confirm")
+        settle()
+        tag("automation-page").assertDoesNotExist()
+        tag("automation-${id("off")}").assertDoesNotExist()
+        tag("automation-${id("good")}").assertExists()
+    }
+
+    @Test
+    fun oneThatGoesAwayWhileItIsOpenSaysSo() = runTest {
+        val fake = open { usual() }
+        tap("automation-${id("good")}")
+        settle()
+        fake.change(fake.schedules.removed("good"))
+        settle()
+        text("This automation was removed.").assertExists()
+    }
+
+    @Test
+    fun moreRunsAreReadOnRequest() = runTest {
+        val fake = open {
+            automations(
+                schedules.add(
+                    "many",
+                    runs = List(60) { ScriptedSchedules.run("r$it", "sent", now - it * hour) },
+                )
+            )
+        }
+        tap("automation-${id("many")}")
+        settle()
+        tag("automation-page").performScrollToNode(hasTestTag("runs-more"))
+        tap("runs-more")
+        settle()
+        assertEquals(
+            JsonPrimitive(id("r49")),
+            fake.params("schedules.runs").last()["before"],
+        )
+        tag("automation-page").performScrollToNode(hasTestTag("run-${id("r59")}"))
+        tag("runs-more").assertDoesNotExist()
+    }
+
+    @Test
+    fun aLostConnectionKeepsThemMarkedAndUnchangeable() = runTest {
+        val fake = open { usual() }
+        fake.drop()
+        settle()
+        tag("automation-${id("good")}")
+            .assert(hasText("Morning briefing"))
+            .assert(hasText("Not up to date", substring = true))
+        tag("automation-switch-${id("good")}").assertIsNotEnabled()
+        tag("automation-new").assertIsNotEnabled()
+        tap("automation-${id("good")}")
+        settle()
+        tag("automation-prompt").assertTextEquals("Tell me what changed.")
+        tag("automation-run").assertIsNotEnabled()
+        tag("automation-on").assertIsNotEnabled()
+        fake.connect()
+        settle()
+        tag("automation-run").assertIsEnabled()
+    }
+
+    @Test
+    fun anOlderServerIsNamedAsTooOld() = runTest {
+        open {}
+        text(AUTOMATIONS_UPDATE).assertExists()
+        tag("create-with-agent").assertDoesNotExist()
+    }
+
+    @Test
+    fun aScriptThatWaitsOnAnOlderServerSaysWhatToDo() = runTest {
+        open { automations(schedules.add("script", script = "exit 1", approved = false)) }
+        tap("automation-${id("script")}")
+        settle()
+        tag("automation-old-script").assertTextEquals(OLD_SCRIPT)
+        tag("automation-page").performScrollToNode(hasTestTag("automation-script"))
+    }
+
+    @Test
+    fun whatThisVersionDoesNotKnowCanStillBeRead() = runTest {
+        open {
+            automations(
+                schedules.add(
+                    "future",
+                    time = buildJsonObject { put("kind", "moon") },
+                    target = buildJsonObject { put("kind", "team") },
+                )
+            )
+        }
+        tap("automation-${id("future")}")
+        settle()
+        text("At a time this version of the app does not know").assertExists()
+        text("In a way this version of the app does not know.").assertExists()
+    }
+
+    @Test
+    fun anEmptyTabExplainsAndStartsAMessageToAnAgent() = runTest {
+        open { automations() }
+        text(ABOUT_AUTOMATIONS).assertExists()
+        tag("template-${shownTemplates.first().id}").assertExists()
+        tap("create-with-agent")
+        tap("automation-project-p")
+        settle()
+        val sessions = compose.runOnIdle { shell.machines.value!!.single().sessions!! }
+        assertEquals(FIRST_WORDS, sessions.newSession.draft.text)
+        assertTrue(sessions.newSession.shown)
+    }
+
+    @Test
+    fun aTemplateAsksBeforeItReplacesAMessage() = runTest {
+        open { usual() }
+        val sessions = compose.runOnIdle { shell.machines.value!!.single().sessions!! }
+        compose.runOnIdle {
+            sessions.drafts[DraftKey(sessions.machineId, null)] = Draft("half written")
+        }
+        tap("automation-new")
+        val template = shownTemplates.first()
+        tag("template-${template.id}").performScrollTo().performClick()
+        tap("automation-project-p")
+        text("Replace the message you were writing in New session?").assertExists()
+        assertEquals("half written", sessions.newSession.draft.text)
+        tap("confirm")
+        settle()
+        assertTrue(template.prompt in sessions.newSession.draft.text)
+    }
+
+    @Test
+    fun aNoticeOpensTheFailedRun() = runTest {
+        val fake = open {
+            val runs =
+                List(12) { ScriptedSchedules.run("later$it", "sent", now - it * hour) } +
+                    ScriptedSchedules.run("bad", "failed", now - 20 * hour, "No disk space")
+            automations(schedules.add("long", runs = runs))
+        }
+        tap("place-SESSIONS")
+        settle()
+        val target = NoticeDestination("m", NoticeSubject(id("long"), automation = true))
+        compose.runOnIdle { app.watch.tap(Opening(target)) }
+        settle()
+        tag("run-${id("bad")}").assertIsDisplayed().assertIsSelected()
+        text("No disk space").assertIsDisplayed()
+        assertTrue(fake.params("schedules.runs").isNotEmpty())
+    }
+
+    private fun TestScope.openTwo(): Pair<FakeMachine, FakeMachine> {
+        val fakes =
+            listOf("office", "home").associateWith {
+                FakeMachine(
+                    backgroundScope,
+                    listOf(FakeMachine.project(), FakeMachine.session("s")),
+                )
+            }
+        for ((name, fake) in fakes) fake.automations(fake.schedules.add(name, "Report of $name"))
+        app.sessions = { connection, project ->
+            MachineSessions(
+                fakes.getValue(connection.entry.name),
+                connection.entry.name,
+                backgroundScope,
+                project,
+                StandardTestDispatcher(testScheduler),
+                machineId = connection.entry.id,
+                clock = testScheduler.timeSource,
+            )
+        }
+        val entries =
+            fakes.keys.map { MachineEntry(it, it, "sam", listOf(Address("$it.example", 22))) }
+        val current = shell
+        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(entries)
+        runBlocking { current.load() }
+        awaitTag("search")
+        return fakes.getValue("office") to fakes.getValue("home")
+    }
+
+    @Test
+    fun theRowsOfTwoComputersSayWhichOne() = runTest {
+        val (office, home) = openTwo()
+        office.connect()
+        home.connect()
+        tap("place-AUTOMATIONS")
+        settle()
+        tag("automation-${id("office")}").assert(hasText("office · Demo"))
+        tag("automation-${id("home")}").assert(hasText("home · Demo"))
+        home.drop()
+        settle()
+        tag("automation-switch-${id("office")}").assertIsEnabled()
+        tag("automation-switch-${id("home")}").assertIsNotEnabled()
+        tag("automations-of-home").assert(hasText("home"))
+        tag("automation-new").assertIsEnabled()
+    }
+
+    @Test
+    @Config(qualifiers = "w900dp-h700dp")
+    fun aWideWindowShowsTheListBesideThePage() = runTest {
+        open { usual() }
+        text("Choose an automation").assertExists()
+        tap("automation-${id("good")}")
+        settle()
+        tag("automations").assertIsDisplayed()
+        tag("automation-page").assertIsDisplayed()
+        tag("automation-${id("good")}")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+    }
+}

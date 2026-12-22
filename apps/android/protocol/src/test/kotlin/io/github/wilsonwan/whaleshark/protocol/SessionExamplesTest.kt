@@ -127,6 +127,7 @@ class SessionExamplesTest {
             null -> assertTrue("$raw", raw == null || raw == JsonNull)
             is String -> assertEquals(JsonPrimitive(value), raw)
             is Number -> assertEquals(JsonPrimitive(value), raw)
+            is NoticeSubject -> assertEquals(JsonPrimitive(value.id), raw)
             is Boolean -> assertEquals(JsonPrimitive(value), raw)
             is SetupAction -> assertEquals(JsonPrimitive(value.wire), raw)
             is Enum<*> -> assertEquals(JsonPrimitive(value.name.lowercase().replace('_', '-')), raw)
@@ -144,6 +145,8 @@ class SessionExamplesTest {
                         val field = it.get(value)
                         val source =
                             when {
+                                value is SessionNotice && it.name == "subject" ->
+                                    fields["schedule"] ?: fields["session"]
                                 value is PullReading && it.name == "supportsWatch" ->
                                     JsonPrimitive("watch" in fields)
                                 value is FullWatch && it.name == "summary" -> fields
@@ -448,6 +451,12 @@ class SessionExamplesTest {
                         p.num("offset"),
                         everything = false,
                     )
+            "schedules.get" -> getSchedule(p.str("id"))
+            "schedules.update" -> null
+            "schedules.delete" -> deleteSchedule(p.str("id"))
+            "schedules.runNow" -> runScheduleNow(p.str("id"))
+            "schedules.runs" ->
+                listScheduleRuns(p.str("id"), p.str("before"), p.num("limit").toInt())
             "usage.limits" -> usageLimits(p["refresh"]?.jsonPrimitive?.boolean == true)
             "favorites.add" ->
                 addFavorite(
@@ -545,6 +554,11 @@ class SessionExamplesTest {
                 "dictation.setKey",
                 "dictation.consent",
                 "attachments.upload",
+                "schedules.get",
+                "schedules.update",
+                "schedules.delete",
+                "schedules.runNow",
+                "schedules.runs",
                 "folders.list",
                 "projects.add",
                 "projects.rename",
@@ -649,7 +663,7 @@ class SessionExamplesTest {
                         assertEquals(raw, it.params)
                     }
                 }
-            assertTrue(name, calls.isNotEmpty())
+            assertEquals(name, method == SessionMethods.updateSchedule, calls.isEmpty())
             for (raw in table.objects("result")) {
                 when (val result = method.result(raw.with("later", "field"))) {
                     is PullReading,
@@ -732,6 +746,13 @@ class SessionExamplesTest {
                     is Attachment -> compareFields(raw["attachment"], result)
                     is FolderListing -> compareFields(raw, result)
                     is ProjectRemoval -> compareFields(raw, result)
+                    is Schedule -> assertEquals(raw.obj("schedule").str("name"), result.name)
+                    is ScheduleRun -> assertEquals(raw.obj("run").str("id"), result.id)
+                    is ScheduleRuns ->
+                        assertEquals(
+                            raw.objects("runs").map { it.str("id") },
+                            result.runs.map { it.id },
+                        )
                     is KeptWorktrees -> compareFields(raw["kept"], result)
                     is Project -> {
                         val project = raw.obj("project")

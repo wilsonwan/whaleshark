@@ -473,6 +473,14 @@ androidComponents.onVariants { variant ->
                 "android-marks.ts",
                 listOf("apps/web/package.json", "apps/web/src/new-session/pi.svg"),
             ),
+            Triple(
+                "AutomationTemplates",
+                "android-templates.ts",
+                listOf(
+                    "apps/web/src/schedules/template-list.ts",
+                    "packages/protocol/src/schedules.ts",
+                ),
+            ),
         )) {
         val generate =
             tasks.register<GenerateThemeSource>(

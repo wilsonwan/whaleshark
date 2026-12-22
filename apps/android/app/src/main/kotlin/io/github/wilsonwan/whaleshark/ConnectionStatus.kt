@@ -20,7 +20,7 @@ internal fun Machine.directory() =
 @Composable internal fun Machine.state() = sessions?.link?.state?.collectAsState()?.value
 
 @Composable
-private fun clock(period: Long): Long {
+internal fun clock(period: Long): Long {
     val time by
         produceState(System.currentTimeMillis(), period) {
             while (true) {

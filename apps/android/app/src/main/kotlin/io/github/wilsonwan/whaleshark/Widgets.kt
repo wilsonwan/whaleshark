@@ -232,7 +232,7 @@ internal class Widgets(
                 R.id.widget_row,
                 Intent()
                     .putExtra("machine", session.target.machine)
-                    .putExtra("session", session.target.session),
+                    .putExtra("session", session.target.id),
             )
             items.addItem(index.toLong(), row)
         }

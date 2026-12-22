@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { validate, type Definition } from "./form";
-import { templates } from "./template-list";
+import { templates, templateTime } from "./template-list";
 
 const now = Date.parse("2026-12-16T12:00Z");
 const project = "a".repeat(22);
@@ -10,7 +10,7 @@ function definition(template: (typeof templates)[number]): Definition {
     name: template.name,
     enabled: false,
     prompt: template.prompt,
-    trigger: { kind: "time", time: template.time(now, "Europe/London") },
+    trigger: { kind: "time", time: templateTime(template.when, now, "Europe/London") },
     target:
       template.target === "self"
         ? { kind: "self", session: project }
@@ -34,13 +34,13 @@ test("no template pushes, posts or deletes on its own", () => {
 });
 
 test("the morning template runs on weekdays and the last one tomorrow at nine", () => {
-  expect(templates[0]!.time(now, "UTC")).toEqual({
+  expect(templateTime(templates[0]!.when, now, "UTC")).toEqual({
     kind: "daily",
     days: ["mon", "tue", "wed", "thu", "fri"],
     times: ["08:30"],
     zone: "UTC",
   });
-  const once = templates[9]!.time(now, "UTC");
+  const once = templateTime(templates[9]!.when, now, "UTC");
   expect(once.kind === "once" && new Date(once.at).getHours()).toBe(9);
   expect(once.kind === "once" && once.at - now).toBeGreaterThan(0);
 });

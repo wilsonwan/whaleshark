@@ -180,6 +180,8 @@ class MachineSshTest {
                     "favorites",
                     "project-icons",
                     "session-links",
+                    "schedule-checks",
+                    "automation-notifications",
                 ),
                 AppInfo("whaleshark-android", AttachFixture.APP_VERSION),
             ),

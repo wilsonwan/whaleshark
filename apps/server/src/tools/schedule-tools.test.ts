@@ -342,6 +342,18 @@ test.each(["ask", "accept-edits", "auto"] as const)(
   },
 );
 
+test("the question, the notice and the list name the agent of a new session as people know it", async () => {
+  const h = setup({ mode: "ask" });
+  await begin(h);
+  Object.assign(h.agent.adapter, { name: "Known Agent" });
+  const { question } = await answered(h, h.call("schedule_create", fresh));
+  const where = "a new Known Agent session in this project";
+  expect(question.text).toContain(`Where: ${where}`);
+  const notices = h.sessions.fetch({ session: h.caller }).items.filter((i) => i.kind === "notice");
+  expect(JSON.stringify(notices)).toContain(`every 15 minutes, ${where}.`);
+  expect(await h.result("schedule_list", {})).toMatchObject({ schedules: [{ target: where }] });
+});
+
 test("in full access a script runs from the start, without a question", async () => {
   const h = setup();
   const created = await h.result<Created>("schedule_create", { ...task, check: "exit 1" });
