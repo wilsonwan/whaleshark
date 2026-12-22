@@ -44,26 +44,24 @@ class TabBarRoutesTest {
     }
 }
 
-internal fun ShellFixture.assertIconTabs() {
+internal fun ShellFixture.assertTabs() {
     for (place in Place.entries) {
         tag("place-$place")
             .assertHasClickAction()
             .assertContentDescriptionEquals(place.label)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
-            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Text))
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
     }
     tag("place-SESSIONS").assertIsSelected()
-    compose.onNodeWithText("Sessions").assertIsDisplayed()
 }
 
 class TabBarTest : ShellFixture() {
     @Test
     @Config(qualifiers = "w400dp-h900dp-mdpi")
-    fun theBarHasEqualWidthIconTabs() = runTest {
+    fun theBarHasTabsOfEqualWidth() = runTest {
         openList()
-        assertIconTabs()
+        assertTabs()
         val widths = Place.entries.map { tag("place-$it").fetchSemanticsNode().boundsInRoot.width }
         assertTrue(widths.max() - widths.min() <= 1f)
     }
@@ -76,10 +74,10 @@ class TabBarTest : ShellFixture() {
         openList()
         val bar = tag("places").fetchSemanticsNode().boundsInRoot
         fun tab(place: Place) = tag("place-$place").fetchSemanticsNode().boundsInRoot
-        assertIconTabs()
+        assertTabs()
         assertTrue(tab(Place.USAGE).right <= tab(Place.AUTOMATIONS).left)
         compose.runOnIdle { app.reading.move(Place.AUTOMATIONS, -1) }
-        assertIconTabs()
+        assertTabs()
         assertTrue(tab(Place.AUTOMATIONS).right <= tab(Place.USAGE).left)
         assertEquals(bar.height, tag("places").fetchSemanticsNode().boundsInRoot.height, 0f)
     }

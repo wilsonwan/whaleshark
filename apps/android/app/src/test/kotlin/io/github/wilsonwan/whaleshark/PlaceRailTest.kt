@@ -10,21 +10,21 @@ import org.robolectric.annotation.Config
 @Config(qualifiers = "w840dp-h900dp")
 class PlaceRailTest : ShellFixture() {
     @Test
-    fun railIconsKeepTheirNamesAndSelection() = runTest {
+    fun railTabsKeepTheirNamesAndSelection() = runTest {
         openList()
-        tag("places").assertWidthIsEqualTo(72.dp)
-        assertIconTabs()
+        tag("places").assertWidthIsEqualTo(84.dp)
+        assertTabs()
         tap("place-FORGE")
         tag("place-FORGE").assertIsSelected()
         tag("place-SESSIONS").assertIsNotSelected()
     }
 
     @Test
-    fun largeTextLeavesTheIconRailTheSameWidth() = runTest {
+    fun largeTextLeavesTheRailTheSameWidth() = runTest {
         RuntimeEnvironment.setFontScale(2f)
         compose.activityRule.scenario.recreate()
         openList()
-        tag("places").assertWidthIsEqualTo(72.dp)
-        assertIconTabs()
+        tag("places").assertWidthIsEqualTo(84.dp)
+        assertTabs()
     }
 }
