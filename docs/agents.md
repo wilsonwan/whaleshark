@@ -1,0 +1,58 @@
+# Agents
+
+Whaleshark does not contain an agent. It runs the ones you install: Claude Code, Codex, Antigravity,
+Pi, OpenCode, GitHub Copilot CLI and Grok Build. Each has its own account, price and limits.
+
+## Install and sign in
+
+Open **Settings**, then **Agents**. Each computer has its own list.
+
+| It says             | What to do                                                         |
+| ------------------- | ------------------------------------------------------------------ |
+| **Not installed**   | Press **Install**. You see the command first. Press **Start**.     |
+| **Signed out**      | Press **Sign in**, then **Start**. Open the sign-in page it shows. |
+| **Needs an update** | Press **Update**.                                                  |
+| **Ready**           | Nothing. It can work.                                              |
+| **Unknown**         | Press **Check again**.                                             |
+
+Some sign-ins give you a code in the browser. Copy it into the field **Type into**, and press
+**Send**.
+
+Pi and OpenCode can use several companies. They ask you to choose a **Provider** first.
+
+## Choose a model
+
+Press the name of the agent and model at the message box. You can choose:
+
+- the **agent** and its **model**. Larger models are often better at hard work, but slower and more
+  expensive.
+- the **effort**: how long the model thinks before it answers. Not every model has this choice.
+
+Open an agent in **Settings**, then **Agents** to hide models you do not use, or to turn off an agent.
+**Default for new sessions** is what a new session starts with.
+
+## Permission modes
+
+The permission mode says how much an agent may do without asking you.
+
+| Mode                   | What it means                                                                      |
+| ---------------------- | ---------------------------------------------------------------------------------- |
+| **Ask for everything** | It asks before it changes a file, and before commands that do more than read.      |
+| **Accept edits**       | It changes files in the session's folder without asking. It asks before most else. |
+| **Auto**               | The agent decides which actions need you.                                          |
+| **Full access**        | It never asks. It can do what your user can do on that computer.                   |
+
+**New sessions start in Full access.** To change that, open **Settings**, then **Sessions**, and
+choose another **Default permission mode**. On the phone, it is under **New sessions**.
+
+Not every agent has every mode. Pi, for example, only has Full access. If your default is missing, a
+session starts in the nearest mode the agent has. Look at the mode before you send the first message.
+
+You can change the mode during a session. Press the name of the agent and model.
+
+## Trust
+
+The first time an agent works in a project, Whaleshark asks **Trust this folder?**. A trusted folder
+may run its own agent settings, hooks and tools. Press **Don't trust** for code you do not know.
+
+This is separate from the permission mode. Choose both.

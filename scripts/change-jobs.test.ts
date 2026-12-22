@@ -387,6 +387,7 @@ test("every job has a fixed name, so a skipped job never shows an unfilled expre
   };
   expect(names("check")).toEqual({
     changes: "Find what changed",
+    links: "Links in the guide",
     "test-server-1": "Tests: server 1 of 3",
     "test-server-2": "Tests: server 2 of 3",
     "test-server-3": "Tests: server 3 of 3",

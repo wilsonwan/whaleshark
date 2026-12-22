@@ -38,6 +38,19 @@ jobs:
         env:
           BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: node scripts/changes.ts "$BEFORE" "$GITHUB_SHA"
+  links:
+    name: Links in the guide
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: node scripts/check-doc-links.ts
   test-server-1:
     name: "Tests: server 1 of 3"
     needs: changes
@@ -410,6 +423,7 @@ jobs:
     needs:
       [
         changes,
+        links,
         test-server-1,
         test-server-2,
         test-server-3,

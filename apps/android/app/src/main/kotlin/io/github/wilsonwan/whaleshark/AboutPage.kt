@@ -52,6 +52,13 @@ internal fun AboutPage(
             }
             Group("Help")
             StartAgainRow()
+            NavRow(
+                "Documentation",
+                "about-guide",
+                trailing = { RowEnd(LineIcons.arrowUpRight, "Opens in your browser") },
+            ) {
+                context.openPage(GuidePage.START.url)
+            }
             NavRow("Report a problem", "about-report") { open(REPORT) }
             NavRow(
                 "Copy details for a bug report",

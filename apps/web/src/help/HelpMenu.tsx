@@ -25,14 +25,13 @@ import { Switch } from "../ui/Switch";
 import { canCheck, check, useUpdate } from "../update/current";
 import { closeHelp, openHelp, useHelpDialog } from "./dialogs";
 import { useNotesUnread } from "./notes";
-import { openPage, releases, repository } from "./links";
+import { guideLink } from "./guide";
+import { openPage, releases } from "./links";
 import { detailsText, issueLink, reportText } from "./report";
 import { useFacts, versionLine, versionText } from "./facts";
 import { WhatsNew } from "./WhatsNew";
 import { openLogs } from "./logs";
 import { cx, fieldLook } from "../ui/classes";
-
-const documentation = repository + "#readme";
 
 export function HelpMenu() {
   const desktop = useDesktop();
@@ -63,7 +62,7 @@ export function HelpMenu() {
             {unread && <Badge variant="accent">New</Badge>}
           </span>
         </MenuItem>
-        <MenuItem icon={<BookOpen />} onClick={() => openPage(documentation)}>
+        <MenuItem icon={<BookOpen />} onClick={() => openPage(guideLink("docs/README.md"))}>
           Documentation
         </MenuItem>
         <MenuSeparator />

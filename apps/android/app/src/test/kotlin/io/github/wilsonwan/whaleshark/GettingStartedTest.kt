@@ -14,6 +14,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 class ReadyFirstTest {
@@ -119,6 +120,11 @@ class GettingStartedShellTest : ShellFixture() {
         tag("start-scan").assertExists()
         tag("start-next").assertDoesNotExist()
         tag("places").assertDoesNotExist()
+        tag("phone-guide").performScrollTo().performClick()
+        assertEquals(
+            "$REPOSITORY/blob/main/docs/connect-your-phone.md",
+            shadowOf(app).nextStartedActivity.dataString,
+        )
         tag("start-later").performClick()
         awaitTag("add")
         tag("places").assertIsDisplayed()
