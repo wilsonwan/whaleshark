@@ -60,7 +60,6 @@ internal data class Response(val selected: Set<String> = emptySet(), val written
 internal class PendingRequest(private val composer: ComposerState, val summary: SessionRequest) {
     private val machine = composer.machine
     private var read: Job? = null
-    private var paused: Pair<Connected, RequestDetails.Questions>? = null
     private var source by mutableStateOf<Connected?>(null)
     private var result by mutableStateOf<SessionResult<RequestDetails>?>(null)
     private var uncertain by mutableStateOf<Connected?>(null)
@@ -77,6 +76,8 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         private set
 
     var announced = false
+    var collapsed by mutableStateOf(false)
+    private val saved = AnswerKey(machine.machineId, composer.id, composer.epoch, summary)
     var sheet by mutableStateOf<RequestDetails.Secret?>(null)
         private set
 
@@ -111,30 +112,16 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
     fun update(index: Int, edit: (Response) -> Response) {
         if (!busy && !closed && index in responses.indices)
             responses = responses.toMutableList().also { it[index] = edit(it[index]) }
+        val asked = (result as? SessionResult.Success)?.value as? RequestDetails.Questions
+        if (asked != null) machine.drafts.answers.keep(saved, asked, responses)
     }
 
     fun details(connection: Connected) = result.takeIf {
         !closed && source === connection && uncertain !== connection
     }
 
-    fun pause(connection: Connected?) {
-        val questions =
-            (result as? SessionResult.Success)?.value as? RequestDetails.Questions ?: paused?.second
-        val edited = responses.any { it.selected.isNotEmpty() || !it.written.empty }
-        if (connection == null || source !== connection || questions == null || !edited) {
-            leave()
-            return
-        }
-        paused = connection to questions
-        connect(null)
-    }
-
-    fun discardIfDisconnected(connection: Connected?) {
-        if (paused != null && paused?.first !== connection) leave()
-    }
-
     fun leave(ended: Boolean = false) {
-        paused = null
+        if (ended) machine.drafts.answers.forget(saved)
         if (ended && !busy && (sheet != null || failure == ENDED_REQUEST))
             composer.failure = ENDED_REQUEST
         dismiss()
@@ -192,7 +179,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
 
     private fun close(notify: Boolean = true) {
         dismiss()
-        paused = null
+        machine.drafts.answers.forget(saved)
         closed = true
         if (notify) onClosed?.invoke()
         read?.cancel()
@@ -227,10 +214,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
                 if (!current(connection)) return@launch
                 if (next is SessionResult.Success) {
                     val questions = next.value as? RequestDetails.Questions
-                    if (paused != null && paused?.second != questions) responses = emptyList()
-                    paused = null
-                    if (questions != null && responses.isEmpty())
-                        responses = List(questions.questions.size) { Response() }
+                    responses = questions?.let { machine.drafts.answers.of(saved, it) }.orEmpty()
                 }
                 if (sheet != null && (next as? SessionResult.Success)?.value != sheet) dismiss()
                 result = next

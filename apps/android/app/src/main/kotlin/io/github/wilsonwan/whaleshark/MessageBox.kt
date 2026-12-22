@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -50,6 +49,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -79,20 +79,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalLookColors
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
-private val messageBoxShape = RoundedCornerShape(28.dp)
+internal val boxShape = RoundedCornerShape(28.dp)
+private const val GROW_TIME = 260
+private const val SHRINK_TIME = 160
+private const val DISABLED_ALPHA = 0.38f
 private val messageControlPadding = 4.dp
-
-private fun Modifier.messageBoxPadding(expanded: Boolean) =
-    fillMaxWidth()
-        .padding(
-            start = 12.dp,
-            top = 8.dp,
-            end = 12.dp,
-            bottom = if (expanded) 8.dp else 4.dp,
-        )
 
 /** A text longer than this part of the window, or of the pane above the keyboard, scrolls. */
 private const val WINDOW_SHARE = 1f / 3
@@ -114,7 +110,8 @@ internal fun Notices(room: Dp, content: @Composable ColumnScope.() -> Unit) {
 /**
  * The [room] is the height of the pane the box stands in. An [open] box has its controls in a row
  * under the text, with [middle] between them, and a closed one is a single row. While the owner
- * dictates, the row holds the recording. A [prediction] takes the place of the [placeholder].
+ * dictates, the row holds the recording. A [prediction] takes the place of the [placeholder]. The
+ * line of a [waiting] request stands above the text.
  */
 @Composable
 internal fun MessageBox(
@@ -132,6 +129,8 @@ internal fun MessageBox(
     prediction: Prediction? = null,
     activate: (() -> Unit)? = null,
     launcher: Boolean = false,
+    permissions: Permissions? = null,
+    waiting: (@Composable () -> Unit)? = null,
     middle: @Composable RowScope.() -> Unit = {},
     actions: @Composable RowScope.() -> Unit,
 ) {
@@ -141,77 +140,82 @@ internal fun MessageBox(
     val colors = MaterialTheme.colorScheme
     val window = LocalWindowInfo.current.containerSize.height
     val limit = with(LocalDensity.current) { window.toDp() } * WINDOW_SHARE
+    val growth = rememberGrowth(grown, if (grown) GROW_TIME else SHRINK_TIME)
     Surface(
-        modifier.messageBoxPadding(grown),
-        shape = messageBoxShape,
-        color = colors.surfaceContainer,
+        modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        shape = boxShape,
+        color = LocalLookColors.current.box,
         border =
-            BorderStroke(
-                1.dp,
-                if (input.draft.attempted != null) colors.error else colors.outlineVariant,
-            ),
+            if (input.draft.attempted != null) BorderStroke(1.dp, colors.error)
+            else if (waiting != null) BorderStroke(requestEdge, requestEdgeColor)
+            else BorderStroke(1.dp, LocalLookColors.current.boxLine),
     ) {
-        Column {
-            DraftAttachments(input, input.draft, busy || recording)
-            Layout({
-                DraftField(
-                    input,
-                    Modifier.heightIn(max = minOf(limit, room * PANE_SHARE))
-                        .then(if (grown) Modifier else Modifier.widen(12.dp)),
-                    enabled,
-                    if (recording) owner.listening() else placeholder,
-                    recording || (launcher && busy),
-                    focus,
-                    left,
-                    prediction.takeUnless { recording },
-                    activate,
-                    launcher,
-                )
-                Box(Modifier.padding(messageControlPadding).zIndex(1f)) {
-                    if (recording) CancelDictation(owner)
-                    else Attachments(input, attachable, busy, activate.takeIf { launcher })
-                }
-                Row(
-                    Modifier.padding(messageControlPadding).zIndex(1f),
-                    Arrangement.End,
-                    Alignment.CenterVertically,
-                ) {
-                    if (recording) RecordingLevel(owner, Modifier.weight(1f))
-                    else if (grown)
-                        Row(
-                            Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            content = middle,
-                        )
-                    if (dictate != null) Dictate(owner, dictate, activate)
-                    if (!recording) actions()
-                }
-            }) { (field, start, end), constraints ->
-                val width = constraints.maxWidth
-                val loose = Constraints(maxWidth = width)
-                val lead = start.measure(loose)
-                if (grown) {
-                    val text = field.measure(Constraints.fixedWidth(width))
-                    val rest = end.measure(Constraints.fixedWidth(width - lead.width))
-                    val row = maxOf(lead.height, rest.height)
-                    layout(width, text.height + row) {
-                        text.place(0, 0)
-                        lead.place(0, text.height)
-                        rest.place(lead.width, text.height)
+        OnBox {
+            Column {
+                waiting?.invoke()
+                DraftAttachments(input, input.draft, busy || recording)
+                Layout({
+                    DraftField(
+                        input,
+                        Modifier.heightIn(max = minOf(limit, room * PANE_SHARE))
+                            .then(if (grown) Modifier else Modifier.widen(12.dp)),
+                        enabled,
+                        if (recording) owner.listening() else placeholder,
+                        recording || (launcher && busy),
+                        focus,
+                        left,
+                        prediction.takeUnless { recording },
+                        activate,
+                        launcher,
+                    )
+                    Box(Modifier.padding(messageControlPadding).zIndex(1f)) {
+                        if (recording) CancelDictation(owner)
+                        else
+                            Plus(input, attachable, busy, permissions, activate.takeIf { launcher })
                     }
-                } else {
-                    val rest = end.measure(loose)
-                    val text =
-                        field.measure(
-                            Constraints.fixedWidth(
-                                (width - lead.width - rest.width).coerceAtLeast(0)
+                    Row(
+                        Modifier.padding(messageControlPadding).zIndex(1f),
+                        Arrangement.End,
+                        Alignment.CenterVertically,
+                    ) {
+                        if (recording) RecordingLevel(owner, Modifier.weight(1f))
+                        else if (grown)
+                            Row(
+                                Modifier.weight(1f).graphicsLayer { alpha = growth.share },
+                                verticalAlignment = Alignment.CenterVertically,
+                                content = middle,
                             )
-                        )
-                    val height = maxOf(text.height, lead.height, rest.height)
-                    layout(width, height) {
-                        lead.place(0, height - lead.height)
-                        text.place(lead.width, height - text.height)
-                        rest.place(lead.width + text.width, height - rest.height)
+                        if (dictate != null) Dictate(owner, dictate, activate)
+                        if (!recording) actions()
+                    }
+                }) { (field, start, end), constraints ->
+                    val width = constraints.maxWidth
+                    val loose = Constraints(maxWidth = width)
+                    val lead = start.measure(loose)
+                    if (grown) {
+                        val text = field.measure(Constraints.fixedWidth(width))
+                        val rest = end.measure(Constraints.fixedWidth(width - lead.width))
+                        val row = maxOf(lead.height, rest.height)
+                        val height = growth.height(text.height + row)
+                        layout(width, height) {
+                            text.placeRelative((lead.width * (1f - growth.share)).roundToInt(), 0)
+                            lead.placeRelative(0, height - row)
+                            rest.placeRelative(lead.width, height - row)
+                        }
+                    } else {
+                        val rest = end.measure(loose)
+                        val text =
+                            field.measure(
+                                Constraints.fixedWidth(
+                                    (width - lead.width - rest.width).coerceAtLeast(0)
+                                )
+                            )
+                        val height = growth.height(maxOf(text.height, lead.height, rest.height))
+                        layout(width, height) {
+                            lead.placeRelative(0, height - lead.height)
+                            text.placeRelative((lead.width * growth.share).roundToInt(), 0)
+                            rest.placeRelative(lead.width + text.width, height - rest.height)
+                        }
                     }
                 }
             }
@@ -220,16 +224,18 @@ internal fun MessageBox(
 }
 
 @Composable
-private fun Attachments(
+private fun Plus(
     input: MessageInput,
     attachable: Boolean,
     busy: Boolean,
+    permissions: Permissions?,
     activate: (() -> Unit)?,
 ) {
     var requested by remember(input) { mutableStateOf(false) }
     val target = input.attachmentTarget().takeUnless { busy }
-    if (activate != null && !busy && attachable)
-        IconAction(LineIcons.plus, ATTACH, "attach") {
+    val offers = attachable || permissions != null
+    if (activate != null && !busy && offers)
+        PlusButton("attach") {
             requested = true
             activate()
         }
@@ -241,12 +247,40 @@ private fun Attachments(
             { input.current(target) },
             requested,
             { requested = false },
+            permissions,
         ) { files, errors ->
             input.attach(target, files, errors)
         }
-    else if (attachable) IconAction(LineIcons.plus, ATTACH, "attach-off", enabled = false) {}
-    else Spacer(Modifier.width(4.dp))
+    else if (permissions != null && !busy) {
+        var menu by remember { mutableStateOf(false) }
+        LaunchedEffect(requested) {
+            if (requested) menu = true
+            requested = false
+        }
+        PlusMenu(menu, { menu = it }, permissions = permissions)
+    } else PlusButton("attach-off", enabled = false) {}
 }
+
+/** Gives what stands in the box fills that can be told from it in both themes. */
+@Composable
+internal fun OnBox(content: @Composable () -> Unit) {
+    val quiet = LocalLookColors.current.quiet
+    MaterialTheme(
+        MaterialTheme.colorScheme.copy(surfaceContainer = quiet, surfaceContainerHighest = quiet),
+        content = content,
+    )
+}
+
+/** A round button of the box, with the full touch target around it. */
+@Composable
+internal fun QuietDisc(content: @Composable () -> Unit) =
+    Box(
+        Modifier.size(40.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+    }
 
 /** Lets the fixed inner padding of a text field reach under what stands beside it. */
 private fun Modifier.widen(by: Dp) = layout { measurable, constraints ->
@@ -366,20 +400,26 @@ internal fun DraftField(
                         }
                     }
                 },
-            colors =
-                TextFieldDefaults.colors(
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedContainerColor = Color.Transparent,
-                    disabledContainerColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                    disabledIndicatorColor = Color.Transparent,
-                ),
+            colors = clearField(),
         )
     }
     BackHandler(enabled = input.suggestions != null) { input.dismiss() }
     KeyPasteDialog(input)
 }
+
+/** A text field that draws nothing but its text, for one that stands in a box already. */
+@Composable
+internal fun clearField() =
+    TextFieldDefaults.colors(
+        focusedContainerColor = Color.Transparent,
+        unfocusedContainerColor = Color.Transparent,
+        disabledContainerColor = Color.Transparent,
+        errorContainerColor = Color.Transparent,
+        focusedIndicatorColor = Color.Transparent,
+        unfocusedIndicatorColor = Color.Transparent,
+        disabledIndicatorColor = Color.Transparent,
+        errorIndicatorColor = Color.Transparent,
+    )
 
 internal class Alternative(
     val label: String,
@@ -427,7 +467,7 @@ internal fun SendButton(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            Disc(enabled) {
+            Disc(enabled, size = 40.dp) {
                 Icon(LineIcons.arrowUp, contentDescription = null, Modifier.size(20.dp))
             }
         }
@@ -446,7 +486,7 @@ internal fun SendButton(
 }
 
 @Composable
-internal fun StopButton(enabled: Boolean, quiet: Boolean = false, stop: () -> Unit) {
+internal fun StopButton(enabled: Boolean, stop: () -> Unit) {
     Box(
         Modifier.size(touchTarget)
             .clip(CircleShape)
@@ -455,28 +495,9 @@ internal fun StopButton(enabled: Boolean, quiet: Boolean = false, stop: () -> Un
             .combinedClickable(enabled = enabled, role = Role.Button, onClick = stop),
         contentAlignment = Alignment.Center,
     ) {
-        if (quiet) QuietStop(enabled) else Disc(enabled) { StopMark() }
+        val color = LocalContentColor.current.copy(alpha = if (enabled) 1f else DISABLED_ALPHA)
+        QuietDisc {
+            Box(Modifier.size(15.dp).border(2.dp, color, RoundedCornerShape(4.dp)))
+        }
     }
 }
-
-@Composable
-private fun QuietStop(enabled: Boolean) {
-    val colors = MaterialTheme.colorScheme
-    Box(
-        Modifier.size(36.dp).background(colors.surfaceContainerHighest, CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier.size(14.dp)
-                .border(
-                    2.dp,
-                    if (enabled) colors.error else colors.onSurfaceVariant,
-                    RoundedCornerShape(3.dp),
-                )
-        )
-    }
-}
-
-@Composable
-internal fun StopMark() =
-    Box(Modifier.size(13.dp).background(LocalContentColor.current, RoundedCornerShape(3.dp)))

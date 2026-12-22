@@ -85,15 +85,7 @@ class StartComposerTest : ShellFixture() {
         tag("places").assertDoesNotExist()
         tag("new-project").assertContentDescriptionEquals("Project: Demo")
         tag("model").assertContentDescriptionEquals("Agent and model")
-        tag("start")
-            .assertContentDescriptionEquals("Start")
-            .assertIsNotEnabled()
-            .assert(
-                SemanticsMatcher.expectValue(
-                    SemanticsProperties.StateDescription,
-                    "Enter a message.",
-                )
-            )
+        tag("start").assertDoesNotExist()
         assertControls()
         val message = tag("message")
         message.performClick()
@@ -453,7 +445,7 @@ class StartComposerTest : ShellFixture() {
         tag("new-session").assertIsNotFocused()
         tap("attach")
         testScheduler.runCurrent()
-        awaitTag("attach-file")
+        awaitTag("attach-source")
         tag("new-project").assertContentDescriptionEquals("Project: Demo")
     }
 

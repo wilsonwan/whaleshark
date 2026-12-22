@@ -3,17 +3,18 @@ package io.github.wilsonwan.whaleshark
 import android.animation.ValueAnimator
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -23,21 +24,19 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
+import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.sessions.*
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
-import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.drop
@@ -45,29 +44,16 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.launch
 
-private class OpeningSteps(steps: List<ConversationRow>) {
-    private val keys = steps.mapTo(HashSet()) { it.key }
-    val progress = Animatable(0f)
-
-    fun forRow(row: ConversationRow) =
-        if (row.nested && row.key in keys) progress.asState() else null
-}
-
 private class Page(val snapshot: TimelineSnapshot, previousKeys: Set<String> = emptySet()) {
-    private val groups = groupSteps(conversationRows(snapshot.items, previousKeys), previousKeys)
-    val keys = buildSet {
-        for (row in groups) {
-            add(row.key)
-            row.steps.mapTo(this) { it.key }
+    private val base = conversationRows(snapshot.items, previousKeys)
+    val keys = base.mapTo(HashSet()) { it.key }
+    val rows =
+        ZoneId.systemDefault().let { zone ->
+            base
+                .withChanges()
+                .withDays(snapshot.cursor != null && !snapshot.older, zone, LocalDate.now(zone))
         }
-    }
-    val showStart = snapshot.cursor != null && !snapshot.older
-
-    fun rows(open: Collection<String>) =
-        if (open.isEmpty()) groups
-        else groups.flatMap { if (it.key in open) listOf(it) + it.steps else listOf(it) }
-
-    fun end(open: Collection<String>) = rows(open).size + if (showStart) 1 else 0
+    val working = working(snapshot.items)
 }
 
 @Composable
@@ -106,7 +92,7 @@ private fun LazyListState.nearBottom(threshold: Int): Boolean {
     val info = layoutInfo
     val last = info.visibleItemsInfo.lastOrNull() ?: return true
     return last.index >= info.totalItemsCount - 2 &&
-        last.offset + last.size - info.viewportEndOffset <= threshold
+        last.offset + last.size - (info.viewportEndOffset - info.afterContentPadding) <= threshold
 }
 
 @Composable
@@ -119,27 +105,16 @@ internal fun Conversation(
     openPage: (ItemContent.Page) -> Unit,
     machine: MachineSessions,
     showLoading: Boolean,
-    jump: MutableState<HeaderAction?>,
     reopen: () -> Unit,
 ) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val threshold = with(LocalDensity.current) { 48.dp.roundToPx() }
     var page by remember(store) { mutableStateOf(Page(TimelineSnapshot())) }
-    var open by rememberSaveable { mutableStateOf(emptyList<String>()) }
-    var opening by remember(store) { mutableStateOf<OpeningSteps?>(null) }
-    opening?.let { steps ->
-        LaunchedEffect(steps) {
-            steps.progress.animateTo(1f, disclosureMotion)
-            opening = null
-        }
-    }
-    fun toggle(row: ConversationRow) {
-        if (row.key in open) open -= row.key
-        else {
-            open += row.key
-            if (ValueAnimator.areAnimatorsEnabled()) opening = OpeningSteps(row.steps)
-        }
+    var opened by rememberSaveable { mutableStateOf<String?>(null) }
+    val works = connected && session.state == SessionState.WORKING
+    val counted by rememberUpdatedState { next: Page ->
+        next.rows.shown(connected, works).size + if (works) 1 else 0
     }
     var following by rememberSaveable { mutableStateOf(true) }
     val near by
@@ -168,15 +143,15 @@ internal fun Conversation(
                         fresh.cursor != null &&
                         (old.items !== fresh.items || returning)
                 ) {
-                    list.requestScrollToItem(next.end(open))
+                    list.requestScrollToItem(counted(next))
                     returning = false
                 }
             }
     }
     val displayed = page
     val state = displayed.snapshot
-    val rows = remember(displayed, open) { displayed.rows(open) }
-    val end = rows.size + if (displayed.showStart) 1 else 0
+    val rows = remember(displayed, connected, works) { displayed.rows.shown(connected, works) }
+    val end = rows.size + if (works) 1 else 0
     val lifecycle = LocalLifecycleOwner.current.lifecycle.currentStateFlow
     val window = LocalWindowInfo.current
     val activity = LocalActivity.current as? MainActivity
@@ -255,7 +230,7 @@ internal fun Conversation(
         snapshotFlow { list.layoutInfo.viewportSize.height to near }
             .collect { (next, atEnd) ->
                 if ((height == 0 || next < height) && following && !page.snapshot.detached)
-                    list.requestScrollToItem(page.end(open))
+                    list.requestScrollToItem(counted(page))
                 else following = atEnd
                 height = next
             }
@@ -266,78 +241,115 @@ internal fun Conversation(
         if (state.detached) {
             returning = true
             store.returnToLatest()
-        } else list.requestScrollToItem(page.end(open))
+        } else list.requestScrollToItem(counted(page))
+    }
+    val controls = machine.composer?.takeIf { it.id == store.session }
+    val sent = controls?.sent
+    val arriving = remember(rows, sent) { sent?.let { rows.lastOrNull(it::isIn)?.key } }
+    LaunchedEffect(arriving) {
+        if (arriving != null && !near) controls?.sent = null
     }
     LaunchedEffect(near, state.cursor?.epoch, state.appended) {
         if (near) seen = state.appended
     }
+    if (state.current && rows.isEmpty() && !works)
+        Quiet(LineIcons.messagesSquare, "No messages yet.")
+    val open = remember { { key: String -> opened = key } }
     Box(Modifier.fillMaxSize()) {
         MessageText {
             LazyColumn(
-                Modifier.fillMaxSize().padding(horizontal = 16.dp).testTag("timeline"),
+                Modifier.fillMaxSize().testTag("timeline"),
                 state = list,
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
             ) {
-                if (displayed.showStart)
-                    item {
-                        val date =
-                            DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)
-                                .withZone(ZoneId.systemDefault())
-                        Text(
-                            "Started ${date.format(Instant.ofEpochMilli(session.created))}",
-                            Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                        if (state.current && rows.isEmpty())
-                            Quiet(LineIcons.messagesSquare, "No messages yet.")
-                    }
-                items(rows, key = { it.key }, contentType = { it.item.content::class }) { row ->
-                    ConversationItem(
-                        row,
-                        agent,
-                        cache,
-                        openPage,
-                        row.key in open,
-                        { toggle(row) },
-                        opening?.forRow(row),
+                items(
+                    rows,
+                    key = { it.key },
+                    contentType = {
+                        if (it.part == RowPart.ITEM) it.item.content::class else it.part
+                    },
+                ) { row ->
+                    Box(
+                        if (row.key != arriving) Modifier
+                        else Modifier.arrives(list, row.key) { controls?.sent = null }
                     ) {
-                        if (near && !page.snapshot.detached)
-                            list.requestScrollToItem(page.end(open))
+                        ConversationItem(row, agent, cache, openPage, open) {
+                            if (near && !page.snapshot.detached)
+                                list.requestScrollToItem(counted(page))
+                        }
                     }
                 }
+                val working = displayed.working
+                if (works)
+                    item(WORKING) {
+                        val steps = displayed.rows.lastOrNull { it.part != RowPart.CHANGES }
+                        WorkingLine(
+                            working
+                                ?: remember(session.lastActivity) {
+                                    Working("Working", session.lastActivity)
+                                },
+                            open =
+                                steps
+                                    ?.takeIf { it.part == RowPart.STEPS }
+                                    ?.let { { opened = it.key } },
+                        )
+                    }
                 item { Spacer(Modifier.height(0.dp)) }
             }
         }
         if (state.detached || !near && !returning) {
-            val fresh by
-                rememberUpdatedState(
-                    if (state.detached) 0L else (state.appended - seen).coerceAtLeast(0)
-                )
-            val enabled by rememberUpdatedState(!state.detached || connected)
-            val activate by
-                rememberUpdatedState<() -> Unit> {
-                    if (
-                        enabled &&
-                            jump.value?.key === store &&
-                            machine.selected.value == store.session &&
-                            machine.timeline.value === store
-                    ) {
-                        if (state.detached) {
-                            returning = true
-                            scope.launch { store.returnToLatest() }
-                        } else list.requestScrollToItem(page.end(open))
-                    }
-                }
-            DisposableEffect(store, jump) {
-                val action =
-                    HeaderAction(store) { shape ->
-                        JumpButton(fresh, enabled, shape) { activate() }
-                    }
-                jump.value = action
-                onDispose { if (jump.value === action) jump.value = null }
+            val fresh = if (state.detached) 0L else (state.appended - seen).coerceAtLeast(0)
+            val enabled = !state.detached || connected
+            JumpButton(
+                fresh,
+                enabled,
+                Modifier.align(Alignment.BottomEnd).padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                if (state.detached) {
+                    returning = true
+                    scope.launch { store.returnToLatest() }
+                } else list.requestScrollToItem(counted(page))
             }
         }
+    }
+    val shown = opened?.let { key -> displayed.rows.find { it.key == key } }
+    if (shown != null) {
+        val close = { opened = null }
+        MessageText {
+            when (shown.part) {
+                RowPart.STEPS -> StepsSheet(shown, close)
+                RowPart.CHANGES -> ChangesSheet(shown.steps, close)
+                else -> (shown.item.content as? ItemContent.Request)?.let { RecordSheet(it, close) }
+            }
+        }
+    }
+}
+
+private const val WORKING = "working"
+
+/** What the person just sent, until it stands in the conversation. */
+internal class Sent(text: String, private val after: Long) {
+    private val text = text.trim()
+
+    fun isIn(row: ConversationRow) =
+        row.item.seq > after && (row.item.content as? ItemContent.User)?.text?.trim() == text
+}
+
+private const val TRAVEL_TIME = 320
+
+/** Brings a sent message up from the box under the [list] to its place. */
+@Composable
+private fun Modifier.arrives(list: LazyListState, key: String, arrived: () -> Unit): Modifier {
+    val progress = remember { Animatable(if (ValueAnimator.areAnimatorsEnabled()) 0f else 1f) }
+    LaunchedEffect(progress) {
+        progress.animateTo(1f, tween(TRAVEL_TIME, easing = FastOutSlowInEasing))
+        arrived()
+    }
+    return graphicsLayer {
+        val info = list.layoutInfo
+        val place = info.visibleItemsInfo.find { it.key == key }
+        val way = if (place == null) 0 else info.viewportEndOffset - place.offset
+        translationY = way * (1f - progress.value)
     }
 }
 
@@ -349,12 +361,17 @@ private fun rememberJumpArrival(): State<Float> {
 }
 
 @Composable
-private fun JumpButton(fresh: Long, enabled: Boolean, shape: Shape, jump: () -> Unit) {
+private fun JumpButton(
+    fresh: Long,
+    enabled: Boolean,
+    modifier: Modifier,
+    jump: () -> Unit,
+) {
     val name = if (fresh > 0) "Jump to latest, $fresh new" else "Jump to latest"
     val colors = MaterialTheme.colorScheme
     val arrival by rememberJumpArrival()
     Box(
-        Modifier.size(touchTarget).graphicsLayer {
+        modifier.size(touchTarget).graphicsLayer {
             compositingStrategy = CompositingStrategy.ModulateAlpha
             alpha = 0.25f + 0.75f * arrival
         }
@@ -367,7 +384,7 @@ private fun JumpButton(fresh: Long, enabled: Boolean, shape: Shape, jump: () -> 
                 role = Role.Button
             },
             enabled,
-            shape,
+            CircleShape,
             if (fresh > 0) colors.primaryContainer else colors.surfaceContainerHighest,
             when {
                 !enabled -> colors.onSurfaceVariant

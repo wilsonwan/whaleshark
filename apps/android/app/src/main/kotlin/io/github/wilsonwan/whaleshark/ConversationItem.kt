@@ -6,7 +6,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -18,6 +20,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
@@ -27,65 +30,9 @@ import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-
-/** [named] is whether the reply's author or model differs from the reply before it. */
-internal class ConversationRow(
-    val item: TimelineItem,
-    val markdown: MarkdownSource? = null,
-    val key: String = item.id,
-    val steps: List<ConversationRow> = emptyList(),
-    val named: Boolean = true,
-    val nested: Boolean = false,
-)
-
-internal fun conversationRows(
-    items: List<TimelineItem>,
-    previousKeys: Set<String> = emptySet(),
-): List<ConversationRow> = buildList {
-    var index = 0
-    var before: ItemContent.Agent? = null
-    while (index < items.size) {
-        val item = items[index++]
-        when (val body = item.content) {
-            is ItemContent.Agent -> {
-                val start = index - 1
-                while (index < items.size) {
-                    val next = items[index].content as? ItemContent.Agent ?: break
-                    if (next.author != body.author || next.model != body.model) break
-                    index++
-                }
-                val parts = items.subList(start, index)
-                val anchor = parts.firstOrNull { it.id in previousKeys } ?: item
-                val text =
-                    if (parts.size == 1) body.text
-                    else parts.joinToString("") { (it.content as ItemContent.Agent).text }
-                add(
-                    ConversationRow(
-                        anchor,
-                        MarkdownSource(
-                            anchor.id,
-                            parts.map { it.id to it.rev },
-                            text,
-                            (parts.last().content as ItemContent.Agent).streaming,
-                        ),
-                        named = before?.author != body.author || before.model != body.model,
-                    )
-                )
-                before = body
-            }
-            is ItemContent.Notice ->
-                add(
-                    ConversationRow(
-                        item,
-                        MarkdownSource(item.id, listOf(item.id to item.rev), body.text, false),
-                    )
-                )
-            else -> add(ConversationRow(item))
-        }
-    }
-}
 
 @Composable
 internal fun ConversationItem(
@@ -93,72 +40,44 @@ internal fun ConversationItem(
     agent: String,
     cache: MarkdownCache,
     openPage: (ItemContent.Page) -> Unit = {},
-    open: Boolean = false,
-    toggle: () -> Unit = {},
-    reveal: State<Float>? = null,
+    open: (String) -> Unit = {},
     onParsed: () -> Unit = {},
 ) {
     val item = row.item
-    if (row.steps.isNotEmpty()) {
-        val line = remember(row) { stepsLine(row.steps) }
-        DisclosureRow(line.name, LineIcons.wrench, line, open, "steps", toggle)
-        return
+    when (row.part) {
+        RowPart.STEPS -> return StepsLine(row.steps) { open(row.key) }
+        RowPart.CHANGES -> return ChangesLine(row.steps) { open(row.key) }
+        RowPart.DAY -> {
+            val zone = remember { ZoneId.systemDefault() }
+            return DayLine(item.day(zone), zone)
+        }
+        RowPart.ITEM -> Unit
     }
-    val step = item.content is ItemContent.ToolRun || item.content is ItemContent.Thinking
     Column(
         Modifier.fillMaxWidth()
             .heightIn(min = 49.dp)
             .testTag("item-${item.id}")
-            .reveal(reveal)
-            .padding(vertical = if (step) 0.dp else 8.dp)
-            .padding(start = if (row.nested) 28.dp else 0.dp)
+            .padding(vertical = if (item.content is ItemContent.Request) 0.dp else 8.dp)
     ) {
         when (val content = item.content) {
             is ItemContent.User -> UserText(content)
             is ItemContent.Page -> PageCard(content, agent, item.time, openPage)
             is ItemContent.Agent -> {
                 val source = checkNotNull(row.markdown)
-                Copyable(source.text, markdown = true) {
-                    Column {
-                        if (row.named) {
-                            val name = "${content.author}: ${content.model.orEmpty()}".trimEnd()
-                            Text(
-                                listOfNotNull(content.author, content.model).joinToString(" · "),
-                                Modifier.padding(bottom = 4.dp).semantics {
-                                    contentDescription = name
-                                },
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        }
-                        Markdown(source, cache, onParsed)
-                    }
-                }
+                Copyable(source.text, markdown = true) { Markdown(source, cache, onParsed) }
             }
             is ItemContent.Notice ->
                 Surface(
                     Modifier.fillMaxWidth(),
-                    MaterialTheme.shapes.medium,
+                    MaterialTheme.shapes.large,
                     MaterialTheme.colorScheme.surfaceContainer,
                 ) {
-                    Column(Modifier.padding(12.dp), Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.padding(16.dp), Arrangement.spacedBy(6.dp)) {
                         Mark(LineIcons.info, "Message from $agent")
                         Markdown(checkNotNull(row.markdown), cache, onParsed)
                     }
                 }
-            is ItemContent.Thinking -> {
-                val label = if (content.streaming) "Thinking…" else "Thinking"
-                Disclosure(
-                    label,
-                    LineIcons.lightbulb,
-                    ToolLine(label, "", ""),
-                    content.text.isNotEmpty(),
-                ) {
-                    Text(content.text, color = LocalWhalesharkColors.current[ColorTokens.textMuted])
-                }
-            }
             is ItemContent.Compaction -> CompactionRecord(content)
-            is ItemContent.ToolRun -> ToolRecord(content, onParsed)
             is ItemContent.TurnEnd -> {
                 val words =
                     content.outcome.name.lowercase().replaceFirstChar(Char::uppercase) +
@@ -171,11 +90,34 @@ internal fun ConversationItem(
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            is ItemContent.Request -> RequestRecord(content)
+            is ItemContent.Request -> RequestRecord(content) { open(row.key) }
             is ItemContent.AgentSwitch -> Mark(LineIcons.refreshCw, content.words())
-            ItemContent.Unknown -> {
+            is ItemContent.ToolRun,
+            is ItemContent.Thinking -> Unit
+            ItemContent.Unknown ->
                 Mark(LineIcons.circleAlert, "This item needs a newer version of the app.")
+        }
+    }
+}
+
+/** One step with what came out of it. */
+@Composable
+internal fun StepRecord(item: TimelineItem, onParsed: () -> Unit) {
+    Column(Modifier.fillMaxWidth().testTag("item-${item.id}")) {
+        when (val content = item.content) {
+            is ItemContent.ToolRun -> ToolRecord(content, onParsed)
+            is ItemContent.Thinking -> {
+                val label = if (content.streaming) "Thinking…" else "Thinking"
+                Disclosure(
+                    label,
+                    LineIcons.lightbulb,
+                    ToolLine(label, "", ""),
+                    content.text.isNotEmpty(),
+                ) {
+                    Text(content.text, color = LocalWhalesharkColors.current[ColorTokens.textMuted])
+                }
             }
+            else -> Unit
         }
     }
 }
@@ -190,7 +132,7 @@ internal fun Mark(
 ) {
     val text =
         remember(words, hidden) { if (hidden) revealHidden(words) else AnnotatedString(words) }
-    Row(Modifier.padding(vertical = 4.dp), Arrangement.spacedBy(10.dp)) {
+    Row(Modifier.padding(vertical = 4.dp), Arrangement.spacedBy(8.dp)) {
         Icon(icon, contentDescription = null, Modifier.size(18.dp), tint = color)
         Text(
             text,
@@ -266,6 +208,9 @@ internal fun ItemContent.User.watchAuthor(): String? {
     else "From watching a pull request"
 }
 
+private val longestMessage = 220.dp
+private const val WIDEST_MESSAGE = 0.86f
+
 @Composable
 internal fun UserText(message: ItemContent.User) {
     val author = message.watchAuthor()
@@ -282,14 +227,17 @@ internal fun UserText(message: ItemContent.User) {
         }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var overflow by remember { mutableStateOf(false) }
+    val style = conversationText
+    val limit =
+        with(LocalDensity.current) { (longestMessage.toPx() / style.lineHeight.toPx()).toInt() }
     @Composable
     fun Body() {
         Column(
             Modifier.background(
-                    MaterialTheme.colorScheme.secondaryContainer,
-                    RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
+                    MaterialTheme.colorScheme.primaryContainer,
+                    RoundedCornerShape(24.dp),
                 )
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(horizontal = 18.dp, vertical = 12.dp)
         ) {
             if (author != null)
                 Text(
@@ -310,18 +258,31 @@ internal fun UserText(message: ItemContent.User) {
                 Text(
                     text,
                     Modifier.semantics { contentDescription = label },
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    maxLines = if (expanded) Int.MAX_VALUE else 12,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = if (expanded) Int.MAX_VALUE else limit.coerceAtLeast(1),
                     overflow = TextOverflow.Ellipsis,
+                    style = style,
                     onTextLayout = {
                         overflow = it.hasVisualOverflow || it.isLineEllipsized(it.lineCount - 1)
                     },
                 )
-            if (!expanded && overflow) Action("Show more", "show-more") { expanded = true }
+            if (!expanded && overflow)
+                Text(
+                    "Show all",
+                    Modifier.clip(MaterialTheme.shapes.small)
+                        .clickable(role = Role.Button) { expanded = true }
+                        .testTag("show-more")
+                        .heightIn(min = touchTarget)
+                        .wrapContentHeight(),
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge,
+                )
         }
     }
-    Box(Modifier.fillMaxWidth().padding(start = 48.dp), Alignment.CenterEnd) {
-        if (text.isEmpty()) Body() else Copyable(message.text) { Body() }
+    BoxWithConstraints(Modifier.fillMaxWidth(), Alignment.CenterEnd) {
+        Box(Modifier.widthIn(max = maxWidth * WIDEST_MESSAGE)) {
+            if (text.isEmpty()) Body() else Copyable(message.text) { Body() }
+        }
     }
 }
 
@@ -386,26 +347,25 @@ private fun DisclosureRow(
             contentDescription = name
             if (toggle != null) stateDescription = if (expanded) "Expanded" else "Collapsed"
         },
-        Arrangement.spacedBy(10.dp),
+        Arrangement.spacedBy(16.dp),
         Alignment.CenterVertically,
     ) {
         val error = LocalWhalesharkColors.current[ColorTokens.statusError]
-        if (line.status == "running") RunningMark()
+        if (line.status == "running") RunningMark(size = 20.dp)
         else
             Icon(
                 icon,
                 contentDescription = null,
-                Modifier.size(18.dp),
+                Modifier.size(20.dp),
                 tint = if (line.problem) error else muted,
             )
         Text(
             remember(line.title) { revealHidden(line.title) },
             Modifier.weight(1f),
-            color = muted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             inlineContent = marks,
-            style = MaterialTheme.typography.bodyMedium,
+            style = quietText,
         )
         val end =
             listOf(
@@ -421,7 +381,7 @@ private fun DisclosureRow(
             Text(
                 end,
                 color = if (line.problem) error else muted,
-                style = MaterialTheme.typography.labelMedium,
+                style = quietText,
             )
         if (toggle != null)
             Icon(
@@ -550,26 +510,97 @@ internal fun ItemContent.Request.words(): String {
         .joinToString("\n")
 }
 
+/** The first line of what a request was about. */
+internal fun RequestDetails.brief() =
+    when (this) {
+            is RequestDetails.Approval ->
+                when (val subject = subject) {
+                    is ApprovalSubject.Command -> subject.command
+                    is Tool.Edit -> subject.subject()
+                    is ApprovalSubject.ToolCall -> subject.name
+                }
+            is RequestDetails.Trust -> folder
+            is RequestDetails.Secret -> label
+            is RequestDetails.Questions -> questions.first().text
+        }
+        .trim()
+        .oneLine()
+
+private fun ItemContent.Request.result() =
+    when (outcome) {
+        RequestOutcome.OPEN -> "Waiting"
+        RequestOutcome.CANCELLED -> "Cancelled"
+        RequestOutcome.DISMISSED ->
+            if (details is RequestDetails.Secret) "Declined" else "Dismissed"
+        RequestOutcome.ANSWERED ->
+            when (details) {
+                is RequestDetails.Approval ->
+                    if (checkNotNull(choice).allows) "Allowed" else "Denied"
+                is RequestDetails.Trust -> if (trusted == true) "Trusted" else "Not trusted"
+                is RequestDetails.Secret -> "Provided"
+                is RequestDetails.Questions -> "Answered"
+            }
+    }
+
 @Composable
-private fun RequestRecord(record: ItemContent.Request) {
-    val words = record.words()
-    val details = record.details
+private fun RequestRecord(record: ItemContent.Request, open: () -> Unit) {
+    val refused =
+        record.outcome != RequestOutcome.ANSWERED ||
+            record.choice?.allows == false ||
+            record.trusted == false
     val icon =
         when {
-            details is RequestDetails.Secret -> LineIcons.keyRound
-            details is RequestDetails.Questions -> LineIcons.messagesSquare
-            record.outcome == RequestOutcome.OPEN -> LineIcons.shieldQuestion
-            record.choice?.allows == true || record.trusted == true -> LineIcons.shieldCheck
-            else -> LineIcons.shieldOff
+            record.outcome == RequestOutcome.OPEN -> LineIcons.circleHelp
+            refused -> LineIcons.x
+            else -> LineIcons.check
         }
-    if (details is RequestDetails.Approval) {
-        val result = words.substringAfter('\n').substringBefore(':')
-        Disclosure(words, icon, ToolLine(details.heading(), "", result)) {
-            RequestSubject(details.subject)
-        }
-    } else if (details is RequestDetails.Questions) Mark(icon, words, hidden = false)
-    else Mark(icon, words)
+    val line = remember(record) { "${record.result()} · ${record.details.brief()}" }
+    QuietLine(
+        line,
+        "record",
+        icon = icon,
+        hidden = record.details !is RequestDetails.Questions,
+        open = open,
+    )
 }
+
+/** What was asked, in full, and what came of it. */
+@Composable
+internal fun RecordSheet(record: ItemContent.Request, close: () -> Unit) {
+    val details = record.details
+    Sheet(record.result(), close) {
+        Column(
+            Modifier.weight(1f, fill = false)
+                .testTag("record-sheet")
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            Arrangement.spacedBy(12.dp),
+        ) {
+            Mark(
+                requestIcon(details),
+                record.words(),
+                hidden = details !is RequestDetails.Questions,
+            )
+            if (details is RequestDetails.Approval) {
+                RequestSubject(details.subject)
+                details.reason?.let { Revealed(it) }
+            }
+        }
+    }
+}
+
+internal fun requestIcon(details: RequestDetails) =
+    when (details) {
+        is RequestDetails.Approval ->
+            when (val subject = details.subject) {
+                is ApprovalSubject.Command -> LineIcons.terminal
+                is Tool.Edit -> subject.icon
+                is ApprovalSubject.ToolCall -> LineIcons.wrench
+            }
+        is RequestDetails.Questions -> LineIcons.circleHelp
+        is RequestDetails.Secret -> LineIcons.keyRound
+        is RequestDetails.Trust -> LineIcons.folder
+    }
 
 internal fun ItemContent.AgentSwitch.words(): String {
     val same = from.name.oneLine() == to.name.oneLine()

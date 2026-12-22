@@ -346,59 +346,161 @@ class ConversationRulesTest {
             parts.mapIndexed { i, part -> TimelineItem("i$i", i.toLong(), 1, 1, part, 1) }
         )
 
-    @Test
-    fun onlyLongRunsOfFinishedStepsAreGrouped() {
-        val none = ToolOutput(null, false)
-        fun run(tool: Tool, status: ToolStatus = ToolStatus.DONE) =
-            ItemContent.ToolRun(tool, status, null)
-        val command = run(Tool.Command("a", none, 0))
-        val read = run(Tool.Read("f", null))
-        val change = FileChange(ChangeKind.MODIFIED, "f", null, false, null, 0)
-        val edit = run(Tool.Edit(listOf(change, change.copy(path = "g")), 1))
-        val thought = ItemContent.Thinking("x", false)
-        val user = ItemContent.User("hello")
-        fun keys(vararg parts: ItemContent) = groupSteps(rowsOf(*parts)).map { it.key }
-        assertEquals(
-            listOf("i0", "i1", "i2", "i3"),
-            keys(command, command, command, thought),
+    private val none = ToolOutput(null, false)
+
+    private fun run(tool: Tool, status: ToolStatus = ToolStatus.DONE) =
+        ItemContent.ToolRun(tool, status, null)
+
+    private fun edit(vararg paths: String, lines: List<DiffLine>? = null, omitted: Long = 0) =
+        run(
+            Tool.Edit(
+                paths.map { path ->
+                    val hunks = lines?.let { listOf(Hunk(1, 1, it)) }
+                    FileChange(ChangeKind.MODIFIED, path, null, false, hunks, 0)
+                },
+                omitted,
+            )
         )
+
+    private val command = run(Tool.Command("a", none, 0))
+    private val read = run(Tool.Read("f", null))
+    private val thought = ItemContent.Thinking("x", false)
+    private val user = ItemContent.User("hello")
+    private val reply = ItemContent.Agent("Agent", null, "text", false)
+
+    private fun line(vararg parts: ItemContent) = stepsLine(rowsOf(*parts).single().steps).name
+
+    @Test
+    fun everyRunOfStepsIsOneLine() {
+        fun keys(vararg parts: ItemContent) = rowsOf(*parts).map { it.key }
+        assertEquals(listOf("steps-i0"), keys(command))
         assertEquals(
-            listOf("i0", "steps-i1", "i6", "i7"),
+            listOf("i0", "steps-i1", "i7", "steps-i8", "i9"),
             keys(
                 user,
                 thought,
                 command,
                 read,
                 read,
-                edit,
+                edit("f"),
                 run(command.tool, ToolStatus.RUNNING),
+                reply,
+                command,
                 user,
             ),
         )
         val failed = run(Tool.Search("q", null, null, none), ToolStatus.FAILED)
-        val group = groupSteps(rowsOf(command, command, read, read, edit, failed)).single()
         assertEquals(
-            "Ran 2 commands, edited 3 files, read 1 file, searched 1 time, 1 failed",
-            stepsLine(group.steps).name,
+            "Ran 2 commands, read a file, edited 3 files, searched once, 1 failed",
+            line(command, read, command, read, edit("f", "g", omitted = 1), failed),
+        )
+        assertEquals("Edited a file, ran a command", line(edit("f"), command, edit("f")))
+        assertEquals("Ran a command", line(command, run(read.tool, ToolStatus.RUNNING)))
+        assertEquals("Thought", line(thought))
+        val helper = run(Tool.Other("Agent", null, null, none))
+        assertEquals("Used Agent 2 times", line(helper, helper))
+        assertEquals(
+            "Used 2 other tools",
+            line(helper, run(Tool.Other("Plan", null, null, none))),
         )
     }
 
     @Test
-    fun aGroupKeepsItsKeyWhenOlderStepsJoinIt() {
-        val step = ItemContent.ToolRun(Tool.Read("f", null), ToolStatus.DONE, null)
-        val rows = rowsOf(step, step, step, step, step, step)
-        val before = groupSteps(rows.drop(2)).single().key
+    fun aRunKeepsItsKeyWhenOlderStepsJoinIt() {
+        val step = run(Tool.Read("f", null))
+        val items = List(6) { TimelineItem("i$it", it.toLong(), 1, 1, step, 1) }
+        val before = conversationRows(items.drop(2)).single().key
         assertEquals("steps-i2", before)
-        assertEquals(before, groupSteps(rows, setOf(before)).single().key)
+        assertEquals(before, conversationRows(items, setOf(before)).single().key)
     }
 
     @Test
-    fun aReplyIsNamedOnlyWhenItsAuthorOrModelChanges() {
-        fun reply(model: String) = ItemContent.Agent("Agent", model, "text", false)
-        val user = ItemContent.User("hello")
+    fun aTurnThatChangedFilesEndsWithTheirNumberAfterItsLastAnswer() {
+        fun keys(vararg parts: ItemContent) = rowsOf(*parts).withChanges().map { it.key }
         assertEquals(
-            listOf(true, true, false, true, true),
-            rowsOf(reply("a"), user, reply("a"), user, reply("b")).map { it.named },
+            listOf("i0", "steps-i1", "i2", "changes-i1", "i3", "steps-i4", "i5"),
+            keys(user, edit("f"), reply, user, command, reply),
         )
+        assertEquals(
+            listOf("i0", "i1", "steps-i2", "changes-i2"),
+            keys(user, reply, edit("f")),
+        )
+        val refused = ItemContent.ToolRun(edit("f").tool, ToolStatus.DECLINED, null)
+        assertEquals(listOf("steps-i0", "i1"), keys(refused, reply))
+        val lines =
+            listOf(
+                DiffLine(LineKind.ADDED, "a"),
+                DiffLine(LineKind.ADDED, "b"),
+                DiffLine(LineKind.REMOVED, "c"),
+                DiffLine(LineKind.CONTEXT, "d"),
+            )
+        fun changed(vararg parts: ItemContent) =
+            changedFiles(rowsOf(*parts).withChanges().last().steps)
+        val twice = changed(edit("f", lines = lines), edit("f", "g", lines = lines))
+        assertEquals("2 files changed", twice.title)
+        assertEquals(LineCounts(6, 3), twice.lines)
+        val cut = changed(edit("f", lines = lines, omitted = 1), edit("g"))
+        assertEquals("3 files changed", cut.title)
+        assertNull(cut.lines)
+    }
+
+    @Test
+    fun aDateStandsBetweenTwoDaysAndAboveAnOldBeginning() {
+        val zone = java.time.ZoneOffset.UTC
+        val day = 86_400_000L
+        val rows =
+            conversationRows(
+                listOf(0L, 1L, day, day + 1, 3 * day).mapIndexed { i, time ->
+                    TimelineItem("i$i", i.toLong(), 1, time, user, 1)
+                }
+            )
+        fun keys(start: Boolean, today: Long) =
+            rows.withDays(start, zone, java.time.LocalDate.ofEpochDay(today)).map { it.key }
+        val between = listOf("i0", "i1", "day-1970-01-02", "i2", "i3", "day-1970-01-04", "i4")
+        assertEquals(between, keys(start = false, today = 3))
+        assertEquals(between, keys(start = true, today = 0))
+        assertEquals(listOf("day-1970-01-01") + between, keys(start = true, today = 3))
+    }
+
+    @Test
+    fun theLastLineTakesOverWhatRunsAndAPanelWhatIsAsked() {
+        val running = run(command.tool, ToolStatus.RUNNING)
+        val asked =
+            ItemContent.Request(
+                "r",
+                RequestDetails.Trust("/f", null),
+                RequestOutcome.OPEN,
+                null,
+                null,
+                null,
+            )
+        fun keys(connected: Boolean, works: Boolean, vararg parts: ItemContent) =
+            rowsOf(*parts).withChanges().shown(connected, works).map { it.key }
+        assertEquals(listOf("i0"), keys(true, true, user, running))
+        assertEquals(listOf("i0", "steps-i1"), keys(true, false, user, running))
+        assertEquals(listOf("i0", "steps-i1"), keys(true, true, user, command, running))
+        assertEquals(listOf("steps-i0", "i1"), keys(true, false, edit("f"), reply).dropLast(1))
+        assertEquals(listOf("i0"), keys(true, false, user, asked))
+        assertEquals(listOf("i0", "i1"), keys(false, false, user, asked))
+    }
+
+    @Test
+    fun theLastLineSaysWhatTheAgentDoesSinceItWasAsked() {
+        fun now(vararg parts: ItemContent) =
+            working(
+                parts.mapIndexed { i, part -> TimelineItem("i$i", i.toLong(), 1, i * 10L, part, 1) }
+            )
+        val running = run(command.tool, ToolStatus.RUNNING)
+        assertNull(now())
+        assertEquals("Running a", now(user, running)?.words)
+        assertEquals("Running a", now(user, running, command)?.words)
+        assertEquals("Thinking", now(user, ItemContent.Thinking("", true))?.words)
+        assertEquals("Writing", now(user, reply.copy(streaming = true))?.words)
+        assertEquals("Working", now(user, command)?.words)
+        assertEquals(20L, now(user, reply, user, command, running)?.since)
+        assertEquals("0s", elapsed(-5))
+        assertEquals("59s", elapsed(59_999))
+        assertEquals("3m 05s", elapsed(185_000))
+        assertEquals("2h 01m", elapsed(7_260_000))
     }
 }

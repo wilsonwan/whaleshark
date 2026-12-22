@@ -113,8 +113,8 @@ internal fun wrappedChunks(text: String): List<String> = buildList {
 internal fun Wrapped(text: String) {
     Surface(
         Modifier.fillMaxWidth(),
-        MaterialTheme.shapes.small,
-        MaterialTheme.colorScheme.surfaceContainerHigh,
+        MaterialTheme.shapes.medium,
+        MaterialTheme.colorScheme.surfaceContainerHighest,
     ) {
         Column(Modifier.padding(12.dp)) {
             for (piece in remember(text) { wrappedChunks(text) }) Text(
@@ -184,10 +184,12 @@ internal fun Markdown(source: MarkdownSource, cache: MarkdownCache, onParsed: ()
         if (ready != null && !source.streaming) ready
         else rememberParsedBlocks(source, cache, ready, onParsed)
     var address by remember { mutableStateOf<String?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        MarkdownBlocks(blocks, source.reveal) { address = it }
-        if (source.streaming) Text("▍", Modifier.testTag("streaming-caret").clearAndSetSemantics {})
+    val present = remember(source.id) { IntArray(1) { blocks.size } }
+    val open = remember { { url: String -> address = url } }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        MarkdownBlocks(blocks, source.reveal, if (source.streaming) present[0] else null, open)
     }
+    SideEffect { if (present[0] == 0) present[0] = blocks.size }
     address?.let { url -> LinkDialog(url) { address = null } }
 }
 
@@ -214,18 +216,38 @@ internal fun LinkDialog(url: String, dismiss: () -> Unit) {
     )
 }
 
+/** While text streams in, the first [present] blocks were there when it came into view. */
 @Composable
-private fun MarkdownBlocks(blocks: List<MarkdownBlock>, reveal: Boolean, open: (String) -> Unit) {
-    for (block in blocks) when (block) {
-        is MarkdownBlock.Prose -> RichText(block.text, block.heading, reveal, open)
+private fun MarkdownBlocks(
+    blocks: List<MarkdownBlock>,
+    reveal: Boolean,
+    present: Int? = null,
+    open: (String) -> Unit,
+) {
+    for ((index, block) in blocks.withIndex()) when (block) {
+        is MarkdownBlock.Prose -> {
+            val arrivals = remember {
+                Arrivals(if (present != null && index >= present) 0 else null)
+            }
+            RichText(
+                block.text,
+                block.heading,
+                reveal,
+                open,
+                arrivals.takeIf { present != null && index == blocks.lastIndex },
+            )
+        }
         is MarkdownBlock.Indented ->
             Row {
                 Text(
                     if (reveal) revealHidden(block.marker) else AnnotatedString(block.marker),
-                    Modifier.padding(end = 6.dp),
+                    Modifier.padding(start = 6.dp, end = 12.dp),
                     inlineContent = marks,
+                    style = conversationText,
                 )
-                Column { MarkdownBlocks(block.body, reveal, open) }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MarkdownBlocks(block.body, reveal, open = open)
+                }
             }
         MarkdownBlock.Rule -> HorizontalDivider()
         is MarkdownBlock.Code -> {
@@ -280,6 +302,7 @@ private fun RichText(
     title: Boolean,
     reveal: Boolean,
     open: (String) -> Unit,
+    arrivals: Arrivals? = null,
 ) {
     val text = remember(original, reveal) { if (reveal) markedText(original) else original }
     val color = MaterialTheme.colorScheme.primary
@@ -307,11 +330,13 @@ private fun RichText(
     fun piece(value: AnnotatedString) {
         Text(
             value,
-            if (title) Modifier.semantics { heading() } else Modifier,
-            style =
-                if (title) MaterialTheme.typography.titleMedium
-                else MaterialTheme.typography.bodyLarge,
+            (if (title) Modifier.semantics { heading() } else Modifier).then(
+                if (arrivals == null || value.length < formatted.length) Modifier
+                else Modifier.fadesIn(arrivals, value.length)
+            ),
+            style = conversationText,
             fontWeight = if (title) FontWeight.Bold else null,
+            onTextLayout = { arrivals?.layout = it },
             inlineContent = if (reveal) marks else emptyMap(),
         )
     }
