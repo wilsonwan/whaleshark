@@ -4,7 +4,7 @@ import {
   maxMessageAttachments,
 } from "@whaleshark/protocol";
 import { begin } from "../update/current";
-import { loadMicrophone, type Microphone } from "../dictation/microphone";
+import type { Microphone } from "../dictation/microphone";
 import { microphoneFailure } from "../dictation/record";
 import type { DictationSource } from "../dictation/source";
 import { sampleRateHz } from "../dictation/pcm";
@@ -15,6 +15,7 @@ import { sizeText } from "./attachments";
 import type { SpeechTarget } from "../dictation/place";
 import { activeRecording, dictate, micBusy } from "./dictate";
 import { machineOf, type Chip, type Clip, type Draft } from "./drafts";
+import { readSavedSetting } from "../saved-settings/store";
 
 export const recordingName = "Recording.wav";
 const wavHeaderBytes = 44;
@@ -132,7 +133,7 @@ export function recordClip(draft: Draft, voice: DictationSource, sessions: Sessi
 
   draft.update({ dictation: { kind: "recording", since: Date.now(), stop, cancel } });
   void voice.microphone
-    .start(loadMicrophone(), chunk, () => stop(), abort.signal)
+    .start(readSavedSetting("dictation.microphone"), chunk, () => stop(), abort.signal)
     .then(
       (stopMicrophone) => {
         if (phase === "closed") {

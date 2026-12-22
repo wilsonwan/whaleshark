@@ -784,6 +784,34 @@ The machine's default settings are one entity of the kind `settings`, with the i
 - With `agentSettingsAccess` set to `default`, agents cannot read or change the default permission mode, default project trust or the three subagent limits. With `widened`, agents can read them and propose changes. A person decides each proposal. Changes to the worktree folder, automatic sweep, automatic continuation and snoozing until reset always require confirmation.
 - With `agentAnswerScope` set to `started` (the default), agents can answer or dismiss ordinary questions only in sessions they started directly. With `any`, they can do so in other sessions on this machine at or below their permission mode. Approvals, secrets, trust decisions and questions marked for a person still require a person.
 
+## Settings an app keeps
+
+`savedSettings` in `src/saved-settings.ts` lists every setting an app keeps for its person: its name, the values it allows, its default, and where it belongs.
+
+| `belongs`    | Meaning                                                                                 |
+| ------------ | --------------------------------------------------------------------------------------- |
+| `device`     | It stays on the device, such as the size of the interface.                              |
+| `everywhere` | It is meant to follow the person to every device. For now it is kept on the device too. |
+
+- A setting that `settings.update` changes belongs to a computer and stays with its server, see [Settings](#settings). It is not in this list. It would be an entry whose `belongs` is `computer`, with the server's `settings` entity in place of the device's storage.
+- A setting with `perComputer` has a value for each computer, such as the speech engine used there.
+- A value this version does not allow reads as the default. An app leaves it stored until the person changes that setting, because a newer version may know it.
+- The web app stores each setting on its own, under `whaleshark.setting.<name>`, or `whaleshark.setting.<name>/<computer>` with `perComputer`, as `{"value": ...}`. A field beside `value` is allowed and ignored, which leaves room for the time of the last change.
+- Drafts, caches, histories, the state of one session and the panes a window has open are not settings.
+
+A new setting is one entry in the list and one row on a page:
+
+```ts
+"sidebar.compact": everywhere(yesNo(false)),
+```
+
+```tsx
+const [compact, setCompact] = useSavedSetting("sidebar.compact");
+<Switch checked={compact} onCheckedChange={setCompact} />;
+```
+
+Earlier versions of the web app kept these choices under keys of their own. The app moves them over at its start, and leaves the earlier keys for somebody who goes back to an earlier version for a while. That version shows the choices as they were at the move. It notes what it moved under `whaleshark.settings-moved`, so a choice changed in the earlier version moves over at the next start of the newer one, setting by setting, and the others keep their newer value.
+
 ## Favorite models
 
 The models people starred are one list for each server, which every client of it shares. A server that has them announces the feature `favorites`. Against any other, a client keeps its own list.

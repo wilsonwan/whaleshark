@@ -11,7 +11,6 @@ import { useDictationSource } from "../dictation/source";
 import { localMachine } from "../desktop/server";
 import { useNoticeMachine } from "../machines/name";
 import { activeRecording, dictate, finishBeforeSend, micBusy } from "./dictate";
-import { sendsRecordings, useSendRecordings } from "../dictation/send-recordings";
 import { useHearing } from "./hearing";
 import { DeafNotice } from "./DeafNotice";
 import { recordClip, stopRecording, turnIntoText } from "./recording";
@@ -46,6 +45,7 @@ import {
   useConversationSession,
 } from "../conversation/VoiceConversation";
 import { QueueList } from "./QueueList";
+import { readSavedSetting, useSavedSetting } from "../saved-settings/store";
 
 /** The text as sent: spaces and line breaks trimmed from both ends. */
 export const messageText = (text: string) => text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
@@ -76,7 +76,8 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   const agentCapabilities = useCapabilities(source, session.agent);
   const hearing = useHearing(source, session.agent, session.model, agentCapabilities);
   const capabilities = { ...agentCapabilities, audio: hearing.hears };
-  const recordsAsIs = useSendRecordings() && hearing.hears;
+  const [sendsRecordings] = useSavedSetting("dictation.sendRecordings");
+  const recordsAsIs = sendsRecordings && hearing.hears;
   const hears = useRef(hearing.hears);
   hears.current = hearing.hears;
   useLayoutEffect(() => {
@@ -85,7 +86,8 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
       held,
       () => {
         if (conversationSession() === id) return;
-        if (sendsRecordings() && hears.current) return recordClip(draft, voice, source);
+        if (readSavedSetting("dictation.sendRecordings") && hears.current)
+          return recordClip(draft, voice, source);
         if (field.current) {
           field.current.focus();
           dictate(draft, speech(), voice, source, id, field.current);

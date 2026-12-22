@@ -1,7 +1,8 @@
 import { Square, Volume2 } from "lucide-react";
 import { useContext, useSyncExternalStore } from "react";
 import { openSettings } from "../shell/overlays";
-import { deviceVoice, readChoice, useReadAloudChoice } from "./choice";
+import { readSavedSetting, useSavedSetting } from "../saved-settings/store";
+import { chosenVoice, deviceVoice } from "./choice";
 import { ReadingSession, usePlayerState, useReadAloud } from "./context";
 import { deviceSpeech, voiceFor } from "./device";
 import type { ReadAloudSource } from "./source";
@@ -18,16 +19,19 @@ export function useVoiceReady(source: ReadAloudSource | undefined, from: string)
     source?.status ?? none,
   );
   if (from === deviceVoice)
-    return voiceFor(deviceSpeech()?.getVoices() ?? [], readChoice().deviceVoice) !== undefined;
+    return (
+      voiceFor(deviceSpeech()?.getVoices() ?? [], readSavedSetting("readAloud.deviceVoice")) !==
+      undefined
+    );
   return status?.status === "available" && status.state.model.download.state === "ready";
 }
 
 export function ReadAloudButton({ item, text }: { item: string; text: string }) {
   const tools = useReadAloud();
   const where = useContext(ReadingSession);
-  const choice = useReadAloudChoice();
+  const [from] = useSavedSetting("readAloud.from");
   const state = usePlayerState();
-  const ready = useVoiceReady(tools?.sourceFor(choice.from), choice.from);
+  const ready = useVoiceReady(tools?.sourceFor(from), from);
   if (!tools || !where) return null;
   const reading =
     state?.status !== "idle" &&
@@ -43,13 +47,10 @@ export function ReadAloudButton({ item, text }: { item: string; text: string }) 
       onClick={() => {
         if (reading) return tools.player.stop();
         if (!ready) return openSettings("read-aloud");
-        const { from, modelVoice, deviceVoice: device, speed, skipCode } = readChoice();
         tools.player.play({
           target: { session: where.session, item },
-          units: spokenUnits(text, skipCode),
-          from,
-          voice: from === deviceVoice ? device : modelVoice,
-          speed,
+          units: spokenUnits(text, readSavedSetting("readAloud.skipCode")),
+          ...chosenVoice(),
         });
       }}
       className="rounded p-1 hover:bg-hover hover:text-primary [@media(hover:hover)]:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 aria-pressed:opacity-100"

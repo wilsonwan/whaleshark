@@ -1,15 +1,9 @@
+import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
-import {
-  browserMicrophone,
-  loadMicrophone,
-  microphoneKey,
-  type Microphone,
-} from "../dictation/microphone";
+import { browserMicrophone, type Microphone } from "../dictation/microphone";
 import { createMockDictationSource } from "../dictation/mock-source";
-import { chooseSpeechMachine, chooseSpeechUse } from "../dictation/place";
-import { saveShortcutMode } from "../dictation/shortcut-mode";
-import { setSendRecordings } from "../dictation/send-recordings";
+import { chooseSpeechUse } from "../dictation/place";
 import { createWorkspace } from "../machines/workspace";
 import { createMockSource } from "../sessions/mock";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
@@ -92,14 +86,14 @@ async function setup(pieces: string[] = ["Hello", "world"]) {
 
 afterEach(() => {
   restoreRealTimers();
-  setSendRecordings(false);
+  writeSavedSetting("dictation.sendRecordings", false);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 test("every shortcut mode starts and stops as set, a hold survives a machine rename, the palette stops a recording in hold mode, and silence sends nothing", async () => {
   const { source, start, release, finish, tick, send } = await setup([]);
-  saveShortcutMode("hold");
+  writeSavedSetting("dictation.shortcut", "hold");
   await click("Dictate");
   expect(bar().textContent).toContain("Listening");
   await act(async () => {
@@ -123,7 +117,7 @@ test("every shortcut mode starts and stops as set, a hold survives a machine ren
   for (const [mode, ms, key, stops] of modes) {
     start.mockClear();
     finish.mockClear();
-    saveShortcutMode(mode);
+    writeSavedSetting("dictation.shortcut", mode);
     button("Search").focus();
     await press();
     expect(start).toHaveBeenCalledOnce();
@@ -179,7 +173,7 @@ test("every shortcut mode starts and stops as set, a hold survives a machine ren
 
 test("the button toggles and each pause replaces the saved selection then advances the caret", async () => {
   const { tick, release, start } = await setup(["First", ",", "second"]);
-  localStorage.setItem(microphoneKey, "usb");
+  writeSavedSetting("dictation.microphone", "usb");
   change("/fix @file old.next");
   field().setSelectionRange(11, 14);
   field().scrollTop = 17;
@@ -728,7 +722,7 @@ describe("sending a recording as it is", () => {
   }
 
   test("with the setting on and a model that hears, stopping attaches the recording, which can be removed, goes only with Send and plays from the conversation", async () => {
-    setSendRecordings(true);
+    writeSavedSetting("dictation.sendRecordings", true);
     const { send, upload, start, record } = await setupRecording("sample-ear");
     await record();
     expect(start).toHaveBeenCalledOnce();
@@ -768,7 +762,7 @@ describe("sending a recording as it is", () => {
     await click("Dictate");
     expect(bar().textContent).toContain("Listening");
     await click("Cancel");
-    act(() => setSendRecordings(true));
+    act(() => writeSavedSetting("dictation.sendRecordings", true));
     await act(async () => {
       await source.setModel("a", null, null);
     });
@@ -778,7 +772,7 @@ describe("sending a recording as it is", () => {
   });
 
   test("a model changed to one that cannot hear says so, holds Send, and turns the recording into text", async () => {
-    setSendRecordings(true);
+    writeSavedSetting("dictation.sendRecordings", true);
     const { source, send, tick, record } = await setupRecording("sample-ear");
     await record();
     await act(async () => {
@@ -864,7 +858,7 @@ describe("where dictation runs", () => {
 
   test("a chosen connection that is not connected is named, with a way to connect or choose another", async () => {
     const { workspace, here, there } = await start();
-    chooseSpeechMachine(remote);
+    writeSavedSetting("dictation.computer", remote);
     act(() => there.setUnavailable("not-connected"));
     const retry = vi.spyOn(workspace.store.desktop, "retry");
     const begin = vi.spyOn(here, "begin");
@@ -910,10 +904,11 @@ describe("the browser microphone", () => {
   test("a saved microphone id is opaque and at most 512 characters, and the selector lists labelled inputs and falls back after removal", async () => {
     for (const length of [512, 513]) {
       const saved = "a".repeat(length);
-      localStorage.setItem(microphoneKey, saved);
-      expect(loadMicrophone()).toBe(length === 512 ? saved : "");
+      writeSavedSetting("dictation.microphone", "");
+      writeSavedSetting("dictation.microphone", saved);
+      expect(readSavedSetting("dictation.microphone")).toBe(length === 512 ? saved : "");
     }
-    localStorage.removeItem(microphoneKey);
+    writeSavedSetting("dictation.microphone", "");
     const dictation = createMockDictationSource({ ticker: () => () => {} });
     let refresh: () => void;
     dictation.microphone.watchInputs = (listener) => {
@@ -929,7 +924,7 @@ describe("the browser microphone", () => {
     await act(async () => refresh());
     await user.click(chooser());
     await user.click(await screen.findByRole("option", { name: "USB microphone" }));
-    expect(localStorage.getItem(microphoneKey)).toBe("opaque");
+    expect(readSavedSetting("dictation.microphone")).toBe("opaque");
     expect(chooser().textContent).toBe("USB microphone");
     dictation.microphone.inputs = async () => [];
     await act(async () => refresh());

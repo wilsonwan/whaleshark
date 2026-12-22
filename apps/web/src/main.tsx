@@ -6,9 +6,11 @@ import { startupDesktop } from "./desktop/desktop";
 import { createForgeNavigation } from "./forge/navigation";
 import { initLayout } from "./layout/layout";
 import { createWorkspace } from "./machines/workspace";
+import { moveEarlierSettings } from "./saved-settings/earlier";
 import { initAppearance } from "./theme/appearance";
 import "./style.css";
 
+moveEarlierSettings();
 initAppearance();
 initLayout();
 const root = document.getElementById("root");

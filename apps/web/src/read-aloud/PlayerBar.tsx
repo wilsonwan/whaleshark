@@ -1,8 +1,9 @@
 import { Pause, Play, Square, X } from "lucide-react";
 import { IconButton } from "../ui/IconButton";
 import { Select } from "../ui/Select";
-import { changeChoice, speeds } from "./choice";
+import { speeds } from "./choice";
 import { usePlayerState, useReadAloud } from "./context";
+import { writeSavedSetting } from "../saved-settings/store";
 
 export const speedLabel = (speed: number) => `${speed}×`;
 const speedItems = speeds.map((speed) => ({ value: String(speed), label: speedLabel(speed) }));
@@ -68,7 +69,7 @@ export function PlayerBar({ session }: { session: string }) {
           value={String(state.speed)}
           onValueChange={(value) => {
             player.setSpeed(Number(value));
-            changeChoice({ speed: Number(value) });
+            writeSavedSetting("readAloud.speed", Number(value));
           }}
         />
       </div>

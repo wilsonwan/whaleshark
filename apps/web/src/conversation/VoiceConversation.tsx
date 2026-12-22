@@ -5,7 +5,7 @@ import { localMachine } from "../desktop/server";
 import { unavailableLines } from "../dictation/display";
 import { useSpeechTarget, type SpeechEngine, type SpeechTarget } from "../dictation/place";
 import { useDictationSource, type DictationSource } from "../dictation/source";
-import { useReadAloudChoice } from "../read-aloud/choice";
+import { useSavedSetting } from "../saved-settings/store";
 import { useReadAloud } from "../read-aloud/context";
 import { useVoiceReady } from "../read-aloud/ReadAloudButton";
 import { agentRunning } from "../sessions/current";
@@ -124,8 +124,8 @@ export function ConversationButton({ session }: { session: Session }) {
   const source = useSource();
   const speech = useSpeechTarget(source.machineId ?? localMachine);
   const tools = useReadAloud();
-  const choice = useReadAloudChoice();
-  const voiceReady = useVoiceReady(tools?.sourceFor(choice.from), choice.from);
+  const [from] = useSavedSetting("readAloud.from");
+  const voiceReady = useVoiceReady(tools?.sourceFor(from), from);
   if (!tools) return null;
   return (
     <IconButton

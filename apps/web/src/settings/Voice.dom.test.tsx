@@ -1,3 +1,4 @@
+import { readSavedSetting } from "../saved-settings/store";
 import { type CloudProvider, type WordListTerm } from "@whaleshark/protocol";
 import { act, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
@@ -6,8 +7,7 @@ import {
   ticksPerDownload,
   type MockDictationSource,
 } from "../dictation/mock-source";
-import { readSpeechChoices, chooseSpeechUse } from "../dictation/place";
-import { shortcutModeKey } from "../dictation/shortcut-mode";
+import { chooseSpeechUse, readSpeechUse } from "../dictation/place";
 import type { UnavailableReason, DictationSource } from "../dictation/source";
 import { createWorkspace } from "../machines/workspace";
 import { deferred, done } from "../test/agents";
@@ -273,13 +273,13 @@ describe("Dictation page", () => {
       expect(screen.getByText("Press to start and press again to stop.")).toBeTruthy();
       await user.click(screen.getByRole("button", { name: "Hold" }));
       expect(screen.getByText("Hold to talk, and let go to stop.")).toBeTruthy();
-      expect(localStorage.getItem(shortcutModeKey)).toBe("hold");
+      expect(readSavedSetting("dictation.shortcut")).toBe("hold");
       const toggle = () => screen.getByRole("switch", { name: "Send recordings as they are" });
       expect(toggle().getAttribute("aria-checked")).toBe("false");
       expect(screen.getByText("For models that can hear. Others still get text.")).toBeTruthy();
       await user.click(toggle());
       expect(toggle().getAttribute("aria-checked")).toBe("true");
-      expect(localStorage.getItem("whaleshark.sendRecordings")).toBe("on");
+      expect(readSavedSetting("dictation.sendRecordings")).toBe(true);
       act(() => closeSettings());
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       act(() => openSettings("dictation"));
@@ -287,7 +287,7 @@ describe("Dictation page", () => {
       expect(pressed("Shortcut mode")).toBe("Hold");
       expect(toggle().getAttribute("aria-checked")).toBe("true");
       await user.click(toggle());
-      expect(localStorage.getItem("whaleshark.sendRecordings")).toBe("off");
+      expect(readSavedSetting("dictation.sendRecordings")).toBe(false);
     });
   });
 
@@ -404,12 +404,12 @@ describe("Dictation page", () => {
       const options = screen.getByRole("region", { name: "Options" });
       for (const name of ["Microphone", "Shortcut mode", "Word list", "Clean-up by model"])
         expect(within(options).getByText(name)).toBeTruthy();
-      expect(readSpeechChoices().machine).toBeNull();
+      expect(readSavedSetting("dictation.computer")).toBeNull();
       await user.click(place(/^vps-eu/));
-      expect(readSpeechChoices().machine).toBeNull();
+      expect(readSavedSetting("dictation.computer")).toBeNull();
 
       await user.click(place(/^build-linux/));
-      expect(readSpeechChoices().machine).toBe(build);
+      expect(readSavedSetting("dictation.computer")).toBe(build);
       expect(heading()).toBe("On build-linux, use");
       await user.click(button("Cloud"));
       expect(screen.queryByRole("dialog", { name: /^(?!Dictation$)/ })).toBeNull();
@@ -437,7 +437,8 @@ describe("Dictation page", () => {
       expect(button("Local model").getAttribute("aria-pressed")).toBe("true");
       await user.click(place(/^build-linux/));
       expect(button("Cloud").getAttribute("aria-pressed")).toBe("true");
-      expect(readSpeechChoices()).toEqual({ machine: build, uses: { [build]: { cloud: true } } });
+      expect(readSavedSetting("dictation.computer")).toBe(build);
+      expect(readSpeechUse(build)).toEqual({ cloud: true });
       await user.click(button("Local model"));
       line("Sound goes to build-linux and no further.");
       expect(screen.getByRole("region", { name: "Models" })).toBeTruthy();

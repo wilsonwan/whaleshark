@@ -1,4 +1,3 @@
-import { useFetchBeforeWorktree, setFetchBeforeWorktree } from "../worktrees/fetch-before-start";
 import { useRef, useState } from "react";
 import { PathText } from "../git/PathText";
 import { FolderDialog } from "../projects/AddProjectDialog";
@@ -24,6 +23,7 @@ import { useScope } from "./scope";
 import { useDraft, useSetting } from "./setting";
 import { NumberSetting, SelectSetting, SettingRow, SwitchSetting } from "./SettingRows";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
+import { useSavedSetting } from "../saved-settings/store";
 
 const parsePrefix = (text: string) => {
   const error = machineSettingsError({ branchPrefix: text });
@@ -207,7 +207,7 @@ function Cleanup() {
 }
 
 export function WorktreesPage() {
-  const fetchBeforeWorktree = useFetchBeforeWorktree();
+  const [fetchBeforeWorktree, setFetchBeforeWorktree] = useSavedSetting("newSession.fetchFirst");
   return (
     <SettingsPageBody>
       <MachineCaption />

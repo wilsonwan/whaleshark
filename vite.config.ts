@@ -34,6 +34,15 @@ class DurationSequencer extends BaseSequencer {
   }
 }
 
+const storedButNoSetting = [
+  "apps/web/src/layout/layout.ts",
+  "apps/web/src/new-session/favorites.ts",
+  "apps/web/src/palette/recent.ts",
+  "apps/web/src/sessions/issue-link.ts",
+  "apps/web/src/shell/tool-tabs.ts",
+  "apps/web/src/timeline/ReaderControls.tsx",
+];
+
 const maxWorkers = resolveCiMaxWorkers(process.env);
 
 export default defineConfig({
@@ -133,6 +142,16 @@ export default defineConfig({
         },
       },
       { files: ["apps/web/**"], rules: { "react-hooks/rules-of-hooks": "error" } },
+      {
+        files: ["apps/web/src/**"],
+        excludeFiles: [
+          "**/*.test.{ts,tsx}",
+          "apps/web/src/test/**",
+          "apps/web/src/saved-settings/**",
+          ...storedButNoSetting,
+        ],
+        rules: { "workspace/saved-settings": "error" },
+      },
       {
         files: [
           "apps/server/src/{acp,antigravity,claude-code,codex,copilot,grok,opencode,pi}{,-*}.ts",

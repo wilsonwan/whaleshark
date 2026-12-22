@@ -1,3 +1,4 @@
+import { writeSavedSetting } from "../saved-settings/store";
 import { agentWith } from "../test/agents";
 import { sampleBases } from "../sessions/mock-worktrees";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
@@ -15,7 +16,6 @@ import { result, flush, sessionEntity } from "../test/server";
 import { id, run, sample, setup, summary } from "./fixtures";
 import { outcomes, when } from "./Runs";
 import { updateAdvice } from "./source";
-import { setAsksFirst } from "../settings/confirmations";
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const view = () => currentView(getHistory());
@@ -416,7 +416,7 @@ test("a schedule saved with Claude Code's old default entry shows the default mo
   expect(save.mock.lastCall![0].target).toMatchObject({ model: "opus", thinkingLevel: "high" });
 });
 test("delete sends at once when asking first is turned off", async () => {
-  setAsksFirst("deleteAutomation", false);
+  writeSavedSetting("ask.deleteAutomation", false);
   const { user, requests } = await start();
   await user.click(button(/Actions for/));
   await user.click(await screen.findByRole("menuitem", { name: "Delete" }));

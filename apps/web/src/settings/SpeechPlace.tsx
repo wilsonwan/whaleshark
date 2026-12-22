@@ -1,15 +1,14 @@
 import { localMachine } from "../desktop/server";
 import { unavailableLines } from "../dictation/display";
 import {
-  chooseSpeechMachine,
   speechMachine,
-  useSpeechChoices,
   useSpeechMachines,
   useSpeechStatuses,
   type SpeechMachine,
 } from "../dictation/place";
 import type { DictationStatus } from "../dictation/source";
 import { ConnectionIcon } from "../machines/ConnectionIcon";
+import { useSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { useSource } from "../sessions/data";
 import { RadioGroup } from "../ui/RadioGroup";
 import { SettingsGroup } from "./SettingsGroup";
@@ -30,8 +29,8 @@ function stateLine(status: DictationStatus): string {
 export function useSpeechPlace() {
   const machines = useSpeechMachines();
   const statuses = useSpeechStatuses(machines);
-  const choices = useSpeechChoices();
-  const runsOn = speechMachine(choices, machines);
+  const [chosen] = useSavedSetting("dictation.computer");
+  const runsOn = speechMachine(chosen, machines);
   const scope = useSource().machineId ?? localMachine;
   const shown = machines.find((machine) => machine.id === (runsOn ?? scope)) ?? machines[0];
   return { machines, statuses, runsOn, shown };
@@ -62,7 +61,7 @@ export function SpeechMachineGroup({
         aria-label="Run dictation on"
         className="gap-0 py-0.5 [&>label]:w-full [&>label]:px-3.5 [&>label]:py-1.5"
         value={runsOn}
-        onValueChange={chooseSpeechMachine}
+        onValueChange={(machine) => writeSavedSetting("dictation.computer", machine)}
         options={machines.map((machine, index) => {
           const status = statuses[index]!;
           return {

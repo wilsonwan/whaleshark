@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
-import { setAppearance, useAppearance, type Mode } from "./appearance";
+import { useSavedSetting, writeSavedSetting } from "../saved-settings/store";
+import type { Mode } from "./appearance";
 
 const darkQuery = "(prefers-color-scheme: dark)";
 
@@ -23,12 +24,12 @@ export function showsDark(mode: Mode, systemIsDark: boolean) {
 
 /** Follows the colour scheme on screen, including changes of the system's scheme. */
 export function useShowsDark(): boolean {
-  const { mode } = useAppearance();
+  const [mode] = useSavedSetting("theme");
   const systemIsDark = useSyncExternalStore(subscribeSystem, systemDark, () => false);
   return showsDark(mode, systemIsDark);
 }
 
 /** Switches to the opposite of what is on screen, as a fixed Light or Dark mode. */
 export function switchShownScheme(dark: boolean) {
-  setAppearance({ mode: dark ? "light" : "dark" });
+  writeSavedSetting("theme", dark ? "light" : "dark");
 }

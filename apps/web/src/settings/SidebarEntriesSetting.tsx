@@ -1,11 +1,7 @@
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
-import {
-  moveSidebarEntry,
-  showSidebarEntry,
-  useSidebarEntries,
-  type SidebarEntryId,
-} from "../shell/sidebar-entries";
+import { writeSavedSetting } from "../saved-settings/store";
+import { moveSidebarEntry, useSidebarEntries, type SidebarEntryId } from "../shell/sidebar-entries";
 import { sidebarEntryLooks } from "../shell/SidebarNavigation";
 import { IconButton } from "../ui/IconButton";
 import { Switch } from "../ui/Switch";
@@ -55,7 +51,7 @@ export function SidebarEntriesSetting() {
               <Switch
                 aria-label={`Show ${name}`}
                 checked={shown}
-                onCheckedChange={(checked) => showSidebarEntry(id, checked)}
+                onCheckedChange={(checked) => writeSavedSetting(`sidebar.${id}`, checked)}
               />
             </li>
           );

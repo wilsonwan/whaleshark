@@ -3,7 +3,7 @@ import {
   defaultLayout,
   fitLayout,
   paneSizes,
-  parseLayout,
+  parsePanes,
   withSidebar,
   withTools,
   type LayoutState,
@@ -15,6 +15,8 @@ const narrow = { width: 1000, height: 900 };
 function layout(change: Partial<LayoutState>): LayoutState {
   return { ...defaultLayout, ...change };
 }
+
+const noPanes = { sidebar: true, tools: false, bottom: false, drawer: null };
 
 describe("layout defaults", () => {
   test("a first start shows the sidebar and hides both panes", () => {
@@ -119,45 +121,34 @@ describe("parsing the stored layout", () => {
       sidebar: false,
       tools: true,
       bottom: true,
-      sidebarWidth: 360,
-      toolsWidth: 500,
-      bottomHeight: 300,
       drawer: "archived",
     };
-    expect(parseLayout(JSON.stringify(stored))).toEqual(stored);
+    expect(parsePanes(JSON.stringify(stored))).toEqual(stored);
   });
 
   test.each(["not json", "null", "42", '"wide"', "[]", ""])(
     "falls back to the defaults for the stored value %j",
     (stored) => {
-      expect(parseLayout(stored)).toEqual(defaultLayout);
+      expect(parsePanes(stored)).toEqual(noPanes);
     },
   );
 
   test("replaces a value that is not valid with its default, one by one", () => {
-    expect(
-      parseLayout(
-        JSON.stringify({ sidebar: "yes", tools: true, toolsWidth: "wide", bottomHeight: null }),
-      ),
-    ).toEqual({ ...defaultLayout, tools: true });
+    expect(parsePanes(JSON.stringify({ sidebar: "yes", tools: true }))).toEqual({
+      ...noPanes,
+      tools: true,
+    });
   });
 
   test.each([["open"], [true], [42], [["snoozed"]]])(
     "falls back to both drawers closed for the stored drawer %j",
     (drawer) => {
-      expect(parseLayout(JSON.stringify({ drawer })).drawer).toBeNull();
+      expect(parsePanes(JSON.stringify({ drawer })).drawer).toBeNull();
     },
   );
 
   test("restores either drawer", () => {
-    expect(parseLayout(JSON.stringify({ drawer: "snoozed" })).drawer).toBe("snoozed");
-    expect(parseLayout(JSON.stringify({ drawer: "archived" })).drawer).toBe("archived");
-  });
-
-  test("clamps a stored size below its minimum", () => {
-    expect(parseLayout(JSON.stringify({ toolsWidth: 10, bottomHeight: -5 }))).toMatchObject({
-      toolsWidth: 320,
-      bottomHeight: 120,
-    });
+    expect(parsePanes(JSON.stringify({ drawer: "snoozed" })).drawer).toBe("snoozed");
+    expect(parsePanes(JSON.stringify({ drawer: "archived" })).drawer).toBe("archived");
   });
 });

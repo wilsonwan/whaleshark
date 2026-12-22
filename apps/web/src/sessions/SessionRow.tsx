@@ -15,7 +15,6 @@ import {
 } from "lucide-react";
 import { AgentMark } from "../agent-line/AgentMark";
 import { ProjectIcon } from "../projects/ProjectIcon";
-import { useRowIcon } from "./row-icon";
 import { useIssueLink } from "./issue-link";
 import { useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { machineDescription, directorySummary } from "../connection/status";
@@ -32,6 +31,7 @@ import type { SelectKey } from "./selection";
 import { useOrigin } from "./Origin";
 import { displayTitle, newSessionTitle } from "./title";
 import { sinceText, untilText } from "./time";
+import { useSavedSetting } from "../saved-settings/store";
 
 export { newSessionTitle, titleBound } from "./title";
 
@@ -165,7 +165,7 @@ function ProjectLine({
   project: string;
   machine?: SourceMachine;
 }) {
-  const lead = useRowIcon();
+  const [lead] = useSavedSetting("sidebar.icon");
   return (
     <span className="flex w-full items-center text-meta text-muted">
       <span className="me-(--sidebar-gap) flex w-(--sidebar-icon) shrink-0 items-center justify-center">
