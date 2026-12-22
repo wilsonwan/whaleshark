@@ -257,7 +257,13 @@ describe("Agents and agent tools", () => {
     });
 
     const clickButton = async (name: string) =>
-      fireEvent.click(await screen.findByRole("button", { name }));
+      fireEvent.click(
+        await waitFor(() => {
+          const button = screen.getByRole<HTMLButtonElement>("button", { name });
+          expect(button.disabled).toBe(false);
+          return button;
+        }),
+      );
     const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
     const typeField = (name: string, value: string) =>
       fireEvent.change(field(name), { target: { value } });

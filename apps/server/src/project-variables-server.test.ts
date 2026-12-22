@@ -8,6 +8,7 @@ import {
   connect,
   dataDir,
   entityData,
+  firstAgentPid,
   isRunning,
   known,
   refusal,
@@ -43,13 +44,10 @@ async function reported(client: ProtocolClient, session: string): Promise<string
 const setVariables = (client: ProtocolClient, project: string, env: AgentVariable[]) =>
   client.client.call("projects.setVariables", { project, env });
 
-function closedFor(server: ServerProcess, session: string, owner: "agent" | "project") {
-  return server
-    .stderr()
-    .includes(
-      `Closed the agent of session ${session}: the environment variables of its ${owner} changed`,
-    );
-}
+const closedLine = (session: string, owner: "agent" | "project") =>
+  new RegExp(
+    `Closed the agent of session ${session}: the environment variables of its ${owner} changed`,
+  );
 
 function contentsIfPresent(path: string) {
   try {
@@ -178,11 +176,11 @@ describe("on one server", () => {
       await change(client, project, "first");
       const idle = await startSession(client, "fake", project);
       expect(await reported(client, idle)).toBe(shown("first"));
-      const [idlePid] = agentPids(server, idle);
+      const idlePid = await firstAgentPid(server, idle);
 
       await change(client, project, "second-value");
-      await waitUntilGone(idlePid as number);
-      expect(closedFor(server, idle, owner)).toBe(true);
+      await waitUntilGone(idlePid);
+      await server.waitForLog(closedLine(idle, owner));
       expect(await reported(client, idle)).toBe(shown("second-value"));
       expect(new Set(agentPids(server, idle)).size).toBe(2);
 
@@ -190,15 +188,15 @@ describe("on one server", () => {
       const from = client.events.length;
       await client.client.call("sessions.send", { session: working, text: "slow" });
       await waitForState(client, working, "working", from);
-      const [workingPid] = agentPids(server, working);
+      const workingPid = await firstAgentPid(server, working);
 
       await change(client, project, "third-value");
-      expect(isRunning(workingPid as number)).toBe(true);
-      expect(closedFor(server, working, owner)).toBe(false);
+      expect(isRunning(workingPid)).toBe(true);
+      expect(server.stderr()).not.toMatch(closedLine(working, owner));
 
       await client.client.call("sessions.stop", { session: working });
-      await waitUntilGone(workingPid as number);
-      expect(closedFor(server, working, owner)).toBe(true);
+      await waitUntilGone(workingPid);
+      await server.waitForLog(closedLine(working, owner));
       expect(await reported(client, working)).toBe(shown("third-value"));
       if (owner === "agent") await clearAgentVariables(client);
     },
@@ -213,7 +211,7 @@ describe("on one server", () => {
     await setVariables(client, await newProject(client), [{ name: "WS_TEST_VALUE", value: "x" }]);
     await setVariables(client, project, []);
     expect(isRunning(pid as number)).toBe(true);
-    expect(closedFor(server, session, "project")).toBe(false);
+    expect(server.stderr()).not.toMatch(closedLine(session, "project"));
   });
 
   test("a project secret goes only to its private file, reaches the agent, and clients get its name alone; one for a missing project or too short is refused; the values of a project that is gone are deleted when the server starts", async () => {

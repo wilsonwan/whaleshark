@@ -147,7 +147,7 @@ export async function startSession(
   return (await client.client.call("sessions.start", params)).session.id;
 }
 
-export function withoutTitleOrSuggestionChanges(client: ProtocolClient, from: number) {
+export function withoutTextChanges(client: ProtocolClient, from: number) {
   const last = new Map<string, SessionEntity["data"]>();
   return client.events.filter((event, index) => {
     const entity =
@@ -159,16 +159,19 @@ export function withoutTitleOrSuggestionChanges(client: ProtocolClient, from: nu
     last.set(entity.id, entity.data);
     if (index < from) return false;
     if (!previous) return true;
-    const { title: _title, suggestion: _suggestion, ...rest } = entity.data;
-    const { title, suggestion, ...before } = previous;
-    const same = title === entity.data.title && suggestion === entity.data.suggestion;
-    return same || !isDeepStrictEqual(before, rest);
+    const { title, suggestion, line, ...rest } = entity.data;
+    const { title: oldTitle, suggestion: oldSuggestion, line: oldLine, ...before } = previous;
+    const sameTexts = isDeepStrictEqual(
+      [oldTitle, oldSuggestion, oldLine],
+      [title, suggestion, line],
+    );
+    return sameTexts || !isDeepStrictEqual(before, rest);
   });
 }
 
 /** The states a session went through in the directory, as one client saw them. */
 export function states(client: ProtocolClient, session: string, from = 0): SessionState[] {
-  return withoutTitleOrSuggestionChanges(client, from).flatMap((event) =>
+  return withoutTextChanges(client, from).flatMap((event) =>
     event.name === "directory.changed"
       ? event.data.entities.flatMap((entity) =>
           entity.kind === "session" && entity.id === session ? [entity.data.state] : [],
@@ -230,10 +233,18 @@ export const known = (items: TimelineItem[]) => items as KnownItem[];
 export const kinds = (items: TimelineItem[]) =>
   known(items).map((item) => (item.kind === "tool" ? `tool:${item.tool.kind}` : item.kind));
 
+const startedLine = (session: string, flags: string) =>
+  new RegExp(`^Started the agent process (\\d+) for session ${session}$`, flags);
+
 /** The pids of the agent processes started for a session, from the server's log. */
 export function agentPids(server: ServerProcess, session: string): number[] {
-  const pattern = new RegExp(`^Started the agent process (\\d+) for session ${session}$`, "gm");
-  return [...server.stderr().matchAll(pattern)].map((match) => Number(match[1]));
+  return [...server.stderr().matchAll(startedLine(session, "gm"))].map((match) => Number(match[1]));
+}
+
+/** Waits until the server's log shows the first agent process of a session. */
+export async function firstAgentPid(server: ServerProcess, session: string): Promise<number> {
+  await server.waitForLog(startedLine(session, "m"));
+  return agentPids(server, session)[0] as number;
 }
 
 export function isRunning(pid: number): boolean {
@@ -332,7 +343,7 @@ export function directoryChanges(
   from: number,
   sessions: readonly string[] = [],
 ): string[] {
-  return withoutTitleOrSuggestionChanges(client, from).flatMap((event) => {
+  return withoutTextChanges(client, from).flatMap((event) => {
     if (event.name !== "directory.changed") return [];
     return event.data.entities.flatMap((entity) => {
       if (entity.kind === "project")

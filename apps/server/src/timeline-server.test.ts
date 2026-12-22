@@ -13,7 +13,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vit
 import {
   states,
   turn,
-  withoutTitleOrSuggestionChanges,
+  withoutTextChanges,
   waitForTimeline,
   waitForUpdate,
   pingDuringLoad,
@@ -275,7 +275,7 @@ describe("live", () => {
 
 describe("before the state", () => {
   function turnChanges(client: ProtocolClient, session: string, from: number, script: string) {
-    const events = withoutTitleOrSuggestionChanges(client, from);
+    const events = withoutTextChanges(client, from);
     const ended = events.findIndex(
       (event) =>
         event.name === "directory.changed" &&

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import {
   connect,
   addProject,
@@ -12,6 +12,8 @@ import {
   turn,
   useSessionServers,
 } from "../test-session-server.ts";
+
+vi.setConfig({ testTimeout: 30_000 });
 
 useSessionServers();
 
@@ -141,4 +143,4 @@ test("Claude Code resumes after a restart from the last accepted totals, even wi
   } finally {
     db.close();
   }
-}, 30000);
+});
