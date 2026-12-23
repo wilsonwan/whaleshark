@@ -122,20 +122,27 @@ export function SetupDialog({
               {local
                 ? "comes with this app"
                 : `will download on ${name}${info.size ? ` (${formatSize(info.size)})` : ""}`}
-              . It installs a user service that starts with {linux ? "Linux" : "the computer"} and
-              can replace an existing service, including one running from a checkout.
+              .
             </p>
-            <p>
-              Program folder <code>~/.local/share/whaleshark/server</code> or{" "}
-              <code>$XDG_DATA_HOME/whaleshark/server</code> when configured. Data folder{" "}
-              <code>~/.whaleshark</code>.
-            </p>
-            {action === "update" && !exception ? (
+            {action === "install" ? (
+              <>
+                <p>
+                  The server usually goes in <code>~/.local/share/whaleshark/server</code>, and its
+                  data stays in <code>~/.whaleshark</code>.
+                </p>
+                <p>
+                  It starts with {linux ? "Linux" : "the computer"}. A Whaleshark server that is
+                  already set up there is replaced.
+                </p>
+              </>
+            ) : (
               <p>
-                Updating restarts the server. Update when idle waits for 60 seconds without a
-                working session. Keep this app open while it waits.
+                Updating restarts the server.
+                {exception
+                  ? null
+                  : " Update when idle waits until no session has worked for 60 seconds. Keep this app open while it waits."}
               </p>
-            ) : null}
+            )}
           </>
         ) : action === "enableLinger" ? (
           <p>Keep the server running after you log out of {name}?</p>

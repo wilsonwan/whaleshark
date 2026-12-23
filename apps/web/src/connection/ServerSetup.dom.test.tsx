@@ -208,6 +208,9 @@ test("the local update waits for the directory even when the server lacks it", a
   const { user, fake } = setup(connectedState(1));
   const dialog = await settings();
   const button = await openUpdate(user, dialog);
+  const question = screen.getByRole("dialog", { name: /^Update the server on/ }).textContent;
+  expect(question).toContain("Update when idle waits until no session has worked for 60 seconds.");
+  expect(question).not.toMatch(/usually goes in|is replaced/);
   expect(button.hasAttribute("disabled")).toBe(true);
   await act(async () =>
     fake.replyTo("directory.subscribe", {
@@ -457,8 +460,9 @@ test("a keyboard install returns focus, explains both folders and keeps progress
   expect(dialog.textContent).toContain("68 MB");
   expect(dialog.textContent).toContain("~/.local/share/whaleshark/server");
   expect(dialog.textContent).toContain("~/.whaleshark");
-  expect(dialog.textContent).toContain("user service");
-  expect(dialog.textContent).toContain("checkout");
+  expect(dialog.textContent).toContain("It starts with the computer.");
+  expect(dialog.textContent).toContain("already set up there is replaced");
+  expect(dialog.textContent).not.toMatch(/XDG_DATA_HOME|checkout|Updating restarts/);
   expect(dialog.textContent).not.toContain(reconnectWarning);
   await user.keyboard("{Escape}");
   expect(install).not.toHaveBeenCalled();
@@ -496,6 +500,7 @@ test("only separate confirmation can update an incompatible server", async () =>
   const warn = async () => {
     const now = await openUpdate(user, within(document.body));
     expect(screen.queryByText("Update when idle")).toBeNull();
+    expect(screen.getByText("Updating restarts the server.")).toBeTruthy();
     await user.click(now);
     const dialog = within(await screen.findByRole("dialog", { name: "Update anyway on Forge?" }));
     expect(dialog.getByText(/cut short and recorded as interrupted/)).toBeTruthy();
