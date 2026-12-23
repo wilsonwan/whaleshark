@@ -85,6 +85,7 @@ export function createFavorites(request: Request, key: string) {
   let seq = -1;
   let changes: readonly { item: FavoriteModel; starred: boolean }[] = [];
   let shown: readonly FavoriteModel[] | undefined;
+  let read = false;
   const listeners = new Set<() => void>();
 
   function publish() {
@@ -120,6 +121,8 @@ export function createFavorites(request: Request, key: string) {
   return {
     /** Undefined until the server is known to keep favorites. */
     models: () => shown,
+    /** Whether the server keeps favorites and has not told them yet. */
+    loading: () => connection !== undefined && shared && !read,
     subscribe(this: void, listener: () => void) {
       listeners.add(listener);
       return () => {
@@ -130,6 +133,7 @@ export function createFavorites(request: Request, key: string) {
       if (reset) {
         held = [];
         seq = -1;
+        read = true;
       }
       let changed = reset;
       for (const entity of entities) {
@@ -184,6 +188,10 @@ export function useModelFavorites(source: SessionSource) {
   const shared = useSyncExternalStore(source.favorites?.subscribe ?? noFavorites, () =>
     source.favorites?.models(),
   );
+  const loading = useSyncExternalStore(
+    source.favorites?.subscribe ?? noFavorites,
+    () => source.favorites?.loading() ?? false,
+  );
   const [refused, setRefused] = useState<string>();
   async function toggleFavorite(item: FavoriteModel) {
     if (!shared || !source.favorites) {
@@ -194,5 +202,5 @@ export function useModelFavorites(source: SessionSource) {
     const reason = await source.favorites.toggle(item);
     if (reason) setRefused(reason);
   }
-  return { favorites: shared ?? kept, toggleFavorite, refused, setRefused };
+  return { favorites: shared ?? kept, loading, toggleFavorite, refused, setRefused };
 }

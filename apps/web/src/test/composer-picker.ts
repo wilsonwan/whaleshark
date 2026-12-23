@@ -8,7 +8,7 @@ const popup = { name: "Agent and model" };
 
 export const queryPicker = () => screen.queryByRole<HTMLButtonElement>("button", named);
 export const picker = () => screen.getByRole<HTMLButtonElement>("button", named);
-/** Holds the agent, the model with its provider, the level and a mode below full access, in that order. */
+/** Holds the agent, the model with its provider and the level, in that order. */
 export const pickerName = () => picker().getAttribute("aria-label")!.replace(/\s+/g, " ").trim();
 
 const pickerPopup = () => within(screen.getByRole("dialog", popup));

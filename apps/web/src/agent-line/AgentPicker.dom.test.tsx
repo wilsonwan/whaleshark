@@ -571,7 +571,7 @@ describe("switching agent", () => {
     expect(source.switchAgent).toHaveBeenCalledExactlyOnceWith("a", "opal");
     expect(source.send).not.toHaveBeenCalled();
     expect(text.value).toBe("keep me");
-    expect(pickerName()).toBe("Agent and model, Opal Pearl, Accept edits");
+    expect(pickerName()).toBe("Agent and model, Opal Pearl");
     await openPicker(user);
     expect(shownMode()).toBe("Accept edits");
     expect(modelRows()).toEqual([{ text: "Pearl Default", chosen: true, disabled: false }]);

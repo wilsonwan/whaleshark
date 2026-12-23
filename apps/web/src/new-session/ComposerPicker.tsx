@@ -24,9 +24,16 @@ import {
   toChoice,
   unsetLevel,
 } from "../agent-line/choices";
-import { ModeIcon, PermissionRow, modeName, type PermissionMode } from "../permissions";
+import { PermissionRow, type PermissionMode } from "../permissions";
 import { useSource, useSourceState, type Agent, type Model } from "../sessions";
-import { agentChoices, agentSetup, offeredAgents, pickerModels } from "../agents/preferences";
+import {
+  agentChoices,
+  agentSetup,
+  isOff,
+  offeredAgents,
+  pickerModels,
+  type AgentChoices,
+} from "../agents/preferences";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import type { AgentList } from "./agents";
@@ -35,7 +42,7 @@ import { states } from "../agents/setup";
 import { canRun, pickable } from "./choose";
 import { isFavorite, useModelFavorites } from "./favorites";
 import { modelSections, openAllLimit, searchModels, type ModelRow } from "./model-sections";
-import type { ModelList } from "./models";
+import { useModelLists, type ModelList } from "./models";
 import type { AgentChoice } from "./starting";
 
 export const sessionAgentLabel = "Each session's agent";
@@ -48,6 +55,9 @@ const iconButton =
   "grid size-8 shrink-0 place-items-center rounded-row hover:bg-hover aria-pressed:bg-accent-soft aria-pressed:text-accent disabled:opacity-40 [&_svg]:size-4";
 const rowButton =
   "flex min-w-0 flex-1 items-center gap-2 rounded-row px-2 py-2 text-left hover:bg-hover aria-pressed:bg-accent-soft aria-pressed:text-accent disabled:opacity-45";
+
+const inUseMark =
+  "relative aria-current:before:absolute aria-current:before:inset-y-2 aria-current:before:-left-1.5 aria-current:before:w-0.75 aria-current:before:rounded-full aria-current:before:bg-accent";
 
 const navigable = "button[data-model-stop]:not(:disabled)";
 
@@ -136,6 +146,29 @@ function offeredModelItems(listed: readonly Model[], offered: readonly Model[]) 
   return defaultHidden ? items.filter((item) => item.value !== defaultChoice) : items;
 }
 
+/** The rows of an agent's own list. The model in `keep` stays in it though it is left out. */
+function agentRows(
+  agent: Agent,
+  models: ModelList,
+  choices: AgentChoices | undefined,
+  keep: string | null,
+  writer = false,
+): ModelRow[] {
+  if (!agent.capabilities.models || models.status !== "listed") return [];
+  const providers = modelProviders(models);
+  return offeredModelItems(
+    models.models,
+    writer ? models.models : pickerModels(models.models, agentSetup(choices, agent.id), keep),
+  )
+    .filter((item) => !writer || item.value !== defaultChoice)
+    .map((item) => ({
+      agent: agent.id,
+      model: item.value,
+      name: item.label,
+      provider: providers.get(item.value),
+    }));
+}
+
 export function ComposerPicker({
   list,
   agent,
@@ -161,15 +194,25 @@ export function ComposerPicker({
   sessionControls: controls,
 }: Props) {
   const source = useSource();
-  const { favorites, toggleFavorite, refused, setRefused } = useModelFavorites(source);
-  const [stars, setStars] = useState(false);
+  const {
+    favorites,
+    loading: favoritesLoading,
+    toggleFavorite,
+    refused,
+    setRefused,
+  } = useModelFavorites(source);
+  const [openHere, setOpenHere] = useState(false);
+  const opened = controls ? controls.open : openHere;
+  const [wasOpen, setWasOpen] = useState(false);
+  /** Undefined until it is known whether a favorite can be chosen. It then holds until closing. */
+  const [view, setView] = useState<"favorites" | "agent">();
   const [query, setQuery] = useState("");
   const [toggled, setToggled] = useState<Readonly<Record<string, boolean>>>({});
   const search = useRef<HTMLInputElement>(null);
   const rows = useRef<HTMLDivElement>(null);
   const openList = useCallback((list: HTMLDivElement | null) => {
     rows.current = list;
-    if (list?.hasAttribute("data-sections")) showSelected(list);
+    if (list?.hasAttribute("data-show-selected")) showSelected(list);
   }, []);
   const headings = useId();
   const choices = agentChoices(useSourceState()?.settings);
@@ -191,40 +234,84 @@ export function ComposerPicker({
           : list.status === "loading"
             ? "Loading agents"
             : "No agent available");
-  const limitedMode = mode === "full-access" ? null : mode;
   const writerName = writer && agent && model !== null ? agentName(agent) : null;
   const displayTitle = writerName ? `${writerName} · ${title}` : title;
   const providers = modelProviders(models);
   const provider = current && providers.get(current.id);
+  const listedFavorites = favorites.filter((item) => !controls || item.agent === agent?.id);
+  /** Undefined while the models of the agent in use, which decide it, are being read. */
+  function canChoose(item: ModelRow): boolean | undefined {
+    const owner = agents.find((candidate) => candidate.id === item.agent);
+    if (!owner?.capabilities.models || !canRun(owner)) return false;
+    if (isOff(choices?.agentPreferences, owner.id)) return false;
+    if (owner !== agent) return true;
+    return models.status === "loading" ? undefined : !!findModel(models, item.model);
+  }
+  function firstView() {
+    if (writer) return "agent";
+    if (favoritesLoading || list.status === "loading") return undefined;
+    const choosable = listedFavorites.map(canChoose);
+    if (choosable.includes(true)) return "favorites";
+    return choosable.includes(undefined) ? undefined : "agent";
+  }
+  if (opened !== wasOpen) {
+    setWasOpen(opened);
+    if (opened) {
+      setView(firstView());
+      setQuery("");
+      setRefused(undefined);
+      setToggled({});
+    }
+  } else if (opened && !view) {
+    const known = firstView();
+    if (known) setView(known);
+  }
+  function show(next: "favorites" | "agent") {
+    setView(next);
+    setToggled({});
+    setQuery("");
+  }
+  const stars = view === "favorites";
+  const ownRows = agent
+    ? agentRows(agent, models, choices, model ?? current?.id ?? null, writer)
+    : [];
   const items: ModelRow[] = stars
-    ? favorites
-        .filter((item) => !controls || item.agent === agent?.id)
-        .map((item) =>
-          item.agent === agent?.id && providers.has(item.model)
-            ? { ...item, provider: providers.get(item.model) }
-            : item,
-        )
-    : agent && agent.capabilities.models && models.status === "listed"
-      ? offeredModelItems(
-          models.models,
-          writer
-            ? models.models
-            : pickerModels(
-                models.models,
-                agentSetup(choices, agent.id),
-                model ?? current?.id ?? null,
-              ),
-        )
-          .filter((item) => !writer || item.value !== defaultChoice)
-          .map((item) => ({
-            agent: agent.id,
-            model: item.value,
-            name: item.label,
-            provider: providers.get(item.value),
-          }))
-      : [];
+    ? listedFavorites.map((item) =>
+        item.agent === agent?.id && providers.has(item.model)
+          ? { ...item, provider: providers.get(item.model) }
+          : item,
+      )
+    : ownRows;
   const searching = query.trim() !== "";
-  const filtered = searchModels(items, query);
+  const found = searchModels(items, query);
+  const beyond = opened && stars && searching && !found.length;
+  const others = controls
+    ? []
+    : agents.filter(
+        (item) =>
+          item !== agent &&
+          item.capabilities.models &&
+          canRun(item) &&
+          !isOff(choices?.agentPreferences, item.id),
+      );
+  const modelsOf = useModelLists(
+    source,
+    others.map((item) => item.id),
+    beyond,
+  );
+  const filtered = beyond
+    ? searchModels(
+        [
+          ...ownRows,
+          ...others.flatMap((item) => agentRows(item, modelsOf(item.id), choices, null)),
+        ],
+        query,
+      )
+    : found;
+  const reading =
+    beyond &&
+    ((!!agent?.capabilities.models && models.status === "loading") ||
+      others.some((item) => modelsOf(item.id).status === "loading"));
   const sections = stars || searching ? undefined : modelSections(items);
   const selectedModel = model ?? current?.id ?? "";
   const isOpen = ({ provider, rows }: { provider?: string; rows: readonly ModelRow[] }) =>
@@ -324,13 +411,10 @@ export function ComposerPicker({
   }
   return (
     <Popover.Root
-      open={controls?.open}
+      open={opened}
       onOpenChange={(open) => {
+        setOpenHere(open);
         controls?.setOpen(open);
-        setQuery("");
-        setRefused(undefined);
-        setStars(false);
-        setToggled({});
       }}
     >
       <Popover.Trigger
@@ -343,8 +427,7 @@ export function ComposerPicker({
           effort?.name ?? "",
         ]
           .filter(Boolean)
-          .join(" ")
-          .concat(limitedMode ? `, ${modeName(limitedMode)}` : "")}
+          .join(" ")}
         title={provider ? `${displayTitle} · ${provider}` : undefined}
         className={cx(
           "ml-auto flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden",
@@ -367,16 +450,6 @@ export function ComposerPicker({
         {effort && <span className="shrink-0 text-muted">{effort.name}</span>}
         {fast && (
           <Zap aria-label="Fast mode" className="size-3.5 fill-current text-highlight-icon" />
-        )}
-        {limitedMode && (
-          <span title={modeName(limitedMode)} className="shrink-0 text-muted">
-            <ModeIcon
-              mode={limitedMode}
-              role="img"
-              aria-label={modeName(limitedMode)}
-              className="size-3.5"
-            />
-          </span>
         )}
         {arrow && <ChevronDown aria-hidden className="ml-1 size-3.5 shrink-0 text-muted" />}
       </Popover.Trigger>
@@ -414,11 +487,7 @@ export function ComposerPicker({
                     aria-label="Favorite models"
                     title="Favorite models"
                     aria-pressed={stars}
-                    onClick={() => {
-                      setStars(!stars);
-                      setToggled({});
-                      setQuery("");
-                    }}
+                    onClick={() => show(stars ? "agent" : "favorites")}
                   >
                     <Star className={stars ? "fill-current" : ""} />
                   </button>
@@ -436,18 +505,17 @@ export function ComposerPicker({
                 {agents.map((item) => (
                   <button
                     key={item.id}
-                    className={writer ? cx(rowButton, "flex-none!") : iconButton}
+                    className={writer ? cx(rowButton, "flex-none!") : cx(iconButton, inUseMark)}
                     title={
                       (item.id !== agent?.id && controls?.switchReason) ||
                       (item.message ? agentName(item) + " · " + item.message : agentName(item))
                     }
                     aria-label={agentName(item)}
                     disabled={disabled || (!!controls?.switchReason && item.id !== agent?.id)}
-                    aria-pressed={!stars && item.id === agent?.id}
+                    aria-pressed={view === "agent" && item.id === agent?.id}
+                    aria-current={!writer && item.id === agent?.id ? "true" : undefined}
                     onClick={() => {
-                      setStars(false);
-                      setToggled({});
-                      setQuery("");
+                      show("agent");
                       if (item.id !== agent?.id)
                         choose(
                           item.id,
@@ -491,7 +559,11 @@ export function ComposerPicker({
                         onChange={(event) => setQuery(event.target.value)}
                         onKeyDown={(event) => {
                           const first = rows.current?.querySelector<HTMLButtonElement>(navigable);
-                          if (event.key === "ArrowDown") first?.focus();
+                          const inUse = rows.current?.querySelector<HTMLButtonElement>(
+                            `${navigable}[aria-pressed=true]`,
+                          );
+                          if (event.key === "ArrowDown")
+                            (searching ? first : (inUse ?? first))?.focus();
                           else if (event.key === "Enter" && searching) first?.click();
                           else return;
                           event.preventDefault();
@@ -509,9 +581,13 @@ export function ComposerPicker({
                     />
                   )}
                   <div
-                    key={String(stars) + agent?.id + query + models.status}
+                    key={
+                      stars
+                        ? `favorites ${query}`
+                        : [view, agent?.id, query, models.status].join(" ")
+                    }
                     ref={openList}
-                    data-sections={sections ? "" : undefined}
+                    data-show-selected={sections || stars ? "" : undefined}
                     onKeyDown={(event) => moveFocus(event, search.current)}
                     className="h-69 min-h-0 overflow-y-auto overscroll-contain p-1.5"
                   >
@@ -534,7 +610,9 @@ export function ComposerPicker({
                       !canRun(agent) && models.message === agent.message ? null : (
                         <Failure message={models.message} retry={retryModels} />
                       )
-                    ) : !stars && agent?.capabilities.models && models.status === "loading" ? (
+                    ) : !view ||
+                      (reading && !filtered.length) ||
+                      (!stars && agent?.capabilities.models && models.status === "loading") ? (
                       "Loading models…"
                     ) : writer && !searching && !filtered.length ? null : !filtered.length ? (
                       <p className="p-2 text-muted">
@@ -547,46 +625,55 @@ export function ComposerPicker({
                               : "No agent available"}
                       </p>
                     ) : (
-                      (sections ?? [{ provider: undefined, rows: filtered }]).map((section, at) =>
-                        section.provider === undefined ? (
-                          section.rows.map((item) => modelRow(item, true))
-                        ) : (
-                          <div
-                            key={section.provider}
-                            role="group"
-                            aria-labelledby={headings + at}
-                            className="not-first:mt-1"
-                          >
-                            <h3>
-                              <button
-                                id={headings + at}
-                                data-model-stop
-                                aria-expanded={isOpen(section)}
-                                aria-label={`${section.provider}, ${section.rows.length} ${section.rows.length === 1 ? "model" : "models"}`}
-                                className="flex w-full min-w-0 items-center gap-1.5 rounded-row px-2 py-1.5 text-left text-meta font-medium text-muted hover:bg-hover"
-                                onClick={() =>
-                                  keepSections({ [section.provider!]: !isOpen(section) })
-                                }
+                      <>
+                        {beyond && (
+                          <p className="px-2 pt-1 pb-1.5 text-meta text-muted">
+                            Not in your favorites. From all models:
+                          </p>
+                        )}
+                        {(sections ?? [{ provider: undefined, rows: filtered }]).map(
+                          (section, at) =>
+                            section.provider === undefined ? (
+                              section.rows.map((item) => modelRow(item, true))
+                            ) : (
+                              <div
+                                key={section.provider}
+                                role="group"
+                                aria-labelledby={headings + at}
+                                className="not-first:mt-1"
                               >
-                                <ChevronRight
-                                  aria-hidden
-                                  className={cx(
-                                    "size-3.5 shrink-0",
-                                    isOpen(section) && "rotate-90",
-                                  )}
-                                />
-                                <span className="min-w-0 truncate">
-                                  <Revealed text={section.provider} />
-                                </span>
-                                <span className="shrink-0 font-normal text-subtle">
-                                  {section.rows.length}
-                                </span>
-                              </button>
-                            </h3>
-                            {isOpen(section) && section.rows.map((item) => modelRow(item, false))}
-                          </div>
-                        ),
-                      )
+                                <h3>
+                                  <button
+                                    id={headings + at}
+                                    data-model-stop
+                                    aria-expanded={isOpen(section)}
+                                    aria-label={`${section.provider}, ${section.rows.length} ${section.rows.length === 1 ? "model" : "models"}`}
+                                    className="flex w-full min-w-0 items-center gap-1.5 rounded-row px-2 py-1.5 text-left text-meta font-medium text-muted hover:bg-hover"
+                                    onClick={() =>
+                                      keepSections({ [section.provider!]: !isOpen(section) })
+                                    }
+                                  >
+                                    <ChevronRight
+                                      aria-hidden
+                                      className={cx(
+                                        "size-3.5 shrink-0",
+                                        isOpen(section) && "rotate-90",
+                                      )}
+                                    />
+                                    <span className="min-w-0 truncate">
+                                      <Revealed text={section.provider} />
+                                    </span>
+                                    <span className="shrink-0 font-normal text-subtle">
+                                      {section.rows.length}
+                                    </span>
+                                  </button>
+                                </h3>
+                                {isOpen(section) &&
+                                  section.rows.map((item) => modelRow(item, false))}
+                              </div>
+                            ),
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
