@@ -54,13 +54,24 @@ function jobResults(id: number, run?: Runner) {
 
 /**
  * Whether the job was left out of this run on purpose. When a job that it needs did not succeed,
- * GitHub also reports it as skipped, or does not list it.
+ * GitHub also reports it as skipped, or does not list it. That is on purpose only if the needed job
+ * was itself left out on purpose.
  */
-function leftOut(job: CheckJob, results: Map<string, string>, checkRun: CheckRun) {
+function leftOut(
+  job: CheckJob,
+  jobs: readonly CheckJob[],
+  results: Map<string, string>,
+  checkRun: CheckRun,
+): boolean {
   if (checkRun.status !== "completed") {
     if (!results.has(job.name)) return false;
   } else if (checkRun.conclusion === "success") return true;
-  return job.needs.every((name) => results.get(name) === "success");
+  return job.needs.every((name) => {
+    const result = results.get(name);
+    if (result !== "skipped") return result === "success";
+    const needed = jobs.find((each) => each.name === name);
+    return needed !== undefined && leftOut(needed, jobs, results, checkRun);
+  });
 }
 
 /**
@@ -81,7 +92,8 @@ export function uncheckedReason(
   const newest = runs.find((checkRun) => checkRun.commit === commit);
   if (!newest) return "the `check` workflow has not run on this commit";
 
-  let open = mainJobs(workflow);
+  const jobs = mainJobs(workflow);
+  let open = jobs;
   for (const checkRun of commits.flatMap((oid) => runs.filter((each) => each.commit === oid))) {
     if (open.length === 0) break;
     const results = jobResults(checkRun.id, run);
@@ -89,7 +101,7 @@ export function uncheckedReason(
     for (const job of open) {
       const result = results.get(job.name) ?? "skipped";
       if (result === "success") continue;
-      if (result !== "skipped" || !leftOut(job, results, checkRun)) {
+      if (result !== "skipped" || !leftOut(job, jobs, results, checkRun)) {
         const ended = result === "skipped" ? (checkRun.conclusion ?? checkRun.status) : result;
         const at = checkRun.commit.slice(0, 8);
         return `the job \`${job.name}\` of \`check\` did not pass on ${at} (\`${ended}\`), and has not passed on \`main\` since`;

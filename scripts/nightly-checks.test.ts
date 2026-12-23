@@ -99,6 +99,48 @@ test("a job skipped because the choice of jobs itself failed was not left out", 
       );
 });
 
+const chained = workflow.replace(
+  "  gate:",
+  `  bundle: { name: Bundle, needs: changes }
+  install: { name: Install, needs: [changes, bundle] }
+  start: { name: Start, needs: install }
+  gate:`,
+);
+const passed = { ...all, Bundle: "success", Install: "success", Start: "success" };
+const leftOutChain = { Bundle: "skipped", Install: "skipped", Start: "skipped" };
+
+test("a job counts as left out on purpose when the jobs it needs were, though another job failed", () => {
+  const broken = { ...all, ...leftOutChain, Server: "failure" };
+  const green = { ...all, ...leftOutChain };
+  expect(reason(main([green, broken, passed]), undefined, chained)).toBeUndefined();
+});
+
+test.each(["failure", "cancelled", "timed_out", undefined])(
+  "a job skipped below one that ended as %s was not left out, however far below",
+  (result) => {
+    for (const [job, results] of [
+      ["Install", { Bundle: result }],
+      ["Start", { Bundle: "success", Install: result }],
+    ] as const) {
+      const broken = { ...all, ...leftOutChain, Server: "failure", ...results };
+      const settled = {
+        ...all,
+        ...leftOutChain,
+        Bundle: "success",
+        ...(job === "Start" && { Install: "success" }),
+      };
+      expect(reason(main([settled, broken, passed]), undefined, chained)).toBe(
+        failed(job, 2, "failure"),
+      );
+    }
+    const broken = { ...all, ...leftOutChain, Server: "failure", Bundle: result };
+    const settled = { ...all, Bundle: "success", Install: "success", Start: "skipped" };
+    expect(reason(main([settled, broken, passed]), undefined, chained)).toBe(
+      failed("Start", 2, "failure"),
+    );
+  },
+);
+
 test("a run that has not listed all its jobs yet counts as unfinished", () => {
   const github = main([{ Find: "in_progress" }, all], {
     0: { status: "in_progress", conclusion: null },
