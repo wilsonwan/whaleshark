@@ -63,6 +63,7 @@ function put(base: string, files: Record<string, string | Buffer>): void {
 const notices = [
   ownLicence(checkoutRoot),
   ...keptPackages(machineArch).map(({ name }) => name),
+  licenceText("libatomic.txt"),
 ].join("\n");
 
 async function standInBundle(
@@ -105,6 +106,11 @@ const leftovers = () => readdirSync(root).filter((name) => name.startsWith("wsb-
 
 test.each([
   ["a package without a notice", { "NOTICES.txt": notices.replace("koffi\n", "\n") }, "koffi"],
+  [
+    "a library without its licence",
+    { "NOTICES.txt": notices.replace(licenceText("libatomic.txt"), "") },
+    "libatomic.so.1",
+  ],
   ["another licence of Node", { "NODE-LICENSE": "MIT" }, "node.txt"],
 ])("%s fails before any bundle program runs", async (_name, files, named) => {
   await standInBundle("v26.15.1", files);

@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -17,9 +18,14 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { serverPlatforms } from "../apps/server/src/bundle/release.ts";
 import { withTimeout } from "../apps/server/src/test-support.ts";
+import { debPackage } from "./test-deb.ts";
 import {
+  debFiles,
   ensureArchive,
+  extractLibrary,
   extractNode,
+  extractPatchelf,
+  findLibrariesBeside,
   nodeCacheDir,
   nodeRuntimePath,
   parseNodeRuntime,
@@ -72,6 +78,50 @@ test("the pinned archives are on nodejs.org, one for each platform the server is
       `https://nodejs.org/dist/v${runtime.version}/node-v${runtime.version}-${platform}.tar.xz`,
     );
   }
+});
+
+test("the library and patchelf are pinned for each platform the server is built for", () => {
+  const { library, patchelf } = readNodeRuntime();
+  for (const { platforms } of [library, patchelf])
+    expect(Object.keys(platforms).sort()).toEqual([...serverPlatforms].sort());
+  expect(library.platforms["linux-x64"]?.file).toContain("/x86_64-linux-gnu/");
+  expect(library.platforms["linux-arm64"]?.file).toContain("/aarch64-linux-gnu/");
+  expect(patchelf.platforms["linux-x64"]?.url).toMatch(/-x86_64\.tar\.gz$/);
+  expect(patchelf.platforms["linux-arm64"]?.url).toMatch(/-aarch64\.tar\.gz$/);
+});
+
+test.each([
+  ["library", undefined, "The library of node-runtime.json is not an object"],
+  ["library", { platforms: {} }, "no library version"],
+  [
+    "library",
+    { version: "1", platforms: { "linux-x64": { url: "https://evil/x", sha256: "0" } } },
+    "not on https://snapshot.debian.org/file/",
+  ],
+  [
+    "library",
+    {
+      version: "1",
+      platforms: {
+        "linux-x64": {
+          url: "https://snapshot.debian.org/file/a",
+          sha256: "0".repeat(64),
+          file: "usr/lib/../../etc/passwd",
+        },
+      },
+    },
+    "The library of linux-x64 has no path",
+  ],
+  ["patchelf", undefined, "The patchelf of node-runtime.json is not an object"],
+  ["patchelf", { version: "0.18", platforms: {} }, "no patchelf version"],
+  [
+    "patchelf",
+    { version: "0.18.0", platforms: { "linux-x64": { url: "https://evil/x", sha256: "0" } } },
+    "not on https://github.com/NixOS/patchelf/",
+  ],
+])("a node-runtime.json whose %s is %j is refused", (part, value, message) => {
+  const runtime = JSON.parse(readFileSync(nodeRuntimePath, "utf8")) as Record<string, unknown>;
+  expect(() => parseNodeRuntime({ ...runtime, [part]: value })).toThrow(message);
 });
 
 test.each([
@@ -249,4 +299,71 @@ test("a bin/node that is a link in the archive fails", async () => {
   await expect(extractNode(archive, "1.2.3", "linux-x64", into)).rejects.toThrow(
     "not a regular file",
   );
+});
+
+const libraryFile = "usr/lib/x86_64-linux-gnu/libatomic.so.1.2.0";
+
+function tarOf(archive: string, files: Record<string, string>, link?: [string, string]): string {
+  const source = mkdtempSync(join(root, "tar-"));
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(source, path, ".."), { recursive: true });
+    writeFileSync(join(source, path), text);
+  }
+  if (link) {
+    mkdirSync(join(source, link[0], ".."), { recursive: true });
+    symlinkSync(link[1], join(source, link[0]));
+  }
+  execFileSync("tar", ["-caf", archive, "-C", source, "."]);
+  return archive;
+}
+
+test("only the library is extracted from the Debian package", async () => {
+  const data = tarOf(join(root, "data.tar.xz"), {
+    [libraryFile]: "library",
+    "usr/share/doc/libatomic1/copyright": "notice",
+  });
+  const deb = join(root, "library");
+  writeFileSync(
+    deb,
+    debPackage([
+      ["debian-binary", Buffer.from("2.0")],
+      ["data.tar.xz", readFileSync(data)],
+    ]),
+  );
+  const into = join(root, "out");
+  mkdirSync(into);
+  expect(readFileSync(await extractLibrary(deb, libraryFile, into), "utf8")).toBe("library");
+  expect(existsSync(join(into, "usr/share"))).toBe(false);
+});
+
+test("a library that is a link in the package fails", async () => {
+  const data = tarOf(join(root, "data.tar.xz"), {}, [libraryFile, "/etc/passwd"]);
+  const deb = join(root, "library");
+  writeFileSync(deb, debPackage([["data.tar.xz", readFileSync(data)]]));
+  const into = join(root, "out");
+  mkdirSync(into);
+  await expect(extractLibrary(deb, libraryFile, into)).rejects.toThrow("not a regular file");
+});
+
+test("a file that is not a whole Debian package with files is refused", () => {
+  expect(() => debFiles(Buffer.from("<html>"))).toThrow("not a Debian package");
+  expect(() => debFiles(debPackage([["control.tar.xz", Buffer.from("x")]]))).toThrow(
+    "holds no data.tar.xz",
+  );
+  const cut = debPackage([["data.tar.xz", Buffer.from("files")]]).subarray(0, -4);
+  expect(() => debFiles(cut)).toThrow("holds no data.tar.xz");
+});
+
+test("only the program of patchelf is extracted, and it is asked for the folder of the file", async () => {
+  const archive = tarOf(join(root, "patchelf.tar.gz"), {
+    "bin/patchelf": `#!/bin/sh\nprintf '%s\\n' "$@" > '${join(root, "asked")}'\n`,
+    "share/doc/README.md": "read me",
+  });
+  const into = join(root, "out");
+  mkdirSync(into);
+  const patchelf = await extractPatchelf(archive, into);
+  expect(existsSync(join(into, "share"))).toBe(false);
+  chmodSync(patchelf, 0o755);
+  await findLibrariesBeside("/a/node", patchelf);
+  expect(readFileSync(join(root, "asked"), "utf8")).toBe("--set-rpath\n$ORIGIN\n/a/node\n");
 });

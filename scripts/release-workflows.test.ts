@@ -173,6 +173,7 @@ test("both cold native builds supply the one list to both desktop packages", () 
       workspace,
       "run: pnpm bundle:server" + (arch === "x64" ? "" : " --platform linux-arm64"),
       "run: pnpm check:bundle",
+      "run: pnpm check:bare",
       upload(
         "release-server-" + arch + suffix,
         `apps/server/dist/bundle/whaleshark-server-${version}-linux-${arch}.tar.gz`,

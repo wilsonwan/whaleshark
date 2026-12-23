@@ -15,6 +15,7 @@ import { scripts } from "../packages/server-release/src/setup.ts";
 import { fixed, input, packageLine, readRelease, releaseSource } from "./android-setup-export.ts";
 
 const standIn = `#!/bin/sh
+if [ "$*" = --version ]; then exit "\${NODE_EXIT:-0}"; fi
 echo "$*" >> "$HOME/calls"
 case "$*" in
   "lib/main.js install")

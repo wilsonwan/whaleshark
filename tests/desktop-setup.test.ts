@@ -52,7 +52,13 @@ vi.setConfig({ testTimeout: 30000 });
 const version = "1.2.3+build";
 const run = "012345abcdef";
 const sha = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
+const missingLibrary =
+  "./node: error while loading shared libraries: libatomic.so.1: cannot open shared object file";
 const fakeNode = `#!/bin/sh
+if [ "$*" = --version ]; then
+  [ -z "$NODE_BROKEN" ] || { echo "${missingLibrary}" >&2; exit 127; }
+  exit 0
+fi
 printf '%s\\n' "$*" >> "$HOME/calls"
 case "$*" in
   "lib/main.js install")
@@ -143,6 +149,7 @@ esac`,
     },
   };
   const download = `echo "$*" >> "$HOME/downloads"
+[ -z "$FETCH_EXIT" ] || exit "$FETCH_EXIT"
 if [ -n "$HTTP" ]; then echo "HTTP $HTTP" >&2; exit 22; fi
 cat "$FILE"`;
   stub(
@@ -265,6 +272,7 @@ test("probe, stage and install from a private directory through the command befo
     systemd: true,
     linger: "no",
     fetch: "curl",
+    packages: "none",
     tools: ["sha256sum", "tar", "gzip"],
     free: 716800,
     current: null,
@@ -315,6 +323,38 @@ test("the probe falls back to musl and wget and distinguishes missing tools", as
   rmSync(join(f.bin, "wget"));
   rmSync(join(f.bin, "gzip"));
   expect(await f.probe()).toMatchObject({ fetch: "none", tools: ["sha256sum", "tar"] });
+});
+test.each([
+  ["curl", "77"],
+  ["curl", "60"],
+  ["wget", "5"],
+])("%s that cannot check certificates says what to install", async (program, code) => {
+  if (program === "wget") rmSync(join(f.bin, "curl"));
+  f.remote({ FETCH_EXIT: code });
+  const failed = await f.setup.invoke("install", entry.id);
+  expect(failed.ok).toBe(false);
+  expect(failed.message).toContain("install the package ca-certificates, then try again");
+  expect(existsSync(join(f.home, "calls"))).toBe(false);
+});
+test("another failed download says nothing about certificates", async () => {
+  f.remote({ FETCH_EXIT: "6" });
+  expect((await f.setup.invoke("install", entry.id)).message).not.toContain("certificates");
+});
+test("a server that cannot start is not installed, and the message names what is missing", async () => {
+  f.remote({ NODE_BROKEN: "yes" });
+  const failed = await f.setup.invoke("install", entry.id);
+  expect(failed).toMatchObject({ ok: false, report: { current: null, versions: [] } });
+  expect(failed.message).toContain(
+    "The server cannot start on Build box, so nothing was installed.",
+  );
+  expect(failed.message).toContain(missingLibrary);
+  expect(existsSync(join(f.home, "calls"))).toBe(false);
+});
+test("the probe names the first package manager it finds", async () => {
+  f.stub("pacman", "exit 90");
+  expect((await f.probe()).packages).toBe("pacman");
+  f.stub("apt", "exit 90");
+  expect((await f.probe()).packages).toBe("apt");
 });
 test.each(["hash", "wget", "space"])("refuse %s before unpacking", async (reason) => {
   const file = f.release.files["linux-x64"];

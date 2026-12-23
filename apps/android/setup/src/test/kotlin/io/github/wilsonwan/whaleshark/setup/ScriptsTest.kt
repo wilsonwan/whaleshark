@@ -141,6 +141,32 @@ class ScriptsTest : SetupFixture() {
     }
 
     @Test
+    fun aServerThatCannotStartIsNotInstalled() = loopback {
+        connected {
+            shell.expect("stage")
+            val staged = stage(Cpu.X64) {}.success()
+            shell.env["NODE_EXIT"] = "127"
+            shell.expect("install")
+            val failure = install(staged, false) {}.failure()
+            assertTrue(
+                failure.message.contains(
+                    "The server cannot start on box, so nothing was installed."
+                )
+            )
+            assertFalse(shell.calls.contains("lib/main.js install"))
+            assertFalse(shell.folder(staged).exists())
+        }
+    }
+
+    @Test
+    fun aDownloadWithoutCertificatesSaysWhatToInstall() = loopback {
+        shell.env["DOWNLOAD"] = "77"
+        shell.expect("stage")
+        val failure = connected { stage(Cpu.X64) {} }.failure()
+        assertTrue(failure.message.contains("install the package ca-certificates, then try again"))
+    }
+
+    @Test
     fun theRightChecksumCannotMakeUpForAShortDownload() = loopback {
         assertEquals(fixtureRelease.x64.size + 1, shortRelease.x64.size)
         assertEquals(fixtureRelease.x64.sha256, shortRelease.x64.sha256)

@@ -52,6 +52,7 @@ jobs:
           cache: "false"
       - run: pnpm bundle:server
       - run: pnpm check:bundle
+      - run: pnpm check:bare
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-server-x64${{ inputs.nightly && '-nightly' || '' }}
@@ -74,6 +75,7 @@ jobs:
           cache: "false"
       - run: pnpm bundle:server --platform linux-arm64
       - run: pnpm check:bundle
+      - run: pnpm check:bare
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-server-arm64${{ inputs.nightly && '-nightly' || '' }}

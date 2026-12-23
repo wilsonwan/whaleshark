@@ -8,6 +8,7 @@ import {
   type ServerRelease,
 } from "../packages/server-release/src/release.ts";
 import {
+  cannotStart,
   lingerScript,
   prefix,
   probeScript,
@@ -88,6 +89,7 @@ object CarriedServerRelease {
     val release: ServerRelease? = ${release}
 }
 
+internal const val CANNOT_START = ${cannotStart}
 ${constants.join("\n")}
 `,
   );

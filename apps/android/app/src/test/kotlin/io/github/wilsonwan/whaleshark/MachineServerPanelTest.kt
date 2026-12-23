@@ -107,6 +107,7 @@ libc=glibc 2.38
 systemd=yes
 linger=yes
 fetch=curl
+packages=apt
 tools=sha256sum tar gzip
 free=800000
 current=$installed

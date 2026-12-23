@@ -40,7 +40,12 @@ import { systemSessionClock } from "../apps/server/src/timeline.ts";
 import { quote } from "../apps/server/src/log.ts";
 import { programBeside, socketFileName } from "../apps/server/src/paths.ts";
 import { keptPackages } from "../apps/server/src/bundle/native.ts";
-import { bundleProblem, maxBundleBytes, noticesFileName } from "./bundle-problems.ts";
+import {
+  bundleProblem,
+  libraryFileName,
+  maxBundleBytes,
+  noticesFileName,
+} from "./bundle-problems.ts";
 import { licenceText, tidy } from "./licences/entries.ts";
 import { ownLicence } from "./licences/server.ts";
 import { readNodeRuntime } from "./node-runtime.ts";
@@ -106,7 +111,10 @@ function noticesProblem(bundle: string, arch: BundleArch): string | undefined {
     return `${noticesFileName} does not hold Whaleshark's licence`;
   const named = new Set(notices.split(/[\s,]+/));
   const missing = keptPackages(arch).find(({ name }) => !named.has(name));
-  return missing && `${noticesFileName} does not name ${missing.name}`;
+  if (missing) return `${noticesFileName} does not name ${missing.name}`;
+  if (!notices.includes(licenceText("libatomic.txt")))
+    return `${noticesFileName} does not hold the licence of ${libraryFileName}`;
+  return undefined;
 }
 
 /**

@@ -51,6 +51,7 @@ private fun offer(
             true,
             linger,
             "curl",
+            "apt",
             emptyList(),
             123,
             installed,

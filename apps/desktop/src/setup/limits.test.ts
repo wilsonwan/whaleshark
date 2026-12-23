@@ -24,6 +24,7 @@ libc=glibc 2.28
 systemd=yes
 linger=yes
 fetch=curl
+packages=apt
 tools=sha256sum tar gzip
 free=716800
 current=1.2.3
@@ -41,12 +42,20 @@ function result(action: Run["action"], text: string, code = 0, error = "") {
 }
 const read = (text = probe) => parseProbe(result("probe", text));
 
-test.each(["os", "arch", "libc", "systemd", "linger", "fetch", "tools", "free", "current"])(
-  "absence of %s is never not-installed",
-  (field) => {
-    expect(() => read(probe.replace(new RegExp("^" + field + "=.*\\n", "m"), ""))).toThrow();
-  },
-);
+test.each([
+  "os",
+  "arch",
+  "libc",
+  "systemd",
+  "linger",
+  "fetch",
+  "packages",
+  "tools",
+  "free",
+  "current",
+])("absence of %s is never not-installed", (field) => {
+  expect(() => read(probe.replace(new RegExp("^" + field + "=.*\\n", "m"), ""))).toThrow();
+});
 test.each([
   "sparc",
   "other=stuff",
@@ -61,6 +70,8 @@ test.each([
   "systemd=false",
   "linger=true",
   "fetch=bad",
+  "packages=bad",
+  "packages=toString",
 ])("malformed %s", (field) => {
   const key = field.split("=")[0]!;
   const record = new RegExp("^" + key + "=.*", "m");
@@ -104,7 +115,27 @@ test.each(["arm64", "aarch64", "x86_64"])("select the release for %s", (arch) =>
   const info = remoteReport("box", { ...read(), arch, fetch: "none", tools: [] }, release);
   expect(info.unsupported).toBeUndefined();
   expect(info.size).toBe(arch === "x86_64" ? 123 : 321);
-  expect(info.missing).toContain("curl or wget, sha256sum, tar, gzip");
+  expect(info.missing).toBe(
+    "box needs curl or wget, sha256sum, tar, gzip. Run this in a terminal on it, then check again: sudo apt install curl ca-certificates coreutils tar gzip",
+  );
+});
+test.each<[Facts["packages"], string]>([
+  ["apt", "sudo apt install curl ca-certificates"],
+  ["dnf", "sudo dnf install curl ca-certificates"],
+  ["zypper", "sudo zypper install curl ca-certificates"],
+  ["pacman", "sudo pacman -S curl ca-certificates"],
+])("a computer with %s and no download program gets one command to run", (packages, command) => {
+  const info = remoteReport("box", { ...read(), fetch: "none", packages }, release);
+  expect(info.missing).toBe(
+    `box needs curl or wget. Run this in a terminal on it, then check again: ${command}`,
+  );
+});
+test("without a known package manager only what is missing is named", () => {
+  const facts: Facts = { ...read(), fetch: "none", packages: "none" };
+  expect(remoteReport("box", facts, release).missing).toBe(
+    "box needs curl or wget. Install that on it, then check again.",
+  );
+  expect(remoteReport("box", read(), release).missing).toBeUndefined();
 });
 test("only strictly older versions can be offered for rollback or update", () => {
   const info = report(
