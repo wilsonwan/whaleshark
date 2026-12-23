@@ -74,15 +74,19 @@ export class AgentModes {
 
 /**
  * The mode a session starts in: the preferred mode when offered, else the most permissive offered
- * mode below it on the ladder, else the least permissive offered mode. It is undefined when
- * nothing is offered.
+ * mode below it on the ladder. It is undefined when neither is offered.
  */
 export function chooseMode(
   offered: readonly PermissionMode[],
   preferred: PermissionMode,
 ): PermissionMode | undefined {
   const index = ladderIndex(preferred);
-  const ordered = permissionModes.filter((mode) => offered.includes(mode));
-  const below = ordered.filter((mode) => ladderIndex(mode) <= index);
-  return below.at(-1) ?? ordered[0];
+  return permissionModes
+    .filter((mode) => offered.includes(mode) && ladderIndex(mode) <= index)
+    .at(-1);
+}
+
+/** The least permissive offered mode, or undefined when nothing is offered. */
+export function leastPermissive(offered: readonly PermissionMode[]): PermissionMode | undefined {
+  return permissionModes.find((mode) => offered.includes(mode));
 }

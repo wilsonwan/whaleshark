@@ -17,6 +17,7 @@ import { inTransaction } from "../session-store.ts";
 import {
   SessionLimitError,
   activeSender,
+  defaultModeNotOffered,
   sender,
   type SentBy,
   type Sessions,
@@ -60,7 +61,8 @@ interface Options {
 function failureReason(error: MethodError) {
   if (error.code === errorCode.sessionArchived) return "the session is archived";
   if (error.code === errorCode.queueFull) return "the session's queue is full";
-  if (error.message === noScheduleMode) return noScheduleMode;
+  if (error.message === noScheduleMode || error.message === defaultModeNotOffered)
+    return error.message;
   return Object.values(errorCode).find((code) => code === error.code) ?? "the run failed";
 }
 

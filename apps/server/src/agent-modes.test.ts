@@ -24,18 +24,12 @@ describe("choosing a mode", () => {
       "full-access",
     ],
     [
-      "the least permissive mode when none is below",
-      ["accept-edits", "full-access"],
-      "ask",
-      "accept-edits",
-    ],
-    [
-      "the least permissive mode when only modes above are offered",
+      "nothing when only modes above are offered",
       ["auto", "full-access"],
       "accept-edits",
-      "auto",
+      undefined,
     ],
-    ["the one mode offered when it is above", ["full-access"], "ask", "full-access"],
+    ["nothing when the one mode offered is above", ["full-access"], "ask", undefined],
     ["the one mode offered when it is below", ["ask"], "full-access", "ask"],
     ["nothing when nothing is offered", [], "full-access", undefined],
   ])("%s", (_, offered, preferred, chosen) => {
@@ -47,9 +41,11 @@ describe("choosing a mode", () => {
   });
 
   test.each(permissionModes)(
-    "every mode of the ladder is chosen when it is the only one: %s",
+    "a mode that is the only one is chosen unless it is looser than the preferred one: %s",
     (mode) => {
-      for (const preferred of permissionModes) expect(chooseMode([mode], preferred)).toBe(mode);
+      const at = permissionModes.indexOf(mode);
+      for (const [index, preferred] of permissionModes.entries())
+        expect(chooseMode([mode], preferred)).toBe(index >= at ? mode : undefined);
     },
   );
 });
