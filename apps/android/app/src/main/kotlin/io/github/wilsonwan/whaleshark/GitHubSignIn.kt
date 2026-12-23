@@ -63,8 +63,12 @@ internal class GitHubSignIn(private val machine: MachineSessions) {
             step == SignInStep.Starting ||
                 (step as? SignInStep.Changed)?.change?.let(::goesOn) == true
 
-    fun open() {
+    /** What to do once this sign-in succeeded. */
+    private var then: (() -> Unit)? = null
+
+    fun open(then: (() -> Unit)? = null) {
         if (step != null) return
+        this.then = then
         git = true
         step = SignInStep.Choosing
     }
@@ -146,6 +150,8 @@ internal class GitHubSignIn(private val machine: MachineSessions) {
         account = SessionResult.Success(ForgeAccount("signed-in", login))
         succeeded++
         machine.forge.store?.refresh()
+        then?.invoke()
+        then = null
     }
 
     /** Asks before it stops a code that waits. */
@@ -157,6 +163,7 @@ internal class GitHubSignIn(private val machine: MachineSessions) {
     fun leave() {
         step = null
         confirming = false
+        then = null
         val own = attempt ?: return
         attempt = null
         own.left = true

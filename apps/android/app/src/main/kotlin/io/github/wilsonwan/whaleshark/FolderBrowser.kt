@@ -7,7 +7,20 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-internal class FolderBrowser(private val machine: MachineSessions) {
+/** The ways to add a project. */
+internal enum class AddWay {
+    NEW,
+    GITHUB,
+    EXISTING,
+}
+
+internal class FolderBrowser(
+    private val machine: MachineSessions,
+    /** The way the person chose, or null until they chose. */
+    way: AddWay? = null,
+) {
+    /** What to clone, for as long as this is open. */
+    val repositories by lazy { RepositoryForm(machine) }
     private var source by mutableStateOf<Connected?>(null)
     private var epoch by mutableStateOf<String?>(null)
     private var wait: Job? = null
@@ -41,8 +54,7 @@ internal class FolderBrowser(private val machine: MachineSessions) {
 
     private var failedAdd by mutableStateOf<FailedAdd?>(null)
 
-    /** Whether the person chose to make a folder, or null until they chose. */
-    private var chosenNew by mutableStateOf<Boolean?>(null)
+    private var chosen by mutableStateOf(way)
     private var codeAtHome by mutableStateOf(false)
 
     var newName by mutableStateOf(Draft())
@@ -51,20 +63,23 @@ internal class FolderBrowser(private val machine: MachineSessions) {
     var newError by mutableStateOf<String?>(null)
         private set
 
-    /** Makes a folder rather than choosing one: at first when there is no project to be seen. */
-    fun makesNew(connection: Connected?, directory: DirectorySnapshot) =
-        connection != null &&
-            NEW_FOLDER in connection.features &&
-            (chosenNew ?: (directory.projects().isEmpty() && !codeAtHome))
+    /** At first a new folder when there is no project to be seen, else one that is there. */
+    fun way(connection: Connected, directory: DirectorySnapshot): AddWay {
+        val makes = NEW_FOLDER in connection.features
+        val first =
+            if (makes && directory.projects().isEmpty() && !codeAtHome) AddWay.NEW
+            else AddWay.EXISTING
+        return chosen?.takeIf { it != AddWay.NEW || makes } ?: first
+    }
 
-    fun chooseNew(value: Boolean) {
-        chosenNew = value
+    fun choose(way: AddWay) {
+        chosen = way
     }
 
     fun nameFolder(text: String) {
         newName = newName.edit(text, MAX_RENAME_INPUT)
         newError = null
-        chosenNew = true
+        chosen = AddWay.NEW
     }
 
     val newNameError
@@ -105,6 +120,7 @@ internal class FolderBrowser(private val machine: MachineSessions) {
         get() = directory.cursor?.epoch
 
     fun observe() {
+        repositories.observe()
         val snapshot = directory
         failedAdd?.let {
             if (it.uncertain && it.cursor != snapshot.cursor && snapshot.projectAt(it.path) != null)

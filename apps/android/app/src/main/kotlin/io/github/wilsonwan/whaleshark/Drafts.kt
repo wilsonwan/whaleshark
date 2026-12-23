@@ -75,6 +75,10 @@ internal class Drafts(
     private val restored = mutableSetOf<DraftKey>()
     private var written = emptyMap<DraftKey, SavedDraft>()
 
+    /** Whether a message for a new session is being written, on any connection. */
+    val writesNew
+        get() = entries.any { (key, draft) -> key.session == null && !draft.empty }
+
     fun origin(key: DraftKey) = origins[key]
 
     /** Whether [key] has what the phone kept, which no one has looked at since the app started. */

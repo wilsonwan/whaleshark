@@ -137,6 +137,10 @@ object SessionMethods {
     val folders = SessionMethod("folders.list", ::readFolders)
     val addProject = SessionMethod("projects.add", ::readProjectResult)
     val createProject = SessionMethod("projects.create", ::readProjectResult)
+    val cloneProject = SessionMethod("projects.clone") { it.runId("clone") }
+    val clones = SessionMethod("clones.subscribe", ::readClones)
+    val cancelClone = SessionMethod("clones.cancel") { Unit }
+    val projectRepositories = SessionMethod("projects.repositories", ::readProjectRepositories)
     val renameProject = SessionMethod("projects.rename", ::readProjectResult)
     val titleApiState =
         SessionMethod("titleApi.state") {
@@ -276,6 +280,7 @@ object SessionMethods {
                 Forge.startText,
                 Forge.signIn,
                 Forge.signInStop,
+                Forge.repositories,
                 dictationSubscribe,
                 dictationBegin,
                 dictationAudio,
@@ -298,6 +303,10 @@ object SessionMethods {
                 folders,
                 addProject,
                 createProject,
+                cloneProject,
+                clones,
+                cancelClone,
+                projectRepositories,
                 renameProject,
                 setTrust,
                 setProjectSecret,

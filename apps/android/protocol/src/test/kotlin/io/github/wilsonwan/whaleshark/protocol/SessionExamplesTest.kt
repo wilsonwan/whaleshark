@@ -336,6 +336,17 @@ class SessionExamplesTest {
                 listFolders(p["path"]?.jsonPrimitive?.content, p["hidden"]?.jsonPrimitive?.boolean)
             "projects.add" -> addProject(p.str("path"))
             "projects.create" -> createProject(p.str("name"), p["parent"]?.jsonPrimitive?.content)
+            "projects.clone" ->
+                cloneRepository(
+                    CloneRequest(
+                        p.str("url"),
+                        p["parent"]?.jsonPrimitive?.content,
+                        p["name"]?.jsonPrimitive?.content,
+                    )
+                )
+            "clones.subscribe" -> subscribeClones()
+            "clones.cancel" -> cancelClone(p.str("clone"))
+            "projects.repositories" -> projectRepositories()
             "projects.rename" -> renameProject(p.str("id"), p.str("name"))
             "projects.setTrust" ->
                 setProjectTrust(
@@ -643,6 +654,11 @@ class SessionExamplesTest {
                 "folders.list",
                 "projects.add",
                 "projects.create",
+                "projects.clone",
+                "clones.subscribe",
+                "projects.repositories",
+                "forge.repositories",
+                "clones.cancel",
                 "projects.rename",
                 "pullRequests.get",
                 "pullRequests.watch",
@@ -767,6 +783,20 @@ class SessionExamplesTest {
             assertEquals(name, method in plansOfSchedules, calls.isEmpty())
             for (raw in table.objects("result")) {
                 when (val result = method.result(raw.with("later", "field"))) {
+                    is RepositoryPage ->
+                        assertEquals(
+                            raw.getValue("repositories").jsonArray.map { it.jsonObject },
+                            result.repositories.map {
+                                JsonObject(
+                                    mapOf(
+                                        "owner" to JsonPrimitive(it.repository.owner),
+                                        "name" to JsonPrimitive(it.repository.name),
+                                        "private" to JsonPrimitive(it.private),
+                                        "description" to JsonPrimitive(it.description),
+                                    )
+                                )
+                            },
+                        )
                     is PullReading,
                     is WatchResult,
                     is ForgeChange,
@@ -868,7 +898,22 @@ class SessionExamplesTest {
                     }
                     null -> assertEquals(JsonNull, raw["icon"])
                     is SetupRun -> compareFields(withWaiting(raw.obj("run")), result)
-                    is String -> assertEquals(raw.str("run"), result)
+                    is String ->
+                        assertEquals(
+                            raw.str(if (name == "projects.clone") "clone" else "run"),
+                            result,
+                        )
+                    is Map<*, *> ->
+                        assertEquals(
+                            raw.getValue("projects")
+                                .jsonArray
+                                .map { it.jsonObject }
+                                .associate {
+                                    "${it.str("owner")}/${it.str("name")}".lowercase() to
+                                        it.str("project")
+                                },
+                            result,
+                        )
                     is Attachment -> compareFields(raw["attachment"], result)
                     is FolderListing -> compareFields(raw, result)
                     is ProjectRemoval -> compareFields(raw, result)
@@ -918,6 +963,13 @@ class SessionExamplesTest {
                         assertEquals(raw["next"]?.jsonPrimitive?.longOrNull, result.next)
                     }
                     is List<*> -> {
+                        if (name == "clones.subscribe") {
+                            assertEquals(
+                                raw.getValue("clones").jsonArray.map { it.jsonObject.str("id") },
+                                result.map { (it as Clone).id },
+                            )
+                            continue
+                        }
                         if (method == SavedSettings.subscribe) {
                             assertEquals(
                                 raw["settings"],
@@ -1031,6 +1083,10 @@ class SessionExamplesTest {
                 "folders.list",
                 "projects.add",
                 "projects.create",
+                "projects.clone",
+                "clones.subscribe",
+                "projects.repositories",
+                "forge.repositories",
                 "projects.rename",
                 "projects.removal",
                 "projects.remove",
@@ -1115,6 +1171,12 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
     if (name == "forge.account") return forgeAccount(refresh)
     if (name == "forge.signIn") return signInToGitHub(p.flag("git"))
     if (name == "forge.signInStop") return stopGitHubSignIn(p.str("run"))
+    if (name == "forge.repositories")
+        return listRepositories(
+            p["query"]?.jsonPrimitive?.content,
+            p["cursor"]?.jsonPrimitive?.content,
+            refresh,
+        )
     val t = p.obj("target")
     val target =
         if ("project" in t) FileTarget.Project(t.str("project"))

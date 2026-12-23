@@ -71,6 +71,8 @@ sealed interface KnownEvent {
 
     data class DirectoryChanged(val change: DirectoryChange) : KnownEvent
 
+    data class ClonesChanged(val clones: List<Clone>) : KnownEvent
+
     /** A known event named [name] could not be read at [path] and was left out. */
     data class LeftOut(val name: String, val path: String) : KnownEvent
 }
@@ -94,6 +96,7 @@ private val eventReaders: Map<String, (Fields) -> KnownEvent> =
             "agents.modelsChanged" to { KnownEvent.ModelsChanged(readModelsChange(it.json)) },
             "agents.setupStep" to { KnownEvent.SetupStepped(readSetupStep(it.json)) },
             "agents.setupOutput" to { KnownEvent.SetupOutput(readSetupOutput(it.json)) },
+            CLONES_CHANGED to { KnownEvent.ClonesChanged(readClonesEvent(it.json)) },
             SIGN_IN_CHANGED to { KnownEvent.GitHubSignIn(readSignInEvent(it.json)) },
             "timeline.changed" to
                 { data ->

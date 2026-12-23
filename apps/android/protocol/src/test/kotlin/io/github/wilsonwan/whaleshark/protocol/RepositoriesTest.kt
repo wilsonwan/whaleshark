@@ -1,0 +1,66 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import io.github.wilsonwan.whaleshark.protocol.RepositoryAddress.Found
+import io.github.wilsonwan.whaleshark.protocol.RepositoryAddress.NoRepository
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RepositoriesTest {
+    private val tides = gitHubAddress(RepositoryName("sample", "tide-tables"))
+
+    @Test
+    fun everyAddressOnGitHubBelowARepositoryNamesIt() {
+        for (text in
+            listOf(
+                "sample/tide-tables",
+                " https://github.com/sample/tide-tables ",
+                "https://github.com/sample/tide-tables.git",
+                "http://www.github.com/sample/tide-tables/",
+                "github.com/sample/tide-tables/pull/12/files",
+                "https://github.com/sample/tide-tables/blob/main/src/a.ts?plain=1#L3",
+            )) assertEquals(text, tides, repositoryAddress(text))
+        val ssh = "git@github.com:sample/tide-tables.git"
+        assertEquals(tides.copy(url = ssh), repositoryAddress(ssh))
+    }
+
+    @Test
+    fun aPageOfGitHubIsNoRepository() {
+        for (text in
+            listOf(
+                "https://github.com",
+                "github.com/sample",
+                "https://github.com/settings/keys",
+            )) assertEquals(text, NoRepository, repositoryAddress(text))
+    }
+
+    @Test
+    fun otherGitAddressesStayAsTheyAre() {
+        for ((text, url) in
+            listOf(
+                "https://git.example.com/team/app.git" to "https://git.example.com/team/app.git",
+                "git.example.com/team/app" to "https://git.example.com/team/app",
+                "me@git.example.com:team/app.git" to "me@git.example.com:team/app.git",
+                "ssh://git.example.com/app" to "ssh://git.example.com/app",
+            )) assertEquals(text, Found(url, url, "app", null), repositoryAddress(text))
+        assertEquals("", (repositoryAddress("https://git.example.com") as Found).folder)
+    }
+
+    @Test
+    fun wordsAreASearch() {
+        for (text in listOf("", "tide", "tide tables", "a/b/c", "notes: tides")) assertNull(
+            text,
+            repositoryAddress(text),
+        )
+    }
+
+    @Test
+    fun theSharedExamplesOfClonesAreRead() {
+        val events = ExportedExamples.table("events").objects(CLONES_CHANGED)
+        val clones = events.flatMap(::readClonesEvent)
+        assertTrue(clones.any { it.state is CloneState.Running })
+        for (state in clones.map { it.state }) if (state is CloneState.Running)
+            assertTrue((state.percent ?: 0) in 0..100)
+    }
+}

@@ -345,7 +345,7 @@ internal fun GettingStarted(
                         reading == null || signedIn ->
                             MainAction("Continue", "start-next") { go(1) }
                         signedOut && gitHub.offered ->
-                            MainAction("Sign in", "start-github", onClick = gitHub::open)
+                            MainAction("Sign in", "start-github") { gitHub.open() }
                         else ->
                             MainAction("Check again", "start-check", onClick = gitHub::readAccount)
                     }
@@ -366,7 +366,7 @@ internal fun GettingStarted(
                 "Add your first project",
                 AnnotatedString(
                     projects.firstOrNull()?.let { "${it.oneLine()} is added." }
-                        ?: "A project is a folder on ${machine?.name} that agents work in. Make a new one, or choose one that is there."
+                        ?: "A project is a folder on ${machine?.name} that agents work in. Make a new one, get one from GitHub, or choose one that is there."
                 ),
                 {
                     if (projects.isEmpty())
@@ -376,7 +376,16 @@ internal fun GettingStarted(
                         }
                     else MainAction("Continue", "start-next") { go(1) }
                 },
-            )
+                {
+                    if (projects.isEmpty() && connection != null)
+                        QuietAction("From GitHub", "start-from-github") {
+                            machine.sessions?.projects?.browse(AddWay.GITHUB)
+                            open("projects", shown)
+                        }
+                },
+            ) {
+                machine?.sessions?.let { CloneNotices(it, connection, modifier = Modifier) }
+            }
         StartStep.NOTIFICATIONS -> {
             fun finish() {
                 notices?.done?.invoke()
@@ -504,6 +513,8 @@ internal fun StepPage(
     }
 }
 
+internal const val GITHUB_TOOL_PAGE = "https://github.com/cli/cli/blob/trunk/docs/install_linux.md"
+
 private val pagePadding = 32.dp
 private val pageGap = 12.dp
 
@@ -612,7 +623,7 @@ private fun GitHubAccount(
     }
     if (account.state == "unavailable")
         Action("How to install GitHub's tool", "start-gh") {
-            context.openPage("https://github.com/cli/cli/blob/trunk/docs/install_linux.md")
+            context.openPage(GITHUB_TOOL_PAGE)
         }
     if (account.state == "signed-in" || signsIn) return
     Text("Run this in a terminal on $computer:")

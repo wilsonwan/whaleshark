@@ -466,6 +466,11 @@ internal fun ShellScreen(shell: Shell) {
                         session = null
                         composing = true
                     }
+                    val adding = all.find { it.sessions?.projects?.startsSession == true }
+                    LaunchedEffect(adding) {
+                        adding?.sessions?.projects?.startsSession = false
+                        if (adding != null && page == "projects") compose(adding)
+                    }
                     if (activity != null)
                         TakeShared(
                             (activity.application as WhalesharkApp).sharing,
@@ -571,6 +576,13 @@ internal fun ShellScreen(shell: Shell) {
                                                 compose(other)
                                             },
                                             { show("projects", connection = starting.entry.id) },
+                                            {
+                                                own.projects.browse(
+                                                    AddWay.GITHUB,
+                                                    forSession = true,
+                                                )
+                                                show("projects", connection = starting.entry.id)
+                                            },
                                             {
                                                 selected = starting.entry.id
                                                 session = null
@@ -683,6 +695,13 @@ internal fun ShellScreen(shell: Shell) {
                                 notice = {
                                     MeetingNotices(all)
                                     for (added in all) key(added.entry.id) {
+                                        added.sessions?.let {
+                                            CloneNotices(
+                                                it,
+                                                added.state() as? MachineState.Connected,
+                                                added.name.takeIf { all.size > 1 },
+                                            )
+                                        }
                                         InstallNotice(added, dialogs)
                                     }
                                     if (activity != null)
