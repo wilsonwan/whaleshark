@@ -65,6 +65,7 @@ import { WorktreeCleanup } from "./worktree-cleanup.ts";
 import { CleanupChecks } from "./cleanup-check.ts";
 import { scheduled } from "./schedules/delivery.ts";
 import { Schedules } from "./schedules/schedules.ts";
+import { savedSettingsHandlers } from "./saved-settings/index.ts";
 import { Settings } from "./settings.ts";
 import { TitleService } from "./title-api.ts";
 import { agentVariableOwners, projectVariableOwners, Variables } from "./variables.ts";
@@ -920,6 +921,7 @@ function serverHandlers(
     },
     "projects.removal": ({ id }) => removals.preview(id),
     "projects.remove": ({ id }) => removals.remove(id),
+    ...savedSettingsHandlers(parts.db, () => sessionClock.now()),
     "favorites.add": (params) => {
       favorites.add(params);
       return {};

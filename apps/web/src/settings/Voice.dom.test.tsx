@@ -475,6 +475,18 @@ describe("Dictation page", () => {
       line("Sound goes to the computer of the session and no further.");
     });
 
+    test("a computer chosen on another device and not connected here says so and stays chosen", async () => {
+      writeSavedSetting("dictation.with", "model");
+      writeSavedSetting("dictation.modelComputer", "a-server-elsewhere");
+      const { user } = await open();
+      expect(computer().textContent).toBe("Not connected here");
+      line("The computer you chose is not connected here. Connect it, or choose another.");
+      expect(screen.queryByRole("region", { name: /^Models/ })).toBeNull();
+      expect(readSavedSetting("dictation.modelComputer")).toBe("a-server-elsewhere");
+      await choose(user, /^build-linux/);
+      line("Sound goes to build-linux and no further.");
+    });
+
     test("what an earlier version kept is shown until the person chooses, and then kept with the change", async () => {
       writeSavedSetting("dictation.computer", build);
       writeSavedSetting("dictation.cloud", true, build);

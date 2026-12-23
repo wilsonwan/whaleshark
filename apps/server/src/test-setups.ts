@@ -290,6 +290,8 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "readAloud.start": noSettings,
     "readAloud.next": noSettings,
     "readAloud.stop": noSettings,
+    "savedSettings.subscribe": noSettings,
+    "savedSettings.put": noSettings,
     "favorites.add": noSettings,
     "favorites.remove": noSettings,
     "mcp.add": noSettings,

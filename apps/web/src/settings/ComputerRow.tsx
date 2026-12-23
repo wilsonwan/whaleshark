@@ -11,7 +11,11 @@ interface Computer {
   detail?: string | undefined;
 }
 
-/** Chooses the computer that does the work of a voice setting. Nothing shows for a single one. */
+export const notConnectedHere =
+  "The computer you chose is not connected here. Connect it, or choose another.";
+
+/** Chooses the computer that does the work of a voice setting. Nothing shows for a single one
+ * that is chosen. */
 export function ComputerRow({
   computers,
   cloud,
@@ -21,11 +25,11 @@ export function ComputerRow({
   computers: readonly Computer[];
   /** Whether it talks to a cloud service rather than run a model. */
   cloud: boolean;
-  /** A connection, `sessionComputer`, or null when the one chosen is gone. */
+  /** A connection, `sessionComputer`, or null when this device has none to the one chosen. */
   value: string | null;
   onChange: (value: string) => void;
 }) {
-  if (computers.length < 2) return null;
+  if (computers.length < 2 && value !== null) return null;
   const items: SelectItem<string>[] = [
     ...computers.map(({ id, name, local, disabled, detail }) => ({
       value: id,
@@ -47,7 +51,7 @@ export function ComputerRow({
           className="w-64"
           items={items}
           value={value}
-          placeholder="Choose a computer"
+          placeholder="Not connected here"
           onValueChange={onChange}
         />
       )}

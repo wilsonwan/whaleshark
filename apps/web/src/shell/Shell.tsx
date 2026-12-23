@@ -76,7 +76,7 @@ import { GettingStarted } from "../start";
 import { HelpDialogs, HelpMenu } from "../help/HelpMenu";
 import { ComingSoon } from "./ComingSoon";
 import { SessionView } from "./SessionView";
-import { useSavedSetting } from "../saved-settings";
+import { JoinedNotice, useSavedSetting } from "../saved-settings";
 import { SortFilterButton } from "../sidebar-filter";
 import { SidebarNavigation } from "./SidebarNavigation";
 import { ToolsPane } from "./ToolsPane";
@@ -358,6 +358,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
       <SessionLists fallbackFocus={() => search.current} />
       <NewerServerNotice />
       <UpdateNotice />
+      <JoinedNotice />
       <div className="flex h-11 shrink-0 items-center gap-1 px-(--bar-inset)">
         <IconButton
           label="Settings"

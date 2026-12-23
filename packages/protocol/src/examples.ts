@@ -156,6 +156,34 @@ const favoritesExamples = {
   "favorites.add": { params: favoriteModels, result: [{}] },
   "favorites.remove": { params: [{ agent: "fake", model: "fake-small" }], result: [{}] },
 } as const;
+const savedSettingsKept = [
+  { name: "theme", value: "dark", stamp: { at: 1_790_000_000_000, count: 0, by: "4f1c-9a" } },
+  {
+    name: "sidebar.order",
+    value: ["bots", "forge", "automations"],
+    stamp: { at: 1_790_000_000_000, count: 2, by: "b07e-31" },
+  },
+  {
+    name: "dictation.cloud/11111111-1111-4111-8111-111111111111",
+    value: true,
+    stamp: { at: 0, count: 0, by: "4f1c-9a" },
+  },
+  {
+    name: "later.version",
+    value: { depth: [1, null] },
+    stamp: { at: 1_790_000_000_001, count: 0, by: "b07e-31" },
+  },
+];
+const savedSettingsExamples = {
+  "savedSettings.subscribe": {
+    params: [{}],
+    result: [{ settings: savedSettingsKept }, { settings: [] }],
+  },
+  "savedSettings.put": {
+    params: [{ settings: savedSettingsKept }, { settings: [] }],
+    result: [{ refused: [] }, { refused: [{ name: "theme", reason: "older" }] }],
+  },
+};
 const readAloudState = {
   model: {
     id: "kokoro-82m",
@@ -4941,6 +4969,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.entries(favoritesExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 8300 + index * 10, examples.params),
     ),
+    ...Object.entries(savedSettingsExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 8350 + index * 10, examples.params),
+    ),
     ...Object.entries(readAloudExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 8400 + index * 10, examples.params),
     ),
@@ -5183,6 +5214,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(3280, settingsUpdate.result),
     ...Object.values(favoritesExamples).flatMap((examples, index) =>
       replies(8300 + index * 10, examples.result),
+    ),
+    ...Object.values(savedSettingsExamples).flatMap((examples, index) =>
+      replies(8350 + index * 10, examples.result),
     ),
     ...Object.values(readAloudExamples).flatMap((examples, index) =>
       replies(8400 + index * 10, examples.result),
@@ -5976,6 +6010,7 @@ export const methodExamples: Record<
   },
   ...mcpExamples,
   ...favoritesExamples,
+  ...savedSettingsExamples,
   ...readAloudExamples,
   ...phoneExamples,
   "mcp.add": {
@@ -6118,6 +6153,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "dictation.changed": dictationStates,
   "readAloud.changed": readAloudStates,
   "phones.changed": phoneLists,
+  "savedSettings.changed": [{ settings: savedSettingsKept.slice(0, 1) }],
   "phones.pairing": phonePairings,
   "phones.answered": phoneAnswers,
   "clones.changed": cloneStates,

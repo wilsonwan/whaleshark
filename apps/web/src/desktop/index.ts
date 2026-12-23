@@ -8,7 +8,13 @@ export {
   type PhonesDoor,
   usePhonesDoor,
 } from "./linux-phones";
-export { localMachine, type NotInstalledReason, type ServerState } from "./server";
+export {
+  type DesktopServer,
+  localMachine,
+  type NotInstalledReason,
+  type ServerEventMessage,
+  type ServerState,
+} from "./server";
 export type { DesktopZoom } from "./zoom";
 export {
   type BackgroundState,

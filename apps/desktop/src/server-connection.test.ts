@@ -104,6 +104,7 @@ describe("hello and states", () => {
         "phones",
         "timeline-edits",
         "github-sign-in",
+        "saved-settings",
         "clientRequests",
         "browserActions",
         "grown-items",

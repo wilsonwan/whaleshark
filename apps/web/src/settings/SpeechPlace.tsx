@@ -18,11 +18,11 @@ import type { DictationStatus } from "../dictation/source";
 import { computerOf, inSentence, oncePerComputer, sessionComputer } from "../machines";
 import { useSource } from "../sessions";
 import { SegmentedControl } from "../ui/SegmentedControl";
-import { ComputerRow } from "./ComputerRow";
+import { ComputerRow, notConnectedHere } from "./ComputerRow";
 import { SettingsRow } from "./SettingsGroup";
 
 interface Place {
-  /** The connection chosen, `sessionComputer`, or null when the one chosen is gone. */
+  /** The connection chosen, `sessionComputer`, or null when this device has none to the one chosen. */
   value: string | null;
   /** The connection whose settings are shown: the one chosen, or the one of the session. */
   machine: SpeechMachine | undefined;
@@ -62,7 +62,7 @@ export function useSpeechPlaces(): SpeechPlaces {
     return {
       value: machine?.id ?? null,
       machine,
-      inSentence: machine ? inSentence(machine.name) : "a computer that is gone",
+      inSentence: machine ? inSentence(machine.name) : "a computer that is not connected here",
     };
   };
   return {
@@ -96,6 +96,7 @@ function keyLine(status: DictationStatus, provider: CloudProvider | undefined) {
 }
 
 function whereSoundGoes({ choice, model, cloud }: SpeechPlaces): string {
+  if ((choice.cloud ? cloud : model).value === null) return notConnectedHere;
   const own = `Sound goes to ${model.inSentence} and no further.`;
   if (!choice.cloud) return own;
   const status = cloud.machine?.source?.state();

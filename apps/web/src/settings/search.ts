@@ -23,6 +23,11 @@ export const settingsItems: readonly SettingsItem[] = [
     name: "At the top",
     terms: "sidebar entries at the top order hide forge bots automations",
   },
+  {
+    page: "general",
+    name: "Same settings on all my devices",
+    terms: "sync synchronise share everywhere computers phone",
+  },
   ...Object.values(confirmations).map(({ name, terms }) => ({
     page: "general" as const,
     name,

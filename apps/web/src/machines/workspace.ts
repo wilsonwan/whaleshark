@@ -14,6 +14,7 @@ import { createMockGitSource } from "../git/mock-source";
 import { sampleGitRepositories } from "../git/sample-repositories";
 import { createGitServerSource } from "../git/server-source";
 import type { GitSource } from "../git/source";
+import { followSettings } from "../saved-settings";
 import {
   ready,
   type ConnectionStatus,
@@ -265,6 +266,7 @@ export function createWorkspace(desktop: Desktop) {
       throw Error("No server");
     });
     const readAloud = createReadAloudServerSource(server);
+    const stopSettings = followSettings(id, server);
     tools.set(
       id,
       bindTools(
@@ -285,6 +287,7 @@ export function createWorkspace(desktop: Desktop) {
       git.close();
       dictation.close?.();
       readAloud.close?.();
+      stopSettings();
       retireCloudRequests(dictation);
       tools.delete(id);
     };

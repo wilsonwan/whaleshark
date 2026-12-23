@@ -769,6 +769,20 @@ export const migrations: readonly Migration[] = [
         ) STRICT, WITHOUT ROWID;`);
     },
   },
+  {
+    number: 40,
+    name: "keep the settings that follow a person",
+    run(db) {
+      db.exec(`
+        CREATE TABLE saved_settings (
+          name TEXT PRIMARY KEY,
+          value TEXT NOT NULL,
+          at INTEGER NOT NULL,
+          count INTEGER NOT NULL,
+          "by" TEXT NOT NULL
+        ) STRICT, WITHOUT ROWID;`);
+    },
+  },
 ];
 
 /**

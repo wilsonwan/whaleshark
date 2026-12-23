@@ -1,0 +1,106 @@
+import {
+  encodeMessage,
+  maxSavedSettingNameBytes,
+  maxSavedSettings,
+  maxSavedSettingsBytes,
+  maxSavedSettingValueBytes,
+  type SavedSetting,
+} from "@whaleshark/protocol";
+import { expect, test } from "vite-plus/test";
+import { memoryDatabase } from "../test-connection.ts";
+import { SavedSettingsKeeper } from "./keeper.ts";
+
+const day = 24 * 60 * 60 * 1000;
+const start = 1_790_000_000_000;
+
+function setup(at = start, db = memoryDatabase()) {
+  let now = at;
+  return {
+    db,
+    keeper: new SavedSettingsKeeper(db, () => now),
+    setClock: (next: number) => (now = next),
+  };
+}
+
+const setting = (name: string, value: unknown, at = start, count = 0, by = "a"): SavedSetting => ({
+  name,
+  value,
+  stamp: { at, count, by },
+});
+
+test("names and values it does not know come back unchanged, also after a restart", () => {
+  const { db, keeper } = setup();
+  const settings = [
+    setting("later.version", { b: [1, null, "é"], a: { __proto__x: 1.5 } }),
+    setting("theme", "sepia"),
+    setting("toString", null),
+  ];
+  expect(keeper.put(settings)).toEqual({ kept: settings, refused: [] });
+  expect(setup(start, db).keeper.list()).toEqual(settings);
+});
+
+test("the newest change stays in whatever order they come", () => {
+  const older = setting("theme", "light", start - 1, 5, "z");
+  const newer = setting("theme", "dark");
+  for (const order of [
+    [older, newer],
+    [newer, older],
+  ]) {
+    const { keeper } = setup();
+    for (const one of order) keeper.put([one]);
+    expect(keeper.list()).toEqual([newer]);
+  }
+});
+
+test("an older change is refused, and the same one again is neither kept nor refused", () => {
+  const { keeper } = setup();
+  keeper.put([setting("theme", "dark")]);
+  expect(keeper.put([setting("theme", "dark")])).toEqual({ kept: [], refused: [] });
+  expect(keeper.put([setting("theme", "light", start - 1)]).refused).toEqual([
+    { name: "theme", reason: "older" },
+  ]);
+});
+
+test("what does not fit is refused by itself", () => {
+  const { keeper } = setup();
+  const { kept, refused } = keeper.put([
+    setting("é".repeat(maxSavedSettingNameBytes / 2 + 1), 1),
+    setting("theme", "dark"),
+    setting("big", "a".repeat(maxSavedSettingValueBytes - 1)),
+    setting("ahead", 1, start + day + 1),
+    setting("fits", "a".repeat(maxSavedSettingValueBytes - 2)),
+  ]);
+  expect(kept.map(({ name }) => name)).toEqual(["theme", "fits"]);
+  expect(refused.map(({ reason }) => reason)).toEqual(["too_large", "too_large", "ahead"]);
+});
+
+test("a full server refuses another setting and still takes a change of one it has", () => {
+  const { keeper } = setup();
+  keeper.put(Array.from({ length: maxSavedSettings }, (_, index) => setting(`n${index}`, 1)));
+  expect(keeper.put([setting("one.more", 1)]).refused).toEqual([
+    { name: "one.more", reason: "full" },
+  ]);
+  expect(keeper.put([setting("n0", 2, start + 1)]).refused).toEqual([]);
+  expect(keeper.list()).toHaveLength(maxSavedSettings);
+});
+
+test("all settings together stay below their limit", () => {
+  const { keeper } = setup();
+  const value = "a".repeat(maxSavedSettingValueBytes - 2);
+  const settings = Array.from({ length: 70 }, (_, index) => setting(`n${index}`, value));
+  const { kept, refused } = keeper.put(settings);
+  expect(new Set(refused.map(({ reason }) => reason))).toEqual(new Set(["full"]));
+  expect(kept.length * maxSavedSettingValueBytes).toBeLessThanOrEqual(maxSavedSettingsBytes);
+  const reply = encodeMessage({ type: "reply", id: 1, result: { settings: keeper.list() } });
+  expect(reply.length).toBeLessThan(2 * maxSavedSettingsBytes);
+});
+
+test("a change kept while the clock was years ahead gives way once the clock is right", () => {
+  const { keeper, setClock } = setup(start + 3650 * day);
+  keeper.put([setting("theme", "light", start + 3650 * day)]);
+  expect(keeper.list()).toHaveLength(1);
+  setClock(start);
+  expect(keeper.list()).toEqual([]);
+  expect(keeper.put([setting("theme", "dark")]).refused).toEqual([]);
+  expect(keeper.list()).toEqual([setting("theme", "dark")]);
+});

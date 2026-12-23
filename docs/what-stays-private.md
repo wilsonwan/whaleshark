@@ -7,6 +7,8 @@ your own computers.
 
 - Your sessions, projects and settings are kept on the computer with the server, in the folder
   `~/.whaleshark`.
+- [Settings that are the same everywhere](same-settings-everywhere.md) are copied between your own
+  computers by your app, and go nowhere else. Keys and passwords are not among them.
 - The text of a message you did not send stays on the device you wrote it on.
 - The apps reach another computer only over SSH, which encrypts what they send.
 - The private half of the phone's key stays on the phone.

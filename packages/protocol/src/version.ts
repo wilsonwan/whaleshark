@@ -1,5 +1,6 @@
 import { forgeSignInFeature } from "./forge-sign-in.ts";
 import type { Hello } from "./messages.ts";
+import { savedSettingsFeature } from "./settings-sync.ts";
 
 /**
  * The protocol major version. Two peers can talk when theirs are equal. It goes up only for a
@@ -26,6 +27,7 @@ export const supportedFeatures: readonly string[] = [
   "phones",
   "timeline-edits",
   forgeSignInFeature,
+  savedSettingsFeature,
 ];
 
 /**
@@ -55,7 +57,8 @@ export const androidAppName = "whaleshark-android";
  * the variables of agents when a phone without the flag saves `agentPreferences`. `phoneDoor`: with
  * `portForwardStreams` also in use, a client may open streams to the SSH server for phones, and
  * `phones.pair` takes `door`.
- * `github-sign-in`: it signs in to GitHub with `forge.signIn`.
+ * `github-sign-in`: it signs in to GitHub with `forge.signIn`. `saved-settings`: it keeps a copy of
+ * the settings that follow a person, with the `savedSettings.*` methods.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -78,6 +81,7 @@ export const serverFeatures: readonly string[] = [
   agentFieldsFeature,
   phoneDoorFeature,
   forgeSignInFeature,
+  savedSettingsFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

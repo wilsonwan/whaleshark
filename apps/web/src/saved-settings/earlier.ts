@@ -145,7 +145,8 @@ export function moveEarlierSettings() {
       );
     for (const setting of found) {
       moved[nameOf(setting)] = setting.value;
-      if (isFields(before) || !isSettingStored(setting)) keepEarlierSetting(setting);
+      if (isFields(before) || !isSettingStored(setting))
+        keepEarlierSetting(setting, isFields(before));
     }
     if (found.length) localStorage.setItem(movedKey, JSON.stringify(moved));
   } catch {
