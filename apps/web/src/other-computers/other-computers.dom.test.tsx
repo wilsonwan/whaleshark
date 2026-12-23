@@ -50,7 +50,7 @@ async function openConnections(computers: ListedComputer[], results: JoinResult[
   });
   const { user } = renderApp({ workspace, desktop: { machines: machines.part } });
   await act(async () => openSettings("connections"));
-  await screen.findByRole("region", { name: "Connections" });
+  await screen.findByRole("region", { name: "Computers" });
   return { user, machines, join, workspace, local: machines.fake("local") };
 }
 
@@ -101,6 +101,21 @@ test("Connect with access asks nothing", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Connect to Kiln" })).toBeNull());
 });
 
+test("a row shows its first address, and opens to all of them", async () => {
+  const addresses = [
+    { address: "192.0.2.2", port: 22 },
+    { address: "kiln.example", port: 2222 },
+  ];
+  const { user } = await openConnections([{ ...kiln, addresses }]);
+  const row = within(await screen.findByRole("group", { name: "Kiln" }));
+  const name = row.getByRole("button", { name: /^Kiln ?ada@192\.0\.2\.2, over SSH$/ });
+  expect(name.getAttribute("aria-expanded")).toBe("false");
+  expect(row.queryByText("kiln.example, port 2222")).toBeNull();
+  await user.click(name);
+  expect(name.getAttribute("aria-expanded")).toBe("true");
+  expect(row.getByText("kiln.example, port 2222")).toBeTruthy();
+});
+
 /** Asks for Kiln, until the server says that this device was let in. */
 async function letIn() {
   const { user, local, join } = await openConnections(
@@ -142,7 +157,7 @@ async function letIn() {
 test("No, stop connects to nothing and says what to undo", async () => {
   const { user, join, dialog } = await letIn();
   await user.click(await within(dialog).findByRole("button", { name: "No, stop" }));
-  await within(dialog).findByText(/remove this device under Kiln/);
+  await within(dialog).findByText(/remove this device from Kiln, under Phones/);
   expect(join).toHaveBeenCalledTimes(1);
 });
 

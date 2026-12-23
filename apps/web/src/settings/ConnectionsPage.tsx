@@ -11,8 +11,8 @@ import {
   type Summary,
 } from "../connection";
 import { protocolMajor, type ListedComputer } from "@whaleshark/protocol";
-import { ChevronRight, Ellipsis } from "lucide-react";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { Ellipsis } from "lucide-react";
+import { useEffect, useId, useState } from "react";
 import { useLinux } from "../desktop";
 import { localMachine, validMachine, type ServerState } from "../desktop/server";
 import { appVersionLabel } from "../help";
@@ -30,19 +30,11 @@ import { useYourOtherComputers } from "../other-computers";
 import { Phones } from "../phones";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
+import { Detail, FoldButton } from "../ui/FoldedRow";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { InStepProblem, InStepText } from "./InStepLine";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
-
-function Detail({ term, children }: { term: string; children: ReactNode }) {
-  return (
-    <div className="flex gap-3">
-      <dt className="w-36 shrink-0 text-muted">{term}</dt>
-      <dd className="min-w-0 [overflow-wrap:anywhere]">{children}</dd>
-    </div>
-  );
-}
 
 const thisComputer = "This computer";
 
@@ -143,26 +135,17 @@ function MachineRow({
   return (
     <div aria-label={row.name} role="group" className="flex flex-col">
       <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 px-3.5 py-1.5">
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-controls={details}
-          className="flex min-h-9 min-w-40 flex-1 items-center gap-2 text-left"
-          onClick={() => expand(!expanded)}
+        <FoldButton
+          expanded={expanded}
+          controls={details}
+          icon={
+            <ConnectionIcon machine={row.id} className="size-4 shrink-0 stroke-[1.75] text-muted" />
+          }
+          onToggle={() => expand(!expanded)}
         >
-          <ChevronRight
-            aria-hidden
-            className={cx(
-              "size-4 shrink-0 text-muted transition-transform",
-              expanded && "rotate-90",
-            )}
-          />
-          <ConnectionIcon machine={row.id} className="size-4 shrink-0 stroke-[1.75] text-muted" />
-          <span className="flex min-w-0 flex-col wrap-anywhere">
-            <span className="text-ui">{row.name}</span>
-            {way ? <span className="text-small text-muted">{way}</span> : null}
-          </span>
-        </button>
+          <span className="text-ui">{row.name}</span>
+          {way ? <span className="text-small text-muted">{way}</span> : null}
+        </FoldButton>
         <span className="flex items-center gap-2 text-small text-muted">
           <StateDot tone={summary.tone} />
           {summary.tone === "connected" ? "Connected" : summary.text}

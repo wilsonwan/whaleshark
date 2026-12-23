@@ -1,9 +1,11 @@
 import { isMachineIcon, maxAccessComputers, type ListedComputer } from "@whaleshark/protocol";
 import { Ellipsis } from "lucide-react";
-import { useState } from "react";
-import { iconChoices } from "../machines";
+import { useId, useState } from "react";
+import { iconChoices, sshAddress } from "../machines";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
+import { Detail, FoldButton } from "../ui/FoldedRow";
+import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { ConnectDialog } from "./ConnectDialog";
 import { useListedComputers, useOtherComputers } from "./context";
@@ -32,7 +34,6 @@ export function useYourOtherComputers(onPassword: (computer: ListedComputer) => 
       <ComputerRow
         key={computer.id}
         computer={computer}
-        sharesItsName={listed.some(({ id, name }) => name === computer.name && id !== computer.id)}
         onConnect={() => setConnecting([computer])}
         onHide={() => others?.hide(computer.id)}
         onForget={() => setForgetting(computer)}
@@ -60,41 +61,65 @@ export function useYourOtherComputers(onPassword: (computer: ListedComputer) => 
 
 function ComputerRow({
   computer,
-  sharesItsName,
   onConnect,
   onHide,
   onForget,
 }: {
   computer: ListedComputer;
-  sharesItsName: boolean;
   onConnect: () => void;
   onHide: () => void;
   onForget: () => void;
 }) {
   const { name, icon, closed, user, addresses } = computer;
   const { Icon } = iconChoices[isMachineIcon(icon) ? icon : "server"];
-  const address = sharesItsName && addresses[0] ? `${user}@${addresses[0].address}` : undefined;
+  const [first] = addresses;
+  const way =
+    first &&
+    sshAddress({
+      host: first.address,
+      user,
+      ...(first.port !== 22 && { port: first.port }),
+    });
+  const [expanded, expand] = useState(false);
+  const details = useId();
   return (
-    <div role="group" aria-label={name} className="action-row flex flex-col gap-1 px-3.5 py-1.5">
-      <div className="flex flex-wrap items-center gap-2">
-        <Icon aria-hidden className="size-4 shrink-0 stroke-[1.75] text-muted" />
-        <span className="min-w-0 flex-1 text-ui font-medium wrap-anywhere">{name}</span>
+    <div role="group" aria-label={name} className="flex flex-col">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-1.5">
+        <FoldButton
+          expanded={expanded}
+          controls={details}
+          icon={<Icon aria-hidden className="size-4 shrink-0 stroke-[1.75] text-muted" />}
+          onToggle={() => expand(!expanded)}
+        >
+          <span className="text-ui">{name}</span>
+          {way && !closed ? <span className="text-small text-muted">{way}, over SSH</span> : null}
+        </FoldButton>
         {canConnect(computer) ? <Button onClick={onConnect}>Connect</Button> : null}
         <Menu
           align="end"
-          trigger={
-            <Button aria-label={`Actions for ${name}`}>
-              <Ellipsis className="size-4" />
-            </Button>
-          }
+          trigger={<IconButton label={`Actions for ${name}`} icon={<Ellipsis />} />}
         >
           <MenuItem onClick={onHide}>Hide</MenuItem>
           <MenuSeparator />
           <MenuItem onClick={onForget}>Forget everywhere…</MenuItem>
         </Menu>
       </div>
-      {(closed ?? address) ? (
-        <p className="text-small text-muted wrap-anywhere">{closed ?? address}</p>
+      {expanded ? (
+        <dl id={details} className="flex flex-col gap-1 pr-3.5 pb-3 pl-9.5 text-small">
+          <Detail term="User">{user}</Detail>
+          <Detail term={addresses.length > 1 ? "Addresses" : "Address"}>
+            {addresses.length
+              ? addresses.map(({ address, port }) => (
+                  <div key={`${address} ${port}`}>
+                    {port === 22 ? address : `${address}, port ${port}`}
+                  </div>
+                ))
+              : "None that this device can reach"}
+          </Detail>
+        </dl>
+      ) : null}
+      {closed ? (
+        <p className="pr-3.5 pb-1.5 pl-9.5 text-small text-muted wrap-anywhere">{closed}</p>
       ) : null}
     </div>
   );
@@ -128,7 +153,7 @@ function ForgetDialog({ computer, onClose }: { computer: ListedComputer; onClose
     >
       <p className="wrap-anywhere">
         This takes nobody’s access away. A device that is connected to {name} stays connected. To
-        take access away, remove the device under {name} in Connections.
+        take access away, open Connections and remove the device from {name}, under Phones.
       </p>
     </Dialog>
   );

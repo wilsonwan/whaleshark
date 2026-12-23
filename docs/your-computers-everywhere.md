@@ -29,8 +29,8 @@ Press **Let in** only if you asked for it yourself and the number is the same. A
 can do everything on that computer that you can.
 
 If the numbers differ, or the other device shows none, press **No, stop**. Nothing connects. If you
-pressed **Let in** already, open **Connections** on that device and remove the first one under the
-computer.
+pressed **Let in** already, open **Connections** on that device, find the first one under **Phones** and press
+**Remove**.
 
 A request ends after five minutes. Then press **Ask again**.
 
@@ -48,7 +48,7 @@ the one on the computer itself, then press **Trust and connect** and type your p
 - When you remove a connection, the computer goes back to **Your other computers**.
 
 None of these takes away access. To do that, open **Connections** on a device that is connected to the
-computer, find the device under it, and press **Remove**.
+computer, find the device under **Phones**, and press **Remove**.
 
 ## When there is no Connect
 

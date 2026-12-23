@@ -7,7 +7,7 @@ export const namesText = (names: readonly string[]) => list.format(names);
 
 /** After the person saw another number: how to undo what they may have pressed there. */
 export const notSameText = (names: readonly string[]) =>
-  `Nothing was connected. Do not press “Let in” on the other device. If you did already, open Connections there and remove this device under ${namesText(names)}.`;
+  `Nothing was connected. Do not press “Let in” on the other device. If you did already, open Connections there and remove this device from ${namesText(names)}, under Phones.`;
 
 export function problemText({ name, problem, message }: ProblemAt): string {
   switch (problem) {

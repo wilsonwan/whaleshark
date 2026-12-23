@@ -1,5 +1,5 @@
 import type { PairedPhone } from "@whaleshark/protocol";
-import { MonitorSmartphone, Smartphone } from "lucide-react";
+import { MonitorSmartphone } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useDesktop } from "../connection";
 import { localMachine, useBackground, usePhonesDoor } from "../desktop";
