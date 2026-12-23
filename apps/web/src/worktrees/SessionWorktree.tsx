@@ -192,7 +192,7 @@ export function WorktreeNotice({ session }: { session: Session }) {
   const button = useRef<HTMLButtonElement>(null);
   if (!session.worktree || session.worktree.state === "ready") return null;
   return (
-    <div aria-live="polite" className="mb-2 flex flex-wrap items-center gap-2 text-small">
+    <div aria-live="polite" className="box-row flex flex-wrap items-center gap-2">
       {session.worktree.state === "missing" ? (
         <>
           <p>This session's worktree is gone.</p>

@@ -12,9 +12,9 @@ should be and what must stay as it is.
 - A message you did not send stays in the box, also after you close the app. You can write while the
   computer is not connected, and press **Send** when it is back.
 - Type `@` to name a file, or `/` for a command of the agent.
-- Use **Attach files or images** to add a picture or a file.
+- Press **+**, then **Attach files or images** to add a picture or a file.
 - Press **Dictate** to speak instead of type. The first time, you download a speech model.
-- Press **Voice conversation** to talk and hear the answers.
+- Press **+**, then **Voice conversation** to talk and hear the answers.
 
 ## Answer the agent
 
@@ -60,7 +60,7 @@ If you do not like a change, say so in the session, or undo it with Git.
 A worktree is a second copy of your project, with its own branch in Git. Use one when two agents work
 at the same time, or when your own folder must stay as it is.
 
-- Turn on **Worktree** before you send the first message.
+- In a new session, choose **In a new worktree** below the message box before you send.
 - In a session that already runs, choose **Move to worktree…**.
 - When you are done, choose **Remove worktree…**. Whaleshark warns you if work would be lost.
 

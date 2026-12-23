@@ -46,7 +46,6 @@ commands/registry.ts <- git/PullRequestSection.dom.test.tsx
 commands/registry.ts <- help/HelpMenu.tsx
 commands/registry.ts <- history/mouse.ts
 commands/registry.ts <- machines/filter.tsx
-commands/registry.ts <- new-session/NewSessionView.tsx
 commands/registry.ts <- palette/CommandPalette.tsx
 commands/registry.ts <- palette/steps.tsx
 commands/registry.ts <- requests/navigation.dom.test.tsx
@@ -217,7 +216,6 @@ dictation/display.ts <- composer/Suggestion.tsx
 dictation/display.ts <- composer/dictate.ts
 dictation/display.ts <- connection/ServerSetup.tsx
 dictation/display.ts <- conversation/VoiceConversation.tsx
-dictation/display.ts <- new-session/NewSessionView.tsx
 dictation/display.ts <- settings/DictationPage.tsx
 dictation/display.ts <- settings/ReadAloudPage.tsx
 dictation/display.ts <- settings/SpeechPlace.tsx
@@ -365,7 +363,6 @@ git/paths.ts <- forge/Files.tsx
 git/paths.ts <- forge/Log.tsx
 git/paths.ts <- forge/PullRequest.tsx
 git/paths.ts <- forge/Run.tsx
-git/paths.ts <- new-session/WorktreeChoice.tsx
 git/paths.ts <- notifications/display.test.ts
 git/paths.ts <- notifications/display.ts
 git/paths.ts <- pages/VisualBody.tsx

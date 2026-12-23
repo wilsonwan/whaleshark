@@ -93,7 +93,7 @@ export async function showPullRequestTab() {
 
 export async function startPullRequest(...args: Parameters<typeof startGit>) {
   const app = startGit(...args);
-  act(() => updateLayout((state, window) => withTools(state, false, window)));
+  act(() => updateLayout((state) => withTools(state, false)));
   await openSession("s1");
   await showPullRequestTab();
   return app;

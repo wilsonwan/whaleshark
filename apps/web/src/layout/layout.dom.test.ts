@@ -8,6 +8,7 @@ import {
   layoutStorageKey,
   setToolsWidth,
   toggleBottom,
+  sidebarShown,
   toggleSidebar,
   toggleTools,
 } from "./layout";
@@ -101,21 +102,23 @@ describe("stored layout", () => {
     expect(stored()).toMatchObject({ sidebar: false, toolsWidth: 500 });
   });
 
-  test("a window too narrow at start for both the sidebar and the tools pane starts without the sidebar", () => {
+  test("a window too narrow at start for both the sidebar and the tools pane gives the tools pane its place", () => {
     localStorage.setItem(layoutStorageKey, JSON.stringify({ sidebar: true, tools: true }));
     setWindowSize(900, 700, false);
     initLayout();
-    expect(getLayout().state).toMatchObject({ sidebar: false, tools: true });
+    const { state, window: size } = getLayout();
+    expect(sidebarShown(state, size)).toBe(false);
   });
 
-  test("a window narrowed while both are shown hides the sidebar for good", () => {
+  test("a window narrowed while both are shown hides the sidebar until it is wide again", () => {
     initLayout();
     toggleTools();
+    const shown = () => sidebarShown(getLayout().state, getLayout().window);
     setWindowSize(1000);
-    expect(getLayout().state).toMatchObject({ sidebar: false, tools: true });
-    expect(stored()).toMatchObject({ sidebar: false });
+    expect(shown()).toBe(false);
+    expect(stored()).toMatchObject({ sidebar: true, tools: true });
     setWindowSize(1440);
-    expect(getLayout().state).toMatchObject({ sidebar: false, tools: true });
+    expect(shown()).toBe(true);
     expect(getLayout().window).toEqual({ width: 1440, height: 900 });
   });
 });

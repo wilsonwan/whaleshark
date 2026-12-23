@@ -72,22 +72,27 @@ function Conversation({ session }: { session: Session }) {
   useEffect(() => () => readAloud?.player.leave(session.id), [readAloud, session.id]);
   return (
     <SummaryPage session={session}>
-      <Timeline key={session.id} session={session} handle={timeline} />
-      <div className="flex shrink-0 flex-col overflow-hidden [scrollbar-gutter:stable_both-edges]">
-        <div data-column className={`${composerColumn} flex flex-col pb-2`}>
-          <Fragment key={session.id}>
-            <WorktreeNotice session={session} />
-            <CopyNotice session={session.id} />
-            {conversing ? null : <PlayerBar session={session.id} />}
-            <Composer session={session} onSent={() => timeline.current?.followEnd()} />
-          </Fragment>
-        </div>
-      </div>
-      <div aria-live="polite" className="sr-only">
-        {said.map((entry) => (
-          <p key={entry.key}>{entry.text}</p>
-        ))}
-      </div>
+      {(narrow) => (
+        <>
+          <Timeline key={session.id} session={session} handle={timeline} narrow={narrow} />
+          <div className="flex shrink-0 flex-col overflow-hidden [scrollbar-gutter:stable_both-edges]">
+            <div data-column className={`${composerColumn} flex flex-col pb-2`}>
+              <Fragment key={session.id}>
+                <Composer session={session} onSent={() => timeline.current?.followEnd()}>
+                  <WorktreeNotice session={session} />
+                  <CopyNotice session={session.id} />
+                  {conversing ? null : <PlayerBar session={session.id} />}
+                </Composer>
+              </Fragment>
+            </div>
+          </div>
+          <div aria-live="polite" className="sr-only">
+            {said.map((entry) => (
+              <p key={entry.key}>{entry.text}</p>
+            ))}
+          </div>
+        </>
+      )}
     </SummaryPage>
   );
 }

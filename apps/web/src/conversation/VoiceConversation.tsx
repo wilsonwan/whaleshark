@@ -1,4 +1,4 @@
-import { AudioLines, Mic, MicOff, Pause, Play, X } from "lucide-react";
+import { Mic, MicOff, Pause, Play, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { useDesktop } from "../connection";
 import { localMachine } from "../desktop/server";
@@ -122,27 +122,21 @@ const voiceNeedsModel = (message: string) =>
     ? "A voice conversation needs a dictation model on this connection."
     : message;
 
-/** The button in a session's message box that starts a voice conversation, or leads to what is missing. */
-export function ConversationButton({ session }: { session: Session }) {
+/** Starts a voice conversation in the session, or leads to what is missing. Null when this app has no voice. */
+export function useStartConversation(session: Session): (() => void) | null {
   const source = useSource();
   const speech = useSpeechTarget(source.machineId ?? localMachine);
   const tools = useReadAloud();
   const [from] = useSavedSetting("readAloud.from");
   const voiceReady = useVoiceReady(tools?.sourceFor(from), from);
   if (!tools) return null;
-  return (
-    <IconButton
-      label="Voice conversation"
-      icon={<AudioLines />}
-      onClick={() => {
-        const dictation = dictationReady(speech());
-        if (!dictation.ok)
-          return openSettings("dictation", getModelSetting, voiceNeedsModel(dictation.message));
-        if (!voiceReady) return openSettings("read-aloud");
-        setActive(session.id);
-      }}
-    />
-  );
+  return () => {
+    const dictation = dictationReady(speech());
+    if (!dictation.ok)
+      return openSettings("dictation", getModelSetting, voiceNeedsModel(dictation.message));
+    if (!voiceReady) return openSettings("read-aloud");
+    setActive(session.id);
+  };
 }
 
 function lastAnswer(items: Awaited<ReturnType<SessionSource["fetchTimeline"]>>["items"]) {
@@ -375,7 +369,7 @@ function Panel({
       ref={panel}
       aria-label="Voice conversation"
       data-phase={state.ended ? "ended" : state.paused ? "paused" : state.phase}
-      className="flex items-center gap-2 rounded-card bg-fill px-3 py-1 text-small"
+      className="box-row flex items-center gap-2"
     >
       <span aria-live="polite" className="flex min-w-0 flex-1 items-center gap-2">
         <span className="shrink-0 font-medium">{label}</span>

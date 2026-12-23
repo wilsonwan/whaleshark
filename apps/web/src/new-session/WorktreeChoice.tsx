@@ -1,11 +1,11 @@
+import { Folder, GitBranch } from "lucide-react";
 import { useEffect, useMemo } from "react";
 import { machineOf } from "../composer/drafts";
-import { plainText } from "../git/paths";
 import { useSource, useConnection, type Base, type Bases } from "../sessions";
 import { startFailure } from "../sessions/worktree-actions";
 import { Button } from "../ui/Button";
-import { Checkbox } from "../ui/Checkbox";
-import { BasePicker, BasesStatus, basesFailure, useBases } from "../worktrees/Bases";
+import { Select } from "../ui/Select";
+import { BasePicker, BasesStatus, useBases } from "../worktrees/Bases";
 
 import { remember, useMemory, type WorktreeChoice } from "./memory";
 import { useSavedSetting } from "../saved-settings/store";
@@ -22,6 +22,11 @@ export function offered(bases: Bases, base: Base) {
     entry.remote === base.remote && entry.branch === base.branch;
   return (fallback.kind === "remote" && matches(fallback)) || bases.remote.some(matches);
 }
+
+const places = [
+  { value: "folder", label: "In the project folder", icon: <Folder /> },
+  { value: "worktree", label: "In a new worktree", icon: <GitBranch /> },
+] as const;
 
 /** `proposed` is the base an issue or a pull request gave, `null` for the usual one. */
 export function useWorktreeChoice(
@@ -84,14 +89,16 @@ export function useWorktreeChoice(
     });
   const controls = (
     <>
-      <Checkbox
-        label="Worktree"
-        aria-label="Worktree"
-        checked={checked}
-        disabled={starting || !bases}
-        aria-description={failure ? plainText(basesFailure(failure)) : undefined}
-        onCheckedChange={(checked) => update({ checked })}
-      />
+      <div className="@container w-56 max-w-full min-w-0">
+        <Select
+          aria-label="Folder or worktree"
+          items={places}
+          icon={checked ? <GitBranch /> : <Folder />}
+          value={checked ? "worktree" : "folder"}
+          disabled={starting || !bases}
+          onValueChange={(place) => update({ checked: place === "worktree" })}
+        />
+      </div>
       {!bases ? (
         <>
           <BasesStatus failure={failure} reload={reload} />

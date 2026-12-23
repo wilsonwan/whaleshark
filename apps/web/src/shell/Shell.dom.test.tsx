@@ -63,10 +63,7 @@ describe("regions", () => {
     expect(region("Main")).toBeTruthy();
     expect(region("Tools")).toBeNull();
     expect(region("Bottom pane")).toBeNull();
-    const main = region("Main")!;
     expect(newSessionView()).toBeTruthy();
-    expect(within(main).getByText("Command palette")).toBeTruthy();
-    expect(within(main).getByText("Ctrl+K").closest("kbd")).toBeTruthy();
     const sidebar = region("Sidebar")!;
     expect(within(sidebar).getByText("Whaleshark")).toBeTruthy();
     const search = button("Search", sidebar);
@@ -81,6 +78,16 @@ describe("regions", () => {
 });
 
 describe("sidebar", () => {
+  test("the tooltip of Settings stays hidden when focus comes back from the settings", async () => {
+    const { user } = renderApp();
+    await user.click(button("Settings"));
+    await screen.findByRole("dialog");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(button("Settings")));
+    await act(async () => {});
+    expect(document.querySelector(".floating-layer")).toBeNull();
+  });
+
   test("its toggle and Ctrl+B hide it, and the toggle, main menu and instance badge then sit in the centre top bar", async () => {
     const { user } = renderApp({ desktop: { instance: { kind: "other", label: "dev-1" } } });
     const badge = () => within(region("Main")!).getByRole("note", { name: "Instance dev-1" });
@@ -255,11 +262,14 @@ describe("panes", () => {
     expect(handle.getAttribute("aria-valuenow")).toBe("680");
   });
 
-  test("showing the tools pane in a narrow window hides the sidebar", async () => {
+  test("in a narrow window the tools pane takes the place of the sidebar until it closes", async () => {
     const { user } = renderApp({ width: 1000 });
     await user.click(button("Tools pane"));
     expect(region("Tools")).toBeTruthy();
     expect(region("Sidebar")).toBeNull();
+    await user.click(button("Tools pane"));
+    expect(region("Sidebar")).toBeTruthy();
+    await user.click(button("Tools pane"));
     await user.click(button("Sidebar"));
     expect(region("Sidebar")).toBeTruthy();
     expect(region("Tools")).toBeNull();

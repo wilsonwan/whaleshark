@@ -74,7 +74,7 @@ test("a linked pull request shows its Forge view, and pending review comments su
   });
   const forge = createMockForgeSource("p1", "s1");
   sessions.forge = () => forge;
-  act(() => updateLayout((state, window) => withTools(state, false, window)));
+  act(() => updateLayout((state) => withTools(state, false)));
   await openSession("s1");
   await showPullRequestTab();
   const name = "Pull request #100 on GitHub";

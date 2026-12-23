@@ -16,7 +16,7 @@ export function PlayerBar({ session }: { session: string }) {
   const { player } = tools;
   if (state.status === "idle") {
     return state.failure ? (
-      <div className="mb-1.5 flex items-center gap-2 px-1">
+      <div className="box-row flex items-center gap-2">
         <p role="alert" className="min-w-0 flex-1 text-small text-error">
           Could not read aloud. {state.failure}
         </p>
@@ -29,11 +29,7 @@ export function PlayerBar({ session }: { session: string }) {
     ? (state.unit + (state.status === "loading" ? 0 : 0.5)) / state.units
     : 0;
   return (
-    <div
-      role="group"
-      aria-label="Reading aloud"
-      className="mb-1.5 flex items-center gap-1.5 rounded-card bg-fill px-1.5 py-1"
-    >
+    <div role="group" aria-label="Reading aloud" className="box-row flex items-center gap-1.5">
       <IconButton
         label={paused ? "Play" : "Pause"}
         icon={paused ? <Play /> : <Pause />}

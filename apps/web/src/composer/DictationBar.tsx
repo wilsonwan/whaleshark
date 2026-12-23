@@ -56,10 +56,7 @@ export function DictationBar({ bar, dismiss }: { bar?: Bar; dismiss: () => void 
         {bar?.kind === "downloading" ? (failure ?? `Downloading ${bar.model.name}`) : message}
       </div>
       {bar && (
-        <section
-          aria-label="Dictation"
-          className="flex flex-col gap-1 rounded-card bg-fill px-3 py-1.5 text-small"
-        >
+        <section aria-label="Dictation" className="box-row flex flex-col gap-1">
           <div className="flex items-center gap-2">
             <span
               className={

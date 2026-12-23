@@ -1,7 +1,6 @@
-import { Popover } from "@base-ui/react/popover";
 import { SlidersHorizontal } from "lucide-react";
 import { useState } from "react";
-import { IconButton } from "../ui/IconButton";
+import { MenuCheckboxItem, MenuChoice, MenuSeparator, MenuSubmenu } from "../ui/Menu";
 import { modes, type Mode } from "./reader";
 
 interface Preferences {
@@ -36,49 +35,23 @@ export function useReader(session: string) {
   return { ...prefs, update };
 }
 
-export function ReaderControls({ mode, reasoning, update }: ReturnType<typeof useReader>) {
+export function ReaderItems({ mode, reasoning, update }: ReturnType<typeof useReader>) {
   return (
-    <Popover.Root>
-      <Popover.Trigger
-        render={
-          <IconButton
-            label="Conversation display"
-            icon={<SlidersHorizontal />}
-            className="order-1"
-          />
-        }
+    <MenuSubmenu label="Conversation display" icon={<SlidersHorizontal />}>
+      <MenuChoice
+        label="Conversation display"
+        options={modes}
+        value={mode}
+        onChange={(mode) => update({ mode })}
       />
-      <Popover.Portal>
-        <Popover.Positioner sideOffset={6} align="end" className="z-50">
-          <Popover.Popup
-            aria-label="Conversation display"
-            className="floating-layer rounded-card p-2 text-small"
-          >
-            <div className="flex rounded-card bg-fill p-0.5">
-              {modes.map((option) => (
-                <button
-                  type="button"
-                  key={option}
-                  aria-pressed={mode === option}
-                  onClick={() => update({ mode: option })}
-                  className="rounded-row px-3 py-1.5 text-muted hover:text-primary aria-pressed:bg-hover aria-pressed:text-primary"
-                >
-                  {option}
-                </button>
-              ))}
-            </div>
-            <label className="mt-2 flex items-center gap-2 px-2 py-1 text-muted">
-              <input
-                type="checkbox"
-                checked={reasoning}
-                disabled={mode === "Minimal"}
-                onChange={(event) => update({ reasoning: event.target.checked })}
-              />
-              Expand reasoning
-            </label>
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
+      <MenuSeparator />
+      <MenuCheckboxItem
+        checked={reasoning}
+        disabled={mode === "Minimal"}
+        onCheckedChange={(reasoning) => update({ reasoning })}
+      >
+        Expand reasoning
+      </MenuCheckboxItem>
+    </MenuSubmenu>
   );
 }

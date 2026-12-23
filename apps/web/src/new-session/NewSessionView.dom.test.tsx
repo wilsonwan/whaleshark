@@ -98,21 +98,20 @@ async function choose(user: Rendered["user"], picker: HTMLElement, name: string 
 }
 
 describe("opening the New session view", () => {
-  test("is what the app shows with no session open, with the start content, and Send once the message has text", async () => {
+  test("is what the app shows with no session open, with its question, and Send works once the message has text", async () => {
     const { user } = start();
     await listed();
     expect(newSessionView()).toBeTruthy();
     const main = screen.getByRole("main");
     expect(within(main).getAllByText("New session").length).toBeGreaterThan(0);
-    expect(within(main).getByText("Whaleshark")).toBeTruthy();
-    expect(within(main).getByText("Ctrl+N").closest("kbd")).toBeTruthy();
-    expect(within(main).getByText("Ctrl+K").closest("kbd")).toBeTruthy();
+    expect(within(main).getByRole("heading", { name: "What should your agent do?" })).toBeTruthy();
     expect(field().placeholder).toBe("Describe a task or ask a question");
     await user.type(field(), "   {Enter}");
-    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    expect(send().getAttribute("aria-disabled")).toBe("true");
+    expect(send().getAttribute("aria-description")).toBe("Write a message");
     expect(newSessionView()).toBeTruthy();
     await user.type(field(), "Hello");
-    expect(send().disabled).toBe(false);
+    expect(send().getAttribute("aria-disabled")).toBeNull();
   });
 
   test("Whaleshark returns home with the unsent draft, the sidebar button and Ctrl+N show it with the composer focused, and Back returns to the session", async () => {
@@ -478,7 +477,7 @@ describe("choosing a worktree", () => {
   }
   const message = () => screen.getByRole("textbox", { name: "Message" });
   const send = () => screen.getByRole<HTMLButtonElement>("button", { name: "Send" });
-  const checkbox = (name = "Worktree") => screen.getByRole("checkbox", { name });
+  const place = () => screen.getByRole("combobox", { name: "Folder or worktree" });
   const picker = (name = "Base") => screen.getByRole("combobox", { name });
   function enabled() {
     const bases = sampleBases();
@@ -498,11 +497,11 @@ describe("choosing a worktree", () => {
     const { user } = renderApp({ source });
     await screen.findByRole("combobox", { name: "Base" });
     expect(screen.queryByRole("textbox", { name: "Branch" })).toBeNull();
-    expect(checkbox().getAttribute("aria-checked")).toBe("true");
+    expect(place().textContent).toBe("In a new worktree");
     expect(picker().textContent).toContain("elsewhere/old");
     expect(screen.queryByRole("checkbox", { name: "Fetch first" })).toBeNull();
     picker("Project").focus();
-    for (const element of [checkbox(), picker()]) {
+    for (const element of [place(), picker()]) {
       await user.tab();
       expect(document.activeElement).toBe(element);
     }
@@ -527,7 +526,7 @@ describe("choosing a worktree", () => {
     expect(screen.queryByText("Start without fetching")).toBeNull();
     await user.click(picker("Project"));
     await user.click(await screen.findByRole("option", { name: "p2" }));
-    await waitFor(() => expect(checkbox().getAttribute("aria-checked")).toBe("false"));
+    await waitFor(() => expect(place().textContent).toBe("In the project folder"));
   });
   test("a failure explains the disabled choice and can be retried", async () => {
     const source = setup();
@@ -536,11 +535,12 @@ describe("choosing a worktree", () => {
     expect(
       (await screen.findByText("This project's folder is not in a Git repository")).tabIndex,
     ).toBe(0);
-    expect(checkbox().hasAttribute("data-disabled")).toBe(true);
+    expect(place().hasAttribute("data-disabled")).toBe(true);
     await user.type(message(), "plain");
     expect(send().disabled).toBe(false);
     await user.click(screen.getByText("Try again"));
-    await user.click(checkbox());
+    await user.click(place());
+    await user.click(await screen.findByRole("option", { name: "In a new worktree" }));
     expect(picker()).toBeTruthy();
   });
   test("a pull request to work on keeps its project and branch after the app starts again", async () => {

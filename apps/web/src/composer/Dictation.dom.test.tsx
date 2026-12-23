@@ -12,6 +12,7 @@ import { createAgentSource, deferred, openSession } from "../test/agents";
 import { renderApp } from "../test/app";
 import { machinesConnected } from "../test/connections";
 import { project, session } from "../test/sessions";
+import { userItem } from "../test/timeline";
 import { setDraft } from "./drafts";
 import { restoreRealTimers } from "../test/timers";
 
@@ -42,7 +43,10 @@ const announced = () =>
     .join(" ");
 
 async function setup(pieces: string[] = ["Hello", "world"]) {
-  const source = createAgentSource({ sessions: [session("a"), session("b")] });
+  const source = createAgentSource({
+    sessions: [session("a"), session("b")],
+    timelines: { a: [userItem(1, "Earlier")] },
+  });
   const ticks = new Set<() => void>();
   let chunk: (samples: Int16Array) => void;
   let unplug: () => void;

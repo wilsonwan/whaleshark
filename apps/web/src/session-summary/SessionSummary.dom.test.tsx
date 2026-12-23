@@ -197,7 +197,7 @@ test("the tightest limit of the agent shows what is left, and opens Usage", asyn
   expect(currentView(getHistory())).toEqual({ kind: "usage" });
 });
 
-test("in a page with no room the button opens the same over the page, and the card goes beside the text where it fits", async () => {
+test("in a page with no room the button opens the same over the page, the menu holds the messages, and the card goes beside the text where it fits", async () => {
   expect([1039, 1040, 1591, 1592].map(placeFor)).toEqual([
     "over",
     "beside, text moved",
@@ -222,6 +222,14 @@ test("in a page with no room the button opens the same over the page, and the ca
     await user.keyboard("{Escape}");
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Session summary" })).toBeNull(),
+    );
+    expect(screen.queryByRole("button", { name: "Your messages" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Session menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Your messages" }));
+    expect(await screen.findByRole("dialog", { name: "Your messages" })).toBeTruthy();
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Session menu" })),
     );
   } finally {
     vi.unstubAllGlobals();

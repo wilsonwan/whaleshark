@@ -375,7 +375,9 @@ export function useMove(
               </p>
               <Paths title="Left in the original folder" list={result.left} />
               <Paths title="Submodules with changes" list={result.submodules} />
-              <CopyReport copied={result.copied} />
+              <div className="mb-2 rounded-row border border-line p-2">
+                <CopyReport copied={result.copied} />
+              </div>
               <Button
                 onClick={() => setReports((old) => old.filter((report) => report.target !== t))}
               >

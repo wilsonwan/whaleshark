@@ -225,7 +225,7 @@ export const commands: readonly Command[] = [
     words: ["show", "hide", "left"],
     shortcut: "Ctrl+B",
     available: always,
-    run: toggleSidebar,
+    run: () => toggleSidebar(toolsPaneFits(currentView(getHistory()))),
   },
   {
     id: "layout.tools",
