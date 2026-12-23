@@ -125,6 +125,11 @@ class NoticePreviewTest {
         assertEquals(onlyDeny, preview(tool.copy(input = whale.repeat(999))).ids())
         assertEquals(onlyDeny, preview(tool.copy(input = "\u200b")).ids())
         assertEquals(onlyDeny, preview(tool.copy(name = "\n")).ids())
+        val named = preview(tool.copy(input = """{"note":"b","url":"https://x"}"""))
+        assertEquals("x\nUrl: https://x\nNote: b", named.expanded)
+        assertEquals(both, named.ids())
+        val broken = """{"note":"b\nUrl: https://y","url":"https://x"}"""
+        assertEquals("x\n$broken", preview(tool.copy(input = broken)).expanded)
         val large =
             preview(ApprovalSubject.Command("\u202e".repeat(ProtocolLimits.MAX_FRAME_LENGTH / 3)))
         assertTrue(large.expanded.length <= 1000 && large.expanded.endsWith("…"))

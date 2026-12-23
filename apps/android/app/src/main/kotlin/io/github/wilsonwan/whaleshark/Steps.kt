@@ -46,23 +46,48 @@ private fun changedFiles(tools: List<Tool>): Int {
     return files + edits.sumOf { it.changesOmitted }.toInt()
 }
 
-/** What a run of steps did, in the order in which it first did each kind. */
-internal fun stepsLine(steps: List<TimelineItem>): ToolLine {
-    val finished = steps.filterNot { it.content.runs }.ifEmpty { steps }
-    val runs = finished.mapNotNull { it.content as? ItemContent.ToolRun }
-    if (runs.isEmpty()) return ToolLine("Thought", "", "")
-    val single = runs.singleOrNull()?.takeIf { it.status == ToolStatus.RUNNING }
-    if (single != null) return ToolLine(single.line().title, "", "")
-    val title =
-        runs
-            .map { it.tool }
-            .groupBy { it.kind }
-            .values
-            .joinToString(", ", transform = ::counted)
-            .replaceFirstChar(Char::uppercase)
-    val failed = runs.count { it.status == ToolStatus.FAILED }
-    return ToolLine(title, "", if (failed > 0) "$failed failed" else "", problem = failed > 0)
+private fun counted(count: Int, status: String) =
+    if (count == 1) "1 step $status" else "$count steps $status"
+
+private fun newest(runs: List<ItemContent.ToolRun>, waits: Boolean): String? {
+    val last = runs.lastOrNull()?.line(waits)?.title ?: return null
+    return if (runs.size == 1) last else "$last and ${runs.size - 1} more"
 }
+
+/**
+ * What a run of steps did, in the order in which it first did each kind, then what those in
+ * [waiting] want to do. What still runs is said only when there is nothing else.
+ */
+internal fun stepsLine(steps: List<TimelineItem>, waiting: Set<String> = emptySet()): ToolLine {
+    val (waits, others) =
+        steps
+            .filter { it.content is ItemContent.ToolRun }
+            .partition { it.id in waiting }
+            .let { (waits, others) -> waits.runs() to others.runs() }
+    val byStatus = others.groupBy { it.status }
+    val done = others.filter { it.status == ToolStatus.DONE || it.status == ToolStatus.FAILED }
+    val wanted = newest(waits, waits = true)
+    val said = buildList {
+        done.map { it.tool }.groupBy { it.kind }.values.mapTo(this, ::counted)
+        for (status in listOf(ToolStatus.DECLINED, ToolStatus.CANCELLED)) byStatus[status]?.let {
+            add(counted(it.size, status.name.lowercase()))
+        }
+        if (wanted != null) add(wanted.replaceFirstChar(Char::lowercase))
+    }
+    val title =
+        said.joinToString(", ").ifEmpty {
+            newest(byStatus[ToolStatus.RUNNING].orEmpty(), waits = false) ?: "Thought"
+        }
+    val failed = byStatus[ToolStatus.FAILED].orEmpty().size
+    return ToolLine(
+        title.replaceFirstChar(Char::uppercase),
+        "",
+        if (failed > 0) "$failed failed" else "",
+        problem = failed > 0,
+    )
+}
+
+private fun List<TimelineItem>.runs() = map { it.content as ItemContent.ToolRun }
 
 /** What a turn changed. The line counts are null when some lines were left out. */
 internal data class ChangedFiles(val files: Int, val lines: LineCounts?) {
@@ -105,13 +130,16 @@ internal val Tool.icon
 /** What the agent does now, and since when. */
 internal class Working(val words: String, val since: Long)
 
-internal fun working(items: List<TimelineItem>): Working? {
+internal fun working(
+    items: List<TimelineItem>,
+    waiting: Set<String> = waitingSteps(items),
+): Working? {
     val last = items.lastOrNull() ?: return null
     val turn = items.takeLastWhile {
         it.content !is ItemContent.User && it.content !is ItemContent.TurnEnd
     }
     val asked = items.getOrNull(items.size - turn.size - 1) ?: turn.firstOrNull() ?: last
-    val step = turn.lastOrNull { it.content.runs }?.content
+    val step = turn.lastOrNull { it.content.runs && it.id !in waiting }?.content
     val words =
         when {
             step is ItemContent.ToolRun -> step.line().title

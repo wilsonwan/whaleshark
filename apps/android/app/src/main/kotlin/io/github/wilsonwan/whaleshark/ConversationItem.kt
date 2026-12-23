@@ -48,7 +48,7 @@ internal fun ConversationItem(
 ) {
     val item = row.item
     when (row.part) {
-        RowPart.STEPS -> return StepsLine(row.steps) { open(row.key) }
+        RowPart.STEPS -> return StepsLine(row.steps, row.waiting) { open(row.key) }
         RowPart.CHANGES -> return ChangesLine(row.steps) { open(row.key) }
         RowPart.LINKS -> return LinksCard(row.pulls, own, openPull)
         RowPart.DAY -> {
@@ -108,10 +108,10 @@ internal fun ConversationItem(
 
 /** One step with what came out of it. */
 @Composable
-internal fun StepRecord(item: TimelineItem, onParsed: () -> Unit) {
+internal fun StepRecord(item: TimelineItem, waits: Boolean = false, onParsed: () -> Unit) {
     Column(Modifier.fillMaxWidth().testTag("item-${item.id}")) {
         when (val content = item.content) {
-            is ItemContent.ToolRun -> ToolRecord(content, onParsed)
+            is ItemContent.ToolRun -> ToolRecord(content, waits, onParsed)
             is ItemContent.Thinking -> {
                 val label = if (content.streaming) "Thinking…" else "Thinking"
                 Disclosure(
@@ -324,7 +324,7 @@ private fun DisclosureRow(
         val end =
             listOf(
                     line.status
-                        .takeUnless { it == "running" || it == "done" }
+                        .takeUnless { it == "running" || it == "done" || it == WAITING }
                         .orEmpty()
                         .replaceFirstChar(Char::uppercase),
                     line.end,
@@ -360,8 +360,8 @@ private fun DisclosureRow(
 }
 
 @Composable
-private fun ToolRecord(run: ItemContent.ToolRun, onParsed: () -> Unit) {
-    val line = remember(run) { run.line() }
+private fun ToolRecord(run: ItemContent.ToolRun, waits: Boolean, onParsed: () -> Unit) {
+    val line = remember(run, waits) { run.line(waits) }
     val tool = run.tool
     val hasDetails =
         tool !is Tool.Other ||
@@ -418,7 +418,7 @@ internal fun RequestSubject(subject: ApprovalSubject) {
         is Tool.Edit -> ConversationDiff(subject)
         is ApprovalSubject.ToolCall -> {
             Revealed(subject.name)
-            subject.input?.let { Wrapped(it) }
+            subject.input?.let { ToolInput(it) }
         }
     }
 }
@@ -442,7 +442,8 @@ internal fun ItemContent.Request.words(): String {
                 when (details) {
                     is RequestDetails.Approval ->
                         checkNotNull(choice).let {
-                            (if (it.allows) "Allowed: " else "Denied: ") + it.label
+                            (if (it.allows) "Allowed: " else "Denied: ") +
+                                withoutEcho(it.label, it.allows)
                         }
                     is RequestDetails.Trust -> if (trusted == true) "Trusted" else "Not trusted"
                     is RequestDetails.Secret -> "Provided"

@@ -185,7 +185,7 @@ class ConversationTest {
                 1 to "You:",
                 2 to "Thinking",
                 6 to "Ran pnpm test, done, 1.0s",
-                7 to "Ran yes, cancelled, 1m 01s",
+                7 to "Cancelled yes, 1m 01s",
                 10 to "Read src/folders.ts lines 10–42",
                 13 to "Reading README.md, running",
                 14 to "Searched FolderEntry in src, done, 2 results",
@@ -204,7 +204,7 @@ class ConversationTest {
                 37 to "Edit 2 files\nAllowed: Allow for this session",
                 39 to "Use lookup_issue\nWaiting for you",
                 42 to "Use lookup_issue\nCancelled",
-                52 to "Ran rm -rf build, declined",
+                52 to "Declined rm -rf build",
                 54 to "Trust /home/ada/code/api?\nWaiting for you",
                 55 to "Trust /home/ada/code/api?\nTrusted",
                 57 to "Trust /home/ada/code/api?\nNot trusted",
@@ -337,7 +337,7 @@ class ConversationTest {
                 26 to "24999 lines not shown",
                 32 to "pnpm test",
                 37 to "Binary file",
-                39 to "{\"number\":36}",
+                39 to "36",
                 69 to "The agent could not summarise the conversation",
             )
         val current = mutableStateOf(examples.first())

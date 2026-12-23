@@ -107,6 +107,29 @@ class RequestPanelTest : ConversationFixture() {
         assertEquals("choice-true", machine.answers().single().field("choice"))
     }
 
+    @Test
+    fun aToolIsAskedAboutInWordsWithTheRawInputUnderDetails() = runTest {
+        val machine = open(0)
+        val raw = """{"note":"b","url":"https://x"}"""
+        machine.showRequest(
+            1,
+            details(32).changed {
+                putJsonObject("subject") {
+                    put("kind", "tool")
+                    put("name", "browser")
+                    put("input", raw)
+                }
+            },
+        )
+        settle()
+        for (words in listOf("browser", "Url", "https://x", "Note", "b")) panelText(words)
+            .assertExists()
+        compose.onNodeWithText(raw).assertDoesNotExist()
+        tag("input-details").performScrollTo().performClick()
+        settle()
+        panelText(raw).assertExists()
+    }
+
     private fun editsTogether(write: Boolean) = runTest {
         val machine = open(0)
         machine.showRequest(1, details(44))

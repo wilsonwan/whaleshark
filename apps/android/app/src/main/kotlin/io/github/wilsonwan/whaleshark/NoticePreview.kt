@@ -95,11 +95,19 @@ private fun RequestDetails.Approval.wanted() =
 internal fun EntityData.Session.ending(words: String) =
     line?.takeIf { it.kind == SessionLineKind.ANSWER }?.let { short("$words: ${it.text}") }
 
+/** One line for each input, or the input as it came when one of them would break its line. */
+private fun inputLines(input: String?): List<String> {
+    if (input == null) return emptyList()
+    val lines = namedInputs(input)?.map { "${it.name}: ${it.value}" }
+    return if (lines == null || lines.any { line -> line.any(Char::isISOControl) }) listOf(input)
+    else lines
+}
+
 private fun RequestDetails.Approval.preview(): NoticePreview {
     val parts =
         when (val subject = subject) {
             is ApprovalSubject.Command -> listOf(subject.command)
-            is ApprovalSubject.ToolCall -> listOfNotNull(subject.name, subject.input)
+            is ApprovalSubject.ToolCall -> listOf(subject.name) + inputLines(subject.input)
             is Tool.Edit ->
                 buildList {
                     val total = subject.changes.size + subject.changesOmitted
@@ -112,6 +120,7 @@ private fun RequestDetails.Approval.preview(): NoticePreview {
         subject !is Tool.Edit &&
             parts.all { it.complete(PREVIEW) && hideKeys(it) == it } &&
             parts.sumOf { it.points() } + parts.size - 1 <= PREVIEW
+    val choices = choices.inWords()
     val buttons = buildList {
         val allow = choices.first { it.allows }
         val label = allow.label

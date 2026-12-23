@@ -91,8 +91,8 @@ internal fun QuietLine(
 }
 
 @Composable
-internal fun StepsLine(steps: List<TimelineItem>, open: () -> Unit) {
-    val line = remember(steps) { stepsLine(steps) }
+internal fun StepsLine(steps: List<TimelineItem>, waiting: Set<String>, open: () -> Unit) {
+    val line = remember(steps, waiting) { stepsLine(steps, waiting) }
     QuietLine(
         line.title,
         "steps",

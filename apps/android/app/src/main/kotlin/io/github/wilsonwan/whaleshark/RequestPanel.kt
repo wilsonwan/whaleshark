@@ -16,7 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -342,11 +342,12 @@ private fun Ask.short(): Pair<String, String> =
 private val Response.given
     get() = selected.isNotEmpty() || written.text.isNotBlank()
 
-private fun Modifier.requestScrollBar(scroll: ScrollState, color: Color) = drawBehind {
+private fun Modifier.requestScrollBar(scroll: ScrollState, color: Color) = drawWithContent {
+    drawContent()
     val range = scroll.maxValue
     val inset = 12.dp.toPx()
     val track = size.height - 2 * inset
-    if (range <= 0 || range == Int.MAX_VALUE || track <= 0) return@drawBehind
+    if (range <= 0 || range == Int.MAX_VALUE || track <= 0) return@drawWithContent
 
     val edge = 7.dp.toPx()
     val x = if (layoutDirection == LayoutDirection.Ltr) size.width - edge else edge
@@ -374,17 +375,21 @@ private fun Modifier.requestScrollBar(scroll: ScrollState, color: Color) = drawB
 
 /** What an approval is about, in full, in a box that scrolls by itself. */
 @Composable
-private fun Subject(subject: ApprovalSubject) =
+private fun Subject(subject: ApprovalSubject) {
+    val scroll = rememberScrollState()
+    val color = LocalWhalesharkColors.current[ColorTokens.statusApprBadgeFg]
     Column(
         Modifier.fillMaxWidth()
             .testTag("request-subject")
             .clip(MaterialTheme.shapes.medium)
             .heightIn(max = tallestSubject)
-            .verticalScroll(rememberScrollState()),
+            .requestScrollBar(scroll, color)
+            .verticalScroll(scroll),
         Arrangement.spacedBy(6.dp),
     ) {
         RequestSubject(subject)
     }
+}
 
 @Composable
 internal fun Explained(text: String) =
@@ -527,10 +532,11 @@ private fun AnswerButton(
 /** The first choice that denies and the first that allows stand side by side, the rest under. */
 @Composable
 private fun ApprovalButtons(
-    choices: List<ApprovalChoice>,
+    offered: List<ApprovalChoice>,
     enabled: Boolean,
     choose: (ApprovalChoice) -> Unit,
 ) {
+    val choices = remember(offered) { offered.inWords() }
     val deny = choices.firstOrNull { !it.allows }
     val allow = choices.firstOrNull { it.allows }
     @Composable

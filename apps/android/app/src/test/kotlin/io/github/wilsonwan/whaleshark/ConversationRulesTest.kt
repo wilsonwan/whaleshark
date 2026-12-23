@@ -255,14 +255,16 @@ class ConversationRulesTest {
                     is Tool.Search -> ", 2 results"
                     else -> ""
                 }
-            assertEquals(
-                (if (live) running else past) +
-                    ", " +
-                    status.name.lowercase() +
-                    extra +
-                    if (live) "" else ", 1m 05s",
-                line.name,
-            )
+            val word = status.name.lowercase()
+            val ended = status == ToolStatus.DECLINED || status == ToolStatus.CANCELLED
+            val words =
+                when {
+                    live -> "$running, $word"
+                    ended && tool !is Tool.Other ->
+                        word.replaceFirstChar(Char::uppercase) + " " + past.substringAfter(' ')
+                    else -> "$past, $word"
+                }
+            assertEquals(words + extra + if (live) "" else ", 1m 05s", line.name)
         }
         assertEquals(
             listOf("0.0s", "9.9s", "10s", "59s", "1m 00s"),
@@ -405,6 +407,54 @@ class ConversationRulesTest {
         )
     }
 
+    private fun asks(
+        subject: ApprovalSubject,
+        outcome: RequestOutcome = RequestOutcome.OPEN,
+    ) =
+        ItemContent.Request(
+            "r",
+            RequestDetails.Approval("Run a tool", null, subject, emptyList()),
+            outcome,
+            null,
+            null,
+            null,
+        )
+
+    @Test
+    fun aStepThatWaitsSaysWhatTheAgentWants() {
+        fun words(vararg parts: ItemContent) =
+            rowsOf(*parts).first().let { stepsLine(it.steps, it.waiting).name }
+        val waits = run(command.tool, ToolStatus.RUNNING)
+        val other = run(Tool.Command("b", none, null), ToolStatus.RUNNING)
+        val request = asks(ApprovalSubject.Command("a"))
+        assertEquals("Wants to run a", words(waits, request))
+        assertEquals("Read a file, wants to run a", words(read, waits, other, request))
+        assertEquals("Running b and 1 more", words(waits, other))
+        assertEquals("Running b", words(other, asks(edit("f").tool as Tool.Edit)))
+        assertEquals(
+            "Wants to edit f",
+            words(edit("f").copy(status = ToolStatus.RUNNING), asks(edit("f").tool as Tool.Edit)),
+        )
+        assertEquals(
+            "Running a",
+            words(waits, asks(ApprovalSubject.Command("a"), RequestOutcome.CANCELLED)),
+        )
+        val row = rowsOf(waits, other, request).first()
+        assertEquals(setOf("i0"), row.waiting)
+        val sheet = waits.line(waits = true)
+        assertEquals("Wants to run a, waiting for you", sheet.name)
+    }
+
+    @Test
+    fun aDeniedStepIsNotToldAsDone() {
+        val declined = run(command.tool, ToolStatus.DECLINED)
+        assertEquals("1 step declined", line(declined))
+        assertEquals(
+            "Read a file, 2 steps declined, 1 step cancelled",
+            line(read, declined, declined, run(command.tool, ToolStatus.CANCELLED)),
+        )
+    }
+
     @Test
     fun aRunKeepsItsKeyWhenOlderStepsJoinIt() {
         val step = run(Tool.Read("f", null))
@@ -497,6 +547,7 @@ class ConversationRulesTest {
         assertEquals("Thinking", now(user, ItemContent.Thinking("", true))?.words)
         assertEquals("Writing", now(user, reply.copy(streaming = true))?.words)
         assertEquals("Working", now(user, command)?.words)
+        assertEquals("Working", now(user, running, asks(ApprovalSubject.Command("a")))?.words)
         assertEquals(20L, now(user, reply, user, command, running)?.since)
         assertEquals("0s", elapsed(-5))
         assertEquals("59s", elapsed(59_999))
