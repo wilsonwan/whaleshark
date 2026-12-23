@@ -10,8 +10,11 @@ import { useListedComputers, useOtherComputers } from "./context";
 
 const canConnect = ({ closed, addresses }: ListedComputer) => !closed && addresses.length > 0;
 
-/** The person's computers that this device does not use yet, and what can be done with them. */
-export function useYourOtherComputers() {
+/**
+ * The person's computers that this device does not use yet, and what can be done with them.
+ * `onPassword` is for one the person wants to sign in to by hand.
+ */
+export function useYourOtherComputers(onPassword: (computer: ListedComputer) => void) {
   const others = useOtherComputers();
   const listed = useListedComputers();
   const [connecting, setConnecting] = useState<readonly ListedComputer[]>();
@@ -38,7 +41,14 @@ export function useYourOtherComputers() {
     dialogs: (
       <>
         {connecting ? (
-          <ConnectDialog computers={connecting} onClose={() => setConnecting(undefined)} />
+          <ConnectDialog
+            computers={connecting}
+            onPassword={(computer) => {
+              setConnecting(undefined);
+              onPassword(computer);
+            }}
+            onClose={() => setConnecting(undefined)}
+          />
         ) : null}
         {forgetting ? (
           <ForgetDialog computer={forgetting} onClose={() => setForgetting(undefined)} />

@@ -141,33 +141,44 @@ test("without access it says where to go, then shows the number, and ends with t
   expect(screen.queryByRole("dialog", { name: "Connect to Kiln" })).toBeNull();
 });
 
-test("the password can be used instead, and another host key offers no password", async () => {
-  const { user, join } = await openConnections(
-    [kiln, press],
-    [
-      { state: "no-access" },
-      { state: "joined", id: "00000000000a" },
-      { state: "other-key" },
-      { state: "other-key" },
-    ],
-  );
-  const connect = async (name: string) =>
-    user.click(
-      within(within(await group()).getByRole("group", { name })).getByRole("button", {
-        name: "Connect",
-      }),
-    );
-  await connect("Kiln");
-  await user.click(await screen.findByRole("button", { name: "Use the password instead" }));
-  await waitFor(() => expect(join).toHaveBeenLastCalledWith(kiln, "password"));
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Connect to Kiln" })).toBeNull());
+async function connect(user: ReturnType<typeof userEvent.setup>, name: string) {
+  const row = within(await group()).getByRole("group", { name });
+  await user.click(within(row).getByRole("button", { name: "Connect" }));
+  return screen.findByRole("dialog", { name: `Connect to ${name}` });
+}
 
-  await connect("Press");
-  const dialog = await screen.findByRole("dialog", { name: "Connect to Press" });
+test("the password goes the way of a connection made by hand, with the keys to expect", async () => {
+  const { user, join, machines } = await openConnections([kiln]);
+  const save = vi.spyOn(machines.part, "save");
+  await connect(user, "Kiln");
+  await user.click(await screen.findByRole("button", { name: "Use the password instead" }));
+  const form = within(await screen.findByRole("dialog", { name: "Connect to Kiln by hand" }));
+  const [{ address, port }] = kiln.addresses as [{ address: string; port: number }];
+  expect(form.getByRole<HTMLInputElement>("textbox", { name: "Host" }).value).toBe(address);
+  expect(form.getByRole<HTMLInputElement>("textbox", { name: "User" }).value).toBe(kiln.user);
+  expect(form.getByText(/shows the fingerprint of the computer that answers/)).toBeTruthy();
+  expect(save).not.toHaveBeenCalled();
+  await user.click(form.getByRole("button", { name: "Save" }));
+  expect(save).toHaveBeenCalledExactlyOnceWith({
+    host: address,
+    port,
+    user: kiln.user,
+    connectAtStart: true,
+    expectedKeys: kiln.hostKeys,
+  });
+  expect(join.mock.calls.map(([, way]) => way)).toEqual(["try"]);
+});
+
+test("another host key is said, and offers no password", async () => {
+  const { user, join } = await openConnections(
+    [press],
+    [{ state: "other-key" }, { state: "other-key" }],
+  );
+  const dialog = await connect(user, "Press");
   await within(dialog).findByText(/Another computer than Press answered/);
   expect(within(dialog).queryByRole("button", { name: "Use the password instead" })).toBeNull();
   await user.click(within(dialog).getByRole("button", { name: "Try again" }));
-  await waitFor(() => expect(join).toHaveBeenCalledTimes(4));
+  await waitFor(() => expect(join).toHaveBeenCalledTimes(2));
 });
 
 test("Connect all asks for every one that can be reached", async () => {

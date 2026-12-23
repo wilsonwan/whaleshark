@@ -13,7 +13,8 @@ version.
 Open **Settings**, then **Connections**. **Your other computers** shows those that this device does
 not use yet. Nothing connects before you ask for it.
 
-1. Press **Connect** next to the computer. If this device can get in already, it is connected now.
+1. Press **Connect** next to the computer. If this device was connected to it before and can still get
+   in, it is connected now.
 2. If not, the app asks you to open Whaleshark on a device that is connected to that computer.
 3. That device shows a card with the name of the one that asks, and a number. Both show the same
    number.
@@ -28,8 +29,10 @@ can do everything on that computer that you can.
 A request ends after five minutes. Then press **Ask again**.
 
 This device must be connected to at least one of your computers, because the request goes through it.
-**Use the password instead** signs you in with your user's password on the computer, and
-[adding a connection by hand](connect-a-computer.md) works as before.
+
+**Use the password instead** opens the form for [a connection by hand](connect-a-computer.md), with the
+address and user filled in. The app shows the fingerprint of the computer that answers. Compare it with
+the one on the computer itself, then press **Trust and connect** and type your password.
 
 ## Take one off the list
 
@@ -57,9 +60,12 @@ server on one of them.
 
 ## When another computer answers
 
-The list holds the host keys of each computer, which prove that it is the right one. The app
-connects to a computer from the list only when it shows one of these. If it does not, the app says that
-another computer answered. If you set the computer up anew, connect to it by hand once.
+Each computer has host keys, which prove that it is the right one. This device trusts a computer's keys
+after you compared the number, or when it knew them already. A change on the list does not change what
+this device trusts.
+
+If a computer shows another key, the app says so and does not connect. If you set the computer up anew,
+connect one of your devices to it by hand. The others then ask with a number again.
 
 ## What is on the list, and what is not
 

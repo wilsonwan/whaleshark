@@ -3,7 +3,11 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { connectionNumbers } from "../apps/desktop/src/server-connection";
-import { AskpassServer } from "../apps/desktop/src/ssh/askpass-server";
+import {
+  AskpassServer,
+  type Prompt,
+  type PromptPage,
+} from "../apps/desktop/src/ssh/askpass-server";
 import { sshLinks } from "../apps/desktop/src/ssh/link";
 import { MachineRegistry } from "../apps/desktop/src/ssh/machines";
 import { OwnSshFiles } from "../apps/desktop/src/ssh/own-files";
@@ -140,7 +144,14 @@ export async function startDevice(root: string, name: string, { knows, between }
   });
   if (!(await prompts.listen(links.folder, process.execPath, helper)))
     throw new Error("The SSH prompts of a test did not start");
-  prompts.attach({ show: () => {}, open: () => {} });
+  const shown: Prompt[] = [];
+  const page: PromptPage = {
+    show(prompt) {
+      if (prompt) shown.push(prompt);
+    },
+    open: () => {},
+  };
+  prompts.attach(page);
   const registry = new MachineRegistry({ store, files, deviceName: () => name, ...links });
   const { desktop } = pageBridge(registry.server, registry.machines);
   const storage = memoryStorage();
@@ -173,6 +184,11 @@ export async function startDevice(root: string, name: string, { knows, between }
   return {
     name,
     folder,
+    /** Every question that `ssh` had for the person. */
+    shown,
+    answer: ({ machine, id }: Prompt, value: string) =>
+      prompts.respond(page, "answer", machine, id, value),
+    publicKey: readFileSync(`${key}.pub`, "utf8").trim(),
     others,
     kept,
     machines: registry.machines,

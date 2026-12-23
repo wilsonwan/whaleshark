@@ -47,7 +47,10 @@ export interface Transport {
   answerMs?: number;
   open(purpose: Purpose, options: OpenOptions): Promise<Opened>;
   /** Asks the person to sign in while a command starts. Absent where nobody signs in. */
-  signIn?(paused: (paused: boolean) => void, failed: (message: string) => void): SignIn | undefined;
+  signIn?(
+    paused: (paused: boolean) => void,
+    failed: (message: string, outcome?: FailureOutcome) => void,
+  ): SignIn | undefined;
   startProblem(code: string | undefined): string;
   /** Why the server did not answer. */
   explain(printed: Printed, code: number | null): Promise<TransportFailure>;

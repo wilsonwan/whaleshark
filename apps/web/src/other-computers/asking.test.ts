@@ -167,20 +167,11 @@ test("a refusal, the end of the time and a lost connection each end it", async (
   }
 });
 
-test("closing takes the request back, and so does using the password", async () => {
-  const first = setup();
-  first.add(lathe, first.carrying);
-  const closed = first.connect();
-  await first.asked();
-  closed.close();
-  await vi.waitFor(() => expect(first.of("access.cancel")).toHaveLength(1));
-
-  const second = setup({ Kiln: [noAccess, { state: "joined", id: "m1" }] });
-  second.add(lathe, second.carrying);
-  const byHand = second.connect();
-  await second.asked();
-  await byHand.usePassword();
-  expect(second.of("access.cancel")).toHaveLength(1);
-  expect(second.join).toHaveBeenLastCalledWith(kiln, "password");
-  expect(byHand.state()).toMatchObject({ step: "ended", end: "connected" });
+test("closing takes the request back", async () => {
+  const { connect, add, carrying, asked, of } = setup();
+  add(lathe, carrying);
+  const connecting = connect();
+  await asked();
+  connecting.close();
+  await vi.waitFor(() => expect(of("access.cancel")).toHaveLength(1));
 });

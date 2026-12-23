@@ -7,7 +7,8 @@ import type { AskpassServer, SignIn } from "./askpass-server";
 import { sshArguments, sshSpawnOptions, type Trust } from "./command";
 import type { ControlPathResult } from "./private-folder";
 import type { MachineEntry } from "./entry";
-import { classifyFailure, sshFailedExit, usageExit } from "./failure";
+import { classifyFailure, notTheListedOne, sshFailedExit, usageExit } from "./failure";
+import { sameHostKey, type KnownKeys } from "./known-keys";
 import { opensshMissingMessage, windowsMissingMessage, type OpenSshCheck } from "./openssh";
 import type { Spawn } from "./run-limited";
 import type { Transport } from "./transport";
@@ -138,6 +139,7 @@ export interface SshCarrierDeps extends Omit<CarrierDeps, "transport"> {
   home?: string;
   /** For an entry with its own host keys. */
   trust?: (entry: MachineEntry) => Trust;
+  knownKeys?: KnownKeys;
 }
 
 export function controlFor(deps: SshCarrierDeps, id: string) {
@@ -176,6 +178,16 @@ export function sshTransport(deps: SshCarrierDeps): Transport {
       }
       if (entry.hostKeys && !trust)
         return refuse("host-keys", "Whaleshark could not write its files for this connection.");
+      const { expectedKeys } = entry;
+      if (expectedKeys) {
+        const known = (await deps.knownKeys?.(entry)) ?? [];
+        if (known.length && !known.some((key) => expectedKeys.some((one) => sameHostKey(one, key))))
+          return {
+            ok: false,
+            classification: "host-key-changed",
+            outcome: notTheListedOne(entry.name),
+          };
+      }
       const command = sshArguments(entry, control.path, {
         trust,
         platform: deps.platform,
@@ -331,7 +343,8 @@ class Run implements Carrier {
     if (kind === "person") {
       this.#signIn = transport.signIn?.(
         (paused) => this.#pause(paused),
-        (message) => this.#needsPerson(message),
+        (message, outcome) =>
+          outcome ? this.#fail("host-key-changed", outcome) : this.#needsPerson(message),
       );
     }
     void this.#start(previous, kind);

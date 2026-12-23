@@ -10,7 +10,7 @@ import {
   awakeProblemText,
   type Summary,
 } from "../connection";
-import { protocolMajor } from "@whaleshark/protocol";
+import { protocolMajor, type ListedComputer } from "@whaleshark/protocol";
 import { ChevronRight, Ellipsis } from "lucide-react";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { useLinux } from "../desktop";
@@ -243,7 +243,9 @@ function MachineRow({
   );
 }
 
-type DialogState = { kind: "add" } | { kind: "edit" | "remove" | "identity" | "check"; id: string };
+type DialogState =
+  | { kind: "add"; listed?: ListedComputer }
+  | { kind: "edit" | "remove" | "identity" | "check"; id: string };
 
 export function ConnectionsPage() {
   const { localServer } = useDesktop();
@@ -253,8 +255,8 @@ export function ConnectionsPage() {
   const store = useMachinesStore();
   const { machines, storeProblem } = useMachines();
   const name = useMachineName();
-  const others = useYourOtherComputers();
   const [dialog, setDialog] = useState<DialogState | null>(null);
+  const others = useYourOtherComputers((listed) => setDialog({ kind: "add", listed }));
   if (status.source === "sample" || store?.sample) {
     return (
       <SettingsPageBody>
@@ -361,7 +363,11 @@ export function ConnectionsPage() {
         <ConnectionHelp machine={dialog.id} open onOpenChange={() => setDialog(null)} />
       ) : null}
       {dialog?.kind === "add" ? (
-        <ConnectionDialog others={entries.length} onClose={() => setDialog(null)} />
+        <ConnectionDialog
+          listed={dialog.listed}
+          others={entries.length}
+          onClose={() => setDialog(null)}
+        />
       ) : null}
       {dialog?.kind === "edit" && edited ? (
         <ConnectionDialog

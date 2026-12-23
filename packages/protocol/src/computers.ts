@@ -55,7 +55,7 @@ export const listedComputerSchema = z.object({
       }),
     )
     .max(maxComputerAddresses),
-  /** Every host key it shows at these addresses. A device accepts no other. */
+  /** Every host key it shows at these addresses. A claim, until a device has another reason to trust it. */
   hostKeys: z.array(hostKeySchema).max(maxHostKeys),
   /** Why no other device can reach it, and what to do about it, in one line for a person. */
   closed: plainNameSchema(300).optional(),

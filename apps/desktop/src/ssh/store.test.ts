@@ -115,9 +115,13 @@ describe("the machines file", () => {
       hostKeys: [{ type: "ssh-ed25519", encoded: "AAAA" }],
       ownKey: true,
     };
-    const letIn = ["1f0e8c52-7a3b-4d69-9c1e-0b2a4d6f8e10"];
-    store().write({ machines: [joined], letIn });
-    expect(store().read()).toEqual({ data: { machines: [joined], letIn }, problem: false });
+    const id = "1f0e8c52-7a3b-4d69-9c1e-0b2a4d6f8e10";
+    const known = [
+      { id, letIn: true as const, hostKeys: [{ type: "ssh-ed25519", encoded: "AAAA" }] },
+      { id: id.replace("1", "2"), at: { host: "kiln.example.test", port: 2222 } },
+    ];
+    store().write({ machines: [joined], known });
+    expect(store().read()).toEqual({ data: { machines: [joined], known }, problem: false });
   });
 
   test("a file over 512 KiB is set aside, and the app starts empty", () => {

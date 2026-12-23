@@ -953,14 +953,15 @@ The apps keep a list of the person's computers, so that one added on a device sh
 - `computers.subscribe` gives what the server says about its own computer: id, name, icon, user, addresses, host keys, or `closed`, a line for the person when no other device can reach it. `computer` is `null` while the server cannot tell, and what is on the list then stays. An app puts it on the list only for a computer it is connected to, and stamps it with the time it saw a change.
 - `computers.reached` tells the server an address from outside that it cannot see itself. The server lists it only when one of the `keys` shown there is its own.
 - `computers.door` tells the server in the Linux of a Windows computer which addresses and port of Windows lead to it.
-- A device that connects from the list accepts the host keys that came with it and no other. It never asks the person to trust a new one there.
+- The host keys on the list are a claim. A device trusts a key of a computer after the person compared the number of a [request](#asking-for-access) that covers it, or when the device knew that key already for that computer or its address from a connection of its own. It connects to nothing before that. From then on it accepts the keys it trusts and no other, also at a new address, and a change on the list neither replaces them nor adds to them.
+- A person can also sign in by hand, as to any computer: the app shows the fingerprint, and stops when the key is not one of those on the list.
 - An app brings a forgotten computer back only when its person connects to that computer again. An app whose `sameEverywhere` is off neither shows the list nor adds to it.
 
 ### Asking for access
 
 A device without access asks the devices that have it. The servers it is connected to only carry the request, and any of them may be dishonest. So both ends compute a six-digit number, and the person compares the two. The texts, hashes and number are in `src/access.ts`, with cases for both apps in `src/access-examples.ts`.
 
-1. The asking device draws 32 random bytes and builds its `opening`: these, its public key, its name, and the id and pinned host keys of each computer it asks for. It sends only the `commitment`, the SHA-256 of the opening, with `access.ask`.
+1. The asking device draws 32 random bytes and builds its `opening`: these, its public key, its name, and the id and host keys of each computer it asks for, as the list has them. It sends only the `commitment`, the SHA-256 of the opening, with `access.ask`.
 2. A device connected to one of these computers draws 32 random bytes of its own. It gives them to each such computer with `access.agree`. The first value given for a commitment stands there, so all devices show the same number. It passes the value on with `access.offer`.
 3. The asking device takes the first value offered, and no other. It then shows its opening and that value with `access.open`.
 4. The other device checks the opening against the commitment, the value against the one that stands at each computer, and the host keys against those the computer itself tells. It answers for the computers where all of this holds, and refuses by itself with the reason `other-key` when the host keys differ.

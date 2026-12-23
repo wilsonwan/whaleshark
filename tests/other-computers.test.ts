@@ -4,10 +4,14 @@ import {
   otherComputersFeature,
   type AccessOpening,
   type AccessRequest,
+  type ListedComputer,
 } from "../packages/protocol/src/index";
+import { once } from "node:events";
 import { existsSync, readFileSync, statSync } from "node:fs";
+import { createServer, type AddressInfo, type Server } from "node:net";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { hasFingerprint } from "../apps/desktop/src/ssh/known-keys";
 import { processesWith } from "../apps/desktop/src/ssh/test-support";
 import { withoutSshd } from "../apps/server/src/phones/test-phones-sshd";
 import {
@@ -34,10 +38,12 @@ let one: Computer;
 let two: Computer;
 let computers: Computer[];
 let devices: Device[];
+let traps: Server[];
 
 beforeEach(async () => {
   ({ path: root, remove: removeRoot } = await temporaryFolder());
   devices = [];
+  traps = [];
   computers = await Promise.all([startComputer(root, "Lathe"), startComputer(root, "Kiln")]);
   [one, two] = computers as [Computer, Computer];
 });
@@ -45,6 +51,7 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const device of devices) device.close();
   for (const computer of computers) computer.close();
+  for (const server of traps) server.close();
   killStartedServers();
   await until(() => processesWith(root).length === 0, "every process of the test to end");
   await removeRoot();
@@ -72,6 +79,11 @@ async function listed(on: Device, computer: Computer) {
   await until(() => !!on.sees(computer), `${on.name} to see ${computer.name}`);
   return on.sees(computer)!;
 }
+
+const keyOf = ({ hostKey }: Computer) => {
+  const [type = "", encoded = ""] = hostKey.trim().split(" ");
+  return { type, encoded };
+};
 
 const step = (connecting: Connecting, wanted: string) =>
   until(() => connecting.state().step === wanted, `the step ${wanted}`, 30_000);
@@ -237,7 +249,7 @@ function swappingKeys(server: DesktopServer): DesktopServer {
       computers: await Promise.all(
         request.computers.map(async (id) => ({
           id,
-          hostKeys: [{ type: "ssh-ed25519", encoded: two.hostKey.split(" ")[1]!.trim() }],
+          hostKeys: [keyOf(two)],
         })),
       ),
     };
@@ -276,21 +288,132 @@ test.skipIf(withoutSshd)(
   },
 );
 
+const falseKeys = [
+  { type: "ssh-ed25519", encoded: Buffer.from("another computer").toString("base64") },
+];
+
+/** An address that counts who connects to it. */
+async function trap() {
+  let count = 0;
+  const server = createServer((socket) => {
+    count++;
+    socket.destroy();
+  });
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  traps.push(server);
+  const { port } = server.address() as AddressInfo;
+  return { addresses: [{ address: "127.0.0.1", port }], count: () => count };
+}
+
+const connectionsOf = (on: Device) => on.machines.list().length;
+
 test.skipIf(withoutSshd)(
-  "another host key at the address is said, and nothing connects",
+  "nothing connects to a computer this device never met before a number was compared",
+  async () => {
+    const { a, b } = await twoDevices();
+    const { addresses, count } = await trap();
+    const before = connectionsOf(b);
+    const falseEntry = { ...(await listed(b, two)), addresses, hostKeys: falseKeys };
+    const connecting = b.others.connect([falseEntry]);
+    await step(connecting, "ended");
+    expect(connecting.state()).toMatchObject({
+      end: "problems",
+      problems: [{ name: "Kiln", problem: "other-key" }],
+    });
+    expect([count(), b.shown, connectionsOf(b)]).toEqual([0, [], before]);
+    expect(a.others.answering.cards()).toEqual([]);
+    expect(two.keys()).not.toContain("whaleshark-phone-");
+
+    two.letIn(b.publicKey);
+    const right = await ask(b);
+    expect((await cardOn(a)).number).toBe(right.number);
+    expect(b.row(two)).toBeUndefined();
+  },
+);
+
+test.skipIf(withoutSshd)(
+  "the list changes no key that this device knows, and another one is said",
   async () => {
     const { a, b } = await twoDevices();
     const entry = await listed(b, two);
-    a.close();
-    devices = [b];
+    const first = await ask(b);
+    await a.others.answering.answer((await cardOn(a)).id, true);
+    await step(first.connecting, "ended");
+    await b.connected(two);
+    b.machines.remove(b.row(two)!.id);
+
+    const { addresses, count } = await trap();
+    const falseEntry = b.others.connect([{ ...entry, addresses, hostKeys: falseKeys }]);
+    await step(falseEntry, "ended");
+    expect(falseEntry.state()).toMatchObject({ problems: [{ problem: "other-key" }] });
+    expect(count()).toBe(0);
+
     await two.takeOver();
-    const connecting = b.others.connect([entry]);
+    const connecting = b.others.connect([{ ...entry, hostKeys: [...entry.hostKeys, keyOf(two)] }]);
     await step(connecting, "ended");
     expect(connecting.state()).toMatchObject({
       end: "problems",
       problems: [{ name: "Kiln", problem: "other-key" }],
     });
     expect(b.row(two)).toBeUndefined();
+  },
+);
+
+test.skipIf(withoutSshd)(
+  "a computer that was connected by hand and removed connects without a question",
+  async () => {
+    const { a, b } = await twoDevices();
+    await listed(b, two);
+    a.machines.remove(a.row(two)!.id);
+    const connecting = a.others.connect([await listed(a, two)]);
+    await step(connecting, "ended");
+    expect(connecting.state()).toMatchObject({ end: "connected", connected: ["Kiln"] });
+    await a.connected(two);
+    expect(a.shown).toEqual([]);
+  },
+);
+
+test.skipIf(withoutSshd)(
+  "signing in by hand shows the fingerprint first, and stops at another key than the list has",
+  async () => {
+    const { b } = await twoDevices();
+    const { hostKeys, user } = await listed(b, two);
+    two.letIn(b.publicKey);
+    const byHand = (expectedKeys: ListedComputer["hostKeys"]) => {
+      const { port } = two;
+      const saved = b.machines.save({
+        host: "127.0.0.1",
+        port,
+        user,
+        connectAtStart: true,
+        expectedKeys,
+      });
+      if (!saved.ok) throw new Error(saved.message);
+      return saved.id;
+    };
+    const stops = async (id: string) => {
+      await until(() => b.row(two)?.state.state === "needs-person", "the other key to be noticed");
+      expect(b.row(two)?.state).toMatchObject({
+        reason: "host-key-changed",
+        message: expect.stringContaining("not the one on your list for 127.0.0.1"),
+      });
+      b.machines.remove(id);
+    };
+    await stops(byHand(falseKeys));
+    expect(b.shown).toEqual([]);
+
+    byHand(hostKeys);
+    await until(() => b.shown.length === 1, "the fingerprint");
+    const [prompt] = b.shown;
+    if (prompt?.kind !== "host-key") throw new Error(prompt?.kind);
+    expect(hasFingerprint(keyOf(two), prompt.fingerprint)).toBe(true);
+    expect(b.row(two)?.state.state).not.toBe("connected");
+    b.answer(prompt, "yes");
+    await b.connected(two);
+
+    b.machines.remove(b.row(two)!.id);
+    await stops(byHand(falseKeys));
+    expect(b.shown).toHaveLength(1);
   },
 );
 

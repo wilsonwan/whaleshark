@@ -7,6 +7,7 @@ import { noAnswerMessage, sshCarrier } from "./carrier";
 import { endsWithApp, sshEnvironment } from "./command";
 import { checkStep, configTarget } from "./check";
 import { findWay, type FindWay } from "./join";
+import { knownKeys, type KnownKeys } from "./known-keys";
 import type { OwnSshFiles } from "./own-files";
 import { reachedMachine } from "./reached";
 import { describeMachine } from "./describe";
@@ -52,6 +53,7 @@ export interface SshLinks {
   reached: RegistryOptions["reached"];
   check: RegistryOptions["check"];
   findWay: FindWay;
+  knownKeys: KnownKeys;
 }
 
 export function sshLinks(options: SshLinkOptions): SshLinks {
@@ -82,6 +84,7 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
     extraArgs: options.extraArgs,
     spawn,
   };
+  const known: KnownKeys = (target) => knownKeys(target, { ...tailnet, gate });
   const commands: SshLinks["commands"] = new WeakMap();
   return {
     commands,
@@ -102,6 +105,7 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
         extraArgs: options.extraArgs,
         home: options.home ?? homedir(),
         log: options.log,
+        knownKeys: known,
         trust: options.files && ((target) => options.files!.trust(target)),
       });
       const connection = new ServerConnection({
@@ -122,6 +126,7 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
     },
     describe: (entry) => describeMachine(entry, tailnet),
     reached: (entry) => reachedMachine(entry, { ...tailnet, gate }),
+    knownKeys: known,
     findWay: (listed, keys) =>
       findWay(listed, keys, {
         platform,

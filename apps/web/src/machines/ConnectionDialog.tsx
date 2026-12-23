@@ -1,3 +1,4 @@
+import type { ListedComputer } from "@whaleshark/protocol";
 import { useId, useRef, useLayoutEffect, useState } from "react";
 import { useDesktop } from "../connection";
 import { GuideLink } from "../help";
@@ -23,13 +24,26 @@ function draftOf(machine: MachineSummary | undefined): EntryDraft {
   };
 }
 
+function draftFor({ user, addresses }: ListedComputer): EntryDraft {
+  const address = addresses[0]?.address ?? "";
+  return {
+    ...draftOf(undefined),
+    host: address.includes(":") ? `[${address}]` : address,
+    user,
+    port: String(addresses[0]?.port ?? ""),
+  };
+}
+
 export function ConnectionDialog({
   machine,
+  listed,
   inline = false,
   others = 0,
   onClose,
 }: {
   machine?: MachineSummary;
+  /** The computer of the person's list to sign in to by hand. */
+  listed?: ListedComputer;
   inline?: boolean;
   /** The number of connections saved besides this one. */
   others?: number;
@@ -37,7 +51,7 @@ export function ConnectionDialog({
 }) {
   const { sshMultiplexing } = useDesktop();
   const store = useMachinesStore();
-  const [draft, setDraft] = useState(() => draftOf(machine));
+  const [draft, setDraft] = useState(() => (listed ? draftFor(listed) : draftOf(machine)));
   const [touched, setTouched] = useState<ReadonlySet<EntryField>>(new Set());
   const [refused, setRefused] = useState<FieldErrors & { form?: string }>({});
   const [saving, setSaving] = useState(false);
@@ -60,7 +74,9 @@ export function ConnectionDialog({
   const save = async () => {
     if (!store || !entry || saving) return;
     setSaving(true);
-    const result = await store.desktop.save(entry);
+    const result = await store.desktop.save(
+      listed ? { ...entry, expectedKeys: listed.hostKeys } : entry,
+    );
     setSaving(false);
     if (result.ok) {
       onClose();
@@ -85,6 +101,12 @@ export function ConnectionDialog({
         void save();
       }}
     >
+      {listed ? (
+        <p className="wrap-anywhere">
+          Before you type a password, Whaleshark shows the fingerprint of the computer that answers.
+          Go on only if it is the one on {listed.name}.
+        </p>
+      ) : null}
       {problem ? (
         <p role="alert" className="text-small text-error wrap-anywhere">
           {problem}
@@ -173,7 +195,13 @@ export function ConnectionDialog({
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      title={machine ? "Edit connection" : "Add a connection"}
+      title={
+        machine
+          ? "Edit connection"
+          : listed
+            ? `Connect to ${listed.name} by hand`
+            : "Add a connection"
+      }
       footer={
         <>
           <DialogClose>

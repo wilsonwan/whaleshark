@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import type { ListedComputer } from "@whaleshark/protocol";
+import type { HostKey, ListedComputer } from "@whaleshark/protocol";
 import { platformFor, type Platform } from "../platform";
 import { FakeSocket } from "../fake-socket";
 import {
@@ -14,6 +14,7 @@ import {
 import type { ConnectionState } from "../server-state";
 import type { MachineEntry } from "./entry";
 import type { FindWay, Way } from "./join";
+import type { KnownKeys } from "./known-keys";
 import { MachineRegistry } from "./machines";
 import { OwnSshFiles } from "./own-files";
 import { MachineStore, storeFileName } from "./store";
@@ -56,6 +57,7 @@ interface Options {
   chosen?: string;
   raw?: string;
   findWay?: FindWay;
+  knownKeys?: KnownKeys;
   files?: OwnSshFiles;
 }
 
@@ -107,6 +109,7 @@ function setup(options: Options = {}) {
     network: () => network,
     pollMs: onlinePollMs,
     ...(options.findWay && { findWay: options.findWay }),
+    ...(options.knownKeys && { knownKeys: options.knownKeys }),
     ...(options.files && { files: options.files }),
     deviceName: () => "Bellows",
   });
@@ -1307,67 +1310,128 @@ describe("joining a computer of the list", () => {
   };
   const at = { host: "192.0.2.7", port: 22 };
 
-  function joining(way: Way, entries: MachineEntry[] = []) {
-    const findWay = vi.fn(async () => way);
-    return { findWay, ...setup({ entries, findWay, files: new OwnSshFiles(folder) }) };
+  const falseKeys = [{ type: "ssh-ed25519", encoded: "BBBB" }];
+  const access = (own: boolean): Way => ({ state: "access", ...at, own });
+
+  /** `known` holds what this computer accepts already, by host. */
+  function joining(
+    way: Way,
+    known: Record<string, HostKey[]> = { "192.0.2.7": kiln.hostKeys },
+    entries: MachineEntry[] = [],
+  ) {
+    const findWay = vi.fn<FindWay>(async () => way);
+    const knownKeys: KnownKeys = async ({ host }) => known[host] ?? [];
+    return { findWay, ...setup({ entries, findWay, knownKeys, files: new OwnSshFiles(folder) }) };
   }
 
-  test("adds the connection where a key gets in, and connects without a question", async () => {
-    const { registry, findWay, store, attempts } = joining({ state: "access", ...at, own: false });
-    const joined = await registry.join(kiln, "try");
+  async function join({ registry }: ReturnType<typeof joining>, how: string, listed = kiln) {
+    const joined = await registry.join(listed, how);
     if (joined.state !== "joined") throw new Error(joined.state);
-    expect(findWay).toHaveBeenCalledExactlyOnceWith(kiln, ["person"]);
-    expect(store.read().data.machines).toMatchObject([
-      {
-        id: joined.id,
-        name: "Kiln",
-        ...at,
-        user: "ada",
-        serverId: kiln.id,
-        hostKeys: kiln.hostKeys,
-      },
+    return joined.id;
+  }
+
+  test("connects without a question to one it knows, with that key pinned", async () => {
+    const t = joining(access(false));
+    const listed = { ...kiln, hostKeys: [...kiln.hostKeys, ...falseKeys] };
+    const id = await join(t, "try", listed);
+    expect(t.findWay).toHaveBeenCalledExactlyOnceWith(kiln, ["person"]);
+    expect(t.store.read().data.machines).toMatchObject([
+      { id, name: "Kiln", ...at, user: "ada", serverId: kiln.id, hostKeys: kiln.hostKeys },
     ]);
-    expect(registry.list().at(-1)).toMatchObject({
-      id: joined.id,
-      listed: true,
-      serverId: kiln.id,
+    expect(t.registry.list().at(-1)).toMatchObject({ id, listed: true, serverId: kiln.id });
+    expect(t.attempts).toEqual(["background"]);
+  });
+
+  test.each([
+    ["it never met", {}],
+    ["with another key at its address", { "192.0.2.7": falseKeys }],
+  ])("tries nothing at a computer %s", async (_, known) => {
+    const { registry, findWay, store } = joining(access(false), known);
+    expect(await registry.join(kiln, "try")).toEqual({ state: "no-access" });
+    expect(findWay).not.toHaveBeenCalled();
+    expect(store.read().data.machines).toEqual([]);
+  });
+
+  test("does not take the key of another computer for the one on the list", async () => {
+    const other = machine(1, { serverId: kiln.id.replace("1", "2"), ...at });
+    const { registry, findWay } = joining(access(false), undefined, [other]);
+    expect(await registry.join(kiln, "try")).toEqual({ state: "no-access" });
+    registry.remove(other.id);
+    expect(await registry.join(kiln, "try")).toEqual({ state: "no-access" });
+    expect(findWay).not.toHaveBeenCalled();
+  });
+
+  test("still knows one that was connected by hand and removed, also at a new address", async () => {
+    const mine = machine(1, { serverId: kiln.id });
+    const t = joining(access(false), { [mine.host]: kiln.hostKeys }, [mine]);
+    t.registry.remove(mine.id);
+    await join(t, "try");
+    expect(t.findWay).toHaveBeenCalledExactlyOnceWith(kiln, ["person"]);
+  });
+
+  test("a compared request pins the keys, and only another one changes them", async () => {
+    const t = joining(access(true), {});
+    const id = await join(t, "let-in");
+    expect(t.findWay).toHaveBeenLastCalledWith(kiln, ["own"]);
+    expect(t.store.read().data).toMatchObject({
+      known: [{ id: kiln.id, letIn: true, hostKeys: kiln.hostKeys }],
+      machines: [{ ownKey: true, hostKeys: kiln.hostKeys }],
     });
-    expect(attempts).toEqual(["background"]);
+    t.registry.remove(id);
+
+    expect(await t.registry.join({ ...kiln, hostKeys: falseKeys }, "try")).toEqual({
+      state: "no-access",
+    });
+    expect(t.findWay).toHaveBeenCalledTimes(1);
+    const moved = { ...kiln, addresses: [{ address: "198.51.100.4", port: 22 }] };
+    const both = { ...moved, hostKeys: [...falseKeys, ...kiln.hostKeys] };
+    t.registry.remove(await join(t, "try", both));
+    expect(t.findWay).toHaveBeenLastCalledWith(moved, ["person", "own"]);
+
+    await join(t, "let-in", { ...kiln, hostKeys: falseKeys });
+    expect(t.store.read().data.machines).toMatchObject([{ hostKeys: falseKeys }]);
   });
 
-  test("uses the app's own key only where it was let in, and remembers that", async () => {
-    const { registry, findWay, store } = joining({ state: "access", ...at, own: true });
-    const joined = await registry.join(kiln, "let-in");
-    if (joined.state !== "joined") throw new Error(joined.state);
-    expect(findWay).toHaveBeenLastCalledWith(kiln, ["own"]);
-    expect(store.read().data).toMatchObject({ letIn: [kiln.id], machines: [{ ownKey: true }] });
-    registry.remove(joined.id);
-    await registry.join(kiln, "try");
-    expect(findWay).toHaveBeenLastCalledWith(kiln, ["person", "own"]);
-  });
-
-  test("without access it saves nothing, unless the person signs in by hand", async () => {
-    const { registry, store, attempts } = joining({ state: "no-access", ...at });
+  test("without access it saves nothing", async () => {
+    const { registry, store } = joining({ state: "no-access", ...at });
     expect(await registry.join(kiln, "try")).toEqual({ state: "no-access" });
     expect(store.read().data.machines).toEqual([]);
-    expect(await registry.join(kiln, "password")).toMatchObject({ state: "joined" });
-    expect(store.read().data.machines).toMatchObject([{ hostKeys: kiln.hostKeys }]);
-    expect(attempts).toEqual(["person"]);
+  });
+
+  test("by hand it keeps the keys to expect until the computer answered", async () => {
+    const t = joining(access(false), {});
+    const saved = t.registry.save({ ...at, connectAtStart: true, expectedKeys: kiln.hostKeys });
+    if (!saved.ok) throw new Error(saved.message);
+    const entry = () => t.store.read().data.machines[0];
+    expect(entry()).toMatchObject({ expectedKeys: kiln.hostKeys });
+    expect(entry()).not.toHaveProperty("hostKeys");
+    expect(t.attempts).toEqual(["person"]);
+    t.registry.save({ id: saved.id, ...at, connectAtStart: false });
+    expect(entry()).toMatchObject({ expectedKeys: kiln.hostKeys });
+    await connected(t, saved.id);
+    const data = { name: "Kiln", serverId: kiln.id };
+    const entities = [{ kind: "machine" as const, id: "m", seq: 1, data }];
+    t.last(saved.id).send({
+      type: "event",
+      name: "directory.changed",
+      data: { epoch: "e1", previous: 0, seq: 1, entities },
+    });
+    expect(entry()).toMatchObject({ serverId: kiln.id });
+    expect(entry()).not.toHaveProperty("expectedKeys");
   });
 
   test.each<Way>([{ state: "other-key" }, { state: "unreachable", message: "No answer." }])(
     "passes on that it is $state",
     async (way) => {
       const { registry, store } = joining(way);
-      for (const how of ["try", "let-in", "password"])
-        expect(await registry.join(kiln, how)).toEqual(way);
+      for (const how of ["try", "let-in"]) expect(await registry.join(kiln, how)).toEqual(way);
       expect(store.read().data.machines).toEqual([]);
     },
   );
 
   test("a connection the person has to the same computer is used as it is", async () => {
     const mine = machine(1, { serverId: kiln.id, connectAtStart: false });
-    const { registry, findWay, attempts } = joining({ state: "unreachable" }, [mine]);
+    const { registry, findWay, attempts } = joining({ state: "unreachable" }, {}, [mine]);
     expect(await registry.join(kiln, "try")).toEqual({ state: "joined", id: mine.id });
     expect(findWay).not.toHaveBeenCalled();
     expect(attempts).toHaveLength(1);
@@ -1379,7 +1443,7 @@ describe("joining a computer of the list", () => {
     for (const [listed, how] of [
       [{ ...kiln, user: "-oProxyCommand=x" }, "try"],
       [{ ...kiln, hostKeys: [{ type: "x", encoded: "a b" }] }, "try"],
-      [kiln, "trust"],
+      [kiln, "password"],
       [null, "try"],
     ])
       expect(await registry.join(listed, how)).toMatchObject({ state: "failed" });

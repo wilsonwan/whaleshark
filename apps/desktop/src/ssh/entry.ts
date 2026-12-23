@@ -27,6 +27,11 @@ export interface MachineEntry {
   hostKeys?: HostKey[];
   /** Signs in with the app's own key, and without the person's SSH configuration. */
   ownKey?: true;
+  /**
+   * The host keys the list gave for a computer the person signs in to by hand. Until it answered
+   * once, a computer that shows another key is refused.
+   */
+  expectedKeys?: HostKey[];
 }
 
 export const maxEntries = 32;
@@ -108,6 +113,7 @@ export function checkEntry(
     serverId,
     hostKeys,
     ownKey,
+    expectedKeys,
   } = given;
   if (typeof host !== "string" || host === "") {
     return { ok: false, field: "host", message: messages.hostEmpty };
@@ -165,6 +171,10 @@ export function checkEntry(
     return { ok: false, message: messages.notAnEntry };
   }
 
+  const expected =
+    expectedKeys === undefined ? undefined : pinnedKeysSchema.safeParse(expectedKeys);
+  if (expected?.success === false) return { ok: false, message: messages.notAnEntry };
+
   const entry: MachineEntry = {
     id: id === undefined ? makeId() : (id as string),
     name,
@@ -178,6 +188,7 @@ export function checkEntry(
   if (isServerId(serverId)) entry.serverId = serverId;
   if (pins) entry.hostKeys = pins.data;
   if (ownKey) entry.ownKey = true;
+  if (expected) entry.expectedKeys = expected.data;
   return { ok: true, entry };
 }
 

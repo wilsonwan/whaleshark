@@ -11,25 +11,61 @@ import {
 } from "node:fs";
 import { linux, type Platform } from "../platform";
 import { join } from "node:path";
+import { pinnedKeysSchema, type HostKey } from "@whaleshark/protocol";
 import { checkEntry, isServerId, maxEntries, type MachineEntry } from "./entry";
 
 export const storeFileName = "machines.json";
 export const maxStoreBytes = 512 * 1024;
-const maxLetIn = 256;
+const maxKnown = 64;
 export const storeProblemMessage = "The saved connections could not be read.";
+
+/** What this app knows about a computer from connections of its own, also after they were removed. */
+export interface KnownComputer {
+  /** The id of its server. */
+  id: string;
+  /** Its server let the app's own key in. */
+  letIn?: true;
+  /** The only host keys accepted for it. */
+  hostKeys?: HostKey[];
+  /** Where a connection made by hand led to it. `known_hosts` has its keys. */
+  at?: { host: string; port?: number };
+}
 
 export interface StoreData {
   machines: MachineEntry[];
   chosen?: string;
   /** The id the server of this computer told. */
   localServerId?: string;
-  /** The ids of the servers that let the app's own key in. */
-  letIn?: string[];
+  known?: KnownComputer[];
 }
 
 export interface StoreRead {
   data: StoreData;
   problem: boolean;
+}
+
+function readKnown(value: unknown, platform: Platform): KnownComputer | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { id, letIn, hostKeys, at } = value as Record<string, unknown>;
+  if (!isServerId(id)) return undefined;
+  const pins = pinnedKeysSchema.safeParse(hostKeys);
+  const place = checkEntry(
+    { ...(at as object | undefined), name: id, connectAtStart: false },
+    [],
+    undefined,
+    platform,
+  );
+  return {
+    id,
+    ...(letIn === true && { letIn }),
+    ...(pins.success && { hostKeys: pins.data }),
+    ...(place.ok && {
+      at: {
+        host: place.entry.host,
+        ...(place.entry.port !== undefined && { port: place.entry.port }),
+      },
+    }),
+  };
 }
 
 export function parseStore(text: string, platform: Platform = linux): StoreData | undefined {
@@ -44,7 +80,7 @@ export function parseStore(text: string, platform: Platform = linux): StoreData 
     machines,
     "chosen-machine": chosen,
     "local-server": localServerId,
-    "let-in": letIn,
+    known,
   } = value as Record<string, unknown>;
   if (!Array.isArray(machines) || machines.length > maxEntries) return undefined;
   if (chosen !== undefined && typeof chosen !== "string") return undefined;
@@ -65,7 +101,9 @@ export function parseStore(text: string, platform: Platform = linux): StoreData 
     machines: accepted,
     ...(chosen !== undefined && { chosen }),
     ...(isServerId(localServerId) && { localServerId }),
-    ...(Array.isArray(letIn) && { letIn: letIn.filter(isServerId).slice(-maxLetIn) }),
+    ...(Array.isArray(known) && {
+      known: known.flatMap((one) => readKnown(one, platform) ?? []).slice(-maxKnown),
+    }),
   };
 }
 
@@ -73,7 +111,7 @@ export function serializeStore(data: StoreData): string {
   const body: Record<string, unknown> = { machines: data.machines };
   if (data.chosen !== undefined) body["chosen-machine"] = data.chosen;
   if (data.localServerId !== undefined) body["local-server"] = data.localServerId;
-  if (data.letIn?.length) body["let-in"] = data.letIn.slice(-maxLetIn);
+  if (data.known?.length) body.known = data.known.slice(-maxKnown);
   return JSON.stringify(body) + "\n";
 }
 

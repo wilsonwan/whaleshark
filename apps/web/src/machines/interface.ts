@@ -3,6 +3,7 @@ import {
   isMachineIcon,
   methods as protocol,
   serverIdSchema,
+  type HostKey,
   type ListedComputer,
   type MachineIcon,
   type Params,
@@ -38,7 +39,7 @@ export interface MachineSummary {
   port?: number;
   identityFile?: string;
   connectAtStart?: boolean;
-  /** It came from the list of the person's computers, and accepts only the host keys from there. */
+  /** It came from the list of the person's computers, and accepts only the host keys it is pinned to. */
   listed?: true;
 }
 
@@ -50,6 +51,8 @@ export interface MachineEntryInput {
   port?: number;
   identityFile?: string;
   connectAtStart: boolean;
+  /** For a computer of the list. One that shows another host key is refused. Older apps ignore it. */
+  expectedKeys?: HostKey[];
 }
 
 export const entryFields = ["host", "user", "port", "identityFile"] as const;
@@ -92,15 +95,16 @@ export interface DesktopMachines {
 }
 
 /**
- * `try`: with the keys there are. `let-in`: with the app's own key, which the computer just let in.
- * `password`: the person signs in by hand.
+ * `try`: only where this app knows a host key of the computer already. `let-in`: the person compared
+ * the number of a request, and the other device let this app's own key in and confirmed the host keys.
  */
-export type JoinWay = "try" | "let-in" | "password";
+export type JoinWay = "try" | "let-in";
 
 export type JoinResult =
   | { state: "joined"; id: string }
-  /** `other-key`: another computer answered at its addresses. */
+  /** Also when this app does not know the computer yet. Then it connected to nothing. */
   | { state: "no-access" }
+  /** Another computer answered at its addresses. */
   | { state: "other-key" }
   | { state: "unreachable"; message?: string }
   | { state: "failed"; message: string };

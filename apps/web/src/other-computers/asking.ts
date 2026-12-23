@@ -5,7 +5,7 @@ import {
   type AccessOpening,
   type ListedComputer,
 } from "@whaleshark/protocol";
-import type { DesktopMachines, JoinResult } from "../machines";
+import type { DesktopMachines, JoinResult, JoinWay } from "../machines";
 import type { AskedEvent, Link, Links } from "./links";
 
 /** Why a computer could not be connected. */
@@ -54,8 +54,6 @@ export type ConnectState = ConnectStep & {
 export interface Connecting {
   state(this: void): ConnectState;
   subscribe(this: void, listener: () => void): () => void;
-  /** Gives up asking, and lets the person sign in by hand to the one computer. */
-  usePassword(): Promise<void>;
   close(this: void): void;
 }
 
@@ -66,8 +64,8 @@ export interface AskingOptions {
 }
 
 /**
- * Connects to computers of the list: with the keys this device has, and where those do not get in,
- * by asking the devices that are connected there.
+ * Connects to computers of the list: at once to one that this device knows and gets in at, and to any
+ * other by asking the devices that are connected there, so that the person compares a number first.
  */
 export function connectTo(
   computers: readonly ListedComputer[],
@@ -91,7 +89,7 @@ export function connectTo(
     for (const listener of listeners) listener();
   }
 
-  async function join(among: readonly ListedComputer[], way: "try" | "let-in" | "password") {
+  async function join(among: readonly ListedComputer[], way: JoinWay) {
     const results = await Promise.all(
       among.map(async (computer) => ({
         computer,
@@ -258,11 +256,6 @@ export function connectTo(
       return () => {
         listeners.delete(listener);
       };
-    },
-    async usePassword() {
-      request?.stop();
-      show({ step: "connecting" }, { problems: [] });
-      end(await join(computers, "password"));
     },
     close() {
       if (isClosed) return;

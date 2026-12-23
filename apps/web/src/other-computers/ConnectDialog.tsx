@@ -24,9 +24,12 @@ const endings: Record<Exclude<Ending, "connected" | "problems">, string> = {
 /** Connects to computers of the list, and asks for access where this device has none. */
 export function ConnectDialog({
   computers,
+  onPassword,
   onClose,
 }: {
   computers: readonly ListedComputer[];
+  /** The person wants to sign in by hand to the one computer. */
+  onPassword: (computer: ListedComputer) => void;
   onClose: () => void;
 }) {
   const others = useOtherComputers();
@@ -51,6 +54,7 @@ export function ConnectDialog({
         setConnecting(undefined);
         setAttempt({ computers: left });
       }}
+      onPassword={onPassword}
       onClose={onClose}
     />
   );
@@ -60,11 +64,13 @@ function Steps({
   connecting,
   computers,
   onAgain,
+  onPassword,
   onClose,
 }: {
   connecting: Connecting;
   computers: readonly ListedComputer[];
   onAgain: (computers: readonly ListedComputer[]) => void;
+  onPassword: (computer: ListedComputer) => void;
   onClose: () => void;
 }) {
   const state = useSyncExternalStore(connecting.subscribe, connecting.state);
@@ -88,14 +94,7 @@ function Steps({
       footer={
         <>
           {canUsePassword ? (
-            <Button
-              onClick={() => {
-                hasAsked.current = false;
-                void connecting.usePassword();
-              }}
-            >
-              Use the password instead
-            </Button>
+            <Button onClick={() => onPassword(only)}>Use the password instead</Button>
           ) : null}
           {isDone ? (
             <Button variant="primary" onClick={onClose}>
