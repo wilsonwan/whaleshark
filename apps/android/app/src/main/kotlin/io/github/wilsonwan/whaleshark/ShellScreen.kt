@@ -1403,7 +1403,11 @@ internal fun ShellScreen(shell: Shell) {
                 SessionLinks(currentMachine, conversation) { openLink(currentMachine, it) }
             all?.find { it.entry.id == identified }?.let { IdentitySheet(it) { identified = null } }
             for (machine in all.orEmpty()) key(machine.entry.id) {
-                machine.sessions?.let { GitHubSignInDialog(it.gitHub, machine.name) }
+                machine.sessions?.let {
+                    GitHubSignInDialog(it.gitHub, machine.name)
+                    McpKeySheet(it)
+                    McpSignInDialog(it)
+                }
                 machine.sessions?.pictures?.let { store ->
                     store.viewing?.let { key(it) { PictureViewer(store, it) } }
                 }
@@ -1480,7 +1484,7 @@ private fun SettingsPage(
         "appearance" -> AppearancePage(back)
         "new-sessions" -> NewSessionsPage(machine, machines, pick, back)
         "worktrees" -> WorktreesPage(machine, machines, pick, back)
-        "mcp" -> McpPage(machine, machines, pick, back)
+        "mcp" -> McpPage(machine, machines, pick, back, open)
         "about" -> AboutPage(machines, back, open)
         NOTES -> WhatsNewPage(leave)
         REPORT -> ReportPage(machines, leave)
@@ -1524,6 +1528,19 @@ private fun SettingsPage(
                                 onEdited = edited,
                             )
                         "server" -> ServerScreen(machine, dialogs, back)
+                        MCP_ADD -> McpFormPage(machine, machines, null, back, leave)
+                        MCP_IMPORT -> McpImportPage(machine, machines, back, leave, open)
+                        MCP_EDIT ->
+                            McpFormPage(machine, machines, page.substringAfter('/'), back, leave)
+                        MCP_SERVER ->
+                            McpServerPage(
+                                machine,
+                                machines,
+                                page.substringAfter('/'),
+                                back,
+                                leave,
+                                open,
+                            )
                         "help" -> ConnectionHelpPage(machine, back) { connect(machine.entry) }
                         "projects" -> ProjectsScreen(machine, back, leave, choose)
                         "agents" ->

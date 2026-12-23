@@ -12,6 +12,7 @@ import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.saved.Setting
 import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.ScriptedMcp
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
@@ -51,7 +52,14 @@ class SettingsScreenTest : ShellFixture() {
 
     @Test
     fun theListShowsCurrentValuesAndSearchFindsSideSheetPlaces() = runTest {
-        connected(FakeMachine.settings(), FakeMachine.mcp("files" to true, "docs" to false))
+        connected(FakeMachine.settings()) {
+            mcpServers(
+                ScriptedMcp().apply {
+                    has("files")
+                    has("docs", enabled = false)
+                }
+            )
+        }
         tap("side-sheet-open")
         tap("settings-open")
         settle()
@@ -639,21 +647,6 @@ class SettingsScreenTest : ShellFixture() {
         assertFalse(app.phone.fetchBeforeWorktree)
         compose.waitUntil(5000) { stored(Settings.fetchFirst) == JsonPrimitive(false) }
         assertTrue(fake.params("settings.update").isEmpty())
-    }
-
-    @Test
-    fun anMcpServerIsSwitchedOnTheServer() = runTest {
-        val fake =
-            connected(FakeMachine.settings(), FakeMachine.mcp("files" to true, "docs" to false))
-        openSettings("mcp")
-        settle()
-        tag("mcp-m1").assertTextContains("Needs a credential", substring = true).assertIsOff()
-        tap("mcp-m1")
-        settle()
-        val sent = fake.params("mcp.update").single()
-        assertEquals("m1", sent.getValue("id").jsonPrimitive.content)
-        assertTrue(sent.getValue("enabled").jsonPrimitive.boolean)
-        tag("mcp-m1").assertIsOn()
     }
 
     @Test

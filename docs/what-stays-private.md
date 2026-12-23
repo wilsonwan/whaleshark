@@ -37,7 +37,8 @@ your own computers.
 - **GitHub** gets what you publish, and is asked about the pull requests of your projects, if you are
   signed in there.
 - **Git** can contact the place your project comes from, for example before it makes a worktree.
-- **MCP servers and other tools** that you add get what the agent sends them.
+- **[MCP servers](mcp-servers.md) and other tools** that you add get what the agent sends them. Their
+  keys and sign-ins are saved on the computer that uses them.
 
 ## What the apps download
 

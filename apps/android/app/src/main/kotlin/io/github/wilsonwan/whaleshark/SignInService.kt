@@ -4,8 +4,11 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.SystemClock
 import io.github.wilsonwan.whaleshark.connection.MachineConnection
 import io.github.wilsonwan.whaleshark.connection.MachineConnections
+import kotlin.time.AbstractLongTimeSource
+import kotlin.time.DurationUnit
 
 /**
  * Runs while a sign-in waits for what the person does in a browser. Android otherwise freezes a
@@ -28,6 +31,25 @@ class SignInService : Service() {
         return START_NOT_STICKY
     }
 }
+
+/** Counts on while the phone sleeps, as the time that a computer gives a sign-in does. */
+internal object SleepingClock : AbstractLongTimeSource(DurationUnit.MILLISECONDS) {
+    override fun read() = SystemClock.elapsedRealtime()
+}
+
+/**
+ * Closes the browser page that lies over the app. Android allows this to a hidden app only while
+ * its own screen is under that page, and otherwise does nothing.
+ */
+internal fun Context.comeToFront() =
+    startActivity(
+        Intent(this, MainActivity::class.java)
+            .addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            )
+    )
 
 /** Every member is called on the main thread. */
 internal class SignInHold(

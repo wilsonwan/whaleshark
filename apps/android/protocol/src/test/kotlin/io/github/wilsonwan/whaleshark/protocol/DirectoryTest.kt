@@ -599,8 +599,15 @@ class DirectoryTest {
                 .servers
         assertEquals(
             listOf(
-                McpServer("a", "files", true, McpStatus.OK, false, "npx"),
-                McpServer("b", "docs", false, null, true, "https://example.com/mcp"),
+                McpServer("a", "files", true, McpStatus.OK, McpTransport.Program("npx"), 1),
+                McpServer(
+                    "b",
+                    "docs",
+                    false,
+                    null,
+                    McpTransport.Remote("https://example.com/mcp"),
+                    1,
+                ),
             ),
             servers,
         )

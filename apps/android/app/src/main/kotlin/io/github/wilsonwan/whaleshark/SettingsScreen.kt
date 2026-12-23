@@ -162,7 +162,10 @@ internal fun SettingsScreen(
             },
     ) {
         val shown = settingsMatches(query.orEmpty())
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 12.dp)) {
+        LazyColumn(
+            Modifier.weight(1f).testTag("settings-list"),
+            contentPadding = PaddingValues(vertical = 12.dp),
+        ) {
             if (shown.isEmpty())
                 item(key = "none", contentType = "none") {
                     Quiet(LineIcons.search, "No settings match.")

@@ -162,7 +162,8 @@ sealed interface EntityData {
     }
 
     /** The machine's MCP servers, in the server's order. */
-    data class Mcp(val servers: List<McpServer>) : EntityData {
+    data class Mcp(val servers: List<McpServer>, val switches: List<McpSwitch> = emptyList()) :
+        EntityData {
         override val kind: String
             get() = "mcp"
     }
@@ -322,7 +323,7 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                         },
                 )
             },
-        "mcp" to { data -> EntityData.Mcp(data.list("servers", read = ::readMcpServer)) },
+        "mcp" to ::readMcp,
     )
 
 internal fun readProject(data: Fields) =

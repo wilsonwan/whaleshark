@@ -58,6 +58,8 @@ data class Agent(
     val signInUnknown: Boolean = false,
     /** Whether one of its running subagents can be stopped alone. */
     val stopSubagent: Boolean = false,
+    /** Whether it can use the computer's MCP servers, or null when an older server does not say. */
+    val mcpServers: Boolean? = null,
 )
 
 data class StartedSession(val id: String, val data: EntityData.Session)
@@ -107,6 +109,7 @@ private fun readAgent(f: Fields): Agent {
         f.optional("tools") { _, _ -> f.boolean("tools") },
         state == AgentState.READY.wire && f.json["signInUnknown"] == JsonPrimitive(true),
         offers("stopSubagent"),
+        caps?.optional("relayedServers", ::readBoolean),
     )
 }
 
@@ -157,7 +160,6 @@ object SessionMethods {
         }
     val updateSettings = SessionMethod("settings.update") { Unit }
     val followSettings = SessionMethod("settings.follow") { Unit }
-    val updateMcpServer = SessionMethod("mcp.update") { Unit }
     val setTrust = SessionMethod("projects.setTrust") { Unit }
     val setProjectSecret = SessionMethod("projects.setSecret") { Unit }
     val projectIcon = SessionMethod("projects.icon", ::readProjectIcon)
@@ -320,7 +322,7 @@ object SessionMethods {
                 setTitleKey,
                 removeTitleKey,
                 checkTitleApi,
-                updateMcpServer,
+                *McpMethods.all.toTypedArray(),
                 projectIcon,
                 projectRemoval,
                 removeProject,

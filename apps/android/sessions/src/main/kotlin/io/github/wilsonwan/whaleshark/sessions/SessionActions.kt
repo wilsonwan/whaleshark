@@ -14,6 +14,7 @@ import io.github.wilsonwan.whaleshark.protocol.ForgeRepository
 import io.github.wilsonwan.whaleshark.protocol.ForgeWrites
 import io.github.wilsonwan.whaleshark.protocol.GitSide
 import io.github.wilsonwan.whaleshark.protocol.ImageSource
+import io.github.wilsonwan.whaleshark.protocol.McpMethods
 import io.github.wilsonwan.whaleshark.protocol.ModelsRefresh
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Project
@@ -33,7 +34,6 @@ import io.github.wilsonwan.whaleshark.protocol.archivedSessions
 import io.github.wilsonwan.whaleshark.protocol.changeSettings as settingsCall
 import io.github.wilsonwan.whaleshark.protocol.checkTitleApi
 import io.github.wilsonwan.whaleshark.protocol.compactSession
-import io.github.wilsonwan.whaleshark.protocol.enableMcpServer
 import io.github.wilsonwan.whaleshark.protocol.fetchTimeline
 import io.github.wilsonwan.whaleshark.protocol.findFiles
 import io.github.wilsonwan.whaleshark.protocol.getPullRequest
@@ -88,6 +88,8 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -137,6 +139,19 @@ class SessionActions(
                 ) {
                     client.call(call, writeOn = connection)
                 } ?: Failure("The forge request timed out.")
+        }
+
+    /** Waits up to [timeout] for the answer. After that it is not known what the server did. */
+    suspend fun <T> mcp(
+        connection: Connected,
+        call: SessionCall<T>,
+        timeout: Duration = 45.seconds,
+    ): SessionResult<T> =
+        withContext(dispatcher) {
+            require(call.method in McpMethods.all)
+            kotlinx.coroutines.withTimeoutOrNull(timeout) {
+                client.call(call, writeOn = connection)
+            } ?: Failure("The server did not answer in time.", replyLost = true)
         }
 
     suspend fun <T> schedules(connection: Connected, call: SessionCall<T>) =
@@ -575,9 +590,6 @@ class SessionActions(
         suspend fun changeSettings(change: SettingsChange) = send(settingsCall(change))
 
         suspend fun <T> send(call: SessionCall<T>) = client.call(call, writeOn = connection)
-
-        suspend fun enableMcp(id: String, enabled: Boolean) =
-            client.call(enableMcpServer(id, enabled), writeOn = connection)
 
         suspend fun rename(session: String, title: String) =
             client.call(renameSession(session, title), writeOn = connection)

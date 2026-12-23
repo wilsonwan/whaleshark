@@ -20,6 +20,14 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+
     <application
         android:name=".WhalesharkApp"
         android:allowBackup="false"
@@ -113,7 +121,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Keeps the SSH connection to the user's own computer open while the user enters a one-time code for it in a browser." />
+                android:value="Keeps the SSH connection to the user's own computer open while the user signs in for it in a browser." />
         </service>
     </application>
 

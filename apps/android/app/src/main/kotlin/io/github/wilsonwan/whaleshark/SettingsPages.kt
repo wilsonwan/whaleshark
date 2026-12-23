@@ -139,7 +139,7 @@ internal fun AppearancePage(back: (() -> Unit)?) {
  * can share them, it is for all of them until the person chooses one.
  */
 @Composable
-private fun ServerPage(
+internal fun ServerPage(
     title: String,
     tag: String,
     machine: Machine?,
@@ -147,10 +147,11 @@ private fun ServerPage(
     pick: (String) -> Unit,
     back: (() -> Unit)?,
     forAll: Boolean = false,
+    actions: List<HeaderAction> = emptyList(),
     content: @Composable ColumnScope.(SettingsTargets) -> Unit,
 ) {
     var one by rememberSaveable { mutableStateOf(!forAll) }
-    Page(title, back, Modifier.testTag(tag)) {
+    Page(title, back, Modifier.testTag(tag), actions = actions) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             val several = machines.size > 1
             val connected = connectedTargets(machines)
@@ -716,59 +717,6 @@ private fun IdleDaysSheet(days: Int, close: () -> Unit, save: (Int) -> Unit) {
             Action("Save", "idle-days-save", enabled = value != null, look = Look.FILLED) {
                 value?.let(save)
                 close()
-            }
-        }
-    }
-}
-
-private val mcpStatus =
-    mapOf(
-        McpStatus.NEEDS_SECRET to "Needs a credential",
-        McpStatus.NEEDS_SIGN_IN to "Needs sign-in",
-    )
-
-@Composable
-internal fun McpPage(
-    machine: Machine?,
-    machines: List<Machine>,
-    pick: (String) -> Unit,
-    back: (() -> Unit)?,
-) {
-    ServerPage("MCP servers", "mcp", machine, machines, pick, back) { targets ->
-        val sessions = targets.sessions
-        val enabled = targets.enabled
-        val writer = sessions.serverSettings
-        val mcp =
-            sessions.link.directory.snapshot
-                .collectAsState()
-                .value
-                .entities[EntityKey("mcp", "machine")]
-                ?.data as? EntityData.Mcp
-        when {
-            mcp == null ->
-                Quiet(
-                    LineIcons.wrench,
-                    "Update the server on ${sessions.name} to see its MCP servers.",
-                )
-            mcp.servers.isEmpty() ->
-                Quiet(
-                    LineIcons.wrench,
-                    "No MCP servers on ${sessions.name}. Add them on a computer.",
-                )
-            else -> {
-                Caption(
-                    "Agents on ${sessions.name} can use the servers that are on. A project or an agent can still have its own switch.",
-                    Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                )
-                for (server in mcp.servers) SwitchRow(
-                    server.name,
-                    "mcp-${server.id}",
-                    server.enabled,
-                    listOfNotNull(server.target, mcpStatus[server.status]).joinToString(" · "),
-                    enabled && server.id !in writer.switching,
-                ) {
-                    writer.enable(server.id, it)
-                }
             }
         }
     }

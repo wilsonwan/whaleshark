@@ -32,6 +32,7 @@ internal class MachineSessions(
     val machineId: String = name,
     val drafts: Drafts = Drafts(),
     val clock: TimeSource = TimeSource.Monotonic,
+    awake: TimeSource = clock,
     private val recentModels: RecentModels = RecentModels(),
     private val keptChoices: KeptChoices = KeptChoices(),
 ) {
@@ -63,7 +64,8 @@ internal class MachineSessions(
                 uploads > 0 ||
                 composer?.conversation != null ||
                 newSession.conversation != null ||
-                gitHub.running
+                gitHub.running ||
+                mcp.signIn.running
 
     /** The engine the person chose for dictation on this connection. */
     var dictationEngine: () -> String = { LOCAL_ENGINE }
@@ -95,6 +97,7 @@ internal class MachineSessions(
     val setups = AgentSetups(this)
     val gitHub = GitHubSignIn(this)
     val clones = MachineClones(this)
+    val mcp = McpBook(this, awake)
     val projects = MachineProjects(this)
     val models = ModelLists(this)
     val stars = ServerStars(this)
