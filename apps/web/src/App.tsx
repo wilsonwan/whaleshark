@@ -14,6 +14,7 @@ import { TerminalProvider, type TerminalSource } from "./terminals";
 import { CSPProvider } from "@base-ui/react/csp-provider";
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore, useState } from "react";
 import { useGlobalShortcuts } from "./commands/keyboard";
+import { forgetBoxes, useFinishBeforeClosing } from "./composer";
 import { dropMissingDrafts, followDrafts, machineOf } from "./composer/drafts";
 import { SetupProvider } from "./connection";
 import { startupDesktop, type Desktop } from "./desktop/desktop";
@@ -195,6 +196,8 @@ function AppContent({
   useEffect(() => () => readAloud.player.stop(), [readAloud]);
   useEffect(() => keepConversations(source), [source]);
   useEffect(followDrafts, []);
+  useEffect(() => forgetBoxes, []);
+  useFinishBeforeClosing(desktop.window);
   const part = desktop.server ? desktop.machines : undefined;
   const machines = useMemo(
     () => workspace?.store ?? (part ? createMachinesStore(part) : null),

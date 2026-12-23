@@ -13,7 +13,10 @@ should be and what must stay as it is.
   computer is not connected, and press **Send** when it is back.
 - Type `@` to name a file, or `/` for a command of the agent.
 - Press **+**, then **Attach files or images** to add a picture or a file.
-- Press **Dictate** to speak instead of type. The first time, you download a speech model.
+- Press **Dictate** to speak instead of type. The first time, you download a speech model. On the
+  desktop you can open another page while you speak. A bar at the top shows that Whaleshark listens and
+  which session it writes to. Press **Go back** to see the text, or **Stop** when you are done. The text
+  waits in its box until you send it.
 - Press **+**, then **Voice conversation** to talk and hear the answers.
 
 ## Answer the agent

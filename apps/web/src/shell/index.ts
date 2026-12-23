@@ -1,3 +1,10 @@
 export { PageHeader } from "./PageHeader";
+export {
+  closeOverlaysTo,
+  getOverlays,
+  openAddProject,
+  overlayOpen,
+  subscribeOverlays,
+} from "./overlays";
 export { showToolsTab } from "./tools-tab";
-export { openAddProject } from "./overlays";
+export { setToolsWide } from "./tools-wide";

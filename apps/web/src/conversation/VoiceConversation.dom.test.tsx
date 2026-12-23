@@ -212,6 +212,25 @@ test("a conversation sends what is said, takes the timeline to its end, reads th
   expect(document.activeElement).toBe(screen.getByLabelText("Message"));
 });
 
+test("a conversation starts once the dictation still going elsewhere has its last words", async () => {
+  const { source, start, tick } = await setup();
+  act(() => source.put({ sessions: [session("b")] }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
+  });
+  await openSession("b");
+  const item = await conversationItem();
+  await act(async () => {
+    fireEvent.click(item);
+  });
+  expect(screen.queryByRole("region", { name: "Voice conversation" })).toBeNull();
+  await tick();
+  await waitFor(() => expect(phase()).toBe("listening"));
+  expect(start).toHaveBeenCalledTimes(2);
+  await openSession("a");
+  expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("Run the tests");
+});
+
 test("leaving the session ends the conversation and closes the microphone", async () => {
   const { stop, user } = await setup();
   await user.click(await conversationItem());

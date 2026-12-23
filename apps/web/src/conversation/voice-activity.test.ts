@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 import { chunks, hush, joined, voice } from "../test/sound";
-import { createVoiceActivity, meterLevel, rms, type VoiceEvent } from "./voice-activity";
+import { meterLevel } from "../dictation";
+import { createVoiceActivity, rms, type VoiceEvent } from "./voice-activity";
 
 const options = { pauseMs: 800, startMs: 160, strictStartMs: 400 };
 

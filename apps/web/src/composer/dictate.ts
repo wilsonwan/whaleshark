@@ -13,6 +13,8 @@ import type { DictationSource, WordList } from "../dictation/source";
 import { type SessionSource, splitId } from "../sessions";
 import { moveSpans, spanLimit, type Span } from "./spans";
 import type { Draft, Insertion } from "./drafts";
+import { usedHere } from "../dictation";
+import { startInBox } from "./ongoing";
 
 interface Active {
   kind: "listening" | "transcribing";
@@ -22,6 +24,8 @@ interface Active {
   machine: string;
   source: DictationSource;
   since: number;
+  /** Whether it hears a recording made before, not the microphone. */
+  replay?: boolean;
   notice?: string;
   preview?: { committed: string; tentative: string };
   send?: { agent: string; run: () => void };
@@ -208,7 +212,7 @@ export function dictate(
   }
   const local = chosen?.name ?? "Local model";
   const label = provider === "local" ? local : `${providerNames[provider]} (cloud)`;
-  if (status.state.dictating) return error(draft, busyMessage(machine));
+  if (status.state.dictating && !usedHere(source)) return error(draft, busyMessage(machine));
   const session = newSession ?? sessions.getState()?.sessions.find((item) => item.id === id);
   if (!session) return;
   const finished = begin("dictation");
@@ -225,6 +229,7 @@ export function dictate(
     scroll: field.scrollTop,
   };
   let separator = "";
+  let nextPiece = 0;
   let expected = text;
   let changedDuringSend = false;
   const unsubscribe = sessions.subscribe((change) => {
@@ -235,7 +240,7 @@ export function dictate(
       change.removedSessions.includes(id) ||
       change.sessions.some((s) => s.id === id && s.archivedAt !== null)
     )
-      recording.cancel();
+      changedDuringSend = true;
   });
 
   function update(change: Partial<Active>) {
@@ -262,10 +267,64 @@ export function dictate(
     return insertion;
   }
 
+  const write = (number: number, textPiece: string, revised: boolean) => {
+    if (detached.has(number)) return;
+    const previous = pieces.get(number);
+    if (revised ? !previous || previous.revised : previous) return;
+    const current = draft.read();
+    if (current.text !== expected) {
+      if (revised) return;
+      const at = current.text.length;
+      insertion = {
+        original: current.text,
+        originalSpans: current.spans,
+        start: at,
+        end: at,
+        caret: at,
+        scroll: insertion.scroll,
+      };
+      separator = "";
+      for (const piece of pieces.keys()) detached.add(piece);
+      pieces.clear();
+    }
+    nextPiece = Math.max(nextPiece, number + 1);
+    pieces.set(number, { text: textPiece.replace(/\p{Cc}/gu, " "), revised });
+    let before = insertion.original.slice(0, insertion.start) + separator;
+    const after = insertion.original.slice(insertion.end);
+    const space = after && !/^[\s\p{P}]/u.test(after) ? " " : "";
+    const inserted: Span[] = [];
+    for (const { text: piece } of pieces.values()) {
+      if (before && !/\s$/u.test(before) && !/^[\s\p{P}]/u.test(piece)) before += " ";
+      const start = before.length;
+      before += piece;
+      inserted.push({ start, end: before.length, original: piece });
+    }
+    insertion = { ...insertion, caret: before.length };
+    expected = before + space + after;
+    const moved = moveSpans(
+      insertion.originalSpans,
+      insertion.start,
+      insertion.end,
+      before.length + space.length - insertion.start,
+      false,
+    );
+    draft.update({ text: expected, insertion, spans: [...moved, ...inserted].slice(-spanLimit) });
+    if (!revised) update({ preview: undefined });
+  };
+
   const projectId = project && (sessions.forMachine ? splitId(project)!.id : project);
   const engine = target.engine && { engine: target.engine };
+  const ongoing = startInBox({
+    draft,
+    sessions,
+    session: id,
+    dictation: source,
+    finish: () => recording.finish(),
+  });
   const recording = record(source, {
     machine,
+    ...(ongoing.ready && { ready: ongoing.ready }),
+    ...(!replay && { sound: ongoing.sound }),
     ...(replay && { microphone: replay.microphone }),
     params:
       elsewhere && projectId && engine
@@ -290,65 +349,28 @@ export function dictate(
     notice: (text) => update({ model: local, notice: text && dictationMessage(text) }),
     preview: (committed, tentative) =>
       update({ preview: committed || tentative ? { committed, tentative } : undefined }),
-    text: (number, textPiece, revised) => {
-      if (detached.has(number)) return;
-      const previous = pieces.get(number);
-      if (revised ? !previous || previous.revised : previous) return;
-      const current = draft.read();
-      if (current.text !== expected) {
-        if (revised) return;
-        const at = current.text.length;
-        insertion = {
-          original: current.text,
-          originalSpans: current.spans,
-          start: at,
-          end: at,
-          caret: at,
-          scroll: insertion.scroll,
-        };
-        separator = "";
-        for (const piece of pieces.keys()) detached.add(piece);
-        pieces.clear();
-      }
-      pieces.set(number, { text: textPiece.replace(/\p{Cc}/gu, " "), revised });
-      let before = insertion.original.slice(0, insertion.start) + separator;
-      const after = insertion.original.slice(insertion.end);
-      const space = after && !/^[\s\p{P}]/u.test(after) ? " " : "";
-      const inserted: Span[] = [];
-      for (const { text: piece } of pieces.values()) {
-        if (before && !/\s$/u.test(before) && !/^[\s\p{P}]/u.test(piece)) before += " ";
-        const start = before.length;
-        before += piece;
-        inserted.push({ start, end: before.length, original: piece });
-      }
-      insertion = { ...insertion, caret: before.length };
-      expected = before + space + after;
-      const moved = moveSpans(
-        insertion.originalSpans,
-        insertion.start,
-        insertion.end,
-        before.length + space.length - insertion.start,
-        false,
-      );
-      draft.update({ text: expected, insertion, spans: [...moved, ...inserted].slice(-spanLimit) });
-      if (!revised) update({ preview: undefined });
-    },
+    text: write,
     transcribing: () => update({ kind: "transcribing" }),
     missing: (message) => {
       finished();
       unsubscribe();
       const latest = source.state();
-      if (latest.status === "unavailable") return error(draft, unavailableLines[latest.reason]);
-      if (provider !== "local") return error(draft, message);
-      const selected = latest.state.models.find((m) => m.id === latest.state.model);
-      if (!selected) return error(draft, unavailableLines.unreadable);
-      offerDownload(draft, source, selected, machine, true);
+      const selected =
+        latest.status === "available" &&
+        latest.state.models.find((m) => m.id === latest.state.model);
+      if (latest.status === "unavailable") error(draft, unavailableLines[latest.reason]);
+      else if (provider !== "local") error(draft, message);
+      else if (!selected) error(draft, unavailableLines.unreadable);
+      else offerDownload(draft, source, selected, machine, true);
+      ongoing.end();
     },
     ended: (reason, message, code, cleanUp) => {
       finished();
       unsubscribe();
-      const send = activeRecording(draft)?.send;
-      if (reason === "error")
+      const { send, preview } = activeRecording(draft) ?? {};
+      if (reason === "error") {
+        const heard = preview && (preview.committed + preview.tentative).trim();
+        if (heard) write(nextPiece, heard, false);
         draft.update({
           dictation: {
             kind: "error",
@@ -357,7 +379,7 @@ export function dictate(
             cleanUp: cleanUp && dictationMessage(cleanUp),
           },
         });
-      else {
+      } else {
         if (cleanUp) error(draft, cleanUp);
         else draft.update({ dictation: undefined });
         if (reason === "finished") replay?.transcribed();
@@ -369,6 +391,7 @@ export function dictate(
         )
           send.run();
       }
+      ongoing.end();
     },
   });
   draft.update({
@@ -380,6 +403,7 @@ export function dictate(
       source,
       model: label,
       since: Date.now(),
+      ...(replay && { replay: true }),
     },
   });
 }
