@@ -5,13 +5,14 @@ import { forgetConversation } from "../conversation";
 import { resetComposerFocus } from "../composer/focus";
 import { forgetAllProjectsAnswers } from "../forge/AllList";
 import { resetShowOnly } from "../sidebar-filter";
-import { resetSavedSettings } from "../saved-settings";
+import { leaveAllComputers, resetSavedSettings } from "../saved-settings";
 import { resetToolTabs } from "../shell/tool-tabs";
 import { setToolsWide } from "../shell/tools-wide";
 
 afterEach(() => {
   cleanup();
   resetDrafts();
+  leaveAllComputers();
   localStorage.clear();
   resetSavedSettings();
   resetShowOnly();

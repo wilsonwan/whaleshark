@@ -1,0 +1,235 @@
+import type { SavedSetting, SettingStamp } from "@whaleshark/protocol";
+import { act, render, renderHook, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { connectedState, fakeServer, result } from "../test/server";
+import {
+  followSettings,
+  JoinedNotice,
+  readSavedSetting,
+  renameComputer,
+  useInStep,
+  writeSavedSetting,
+} from ".";
+import { quietMs } from "./sync";
+
+const kiln = "kiln";
+const now = Date.UTC(2026, 0, 2, 12);
+const features = ["saved-settings"];
+
+beforeEach(() => {
+  vi.useFakeTimers({ now, shouldAdvanceTime: true });
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const stamp = (at: number): SettingStamp => ({ at, count: 0, by: "aaaaaaaaaaaa-bbbbbbbb" });
+const setting = (name: string, value: unknown, at = now - 1000): SavedSetting => ({
+  name,
+  value,
+  stamp: stamp(at),
+});
+const stored = (name: string): unknown =>
+  JSON.parse(localStorage.getItem(`whaleshark.setting.${name}`) ?? "null");
+const settle = () => act(() => vi.advanceTimersByTimeAsync(0));
+const quiet = () => act(() => vi.advanceTimersByTimeAsync(quietMs));
+
+/** Connects this app to a computer that keeps the settings given. */
+async function connect(settings: SavedSetting[], computer = kiln) {
+  const fake = fakeServer(connectedState(1, "0.0.0", features));
+  const leave = followSettings(computer, fake.server);
+  await settle();
+  fake.replyTo("savedSettings.subscribe", result({ settings }));
+  await settle();
+  return { ...fake, leave };
+}
+type Fake = Awaited<ReturnType<typeof connect>>;
+
+const sent = ({ requests }: Fake) =>
+  requests
+    .filter(({ method }) => method === "savedSettings.put")
+    .map(({ params }) =>
+      (params as { settings: SavedSetting[] }).settings.map(({ name, value }) => [name, value]),
+    );
+const told = () => screen.queryByRole("region", { name: "Your settings" });
+
+test("many steps of one setting go out as one message with the last", async () => {
+  const server = await connect([]);
+  for (const speed of [1.1, 1.2, 1.3, 1.4]) {
+    writeSavedSetting("readAloud.speed", speed);
+    await act(() => vi.advanceTimersByTimeAsync(quietMs / 2));
+  }
+  expect(sent(server)).toEqual([]);
+  await quiet();
+  expect(sent(server)).toEqual([[["readAloud.speed", 1.4]]]);
+});
+
+test("nothing is sent while nothing changes", async () => {
+  const server = await connect([setting("theme", "dark")]);
+  await act(() => vi.advanceTimersByTimeAsync(60 * 60 * 1000));
+  expect(server.requests).toEqual([]);
+});
+
+test("a setting of the device has no stamp and is neither sent nor taken", async () => {
+  const server = await connect([setting("interfaceSize", 120)]);
+  expect(readSavedSetting("interfaceSize")).toBe(100);
+  writeSavedSetting("interfaceSize", 110);
+  await quiet();
+  expect(stored("interfaceSize")).toEqual({ value: 110 });
+  expect(sent(server)).toEqual([]);
+});
+
+test("a computer named by an id of this device is not sent until it has one of its own", async () => {
+  const server = await connect([]);
+  writeSavedSetting("dictation.modelComputer", "0123456789ab");
+  writeSavedSetting("dictation.cloud", true, "0123456789ab");
+  await quiet();
+  expect(sent(server)).toEqual([]);
+  renameComputer("0123456789ab", "kiln-server-id");
+  await quiet();
+  expect(new Map(sent(server).flat() as [string, unknown][])).toEqual(
+    new Map<string, unknown>([
+      ["dictation.cloud/kiln-server-id", true],
+      ["dictation.modelComputer", "kiln-server-id"],
+    ]),
+  );
+});
+
+test("a value kept before there were stamps goes out with the lowest one, and a default not at all", async () => {
+  localStorage.setItem("whaleshark.setting.font", '{"value":"inter"}');
+  localStorage.setItem("whaleshark.setting.theme", '{"value":"system"}');
+  const server = await connect([]);
+  expect(sent(server)).toEqual([[["font", "inter"]]]);
+  expect(stored("font")).toMatchObject({ stamp: { at: 0, count: 0 } });
+});
+
+test("a change on another device shows here at once, and a later one here wins", async () => {
+  const server = await connect([]);
+  const { result: seen } = renderHook(() => useInStep(kiln));
+  act(() =>
+    server.emit({
+      kind: "event",
+      connection: 1,
+      name: "savedSettings.changed",
+      data: { settings: [setting("theme", "dark", now + 60_000)] },
+    }),
+  );
+  expect(readSavedSetting("theme")).toBe("dark");
+  act(() => writeSavedSetting("theme", "light"));
+  expect(stored("theme")).toMatchObject({ stamp: { at: now + 60_000, count: 1 } });
+  expect(seen.current.state).toBe("exchanging");
+  await quiet();
+  server.replyTo("savedSettings.put", result({ refused: [] }));
+  await settle();
+  expect(seen.current).toEqual({ state: "in-step" });
+});
+
+test("settings the computer has no room for are counted, and a failed exchange is tried again", async () => {
+  const server = await connect([]);
+  const { result: seen } = renderHook(() => useInStep(kiln));
+  act(() => writeSavedSetting("theme", "dark"));
+  await quiet();
+  server.replyTo("savedSettings.put", result({ refused: [{ name: "theme", reason: "full" }] }));
+  await settle();
+  expect(seen.current).toEqual({ state: "refused", settings: 1 });
+  act(() => writeSavedSetting("theme", "light"));
+  await quiet();
+  server.replyTo("savedSettings.put", { outcome: "failure", reason: "timeout" } as never);
+  await settle();
+  expect(seen.current.state).toBe("failed");
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(server.waiting()).toEqual(["savedSettings.subscribe"]);
+});
+
+test("switching off keeps what the device has and sends and takes nothing more, and on again catches up", async () => {
+  const server = await connect([setting("theme", "dark")]);
+  act(() => writeSavedSetting("sameEverywhere", false));
+  expect(readSavedSetting("theme")).toBe("dark");
+  act(() => {
+    writeSavedSetting("font", "inter");
+    server.emit({
+      kind: "event",
+      connection: 1,
+      name: "savedSettings.changed",
+      data: { settings: [setting("theme", "light", now + 1000)] },
+    });
+  });
+  await quiet();
+  expect(readSavedSetting("theme")).toBe("dark");
+  expect(server.requests).toEqual([]);
+  act(() => writeSavedSetting("sameEverywhere", true));
+  await settle();
+  server.replyTo(
+    "savedSettings.subscribe",
+    result({ settings: [setting("theme", "light", now + 1000)] }),
+  );
+  await settle();
+  expect(readSavedSetting("theme")).toBe("light");
+  expect(sent(server)).toEqual([[["font", "inter"]]]);
+});
+
+test("a change another window made and sent is not sent again by this one", async () => {
+  const server = await connect([]);
+  const theirs = setting("theme", "dark", now);
+  const { name, ...kept } = theirs;
+  act(() => {
+    server.emit({
+      kind: "event",
+      connection: 1,
+      name: "savedSettings.changed",
+      data: { settings: [theirs] },
+    });
+    localStorage.setItem(`whaleshark.setting.${name}`, JSON.stringify(kept));
+    window.dispatchEvent(new StorageEvent("storage", { key: `whaleshark.setting.${name}` }));
+  });
+  await quiet();
+  expect(readSavedSetting("theme")).toBe("dark");
+  expect(sent(server)).toEqual([]);
+});
+
+test("joining tells once that own choices changed, and Undo brings them back and stops sharing", async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  localStorage.setItem("whaleshark.setting.theme", '{"value":"light"}');
+  localStorage.setItem("whaleshark.setting.codeFont", '{"value":"system"}');
+  render(<JoinedNotice />);
+  const server = await connect([
+    setting("theme", "dark"),
+    setting("font", "inter"),
+    setting("codeFont", "geist-mono"),
+  ]);
+  expect(told()).not.toBeNull();
+  act(() => writeSavedSetting("codeFont", "jetbrains-mono"));
+  await quiet();
+  const before = sent(server).length;
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  expect(told()).toBeNull();
+  expect(readSavedSetting("theme")).toBe("light");
+  expect(readSavedSetting("font")).toBe("geist");
+  expect(readSavedSetting("codeFont")).toBe("jetbrains-mono");
+  expect(readSavedSetting("sameEverywhere")).toBe(false);
+  await quiet();
+  expect(sent(server)).toHaveLength(before);
+});
+
+test("joining says nothing when no own choice changed", async () => {
+  localStorage.setItem("whaleshark.setting.font", '{"value":"inter"}');
+  render(<JoinedNotice />);
+  await connect([setting("theme", "dark"), setting("font", "inter")]);
+  expect(readSavedSetting("theme")).toBe("dark");
+  expect(told()).toBeNull();
+});
+
+test("after Got it, neither the next connection nor another computer tells again", async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  localStorage.setItem("whaleshark.setting.theme", '{"value":"light"}');
+  render(<JoinedNotice />);
+  await connect([setting("theme", "dark")]);
+  await user.click(screen.getByRole("button", { name: "Got it" }));
+  expect(told()).toBeNull();
+  expect(readSavedSetting("theme")).toBe("dark");
+  act(() => writeSavedSetting("theme", "light"));
+  await connect([setting("theme", "dark", now + 60_000)], "forge");
+  expect(readSavedSetting("theme")).toBe("dark");
+  expect(told()).toBeNull();
+});

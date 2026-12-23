@@ -75,6 +75,7 @@ private val sharedPlaces =
 /** Settings of the shared list that this app does not have. */
 private val notHere =
     setOf(
+        "sameEverywhere",
         "font",
         "interfaceSize",
         "sidebar.grouping",

@@ -166,6 +166,16 @@ test("the model API methods are not agent tools", async () => {
   expect(await h.update({ titleWriter: "api" })).toEqual(refusal("not_allowed"));
 });
 
+test("the settings that follow a person are out of an agent's reach", async () => {
+  const h = await scene();
+  for (const name of ["savedSettings.subscribe", "savedSettings.put"])
+    expect(await h.call(name, {})).toEqual({ unknownTool: name });
+  for (const name of ["theme", "sameEverywhere", "savedSettings"]) {
+    expect(await h.call("settings_read", { names: [name] })).toEqual(refusal("invalid_input"));
+    expect(await h.update({ [name]: "dark" })).toEqual(refusal("invalid_input"));
+  }
+});
+
 test("unknown names, forged authority and invalid nested values fail without echoing input", async () => {
   const h = await scene();
   const invalid = refusal("invalid_input");

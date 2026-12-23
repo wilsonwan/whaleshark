@@ -37,7 +37,7 @@ import { SegmentedControl } from "../ui/SegmentedControl";
 import { Select, type SelectItem } from "../ui/Select";
 import { Switch } from "../ui/Switch";
 import { CloudVoice } from "./CloudVoice";
-import { ComputerRow } from "./ComputerRow";
+import { ComputerRow, notConnectedHere } from "./ComputerRow";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 
 type MachineRow = ReturnType<typeof useMachines>["machines"][number];
@@ -66,7 +66,7 @@ const kinds = [
 
 interface Places {
   machines: readonly MachineRow[];
-  /** The connection chosen, `sessionComputer`, or null when the one chosen is gone. */
+  /** The connection chosen, `sessionComputer`, or null when this device has none to the one chosen. */
   value: string | null;
   machine: MachineRow | undefined;
   sentence: string;
@@ -96,7 +96,7 @@ function usePlaces({ kind, cloudComputer, modelComputer }: VoiceChoice): Places 
     machines: rows,
     value: machine?.id ?? null,
     machine,
-    sentence: machine ? inSentence(machine.name) : "a computer that is gone",
+    sentence: machine ? inSentence(machine.name) : "a computer that is not connected here",
   };
 }
 
@@ -162,7 +162,9 @@ export function ReadAloudPage() {
           />
         )}
         <p className="px-3.5 py-1.5 text-small text-muted wrap-anywhere">
-          {whereTextGoes(kind, places.sentence, service)}
+          {kind !== "device" && places.value === null
+            ? notConnectedHere
+            : whereTextGoes(kind, places.sentence, service)}
         </p>
       </SettingsGroup>
       <SettingsGroup title="Voice">

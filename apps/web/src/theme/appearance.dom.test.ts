@@ -71,7 +71,7 @@ describe("appearance", () => {
     expect(root.dataset.mode).toBe("dark");
   });
 
-  test("a change reaches the document root, is stored and is announced", () => {
+  test("a change reaches the document root, is stored and is announced, and choosing the same again is no change", () => {
     initAppearance();
     const listener = vi.fn();
     const unsubscribe = subscribeAppearance(listener);
@@ -93,7 +93,7 @@ describe("appearance", () => {
     };
     expect(rootState()).toEqual(changed);
     expect(readSavedSetting("codeFont")).toBe("system");
-    expect(listener).toHaveBeenCalledTimes(7);
+    expect(listener).toHaveBeenCalledTimes(6);
   });
 
   test("an unknown value in a change is ignored", () => {

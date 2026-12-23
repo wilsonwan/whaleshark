@@ -123,10 +123,13 @@ const alerts = ["sound", "quiet", "quiet-away", "off"] as const;
 
 /**
  * Every setting an app keeps for its person, by name. `belongs` tells one that stays on the device
- * from one meant to follow the person to every device, and `perComputer` one that has a value for
+ * from one that follows the person to every device, and `perComputer` one that has a value for
  * each computer. `read` gives the value when this version knows it, and undefined for any other.
  */
 export const savedSettings = {
+  /** Whether this device shares its settings that belong everywhere with the person's others. */
+  sameEverywhere: onDevice(yesNo(true)),
+
   theme: everywhere(oneOf(["system", "light", "dark"], "system")),
   font: everywhere(oneOf(["geist", "inter", "system"], "geist")),
   codeFont: everywhere(oneOf(["match", "geist-mono", "jetbrains-mono", "system"], "match")),

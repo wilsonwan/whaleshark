@@ -156,6 +156,7 @@ import {
   timelineFetchParamsSchema,
   timelineFetchResultSchema,
 } from "./sessions.ts";
+import { savedSettingsEvents, savedSettingsMethods } from "./settings-sync.ts";
 import { settingsUpdateParamsSchema, settingsUpdateResultSchema } from "./settings.ts";
 import { titleEndpointSchema, titleModelSchema } from "./title-api.ts";
 import {
@@ -224,6 +225,7 @@ export const methods = {
   ...projectVariableMethods,
   ...projectRemovalMethods,
   ...favoritesMethods,
+  ...savedSettingsMethods,
   ...readAloudMethods,
   ping: { params: z.object({}), result: z.object({}) },
   ...setupMethods,
@@ -511,6 +513,7 @@ export const events = {
   ...forgeSignInEvents,
   ...cloneEvents,
   ...phoneEvents,
+  ...savedSettingsEvents,
   /** One or more changes to the directory, sent to a connection that subscribed to it. */
   "directory.changed": { data: directoryChangedSchema },
   "notifications.sent": { data: notificationsSentSchema },

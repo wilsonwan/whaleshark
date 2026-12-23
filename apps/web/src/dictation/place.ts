@@ -265,7 +265,11 @@ function reachMachine(
   const chosen = computer !== null;
   const machine = machines.find((row) => row.id === wanted);
   if (!machine)
-    return { ok: false, chosen, message: "The connection chosen for dictation is gone." };
+    return {
+      ok: false,
+      chosen,
+      message: "The computer chosen for dictation is not connected here.",
+    };
   const status = machine.source?.state() ?? unknown;
   if (status.status === "unavailable") {
     if (status.reason === "not-connected")

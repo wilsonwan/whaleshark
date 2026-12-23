@@ -74,12 +74,26 @@ export function GeneralPage() {
       <SettingsGroup title="Sidebar">
         <SidebarEntriesSetting />
       </SettingsGroup>
+      <SettingsGroup title="Your devices">
+        <SameEverywhereSetting />
+      </SettingsGroup>
       <SettingsGroup title="Ask first">
         {(Object.keys(confirmations) as Confirmation[]).map((confirmation) => (
           <ConfirmationSetting key={confirmation} confirmation={confirmation} />
         ))}
       </SettingsGroup>
     </SettingsPageBody>
+  );
+}
+
+function SameEverywhereSetting() {
+  const [on, setOn] = useSavedSetting("sameEverywhere");
+  return (
+    <SettingsRow
+      name="Same settings on all my devices"
+      description="Sizes, the microphone and notifications stay as they are on this device"
+      control={(id) => <Switch aria-labelledby={id} checked={on} onCheckedChange={setOn} />}
+    />
   );
 }
 

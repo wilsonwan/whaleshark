@@ -46,7 +46,16 @@ const modeOptions = shortcutModes.map((mode) => ({ value: mode, label: shortcutM
 export function DictationPage() {
   const own = useDictationSource();
   const places = useSpeechPlaces();
-  const { machine } = places.choice.cloud ? places.cloud : places.model;
+  const { machine, value } = places.choice.cloud ? places.cloud : places.model;
+  if (value === null)
+    return (
+      <SettingsPageBody>
+        <SettingsGroup label="Dictate with">
+          <SpeechRows places={places} />
+        </SettingsGroup>
+        <OptionsGroup />
+      </SettingsPageBody>
+    );
   return (
     <SettingsPageBody>
       <DictationProvider source={machine?.source ?? own}>
