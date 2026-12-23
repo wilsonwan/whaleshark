@@ -8,6 +8,7 @@ import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
@@ -77,6 +78,37 @@ class MachineConnectionsTest {
         phone.settle()
         assertEquals(listOf("Idle", "Idle"), connections.states())
         assertEquals(1L, connections.hiddenCloses(bench.id))
+    }
+
+    @Test
+    fun aKeptLinkStaysOpenWhileHiddenAndClosesOnceItIsReleased() = phoneTest { phone, connections ->
+        connections.update(listOf(bench, attic))
+        connections.appVisible()
+        phone.attachAll(connections)
+        val link = connections.connection(bench)
+        val first = connections.keep(link)
+        val second = connections.keep(link)
+        connections.appHidden()
+        delay(10.minutes)
+        assertEquals(listOf("Connected", "Idle"), connections.states())
+        connections.watch(emptySet())
+        first()
+        first()
+        phone.settle()
+        assertEquals("Connected", connections.states().first())
+        second()
+        phone.settle()
+        phone.nothingIsOpen()
+    }
+
+    @Test
+    fun releasingALinkWhileTheAppShowsLeavesItOpen() = phoneTest { phone, connections ->
+        connections.update(listOf(bench, attic))
+        connections.appVisible()
+        phone.attachAll(connections)
+        connections.keep(connections.connection(bench))()
+        phone.settle()
+        assertEquals(listOf("Connected", "Connected"), connections.states())
     }
 
     @Test

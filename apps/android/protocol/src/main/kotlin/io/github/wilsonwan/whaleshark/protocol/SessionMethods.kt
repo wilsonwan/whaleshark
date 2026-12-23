@@ -249,6 +249,8 @@ object SessionMethods {
                 Forge.log,
                 Forge.logSearch,
                 Forge.startText,
+                Forge.signIn,
+                Forge.signInStop,
                 dictationSubscribe,
                 dictationBegin,
                 dictationAudio,

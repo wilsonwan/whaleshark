@@ -134,6 +134,8 @@ open class WhalesharkApp : Application() {
     internal val answers
         get() = drafts.answers
 
+    private val signInHold by lazy { SignInHold(this) { machines.connections } }
+
     internal open fun createSessions(
         connection: MachineConnection,
         project: MutableStateFlow<String?>,
@@ -148,6 +150,7 @@ open class WhalesharkApp : Application() {
                 recentModels = recentModels,
             )
             .also { sessions ->
+                sessions.gitHub.keepOpen = { signInHold.keep(connection) }
                 sessions.closing = { updates.install?.closing == true }
                 sessions.drawing = { drawing.busy }
                 sessions.fetchFirst = { phone.fetchBeforeWorktree }

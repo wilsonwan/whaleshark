@@ -275,6 +275,12 @@ internal fun LinkedSheet(
                     FailureLine(it.shortenPulls(), "retry-links") { book.refresh(force = true) }
                 }
             }
+        AfterGitHubSignIn(machine.gitHub.succeeded) { book.refresh(force = true) }
+        if (machine.gitHub.offered && links != null && book.signedOut)
+            Notice {
+                Box(Modifier.weight(1f)) { MessageLine(notSignedIn(machine.name)) }
+                GitHubSignInButton(machine.gitHub, "links-sign-in")
+            }
         if (links != null && !online) Notice { MessageLine("Not connected to ${machine.name}.") }
         val pull = remember { PullState() }
         val refresh =

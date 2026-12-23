@@ -28,11 +28,12 @@ internal constructor(
 
     private class Held(val connection: MachineConnection, val job: Job) {
         var watching = false
+        var kept = 0
         var closed = false
         var closes = 0L
 
         fun closeIfReleased() {
-            if (!watching && !closed) {
+            if (!watching && kept == 0 && !closed) {
                 closed = true
                 closes++
                 connection.close()
@@ -46,13 +47,35 @@ internal constructor(
 
     @Synchronized
     fun watch(connections: Set<MachineConnection>) {
-        val expired = !visible && (elapsed?.invoke() ?: 0L) >= deadline
+        val expired = hiddenTooLong()
         for (link in held.values) {
             val previously = link.watching
             link.watching = link.connection in connections
             if (expired && (previously || closing != null)) link.closeIfReleased()
         }
     }
+
+    /**
+     * Keeps [connection] open while the app is hidden, also past the limit, until the returned
+     * function is called.
+     */
+    @Synchronized
+    fun keep(connection: MachineConnection): () -> Unit {
+        val link = held.values.find { it.connection === connection } ?: return {}
+        link.kept++
+        var released = false
+        return {
+            synchronized(this) {
+                if (!released) {
+                    released = true
+                    link.kept--
+                    if (hiddenTooLong()) link.closeIfReleased()
+                }
+            }
+        }
+    }
+
+    private fun hiddenTooLong() = !visible && (elapsed?.invoke() ?: 0L) >= deadline
 
     private val held = HashMap<String, Held>()
     private var visible = false

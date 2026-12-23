@@ -53,9 +53,11 @@ internal class MachineSessions(
 
     var uploads by mutableIntStateOf(0)
 
-    /** Whether the end of the app would lose what the person is saying or attaching. */
+    /**
+     * Whether the end of the app would lose what the person is saying, attaching or signing in to.
+     */
     val occupied
-        get() = dictation.busy || uploads > 0 || composer?.conversation != null
+        get() = dictation.busy || uploads > 0 || composer?.conversation != null || gitHub.running
 
     /** The engine the person chose for dictation on this connection. */
     var dictationEngine: () -> String = { LOCAL_ENGINE }
@@ -77,6 +79,7 @@ internal class MachineSessions(
     val reads = ReadMarks(this)
     val agents = AgentList(this, clock)
     val setups = AgentSetups(this)
+    val gitHub = GitHubSignIn(this)
     val projects = MachineProjects(this)
     val models = ModelLists(this)
     val stars = ServerStars(this)

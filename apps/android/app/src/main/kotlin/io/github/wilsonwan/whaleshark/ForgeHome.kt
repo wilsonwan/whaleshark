@@ -135,6 +135,9 @@ internal fun ForgeHome(
         overview.load(reachable)
         onPauseOrDispose {}
     }
+    AfterGitHubSignIn(machines.sumOf { it.machine.sessions?.gitHub?.succeeded ?: 0 }) {
+        overview.load(reachable, fresh = true)
+    }
     val sheet = overview.sheet
     var searching by rememberSaveable(tab) { mutableStateOf(filter.query != null) }
     var typed by rememberSaveable(tab) { mutableStateOf(filter.query.orEmpty()) }
@@ -335,7 +338,12 @@ private fun ForgeRows(
                     row.rowFacts().text.contains(search, ignoreCase = true)
             }
     val waiting = shown.filter { overview.read(it) == null && overview.loading(it) }
-    val failed = shown.mapNotNull { s -> overview.read(s)?.failure?.let { s to it } }
+    val failures = shown.mapNotNull { s -> overview.read(s)?.failure?.let { s to it } }
+    val (outside, failed) =
+        failures.partition { (s, failure) ->
+            failure.code == "forge_signed_out" && s.sessions.gitHub.offered
+        }
+    val signedOut = outside.groupBy({ it.first.sessions }, { it.first })
     val offline = machines.filter { m ->
         !m.online && (!single || m.sources.any { s -> s in shown })
     }
@@ -410,7 +418,7 @@ private fun ForgeRows(
         if (
             entries.isEmpty() &&
                 !loading &&
-                failed.size < shown.size &&
+                failures.size < shown.size &&
                 offline.isEmpty() &&
                 shown.isNotEmpty() &&
                 shown.none { overview.read(it)?.next != null }
@@ -443,6 +451,22 @@ private fun ForgeRows(
                         fontSize = 13.sp,
                     )
                 ConnectionStatus(it.state, it.stale)
+            }
+        }
+        items(
+            signedOut.entries.toList(),
+            key = { "signed-out-${it.key.machineId}" },
+            contentType = { "signed-out" },
+        ) { (sessions, sources) ->
+            Column {
+                GreyLine(notSignedIn(sources.first().machineName), "retry-${sessions.machineId}") {
+                    overview.load(sources, fresh = true)
+                }
+                GitHubSignInButton(
+                    sessions.gitHub,
+                    "sign-in-${sessions.machineId}",
+                    Modifier.padding(start = 44.dp),
+                )
             }
         }
         items(

@@ -122,7 +122,7 @@ class GettingStartedShellTest : ShellFixture() {
         compose.runOnIdle { app.start.reopen() }
         awaitTag("getting-started")
         tag("start-step-1").assertTextEquals("Connect your computer")
-        compose.onNodeWithContentDescription("Step 1 of 5").assertExists()
+        compose.onNodeWithContentDescription("Step 1 of 6").assertExists()
         tag("start-add").assertExists()
         tag("start-scan").assertExists()
         tag("start-next").assertDoesNotExist()
@@ -250,7 +250,7 @@ class GettingStartedShellTest : ShellFixture() {
         tag("start-project").assertExists()
         fake.change(FakeMachine.project())
         settle()
-        tag("start-step-5").assertExists()
+        tag("start-step-6").assertExists()
         tap("start-notify")
         assertTrue(app.watch.explain.value)
         tap("skip-notifications")

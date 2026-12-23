@@ -107,6 +107,14 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps the SSH connections to the user's own computers open while an agent session runs there, to notify the user when it needs them or finishes." />
         </service>
+        <service
+            android:name=".SignInService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the SSH connection to the user's own computer open while the user enters a one-time code for it in a browser." />
+        </service>
     </application>
 
 </manifest>

@@ -118,6 +118,14 @@ private fun WatchControl(
     }
 }
 
+/** The way out of a watch that pauses because GitHub is not signed in. */
+@Composable
+private fun WatchSignIn(machine: MachineSessions, watch: WatchSummary?, read: () -> Unit) {
+    AfterGitHubSignIn(machine.gitHub.succeeded, read)
+    if (watch?.state == "paused" && watch.reason == "signed-out")
+        GitHubSignInButton(machine.gitHub, "watch-sign-in")
+}
+
 @Composable
 internal fun WatchFailure(actions: PullWatchActions) {
     actions.failure?.let { failure ->
@@ -194,6 +202,7 @@ internal fun MenuWatch(row: SessionRow, name: String, target: RowTarget?, enable
                 revision++
             }
     }
+    if (target != null) WatchSignIn(target.machine, watch) { revision++ }
 }
 
 @Composable
@@ -271,6 +280,7 @@ internal fun PullWatchRows(
                         store::refresh,
                     )
             }
+            WatchSignIn(machine, watch, store::refresh)
             if (connection == null) Revealed("Not connected to ${machine.name}.")
         }
     }
@@ -308,6 +318,7 @@ private fun LinkWatchRow(
     ) {
         book.watch(link, !watch.checked)
     }
+    WatchSignIn(machine, watch) { book.refresh(force = true) }
     book.notice?.let {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { Announcement(it.shortenPulls()) }

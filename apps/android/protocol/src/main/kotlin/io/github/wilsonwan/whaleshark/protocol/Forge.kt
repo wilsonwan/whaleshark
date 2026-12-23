@@ -26,6 +26,8 @@ object Forge {
     val logEnd = SessionMethod("forge.logEnd", ::readLogEndResult)
     val logSearch = SessionMethod("forge.logSearch", ::readLogSearchResult)
     val startText = SessionMethod("forge.startText", ::readForgeStartText)
+    val signIn = SessionMethod("forge.signIn") { it.runId("run") }
+    val signInStop = SessionMethod("forge.signInStop") { Unit }
 }
 
 enum class ForgeTab(val method: SessionMethod<ForgePage>) {

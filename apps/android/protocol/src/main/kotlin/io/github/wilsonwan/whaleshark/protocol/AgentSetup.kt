@@ -169,7 +169,7 @@ internal fun readAgentSetup(value: JsonElement, path: String): AgentSetup {
     )
 }
 
-private fun Fields.runId(key: String) =
+internal fun Fields.runId(key: String) =
     text(key, 36).also { if (!uuid.matches(it)) invalid(at(key), "invalid run id") }
 
 /** UTF-8 length as in TextEncoder, including three bytes per unpaired surrogate. */

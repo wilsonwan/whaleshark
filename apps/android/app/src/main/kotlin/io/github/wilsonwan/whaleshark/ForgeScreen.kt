@@ -276,7 +276,9 @@ internal fun ForgeScreen(
                 }
             }
         }
-        if (whole) item() else Panes(frame.listWidth, home, side ?: item)
+        CompositionLocalProvider(LocalGitHubSignIn provides sessions) {
+            if (whole) item() else Panes(frame.listWidth, home, side ?: item)
+        }
     }
 }
 
@@ -337,10 +339,22 @@ internal fun ForgeButton(label: String, tag: String, enabled: Boolean = true, cl
     }
 }
 
+/** The connection whose forge is shown. */
+internal val LocalGitHubSignIn = staticCompositionLocalOf<MachineSessions?> { null }
+
 @Composable
 internal fun ForgeStatus(store: ForgeStore, view: Browser, part: Part, enabled: Boolean) {
     if (part in view.busy) Text("Loading…", Modifier.testTag("loading-$part"))
     view.errors[part]?.let { failure ->
+        val signIn = LocalGitHubSignIn.current
+        if (failure.code == "forge_signed_out" && signIn?.gitHub?.offered == true) {
+            Text(notSignedIn(signIn.name.marked()))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GitHubSignInButton(signIn.gitHub, "sign-in-$part")
+                Action("Try again", "retry-$part", enabled = enabled) { store.retry(part) }
+            }
+            return
+        }
         val update = if (failure.code == "unknown_method") " Update the server." else ""
         Text(fileLabel(failure.message.shortenPulls() + update), inlineContent = marks)
         Action("Try again", "retry-$part", enabled = enabled) { store.retry(part) }

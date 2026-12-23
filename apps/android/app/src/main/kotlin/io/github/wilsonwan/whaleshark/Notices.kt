@@ -17,6 +17,7 @@ internal const val WATCH_ID = 2
 private const val SUMMARY = 3
 private const val STOPPED = 4
 private const val REFUSAL = 5
+internal const val SIGN_IN_ID = 6
 private const val GROUP = "sessions"
 private const val BACKGROUND = "background"
 private const val AUTOMATIONS = "automations"
@@ -222,6 +223,19 @@ internal class Notices(
             .addAction(0, "Stop watching", stop)
             .build()
     }
+
+    fun signingIn(): Notification =
+        builder(BACKGROUND)
+            .setOngoing(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setContentTitle("Signing in to GitHub")
+            .setContentText("Open Whaleshark to see the code.")
+            .setContentIntent(
+                context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
+                    PendingIntent.getActivity(context, 0, it, FLAGS)
+                }
+            )
+            .build()
 
     private fun post(tag: String?, id: Int, notification: Notification) {
         if (
