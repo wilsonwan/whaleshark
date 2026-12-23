@@ -30,6 +30,7 @@ export function NotificationsPage() {
   const support = useMemo(() => notificationSupport(notifications), [notifications]);
   const { supported, badgeSupported } = useSyncExternalStore(support.subscribe, support.get);
   const [automation, setAutomation] = useSavedSetting("notify.automation");
+  const [asked, setAsked] = useSavedSetting("notify.asked");
   const [badge, setBadge] = useSavedSetting("notify.badge");
   return (
     <SettingsPageBody>
@@ -61,6 +62,23 @@ export function NotificationsPage() {
               disabled={!supported}
               checked={automation !== "off"}
               onCheckedChange={(on) => setAutomation(on ? "sound" : "off")}
+            />
+          )}
+        />
+        <SettingsRow
+          name="Show what is asked"
+          description={
+            <span className="whitespace-normal">
+              A notification shows the question, the command or how the answer starts. When this is
+              off, it only says that there is one.
+            </span>
+          }
+          control={(id) => (
+            <Switch
+              aria-labelledby={id}
+              disabled={!supported}
+              checked={asked}
+              onCheckedChange={setAsked}
             />
           )}
         />

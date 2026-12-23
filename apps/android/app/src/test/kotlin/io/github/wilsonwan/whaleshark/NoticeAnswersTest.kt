@@ -142,7 +142,7 @@ class NoticeAnswersTest {
         ask()
         ask(id = "s2")
         checkPrivacy(notice())
-        assertEquals("Run tests", text())
+        assertEquals("Run: pnpm test", text())
         assertEquals("pnpm test", notice().extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
         assertFalse(
             manager.activeNotifications
@@ -341,8 +341,7 @@ class NoticeAnswersTest {
     @Test
     fun readsAreBoundToPostingsAndUnknownKindsNeverFetch() = runTest {
         open(5)
-        for ((index, kind) in listOf("secret", "future").withIndex()) {
-            val id = "s${index+1}"
+        for ((id, kind) in mapOf("s1" to "later", "s2" to "future")) {
             fake.change(
                 FakeMachine.session(id).sessionData {
                     put("unread", true)
@@ -359,7 +358,7 @@ class NoticeAnswersTest {
             post(id)
             testScheduler.runCurrent()
             assertTrue(notice(id).actions.isNullOrEmpty())
-            assertEquals(if (index == 0) "Needs you: Secret" else "Needs you", text(id))
+            assertEquals("Needs you", text(id))
         }
         assertTrue(fake.params("timeline.fetch").isEmpty())
         val gate = fake.hold("timeline.fetch")
@@ -375,7 +374,7 @@ class NoticeAnswersTest {
         assertTrue(notice("s4").actions.isNullOrEmpty())
         ask(Turn.TRUST, "s5")
         assertTrue(notice("s5").actions.isNullOrEmpty())
-        assertEquals("Trust this folder?", text("s5"))
+        assertEquals("Trust this folder: /demo", text("s5"))
         assertEquals("/demo", notice("s5").extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
     }
 
@@ -468,7 +467,7 @@ class NoticeAnswersTest {
         assertTrue(notice().actions.isNullOrEmpty())
         worker.resume()
         testScheduler.runCurrent()
-        assertEquals("Run tests", text())
+        assertEquals("Run: pnpm test", text())
         assertNotEquals(old.identifier, intent().identifier)
         notices.answer(old)
         testScheduler.runCurrent()
@@ -623,7 +622,7 @@ class NoticeAnswersTest {
         notices.dismiss(notice().extras.getString("token"))
         testScheduler.runCurrent()
         assertEquals(5, fake.params("timeline.fetch").size)
-        assertEquals("Run tests", text("s5"))
+        assertEquals("Run: pnpm test", text("s5"))
         post("s2", "next")
         testScheduler.runCurrent()
         val fresh = intent(id = "s2")
@@ -808,5 +807,27 @@ class NoticeAnswersTest {
         val children = manager.activeNotifications.filter { it.id == 1 }
         assertEquals(24, children.size)
         assertTrue(children.none { it.notification.extras.getString("machine") == "m" })
+    }
+
+    @Test
+    fun aSecretShowsItsLabelAndTheSwitchTakesWhatIsAskedAwayAndBack() = runTest {
+        open(2)
+        var asks = true
+        notices = Notices(app, { asks })
+        ask(Turn.SECRET)
+        assertTrue(text().startsWith("Needs a secret: "))
+        assertTrue(notice().actions.isNullOrEmpty())
+        ask(id = "s2")
+        assertEquals(2, notice("s2").actions.size)
+        asks = false
+        refresh()
+        assertEquals("Needs you: Secret", text())
+        assertEquals("Needs you: Approval", text("s2"))
+        assertTrue(notice("s2").actions.isNullOrEmpty())
+        asks = true
+        refresh()
+        testScheduler.runCurrent()
+        assertEquals("Run: pnpm test", text("s2"))
+        assertEquals(2, notice("s2").actions.size)
     }
 }

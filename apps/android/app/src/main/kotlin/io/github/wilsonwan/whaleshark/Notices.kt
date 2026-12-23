@@ -92,9 +92,13 @@ class NoticeDismissed : BroadcastReceiver() {
     }
 }
 
-/** [hidden] says when app lock keeps session titles and message text out of notices. */
+/**
+ * [hidden] says when app lock keeps session titles and message text out of notices, and [asks]
+ * whether the person wants to see what is asked.
+ */
 internal class Notices(
     private val context: Context,
+    private val asks: () -> Boolean = { true },
     private val hidden: () -> Boolean = { false },
 ) {
     private val manager = context.getSystemService(NotificationManager::class.java)
@@ -105,7 +109,8 @@ internal class Notices(
         val token: String,
         val epoch: String,
         val title: String,
-        val subText: String,
+        val subText: String?,
+        val ending: String? = null,
     ) {
         var actions: NoticeAnswers? = null
     }
@@ -164,7 +169,7 @@ internal class Notices(
                     token,
                     extras.getString("epoch").orEmpty(),
                     extras.getCharSequence(Notification.EXTRA_TITLE).toString(),
-                    extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString(),
+                    extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
                 )
             if (notice.cause == "needs-you") render(key, children.getValue(key))
         }
@@ -303,9 +308,10 @@ internal class Notices(
         while (children.size > 24) discard(children.keys.first())
     }
 
+    /** [name] is null when it says nothing new, as the only connection's. */
     fun show(
         machine: String,
-        name: String,
+        name: String?,
         directory: DirectorySnapshot,
         n: SessionNotice,
         mode: NoticeDelivery,
@@ -340,7 +346,11 @@ internal class Notices(
                 token,
                 epoch,
                 title,
-                noticeText(listOfNotNull(name.take(202), row?.project).joinToString(" · ")),
+                listOfNotNull(name?.take(202), row?.project)
+                    .joinToString(" · ")
+                    .ifEmpty { null }
+                    ?.let(::noticeText),
+                row?.session?.ending(n.words())?.takeIf { !needs && !hidden() && asks() },
             )
         children.remove(key)?.actions?.cancel()
         children[key] = child
@@ -374,8 +384,9 @@ internal class Notices(
         for ((key, child) in children.toMap()) {
             if (key.machine != id || child.notice.cause != "needs-you" || children[key] !== child)
                 continue
-            if (hidden()) {
+            if (hidden() || !asks()) {
                 child.actions?.cancel()
+                if (child.actions != null) render(key, child)
                 child.actions = null
                 continue
             }
@@ -383,7 +394,7 @@ internal class Notices(
             val summary = current.sessionData(key.id)?.request
             if (
                 summary == null ||
-                    summary.kind !in setOf("approval", "question", "trust") ||
+                    summary.kind !in setOf("approval", "question", "trust", "secret") ||
                     current.cursor?.epoch != child.epoch ||
                     !child.notice.matches(current)
             ) {
@@ -434,6 +445,7 @@ internal class Notices(
         val channel = n.channel
         val token = child.token
         val epoch = child.epoch
+        val expanded = preview?.expanded ?: child.ending
         val extras =
             Bundle().apply {
                 putAll(checkNotNull(key.into(Intent()).extras))
@@ -454,12 +466,12 @@ internal class Notices(
         val notification =
             privateBuilder(channel, publicText)
                 .setContentTitle(child.title)
-                .setContentText(status ?: preview?.short ?: n.words())
+                .setContentText(status ?: preview?.short ?: child.ending ?: n.words())
                 .setSubText(child.subText)
                 .apply {
-                    if (preview != null)
+                    if (expanded != null)
                         setStyle(
-                            NotificationCompat.BigTextStyle().bigText(preview.expanded).also {
+                            NotificationCompat.BigTextStyle().bigText(expanded).also {
                                 if (status != null) it.setBigContentTitle(status)
                             }
                         )

@@ -1,5 +1,6 @@
 import type { Notification, SavedSettingValue } from "@whaleshark/protocol";
 import { plainText } from "../git/paths";
+import type { Asked } from "./asked";
 
 export type Kind = "approval" | "question" | "finished" | "failed" | "automation";
 export type Setting = SavedSettingValue<`notify.${Kind}`>;
@@ -63,16 +64,34 @@ function shorten(text: string, limit: number) {
   return points.length <= limit ? text : points.slice(0, limit - 1).join("") + "…";
 }
 
-export function lines(title: string, words: string, machine: string, project: string) {
-  return {
-    title: shorten(visible(title || "New session", 100), 100),
-    body: shorten(`${words} · ${visible(machine, 200)} · ${visible(project, 200)}`, 200),
-  };
+const askedLength = 140;
+
+function saying({ text, more = "" }: Asked) {
+  const limit = askedLength - more.length;
+  return shorten(visible(text, limit), limit) + more;
 }
 
-export function automationLines(name: string | undefined, words: string, machine: string) {
+/** Leaves the machine out when it is undefined. */
+export function lines(
+  title: string,
+  said: string | Asked,
+  machine: string | undefined,
+  project: string,
+) {
+  const named = shorten(visible(title || "New session", 100), 100);
+  const parts = [typeof said === "string" ? said : saying(said)];
+  if (machine !== undefined) parts.push(visible(machine, 200));
+  parts.push(visible(project, 200));
+  return { title: named, body: shorten(parts.join(" · "), 200) };
+}
+
+export function automationLines(
+  name: string | undefined,
+  words: string,
+  machine: string | undefined,
+) {
   return {
     title: shorten(visible(name || "An automation", 100), 100),
-    body: shorten(`${words} · ${visible(machine, 200)}`, 200),
+    body: machine === undefined ? words : shorten(`${words} · ${visible(machine, 200)}`, 200),
   };
 }

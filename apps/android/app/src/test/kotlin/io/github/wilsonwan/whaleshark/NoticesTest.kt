@@ -365,4 +365,31 @@ class NoticesTest {
         hiding.named("m", automation.id, "Morning briefing")
         assertEquals("An automation", title(active.single { it.id == 1 }.notification))
     }
+
+    private fun finished(asks: Boolean, name: String?, hidden: Boolean = false): Notification {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val line = SessionLine(SessionLineKind.ANSWER, "private answer.")
+        Notices(app, { asks }, { hidden })
+            .show(
+                "m",
+                name,
+                snapshot("s", row.copy(line = line)),
+                SessionNotice("$asks$name$hidden", "s", "finished", null, 1),
+                NoticeDelivery.ALERT,
+                null,
+            )
+        return active.single { it.id == 1 }.notification.also(::redacted)
+    }
+
+    @Test
+    fun aFinishSaysHowTheAnswerStartsUnlessSwitchedOffOrLocked() {
+        fun Notification.text(name: String) = extras.getCharSequence(name)?.toString()
+        val shown = finished(true, null)
+        assertEquals("Finished: private answer.", shown.text(Notification.EXTRA_TEXT))
+        assertEquals("private project", shown.text(Notification.EXTRA_SUB_TEXT))
+        val off = finished(false, "machine")
+        assertEquals("Finished", off.text(Notification.EXTRA_TEXT))
+        assertEquals("machine · private project", off.text(Notification.EXTRA_SUB_TEXT))
+        assertEquals("Finished", finished(true, null, true).text(Notification.EXTRA_TEXT))
+    }
 }

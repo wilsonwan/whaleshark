@@ -521,6 +521,17 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
     }
 
     @Test
+    fun theSwitchForWhatIsAskedIsOnAtFirst() {
+        menu()
+        tag("notification-asks").performScrollTo().assertIsOn()
+        click("notification-asks")
+        tag("notification-asks").assertIsOff()
+        assertFalse(owner.setup!!.asks)
+        scenario.recreate()
+        tag("notification-asks").assertIsOff()
+    }
+
+    @Test
     fun existingRecordsKeepTheirAcknowledgement() {
         val files = WatchFiles(app.cacheDir, 0)
         File(app.cacheDir, "notification-setup").outputStream().use {
@@ -567,16 +578,16 @@ class NotificationSetupTest : ShellFixture(setupShown = false) {
         val folder = app.cacheDir
         val files = WatchFiles(folder, 0)
         val file = File(folder, "notification-setup")
-        val flags = SetupFlags(true, true, true, Long.MAX_VALUE)
+        val flags = SetupFlags(true, true, true, Long.MAX_VALUE, asks = false)
         files.save(flags)
         val valid = file.readBytes()
-        assertEquals(20, valid.size)
+        assertEquals(21, valid.size)
         assertEquals(flags, WatchFiles(folder, 1).setup())
-        for (size in listOf(0, 11, 12, 13, 19, 21, 32, 33)) {
+        for (size in listOf(0, 11, 12, 13, 19, 20, 22, 32, 33)) {
             file.writeBytes(valid.copyOf(size))
             assertEquals(SetupFlags(), files.setup())
         }
-        for (index in listOf(0, 1, 2, 3, 4, 12)) {
+        for (index in listOf(0, 1, 2, 3, 4, 12, 20)) {
             file.writeBytes(valid.clone().apply { this[index] = -1 })
             assertEquals(SetupFlags(), files.setup())
         }

@@ -25,7 +25,7 @@ import {
 } from "../test/server";
 import type { DesktopNotifications } from "./desktop";
 import { notificationSupport } from "./settings";
-import { watchNotifications } from "./watch";
+import { maxReadMs, watchNotifications } from "./watch";
 import { restoreRealTimers } from "../test/timers";
 
 const project: Entity = {
@@ -106,6 +106,7 @@ function send(fake: FakeServer, notification: Notification, connection = 1) {
 beforeEach(() => {
   vi.useFakeTimers();
   resetHistory();
+  writeSavedSetting("notify.asked", false);
 });
 afterEach(() => {
   restoreRealTimers();
@@ -735,4 +736,121 @@ test("a failed automation run is shown, and a click opens its run history", asyn
   });
   act(() => click(automationKey));
   expect(currentView(getHistory())).toEqual({ kind: "schedules", machine: "local", id: schedule });
+});
+
+const askingItem = {
+  id: "item",
+  seq: 1,
+  rev: 1,
+  time: 1,
+  kind: "request",
+  request: "r",
+  outcome: "open",
+  details: {
+    kind: "question",
+    questions: ["Which database?", "Which port?"].map((text) => ({
+      text,
+      header: null,
+      options: [],
+      multiple: false,
+      written: true,
+    })),
+  },
+};
+const ask: Notification = { ...waiting, request: { ...approval, kind: "question" } };
+
+async function asking() {
+  writeSavedSetting("notify.asked", true);
+  const all = follow();
+  await settle();
+  await directory(all.fake, [sessionEntity(id, 1, question)]);
+  await snapshot(all.fake);
+  return all;
+}
+const answerRead = (fake: FakeServer) =>
+  fake.replyTo("timeline.fetch", result({ items: [askingItem], older: false }));
+
+test("a request's notification waits for its text, and names the computer only beside another", async () => {
+  const { fake, part, close } = await asking();
+  send(fake, ask);
+  expect(part.show).not.toHaveBeenCalled();
+  answerRead(fake);
+  await settle();
+  expect(part.show).toHaveBeenCalledExactlyOnceWith({
+    key,
+    title: "Title same/id",
+    body: "Which database? and 1 more · Project",
+    silent: false,
+    urgency: "normal",
+  });
+  await vi.advanceTimersByTimeAsync(maxReadMs);
+  expect(part.show).toHaveBeenCalledOnce();
+  close();
+});
+
+test("a request whose text is late is told without it, once", async () => {
+  const { fake, part, close } = await asking();
+  send(fake, ask);
+  await vi.advanceTimersByTimeAsync(maxReadMs);
+  expect(part.show).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ body: "Needs you: Question · Project" }),
+  );
+  answerRead(fake);
+  await settle();
+  expect(part.show).toHaveBeenCalledOnce();
+  close();
+});
+
+test("a request answered, or a watch stopped, while its text is read is not told", async () => {
+  const { fake, part, close } = await asking();
+  send(fake, ask);
+  fake.changed(1, "e", 1, 2, [sessionEntity(id, 2, done)]);
+  answerRead(fake);
+  await vi.advanceTimersByTimeAsync(maxReadMs);
+  expect(part.show).not.toHaveBeenCalled();
+  fake.changed(1, "e", 2, 3, [sessionEntity(id, 3, question)]);
+  send(fake, { ...ask, id: "again" });
+  close();
+  await vi.advanceTimersByTimeAsync(maxReadMs);
+  expect(part.show).not.toHaveBeenCalled();
+});
+
+test("a finish and a failure say how they ended without a read", async () => {
+  const { fake, part, close } = await asking();
+  const line = (text: string) => ({ ...done, line: { kind: "answer", text } });
+  fake.changed(1, "e", 1, 2, [sessionEntity(id, 2, line("All tests pass."))]);
+  send(fake, finished);
+  expect(part.show).toHaveBeenLastCalledWith(
+    expect.objectContaining({ body: "Finished: All tests pass. · Project", urgency: "low" }),
+  );
+  fake.changed(1, "e", 2, 3, [
+    sessionEntity(id, 3, { ...line("Reached the usage limit"), state: "error" }),
+  ]);
+  send(fake, failed);
+  expect(part.show).toHaveBeenLastCalledWith(
+    expect.objectContaining({ body: "Failed: Reached the usage limit · Project" }),
+  );
+  expect(fake.waiting()).not.toContain("timeline.fetch");
+  close();
+});
+
+test("two connected computers are named", async () => {
+  writeSavedSetting("notify.asked", true);
+  const a = server();
+  const b = server(forgeId);
+  const { part } = bridge();
+  const store = createMachinesStore(fakeMachines([local, remote]).part);
+  const end = store.start();
+  const stop = watchNotifications(part, [a.source, b.source], store, () => undefined, vi.fn());
+  await settle();
+  for (const { fake } of [a, b]) {
+    await directory(fake, [sessionEntity(id, 1, done)]);
+    await snapshot(fake);
+  }
+  send(b.fake, finished);
+  expect(part.show).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ body: "Finished · Remote · Project" }),
+  );
+  stop();
+  end();
 });
