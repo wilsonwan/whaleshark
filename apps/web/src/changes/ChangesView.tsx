@@ -7,7 +7,15 @@ import {
   Space,
   WrapText,
 } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  startTransition,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { DiffView, lineCounts, type FileChange } from "../diff";
 import { errorCode } from "@whaleshark/protocol";
 import { gitStoreFor } from "../git/holder";
@@ -25,7 +33,9 @@ import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { count } from "../ui/count";
 import { IconButton } from "../ui/IconButton";
+import { ScrollRootContext } from "../ui/keep-in-place";
 import { Select } from "../ui/Select";
+import { Filling, useDrawn } from "./filling";
 import { changeRanges, rangeLabels, recordedChanges, type ChangeRange } from "./model";
 import { revealed, useReveal, type Reveal } from "./reveal";
 
@@ -40,6 +50,7 @@ interface Shown {
 }
 
 interface Look {
+  filling: Filling;
   diffs: DiffBatcher;
   wrap: boolean;
   split: boolean;
@@ -73,14 +84,23 @@ function FileName({ path }: { path: string }) {
   );
 }
 
-function FileSection({ file, look }: { file: Shown; look: Look }) {
+function FileSection({
+  file,
+  look,
+  element,
+}: {
+  file: Shown;
+  look: Look;
+  element: RefObject<HTMLElement | null>;
+}) {
   const open = !look.closed.has(file.key);
   return (
     <section
+      ref={element}
       id={sectionId(file.key)}
       data-path={file.fullPath ?? file.path}
       aria-label={plainText(file.path) + (file.note ? ", " + file.note : "")}
-      className="min-w-0"
+      className="min-w-0 [contain-intrinsic-block-size:auto_24rem] [content-visibility:auto]"
     >
       <button
         type="button"
@@ -99,6 +119,22 @@ function FileSection({ file, look }: { file: Shown; look: Look }) {
       </button>
       {open ? file.body : null}
     </section>
+  );
+}
+
+function RecordedSection({ file, look }: { file: Shown; look: Look }) {
+  const { element, drawn } = useDrawn(look.filling, file.key);
+  const shown = drawn ? file : { ...file, body: <Status>Reading the diff…</Status> };
+  return <FileSection file={shown} look={look} element={element} />;
+}
+
+/** The list of files, which is what scrolls. */
+function Scroller({ children }: { children: ReactNode }) {
+  const [root, setRoot] = useState<HTMLElement | null>(null);
+  return (
+    <div ref={setRoot} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <ScrollRootContext value={root}>{root && children}</ScrollRootContext>
+    </div>
   );
 }
 
@@ -222,13 +258,13 @@ function Files({
   return (
     <div className="flex min-h-0 flex-1">
       {list && files.length > 0 ? <FileList files={files} /> : null}
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <Scroller>
         {before}
         {files.map((file) => (
-          <FileSection key={file.key} file={file} look={look} />
+          <RecordedSection key={file.key} file={file} look={look} />
         ))}
         {after}
-      </div>
+      </Scroller>
     </div>
   );
 }
@@ -303,30 +339,40 @@ type DiffRead =
 const diffReadsAtOnce = 8;
 const diffFilesPerRequest = 16;
 
-function useDiff(session: string, request: DiffRequest, version: unknown, diffs: DiffBatcher) {
+function useDiff(
+  session: string,
+  request: DiffRequest,
+  version: unknown,
+  diffs: DiffBatcher,
+  { seen, drawn }: { seen: boolean; drawn: boolean },
+) {
   const [read, setRead] = useState<{ stamp: string; value: DiffRead }>();
   const [attempt, setAttempt] = useState(0);
   const asked = JSON.stringify(request);
   const stamp = JSON.stringify([version, asked, attempt]);
+  const inView = useRef(seen);
   useEffect(() => {
+    inView.current = seen;
+  }, [seen]);
+  useEffect(() => {
+    if (!drawn) return;
     let live = true;
     const gone = new AbortController();
     void diffs.read(session, JSON.parse(asked) as DiffRequest, gone.signal).then((outcome) => {
       if (!live) return;
-      setRead({
-        stamp,
-        value: outcome.ok
-          ? { kind: "read", result: outcome.value }
-          : outcome.failure.code === errorCode.notFound
-            ? { kind: "gone" }
-            : { kind: "failed", message: outcome.failure.message },
-      });
+      const value: DiffRead = outcome.ok
+        ? { kind: "read", result: outcome.value }
+        : outcome.failure.code === errorCode.notFound
+          ? { kind: "gone" }
+          : { kind: "failed", message: outcome.failure.message };
+      if (inView.current) setRead({ stamp, value });
+      else startTransition(() => setRead({ stamp, value }));
     });
     return () => {
       live = false;
       gone.abort();
     };
-  }, [session, asked, stamp, diffs]);
+  }, [session, asked, stamp, diffs, drawn]);
   return {
     read: read?.stamp === stamp ? read.value : ({ kind: "reading" } as const),
     retry: () => setAttempt((n) => n + 1),
@@ -418,7 +464,15 @@ function DiffSection({
   note?: string;
   look: Look;
 }) {
-  const { read, retry } = useDiff(session, request, version, look.diffs);
+  const { filling } = look;
+  const { element, seen, drawn } = useDrawn(filling, sectionKey);
+  const { read, retry } = useDiff(session, request, version, look.diffs, { seen, drawn });
+  const busy = drawn && read.kind === "reading";
+  useEffect(() => {
+    if (!busy) return;
+    filling.start(sectionKey);
+    return () => filling.done(sectionKey);
+  }, [filling, sectionKey, busy]);
   const shown = read.kind === "read" ? contentOf(read.result, request.path, look) : null;
   const file: Shown = {
     key: sectionKey,
@@ -435,7 +489,7 @@ function DiffSection({
         (shown?.body ?? noChange)
       ),
   };
-  return <FileSection file={file} look={look} />;
+  return <FileSection file={file} look={look} element={element} />;
 }
 
 function Uncommitted({
@@ -481,11 +535,11 @@ function Uncommitted({
   return (
     <div className="flex min-h-0 flex-1">
       {list ? <FileList files={shown} /> : null}
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <Scroller>
         {rows.map((row) => (
           <RowSection key={row.key} session={session.id} row={row} look={look} />
         ))}
-      </div>
+      </Scroller>
     </div>
   );
 }
@@ -552,7 +606,7 @@ function AgainstBase({
   return (
     <div className="flex min-h-0 flex-1">
       {list ? <FileList files={shown} /> : null}
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <Scroller>
         <p className="px-3 py-1.5 text-small text-muted">
           Compared with where this branch left <PathText text={base} />, uncommitted edits and new
           files included.
@@ -575,7 +629,7 @@ function AgainstBase({
           />
         ))}
         {more ? <p className="px-3 py-1.5 text-small text-muted">More files differ.</p> : null}
-      </div>
+      </Scroller>
     </div>
   );
 }
@@ -639,7 +693,9 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
       keys.current = next;
     },
   }));
+  const [filling] = useState(() => new Filling());
   const look: Look = {
+    filling,
     diffs: diffs.batcher,
     wrap,
     split,
