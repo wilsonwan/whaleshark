@@ -282,21 +282,26 @@ test("closed half way, it opens again at the first step that is not done", async
   await heading("Pick your agent");
   await user.click(button("Continue"));
   await user.click(button("Continue"));
-  expect(await heading("Choose a look")).toBeTruthy();
+  expect(await heading("Make it yours")).toBeTruthy();
   unmount();
   const next = await liveSource({ agents: [readyAgent("fake", "Fake")] });
   renderApp({ source: next.source, fresh: true });
   await answerAgents(next.fake);
-  expect(await heading("Choose a look")).toBeTruthy();
+  expect(await heading("Make it yours")).toBeTruthy();
 });
 
-test("a look changes at once", async () => {
+test("a look, the zoom and the message size change at once", async () => {
   writeSavedSetting("gettingStarted.step", "look");
   const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
   await act(async () => showView({ kind: "start" }));
-  await heading("Choose a look");
+  await heading("Make it yours");
   await user.click(card("Dark"));
   expect(readSavedSetting("theme")).toBe("dark");
+  await user.click(button("Zoom: larger"));
+  expect(readSavedSetting("interfaceSize")).toBeGreaterThan(100);
+  const size = readSavedSetting("messageTextSize");
+  await user.click(button("Message size: larger"));
+  expect(readSavedSetting("messageTextSize")).toBe(size + 1);
 });
 
 test("GitHub is skipped without an account, and Check again finds one", async () => {
