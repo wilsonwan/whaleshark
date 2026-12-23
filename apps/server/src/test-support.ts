@@ -514,6 +514,7 @@ export async function connectProtocolClient(
   path: string,
   browserRead?: ClientOptions["browserRead"],
   browserAct?: ClientOptions["browserAct"],
+  visualCheck?: ClientOptions["visualCheck"],
 ): Promise<ProtocolClient> {
   const server = servers.get(path);
   const socket = await connectClient(path);
@@ -523,6 +524,7 @@ export async function connectProtocolClient(
   const client = new ClientConnection({
     browserRead,
     browserAct,
+    visualCheck,
     app: { name: "test-client", version: "1.0.0" },
     write: (bytes) => {
       if (!socket.destroyed) socket.write(bytes);

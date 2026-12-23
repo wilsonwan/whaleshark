@@ -14,6 +14,39 @@ const cancel = [{ id: 2 }];
 const documentHandle = "a".repeat(32);
 const elementHandle = "b".repeat(32);
 export const clientMethodExamples = {
+  "visual.check": {
+    params: [
+      { session: "s", page: "0190a5c8-1111-7000-8000-000000000001", width: 360, pictureHeight: 0 },
+      {
+        session: "s",
+        page: "0190a5c8-1111-7000-8000-000000000001",
+        width: 760,
+        pictureHeight: 1200,
+        scheme: "dark",
+      },
+    ],
+    result: [
+      {
+        state: "drawn",
+        scheme: "light",
+        errors: [{ text: "Uncaught ReferenceError: chart is not defined", line: 12 }],
+        moreErrors: 0,
+        height: 812,
+        contentWidth: 360,
+        picture: null,
+      },
+      {
+        state: "drawn",
+        scheme: "dark",
+        errors: [],
+        moreErrors: 0,
+        height: 300,
+        contentWidth: 900,
+        picture: "/9j/2wBDAAEB",
+      },
+      { state: "unresponsive", scheme: "light", errors: [{ text: "Slow" }], moreErrors: 3 },
+    ],
+  },
   "browser.act": {
     params: [
       { ...share, input: { document: documentHandle, action: "click", ref: elementHandle } },
@@ -4587,6 +4620,12 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       id: 3,
       params: clientMethodExamples["browser.act"].params[0],
     },
+    ...clientMethodExamples["visual.check"].params.map((params, index) => ({
+      type: "request",
+      method: "visual.check",
+      id: 4 + index,
+      params,
+    })),
     ...Object.entries(mcpExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 1500 + index * 10, examples.params),
     ),
@@ -4723,6 +4762,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(3400, announce.result),
     ...replies(3, clientMethodExamples["browser.act"].result),
     ...replies(1, clientMethodExamples["browser.read"].result),
+    ...replies(4, clientMethodExamples["visual.check"].result),
     refusal(2, "browser_not_shared", "Ask the person to open Browser and share."),
     refusal(3, "browser_unavailable", "The browser is unavailable."),
     ...Object.values(mcpExamples).flatMap((examples, index) =>

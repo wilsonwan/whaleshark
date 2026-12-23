@@ -38,6 +38,14 @@ import {
 } from "./methods.ts";
 import { MessageReader } from "./reader.ts";
 import { compatible, featuresInUse, protocolMajor, supportedFeatures } from "./version.ts";
+import {
+  maxVisualChecks,
+  maxVisualReplyBytes,
+  visualCheckDeadlineMs,
+  visualCheckFailure,
+  type VisualCheckParams,
+  type VisualCheckResult,
+} from "./visual-check.ts";
 
 export type ConnectionEnd =
   /** The server's major version differs from this side's. */
@@ -100,6 +108,8 @@ export type KnownEvent = {
 export interface ClientOptions {
   browserAct?(params: BrowserActParams, signal: AbortSignal): Promise<BrowserActResult>;
   browserRead?(params: BrowserReadParams, signal: AbortSignal): Promise<BrowserReadResult>;
+  /** Draws a visual out of sight. Rejects when the app cannot draw it now. */
+  visualCheck?(params: VisualCheckParams, signal: AbortSignal): Promise<VisualCheckResult>;
   /** Writes bytes to the carrier, in order. */
   write(bytes: Uint8Array): void;
   /** Closes the carrier. Called once, after the last write. */
@@ -215,6 +225,7 @@ export class ClientConnection {
       this.hello.features.push("clientRequests");
       if (options.browserAct) this.hello.features.push("browserActions");
     }
+    if (options.visualCheck && unsentBytes) this.hello.features.push("visualChecks");
     this.ready = new Promise<Hello>((resolve, reject) => {
       this.#resolveReady = resolve;
       this.#rejectReady = reject;
@@ -480,11 +491,7 @@ export class ClientConnection {
       }
       case "event": {
         if (message.name === "browser.cancel") {
-          if (
-            !this.#features.includes("clientRequests") ||
-            this.#reader.lastMessageBytes > maxBrowserMessageBytes
-          )
-            return;
+          if (this.#reader.lastMessageBytes > maxBrowserMessageBytes) return;
           const parsed = browserCancel.data.safeParse(message.data);
           if (parsed.success) this.#reads.get(parsed.data.id)?.cancel();
           return;
@@ -515,20 +522,38 @@ export class ClientConnection {
   }
 
   #lastRequest = -1;
-  #reads = new Map<number, { session: string; cancel(reason?: BrowserReadError): void }>();
+  #reads = new Map<
+    number,
+    { session: string; visual: boolean; cancel(reason?: BrowserReadError): void }
+  >();
 
   #reverse(request: Request): void {
     const { id, method, params } = request;
-    if (!this.#features.includes("clientRequests") || id <= this.#lastRequest) return;
+    const visual = method === "visual.check" && this.#features.includes("visualChecks");
+    if ((!visual && !this.#features.includes("clientRequests")) || id <= this.#lastRequest) return;
     this.#lastRequest = id;
     const fail = (code?: string) =>
-      this.#respond({ type: "reply", id, error: browserFailure(code) });
+      this.#respond({
+        type: "reply",
+        id,
+        error: visual ? visualCheckFailure(code) : browserFailure(code),
+      });
     if (this.#reader.lastMessageBytes > maxBrowserMessageBytes)
       return fail(errorCode.invalidParams);
     const actions = this.#features.includes("browserActions");
     let session: string;
-    let run: (signal: AbortSignal) => Promise<BrowserReadResult | BrowserActResult | undefined>;
-    if (method === "browser.act") {
+    let run: (
+      signal: AbortSignal,
+    ) => Promise<BrowserReadResult | BrowserActResult | VisualCheckResult | undefined>;
+    if (visual) {
+      const parsed = clientMethods[method].params.safeParse(params);
+      if (!parsed.success) return fail(errorCode.invalidParams);
+      session = parsed.data.session;
+      run = async (signal) =>
+        clientMethods[method].result.safeParse(
+          await this.#options.visualCheck?.(parsed.data, signal),
+        ).data;
+    } else if (method === "browser.act") {
       if (!actions) return fail("unsupported");
       const parsed = clientMethods[method].params.safeParse(params);
       if (!parsed.success) return fail(errorCode.invalidParams);
@@ -551,9 +576,11 @@ export class ClientConnection {
         if (page?.part === part && (actions || !page.document)) return page;
       };
     } else return fail(errorCode.unknownMethod);
+    const running = [...this.#reads.values()].filter((call) => call.visual === visual);
     if (
-      this.#reads.size >= maxBrowserCalls ||
-      [...this.#reads.values()].some((call) => call.session === session)
+      visual
+        ? running.length >= maxVisualChecks
+        : running.length >= maxBrowserCalls || running.some((call) => call.session === session)
     )
       return fail(errorCode.limitReached);
     const controller = new AbortController();
@@ -564,11 +591,14 @@ export class ClientConnection {
     const cancel = (reason?: BrowserReadError) => {
       if (release()) controller.abort(reason);
     };
-    const timer = setTimeout(() => {
-      cancel(new BrowserReadError("timed_out"));
-      fail(errorCode.timedOut);
-    }, browserDeadlineMs);
-    this.#reads.set(id, { session, cancel });
+    const timer = setTimeout(
+      () => {
+        cancel(new BrowserReadError("timed_out"));
+        fail(errorCode.timedOut);
+      },
+      visual ? visualCheckDeadlineMs : browserDeadlineMs,
+    );
+    this.#reads.set(id, { session, visual, cancel });
     void Promise.resolve()
       .then(() => {
         controller.signal.throwIfAborted();
@@ -577,8 +607,9 @@ export class ClientConnection {
       .then(
         (result) => {
           if (!release()) return;
-          if (!result) return fail();
-          this.#respond({ type: "reply", id, result });
+          const reply: Reply = { type: "reply", id, result };
+          if (!result || (visual && !this.#hasRoomFor(reply))) return fail();
+          this.#respond(reply, visual ? maxVisualReplyBytes : maxBrowserMessageBytes);
         },
         (error: unknown) => {
           if (release()) fail(error instanceof BrowserReadError ? error.code : undefined);
@@ -586,16 +617,18 @@ export class ClientConnection {
       );
   }
 
-  #respond(reply: Reply): void {
+  #hasRoomFor(reply: Reply): boolean {
+    const { length } = encodeMessage(reply);
+    const held = this.#options.unsentBytes?.() ?? maxUploadUnsentBytes;
+    return length <= maxVisualReplyBytes && held + length <= maxUploadUnsentBytes;
+  }
+
+  #respond(reply: Reply, limit = maxBrowserMessageBytes): void {
     if (this.#end) return;
     try {
       const bytes = encodeMessage(reply);
       const held = this.#options.unsentBytes?.bind(this.#options);
-      if (
-        !held ||
-        bytes.length > maxBrowserMessageBytes ||
-        held() + bytes.length > maxUploadUnsentBytes
-      )
+      if (!held || bytes.length > limit || held() + bytes.length > maxUploadUnsentBytes)
         return this.close();
       this.#write(bytes);
       if (held() > maxUploadUnsentBytes) this.close();

@@ -117,6 +117,7 @@ describe("hello and ping", () => {
         "automation-notifications",
         "session-links",
         "phones",
+        "visualChecks",
       ],
       app: { name: "whaleshark-server", version },
     };

@@ -194,13 +194,13 @@ test("the pages interface exposes only view controls and state changes", () => {
   const key = { machine: "local", session: "s", page: "p", load: 1 };
   pages.open!(key);
   pages.whole!(key, true);
-  pages.style!({ scheme: "dark" });
+  pages.style!({ scheme: "dark" }, { scheme: "light" });
   pages.close!(key);
   pages.shortcuts!([]);
   expect(ipcRenderer.send.mock.calls).toEqual([
     ["pages:open", key],
     ["pages:whole", key, true],
-    ["pages:style", { scheme: "dark" }],
+    ["pages:style", { scheme: "dark" }, { scheme: "light" }],
     ["pages:close", key],
     ["pages:shortcuts", []],
   ]);

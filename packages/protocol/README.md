@@ -45,6 +45,15 @@ A desktop with a browser reader and a carrier that reports unsent bytes offers `
 - Each connection supports four shares and four simultaneous browser calls, one per pane. Both peers enforce a 15-second deadline starting at dispatch, after any one-use person approval. The server cancels outstanding work with `browser.cancel` carrying `{ id }`. This event only affects the matching reverse call. A missing share gives `browser_not_shared`, an inaccessible view gives `browser_unavailable`, excess calls give `limit_reached` and expiry gives `timed_out`.
 - Each browser message fits in 16 KiB including framing. A browser result fits in 8 KiB of JSON with at most 6,000 characters of text, 2,048 of URL and 120 of title. The reader examines at most 5,000 nodes and 1 MiB of UTF-8 text, including skipped offsets.
 
+### Checks of a visual
+
+An app that can draw a page of a session out of sight, and whose carrier reports unsent bytes, offers `visualChecks` in its hello. When both peers offer it, the server may call `visual.check` with `{ session, page, width, pictureHeight, scheme }`, whether or not `clientRequests` is in use. The app reads the page with `pages.read` and draws it with the protections and the style a visual has, without showing it.
+
+- `width` is in CSS pixels. `pictureHeight` is the tallest picture wanted, and 0 asks for none. Without `scheme` the app uses the one it shows itself.
+- The reply holds `state`, `scheme`, `errors` and `moreErrors`. For the state `drawn` it also holds `height`, `contentWidth` and `picture`, a JPEG in base64 of at most 300 KiB before encoding, or null. The other states, `unresponsive`, `stopped` and `blocked`, say why the page was stopped.
+- `errors` has at most 5 messages of up to 300 code points. They come from the page and are untrusted data.
+- An app that cannot draw at that moment replies with an error at once. A connection takes 4 checks at a time. Both peers enforce a deadline of 10 seconds, and `browser.cancel` ends a check too. The reply fits in 512 KiB including framing.
+
 ### Error codes
 
 `error.code` is an open set. A reader that meets a code it does not know treats it as a failure with no further meaning, and shows its `message`.

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { errorCode, type KnownItem } from "@whaleshark/protocol";
+import { errorCode, type KnownItem, type VisualCheckResult } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { terminalsSocketName } from "../terminals/host-protocol.ts";
 import { writeTestShell } from "../terminals/test-shell.ts";
@@ -65,7 +65,7 @@ afterEach(async () => {
   await sink.close();
 });
 
-const coreNames = ["find_tools", "show_message", "keep_working", "show_page"];
+const coreNames = ["find_tools", "show_message", "keep_working", "show_page", "check_page"];
 
 async function startWithSink(): Promise<{ server: ServerProcess; url: string; port: number }> {
   const server = await start("sessions", { [sinkVariable]: sink.path });
@@ -461,6 +461,38 @@ describe("the checks", () => {
     expect(await withTimeout(answer, 20_000, "the connection to close")).toMatch(
       /^HTTP\/1\.1 413 /,
     );
+  });
+});
+
+describe("check_page", () => {
+  test("a connected app draws the page, and the agent gets text and an image", async () => {
+    const { url } = await startWithSink();
+    const drawn: VisualCheckResult = {
+      state: "drawn",
+      scheme: "light",
+      errors: [],
+      moreErrors: 0,
+      height: 90,
+      contentWidth: 360,
+      picture: "/9j/" + "A".repeat(100_000),
+    };
+    const visualCheck = vi.fn(async () => drawn);
+    const client = await connect();
+    const session = await startSession(client);
+    expect(await turn(client, session, "tools-message")).toBe("done");
+    const { client: mcp } = await mcpClient(url, sink.toolsMessages()[0]!.token);
+    await mcp.callTool({ name: "show_page", arguments: { title: "Plan", html: "ok" } });
+    const { pages } = await client.client.call("pages.list", { session });
+    const check = () => mcp.callTool({ name: "check_page", arguments: { page: pages[0]!.id } });
+    expect((await check()).content).toEqual([
+      { type: "text", text: expect.stringContaining("No connected app can draw") },
+    ]);
+    await connect(visualCheck);
+    expect((await check()).content).toEqual([
+      { type: "text", text: expect.stringContaining('"height":90') },
+      { type: "image", data: drawn.picture, mimeType: "image/jpeg" },
+    ]);
+    expect(visualCheck).toHaveBeenCalledOnce();
   });
 });
 

@@ -13,6 +13,7 @@ import {
   guests,
   partition,
   served,
+  views,
   type Guest,
 } from "./page-test-support";
 import { replyStyle } from "./page-view";
@@ -74,7 +75,7 @@ function setup(empty = false) {
     request,
   };
   const machines = new EventEmitter();
-  const clear = installPages(
+  const { clear, draw } = installPages(
     { on: (k, fn) => ipc.on(k, fn), handle: vi.fn() },
     win as unknown as BrowserWindow,
     {
@@ -121,7 +122,21 @@ function setup(empty = false) {
     if (guest) await finish(guest);
     return guest!;
   };
-  return { open, start, finish, states, send, clear, win, ipc, machines, server, request, status };
+  return {
+    open,
+    start,
+    finish,
+    states,
+    send,
+    clear,
+    draw,
+    win,
+    ipc,
+    machines,
+    server,
+    request,
+    status,
+  };
 }
 
 test("proxy and its reload finish before every required route is checked or a page can attach", async () => {
@@ -524,6 +539,29 @@ test("only newer loads can replace a page or switch its session", async () => {
   }
   expect(guest.close).not.toHaveBeenCalled();
   expect(request).toHaveBeenCalledOnce();
+});
+
+test("a visual is drawn out of sight in the look asked for, once the shell told its own", async () => {
+  const { send, draw, clear } = setup();
+  const signal = new AbortController().signal;
+  const wanted = { width: 360, pictureHeight: 0 };
+  await expect(draw("ok", wanted, signal)).rejects.toThrow(/no style/);
+  const { faces: _, ...light } = { ...style, scheme: "light" as const };
+  const face = { family: "Inter", data: "data:font/woff2;base64,AAAA", range: "U+0-FF" };
+  send("style", { ...style, faces: [face] }, light);
+  for (const scheme of [undefined, "light"] as const) {
+    const drawing = draw("ok", { ...wanted, scheme }, signal);
+    await vi.waitFor(() => expect(views.at(-1)?.url).toBeTruthy(), { interval: 1 });
+    const contents = views.at(-1)!;
+    contents.emit("did-navigate", {}, contents.url);
+    const text = await served(contents.url).text();
+    expect(text).toContain(`color-scheme:${scheme ?? "dark"}`);
+    expect(text).toContain(face.data);
+    clear();
+    await expect(drawing).rejects.toThrow();
+    expect(contents.close).toHaveBeenCalledOnce();
+    views.length = 0;
+  }
 });
 
 test("a new shell can start its own load numbers", async () => {

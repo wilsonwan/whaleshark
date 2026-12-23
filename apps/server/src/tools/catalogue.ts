@@ -1,9 +1,10 @@
-import type { errorCode, RequestDetails, SessionHold } from "@whaleshark/protocol";
+import type { errorCode, Page, RequestDetails, SessionHold } from "@whaleshark/protocol";
 import { z } from "zod";
 import { ExitError, exitCode } from "../exit.ts";
 import { cutString } from "../item-size.ts";
 import type { BrowserShares } from "../browser-shares.ts";
 import type { Terminals } from "../terminals/terminals.ts";
+import type { VisualChecks } from "../visual-checks.ts";
 import type { ForgeTools } from "./forge-tools.ts";
 import type { Conversation } from "./session-tools.ts";
 import type { PageInput } from "./show-page.ts";
@@ -22,6 +23,8 @@ const maxAreaLength = 30;
 
 /** What a tool can do to the sessions. Each acts on the calling session only. */
 export interface ToolSessions {
+  /** Throws a `MethodError` when the session has no such page or it was removed. */
+  findPage(session: string, page: string): Page;
   showPage(session: string, input: PageInput, signal: AbortSignal): Promise<ToolOutcome>;
   /** Adds a `notice` item to the session's timeline, committed before it returns. */
   addNotice(session: string, text: string): void;
@@ -53,6 +56,7 @@ export interface ToolCall<Input> {
   signal: AbortSignal;
   sessions: ToolSessions;
   browser?: BrowserShares;
+  visuals?: VisualChecks;
   terminals?: Terminals;
   conversation?: Conversation;
   forge?: ForgeTools;
@@ -67,8 +71,13 @@ export interface ToolCall<Input> {
 
 export type ToolErrorCode = (typeof errorCode)[keyof typeof errorCode];
 
-/** A handler's answer: a text of at most 8 KiB in UTF-8, or a tool error for the agent. */
-export type ToolOutcome = { text: string } | { error: string; code?: ToolErrorCode };
+/**
+ * A handler's answer: a text of at most 8 KiB in UTF-8, with a JPEG in base64 if there is one, or a
+ * tool error for the agent.
+ */
+export type ToolOutcome =
+  | { text: string; picture?: string }
+  | { error: string; code?: ToolErrorCode };
 
 export interface ToolEntry<Input = unknown> {
   /** `^[a-z][a-z0-9_]{0,39}$`, unique in the catalogue. */

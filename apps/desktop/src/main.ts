@@ -9,6 +9,7 @@ import { UpdateStore } from "./update/store";
 import { updateBridge } from "./update/bridge";
 import { Forwards } from "./browser/forwards";
 import { registerPageScheme } from "./page-view";
+import type { DrawVisual } from "./page-drawing";
 import { installPages } from "./pages";
 import { installNotifications } from "./notifications";
 import {
@@ -71,6 +72,11 @@ const dataDir = dataDirOrQuit();
 const instance = instanceFor(dataDir, home);
 const log = (line: string) => console.error(line);
 const nextConnection = connectionNumbers();
+let pages: ReturnType<typeof installPages> | undefined;
+const drawVisual: DrawVisual = async (...request) => {
+  if (!pages) throw new Error("The app's window is not open.");
+  return pages.draw(...request);
+};
 function localConnection() {
   const socketPath = socketPathFor(dataDir);
   const shownSocket = displayPath(socketPath, home);
@@ -79,6 +85,7 @@ function localConnection() {
     socket: shownSocket,
     app: { name: "whaleshark-desktop", version: app.getVersion() },
     log,
+    drawVisual,
     nextConnection,
   });
 }
@@ -178,6 +185,7 @@ const links = sshLinks({
   app: { name: "whaleshark-desktop", version: app.getVersion() },
   env: process.env,
   log,
+  drawVisual,
   nextConnection,
 });
 const registry = new MachineRegistry({
@@ -291,7 +299,8 @@ async function openWindow() {
     icon: linuxIcon,
     log,
   });
-  app.on("will-quit", installPages(ipcMain, window, registry.server, registry.machines));
+  pages = installPages(ipcMain, window, registry.server, registry.machines);
+  app.on("will-quit", pages.clear);
   panes = browsers(
     window,
     forwards,

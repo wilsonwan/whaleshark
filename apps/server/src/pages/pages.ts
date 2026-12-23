@@ -107,10 +107,19 @@ export class Pages {
     return stored(row);
   }
 
-  read({ session, page }: ParsedParams<"pages.read">): Result<"pages.read"> {
+  #present(session: string, page: string): StoredPage {
     const found = this.#get(session, page);
     if (found.removed)
       throw new MethodError(errorCode.pageRemoved, "This page was removed to make room.");
+    return found;
+  }
+
+  find(session: string, page: string): Page {
+    return facts(this.#present(session, page));
+  }
+
+  read({ session, page }: ParsedParams<"pages.read">): Result<"pages.read"> {
+    const found = this.#present(session, page);
     return { page: facts(found), html: this.#files.read(found.file, found.size) };
   }
 

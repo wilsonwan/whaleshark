@@ -33,6 +33,7 @@ import {
   type ItemContent,
   type ParsedParams,
   type Delivery,
+  type Page,
   type PermissionMode,
   type ProjectTrust,
   type QueueEntry,
@@ -4805,6 +4806,10 @@ export class Sessions implements ToolSessions {
           ? `The worktree of session ${live.record.id} is gone`
           : `Removed the worktree of session ${live.record.id}`,
     );
+  }
+
+  findPage(session: string, page: string): Page {
+    return this.pages.find(session, page);
   }
 
   showPage(session: string, input: PageInput, signal: AbortSignal): Promise<ToolOutcome> {

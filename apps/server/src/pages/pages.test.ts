@@ -110,6 +110,7 @@ test("show_page is in the core, says what a visual is for and is usable between 
     "never need hover",
     "window height",
     "Over 400 px",
+    "Look once at a layout with check_page",
     "replace",
   ])
     expect(entry.description).toContain(phrase);

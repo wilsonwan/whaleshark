@@ -8,6 +8,7 @@ import {
   preamble,
   protocolMajor,
   uploadTimeLimitMs,
+  type VisualCheckResult,
 } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import {
@@ -23,9 +24,13 @@ import {
   type ServerEvent,
 } from "./server-connection";
 import { FakeSocket } from "./fake-socket";
+import type { DrawVisual } from "./page-drawing";
 import type { ConnectionState } from "./server-state";
 
-function setup({ random = () => 0 }: { random?: () => number } = {}) {
+function setup({
+  random = () => 0,
+  drawVisual,
+}: { random?: () => number; drawVisual?: DrawVisual } = {}) {
   const sockets: FakeSocket[] = [];
   const states: ConnectionState[] = [];
   const events: ServerEvent[] = [];
@@ -34,6 +39,7 @@ function setup({ random = () => 0 }: { random?: () => number } = {}) {
     socket: "~/.whaleshark/server.sock",
     app: { name: "whaleshark-desktop", version: "0.0.0" },
     random,
+    drawVisual,
     log: (line) => log.push(line),
     openCarrier: (carrierEvents) => {
       const socket = new FakeSocket(carrierEvents);
@@ -101,6 +107,30 @@ describe("hello and states", () => {
       ],
       app: { name: "whaleshark-desktop", version: "0.0.0" },
     });
+  });
+
+  test("a check of a visual reads the page on the same connection and draws it", async () => {
+    const drawn: VisualCheckResult = {
+      state: "blocked",
+      scheme: "dark",
+      errors: [],
+      moreErrors: 0,
+    };
+    const drawVisual = vi.fn<DrawVisual>(async () => drawn);
+    const { last } = setup({ drawVisual });
+    last().hello(undefined, undefined, ["visualChecks"]);
+    await settle();
+    const wanted = { width: 360, pictureHeight: 1200, scheme: "dark" } as const;
+    const params = { session: "s", page: "p", ...wanted };
+    last().send({ type: "request", id: 0, method: "visual.check", params });
+    await settle();
+    const read = last().requests().at(-1)!;
+    expect(read).toMatchObject({ method: "pages.read", params: { session: "s", page: "p" } });
+    const facts = { id: "p", title: "Plan", size: 2, createdAt: 1, updatedAt: 1, removed: false };
+    last().send({ type: "reply", id: read.id, result: { page: facts, html: "ok" } });
+    await settle();
+    expect(drawVisual).toHaveBeenCalledExactlyOnceWith("ok", wanted, expect.any(AbortSignal));
+    expect(last().received.at(-1)).toEqual({ type: "reply", id: 0, result: drawn });
   });
 
   test("a different major followed by bye with incompatible gives incompatible", async () => {

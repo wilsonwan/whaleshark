@@ -191,6 +191,7 @@ test("late registration cannot call show_message, while a neighbour and a reopen
       addNotice: (session, text) => shown.push(session + " " + text),
       turnRunning: () => true,
       setHold() {},
+      findPage: vi.fn(),
       showPage: vi.fn(),
       askForApproval: vi.fn(),
       askForSecret: vi.fn(),

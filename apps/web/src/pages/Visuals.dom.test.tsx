@@ -396,10 +396,11 @@ test("a change of the app's look reaches pages at once, without a new load", asy
   const { loaded, show, desktop } = await setup();
   await loaded(1);
   await show();
-  const scheme = () => (desktop.style.mock.calls.at(-1)![0] as { scheme: string }).scheme;
+  const schemes = () =>
+    desktop.style.mock.calls.at(-1)!.map((style) => (style as { scheme: string }).scheme);
   act(() => writeSavedSetting("theme", "dark"));
-  expect(scheme()).toBe("dark");
+  expect(schemes()).toEqual(["dark", "light"]);
   act(() => writeSavedSetting("theme", "light"));
-  expect(scheme()).toBe("light");
+  expect(schemes()).toEqual(["light", "dark"]);
   expect(desktop.open).toHaveBeenCalledOnce();
 });

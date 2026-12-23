@@ -146,7 +146,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
     open: (key: unknown) => ipcRenderer.send(pageChannels.open, key),
     close: (key: unknown) => ipcRenderer.send(pageChannels.close, key),
     whole: (key: unknown, whole: unknown) => ipcRenderer.send(pageChannels.whole, key, whole),
-    style: (style: unknown) => ipcRenderer.send(pageChannels.style, style),
+    style: (style: unknown, other: unknown) => ipcRenderer.send(pageChannels.style, style, other),
     shortcuts: (list: unknown) => ipcRenderer.send(pageChannels.shortcuts, list),
     onChange: (listener: unknown) => listen(pageChannels.changed, listener),
   },

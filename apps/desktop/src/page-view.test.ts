@@ -22,6 +22,7 @@ import {
   showScheme,
   styledPage,
   suppressLinks,
+  unseenView,
 } from "./page-view";
 
 vi.mock("electron", async () => (await import("./page-test-support")).electron);
@@ -115,6 +116,37 @@ test("a page's contents get exactly the isolated preferences, whatever the shell
     transparent: true,
   });
   expect(bind).toHaveBeenCalledExactlyOnceWith(guest);
+});
+
+test("a page nobody sees gets the same isolated preferences and restrictions", () => {
+  const unseen = unseenView(partition as unknown as Session, 360, 460);
+  const view = unseen.view as unknown as InstanceType<typeof electron.WebContentsView>;
+  const window = unseen.window as unknown as InstanceType<typeof electron.BaseWindow>;
+  expect(window.options).toMatchObject({ show: false, focusable: false, width: 360, height: 460 });
+  expect(window.contentView.addChildView).toHaveBeenCalledExactlyOnceWith(view);
+  expect(view.setBounds).toHaveBeenCalledWith({ x: 0, y: 0, width: 360, height: 460 });
+  expect(view.options).toEqual({
+    webPreferences: {
+      ...isolated,
+      disablePopups: true,
+      enablePreferredSizeMode: true,
+      offscreen: true,
+      transparent: true,
+    },
+  });
+  const { webContents } = view;
+  expect(webContents.setWebRTCIPHandlingPolicy).toHaveBeenCalledWith("disable_non_proxied_udp");
+  expect(webContents.setWindowOpenHandler.mock.calls[0]![0]({})).toEqual({ action: "deny" });
+  for (const name of ["will-frame-navigate", "will-navigate", "will-redirect"]) {
+    const event = { preventDefault: vi.fn() };
+    webContents.emit(name, event);
+    expect(event.preventDefault, name).toHaveBeenCalledOnce();
+  }
+  const bluetooth = { preventDefault: vi.fn() };
+  const choose = vi.fn();
+  webContents.emit("select-bluetooth-device", bluetooth, [], choose);
+  expect(bluetooth.preventDefault).toHaveBeenCalledOnce();
+  expect(choose).toHaveBeenCalledWith("");
 });
 
 test("a view of its own gets the same isolated preferences", () => {

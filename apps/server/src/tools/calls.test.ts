@@ -40,6 +40,9 @@ function setup() {
     addNotice: (_, text) => notices.push(text),
     setHold: (_, hold) => holds.push(hold),
     turnRunning: () => turn.running,
+    findPage: () => {
+      throw new Error("These tests have no page");
+    },
     showPage: () => Promise.reject(new Error("These tests show no page")),
     askForApproval: () => Promise.reject(new Error("Unexpected approval")),
     askForSecret: () => Promise.reject(new Error("These tests ask for no secret")),

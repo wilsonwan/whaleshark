@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
   maxItemBytes,
+  type ClientOptions,
   type ProjectEntity,
   type SessionEntity,
   type SettingsEntity,
@@ -106,8 +107,8 @@ export async function stop(server: ServerProcess): Promise<void> {
 }
 
 /** A client subscribed to the directory, so that it sees every change to a session. */
-export async function connect(): Promise<ProtocolClient> {
-  const client = await connectProtocolClient(socketPath);
+export async function connect(visualCheck?: ClientOptions["visualCheck"]): Promise<ProtocolClient> {
+  const client = await connectProtocolClient(socketPath, undefined, undefined, visualCheck);
   clients.push(client);
   await client.client.call("directory.subscribe", {});
   return client;

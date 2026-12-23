@@ -37,7 +37,7 @@ test("a page that answers late starts its count again", async () => {
   const { stop, guest } = watched();
   let answer!: () => void;
   guest.executeJavaScriptInIsolatedWorld.mockReturnValueOnce(
-    new Promise((resolve) => (answer = resolve)),
+    new Promise<void>((resolve) => (answer = resolve)),
   );
   await vi.advanceTimersByTimeAsync(7000);
   answer();
