@@ -352,6 +352,14 @@ class PageFrameTest {
         assertTrue(
             chrome.onConsoleMessage(ConsoleMessage("", "", 1, ConsoleMessage.MessageLevel.LOG))
         )
+        val heard = mutableListOf<String>()
+        frame.logged = { heard += it.message() }
+        assertTrue(
+            chrome.onConsoleMessage(
+                ConsoleMessage("told", "", 1, ConsoleMessage.MessageLevel.ERROR)
+            )
+        )
+        assertEquals(listOf("told"), heard)
         val permission =
             object : PermissionRequest() {
                 var denied = false

@@ -1,5 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.ValueCallback
@@ -32,13 +34,20 @@ internal class PageCalls : ShadowWebView() {
 
     val limits = mutableListOf<Int>()
     private var drawn = false
+    private val main = Handler(Looper.getMainLooper())
 
     @Implementation
     override fun loadUrl(url: String) {
         super.loadUrl(url)
-        view.post { view.requestLayout() }
-        view.post { webViewClient?.onPageFinished(view, url) }
+        loaded += view
+        main.post { view.requestLayout() }
+        if (finishes) main.post { webViewClient?.onPageFinished(view, url) }
     }
+
+    @Implementation
+    fun getContentHeight() = (height / view.resources.displayMetrics.density).toInt()
+
+    @Implementation fun computeHorizontalScrollRange() = maxOf(contentWidth, view.width)
 
     @Implementation
     fun onMeasure(width: Int, height: Int) {
@@ -84,7 +93,7 @@ internal class PageCalls : ShadowWebView() {
 
     @Implementation
     fun postVisualStateCallback(id: Long, callback: WebView.VisualStateCallback) {
-        view.post {
+        main.post {
             callback.onComplete(id)
             if (!drawn && firstHeight != null) height = contentHeight
             drawn = true
@@ -115,11 +124,19 @@ internal class PageCalls : ShadowWebView() {
         /** The height until the page is drawn once, when it differs. */
         var firstHeight: Int? = null
         var hanging = false
+        var contentWidth = 0
+        /** Whether a page ever loads to its end. */
+        var finishes = true
+        /** The views that were given an address, in order. */
+        val loaded = mutableListOf<WebView>()
 
         fun reset() {
             contentHeight = 300
             firstHeight = null
             hanging = false
+            contentWidth = 0
+            finishes = true
+            loaded.clear()
         }
     }
 }

@@ -116,6 +116,14 @@ object ProtocolLimits {
     const val MAX_FIND_QUERY_LENGTH = 200
     const val MAX_FIND_PATHS = 50
     const val MAX_MESSAGE_LENGTH = 100_000
+    const val MAX_PAGE_ERROR_LENGTH = 300
+    const val MAX_PAGE_ERRORS = 5
+    /** Before it is encoded as base64. */
+    const val MAX_PICTURE_BYTES = 300 * 1024
+    /** Checks one app draws or keeps waiting at a time. */
+    const val MAX_VISUAL_CHECKS = 4
+    /** From the request to the reply. */
+    const val VISUAL_CHECK_DEADLINE_MS = 10_000L
     const val MAX_PAGE_HTML_BYTES = 4 * 1024 * 1024
     const val MAX_PAGE_TITLE_LENGTH = 120
     const val MAX_PAGES_PER_SESSION = 50

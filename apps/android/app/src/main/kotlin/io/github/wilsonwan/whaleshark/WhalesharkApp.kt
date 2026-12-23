@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.compose.ui.unit.Density
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.ConnectionLog
 import io.github.wilsonwan.whaleshark.connection.HostKey
@@ -89,6 +90,15 @@ open class WhalesharkApp : Application() {
         scope.launch { updates.start() }
     }
 
+    private val visible = MutableStateFlow(false)
+    internal val drawing by lazy { PageDrawing(this, visible, { lock.locked }, ::visualZoom) }
+
+    /** What a visual in a message has. */
+    private fun visualZoom(): Int {
+        val phone = Density(this)
+        return visualZoom(Density(phone.density, phone.fontScale * reading.messages.scale))
+    }
+
     private fun lockChanged(settings: LockSettings) {
         if (settings.enabled) watch.notices.forgetShown()
         watch.refresh()
@@ -107,7 +117,8 @@ open class WhalesharkApp : Application() {
     internal open fun createWatch(scope: CoroutineScope) =
         WatchOwner(this, scope, { machines.connections })
 
-    internal open fun createMachines(prompts: PromptQueue) = Machines(this, prompts)
+    internal open fun createMachines(prompts: PromptQueue) =
+        Machines(this, prompts, visuals = drawing)
 
     internal open fun createServerPanel(
         connection: MachineConnection,
@@ -138,6 +149,7 @@ open class WhalesharkApp : Application() {
             )
             .also { sessions ->
                 sessions.closing = { updates.install?.closing == true }
+                sessions.drawing = { drawing.busy }
                 sessions.fetchFirst = { phone.fetchBeforeWorktree }
                 sessions.dictationEngine = { voice.engine(shell.computer(connection.entry.id)) }
             }
@@ -174,7 +186,10 @@ open class WhalesharkApp : Application() {
                         PackageManager.PERMISSION_GRANTED
             }
         watch = createWatch(scope)
-        machines.onVisibility = watch::visibility
+        machines.onVisibility = {
+            visible.value = it
+            watch.visibility(it)
+        }
         scope.launch {
             drafts.load()
             launch { drafts.keep() }
