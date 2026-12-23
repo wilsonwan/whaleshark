@@ -12,12 +12,15 @@ class SessionChangesTest : ShellFixture() {
         compose.waitForIdle()
     }
 
+    /** Each shown row asks for its own count, a few rows at a time. */
+    private fun TestScope.settleCounts() = repeat(8) { settle() }
+
     private fun TestScope.openFiles(entry: String = "session-changes") {
         tap("session-s1")
         settle()
         tap("menu-New session")
         tap(entry)
-        settle()
+        settleCounts()
     }
 
     @Test
@@ -56,6 +59,27 @@ class SessionChangesTest : ShellFixture() {
         tag("entry-7").assert(hasContentDescription("image.PNG, New · 13 B"))
         tag("entry-1").assert(hasContentDescription("many, Folder"))
         assertEquals(1, fake.params("git.status").size)
+    }
+
+    @Test
+    fun onlyTheShownFilesAreCounted() = runTest {
+        val fake = openList()
+        val files = fake.files
+        val paths = List(300) { "file$it" }
+        files.status = files.status(*paths.map { files.changed(it) }.toTypedArray())
+        for (path in paths) files.diffs["unstaged:$path"] = files.diff(path, listOf("a"))
+        openFiles()
+        tag("change-0").assert(hasContentDescription("file0, Changed, 1 added, 0 removed"))
+        val first = fake.params("git.diff").size
+        assertTrue("$first files were counted", first in 1..25)
+        tag("changes").performScrollToKey("file250")
+        settleCounts()
+        tag("change-250").assert(hasContentDescription("file250, Changed, 1 added, 0 removed"))
+        val counted = fake.params("git.diff")
+        assertTrue("${counted.size} files were counted", counted.size <= 50)
+        tag("changes").performScrollToKey("file0")
+        settleCounts()
+        assertEquals(counted.size, fake.params("git.diff").size)
     }
 
     @Test

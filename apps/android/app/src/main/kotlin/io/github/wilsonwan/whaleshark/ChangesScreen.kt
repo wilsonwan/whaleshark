@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -122,6 +123,7 @@ private fun io.github.wilsonwan.whaleshark.protocol.GitRepository.summary() = bu
 private fun ChangeRow(entry: GitEntry, index: Int, changes: SessionChanges) {
     val colors = LocalWhalesharkColors.current
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    LaunchedEffect(changes, entry, changes.reads) { changes.count(entry) }
     val counted = entry.path in changes.counts
     val count = changes.counts[entry.path]
     val name = fileLabel(entry.path.substringAfterLast('/'))
