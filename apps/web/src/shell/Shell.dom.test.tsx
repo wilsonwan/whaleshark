@@ -354,20 +354,19 @@ describe("sidebar entries", () => {
     const { user } = renderApp();
     expect(pages()).toEqual(["Forge", "Bots", "Automations"]);
     await user.click(button("Settings", region("Sidebar")!));
-    const group = within(await screen.findByRole("dialog", { name: "General" })).getByRole(
-      "group",
-      { name: "Entries at the top" },
-    );
-    const up = within(group).getByRole("button", { name: "Move Forge up" });
-    expect(up.getAttribute("aria-disabled")).toBe("true");
-    await user.click(within(group).getByRole("button", { name: "Move Automations up" }));
+    const group = within(await screen.findByRole("dialog", { name: "General" })).getByRole("list", {
+      name: "At the top",
+    });
+    within(group).getByRole("button", { name: "Move Automations, 3 of 3" }).focus();
+    await user.keyboard("{ArrowDown}{ArrowUp}");
+    expect(screen.getByText("Automations is now 2 of 3.").getAttribute("role")).toBe("status");
     expect(
       within(group)
         .getAllByRole("switch")
         .map((entry) => entry.getAttribute("aria-label")),
     ).toEqual(["Show Forge", "Show Automations", "Show Bots"]);
     expect(document.activeElement).toBe(
-      within(group).getByRole("button", { name: "Move Automations up" }),
+      within(group).getByRole("button", { name: "Move Automations, 2 of 3" }),
     );
     await user.click(within(group).getByRole("switch", { name: "Show Bots" }));
     await user.keyboard("{Escape}");

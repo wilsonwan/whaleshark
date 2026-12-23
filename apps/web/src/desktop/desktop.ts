@@ -9,6 +9,7 @@ import { validReport, validVersion, textField, type SetupReport } from "../machi
 export type { SetupReport } from "../machines/setup-report";
 import { parseVersion } from "@whaleshark/protocol";
 import { readMachines, type DesktopMachines } from "../machines/interface";
+import { readZoom, type DesktopZoom } from "./zoom";
 import { readServers, unavailableServer, type DesktopServer } from "./server";
 
 export interface DesktopWindow {
@@ -36,6 +37,7 @@ export interface Desktop {
   carriedServer?: { version: string };
   /** Missing in a plain browser, or when the desktop interface lacks a part. */
   window?: DesktopWindow;
+  zoom?: DesktopZoom;
   server?: DesktopServer;
   machines?: DesktopMachines;
   browser?: DesktopBrowser;
@@ -127,6 +129,7 @@ export function readDesktop(source: unknown): Desktop {
     }
   };
   const window = part(readWindow, "window");
+  const zoom = part(readZoom, "zoom");
   const instance = part(readInstance, "instance");
   const app = part(readVersion, "app");
   const platform = part(
@@ -181,6 +184,7 @@ export function readDesktop(source: unknown): Desktop {
     ...(app ? { app } : {}),
     ...(carriedServer ? { carriedServer } : {}),
     ...(window ? { window } : {}),
+    ...(zoom && { zoom }),
     ...(server ? { server } : {}),
     ...(update && { update }),
     ...(notifications ? { notifications } : {}),

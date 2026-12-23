@@ -15,7 +15,7 @@ import {
 } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
-import { connectedState, fakeServer, result } from "../test/server";
+import { connectedState, fakeServer, onLocal, result } from "../test/server";
 import { asksFirst } from "./confirmations";
 import { findSettings, settingsItems } from "./search";
 import { restoreRealTimers } from "../test/timers";
@@ -120,7 +120,7 @@ describe("settings window", () => {
     await user.click(palette.getByRole("combobox"));
     await user.paste("terminal running");
     const settings = palette.getByRole("group", { name: "Settings" });
-    const name = "Ask before closing a terminal that is running something";
+    const name = "Before closing a terminal that is busy";
     await user.click(within(settings).getByRole("option", { name: new RegExp(name) }));
     const page = await screen.findByRole("dialog", { name: "General" });
     expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
@@ -134,7 +134,7 @@ describe("settings window", () => {
     "%s finds the model API connection",
     (query) => {
       expect(findSettings(query)).toContainEqual(
-        expect.objectContaining({ page: "agents", name: "Model API" }),
+        expect.objectContaining({ page: "sessions", name: "Model by API key" }),
       );
     },
   );
@@ -143,10 +143,31 @@ describe("settings window", () => {
     "%s finds the title writer",
     (query) => {
       expect(findSettings(query)).toContainEqual(
-        expect.objectContaining({ page: "agents", name: "Title writer" }),
+        expect.objectContaining({ page: "sessions", name: "Written by" }),
       );
     },
   );
+
+  test.each([
+    ["colour mode", "general/Colours"],
+    ["UI scale", "general/Zoom"],
+    ["message text", "general/Message size"],
+    ["code text", "general/Code size"],
+    ["entries at the top", "general/At the top"],
+    ["ask before archiving a session", "general/Before archiving a session with subagents"],
+    ["ask before deleting an automation", "general/Before deleting an automation"],
+    [
+      "ask before stopping an agent that is working",
+      "general/Before stopping an agent that waits for something",
+    ],
+    ["agent and model", "sessions/Agent and model"],
+    ["default permission mode", "sessions/Permissions"],
+    ["suggest next prompt", "sessions/Suggest the next message"],
+    ["continue after the limit resets", "sessions/Continue when the limit resets"],
+    ["snooze until the limit resets", "sessions/Snooze the session until then"],
+  ])("the earlier name %s finds the setting", (query, found) => {
+    expect(findSettings(query).map((item) => `${item.page}/${item.name}`)).toContain(found);
+  });
 
   test("each searchable setting has a unique name, and a search needs every word", () => {
     const names = settingsItems.map((item) => `${item.page}/${item.name}`);
@@ -161,26 +182,61 @@ describe("settings window", () => {
   });
 });
 
+describe("a window too narrow for the list beside the page", () => {
+  test("shows one at a time, with a way back, and the focus goes along", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+    const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
+    act(() => openSettings("general"));
+    const page = within(await screen.findByRole("dialog", { name: "General" }));
+    expect(page.queryByRole("navigation", { name: "Settings pages" })).toBeNull();
+    await user.click(page.getByRole("button", { name: "All settings" }));
+    await screen.findByRole("dialog", { name: "Settings" });
+    expect(document.activeElement).toBe(pageButton("General"));
+    expect(screen.queryByRole("region", { name: "Look" })).toBeNull();
+    await user.click(pageButton("Sessions"));
+    await screen.findByRole("dialog", { name: "Sessions" });
+    const back = screen.getByRole("button", { name: "All settings" });
+    expect(document.activeElement).toBe(back);
+    await user.click(back);
+    act(() => openSettings("about"));
+    expect(await screen.findByRole("dialog", { name: "About" })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Settings pages" })).toBeNull();
+  });
+
+  test("a setting found by search is shown and gets the focus", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+    const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
+    act(() => openSettings("general"));
+    await user.click(await screen.findByRole("button", { name: "All settings" }));
+    await user.click(screen.getByRole("searchbox", { name: "Search settings" }));
+    await user.paste("fetch before");
+    await user.keyboard("{Enter}");
+    const page = await screen.findByRole("dialog", { name: "Worktrees" });
+    await waitFor(() => expect(found(page, "Fetch before creating a worktree")).toBe(true));
+    expect(document.activeElement?.closest("[data-setting-name]")).not.toBeNull();
+  });
+});
+
 describe("General page", () => {
-  test("holds Appearance, Sidebar and Confirmations, confirmations are kept in this browser, and Appearance sets the colour mode, the scale and the code font on the document root", async () => {
+  test("holds Look, Sidebar and Ask first, what asks first is kept in this browser, and Look sets the colours, the sizes and the code font on the document root", async () => {
     const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
     await user.click(screen.getByRole("button", { name: "Settings" }));
     const dialog = await screen.findByRole("dialog", { name: "General" });
     const titles = within(dialog)
       .getAllByRole("heading", { level: 3 })
       .map((heading) => heading.textContent);
-    expect(titles).toEqual(["Appearance", "Sidebar", "Confirmations"]);
+    expect(titles).toEqual(["Look", "Sidebar", "Ask first"]);
     expect(within(dialog).queryByText(/kept on this machine/)).toBeNull();
     const sidebar = within(dialog).getByRole("region", { name: "Sidebar" });
     expect(within(sidebar).queryByRole("combobox")).toBeNull();
-    const group = within(dialog).getByRole("region", { name: "Confirmations" });
+    const group = within(dialog).getByRole("region", { name: "Ask first" });
     expect(
       within(group)
         .getAllByRole("switch")
         .map((control) => control.getAttribute("aria-checked")),
     ).toEqual(["true", "true", "true", "true"]);
     const terminal = within(group).getByRole("switch", {
-      name: "Ask before closing a terminal that is running something",
+      name: "Before closing a terminal that is busy",
     });
     await user.click(terminal);
     expect(terminal.getAttribute("aria-checked")).toBe("false");
@@ -189,7 +245,7 @@ describe("General page", () => {
     await user.click(terminal);
     expect(asksFirst("closeTerminal")).toBe(true);
 
-    const mode = within(dialog).getByRole("group", { name: "Colour mode" });
+    const mode = within(dialog).getByRole("group", { name: "Colours" });
     const modePressed = (name: string) =>
       within(mode).getByRole("button", { name }).getAttribute("aria-pressed");
     expect(modePressed("System")).toBe("true");
@@ -200,21 +256,33 @@ describe("General page", () => {
     act(() => writeSavedSetting("theme", "dark"));
     expect(modePressed("Dark")).toBe("true");
     expect(modePressed("Light")).toBe("false");
-    const scale = within(dialog).getByRole("combobox", { name: "UI scale" });
-    expect(scale.textContent).toContain("Default (100%)");
-    await user.click(scale);
-    for (const label of ["Compact (92%)", "Default (100%)", "Comfortable (108%)"])
-      expect(await screen.findByRole("option", { name: label })).toBeTruthy();
-    await user.click(screen.getByRole("option", { name: "Compact (92%)" }));
-    const choose = async (name: string, option: string) => {
-      await user.click(within(dialog).getByRole("combobox", { name }));
-      await user.click(await screen.findByRole("option", { name: option }));
-    };
-    await choose("Code font", "JetBrains Mono");
-    expect({ scale: root.dataset.scale, codeFont: root.dataset.codeFont }).toEqual({
-      scale: "compact",
-      codeFont: "jetbrains-mono",
-    });
+    const stepper = (name: string) => within(within(dialog).getByRole("group", { name }));
+    const press = (name: string, step: string) =>
+      user.click(stepper(name).getByRole("button", { name: `${name}: ${step}` }));
+    const value = (name: string) => stepper(name).getByRole("status").textContent;
+    expect(["Zoom", "Message size", "Code size"].map(value)).toEqual(["100 %", "15 px", "13 px"]);
+    expect(stepper("Zoom").queryByRole("button", { name: "Zoom: reset" })).toBeNull();
+    await press("Zoom", "larger");
+    await press("Message size", "larger");
+    await press("Code size", "smaller");
+    expect(["Zoom", "Message size", "Code size"].map(value)).toEqual(["110 %", "16 px", "12 px"]);
+    const variable = (name: string) => root.style.getPropertyValue(name);
+    expect(["--ui-scale", "--message-size", "--code-size"].map(variable)).toEqual([
+      "1.1",
+      "16px",
+      "12px",
+    ]);
+    await press("Zoom", "reset");
+    expect(value("Zoom")).toBe("100 %");
+    expect(document.activeElement).toBe(
+      stepper("Zoom").getByRole("button", { name: "Zoom: larger" }),
+    );
+    act(() => writeSavedSetting("messageTextSize", 22));
+    const larger = stepper("Message size").getByRole("button", { name: "Message size: larger" });
+    expect(larger.getAttribute("aria-disabled")).toBe("true");
+    await user.click(within(dialog).getByRole("combobox", { name: "Code font" }));
+    await user.click(await screen.findByRole("option", { name: "JetBrains Mono" }));
+    expect(root.dataset.codeFont).toBe("jetbrains-mono");
   });
 });
 
@@ -456,7 +524,9 @@ describe("Applies to, with two connections", () => {
         workspace.source.getState()?.machines.filter((row) => ready(row.connection)),
       ).toHaveLength(live.length),
     );
-    return { user, a, b, source: workspace.source };
+    const lose = () =>
+      act(async () => b.setState({ state: "connecting", ...onLocal, machine: forgeId }));
+    return { user, a, b, lose, source: workspace.source };
   }
 
   type User = Awaited<ReturnType<typeof start>>["user"];
@@ -477,8 +547,8 @@ describe("Applies to, with two connections", () => {
     await user.click(await screen.findByRole("option", { name }));
   }
 
-  const mode = () => screen.getByRole("combobox", { name: "Default permission mode" });
-  const limit = () => screen.getByRole("switch", { name: "Continue after the limit resets" });
+  const mode = () => screen.getByRole("combobox", { name: "Permissions" });
+  const limit = () => screen.getByRole("switch", { name: "Continue when the limit resets" });
 
   async function chooseMode(user: User, name: string) {
     await user.click(mode());
@@ -539,7 +609,7 @@ describe("Applies to, with two connections", () => {
     await page("sessions", "Sessions");
     expect(mode().textContent).toBe("Mixed");
     expect(screen.getByText("desk: Ask for everything · harbor: Auto")).toBeTruthy();
-    const mixed = screen.getByRole("checkbox", { name: "Continue after the limit resets" });
+    const mixed = screen.getByRole("checkbox", { name: "Continue when the limit resets" });
     expect(mixed.getAttribute("aria-checked")).toBe("mixed");
     await user.click(mixed);
     expect([updates(a), updates(b)]).toEqual([
@@ -565,10 +635,19 @@ describe("Applies to, with two connections", () => {
     ]);
   });
 
-  test("one connection has the caption without a choice", async () => {
+  test("a connection that is away keeps its setting, and each row says so", async () => {
+    const { user, a, b, lose } = await start();
+    await lose();
+    await page("sessions", "Sessions");
+    const row = limit().closest("[data-setting-name]")!;
+    expect(row.textContent).toContain("harbor is not connected, so it keeps its setting.");
+    await user.click(limit());
+    expect([updates(a), updates(b)]).toEqual([[{ continueAfterLimit: true }], []]);
+  });
+
+  test("one connection has no choice of connections", async () => {
     const { user, a } = await start({ harbor: null });
-    const sessions = await page("sessions", "Sessions");
-    expect(sessions.getByText(/^Applies to/).textContent).toBe("Applies to desk.");
+    await page("sessions", "Sessions");
     expect(screen.queryByRole("combobox", { name: "Applies to" })).toBeNull();
     await user.click(limit());
     expect(updates(a)).toEqual([{ continueAfterLimit: true }]);

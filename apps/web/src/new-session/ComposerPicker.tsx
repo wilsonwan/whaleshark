@@ -171,7 +171,7 @@ export function ComposerPicker({
   const headings = useId();
   const preferences = useSourceState()?.settings?.agentPreferences;
   const writer = !!onUseSessionAgent;
-  const pickerName = writer ? "Title writer" : "Agent and model";
+  const pickerName = writer ? "Written by" : "Agent and model";
   const offered = writer ? list : offeredAgents(list, preferences, agent?.id);
   const agents = pickerAgents(offered, agent?.id, writer);
   const current = model === null && !writer ? defaultModel(models) : findModel(models, model);
@@ -420,7 +420,7 @@ export function ComposerPicker({
                     aria-pressed={apiSelected}
                     onClick={onUseApi}
                   >
-                    Model API
+                    Model by API key
                   </button>
                 )}
                 {agents.map((item) => (

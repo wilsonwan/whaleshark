@@ -1,15 +1,7 @@
 import { Monitor, Moon, Sun } from "lucide-react";
 import type { ReactNode } from "react";
 import { writeSavedSetting } from "../saved-settings/store";
-import {
-  fontPresetLabels,
-  fontPresets,
-  modeLabels,
-  modes,
-  uiScaleLabels,
-  uiScales,
-  useAppearance,
-} from "../theme";
+import { fontPresetLabels, fontPresets, modeLabels, modes, useAppearance } from "../theme";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Select } from "../ui/Select";
 import { cx } from "../ui/classes";
@@ -89,9 +81,9 @@ function AppearanceControls() {
       <Control label="UI scale" id="appearance-scale">
         <SegmentedControl
           aria-labelledby="appearance-scale"
-          options={uiScales.map((scale) => ({ value: scale, label: uiScaleLabels[scale] }))}
-          value={appearance.scale}
-          onValueChange={(scale) => writeSavedSetting("interfaceSize", scale)}
+          options={["90", "100", "110"].map((zoom) => ({ value: zoom, label: `${zoom} %` }))}
+          value={String(appearance.zoom)}
+          onValueChange={(zoom) => writeSavedSetting("interfaceSize", Number(zoom))}
         />
       </Control>
     </div>

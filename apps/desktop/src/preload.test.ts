@@ -1,3 +1,4 @@
+import { windowChannels } from "./window-channels";
 import { updates } from "./update/channels";
 import { notificationChannels } from "./notification-channels";
 import { maxFileBytes } from "@whaleshark/protocol";
@@ -423,4 +424,12 @@ test("browser IPC carries a command or a revision and exposes no stream operatio
   expect(view).toHaveBeenCalledExactlyOnceWith(value);
   stop();
   expect(ipcRenderer.off).toHaveBeenCalledWith(viewChannel, forward);
+});
+
+test("the zoom is asked from and given to the main process", () => {
+  ipcRenderer.sendSync.mockReturnValueOnce(1.1);
+  expect(exposed.zoom!.get!()).toBe(1.1);
+  expect(ipcRenderer.sendSync).toHaveBeenLastCalledWith(windowChannels.zoom);
+  exposed.zoom!.set!(1.25);
+  expect(ipcRenderer.send).toHaveBeenLastCalledWith(windowChannels.setZoom, 1.25);
 });

@@ -5,7 +5,6 @@ import {
   subagentFailures,
   subagentsRunning,
 } from "./machine-settings";
-import { MachineCaption } from "./MachineCaption";
 import { NumberSetting, SwitchSetting } from "./SettingRows";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 
@@ -52,7 +51,6 @@ const access = [
 export function AgentTools() {
   return (
     <SettingsPageBody>
-      <MachineCaption />
       <SettingsGroup title="Subagent limits">
         {limits.map((limit) => (
           <NumberSetting key={limit.setting.id} {...limit} />

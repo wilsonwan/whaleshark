@@ -34,6 +34,7 @@ import { ScrollArea } from "../ui/ScrollArea";
 import { Select as SearchSelect } from "../ui/SearchSelect";
 import { SectionHeading } from "../ui/SectionHeading";
 import { SegmentedControl } from "../ui/SegmentedControl";
+import { Stepper } from "../ui/Stepper";
 import { Select } from "../ui/Select";
 import { Switch } from "../ui/Switch";
 import { Tabs } from "../ui/Tabs";
@@ -54,6 +55,7 @@ export const componentNames = [
   "Radio group",
   "Switch",
   "Segmented control",
+  "Stepper",
   "Tabs",
   "Tooltip",
   "Menu",
@@ -92,6 +94,20 @@ function Example({ label, children }: { label: string; children: ReactNode }) {
       <span className="text-meta text-subtle">{label}</span>
       <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2">{children}</div>
     </div>
+  );
+}
+
+function SampleStepper({ name, start = 15 }: { name: string; start?: number }) {
+  const [size, setSize] = useState(start);
+  return (
+    <Stepper
+      name={name}
+      text={`${size} px`}
+      smaller={size > 12 ? size - 1 : undefined}
+      larger={size < 22 ? size + 1 : undefined}
+      onValueChange={setSize}
+      onReset={size === 15 ? undefined : () => setSize(15)}
+    />
   );
 }
 
@@ -411,6 +427,15 @@ export function Specimens() {
               { value: "short", label: "Short" },
             ]}
           />
+        </Example>
+      </Specimen>
+
+      <Specimen name="Stepper">
+        <Example label="Default">
+          <SampleStepper name="Sample size" />
+        </Example>
+        <Example label="Changed, at its end">
+          <SampleStepper name="Changed size" start={22} />
         </Example>
       </Specimen>
 

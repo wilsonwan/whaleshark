@@ -21,8 +21,9 @@ import {
 import { McpPage } from "../mcp/McpPage";
 import { useSource } from "../sessions";
 import { Button } from "@base-ui/react/button";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { findSettings, openSetting } from "./search";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { findSettings, openSetting, type SettingsItem } from "./search";
 import { revealSetting, settingControl } from "./reveal";
 import {
   closeSettings,
@@ -50,7 +51,7 @@ import { GeneralPage } from "./GeneralPage";
 import { WorktreesPage } from "./MachineWorktrees";
 import { NotificationsPage } from "./NotificationsPage";
 import { addProjectButtonMark, ProjectsPage } from "./ProjectsPage";
-import { scopeMark } from "./MachineCaption";
+import { MachineScope } from "./MachineCaption";
 import { SessionsPage } from "./SessionsPage";
 import { ShortcutsPage } from "./ShortcutsPage";
 
@@ -58,6 +59,8 @@ interface PageEntry {
   id: SettingsPage;
   icon: LucideIcon;
   title: string;
+  /** Whose settings the page holds: every connection's, or those of one at a time. */
+  machines?: "all" | "own";
   render: () => React.ReactNode;
 }
 
@@ -93,7 +96,13 @@ export const settingsCategories: readonly Category[] = [
     title: "Voice",
     pages: [
       { id: "dictation", icon: Mic, title: "Dictation", render: () => <DictationPage /> },
-      { id: "word-list", icon: BookA, title: "Word list", render: () => <WordListPage /> },
+      {
+        id: "word-list",
+        icon: BookA,
+        title: "Word list",
+        machines: "own",
+        render: () => <WordListPage />,
+      },
       { id: "read-aloud", icon: Volume2, title: "Read aloud", render: () => <ReadAloudPage /> },
       {
         id: "conversation",
@@ -106,18 +115,54 @@ export const settingsCategories: readonly Category[] = [
   {
     title: "Workspace",
     pages: [
-      { id: "projects", icon: Folder, title: "Projects", render: () => <ProjectsPage /> },
-      { id: "worktrees", icon: GitBranch, title: "Worktrees", render: () => <WorktreesPage /> },
-      { id: "connections", icon: Server, title: "Connections", render: () => <ConnectionsPage /> },
+      {
+        id: "projects",
+        icon: Folder,
+        title: "Projects",
+        machines: "all",
+        render: () => <ProjectsPage />,
+      },
+      {
+        id: "worktrees",
+        icon: GitBranch,
+        title: "Worktrees",
+        machines: "all",
+        render: () => <WorktreesPage />,
+      },
+      {
+        id: "connections",
+        icon: Server,
+        title: "Connections",
+        machines: "all",
+        render: () => <ConnectionsPage />,
+      },
     ],
   },
   {
     title: "Agents",
     pages: [
-      { id: "agents", icon: BotMessageSquare, title: "Agents", render: () => <AgentsPage /> },
-      { id: "sessions", icon: MessagesSquare, title: "Sessions", render: () => <SessionsPage /> },
-      { id: "mcp", icon: Plug, title: "MCP servers", render: () => <McpPage /> },
-      { id: "agent-tools", icon: Wrench, title: "Agent tools", render: () => <AgentTools /> },
+      {
+        id: "agents",
+        icon: BotMessageSquare,
+        title: "Agents",
+        machines: "all",
+        render: () => <AgentsPage />,
+      },
+      {
+        id: "sessions",
+        icon: MessagesSquare,
+        title: "Sessions",
+        machines: "all",
+        render: () => <SessionsPage />,
+      },
+      { id: "mcp", icon: Plug, title: "MCP servers", machines: "own", render: () => <McpPage /> },
+      {
+        id: "agent-tools",
+        icon: Wrench,
+        title: "Agent tools",
+        machines: "all",
+        render: () => <AgentTools />,
+      },
     ],
   },
   {
@@ -125,6 +170,9 @@ export const settingsCategories: readonly Category[] = [
     pages: [{ id: "about", icon: Info, title: "About", render: () => <AboutPage /> }],
   },
 ];
+
+/** The least width that shows the list beside the page, in pixels. Below it they take turns. */
+const listBesideFrom = 760;
 
 const pageColumn = "mx-auto w-full max-w-[920px]";
 const pages = settingsCategories.flatMap((category) => category.pages);
@@ -159,20 +207,34 @@ export function SettingsWindow() {
     if (!setting) return;
     return revealSetting(() => content.current, setting.name);
   }, [setting]);
-  const onScope = useRef(false);
-  useLayoutEffect(() => {
-    if (popup.current?.contains(document.activeElement)) return;
-    if (onScope.current) popup.current?.querySelector<HTMLElement>(`[${scopeMark}]`)?.focus();
-  }, [source]);
+  const [beside, measure] = useListBeside();
+  const [choosing, setChoosing] = useState(false);
+  const [place, setPlace] = useState({ settings, setting });
+  if (place.settings !== settings || place.setting !== setting) {
+    setPlace({ settings, setting });
+    setChoosing(false);
+  }
+  const listShown = beside || choosing;
+  const pageShown = beside || !choosing;
+  const turnTo = (list: boolean) => {
+    if (beside) return;
+    flushSync(() => setChoosing(list));
+    popup.current
+      ?.querySelector<HTMLElement>(list ? "[aria-current=page]" : `[${backMark}]`)
+      ?.focus();
+  };
   const initialFocus = () => {
     const wanted = getOverlays().setting;
     if (wanted) return settingControl(popup.current, wanted.name) ?? true;
-    if (!getOverlays().focusAddProject) return true;
+    if (!getOverlays().focusAddProject) return beside || popup.current;
     return popup.current?.querySelector<HTMLElement>(`[${addProjectButtonMark}]`) ?? true;
   };
   return (
     <DialogFrame
-      ref={popup}
+      ref={(element) => {
+        popup.current = element;
+        return measure(element);
+      }}
       initialFocus={initialFocus}
       open={settings !== null}
       onOpenChange={(open) => {
@@ -181,46 +243,104 @@ export function SettingsWindow() {
       finalFocus={focusAfterClose}
       className="settings-layer flex-row overflow-hidden"
     >
-      <SettingsSidebar page={inner?.parent.id ?? page.id} />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="relative flex h-11 shrink-0 items-center px-5.5">
-          <div className={cx(pageColumn, "flex items-center gap-1.5 pr-8")}>
-            {inner && (
-              <IconButton
-                autoFocus
-                label={`Back to ${inner.parent.title}`}
-                icon={<ArrowLeft aria-hidden />}
-                onClick={() => openSettings(inner.parent.id, inner.title)}
-              />
-            )}
-            <DialogTitle className="truncate text-title">{page.title}</DialogTitle>
+      {listShown && (
+        <SettingsSidebar
+          page={inner?.parent.id ?? page.id}
+          alone={!beside}
+          onPage={() => turnTo(false)}
+          onItem={() => setChoosing(false)}
+        />
+      )}
+      {pageShown && (
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="relative flex h-14 shrink-0 items-center px-5.5">
+            <div className={cx(pageColumn, "flex items-center gap-1.5 pr-8")}>
+              {inner ? (
+                <IconButton
+                  autoFocus
+                  label={`Back to ${inner.parent.title}`}
+                  icon={<ArrowLeft aria-hidden />}
+                  onClick={() => openSettings(inner.parent.id, inner.title)}
+                />
+              ) : (
+                !beside && (
+                  <IconButton
+                    {...{ [backMark]: "" }}
+                    label="All settings"
+                    icon={<ArrowLeft aria-hidden />}
+                    onClick={() => turnTo(true)}
+                  />
+                )
+              )}
+              <DialogTitle className="truncate text-heading">{page.title}</DialogTitle>
+              {"machines" in page && page.machines && (
+                <MachineScope own={page.machines === "own"} />
+              )}
+            </div>
+            <div className="absolute right-2.5">
+              <DialogCloseButton />
+            </div>
           </div>
-          <div className="absolute right-2.5">
-            <DialogCloseButton />
+          <div
+            ref={content}
+            key={page.id === "connections" ? page.id : source.routeKey}
+            className="min-h-0 flex-1 overflow-y-auto px-5.5 py-2"
+          >
+            <div className={pageColumn}>
+              {setting?.because ? (
+                <p className="py-1.5 text-small text-muted">{setting.because}</p>
+              ) : null}
+              {page.render()}
+            </div>
           </div>
         </div>
-        <div
-          ref={content}
-          key={page.id === "connections" ? page.id : source.routeKey}
-          className="min-h-0 flex-1 overflow-y-auto px-5.5 py-2"
-          onFocus={({ currentTarget, target }) => {
-            if (currentTarget.contains(target)) onScope.current = target.hasAttribute(scopeMark);
-          }}
-        >
-          <div className={pageColumn}>
-            {setting?.because ? (
-              <p className="py-1.5 text-small text-muted">{setting.because}</p>
-            ) : null}
-            {page.render()}
-          </div>
-        </div>
-      </div>
+      )}
       <HelpDialogs inSettings />
     </DialogFrame>
   );
 }
 
-function SettingsSidebar({ page }: { page: SettingsPage }) {
+const backMark = "data-settings-back";
+
+/** Whether the element is wide enough for both columns, and a ref callback that measures it. */
+function useListBeside() {
+  const [beside, setBeside] = useState(true);
+  const measure = useCallback((element: HTMLElement | null) => {
+    if (!element) return;
+    const update = () => {
+      const width = element.clientWidth;
+      setBeside(width === 0 || width >= listBesideFrom);
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return [beside, measure] as const;
+}
+
+function SettingsSidebar({
+  page,
+  alone,
+  onPage,
+  onItem,
+}: {
+  page: SettingsPage;
+  /** Whether it takes the whole window, with the page out of sight. */
+  alone: boolean;
+  onPage: () => void;
+  /** After a single setting was opened, which takes the focus itself. */
+  onItem: () => void;
+}) {
+  const show = (page: SettingsPage) => {
+    showSettingsPage(page);
+    onPage();
+  };
+  const showItem = (item: SettingsItem) => {
+    openSetting(item);
+    onItem();
+  };
   const [query, setQuery] = useState("");
   const terms = query.trim().toLowerCase().split(/\s+/);
   const items = findSettings(query);
@@ -238,14 +358,23 @@ function SettingsSidebar({ page }: { page: SettingsPage }) {
   return (
     <nav
       aria-label="Settings pages"
-      className="flex w-[224px] shrink-0 flex-col gap-2 overflow-hidden rounded-l-dialog bg-window px-3 py-3.5"
+      className={cx(
+        "flex flex-col gap-2 overflow-hidden bg-window px-3 py-3.5",
+        alone ? "min-w-0 flex-1 rounded-dialog" : "w-60 shrink-0 rounded-l-dialog",
+      )}
     >
+      {alone && (
+        <div className="flex items-center justify-between pl-2.5">
+          <DialogTitle className="text-heading">Settings</DialogTitle>
+          <DialogCloseButton />
+        </div>
+      )}
       <label className="flex h-8.5 shrink-0 items-center gap-2 rounded-full bg-control px-3.5 text-ui text-muted has-focus-visible:outline-2 has-focus-visible:outline-accent">
         <Search aria-hidden className="size-3.5 shrink-0" />
         <input
           type="search"
           aria-label="Search settings"
-          placeholder="Search settings…"
+          placeholder="Search settings"
           className="min-w-0 flex-1 bg-transparent text-primary outline-none placeholder:text-muted"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -257,10 +386,11 @@ function SettingsSidebar({ page }: { page: SettingsPage }) {
               setQuery("");
             }
             if (event.key !== "Enter") return;
+            event.preventDefault();
             const page = categories[0]?.pages[0];
             const item = items.find((entry) => entry.page === page?.id);
-            if (item) openSetting(item);
-            else if (page) showSettingsPage(page.id);
+            if (item) showItem(item);
+            else if (page) show(page.id);
           }}
         />
       </label>
@@ -283,7 +413,7 @@ function SettingsSidebar({ page }: { page: SettingsPage }) {
                 <li key={entry.id}>
                   <Button
                     aria-current={entry.id === page ? "page" : undefined}
-                    onClick={() => showSettingsPage(entry.id)}
+                    onClick={() => show(entry.id)}
                     className={cx(
                       "flex h-8.5 w-full items-center gap-2.5 rounded-row px-2.5",
                       "text-left text-ui text-muted transition-colors select-none hover:bg-hover hover:text-primary",
@@ -300,7 +430,7 @@ function SettingsSidebar({ page }: { page: SettingsPage }) {
                         .map((item) => (
                           <li key={item.name}>
                             <Button
-                              onClick={() => openSetting(item)}
+                              onClick={() => showItem(item)}
                               className="flex min-h-7 w-full items-center rounded-row py-1 pr-2.5 pl-5 text-left text-small text-muted hover:bg-hover hover:text-primary"
                             >
                               {item.name}
@@ -321,7 +451,7 @@ function SettingsSidebar({ page }: { page: SettingsPage }) {
 
 const searchTerms: Partial<Record<SettingsPage, string>> = {
   general:
-    "appearance theme colour color mode light dark font ui scale sidebar group sessions icon lists project agent entries order hide forge bots automations",
+    "appearance look theme colour color mode light dark font ui scale zoom size sidebar ask first group sessions icon lists project agent entries order hide forge bots automations",
   notifications: "alert sound badge icon approval question finished failed test",
   shortcuts: "keyboard hotkeys keys",
   dictation: "microphone speech input shortcut mode engine transcription models",
@@ -335,7 +465,7 @@ const searchTerms: Partial<Record<SettingsPage, string>> = {
     "machines computers rename name local remote ssh access port forwarding windows android pair phone",
   agents: "install sign in",
   sessions:
-    "agent model thinking level fast automatic permission mode default new sessions usage limit reset continue snooze",
+    "agent model thinking level fast automatic permission mode default new sessions usage limit reset continue snooze titles branch names power",
   mcp: "servers tools",
   "agent-tools": "subagent limits nesting agent access",
   about: "version update updates releases check for updates",

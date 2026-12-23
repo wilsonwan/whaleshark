@@ -5,11 +5,19 @@ import { getAppearance, initAppearance, subscribeAppearance } from "./appearance
 const root = document.documentElement;
 
 function rootState() {
-  const { mode, font, scale, messageSize, codeSize, codeFont } = root.dataset;
-  return { mode, font, scale, messageSize, codeSize, codeFont };
+  const { mode, font, codeFont } = root.dataset;
+  const variable = (name: string) => Number.parseFloat(root.style.getPropertyValue(name));
+  return {
+    mode,
+    font,
+    zoom: variable("--ui-scale") * 100,
+    messageSize: variable("--message-size"),
+    codeSize: variable("--code-size"),
+    codeFont,
+  };
 }
 
-const sizes = { messageSize: "default", codeSize: "default", codeFont: "match" };
+const sizes = { zoom: 100, messageSize: 15, codeSize: 13, codeFont: "match" };
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -19,24 +27,24 @@ afterEach(() => {
 describe("appearance", () => {
   test("uses the defaults when nothing is stored", () => {
     initAppearance();
-    expect(getAppearance()).toEqual({ mode: "system", font: "geist", scale: "default", ...sizes });
-    expect(rootState()).toEqual({ mode: "system", font: "geist", scale: "default", ...sizes });
+    expect(getAppearance()).toEqual({ mode: "system", font: "geist", ...sizes });
+    expect(rootState()).toEqual({ mode: "system", font: "geist", ...sizes });
   });
 
   test("restores saved values onto the root", () => {
     writeSavedSetting("theme", "dark");
     writeSavedSetting("font", "inter");
-    writeSavedSetting("interfaceSize", "compact");
-    writeSavedSetting("messageTextSize", "large");
-    writeSavedSetting("codeTextSize", "small");
+    writeSavedSetting("interfaceSize", 90);
+    writeSavedSetting("messageTextSize", 16);
+    writeSavedSetting("codeTextSize", 11);
     writeSavedSetting("codeFont", "jetbrains-mono");
     initAppearance();
     const saved = {
       mode: "dark",
       font: "inter",
-      scale: "compact",
-      messageSize: "large",
-      codeSize: "small",
+      zoom: 90,
+      messageSize: 16,
+      codeSize: 11,
       codeFont: "jetbrains-mono",
     };
     expect(getAppearance()).toEqual(saved);
@@ -58,7 +66,7 @@ describe("appearance", () => {
       throw new Error("blocked");
     });
     expect(() => initAppearance()).not.toThrow();
-    expect(getAppearance()).toEqual({ mode: "system", font: "geist", scale: "default", ...sizes });
+    expect(getAppearance()).toEqual({ mode: "system", font: "geist", ...sizes });
     expect(() => writeSavedSetting("theme", "dark")).not.toThrow();
     expect(root.dataset.mode).toBe("dark");
   });
@@ -69,18 +77,18 @@ describe("appearance", () => {
     const unsubscribe = subscribeAppearance(listener);
     writeSavedSetting("theme", "light");
     writeSavedSetting("font", "system");
-    writeSavedSetting("interfaceSize", "comfortable");
-    writeSavedSetting("messageTextSize", "larger");
-    writeSavedSetting("codeTextSize", "large");
+    writeSavedSetting("interfaceSize", 125);
+    writeSavedSetting("messageTextSize", 18);
+    writeSavedSetting("codeTextSize", 14);
     writeSavedSetting("codeFont", "system");
     writeSavedSetting("codeFont", "system");
     unsubscribe();
     const changed = {
       mode: "light",
       font: "system",
-      scale: "comfortable",
-      messageSize: "larger",
-      codeSize: "large",
+      zoom: 125,
+      messageSize: 18,
+      codeSize: 14,
       codeFont: "system",
     };
     expect(rootState()).toEqual(changed);

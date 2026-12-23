@@ -31,7 +31,7 @@ function WriterLine({ target, mixed, many, status }: LineProps & { status: ApiSt
   if (choice === "api") {
     const api = target.settings?.titleApi;
     const issue = !api
-      ? "Set up a model API connection."
+      ? "Set up the model by API key."
       : status?.ok === false
         ? "Could not check the key."
         : status && !status.value.canWriteTitles
@@ -40,10 +40,8 @@ function WriterLine({ target, mixed, many, status }: LineProps & { status: ApiSt
     return (
       <span className="block wrap-anywhere" role={issue ? "status" : undefined}>
         {many &&
-          `${target.name}: Model API${api ? ` · ${plainText(api.model)} · ${api.address}` : ""}${issue ? " — " : ""}`}
-        {!many &&
-          api &&
-          `Session text for titles, branch names, pull request text and dictation clean-up is sent to ${api.address}. `}
+          `${target.name}: Model by API key${api ? ` · ${plainText(api.model)} · ${api.address}` : ""}${issue ? " — " : ""}`}
+        {!many && api && `Session text goes to ${api.address}. `}
         {issue}
       </span>
     );
@@ -87,21 +85,21 @@ export function TitleWriterSetting() {
   const models = useModelList(source, agent?.id ?? "", !!agent?.capabilities.models);
   function label() {
     if (state.mixed) return "Mixed";
-    if (state.value === "api") return api ? `Model API · ${plainText(api.model)}` : "Model API";
+    if (state.value === "api")
+      return api ? `Model by API key · ${plainText(api.model)}` : "Model by API key";
     if (!writer) return sessionAgentLabel;
     return agent ? undefined : (stored?.name ?? writer.agent);
   }
   return (
     <>
       <SettingRow
-        name="Title writer"
+        name="Written by"
         state={state}
         description={
           <>
             {many && (state.mixed || state.value === "api")
-              ? "Session text for titles, branch names, pull request text and dictation clean-up goes to the agent’s provider or the API address shown."
-              : state.value !== "api" &&
-                "For agent writers, session text for titles, branch names, pull request text and dictation clean-up is sent to the agent's provider."}
+              ? "Session text goes to the agent’s provider or the address shown."
+              : writer && "Session text goes to this agent’s provider."}
             {many &&
               here &&
               state.known &&
@@ -151,7 +149,13 @@ export function TitleWriterSetting() {
         }
       />
       {here && (
-        <TitleConnection key={here.machine} target={here} status={status} refresh={refresh} />
+        <TitleConnection
+          key={here.machine}
+          target={here}
+          many={many}
+          status={status}
+          refresh={refresh}
+        />
       )}
     </>
   );

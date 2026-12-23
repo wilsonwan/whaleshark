@@ -87,13 +87,12 @@ export function NewSessionAgentSetting() {
       state={state}
       description={
         <>
-          What new sessions start with. You can still change it for each session.
           {state.known &&
             !state.mixed &&
             state.value === null &&
             (state.targets.length > 1 && here
-              ? ` Chosen automatically on each connection. Shown for ${here.name}.`
-              : " Chosen automatically.")}
+              ? `Chosen automatically on each computer. Shown for ${here.name}.`
+              : "Chosen automatically")}
           {state.targets.map((target) =>
             target.source === source ? (
               <PresetLine

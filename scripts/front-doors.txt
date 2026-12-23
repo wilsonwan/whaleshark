@@ -582,7 +582,6 @@ machines/name.ts <- schedules/SchedulesView.tsx
 machines/name.ts <- settings/AboutPage.tsx
 machines/name.ts <- settings/ConnectionsPage.tsx
 machines/name.ts <- settings/DictationPage.tsx
-machines/name.ts <- settings/MachineCaption.tsx
 machines/name.ts <- settings/WordListPage.tsx
 machines/name.ts <- settings/scope.ts
 machines/name.ts <- usage/UsageWorkspace.tsx
@@ -919,9 +918,6 @@ sessions/worktree-actions.ts <- settings/MachineWorktrees.tsx
 sessions/worktree-actions.ts <- settings/ProjectWorktrees.tsx
 sessions/worktree-actions.ts <- worktrees/Move.tsx
 settings/EnvironmentVariables.tsx <- agents/AgentDetail.tsx
-settings/MachineCaption.tsx <- agents/Agents.tsx
-settings/MachineCaption.tsx <- mcp/McpPage.tsx
-settings/NewSessionAgent.tsx <- agents/Agents.tsx
 settings/NewSessionAgent.tsx <- start/GettingStarted.tsx
 settings/ProjectsPage.tsx <- mcp/McpPage.dom.test.tsx
 settings/ProjectsPage.tsx <- projects/Clones.dom.test.tsx
@@ -933,7 +929,6 @@ settings/SettingsGroup.tsx <- start/GettingStarted.tsx
 settings/SettingsGroup.tsx <- update/Updates.tsx
 settings/SettingsWindow.tsx <- App.tsx
 settings/SettingsWindow.tsx <- test/connection-notice.tsx
-settings/TitleWriter.tsx <- agents/Agents.tsx
 settings/confirmations.ts <- composer/StopDialog.tsx
 settings/confirmations.ts <- schedules/SchedulesView.tsx
 settings/confirmations.ts <- sessions/SessionLists.tsx
@@ -1005,7 +1000,6 @@ shell/overlays.ts <- settings/Agents.dom.test.tsx
 shell/overlays.ts <- settings/DictationPage.tsx
 shell/overlays.ts <- settings/MachineCaption.tsx
 shell/overlays.ts <- settings/ProjectsPage.tsx
-shell/overlays.ts <- settings/SessionsPage.tsx
 shell/overlays.ts <- settings/SettingsWindow.dom.test.tsx
 shell/overlays.ts <- settings/SettingsWindow.tsx
 shell/overlays.ts <- settings/Voice.dom.test.tsx

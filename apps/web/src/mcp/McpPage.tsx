@@ -7,7 +7,6 @@ import { inSentence, useMachineName } from "../machines/name";
 import { validMachine } from "../desktop/server";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import { useSource, useSourceState, useConnection } from "../sessions";
-import { MachineCaption } from "../settings/MachineCaption";
 import { SettingsPageBody, SettingsGroup } from "../settings/SettingsGroup";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -29,7 +28,6 @@ export function McpPage() {
   const exists = !source.forMachine || state?.machines.some((machine) => machine.id === id);
   return (
     <SettingsPageBody>
-      <MachineCaption own />
       {id && validMachine(id) && exists ? (
         <Machine key={source.routeKey ?? id} id={id} name={name ?? id} />
       ) : (

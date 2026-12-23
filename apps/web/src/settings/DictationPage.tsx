@@ -309,10 +309,10 @@ function DictationControls({
           name="Clean-up by model"
           description={
             <span className="block whitespace-normal">
-              With a word list, the title writer (or the session's agent when no title writer is
-              set) may receive each piece of text. If the title writer is Model API, the text goes
-              to the API address in Agents. Only swaps for listed terms are accepted. This counts
-              towards model usage. Changes apply from the next recording.
+              With a word list, the agent that writes titles (or the session's agent when none is
+              set) may receive each piece of text. If titles are written by the model by API key,
+              the text goes to its address. Both are set in Sessions. Only swaps for listed terms
+              are accepted. This counts towards model usage. Changes apply from the next recording.
               {state.cleanUp === undefined && " Update the server to use clean-up by model."}
             </span>
           }

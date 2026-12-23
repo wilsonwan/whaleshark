@@ -27,13 +27,13 @@ export function SettingsGroup({
       aria-labelledby={title ? id : undefined}
       aria-label={title ? undefined : label}
       aria-describedby={caption ? captionId : undefined}
-      className="flex flex-col gap-2"
+      className="flex flex-col gap-1"
     >
       {title || caption || actions ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 pr-3.5 pl-1">
+        <div className="flex flex-wrap items-center min-h-8 justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-small text-muted">
             {title ? (
-              <h3 id={id} className="font-medium">
+              <h3 id={id} className="text-ui font-semibold text-primary">
                 {title}
               </h3>
             ) : null}
@@ -52,7 +52,7 @@ export function SettingsGroup({
         </div>
       ) : null}
       {note}
-      <div className="flex flex-col rounded-card bg-fill py-1">{children}</div>
+      <div className="-mx-3.5 flex flex-col">{children}</div>
     </section>
   );
 }
@@ -81,9 +81,9 @@ export function SettingsRow({
       {...{ [settingNameMark]: name }}
       className="flex flex-col rounded-row transition-colors duration-500 data-found:bg-accent-soft"
     >
-      <div className="flex items-center gap-4 px-3.5 py-1.5">
+      <div className="flex min-h-11 items-center gap-4 px-3.5 py-1.5">
         <div className="flex min-w-0 flex-1 flex-col">
-          <span id={id} className="text-ui font-medium">
+          <span id={id} className="text-ui">
             {name}
           </span>
           {description ? (
@@ -111,5 +111,5 @@ export function SettingsRow({
 }
 
 export function SettingsPageBody({ children }: { children: ReactNode }) {
-  return <div className="flex flex-col gap-3">{children}</div>;
+  return <div className="flex flex-col gap-5">{children}</div>;
 }

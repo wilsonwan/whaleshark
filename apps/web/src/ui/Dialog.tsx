@@ -1,6 +1,6 @@
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
-import { useRef, type ReactElement, type ReactNode, type RefObject } from "react";
+import { useRef, type ReactElement, type ReactNode, type Ref, type RefObject } from "react";
 import { cx } from "./classes";
 import { IconButton } from "./IconButton";
 
@@ -20,7 +20,7 @@ export interface DialogFrameProps {
   "aria-label"?: string;
   initialFocus?: FocusTarget;
   finalFocus?: FocusTarget;
-  ref?: RefObject<HTMLDivElement | null>;
+  ref?: Ref<HTMLDivElement>;
   children?: ReactNode;
 }
 
