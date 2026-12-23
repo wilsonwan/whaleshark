@@ -445,6 +445,7 @@ describe("leaving a machine", () => {
   const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
   const project = { kind: "project", id: "p1", seq: 2, data: { name: "One", path: "/code/one" } };
+  const lastActivity = Date.now();
   const sessionOf = (id: string): Entity =>
     ({
       kind: "session",
@@ -456,7 +457,7 @@ describe("leaving a machine", () => {
         title: `Title of ${id}`,
         state: "idle",
         created: 1,
-        lastActivity: Date.now(),
+        lastActivity,
       },
     }) as Entity;
 
