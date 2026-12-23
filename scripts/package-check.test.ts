@@ -23,7 +23,9 @@ import {
   checkExtractedServer,
   newestImage,
   packageEnv,
+  refusedSandbox,
 } from "./package-check.ts";
+import { sandboxMessage } from "../apps/desktop/src/instance.ts";
 
 test("the desktop version follows the server version", () => {
   const version = (path: string) => (fromDesktop(path) as { version: string }).version;
@@ -262,4 +264,14 @@ test("a nightly package carries the nightly key alone, and a stable one never do
     writeFileSync(join(resources, other), other === "nightly-key.pub" ? nightlyKey : stableKey);
     await expect(check()).rejects.toThrow("Unexpected packaged release key");
   }
+});
+
+test("the refusal to run without a sandbox counts in either output, but only with exit code 1", () => {
+  const said = `${sandboxMessage}\n`;
+  expect(refusedSandbox({ status: 1, stdout: "", stderr: said })).toBe(true);
+  expect(refusedSandbox({ status: 1, stdout: said, stderr: "" })).toBe(true);
+  for (const status of [0, 2, null])
+    expect(refusedSandbox({ status, stdout: said, stderr: said })).toBe(false);
+  expect(refusedSandbox({ status: 1, stdout: "", stderr: "Another error" })).toBe(false);
+  expect(refusedSandbox({ status: 1, stdout: null, stderr: null })).toBe(false);
 });
