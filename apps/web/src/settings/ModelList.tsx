@@ -21,6 +21,7 @@ import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { cx, radioDotLook, radioLook } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
+import { Progress } from "../ui/Progress";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { getModelSetting, settingNameMark } from "./reveal";
 import { SettingsGroup } from "./SettingsGroup";
@@ -156,12 +157,7 @@ function DownloadState({ model }: { model: DictationModel }) {
   return (
     <span className="flex max-w-60 flex-col gap-1">
       <span className="text-small text-muted">{`Downloading ${percent}% of ${of}`}</span>
-      <progress
-        aria-label={`Download of ${name}`}
-        max={100}
-        value={percent}
-        className="h-1.5 w-full accent-accent"
-      />
+      <Progress aria-label={`Download of ${name}`} value={percent} />
     </span>
   );
 }

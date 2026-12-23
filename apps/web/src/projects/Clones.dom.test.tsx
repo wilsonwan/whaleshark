@@ -342,7 +342,7 @@ test("each job updates at most four times a second, with no repeated announcemen
   const statuses = screen
     .getAllByRole("region", { name: /Clone into/ })
     .map((row) => within(row).getByRole("status"));
-  expect(rows[0]?.hasAttribute("value")).toBe(false);
+  expect(rows[0]?.hasAttribute("aria-valuenow")).toBe(false);
   expect(statuses[0]?.getAttribute("aria-live")).toBe("polite");
   expect(statuses[0]?.textContent).toContain("Connecting");
   const counts = [0, 0];
@@ -376,9 +376,9 @@ test("each job updates at most four times a second, with no repeated announcemen
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1);
     });
-    expect(rows[1]?.getAttribute("value")).toBe(String(Math.min(i, 3) * 20));
+    expect(rows[1]?.getAttribute("aria-valuenow")).toBe(String(Math.min(i, 3) * 20));
     expect(statuses[0]?.textContent).toContain(labels[i]);
-    expect(rows[0]?.getAttribute("value")).toBe(String((i + 1) * 20));
+    expect(rows[0]?.getAttribute("aria-valuenow")).toBe(String((i + 1) * 20));
     expect(statuses[0]?.textContent).toContain("0 bytes");
     expect(counts[0]).toBe(i + 1);
     expect(counts[1]).toBe(Math.min(i + 1, 4));

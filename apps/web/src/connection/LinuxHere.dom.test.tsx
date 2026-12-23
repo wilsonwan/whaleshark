@@ -160,6 +160,7 @@ test("Linux is set up only after the person read what that means", async () => {
   expect(dialog.getByText("It downloads about 760 MB.")).toBeTruthy();
   expect(dialog.getByText(/asks for permission/)).toBeTruthy();
   expect(dialog.getByText(/may need a restart/)).toBeTruthy();
+  expect(dialog.getByText(/reach your Windows files and start Windows programs/)).toBeTruthy();
   expect(linux.setUp).not.toHaveBeenCalled();
   await user.click(dialog.getByRole("button", { name: "Set up Linux" }));
   expect(linux.setUp).toHaveBeenCalledOnce();

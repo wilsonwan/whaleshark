@@ -195,8 +195,8 @@ describe("Dictation page", () => {
       expect(within(row(cohere)).getByText("Downloading 0% of 2.35 GB")).toBeTruthy();
       await waitFor(() => expect(news()).toBe(`Downloading ${cohere}`));
       const bar = screen.getByRole("progressbar", { name: `Download of ${cohere}` });
-      expect((bar as HTMLProgressElement).value).toBe(0);
-      expect((bar as HTMLProgressElement).max).toBe(100);
+      expect(bar.getAttribute("aria-valuenow")).toBe("0");
+      expect(bar.getAttribute("aria-valuemax")).toBe("100");
       const other = action(`Download ${qwen}`);
       expect(disabled(other)).toBe(true);
       expect(disabled(action(`Delete ${nano}`))).toBe(false);
@@ -209,7 +209,7 @@ describe("Dictation page", () => {
       await act(() => Promise.resolve());
       expect(progress()).toBe(false);
       expect(within(row(cohere)).getByText("Downloading 30% of 2.35 GB")).toBeTruthy();
-      expect((bar as HTMLProgressElement).value).toBe(30);
+      expect(bar.getAttribute("aria-valuenow")).toBe("30");
       expect(button.getAttribute("aria-label")).toBe(`Cancel download of ${cohere}`);
       expect(document.activeElement).toBe(button);
       await user.click(button);
