@@ -238,12 +238,12 @@ describe("hidden characters", () => {
 });
 
 describe("a question", () => {
-  test("shows each question with its header, text and options, named by its text, and Dismiss sends a dismissal", async () => {
+  test("shows each question with its text and options, and its header as a tooltip, named by its text, and Dismiss sends a dismissal", async () => {
     const { user, source } = start([asking(questionRequest())]);
     const answer = vi.spyOn(source, "answer");
     await open();
     const region = card("Sample agent has 2 questions");
-    expect(within(region).getByText("Scope")).toBeTruthy();
+    expect(within(region).getByTitle("Scope").textContent).toBe("Which part first?");
     const radios = within(region).getByRole("radiogroup", { name: "Which part first?" });
     expect(within(radios).getAllByRole("radio")).toHaveLength(2);
     expect(within(region).getByText("The reconnect loop.")).toBeTruthy();

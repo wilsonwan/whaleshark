@@ -371,6 +371,23 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         "done",
         8400,
       ),
+      toolCall(
+        "c2",
+        ago(11 * minute + 10_000),
+        {
+          kind: "command",
+          command:
+            "git push -u origin HEAD && gh pr create --fill && gh pr create --fill -H tunnel-102",
+          output: [
+            "https://github.com/sample/whaleshark/pull/100",
+            "https://github.com/sample/whaleshark/pull/102",
+            "https://github.com/sample/whaleshark/pull/97",
+          ].join("\n"),
+          exitCode: 0,
+        },
+        "done",
+        3100,
+      ),
       {
         id: "a2",
         kind: "agent",

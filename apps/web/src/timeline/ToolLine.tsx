@@ -1,4 +1,5 @@
 import { checkName } from "./reader";
+import { StepIcon, stepPanel, stepRow } from "./Step";
 import { Elapsed } from "./Jobs";
 import { Check, CircleMinus, Clock, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -115,7 +116,7 @@ function DetailsBox({ details, follow }: { details: ToolDetails; follow: boolean
       tabIndex={0}
       aria-label="Details"
       role="region"
-      className="mt-1 max-h-[320px] overflow-auto rounded-card bg-fill outline-offset-[-2px]"
+      className="my-1 max-h-[320px] overflow-auto rounded-card bg-fill outline-offset-[-2px]"
     >
       <div className="w-max min-w-full font-code text-code">
         {details.input !== null ? (
@@ -144,11 +145,13 @@ function DetailsBox({ details, follow }: { details: ToolDetails; follow: boolean
   );
 }
 
-function LineEnd({ call }: { call: LineCall }) {
+function LineEnd({ call, failed }: { call: LineCall; failed: boolean }) {
   const parts = toolLineEnd(call);
+  if (failed && !parts.some((part) => part.kind === "exit"))
+    parts.unshift({ kind: "exit", text: "Failed" });
   if (parts.length === 0) return null;
   return (
-    <span data-end className="flex shrink-0 items-center gap-2 text-small text-muted">
+    <span data-end className="flex shrink-0 items-center gap-2 text-muted">
       {parts.map((part) =>
         part.kind === "exit" ? (
           <span key={part.kind} className="text-error">
@@ -202,63 +205,62 @@ export function ToolLine({
   const name = toolLineName(call);
   const subject = toolSubject(tool);
 
+  const verb = toolVerb(tool, status);
+
   const row = (
     <>
-      {!details && <span className="size-3 shrink-0" />}
-      <span className="max-w-[35%] truncate text-small font-medium">
-        <Revealed text={check ?? toolVerb(tool, status)} />
-      </span>
-      <span data-subject className="min-w-0 flex-1 truncate">
-        {subject.map((part, index) =>
-          part.code ? (
-            <span key={index} className="font-code text-meta text-muted">
-              <Revealed text={part.text} />
-            </span>
-          ) : (
-            <span key={index} className="text-muted">
-              {part.text}
-            </span>
-          ),
+      <StepIcon kind={tool.kind} status={failed ? "failed" : status} />
+      <span
+        className={cx(
+          "max-w-[35%] truncate",
+          tool.kind !== "other" && !endedWords[status] && "sr-only",
         )}
+      >
+        <Revealed text={verb} />
+      </span>
+      <span className="flex min-w-0 flex-1 items-baseline gap-2">
+        <span data-subject className="min-w-0 truncate">
+          {subject.map((part, index) =>
+            part.code ? (
+              <span key={index} className="font-code text-meta">
+                <Revealed text={part.text} />
+              </span>
+            ) : (
+              <span key={index} className="text-muted">
+                {part.text}
+              </span>
+            ),
+          )}
+        </span>
+        {check && (passed || failed) ? (
+          <span data-result className={cx("shrink-0", failed ? "text-error" : "text-muted")}>
+            {result ?? (failed ? "Failed" : "Passed")}
+          </span>
+        ) : null}
       </span>
       {status === "running" ? (
-        <span className="flex items-center gap-1 text-meta text-muted">
-          <StatusIcon status={status} />
+        <span className="shrink-0 text-muted">
           <Elapsed start={call.time} />
         </span>
-      ) : check && (passed || failed) ? (
-        <span
-          className={cx(
-            "flex items-center gap-1 text-meta font-medium",
-            failed ? "text-error" : "text-diff-add-fg",
-          )}
-        >
-          <StatusIcon status={failed ? "failed" : "done"} />
-          {result ?? (failed ? "Failed" : "Passed")}
-        </span>
       ) : (
-        <>
-          <StatusIcon status={failed ? "failed" : status} />
-          <LineEnd call={call} />
-        </>
+        <LineEnd call={call} failed={failed && !check} />
       )}
     </>
   );
-  const rowClass = "flex h-7 w-full min-w-0 items-center gap-2 rounded-row px-1.5 text-ui";
 
   return (
     <article className="-mx-1.5 min-w-0">
       {details ? (
         <>
-          <DisclosureButton {...trigger} aria-label={name} className={rowClass}>
+          <DisclosureButton {...trigger} arrow={false} aria-label={name} className={stepRow}>
             {row}
           </DisclosureButton>
-          <div {...panel} className="px-1.5">
+          <div {...panel} className={stepPanel}>
             {open ? <DetailsBox details={details} follow={tool.kind === "command"} /> : null}
           </div>
         </>
       ) : (
-        <div className={rowClass}>
+        <div className={stepRow}>
           <span className="sr-only">{name}</span>
           <span aria-hidden className="contents">
             {row}

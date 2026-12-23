@@ -255,3 +255,38 @@ test("a link that could not be read says so in its row while the others stay", a
   await waitFor(() => expect(row(97).textContent).toContain("Could not refresh: Gone."));
   expect(row(100).textContent).not.toContain("Could not refresh");
 });
+
+test("the pull requests an agent opened in a turn are a card in the conversation, which opens one in the side panel", async () => {
+  const app = await start();
+  await screen.findByRole("list", { name: "Pull requests, 4" });
+  await press(row(97));
+  const { pulls } = sampleLinks(Date.now());
+  await act(async () =>
+    app.sessions.write("s1", {
+      id: "opened",
+      kind: "tool",
+      tool: {
+        kind: "command",
+        command: "gh pr create --fill",
+        output: pulls.map(({ url }) => url).join("\n"),
+        exitCode: 0,
+      },
+      status: "done",
+      duration: 100,
+      time: Date.now(),
+    }),
+  );
+  const opened = await screen.findByRole("list", { name: "Pull requests opened" });
+  const named = within(opened)
+    .getAllByRole("button")
+    .map((button) => button.ariaLabel);
+  expect(named).toEqual([
+    "#100 Reconnect the tunnel, Checks running",
+    "#102 Show the tunnel's state in the status bar, Checks failed",
+    "#97 Keep the SSH key prompt on top, Ready to merge",
+    "#91 Log why a tunnel closed, Merged",
+  ]);
+  await press(within(opened).getByRole("button", { name: /^#102 / }));
+  expect(await screen.findByText("tunnel-102 → tunnel-100")).toBeTruthy();
+  expect(back()).toBeTruthy();
+});

@@ -34,6 +34,8 @@ export function rowKey(row: TimelineRow): string {
       return "work:" + rowKey(row.steps[0]!);
     case "request":
       return "request:" + row.seq;
+    case "pulls":
+      return "pulls:" + row.seq;
   }
 }
 

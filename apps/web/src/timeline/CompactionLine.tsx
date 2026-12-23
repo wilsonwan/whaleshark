@@ -59,7 +59,7 @@ export function CompactionLine({ item }: { item: Compaction }) {
     <article className="-mx-1.5 min-w-0">
       {item.status === "failed" ? (
         <>
-          <DisclosureButton {...trigger} aria-label={name} className={rowClass}>
+          <DisclosureButton {...trigger} arrow={false} aria-label={name} className={rowClass}>
             {row}
           </DisclosureButton>
           <div {...panel} className="px-1.5">

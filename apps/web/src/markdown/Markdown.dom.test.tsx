@@ -247,3 +247,17 @@ describe("code blocks", () => {
     expect(refusedLater).toHaveBeenCalledOnce();
   });
 });
+
+test("only the words that arrive while a text is written appear softly", () => {
+  const long = "Words that were there. ".repeat(6).trim();
+  const soft = () =>
+    [...document.querySelectorAll(".arriving-text")].map((words) => words.textContent);
+  const { rerender, container } = render(<Markdown text={long} streaming />);
+  expect(soft()).toEqual([]);
+  rerender(<Markdown text={`${long} And`} streaming />);
+  rerender(<Markdown text={`${long} And more\n\nNew`} streaming />);
+  expect(soft()).toEqual([" And", " more", "New"]);
+  expect(container.querySelector("p")!.textContent).toBe(`${long} And more`);
+  rerender(<Markdown text={`${long} And more\n\nNew`} />);
+  expect(soft()).toEqual([]);
+});
