@@ -140,6 +140,7 @@ describe("settings.update", () => {
       agentAnswerScope: "started",
       agentPreferences: {},
       onlyModels: {},
+      onlyHere: [],
       promptSuggestions: true,
       keepAwake: true,
     });
@@ -168,6 +169,7 @@ describe("settings.update", () => {
       agentAnswerScope: "started",
       agentPreferences: {},
       onlyModels: {},
+      onlyHere: [],
       promptSuggestions: true,
       keepAwake: true,
     });

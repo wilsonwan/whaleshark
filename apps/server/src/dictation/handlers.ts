@@ -1,5 +1,6 @@
 import type { Sessions } from "../sessions.ts";
 import { vocabulary } from "./correction.ts";
+import type { SavedSettings } from "../saved-settings/index.ts";
 import { WordLists } from "./word-lists.ts";
 import { errorCode, maxDictationEndMessageLength } from "@whaleshark/protocol";
 import { randomUUID } from "node:crypto";
@@ -54,7 +55,7 @@ function decodePcm(pcm: string): Int16Array {
 const streamOf = (id: string) => `dictation:${id}`;
 
 export function createDictationHandlers(
-  parts: Pick<ServerParts, "db" | "dataDir" | "log" | "onStop">,
+  parts: Pick<ServerParts, "db" | "dataDir" | "log" | "onStop"> & { saved: SavedSettings },
   options: DictationHandlerOptions,
 ): {
   dictation: Dictation;
@@ -65,7 +66,7 @@ export function createDictationHandlers(
   let sessions: Pick<Sessions, "dictationWriter"> | undefined;
   const dictation = new Dictation({ ...options, dataDir: parts.dataDir, log: parts.log });
   const clock = options.clock ?? systemSessionClock;
-  const lists = new WordLists(parts, clock);
+  const lists = new WordLists(parts, parts.saved, clock);
   let current: Recording | undefined;
   parts.onStop(async () => {
     current?.cancel();

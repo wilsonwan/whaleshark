@@ -1,14 +1,18 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   errorCode,
+  followedLists,
   maxHeardAs,
   wordListLimit,
+  wordListTermSchema,
+  type SavedSetting,
   type ParsedParams,
   type WordListTerm,
 } from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
 import type { Call, ServerParts } from "../methods.ts";
 import type { Spelling } from "./correction.ts";
+import type { SavedSettings } from "../saved-settings/index.ts";
 import { inTransaction } from "../session-store.ts";
 import type { SessionClock } from "../timeline.ts";
 
@@ -59,26 +63,55 @@ function checkSpellings(terms: WordListTerm[], entry: WordListTerm) {
   }
 }
 
+/** What the personal list keeps a term under: the same on every computer, and without its text. */
+const partOf = (term: string) =>
+  createHash("sha256").update(term.toLowerCase()).digest("hex").slice(0, 32);
+
+/** Without the spellings that a newer term of the list has or uses, as two merged lists may hold. */
+function withoutClashes(terms: WordListTerm[]): WordListTerm[] {
+  const used = new Set(terms.map(({ term }) => term.toLowerCase()));
+  return terms.map((entry) => ({
+    ...entry,
+    heardAs: entry.heardAs.filter((value) => {
+      const key = value.toLowerCase();
+      if (used.has(key)) return false;
+      used.add(key);
+      return true;
+    }),
+  }));
+}
+
 export class WordLists {
   #parts: Pick<ServerParts, "db" | "log">;
+  #saved: SavedSettings;
   #clock: SessionClock;
   #readers = new Map<Project, Set<() => void>>();
 
-  constructor(parts: Pick<ServerParts, "db" | "log">, clock: SessionClock) {
+  constructor(parts: Pick<ServerParts, "db" | "log">, saved: SavedSettings, clock: SessionClock) {
     this.#parts = parts;
+    this.#saved = saved;
     this.#clock = clock;
+    saved.onTaken(followedLists.words, () => this.#changed(null, this.#personal().length));
+  }
+
+  /** The terms for all projects, from every computer of the person, newest first. */
+  #personal(): WordListTerm[] {
+    const terms = [...this.#saved.parts(followedLists.words)].flatMap(([part, value]) => {
+      const entry = wordListTermSchema.safeParse(value);
+      return entry.success && partOf(entry.data.term) === part ? [entry.data] : [];
+    });
+    terms.sort((a, b) => b.updated - a.updated || (a.id < b.id ? -1 : 1));
+    return withoutClashes(terms.slice(0, wordListLimit));
   }
 
   #terms(project: Project): WordListTerm[] {
+    if (project === null) return this.#personal();
     const { db } = this.#parts;
-    if (
-      project !== null &&
-      !db.prepare("SELECT 1 FROM projects WHERE id = ? AND removed_at IS NULL").get(project)
-    )
+    if (!db.prepare("SELECT 1 FROM projects WHERE id = ? AND removed_at IS NULL").get(project))
       throw new MethodError(errorCode.notFound, "The project does not exist");
     return db
       .prepare(
-        "SELECT id, term, heard_as, updated FROM word_list_terms WHERE project_id IS ? ORDER BY updated DESC, rowid DESC",
+        "SELECT id, term, heard_as, updated FROM word_list_terms WHERE project_id = ? ORDER BY updated DESC, rowid DESC",
       )
       .all(project)
       .map((row) => ({
@@ -130,8 +163,9 @@ export class WordLists {
     const row = this.#parts.db
       .prepare("SELECT project_id FROM word_list_terms WHERE id = ?")
       .get(id);
+    if (!row && this.#personal().some((term) => term.id === id)) return null;
     if (!row) throw new MethodError(errorCode.notFound, "The term does not exist");
-    return row.project_id as Project;
+    return row.project_id as string;
   }
 
   #changed(project: Project, count: number) {
@@ -141,20 +175,24 @@ export class WordLists {
 
   remove(id: string) {
     const { db } = this.#parts;
+    let saved: SavedSetting[] = [];
     const { list, count } = inTransaction(db, () => {
       const list = this.#project(id);
-      db.prepare("DELETE FROM word_list_terms WHERE id = ?").run(id);
-      const count = db
-        .prepare("SELECT count(*) AS n FROM word_list_terms WHERE project_id IS ?")
-        .get(list)!.n as number;
-      return { list, count };
+      const terms = this.#terms(list);
+      if (list === null) {
+        const { term } = terms.find((entry) => entry.id === id)!;
+        saved = this.#saved.change(followedLists.words, new Map([[partOf(term), null]]));
+      } else db.prepare("DELETE FROM word_list_terms WHERE id = ?").run(id);
+      return { list, count: terms.length - 1 };
     });
+    this.#saved.tell(saved);
     this.#changed(list, count);
     return {};
   }
 
   write(change: Write): WordListTerm {
     const { db } = this.#parts;
+    let saved: SavedSetting[] = [];
     const { project, entry, count } = inTransaction(db, () => {
       const project = "id" in change ? this.#project(change.id) : change.project;
       const terms = this.#terms(project);
@@ -166,10 +204,19 @@ export class WordLists {
         current.heardAs.every((value, i) => heardAs[i] === value)
       )
         return { project, entry: current };
-      const entry = { id: current?.id ?? randomUUID(), term, heardAs, updated: this.#clock.now() };
+      const newest = project === null && terms[0] ? terms[0].updated + 1 : 0;
+      const updated = Math.max(this.#clock.now(), newest);
+      const entry = { id: current?.id ?? randomUUID(), term, heardAs, updated };
       checkSpellings(terms, entry);
       if (!current && terms.length >= wordListLimit)
         throw new MethodError(errorCode.wordListFull, "The list already holds 500 terms");
+      const count = terms.length + (current ? 0 : 1);
+      if (project === null) {
+        const parts = new Map<string, unknown>();
+        if (current) parts.set(partOf(current.term), null);
+        saved = this.#saved.change(followedLists.words, parts.set(partOf(term), entry));
+        return { project, entry, count };
+      }
       db.prepare(`INSERT INTO word_list_terms (id, project_id, term, term_key, heard_as, updated)
         VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET
         term=excluded.term, term_key=excluded.term_key, heard_as=excluded.heard_as, updated=excluded.updated`).run(
@@ -180,8 +227,9 @@ export class WordLists {
         JSON.stringify(heardAs),
         entry.updated,
       );
-      return { project, entry, count: terms.length + (current ? 0 : 1) };
+      return { project, entry, count };
     });
+    this.#saved.tell(saved);
     if (count !== undefined) this.#changed(project, count);
     return entry;
   }

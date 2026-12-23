@@ -15,6 +15,7 @@ import {
   until,
 } from "./dictate-support.ts";
 import { vocabulary } from "./correction.ts";
+import { SavedSettings } from "../saved-settings/index.ts";
 import { WordLists } from "./word-lists.ts";
 
 afterEach(closeDictations);
@@ -121,7 +122,11 @@ test("spellings outside a word window are stored but cannot match", () => {
   const heardAs = ["C++", ".net", "R&D"];
   const client = connect();
   client.call("dictation.addTerm", { project: null, term: "Other", heardAs });
-  const entries = new WordLists({ db, log: () => {} }, clock).merged();
+  const entries = new WordLists(
+    { db, log: () => {} },
+    new SavedSettings(db, () => clock.now()),
+    clock,
+  ).merged();
   expect(entries[0].heardAs).toEqual(heardAs);
   expect(vocabulary(entries).correct("C++ .net R&D")).toBe("C++ .net R&D");
 });
@@ -214,7 +219,11 @@ test("each list holds 500 entries, merged newest first with project priority", (
   const { connect, db, clock } = setup();
   project(db);
   const client = connect();
-  const lists = new WordLists({ db, log: () => {} }, clock);
+  const lists = new WordLists(
+    { db, log: () => {} },
+    new SavedSettings(db, () => clock.now()),
+    clock,
+  );
   for (const list of [null, "p"]) {
     for (let i = 0; i < 500; i++) {
       clock.advance(1);
@@ -333,7 +342,7 @@ test("a second connection reads committed changes newest first and a failed writ
   const changed = writer.call("dictation.updateTerm", { id: first.id, term: "edited" }).result;
   expect(read()).toEqual({ project: null, terms: [changed, second], limit: 500 });
   db.exec(
-    "CREATE TRIGGER refuse BEFORE INSERT ON word_list_terms BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    "CREATE TRIGGER refuse BEFORE INSERT ON saved_settings BEGIN SELECT RAISE(ABORT, 'refused'); END",
   );
 
   const writes = logs.length;

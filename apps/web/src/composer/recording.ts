@@ -6,6 +6,7 @@ import {
 import { useEffect } from "react";
 import { begin } from "../update/current";
 import type { Microphone } from "../dictation/microphone";
+import { recordingsTurnedOn } from "../dictation";
 import { microphoneFailure } from "../dictation/record";
 import type { DictationSource } from "../dictation/source";
 import { sampleRateHz } from "../dictation/pcm";
@@ -141,7 +142,10 @@ export function recordClip(
     void releasing?.().catch(() => {});
   }
 
-  draft.update({ dictation: { kind: "recording", since: Date.now(), stop, cancel } });
+  const moved = recordingsTurnedOn();
+  draft.update({
+    dictation: { kind: "recording", since: Date.now(), stop, cancel, ...(moved && { moved }) },
+  });
   void voice.microphone
     .start(readSavedSetting("dictation.microphone"), chunk, () => stop(), abort.signal)
     .then(

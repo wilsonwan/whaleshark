@@ -1,4 +1,5 @@
 import {
+  firstMetStamp,
   lowestStamp,
   nextStamp,
   savedSettings,
@@ -140,6 +141,7 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
     },
 
     lowest: () => lowestStamp(by()),
+    firstMet: () => firstMetStamp(by()),
 
     isOwn: (stamp: SettingStamp) => stamp.by.startsWith(deviceId() + "-"),
 

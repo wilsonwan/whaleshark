@@ -23,6 +23,7 @@ import { claudeCodeAdapter, type ClaudeCodeProgram } from "./claude-code.ts";
 import { codexAdapter, type CodexProgram } from "./codex.ts";
 import { openCodeAdapter } from "./opencode.ts";
 import { piAdapter } from "./pi.ts";
+import { SavedSettings } from "./saved-settings/index.ts";
 import { createDictationHandlers } from "./dictation/handlers.ts";
 import { fakeDictation, placeTestModels, testDictation } from "./dictation/test-dictation.ts";
 import { testReadAloud } from "./read-aloud/test-voice.ts";
@@ -257,7 +258,10 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
   return {
     ...directoryHandlers(parts.directory),
     "notifications.subscribe": noSessions,
-    ...createDictationHandlers(parts, fakeDictation).handlers,
+    ...createDictationHandlers(
+      { ...parts, saved: new SavedSettings(parts.db, () => Date.now()) },
+      fakeDictation,
+    ).handlers,
     "folders.list": noProjects,
     "projects.add": noProjects,
     "projects.clone": noProjects,
@@ -271,6 +275,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "projects.removal": noProjects,
     "projects.remove": noProjects,
     "settings.update": noSettings,
+    "settings.follow": noSettings,
     "titleApi.state": noSettings,
     "titleApi.check": noSettings,
     "titleApi.setKey": noSettings,

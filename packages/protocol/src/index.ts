@@ -40,6 +40,7 @@ export * from "./schedules.ts";
 export * from "./schedule-time.ts";
 export * from "./saved-settings.ts";
 export * from "./settings-sync.ts";
+export * from "./server-settings.ts";
 export * from "./settings-sync-examples.ts";
 export * from "./settings.ts";
 export * from "./title-api.ts";

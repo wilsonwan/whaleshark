@@ -14,6 +14,7 @@ import { mockSetup, sampleSetup } from "../agents/mock";
 import {
   describeIssue,
   errorCode,
+  isFollowedSetting,
   filesFindParamsSchema,
   maxFindPaths,
   maxHandoverLength,
@@ -288,6 +289,7 @@ export const sampleSettings: MachineSettings = {
   onlyModels: {},
   promptSuggestions: true,
   keepAwake: true,
+  onlyHere: [],
 };
 
 export const sampleAgents: readonly Agent[] = [
@@ -1587,7 +1589,20 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
 
   let titleKeySet = false;
 
-  function updateSettings(change: SettingsChange): Promise<Outcome<void>> {
+  const sharedSettings: Partial<MachineSettings> = {};
+
+  function followSharedSettings(names: string[]): Promise<Outcome<void>> {
+    if (state.settings?.onlyHere) {
+      const back = Object.fromEntries(
+        Object.entries(sharedSettings).filter(([name]) => names.includes(name)),
+      );
+      const onlyHere = state.settings.onlyHere.filter((name) => !names.includes(name));
+      publish({ settings: { ...state.settings, ...back, onlyHere } });
+    }
+    return done;
+  }
+
+  function updateSettings({ scope, ...change }: SettingsChange): Promise<Outcome<void>> {
     if (
       !state.settings ||
       ("allowPortForwardStreams" in change && state.settings.allowPortForwardStreams === undefined)
@@ -1603,7 +1618,16 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         change.titleApi.address !== state.settings.titleApi.address)
     )
       titleKeySet = false;
-    publish({ settings: { ...state.settings, ...change } });
+    const before = state.settings.onlyHere;
+    const names = Object.keys(change).filter(isFollowedSetting);
+    const own = before?.filter((name) => scope !== "everywhere" || !names.some((n) => n === name));
+    if (scope === "here" && own)
+      for (const name of names)
+        if (!own.includes(name)) {
+          own.push(name);
+          Object.assign(sharedSettings, { [name]: state.settings[name] });
+        }
+    publish({ settings: { ...state.settings, ...change, ...(own && { onlyHere: own }) } });
     return done;
   }
 
@@ -1852,6 +1876,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     removeProject,
     ...trees.actions,
     updateSettings,
+    followSharedSettings,
     titleApiState: async () => ({
       ok: true,
       value: {

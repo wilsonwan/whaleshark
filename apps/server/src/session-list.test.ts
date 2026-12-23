@@ -9,6 +9,7 @@ import {
 import { describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
 import { Settings } from "./settings.ts";
+import { SavedSettings } from "./saved-settings/index.ts";
 import { ClaudeLimits } from "./claude-code-limits.ts";
 import { PlanLimits } from "./usage/limits.ts";
 import { AgentModels } from "./agent-models.ts";
@@ -89,7 +90,13 @@ function setup(
   machine.start(archivedSessionCount(db));
   const test = testAdapter("test", undefined, { limitStop: true, limits: true });
   test.adapter.readLimits = async () => ({ plan: null, banked: null, windows: [] });
-  const settings = new Settings({ db, directory, log, containsToken: () => false });
+  const settings = new Settings({
+    saved: new SavedSettings(db, () => Date.now()),
+    db,
+    directory,
+    log,
+    containsToken: () => false,
+  });
   settings.load();
   const limits = new PlanLimits({
     adapters: [test.adapter],

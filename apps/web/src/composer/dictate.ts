@@ -13,7 +13,7 @@ import type { DictationSource, WordList } from "../dictation/source";
 import { type SessionSource, splitId } from "../sessions";
 import { moveSpans, spanLimit, type Span } from "./spans";
 import type { Draft, Insertion } from "./drafts";
-import { usedHere } from "../dictation";
+import { movedSpeech, usedHere } from "../dictation";
 import { startInBox } from "./ongoing";
 
 interface Active {
@@ -27,6 +27,8 @@ interface Active {
   /** Whether it hears a recording made before, not the microphone. */
   replay?: boolean;
   notice?: string;
+  /** Where speech goes now, after another device changed it. */
+  moved?: string;
   preview?: { committed: string; tentative: string };
   send?: { agent: string; run: () => void };
 }
@@ -45,7 +47,14 @@ export type Bar =
       choose?: boolean;
     }
   | { kind: "missing"; message: string; download: () => void; choose: boolean }
-  | { kind: "recording"; since: number; stop: () => void; cancel: () => void }
+  | {
+      kind: "recording";
+      since: number;
+      stop: () => void;
+      cancel: () => void;
+      /** Says that another device chose to send recordings as they are. */
+      moved?: string;
+    }
   | { kind: "ready"; message: string };
 
 /** Whether the microphone, or a download for it, is in use for the draft. */
@@ -394,6 +403,7 @@ export function dictate(
       ongoing.end();
     },
   });
+  const moved = movedSpeech({ ...target, engine: provider }, !elsewhere);
   draft.update({
     dictation: {
       kind: "listening",
@@ -404,6 +414,7 @@ export function dictate(
       model: label,
       since: Date.now(),
       ...(replay && { replay: true }),
+      ...(moved && { moved }),
     },
   });
 }

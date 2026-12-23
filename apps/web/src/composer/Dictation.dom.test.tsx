@@ -436,6 +436,44 @@ async function cloudSetup() {
   return { ...context, download: vi.spyOn(dictation, "download") };
 }
 
+const elsewhere = (name: string, value: unknown) =>
+  localStorage.setItem(
+    `whaleshark.setting.${name}`,
+    JSON.stringify({ value, stamp: { at: Date.now(), count: 0, by: "aaaaaaaaaaaa-bbbbbbbb" } }),
+  );
+const cancelDictation = () => act(async () => fireEvent.click(within(bar()).getByText("Cancel")));
+
+test("the first dictation after another device moved speech says once where it goes, with the setting", async () => {
+  await cloudSetup();
+  elsewhere("dictation.with", "cloud");
+  await click("Dictate");
+  expect(bar().textContent).toMatch(/Speech now goes to Groq through .+, as chosen on another/);
+  await cancelDictation();
+  await click("Dictate");
+  expect(bar().textContent).not.toContain("Speech now goes");
+});
+
+test("the line about where speech goes leads to the setting", async () => {
+  await cloudSetup();
+  elsewhere("dictation.with", "cloud");
+  await click("Dictate");
+  await act(async () => fireEvent.click(within(bar()).getByText("Dictation settings")));
+  expect(await screen.findByRole("dialog", { name: "Dictation" })).toBeTruthy();
+});
+
+test("where speech goes is not told when it was chosen on this device", async () => {
+  await cloudSetup();
+  await click("Dictate");
+  expect(bar().textContent).not.toContain("Speech now goes");
+});
+
+test("a choice from another device that leaves speech where it goes is not told", async () => {
+  await setup();
+  elsewhere("dictation.with", "model");
+  await click("Dictate");
+  expect(bar().textContent).not.toContain("Speech now goes");
+});
+
 test("cloud skips the local download, uses the actual provider and sends once, a withdrawn consent drops delivery, and a missing key leads to settings", async () => {
   const { dictation, download, tick, send, finish, chunk, release } = await cloudSetup();
   const audio = vi.spyOn(dictation, "audio");
@@ -948,6 +986,7 @@ describe("sending a recording as it is", () => {
     const record = async () => {
       await click("Record");
       expect(bar().textContent).toContain("Recording to send as it is");
+      expect(bar().textContent).not.toContain("raw audio");
       await act(async () => chunk(new Int16Array(16_000).fill(4000)));
       await act(async () => {
         fireEvent.click(within(bar()).getByRole("button", { name: "Stop" }));
@@ -968,9 +1007,10 @@ describe("sending a recording as it is", () => {
   }
 
   test("a recording goes on when another page is opened, and is attached where it was started", async () => {
-    writeSavedSetting("dictation.sendRecordings", true);
+    elsewhere("dictation.sendRecordings", true);
     const { upload, chunk } = await setupRecording("sample-ear");
     await click("Record");
+    expect(bar().textContent).toContain("Recordings are now sent as raw audio");
     await show({ kind: "usage" });
     expect(away()?.textContent).toContain("Recording");
     await act(async () => chunk());

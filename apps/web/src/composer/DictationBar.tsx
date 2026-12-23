@@ -47,6 +47,7 @@ export function DictationBar({ bar, dismiss }: { bar?: Bar; dismiss: () => void 
   const status = useDictationOf(active?.source ?? own);
   const engine = status.status === "available" && status.state.engine.state;
   const loading = engine === "starting" || engine === "loading";
+  const moved = active?.moved ?? (bar?.kind === "recording" ? bar.moved : undefined);
   const preview = active?.preview;
   const failure = bar?.kind === "downloading" ? bar.failure?.replace(/\p{Cc}/gu, " ") : undefined;
   const message = bar ? line(bar, loading).replace(/\p{Cc}/gu, " ") : "";
@@ -106,6 +107,14 @@ export function DictationBar({ bar, dismiss }: { bar?: Bar; dismiss: () => void 
           <div aria-live="polite" className="wrap-anywhere empty:hidden">
             {active?.notice}
           </div>
+          {moved && (
+            <div role="status" className="flex flex-wrap items-center gap-2">
+              <span className="min-w-0 flex-1 wrap-anywhere">
+                <Revealed text={moved} />
+              </span>
+              <Button onClick={() => openSettings("dictation")}>Dictation settings</Button>
+            </div>
+          )}
           {bar.kind === "error" && bar.cleanUp && (
             <div role="status" className="wrap-anywhere text-error">
               <Revealed text={bar.cleanUp} />

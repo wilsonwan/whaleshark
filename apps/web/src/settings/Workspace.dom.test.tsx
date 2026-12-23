@@ -408,7 +408,7 @@ describe("Worktrees", () => {
       expect(prefix.value).toBe("ws/..");
       await user.clear(prefix);
       await user.tab();
-      expect(save).toHaveBeenLastCalledWith({ branchPrefix: "" });
+      expect(save).toHaveBeenLastCalledWith({ branchPrefix: "", scope: "everywhere" });
       await user.click(button("Change…"));
       await screen.findByRole("dialog", { name: "Worktree folder" });
       fireEvent.change(input("Folder"), { target: { value: "relative" } });
@@ -451,7 +451,7 @@ describe("Worktrees", () => {
       await user.click(field("Branch name instructions")!);
       await user.paste(text);
       await user.tab();
-      expect(save).toHaveBeenLastCalledWith({ branchInstructions: text });
+      expect(save).toHaveBeenLastCalledWith({ branchInstructions: text, scope: "everywhere" });
       const saves = save.mock.calls.length;
       fireEvent.change(field("Branch name instructions")!, { target: { value: "é".repeat(241) } });
       fireEvent.blur(field("Branch name instructions")!);
@@ -505,7 +505,7 @@ describe("Worktrees", () => {
       await user.type(field, "365");
       expect(save).not.toHaveBeenCalled();
       await user.tab();
-      expect(save).toHaveBeenCalledExactlyOnceWith({ worktreeIdleDays: 365 });
+      expect(save).toHaveBeenCalledExactlyOnceWith({ worktreeIdleDays: 365, scope: "everywhere" });
       expect(source.getState()?.settings?.worktreeIdleDays).toBe(365);
 
       const control = sweep();
@@ -521,10 +521,10 @@ describe("Worktrees", () => {
         expect(description.textContent?.replace(/\s+/g, " ")).toContain(phrase);
       control.focus();
       await user.keyboard(" ");
-      expect(save).toHaveBeenLastCalledWith({ worktreeSweep: true });
+      expect(save).toHaveBeenLastCalledWith({ worktreeSweep: true, scope: "everywhere" });
       expect(control.getAttribute("aria-checked")).toBe("true");
       await user.click(control);
-      expect(save).toHaveBeenLastCalledWith({ worktreeSweep: false });
+      expect(save).toHaveBeenLastCalledWith({ worktreeSweep: false, scope: "everywhere" });
       save.mockResolvedValueOnce(failed("Cannot enable‮"));
       await user.click(control);
       expect(screen.getByRole("alert").textContent).toBe("Cannot enable[U+202E]");

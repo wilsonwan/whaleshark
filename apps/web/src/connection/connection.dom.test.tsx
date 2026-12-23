@@ -221,6 +221,7 @@ describe("the Connections page", () => {
       "Server version",
       "Server protocol",
       "App protocol",
+      "Settings",
     ]);
     expect(row.queryByRole("button", { name: "Try again" })).toBeNull();
   });

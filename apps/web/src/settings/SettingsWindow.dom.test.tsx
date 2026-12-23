@@ -491,7 +491,8 @@ describe("Notifications page", () => {
 
 describe("Applies to, with two connections", () => {
   type Settings = Record<string, unknown>;
-  const base = { ...sampleSettings, defaultPermissionMode: "ask", branchPrefix: "ws/" };
+  const { onlyHere: _onlyHere, ...older } = sampleSettings;
+  const base = { ...older, defaultPermissionMode: "ask", branchPrefix: "ws/" };
 
   const entities = (seq: number, name: string, settings: Settings): Entity[] => [
     { kind: "machine", id: "m", seq, data: { name } },
@@ -640,10 +641,60 @@ describe("Applies to, with two connections", () => {
     await lose();
     await page("sessions", "Sessions");
     expect(screen.getAllByText(/not connected/).map((line) => line.textContent)).toEqual([
-      "harbor is not connected and keeps its settings.",
+      "harbor is not connected and keeps its settings. What your computers share follows at the next connection.",
     ]);
     await user.click(limit());
     expect([updates(a), updates(b)]).toEqual([[{ continueAfterLimit: true }], []]);
+  });
+
+  test("a shared setting changes everywhere, but not where a connection has its own", async () => {
+    const { user, a, b } = await start({
+      desk: { onlyHere: [] },
+      harbor: { onlyHere: ["branchPrefix"], branchPrefix: "feat/" },
+    });
+    const worktrees = await page("worktrees", "Worktrees");
+    const prefix = worktrees.getByRole<HTMLInputElement>("textbox", { name: "Branch name prefix" });
+    expect(prefix.value).toBe("ws/");
+    expect(worktrees.getByText("Only on harbor: feat/")).toBeTruthy();
+    await user.type(prefix, "x/");
+    await user.tab();
+    expect([updates(a), updates(b)]).toEqual([
+      [{ branchPrefix: "ws/x/", scope: "everywhere" }],
+      [],
+    ]);
+    await page("sessions", "Sessions");
+    await user.click(limit());
+    expect(updates(b)).toEqual([{ continueAfterLimit: true, scope: "everywhere" }]);
+    await chooseMode(user, "Auto");
+    expect(updates(b).at(-1)).toEqual({ defaultPermissionMode: "auto" });
+  });
+
+  test("a shared setting changed for one connection is only its own, with a way back", async () => {
+    const { user, a, b } = await start({
+      desk: { onlyHere: [] },
+      harbor: { onlyHere: ["snoozeUntilLimit"], snoozeUntilLimit: true },
+    });
+    await page("sessions", "Sessions");
+    await choose(user, "harbor");
+    await user.click(limit());
+    expect([updates(a), updates(b)]).toEqual([[], [{ continueAfterLimit: true, scope: "here" }]]);
+    expect(screen.getAllByText("Only on this computer")).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Use the shared value" }));
+    expect(b.requests.filter(({ method }) => method === "settings.follow")).toMatchObject([
+      { params: { names: ["snoozeUntilLimit"] } },
+    ]);
+  });
+
+  test("where each connection has its own, all of them cannot change at once", async () => {
+    const { a, b } = await start({
+      desk: { onlyHere: ["continueAfterLimit"] },
+      harbor: { onlyHere: ["continueAfterLimit"], continueAfterLimit: true },
+    });
+    await page("sessions", "Sessions");
+    expect(screen.getByText("Only on desk: Off")).toBeTruthy();
+    expect(screen.getByText("Only on harbor: On")).toBeTruthy();
+    expect(screen.getByText(/Each computer has its own/)).toBeTruthy();
+    expect([updates(a), updates(b)]).toEqual([[], []]);
   });
 
   test("one connection has no choice of connections", async () => {

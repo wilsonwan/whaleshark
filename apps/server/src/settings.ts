@@ -5,6 +5,10 @@ import {
   agentAnswerScopeSchema,
   agentPreferencesSchema,
   errorCode,
+  followedSettings,
+  isFollowedSetting,
+  partsOfSetting,
+  settingOfParts,
   settingsUpdateParamsSchema,
   type Approval,
   subagentSettings,
@@ -23,6 +27,8 @@ import {
   titleWriterUpdateSchema,
   titleApiSchema,
   settingsEntityId,
+  type FollowedSetting,
+  type SavedSetting,
   type NewSessionAgent,
   type ParsedParams,
   type SettingsValues,
@@ -32,6 +38,7 @@ import { previewJson } from "./given-secrets.ts";
 import { MethodError } from "./method-error.ts";
 import type { AgentAdapter } from "./adapter.ts";
 import type { Directory } from "./directory.ts";
+import type { SavedSettings } from "./saved-settings/index.ts";
 import { inTransaction } from "./session-store.ts";
 
 export const defaultSubagentSettings = {
@@ -111,6 +118,7 @@ const names = Object.keys(valueSchemas) as (keyof SettingsValues)[];
 const hour = 60 * 60 * 1000;
 type Name = keyof SettingsValues;
 type Update = ParsedParams<"settings.update">;
+type Values = Omit<Update, "scope">;
 type Rule =
   | { access: "agent"; confirm: boolean }
   | { access: "widenable"; confirm: true }
@@ -177,6 +185,8 @@ export function checkSettingText(scrub: (text: string) => string, text: string) 
     throw new SettingsError(errorCode.notAllowed, "A setting contains private text");
 }
 
+const followedNames = Object.keys(followedSettings) as FollowedSetting[];
+
 function sameStoredValue(left: unknown, right: unknown) {
   return JSON.stringify(left) === JSON.stringify(right);
 }
@@ -218,9 +228,11 @@ function preview(changes: unknown) {
 }
 
 export interface SettingsOptions {
+  /** The settings that follow the person, which this server shares with their other computers. */
+  saved: SavedSettings;
   adapters?: readonly Pick<AgentAdapter, "id" | "title">[];
   containsToken(text: string): boolean;
-  changed?: (params: Update) => void;
+  changed?: (params: Values) => void;
   removeTitleKey?: () => void;
   db: DatabaseSync;
   directory: Directory;
@@ -232,6 +244,7 @@ export class Settings {
   #changes = new Map<string, number[]>();
   #pending = new Map<string, { names: Name[]; stale: AbortController }>();
   #values: SettingsValues = { ...defaultSettings };
+  #onlyHere: ReadonlySet<FollowedSetting> = new Set();
 
   constructor(options: SettingsOptions) {
     this.#options = options;
@@ -270,6 +283,84 @@ export class Settings {
       }
     }
     this.#values = values as unknown as SettingsValues;
+    this.#loadOnlyHere();
+    for (const name of followedNames) {
+      this.#options.saved.onTaken(name, () => this.#take([name]));
+      if (this.#onlyHere.has(name)) continue;
+      const common = this.#common(name);
+      if (!sameStoredValue(this.#value(name), common))
+        this.#values = { ...this.#values, [name]: common };
+    }
+    this.#put();
+  }
+
+  /** What this server has from before settings followed the person goes to them, once. */
+  #loadOnlyHere() {
+    const { db, saved } = this.#options;
+    const named = (table: string) =>
+      db
+        .prepare(`SELECT name FROM ${table}`)
+        .all()
+        .map((row) => String(row.name))
+        .filter(isFollowedSetting);
+    const earlier = named("settings_to_share");
+    if (earlier.length)
+      inTransaction(db, () => {
+        for (const name of earlier)
+          if (!sameStoredValue(this.#values[name], defaultSettings[name]))
+            saved.keepEarlier(name, partsOfSetting(name, this.#values[name]));
+        db.exec("DELETE FROM settings_to_share");
+      });
+    this.#onlyHere = new Set(named("settings_only_here"));
+  }
+
+  #storeOnlyHere(names: ReadonlySet<FollowedSetting>) {
+    const { db } = this.#options;
+    db.exec("DELETE FROM settings_only_here");
+    const insert = db.prepare("INSERT INTO settings_only_here (name) VALUES (?)");
+    for (const name of names) insert.run(name);
+  }
+
+  /**
+   * The value for every computer. When this server cannot use it, it is the default, or for a list
+   * what the server has.
+   */
+  #common(name: FollowedSetting): SettingsValues[FollowedSetting] {
+    const parts = new Map(
+      [...this.#options.saved.parts(name)].filter(([part, value]) => part === "" || value !== null),
+    );
+    const value = settingOfParts(name, parts, this.#values[name]);
+    const parsed = valueSchemas[name].safeParse(value);
+    return parsed.success && !this.#options.containsToken(JSON.stringify(parsed.data))
+      ? (parsed.data as SettingsValues[FollowedSetting])
+      : partsOfSetting(name, defaultSettings[name]).has("")
+        ? defaultSettings[name]
+        : this.#values[name];
+  }
+
+  /** Uses the common values of settings, apart from those with a value for this computer only. */
+  #take(names: readonly FollowedSetting[]) {
+    const values = Object.fromEntries(
+      names
+        .filter((name) => !this.#onlyHere.has(name))
+        .map((name) => [name, this.#common(name)] as const)
+        .filter(([name, value]) => !sameStoredValue(this.#value(name), value)),
+    ) as Values;
+    const given = Object.keys(values) as FollowedSetting[];
+    if (given.length)
+      this.#write("other computer", values, given, (write) =>
+        inTransaction(this.#options.db, write),
+      );
+  }
+
+  /** Goes back to the common value of settings that have one for this computer only. */
+  follow(names: readonly string[]) {
+    const back = names.filter(isFollowedSetting).filter((name) => this.#onlyHere.has(name));
+    if (!back.length) return;
+    const onlyHere = new Set([...this.#onlyHere].filter((name) => !back.includes(name)));
+    inTransaction(this.#options.db, () => this.#storeOnlyHere(onlyHere));
+    this.#onlyHere = onlyHere;
+    this.#take(back);
     this.#put();
   }
 
@@ -314,7 +405,7 @@ export class Settings {
 
   update(caller: "person", params: Update): void;
   update(caller: SettingsAgent, params: Update): SettingsResult | Promise<SettingsResult>;
-  update(caller: "person" | SettingsAgent, params: Update) {
+  update(caller: "person" | SettingsAgent, { scope, ...params }: Update) {
     if (caller !== "person") caller.check();
     const parsed = settingsUpdateParamsSchema.safeParse(params);
     if (!parsed.success) throw new SettingsError(errorCode.invalidParams, "Invalid settings");
@@ -328,7 +419,13 @@ export class Settings {
     const given = names.filter((name) => parsed.data[name] !== undefined);
     if (caller === "person") {
       for (const name of given) this.#checkValue(parsed.data[name]);
-      this.#write(caller, parsed.data, given, (write) => inTransaction(this.#options.db, write));
+      this.#write(
+        caller,
+        parsed.data,
+        given,
+        (write) => inTransaction(this.#options.db, write),
+        scope,
+      );
       return;
     }
     if (given.length > 8) throw new SettingsError(errorCode.invalidParams, "Too many settings");
@@ -374,7 +471,7 @@ export class Settings {
     }
   }
 
-  #prepare(caller: SettingsAgent, params: Update, given: Name[]) {
+  #prepare(caller: SettingsAgent, params: Values, given: Name[]) {
     const changes = given.flatMap((name) => {
       const change = this.#access(name);
       if (!change) throw new SettingsError(errorCode.notAllowed, "This setting is private");
@@ -401,14 +498,25 @@ export class Settings {
   }
 
   #write(
-    caller: "person" | SettingsAgent,
-    values: Update,
+    caller: "person" | "other computer" | SettingsAgent,
+    values: Values,
     selected: Name[],
     commit: SettingsCommit,
+    scope?: Update["scope"],
   ) {
     const given = selected.map((name) => [name, values[name]] as const);
     const changed = selected.filter((name) => !sameStoredValue(this.#value(name), values[name]));
-    const params: Update = Object.fromEntries(given);
+    const params: Values = Object.fromEntries(given);
+    const isAgent = typeof caller === "object";
+    const followed = caller === "other computer" ? [] : selected.filter(isFollowedSetting);
+    const isForHere = (name: FollowedSetting) =>
+      isAgent || scope === "here" || (scope === undefined && this.#onlyHere.has(name));
+    const onlyHere = new Set(this.#onlyHere);
+    for (const name of followed) {
+      if (isForHere(name)) onlyHere.add(name);
+      else onlyHere.delete(name);
+    }
+    let shared: SavedSetting[] = [];
     const write = () => {
       if (params.continueAfterLimit === false)
         this.#options.db.exec(
@@ -422,9 +530,15 @@ export class Settings {
       const old = this.#values.titleApi;
       if (next !== undefined && (!next || next.kind !== old?.kind || next.address !== old.address))
         this.#options.removeTitleKey?.();
+      if (followed.length) this.#storeOnlyHere(onlyHere);
+      shared = followed
+        .filter((name) => !isForHere(name))
+        .flatMap((name) => this.#options.saved.change(name, this.#newParts(name, params[name])));
     };
-    commit(write, caller === "person" ? [] : selected.map(notice));
-    if (caller !== "person") {
+    commit(write, isAgent ? selected.map(notice) : []);
+    this.#onlyHere = onlyHere;
+    this.#options.saved.tell(shared);
+    if (isAgent) {
       const now = caller.now();
       for (const [session, times] of this.#changes)
         if (times[times.length - 1]! <= now - hour) this.#changes.delete(session);
@@ -448,8 +562,19 @@ export class Settings {
     }
   }
 
+  /** The parts of a new common value that differ from the one there is, null for one removed. */
+  #newParts(name: FollowedSetting, value: SettingsValues[FollowedSetting]) {
+    const before = partsOfSetting(name, this.#common(name));
+    const parts = partsOfSetting(name, value);
+    return new Map([
+      ...[...before.keys()].filter((part) => !parts.has(part)).map((part) => [part, null] as const),
+      ...[...parts].filter(([part, next]) => !sameStoredValue(before.get(part), next)),
+    ]);
+  }
+
   #put(): void {
-    this.#options.directory.put({ kind: "settings", id: settingsEntityId, data: this.#values });
+    const data = { ...this.#values, onlyHere: [...this.#onlyHere].sort() };
+    this.#options.directory.put({ kind: "settings", id: settingsEntityId, data });
   }
 }
 

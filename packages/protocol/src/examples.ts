@@ -6006,8 +6006,17 @@ export const methodExamples: Record<
   "projects.setTrust": projectsSetTrust,
   "settings.update": {
     ...settingsUpdate,
-    params: [...settingsUpdate.params, childLimits, forwardSetting, agentAccess, apiChoice],
+    params: [
+      ...settingsUpdate.params,
+      childLimits,
+      forwardSetting,
+      agentAccess,
+      apiChoice,
+      { branchPrefix: "ada/", scope: "here" },
+      { worktreeIdleDays: 30, scope: "everywhere" },
+    ],
   },
+  "settings.follow": { params: [{ names: ["branchPrefix"] }], result: [{}] },
   ...mcpExamples,
   ...favoritesExamples,
   ...savedSettingsExamples,

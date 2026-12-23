@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   compareStamps,
   isTooFarAhead,
+  lowestStamp,
   maxSavedSettingNameBytes,
   maxSavedSettings,
   maxSavedSettingsBytes,
@@ -10,6 +11,7 @@ import {
   type Result,
   type SavedSetting,
   type SettingStamp,
+  nextStamp,
 } from "@whaleshark/protocol";
 import { inTransaction } from "../session-store.ts";
 
@@ -56,6 +58,36 @@ export class SavedSettingsKeeper {
     return { kept, refused };
   }
 
+  /**
+   * Keeps values of this server itself, inside the caller's transaction. The limits are for what
+   * comes from elsewhere. With `lowest` they are from before there were stamps, and one that is
+   * kept already stays.
+   */
+  change(
+    values: ReadonlyMap<string, unknown>,
+    by: string,
+    { lowest = false }: { lowest?: boolean } = {},
+  ): SavedSetting[] {
+    const read = this.#db.prepare(`SELECT at, count, "by" FROM saved_settings WHERE name = ?`);
+    const changed: SavedSetting[] = [];
+    for (const [name, value] of values) {
+      const row = read.get(name);
+      if (row && lowest) continue;
+      const stamp = lowest ? lowestStamp(by) : nextStamp(row && stampOf(row), this.#now(), by);
+      this.#write(name, JSON.stringify(value), stamp);
+      changed.push({ name, value, stamp });
+    }
+    return changed;
+  }
+
+  #write(name: string, text: string, { at, count, by }: SettingStamp) {
+    this.#db
+      .prepare(
+        `INSERT OR REPLACE INTO saved_settings (name, value, at, count, "by") VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(name, text, at, count, by);
+  }
+
   #room() {
     const row = this.#db
       .prepare(
@@ -91,11 +123,7 @@ export class SavedSettingsKeeper {
     const bytes = room.bytes + valueBytes + (row ? -Number(row.bytes) : nameBytes);
     if (settings > maxSavedSettings || bytes > maxSavedSettingsBytes)
       return savedSettingRefusals.full;
-    this.#db
-      .prepare(
-        `INSERT OR REPLACE INTO saved_settings (name, value, at, count, "by") VALUES (?, ?, ?, ?, ?)`,
-      )
-      .run(name, text, stamp.at, stamp.count, stamp.by);
+    this.#write(name, text, stamp);
     room.settings = settings;
     room.bytes = bytes;
     return "kept";

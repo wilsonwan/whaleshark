@@ -4,6 +4,7 @@ import { Input } from "../ui/Input";
 import { Select, type SelectItem } from "../ui/SearchSelect";
 import { Switch } from "../ui/Switch";
 import { useSelectAction } from "../ui/useSelectAction";
+import { OnlyHere } from "./OnlyHere";
 import { SettingsRow } from "./SettingsGroup";
 import { useDraft, useSetting, type Setting, type SettingState } from "./setting";
 
@@ -30,6 +31,11 @@ export function SettingRow<Value>({
       name={name}
       description={description && <span className="whitespace-normal">{description}</span>}
       lines={state.lines}
+      note={
+        state.onlyHere && (
+          <OnlyHere disabled={state.disabled} onFollow={() => void state.follow()} />
+        )
+      }
       failure={error ?? state.failure}
       control={(id) => (
         <div className="flex items-center gap-2">

@@ -1,15 +1,18 @@
 import {
   compareStamps,
   isForEveryDevice,
+  isLowest,
   isTooFarAhead,
   maxSavedSettingsPut,
   newestSetting,
   savedSettingRefusals,
   savedSettingsFeature,
+  splitServerSettingName,
   type SavedSetting,
   type SettingStamp,
 } from "@whaleshark/protocol";
 import type { DesktopServer, ServerEventMessage, ServerState } from "../desktop";
+import { createMeetings, isUnmet, joinedWord } from "./first-meeting";
 import { createJoined } from "./joined";
 import { isDefault, ownKept, readable, type Kept } from "./kept";
 
@@ -35,6 +38,7 @@ export function createSync(kept: Kept, storage: () => Storage) {
   const links = new Map<string, Link>();
   const listeners = new Set<() => void>();
   const joined = createJoined(kept, storage, () => kept.change(switchName, false));
+  const meetings = createMeetings(kept, storage);
   const isOn = () => readable(switchName, kept.get(switchName)?.value) === true;
   const publish = () => {
     for (const listener of listeners) listener();
@@ -60,6 +64,9 @@ export function createSync(kept: Kept, storage: () => Storage) {
       return;
     }
   }
+
+  const isNewer = ({ name, value, stamp }: SavedSetting) =>
+    newestSetting(kept.get(name), { value, stamp }, kept.now()) === "theirs";
 
   class Link {
     readonly #computer: string;
@@ -151,6 +158,7 @@ export function createSync(kept: Kept, storage: () => Storage) {
         if (outcome.outcome !== "result") return this.#fail(outcome);
         if (outcome.connection !== this.#connection) return;
         this.#retryMs = firstRetryMs;
+        this.#meet(outcome.result.settings);
         this.#hear(outcome.result.settings);
         this.#heard = true;
         for (const name of kept.names()) this.offer(name);
@@ -182,6 +190,21 @@ export function createSync(kept: Kept, storage: () => Storage) {
         this.#hear(event.data.settings);
     }
 
+    /** Joins what the computer has from before it met any other with what the others have. */
+    #meet(settings: readonly SavedSetting[]) {
+      const isFirst = lastTimes()[this.#computer] === undefined && isUnmet(settings);
+      const isMet = ({ stamp }: SavedSetting) => isFirst || isLowest(stamp);
+      meetings.note(this.#computer, settings, isMet, isNewer);
+      for (const setting of settings) {
+        const { name, value } = setting;
+        const mine = kept.get(name);
+        if (!mine || !isMet(setting)) continue;
+        const [winner, other] = isNewer(setting) ? [value, mine.value] : [mine.value, value];
+        const word = joinedWord(name, winner, other);
+        if (word !== undefined) kept.change(name, word);
+      }
+    }
+
     #hear(settings: readonly SavedSetting[]) {
       const isJoining = lastTimes()[this.#computer] === undefined;
       for (const { name, value, stamp } of settings) {
@@ -192,9 +215,10 @@ export function createSync(kept: Kept, storage: () => Storage) {
         const known = this.#has.get(name);
         if (!known || compareStamps(stamp, known) > 0) this.#has.set(name, stamp);
         if (!isForEveryDevice(name, value)) continue;
-        if (newestSetting(kept.get(name), { value, stamp }, kept.now()) !== "theirs") continue;
-        if (isJoining) joined.takes(name, { value, stamp });
-        kept.write(name, value, stamp);
+        if (!isNewer({ name, value, stamp })) continue;
+        const isOfServer = splitServerSettingName(name) !== undefined;
+        if (isJoining && !isOfServer) joined.takes(name, { value, stamp });
+        kept.write(name, value, isOfServer && isLowest(stamp) ? kept.firstMet() : stamp);
       }
       if (isJoining) joined.finish();
     }
@@ -278,6 +302,7 @@ export function createSync(kept: Kept, storage: () => Storage) {
 
   return {
     joined,
+    meetings,
 
     /** Keeps the settings here and on a computer the same while it is connected. Returns a stop. */
     follow: (computer: string, server: DesktopServer) => {
@@ -318,4 +343,7 @@ export function createSync(kept: Kept, storage: () => Storage) {
 /** The settings of this window, and the computers it shares them with. */
 export const ownSync = createSync(ownKept, () => localStorage);
 
-globalThis.addEventListener?.("storage", ({ key }) => ownSync.joined.changedElsewhere(key));
+globalThis.addEventListener?.("storage", ({ key }) => {
+  ownSync.joined.changedElsewhere(key);
+  ownSync.meetings.changedElsewhere(key);
+});

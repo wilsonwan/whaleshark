@@ -30,7 +30,7 @@ export interface SpeechChoice {
   cloudComputer: string | null;
 }
 
-const choiceSettings = [
+export const choiceSettings = [
   "dictation.with",
   "dictation.service",
   "dictation.modelComputer",

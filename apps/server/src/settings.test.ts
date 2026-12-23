@@ -14,6 +14,7 @@ import {
   type SettingsAgent,
   type SettingsResult,
 } from "./settings.ts";
+import { SavedSettings } from "./saved-settings/index.ts";
 import { memoryDatabase } from "./test-connection.ts";
 
 function setup(db = memoryDatabase(), containsToken: (text: string) => boolean = () => false) {
@@ -22,6 +23,7 @@ function setup(db = memoryDatabase(), containsToken: (text: string) => boolean =
   const changes: DirectoryChanged[] = [];
   directory.subscribe(undefined, (change) => changes.push(change));
   const settings = new Settings({
+    saved: new SavedSettings(db, () => Date.now()),
     db,
     directory,
     containsToken,
@@ -81,7 +83,10 @@ describe("the defaults", () => {
       keepAwake: true,
     });
     expect(defaultSettings).toEqual(settings.values);
-    expect(directory.get("settings", settingsEntityId)?.data).toEqual(settings.values);
+    expect(directory.get("settings", settingsEntityId)?.data).toEqual({
+      ...settings.values,
+      onlyHere: [],
+    });
     expect(changes).toHaveLength(1);
     expect(logs).toEqual([]);
   });
@@ -158,6 +163,7 @@ describe("an update", () => {
           agentAnswerScope: "started",
           agentPreferences: {},
           onlyModels: {},
+          onlyHere: [],
           promptSuggestions: true,
           keepAwake: true,
         },
@@ -496,6 +502,7 @@ test("forwarding is on without a row and stores only a changed switch across loa
     next.settings.load();
     expect(next.directory.get("settings", "machine")?.data).toEqual({
       ...defaultSettings,
+      onlyHere: [],
       allowPortForwardStreams,
     });
     expect(next.logs).toEqual([]);
@@ -510,6 +517,7 @@ test.each(["not-json", '"private value"', "0", "null", "true" + " ".repeat(maxSe
     settings.load();
     expect(directory.get("settings", "machine")?.data).toEqual({
       ...defaultSettings,
+      onlyHere: [],
       allowPortForwardStreams: false,
     });
     expect(logs).toEqual([

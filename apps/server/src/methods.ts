@@ -65,7 +65,7 @@ import { WorktreeCleanup } from "./worktree-cleanup.ts";
 import { CleanupChecks } from "./cleanup-check.ts";
 import { scheduled } from "./schedules/delivery.ts";
 import { Schedules } from "./schedules/schedules.ts";
-import { savedSettingsHandlers } from "./saved-settings/index.ts";
+import { SavedSettings } from "./saved-settings/index.ts";
 import { Settings } from "./settings.ts";
 import { TitleService } from "./title-api.ts";
 import { agentVariableOwners, projectVariableOwners, Variables } from "./variables.ts";
@@ -285,7 +285,9 @@ function serverHandlers(
     parts.log,
     () => settings.values.titleApi,
   );
+  const saved = new SavedSettings(parts.db, () => sessionClock.now());
   const settings = new Settings({
+    saved,
     removeTitleKey: () => titleApi.removeKey(),
     adapters: options.adapters,
     containsToken: (text) => parts.tools.containsToken(text),
@@ -315,6 +317,8 @@ function serverHandlers(
     owners: agentVariableOwners(settings),
   });
   const favorites = new Favorites({
+    saved,
+    now: () => sessionClock.now(),
     containsToken: (text) => parts.tools.containsToken(text),
     db: parts.db,
     directory: parts.directory,
@@ -798,7 +802,10 @@ function serverHandlers(
     },
   );
   parts.onStop(async () => phones.stop());
-  const dictation = createDictationHandlers(parts, { clock: sessionClock, ...options.dictation });
+  const dictation = createDictationHandlers(
+    { ...parts, saved },
+    { clock: sessionClock, ...options.dictation },
+  );
   dictation.useSessions(sessions);
   return {
     ...directoryHandlers(parts.directory),
@@ -888,6 +895,10 @@ function serverHandlers(
         params.handle !== undefined,
       ),
     "usage.report": (params) => usageReport(sessions.usage, params, settings.values.priceOverrides),
+    "settings.follow": ({ names }) => {
+      settings.follow(names);
+      return {};
+    },
     "settings.update": (params, call) => {
       settings.update("person", {
         ...params,
@@ -921,7 +932,7 @@ function serverHandlers(
     },
     "projects.removal": ({ id }) => removals.preview(id),
     "projects.remove": ({ id }) => removals.remove(id),
-    ...savedSettingsHandlers(parts.db, () => sessionClock.now()),
+    ...saved.handlers,
     "favorites.add": (params) => {
       favorites.add(params);
       return {};

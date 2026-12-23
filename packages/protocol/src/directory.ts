@@ -270,7 +270,9 @@ export function priceRowsSchema(limit: number) {
   }, `Expected up to ${limit} distinct model prices from 0 to 10,000 with at most six decimal places.`);
 }
 
-export const priceOverridesSchema = priceRowsSchema(200);
+/** The most prices of their own that people set on a server. */
+export const maxPriceOverrides = 200;
+export const priceOverridesSchema = priceRowsSchema(maxPriceOverrides);
 
 /** `needs-you`: a turn runs and waits on at least one open request. */
 export const sessionStates = ["idle", "working", "needs-you", "done", "stopped", "error"] as const;
@@ -600,6 +602,11 @@ export const entityKinds = {
       agentPreferences: agentPreferencesSchema.optional(),
       /** Absent from older servers. */
       onlyModels: onlyModelsSchema.optional(),
+      /**
+       * The settings that follow the person and have a value for this computer only. Absent from
+       * older servers, whose settings do not follow.
+       */
+      onlyHere: z.array(z.string()).optional(),
     }),
   },
   mcp: { data: mcpDirectorySchema },

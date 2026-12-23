@@ -105,6 +105,7 @@ const defaultSettings = {
   agentAnswerScope: "started",
   agentPreferences: {},
   onlyModels: {},
+  onlyHere: [],
   promptSuggestions: true,
   keepAwake: true,
 };

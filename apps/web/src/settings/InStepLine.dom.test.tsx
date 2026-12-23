@@ -2,31 +2,47 @@ import { act, render, screen } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
 import { followSettings, writeSavedSetting } from "../saved-settings";
 import { connectedState, fakeServer, flush, result } from "../test/server";
-import { InStepLine } from "./InStepLine";
+import { InStepProblem, InStepText } from "./InStepLine";
 
 async function show(features: string[]) {
   const fake = fakeServer(connectedState(1, "0.0.0", features));
   followSettings("kiln", fake.server);
-  render(<InStepLine computer="kiln" />);
+  render(
+    <>
+      <section aria-label="Row">
+        <InStepProblem computer="kiln" />
+      </section>
+      <section aria-label="Details">
+        <InStepText computer="kiln" />
+      </section>
+    </>,
+  );
   await act(flush);
   return fake;
 }
 
-test("says that the settings are the same, when they last were, and that they are not shared", async () => {
+const row = () => screen.getByRole("region", { name: "Row" }).textContent;
+const details = () => screen.getByRole("region", { name: "Details" }).textContent;
+
+test("says in the details alone that all is well, or that nothing is shared", async () => {
   const fake = await show(["saved-settings"]);
-  expect(screen.getByText("Settings are being compared…")).toBeTruthy();
+  expect(details()).toBe("Settings are being compared…");
   fake.replyTo("savedSettings.subscribe", result({ settings: [] }));
   await act(flush);
-  expect(screen.getByText("Settings are the same here and there")).toBeTruthy();
+  expect(details()).toBe("Settings are the same here and there");
+  expect(row()).toBe("");
   act(() => fake.setState({ state: "connecting", socket: "kiln", machine: "kiln" }));
-  expect(screen.getByText(/^Settings were last the same /)).toBeTruthy();
+  expect(details()).toMatch(/^Settings were last the same /);
+  expect(row()).toBe("");
   act(() => writeSavedSetting("sameEverywhere", false));
-  expect(screen.getByText("Settings are not shared, as chosen in General")).toBeTruthy();
+  expect(details()).toBe("Settings are not shared, as chosen in General");
+  expect(row()).toBe("");
 });
 
 test("says that the server is too old", async () => {
   const fake = await show([]);
-  expect(screen.getByText(/because the server there is too old/)).toBeTruthy();
+  expect(details()).toMatch(/because the server there is too old/);
+  expect(row()).toBe(details());
   expect(fake.requests).toEqual([]);
 });
 
@@ -39,5 +55,6 @@ test("says that the clocks are apart", async () => {
     result({ settings: [{ name: "theme", value: "dark", stamp }] }),
   );
   await act(flush);
-  expect(screen.getByText(/the clocks here and there are more than a day apart/)).toBeTruthy();
+  expect(details()).toMatch(/the clocks here and there are more than a day apart/);
+  expect(row()).toBe(details());
 });

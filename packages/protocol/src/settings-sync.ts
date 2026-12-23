@@ -45,6 +45,15 @@ export function nextStamp(before: SettingStamp | undefined, now: number, by: str
 /** The stamp of a value kept before there were stamps. Every change since is newer. */
 export const lowestStamp = (by: string): SettingStamp => ({ at: 0, count: 0, by });
 
+/** Whether a value is as a server or device kept it before there were stamps, and never exchanged. */
+export const isLowest = (stamp: SettingStamp) => stamp.at === 0 && stamp.count === 0;
+
+/**
+ * The stamp for such a value of a computer when nothing else is known. It is newer than that of
+ * any computer met later, so the one met first wins.
+ */
+export const firstMetStamp = (by: string): SettingStamp => ({ at: 0, count: 1, by });
+
 /** What a device or a server has for one setting. */
 export interface KeptSetting {
   value: unknown;
@@ -106,7 +115,7 @@ export const maxSavedSettings = 4000;
 /** The longest name of one, in UTF-8 bytes. */
 export const maxSavedSettingNameBytes = 256;
 /** The most a value takes, as JSON in UTF-8. */
-export const maxSavedSettingValueBytes = 16 * 1024;
+export const maxSavedSettingValueBytes = 32 * 1024;
 /** The most all names and values take together. */
 export const maxSavedSettingsBytes = 1024 * 1024;
 /** The most settings in one `savedSettings.put`. */
