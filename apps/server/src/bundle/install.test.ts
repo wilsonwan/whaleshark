@@ -674,7 +674,7 @@ describe("after an install", () => {
     expect(existsSync(unitPath(fake.context))).toBe(false);
     expect(existsSync(installed("0.0.4"))).toBe(true);
     expect(fake.out.at(-1)).toBe(
-      "The program folder, the data folder and the lingering setting are unchanged.",
+      "The program folder, the data folder and the setting that keeps the server running after you log out are unchanged.",
     );
   });
 });

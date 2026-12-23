@@ -81,7 +81,7 @@ If it says **This build of the app carries no server release**,
 [install the server by hand](../CONTRIBUTING.md#install-the-server-from-a-checkout) and press
 **Try again**.
 
-If you see **The server stops when you log out**, press **Turn on lingering**. The server then keeps
+If you see **The server stops when you log out**, press **Keep it running**. The server then keeps
 running when you are away.
 
 ## From outside your home

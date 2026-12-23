@@ -234,7 +234,7 @@ export function applyUnit(
   context.out(`Log: ${logCommand}`);
   if (lingering !== true) {
     context.err(
-      `Warning: lingering could not be turned on${lingerProblem ? ` (${lingerProblem})` : ""}. ` +
+      `Warning: the server could not be set to keep running${lingerProblem ? ` (${lingerProblem})` : ""}. ` +
         "The server will start only at your first login and stop at your last logout. " +
         `A person with administrator rights can fix this with: sudo loginctl enable-linger ${context.username}`,
     );
@@ -293,7 +293,9 @@ export function uninstall(context: ServiceContext): number {
     return 1;
   }
   context.out(`Stopped the user service and removed ${path}`);
-  context.out("The program folder, the data folder and the lingering setting are unchanged.");
+  context.out(
+    "The program folder, the data folder and the setting that keeps the server running after you log out are unchanged.",
+  );
   return 0;
 }
 
@@ -348,7 +350,7 @@ export async function status(
 }
 
 function startsWithMachine(enabled: boolean, lingering: boolean | undefined): string {
-  if (lingering === false) return "no, lingering is off";
+  if (lingering === false) return "no, it stops when you log out";
   if (!enabled) return "no, the service is not enabled";
   return yesNo(lingering);
 }

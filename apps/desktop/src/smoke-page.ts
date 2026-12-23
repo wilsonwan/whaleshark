@@ -1413,6 +1413,11 @@ function clientRendered(root: ParentNode) {
   );
 }
 
+export function aboutVersion(version: string) {
+  const [release, build] = version.split("+");
+  return `Version ${release}${build ? `, own build (${build})` : ""} · `;
+}
+
 async function checkWindows(version: string) {
   if (sampleRowShown(document) || document.body.textContent.includes("This computer"))
     throw Error("Unexpected local or sample connection");
@@ -1422,7 +1427,7 @@ async function checkWindows(version: string) {
   await until(() => settingsPageButton(document, "About") !== null, "the About page's button");
   settingsPageButton(document, "About")!.click();
   await until(() => {
-    return !!dialogTitled(document, "About")?.textContent.includes("Version " + version);
+    return !!dialogTitled(document, "About")?.textContent.includes(aboutVersion(version));
   }, "About to show the app version");
   settingsPageButton(document, "Connections")!.click();
   await until(() => {

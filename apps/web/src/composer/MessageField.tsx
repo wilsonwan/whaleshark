@@ -27,7 +27,7 @@ import { useAppearance } from "../theme";
 
 export const composerColumn = "mx-auto w-full max-w-[calc(780px+32px)] shrink-0 px-[16px]";
 
-export type SendLabel = "Send" | "Steer" | "Queue";
+export type SendLabel = "Send" | "Send now" | "Send when done";
 
 export function SendButton({
   onClick,
@@ -46,9 +46,17 @@ export function SendButton({
     <Tooltip
       content={
         reason ?? (
-          <span className="flex items-center gap-2">
-            {label}
-            <KeyHint>Enter</KeyHint>
+          <span className="flex flex-col gap-1">
+            <span className="flex items-center justify-between gap-2">
+              {label}
+              <KeyHint>Enter</KeyHint>
+            </span>
+            {label === "Send now" && (
+              <span className="flex items-center justify-between gap-2">
+                Send when done
+                <KeyHint>Alt+Enter</KeyHint>
+              </span>
+            )}
           </span>
         )
       }

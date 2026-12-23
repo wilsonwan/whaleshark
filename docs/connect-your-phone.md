@@ -14,9 +14,9 @@ network, or both must use [Tailscale](connect-a-computer.md#from-outside-your-ho
 
 1. In the desktop app, open **Settings**, then **Connections**, and press **Add a phone** at that
    computer.
-2. On the phone, press **Scan the code** in **Getting started**, or **Menu**, **Add a connection**
-   and **Scan a QR code** later. No camera? Open **Details** in the desktop app, press **Copy as
-   text**, and paste it into **Paste a code** on the phone.
+2. On the phone, press **Scan a code** in **Getting started**. Later, use **Menu**, then **Add a
+   connection**, then **Scan a code**. No camera? Open **Details** in the desktop app, press **Copy
+   as text**, and paste it into **Paste a code** on the phone.
 3. Both now show a number. When it is the same, press **Let in** on the computer.
 
 The phone connects by itself, so go on with step 4. The code works for five minutes.
@@ -53,7 +53,7 @@ The phone can install the server on the computer, and update it later.
 
 1. If the phone says **Whaleshark is not installed**, press **Set up**.
 2. Press **Install the server**, then **Install**. Keep Whaleshark open until it finishes.
-3. If it says that the server stops when you log out, press **Turn on lingering**.
+3. If it says that the server stops when you log out, press **Keep it running**.
 
 If you see **This build of the app carries no server release**,
 [install the server by hand](../CONTRIBUTING.md#install-the-server-from-a-checkout).

@@ -157,7 +157,8 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
         (id !== localMachine || desktop.carriedServer) &&
         (state.state === "incompatible" ||
           state.state === "not-installed" ||
-          (state.state === "connected" && rows[id]?.needsProbe))
+          (state.state === "connected" &&
+            (rows[id]?.needsProbe || rows[id]?.info?.current === null)))
       )
         run(id, "probe", () => setup.probe(id, "background"), true);
     }
@@ -244,7 +245,9 @@ export function offer(info: SetupReport, state: ServerState, name: string) {
       : info.missing
         ? `Missing tools. ${info.missing}`
         : install
-          ? "Not installed"
+          ? running
+            ? undefined
+            : "Not installed"
           : older
             ? "Older"
             : info.version && current
@@ -349,7 +352,7 @@ export function ServerSetup({
       {info?.current ? <p>Installed server {info.current}</p> : null}
       {info && !info.version ? <p>This build of the app carries no server release.</p> : null}
       {info?.current && linger === "no" ? (
-        <p>The server stops when you log out of {name}. To keep it running, turn on lingering.</p>
+        <p>The server stops when you log out of {name}.</p>
       ) : null}
       {info?.current && linger === "unknown" ? (
         <p>The server may stop when you log out of {name}.</p>
@@ -384,7 +387,7 @@ export function ServerSetup({
             ) : null}
             {info?.current && linger === "no" ? (
               <Button disabled={!!busy} onClick={() => setDialog("enableLinger")}>
-                Turn on lingering
+                Keep it running
               </Button>
             ) : null}
             <Button disabled={!!busy} onClick={() => run(id, "probe", () => setup.probe(id))}>

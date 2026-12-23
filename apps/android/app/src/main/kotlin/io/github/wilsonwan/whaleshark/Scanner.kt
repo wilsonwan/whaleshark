@@ -111,7 +111,7 @@ internal fun Scanner(start: Boolean = false, onCode: (String) -> Unit) {
         waiting = false
     }
     Action(
-        "Scan a QR code",
+        "Scan a code",
         "scan",
         look = Look.FILLED,
         icon = LineIcons.scanLine,

@@ -76,6 +76,22 @@ class ReleaseSigning(env: Map<String, String>) {
 }
 
 val signing = ReleaseSigning(System.getenv())
+
+val commit =
+    if (providers.environmentVariable("CI").isPresent) ""
+    else
+        runCatching {
+                providers
+                    .exec {
+                        commandLine("git", "rev-parse", "--short=7", "HEAD")
+                        isIgnoreExitValue = true
+                    }
+                    .standardOutput
+                    .asText
+                    .get()
+                    .trim()
+            }
+            .getOrDefault("")
 val checkReleaseSigning = tasks.register("checkReleaseSigning") { doLast { signing.validate() } }
 
 androidComponents.onVariants(androidComponents.selector().withBuildType("release")) {
@@ -104,6 +120,7 @@ android {
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionName = appVersion.name
         versionCode = appVersion.code
+        buildConfigField("String", "OWN_BUILD", if (signing.unsigned) "\"$commit\"" else "null")
     }
 
     buildTypes {

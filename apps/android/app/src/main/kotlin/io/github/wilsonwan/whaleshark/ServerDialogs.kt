@@ -286,7 +286,7 @@ internal val Step.title: String
             Step.CLEANUP -> "Cleaning up"
             Step.PREVIEW -> "Checking the previous version"
             Step.ROLLBACK -> "Rolling back"
-            Step.LINGER -> "Turning on lingering"
+            Step.LINGER -> "Setting the server to keep running"
         }
 
 @Composable

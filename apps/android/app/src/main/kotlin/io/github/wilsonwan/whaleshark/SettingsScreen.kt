@@ -75,10 +75,10 @@ internal val settingsEntries =
         ),
         SettingsEntry(
             "new-sessions",
-            "New sessions",
+            "Sessions",
             "Agents",
             LineIcons.squarePen,
-            "agent model thinking level title writer model api permission mode trust project limit reset continue snooze composer suggest next prompt prediction",
+            "new sessions agent model thinking level title writer model api permission mode trust project limit reset continue snooze composer suggest next prompt prediction",
         ),
         SettingsEntry(
             "worktrees",
@@ -217,7 +217,7 @@ private fun settingsValues(
                 else "${it.servers.count { server -> server.enabled }} of ${it.servers.size} on",
             )
         }
-        put("about", BuildConfig.VERSION_NAME)
+        put("about", shownAppVersion)
     }
 }
 

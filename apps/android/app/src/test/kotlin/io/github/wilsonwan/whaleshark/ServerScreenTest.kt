@@ -346,7 +346,7 @@ class ServerScreenTest : ShellFixture() {
             progress,
             ServerFailure("Lost channel", step = Step.INSTALL, exit = 255, unknown = true),
         )
-        text("Installing, outcome unknown (exit 255)")
+        dialog("server-error").assertTextEquals("Lost channel")
         panel.report(progress, ServerFailure("No channel", step = Step.INSTALL, launched = false))
         text("Installing, did not start")
         val lines = (1..19).joinToString("\n") { "line $it" } + "\n[U+202E]"

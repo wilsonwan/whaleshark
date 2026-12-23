@@ -87,6 +87,15 @@ class Preamble {
   }
 }
 
+function cutOff(step: Step, reason = "") {
+  const what =
+    step === "probe" || step === "rollbackPreview"
+      ? "The check was cut off before it finished."
+      : "The setup was cut off, so it may or may not be done.";
+  const next = /\bPress /.test(reason) ? "" : "Press Check again.";
+  return [what, reason, next].filter(Boolean).join(" ");
+}
+
 export class Output {
   stdout: Buffer = Buffer.alloc(0);
   stderr: Buffer = Buffer.alloc(0);
@@ -198,8 +207,7 @@ function collect(
       stopChild(child);
       if (directWindows && (child.exitCode !== null || child.signalCode !== null)) finish(null);
     }
-    const interrupted = (reason: string) =>
-      stop(`${output.step} was interrupted. The result is unknown. ${reason}`);
+    const interrupted = (reason: string) => stop(cutOff(output.step, reason));
     const abort = () => stop("Setup was cancelled.");
     function resume() {
       started = performance.now();
@@ -287,21 +295,17 @@ function collect(
         );
         const reason =
           classification === "other"
-            ? "The SSH channel closed."
+            ? "The connection closed."
             : outcome.state === "needs-person" && outcome.reason !== "host-key-changed"
               ? "SSH needs you to sign in or check the host key." +
                 (!remote.person && directWindows ? " Press Check again." : "")
               : "message" in outcome
                 ? outcome.message
                 : "";
-        return reject(
-          new SetupError(
-            `${output.step} was interrupted (exit 255). The result is unknown. ${reason}`,
-          ),
-        );
+        return reject(new SetupError(cutOff(output.step, reason)));
       }
       if (code === null || (remote && !out.done))
-        return reject(new SetupError(`${output.step} was interrupted. The result is unknown.`));
+        return reject(new SetupError(cutOff(output.step)));
       resolve({ code, output });
     }
     run.progress(output.step);

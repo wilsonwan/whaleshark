@@ -24,7 +24,7 @@ const titles = {
   install: "Install the server on",
   update: "Update the server on",
   rollback: "Roll back the server on",
-  enableLinger: "Turn on lingering on",
+  enableLinger: "Keep the server running on",
 };
 
 export function SetupDialog({
@@ -88,7 +88,7 @@ export function SetupDialog({
               disabled={action === "install" && !!hold}
               onClick={() => choose(action)}
             >
-              {action === "install" ? "Install the server" : "Turn on lingering"}
+              {action === "install" ? "Install the server" : "Keep it running"}
             </Button>
           )}
         </>

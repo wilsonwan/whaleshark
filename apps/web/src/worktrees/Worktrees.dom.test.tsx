@@ -301,7 +301,7 @@ describe("a session's worktree", () => {
     act(() =>
       source.put({ sessions: [session("a", { state: "working", worktree: { branch, state } })] }),
     );
-    expect(button("Steer").getAttribute("aria-disabled")).toBe("true");
+    expect(button("Send now").getAttribute("aria-disabled")).toBe("true");
     await user.keyboard("{Enter}{Alt>}{Enter}{/Alt}");
     expect(source.send).not.toHaveBeenCalled();
     expect(button("Stop").disabled).toBe(false);

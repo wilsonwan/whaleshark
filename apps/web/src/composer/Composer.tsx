@@ -59,7 +59,11 @@ import { readSavedSetting, useSavedSetting } from "../saved-settings/store";
 /** The text as sent: spaces and line breaks trimmed from both ends. */
 export const messageText = (text: string) => text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
 
-const sendLabels: Record<Delivery, SendLabel> = { start: "Send", steer: "Steer", queue: "Queue" };
+const sendLabels: Record<Delivery, SendLabel> = {
+  start: "Send",
+  steer: "Send now",
+  queue: "Send when done",
+};
 
 /**
   Enter sends and Shift+Enter starts a new line. While the agent runs, Enter steers the turn

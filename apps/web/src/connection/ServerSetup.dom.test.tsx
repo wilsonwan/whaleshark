@@ -10,6 +10,7 @@ import {
   type DesktopSetup,
 } from "../desktop/desktop";
 import type { InstallResult, ServerState } from "../desktop/server";
+import { appVersionLabel } from "../help";
 import { createServerSource, subscribeRetryMs } from "../sessions/server-source";
 import { deferred } from "../test/agents";
 import { fakeMachines, forgeId, localSummary, sshState, sshSummary } from "../test/machines";
@@ -87,7 +88,7 @@ test("install state and failure are shared between the notice and local settings
     true,
   );
   expect(dialog.getByText("App version")).toBeTruthy();
-  expect(dialog.getByText(app.version + " (development build)")).toBeTruthy();
+  expect(dialog.getByText(appVersionLabel(app.version))).toBeTruthy();
   expect(dialog.getByText("Server in this app")).toBeTruthy();
   expect(dialog.getByText(carriedServer.version)).toBeTruthy();
   await act(async () => result.resolve({ ok: false, message: "Failed to install" }));
@@ -592,13 +593,15 @@ test("a rollback shows its preview first and waits for an idle machine to restor
     unmount();
   }
 });
-test("only a confirmed request tries lingering", async () => {
+test("only a confirmed request sets the server to keep running", async () => {
   const { user, api } = remoteSetup({ ...older, system: { ...system, tools: [...system.tools] } });
   await screen.findByText(/server stops when you log out of Forge/);
-  await user.click(screen.getByRole("button", { name: "Turn on lingering" }));
+  await user.click(screen.getByRole("button", { name: "Keep it running" }));
   expect(api.enableLinger).not.toHaveBeenCalled();
-  const dialog = within(await screen.findByRole("dialog", { name: "Turn on lingering on Forge" }));
-  await user.click(dialog.getByRole("button", { name: "Turn on lingering" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Keep the server running on Forge" }),
+  );
+  await user.click(dialog.getByRole("button", { name: "Keep it running" }));
   expect(api.enableLinger).toHaveBeenCalledExactlyOnceWith(forgeId);
 });
 test("an unknown install is rechecked on each new connection until the probe succeeds", async () => {
@@ -634,6 +637,25 @@ test("an unknown install is rechecked on each new connection until the probe suc
   }
   expect(row.getByText("Installed server 2.0.1")).toBeTruthy();
   expect(updateServer).toHaveBeenCalledOnce();
+});
+test("a server that appears by itself is read again, and never shows as connected and not installed", async () => {
+  let installed = false;
+  const probe = vi.fn<DesktopSetup["probe"]>(async (id) => ({
+    ok: true,
+    report: id === forgeId ? { ...older, current: installed ? "1.0.0" : null } : { current: null },
+  }));
+  const missing = { state: "not-installed", reason: "missing", socket: "", machine: "" } as const;
+  const { machines, fake } = remoteSetup(older, missing as ServerState, { probe });
+  const row = within((await settings()).getByRole("group", { name: "Forge" }));
+  expect(await row.findByText("Not installed")).toBeTruthy();
+  installed = true;
+  const next = sshState(forgeId, connectedState(3, "1.0.0"));
+  await act(async () => {
+    machines.set([localSummary(), sshSummary(forgeId, "Forge", next, { activity: "idle" })]);
+    fake.setState(next);
+  });
+  expect(await row.findByText("Installed server 1.0.0")).toBeTruthy();
+  expect(row.queryByText("Not installed")).toBeNull();
 });
 test("a fresh page finds a waiting update and can cancel it", async () => {
   const result = deferred<SetupReply>();

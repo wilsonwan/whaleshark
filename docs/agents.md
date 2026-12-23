@@ -43,7 +43,7 @@ The permission mode says how much an agent may do without asking you.
 | **Full access**        | It never asks. It can do what your user can do on that computer.                   |
 
 **New sessions start in Full access.** To change that, open **Settings**, then **Sessions**, and
-choose another **Default permission mode**. On the phone, it is under **New sessions**.
+choose another **Default permission mode**.
 
 Not every agent has every mode. Pi, for example, only has Full access. If your default is missing, a
 session starts in the nearest mode the agent has. Look at the mode before you send the first message.

@@ -9,7 +9,7 @@ import { openPage, releasePage, releases } from "./links";
 import { markNotesRead } from "./notes";
 
 const failureText: Record<NotesFailure, string> = {
-  development: "This is a development build. It has no release, so it has no release notes.",
+  development: "This is your own build, not a release, so it has no release notes.",
   offline: "The release notes could not be loaded: no connection to GitHub.",
   missing: "GitHub has no release for this version.",
   unreadable: "The release notes could not be read.",

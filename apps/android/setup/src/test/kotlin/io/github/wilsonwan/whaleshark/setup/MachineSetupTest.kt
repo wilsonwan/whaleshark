@@ -167,6 +167,18 @@ class MachineSetupTest : SetupFixture() {
     }
 
     @Test
+    fun aServerThatAppearsByItselfIsReadAgain() = loopback {
+        scripts.probe = facts("none")
+        setup.probe()
+        assertTrue(setup.ready().canInstall)
+        scripts.probe = facts("1.2.3")
+        machine.start()
+        machine.state.first { it is MachineState.Connected }
+        setup.setupState.first { it is SetupState.Ready && it.facts.current != null }
+        assertEquals(listOf("probe", "probe"), scripts.calls)
+    }
+
+    @Test
     fun aServiceConnectingDuringStageNeedsAFullIdleCheck() = loopback {
         scripts.probe = facts("none")
         setup.probe()

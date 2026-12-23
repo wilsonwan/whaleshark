@@ -160,18 +160,21 @@ describe("the send and stop buttons", () => {
     const stop = vi.spyOn(source, "stop");
     await openSession();
     expect(button("Stop")).not.toBeNull();
-    expect(button("Steer")).toBeNull();
+    expect(button("Send now")).toBeNull();
     await user.type(field(), "  ");
-    expect(button("Steer")).toBeNull();
+    expect(button("Send now")).toBeNull();
     await user.type(field(), "Hi");
-    const steer = button("Steer")!;
+    const steer = button("Send now")!;
     expect(steer.compareDocumentPosition(button("Stop")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
     expect(screen.queryByText("Enter", { selector: "kbd" })).toBeNull();
     await hoverForTooltip(steer);
     const tip = screen.getByText("Enter", { selector: "kbd" });
-    expect(tip.parentElement?.textContent).toBe("SteerEnter");
+    expect(tip.parentElement?.textContent).toBe("Send nowEnter");
+    expect(screen.getByText("Alt+Enter", { selector: "kbd" }).parentElement?.textContent).toBe(
+      "Send when doneAlt+Enter",
+    );
     await user.dblClick(steer);
     expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Hi", "steer");
     expect(button("Stop")).not.toBeNull();
@@ -265,7 +268,7 @@ describe("a failed send", () => {
     const failureLine = () => screen.queryByText(busy);
     await openSession();
     await user.type(field(), "Hi");
-    expect(button("Queue")).not.toBeNull();
+    expect(button("Send when done")).not.toBeNull();
     await user.keyboard("{Enter}");
     expect(source.send).toHaveBeenLastCalledWith("a", "Hi", "queue");
     expect(field().value).toBe("");

@@ -1,5 +1,6 @@
 import { ArrowUpRight } from "lucide-react";
 import { useDesktop } from "../connection";
+import { appVersionLabel } from "../help";
 import { useCopy } from "../help/copy";
 import { openHelp } from "../help/dialogs";
 import { serverVersion, systemName, useFacts, versionText } from "../help/facts";
@@ -12,7 +13,6 @@ import { closeSettings, showSettingsPage } from "../shell/overlays";
 import { openGettingStarted } from "../start";
 import { Button } from "../ui/Button";
 import { UpdateSettings } from "../update/Updates";
-import { appVersionLabel } from "./app-version";
 import { settingNameMark } from "./reveal";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 

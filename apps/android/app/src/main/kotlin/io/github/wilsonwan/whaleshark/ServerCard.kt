@@ -41,7 +41,7 @@ internal fun ServerRow(
 ) {
     val view = panel.view()
     val name = machine.name
-    if (view.offer != null || view.checking) ServerFacts(name, view, compact = true)
+    if (view.offer != null || view.checking) ServerFacts(name, state, view, compact = true)
     ServerReport(name, view, compact = true)
     if (view.progress.canCancel || view.signIn)
         WaitingActions(machine, panel, view, dialogs, row = true)
@@ -55,7 +55,7 @@ internal fun ServerCard(machine: Machine, panel: ServerPanel, dialogs: ServerDia
     val offer = view.offer
     Column(Modifier.fillMaxWidth().testTag("server-card").padding(vertical = 8.dp)) {
         Text("Server", style = MaterialTheme.typography.titleMedium)
-        ServerFacts(name, view, compact = false)
+        ServerFacts(name, machine.state(), view, compact = false)
         ServerReport(name, view)
         if (view.progress.canCancel || view.signIn) WaitingActions(machine, panel, view, dialogs)
         else OfferButton(machine, panel, view, dialogs)
@@ -82,11 +82,9 @@ internal fun ServerCard(machine: Machine, panel: ServerPanel, dialogs: ServerDia
         if (facts.current != null)
             when (facts.linger) {
                 "no" -> {
-                    Text(
-                        "The server stops when you log out of $name. To keep it running, turn on lingering."
-                    )
+                    Text("The server stops when you log out of $name.")
                     var sent by remember(panel, view) { mutableStateOf(false) }
-                    Action("Turn on lingering", "server-linger", enabled = !view.busy && !sent) {
+                    Action("Keep it running", "server-linger", enabled = !view.busy && !sent) {
                         if (!sent) sent = panel.sendIfCurrent(ServerCommand.LINGER, view)
                     }
                 }
@@ -96,13 +94,14 @@ internal fun ServerCard(machine: Machine, panel: ServerPanel, dialogs: ServerDia
 }
 
 @Composable
-private fun ServerFacts(name: String, view: ServerView, compact: Boolean) {
+private fun ServerFacts(name: String, state: MachineState?, view: ServerView, compact: Boolean) {
     if (view.checking) Text("Checking $name…")
     if (view.release == null) Text("This build of the app carries no server release.")
     val offer = view.offer ?: return
     val facts = offer.facts
     when (offer.status) {
-        ServerStatus.NOT_INSTALLED -> Text("Whaleshark is not installed on $name.")
+        ServerStatus.NOT_INSTALLED ->
+            if (state !is MachineState.Connected) Text("Whaleshark is not installed on $name.")
         ServerStatus.OLDER ->
             Text(view.release?.let { "Older · This app carries server $it." } ?: "Older")
         ServerStatus.CURRENT,
@@ -233,7 +232,7 @@ internal fun ServerReport(
                 ?: when (progress.action) {
                     Operation.PREVIEW -> "Checking the previous version"
                     Operation.ROLLBACK -> "Rolling back"
-                    Operation.LINGER -> "Turning on lingering"
+                    Operation.LINGER -> "Setting the server to keep running"
                     else -> "Preparing setup…"
                 }
         )
@@ -242,7 +241,7 @@ internal fun ServerReport(
         is Outcome.RolledBack -> Text(result.change.message)
         is Outcome.UnexpectedRollback ->
             Text(result.message, color = MaterialTheme.colorScheme.error)
-        Outcome.Enabled -> Text("Lingering is on.")
+        Outcome.Enabled -> Text("The server now keeps running when you log out.")
         Outcome.Cancelled -> Text("Setup cancelled.")
         else -> Unit
     }
@@ -267,15 +266,16 @@ internal fun ServerReport(
 @Composable
 private fun FailureBlock(failure: ServerFailure, compact: Boolean, tag: String) {
     failure.reason?.let { ConnectionStatus(MachineState.NeedsPerson(it)) }
-    failure.step?.let {
-        val status =
-            when {
-                failure.unknown -> "outcome unknown"
-                !failure.launched -> "did not start"
-                else -> "failed"
-            }
-        Text("${it.title}, $status" + (failure.exit?.let { code -> " (exit $code)" } ?: ""))
-    }
+    failure.step
+        ?.takeUnless { failure.unknown }
+        ?.let {
+            val status =
+                when {
+                    !failure.launched -> "did not start"
+                    else -> "failed"
+                }
+            Text("${it.title}, $status" + (failure.exit?.let { code -> " (exit $code)" } ?: ""))
+        }
     Text(
         failure.message,
         if (compact) Modifier
