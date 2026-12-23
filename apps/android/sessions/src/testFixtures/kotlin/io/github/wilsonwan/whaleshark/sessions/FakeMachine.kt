@@ -14,6 +14,7 @@ import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.PREAMBLE
 import io.github.wilsonwan.whaleshark.protocol.ParsedMessage
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.Reply
 import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import io.github.wilsonwan.whaleshark.protocol.Request
@@ -519,13 +520,24 @@ class FakeMachine(
     private fun itemBytes(item: JsonObject) = item.toString().encodeToByteArray().size + 1
 
     var nextPageRead: String? = null
-    private val documents = mutableMapOf<Pair<String, String>, String>()
+    /** The title and the text of each version that is kept, by its number. */
+    private val versions = mutableMapOf<Pair<String, String>, Map<Long, Pair<String, String>>>()
+    private val newest = mutableMapOf<Pair<String, String>, Long>()
+
+    /** Names no versions, as a server that keeps only the newest. */
+    var keepsVersions = true
 
     suspend fun showPage(session: String, id: String, title: String, html: String?) {
         val old = items(session).values.find { it["page"] == JsonPrimitive(id) }
         val next = seq(session) + 1
         val key = session to id
-        if (html == null) documents.remove(key) else documents[key] = html
+        if (html == null) versions.remove(key)
+        else {
+            val number = (newest[key] ?: 0) + 1
+            newest[key] = number
+            val kept = versions[key].orEmpty() + (number to (title to html))
+            versions[key] = kept.filterKeys { it > number - ProtocolLimits.MAX_PAGE_VERSIONS }
+        }
         publish(
             session,
             buildJsonObject {
@@ -538,8 +550,15 @@ class FakeMachine(
                 put("title", title)
                 put("size", html?.encodeToByteArray()?.size ?: old?.number("size")?.toInt() ?: 0)
                 put("removed", html == null)
+                putVersions(key)
             },
         )
+    }
+
+    private fun JsonObjectBuilder.putVersions(page: Pair<String, String>) {
+        if (!keepsVersions) return
+        put("version", newest[page] ?: 1)
+        put("versions", versions[page]?.size ?: 1)
     }
 
     private fun records(session: String) =
@@ -555,6 +574,7 @@ class FakeMachine(
                     put("removed", it.getValue("removed"))
                     put("createdAt", it.number("time"))
                     put("updatedAt", it.number("rev"))
+                    putVersions(session to it.string("page"))
                 }
             }
 
@@ -1071,10 +1091,25 @@ class FakeMachine(
                 val record =
                     records(id).find { it.string("id") == key } ?: return refused("not_found")
                 if (record.getValue("removed").jsonPrimitive.boolean) return refused("page_removed")
+                val kept = versions.getValue(id to key)
+                val version = params["version"]?.jsonPrimitive?.long ?: kept.keys.last()
+                val (title, html) = kept[version] ?: return refused("not_found")
                 return ok(
                     buildJsonObject {
-                        put("page", record)
-                        put("html", documents.getValue(id to key))
+                        put("page", JsonObject(record + ("title" to JsonPrimitive(title))))
+                        put("html", html)
+                    }
+                )
+            }
+            "pages.restore" -> {
+                val key = params.string("page")
+                val (title, html) =
+                    versions[id to key]?.get(params.number("version"))
+                        ?: return refused("not_found")
+                showPage(id, key, title, html)
+                return ok(
+                    buildJsonObject {
+                        put("page", records(id).single { it.string("id") == key })
                     }
                 )
             }

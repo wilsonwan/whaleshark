@@ -46,7 +46,17 @@ internal enum class VisualState {
 /** A page of the agent. It is the same running page wherever it shows. */
 @Stable
 internal class Visual(val id: String, title: String) {
+    /** Of the version that shows. */
     var title by mutableStateOf(title)
+    var newestTitle = title
+    /** The number of the newest version. */
+    var version by mutableStateOf<Long?>(null)
+    var versions by mutableIntStateOf(1)
+    /** The version that shows, when it is not the newest. */
+    var earlier by mutableStateOf<Long?>(null)
+    /** Why the server did not go back to a version. */
+    var problem by mutableStateOf<String?>(null)
+    var goingBack: Job? = null
     var state by mutableStateOf(VisualState.IDLE)
     var frame by mutableStateOf<PageFrame?>(null)
     /** The height in the reply, which it keeps while the page does not run. */
@@ -57,7 +67,7 @@ internal class Visual(val id: String, title: String) {
     /** Whether it has a new place and is not drawn there yet. */
     var moving by mutableStateOf(false)
     /** Where it is in the window, while the conversation shows it. */
-    var place: Rect? = null
+    var bounds: Rect? = null
     var revision = -1L
     var read: Job? = null
     /** The moment that nothing has answered since. */
@@ -68,6 +78,29 @@ internal class Visual(val id: String, title: String) {
 
     val live
         get() = state == VisualState.LOADING || state == VisualState.SHOWN
+
+    private val oldest
+        get() = (version ?: 1) - versions + 1
+
+    /** The place of the version that shows among those that are kept, from 1. */
+    val place
+        get() = ((earlier ?: version ?: 1) - oldest + 1).toInt()
+
+    /**
+     * Takes what is known of the page now. An earlier version that shows stays, or gives way to the
+     * oldest that is still kept. Tells whether what shows is the same as before.
+     */
+    fun take(title: String, version: Long?, versions: Int?, removed: Boolean): Boolean {
+        val newest = this.version
+        val shown = earlier
+        newestTitle = title
+        this.version = version
+        this.versions = versions ?: 1
+        if (shown != null) earlier = maxOf(shown, oldest).takeIf { !removed && it < (version ?: 1) }
+        if (earlier == null) this.title = title
+        return if (earlier != null) earlier == shown
+        else shown == null && newest != null && newest == version
+    }
 }
 
 internal class FullVisual(val visual: Visual) {
@@ -98,6 +131,7 @@ internal class Visuals(private val machine: MachineSessions, val store: Timeline
             Visual(id, title).also { visual ->
                 store.snapshot.value.pages[id]?.let {
                     visual.revision = it.rev
+                    it.content.run { visual.take(this.title, version, versions, removed) }
                     if (it.content.removed) visual.state = VisualState.REMOVED
                 }
             }
@@ -204,22 +238,63 @@ internal class Visuals(private val machine: MachineSessions, val store: Timeline
         if (connection == null || !current(connection)) return settle(visual, VisualState.OFFLINE)
         settle(visual, VisualState.LOADING)
         visual.read = scope.launch {
-            val result = machine.actions.page(connection, store.session, visual.id)
+            val result = machine.actions.page(connection, store.session, visual.id, visual.earlier)
             if (!isActive || !current(connection)) return@launch
             when (result) {
                 is Failure ->
-                    visual.state =
-                        when (result.code) {
-                            ErrorCodes.UNKNOWN_METHOD -> VisualState.OLD_SERVER
-                            ErrorCodes.PAGE_REMOVED -> VisualState.REMOVED
-                            else -> VisualState.FAILED
-                        }
-                is Success -> show(visual, connection, result.value)
+                    if (visual.earlier != null && result.code == ErrorCodes.NOT_FOUND)
+                        show(visual, null)
+                    else
+                        visual.state =
+                            when (result.code) {
+                                ErrorCodes.UNKNOWN_METHOD -> VisualState.OLD_SERVER
+                                ErrorCodes.PAGE_REMOVED -> VisualState.REMOVED
+                                else -> VisualState.FAILED
+                            }
+                is Success -> start(visual, connection, result.value)
             }
         }
     }
 
-    private suspend fun show(visual: Visual, connection: Connected, page: PageRead) {
+    /** Shows an earlier version, or the newest for null. */
+    private fun show(visual: Visual, earlier: Long?) {
+        visual.earlier = earlier
+        visual.problem = null
+        if (earlier == null) visual.title = visual.newestTitle
+        load(visual)
+    }
+
+    /** Shows the version before the one that shows for -1, and the one after it for 1. */
+    fun step(visual: Visual, by: Int) {
+        val newest = visual.version ?: return
+        if (visual.place + by !in 1..visual.versions) return
+        show(visual, ((visual.earlier ?: newest) + by).takeIf { it != newest })
+    }
+
+    /** Makes the earlier version that shows the newest. Its page keeps running. */
+    fun goBack(visual: Visual) {
+        val earlier = visual.earlier ?: return
+        val connection = machine.connection ?: return
+        if (visual.goingBack?.isActive == true || !current(connection)) return
+        visual.problem = null
+        visual.goingBack = scope.launch {
+            val result = machine.actions.goBack(connection, store.session, visual.id, earlier)
+            if (!isActive || !current(connection)) return@launch
+            when (result) {
+                is Failure -> visual.problem = result.message
+                is Success -> {
+                    val page = result.value
+                    if ((page.version ?: 0) < (visual.version ?: 0)) return@launch
+                    visual.version = page.version
+                    visual.versions = page.versions ?: 1
+                    visual.newestTitle = page.title
+                    if (visual.earlier == earlier) visual.earlier = null
+                }
+            }
+        }
+    }
+
+    private suspend fun start(visual: Visual, connection: Connected, page: PageRead) {
         if (page.page.id != visual.id || page.page.removed) {
             visual.state =
                 if (page.page.id != visual.id) VisualState.FAILED else VisualState.REMOVED
@@ -302,7 +377,8 @@ internal class Visuals(private val machine: MachineSessions, val store: Timeline
             val item = store.snapshot.value.pages[visual.id] ?: continue
             if (item.rev <= visual.revision) continue
             visual.revision = item.rev
-            visual.title = item.content.title
+            val same = item.content.run { visual.take(title, version, versions, removed) }
+            if (same && visual.live && !item.content.removed) continue
             settle(visual, if (item.content.removed) VisualState.REMOVED else VisualState.IDLE)
         }
         rankSoon()
@@ -324,7 +400,8 @@ internal class Visuals(private val machine: MachineSessions, val store: Timeline
     fun open(page: PageRecord) {
         val visual = hold(page.id, page.title)
         if (visual.state == VisualState.REMOVED) reset(visual)
-        visual.title = page.title
+        val same = visual.take(page.title, page.version, page.versions, page.removed)
+        if (!same && page.version != null && visual.live) reset(visual)
         open(visual)
     }
 

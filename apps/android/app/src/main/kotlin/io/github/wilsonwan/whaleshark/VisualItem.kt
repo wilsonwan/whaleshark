@@ -45,6 +45,7 @@ import kotlin.math.roundToInt
 
 private const val ARRIVAL = 240
 private const val SWAP = 120
+private val barWithSteps = 310.dp
 private val fadeHeight = 104.dp
 
 internal fun visualName(title: String) = "Visual: ${revealHidden(title).text}"
@@ -59,7 +60,7 @@ internal fun VisualItem(page: ItemContent.Page, visuals: Visuals?, keep: (Float)
     val removed = if (visual == null) page.removed else visual.state == VisualState.REMOVED
     Column(
         Modifier.fillMaxWidth().testTag("visual-${page.page}").semantics {
-            contentDescription = visualName(page.title)
+            contentDescription = visualName(visual?.title ?: page.title)
             isTraversalGroup = true
         }
     ) {
@@ -68,16 +69,20 @@ internal fun VisualItem(page: ItemContent.Page, visuals: Visuals?, keep: (Float)
             DisposableEffect(visual) {
                 visuals.near(visual, true)
                 onDispose {
-                    visual.place = null
+                    visual.bounds = null
                     visuals.near(visual, false)
                 }
             }
             val notice = visuals.notice(visual)
             if (notice != null) VisualNotice(notice) { visuals.load(visual) }
             else ReplyFrame(visuals, visual, keep)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                VisualTitle(visual.title, Modifier.weight(1f))
-                val muted = MaterialTheme.colorScheme.onSurfaceVariant
+            val muted = MaterialTheme.colorScheme.onSurfaceVariant
+            VisualBar(
+                visuals,
+                visual,
+                muted,
+                title = { VisualTitle(visual.title, Modifier.weight(1f)) },
+            ) {
                 IconAction(
                     LineIcons.maximize2,
                     "Full screen",
@@ -88,8 +93,82 @@ internal fun VisualItem(page: ItemContent.Page, visuals: Visuals?, keep: (Float)
                 }
                 VisualMenu(visuals, visual, muted)
             }
+            VisualProblem(visual)
         }
     }
+}
+
+/** The steps between versions go below the title when they would leave it no room. */
+@Composable
+internal fun VisualBar(
+    visuals: Visuals,
+    visual: Visual,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    gap: Dp = 0.dp,
+    title: @Composable RowScope.() -> Unit,
+    actions: @Composable RowScope.() -> Unit,
+) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val beside = maxWidth >= barWithSteps * LocalDensity.current.fontScale
+        Column(horizontalAlignment = Alignment.End) {
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(gap), Alignment.CenterVertically) {
+                title()
+                if (beside) VisualVersions(visuals, visual, tint)
+                actions()
+            }
+            if (!beside) VisualVersions(visuals, visual, tint)
+        }
+    }
+}
+
+/** Steps through the versions of a visual that has more than one. */
+@Composable
+private fun VisualVersions(visuals: Visuals, visual: Visual, tint: Color) {
+    if (visual.versions < 2 || visual.state == VisualState.REMOVED) return
+    val connected = visuals.connection() != null
+    val place = visual.place
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconAction(
+            LineIcons.chevronLeft,
+            "Earlier version",
+            "visual-earlier-${visual.id}",
+            enabled = connected && place > 1,
+            tint = tint,
+        ) {
+            visuals.step(visual, -1)
+        }
+        Text(
+            "$place of ${visual.versions}",
+            Modifier.testTag("visual-versions-${visual.id}").semantics {
+                liveRegion = LiveRegionMode.Polite
+            },
+            color = tint,
+            softWrap = false,
+            style = quietText.copy(fontFeatureSettings = "tnum"),
+        )
+        IconAction(
+            LineIcons.chevronRight,
+            "Later version",
+            "visual-later-${visual.id}",
+            enabled = connected && place < visual.versions,
+            tint = tint,
+        ) {
+            visuals.step(visual, 1)
+        }
+    }
+}
+
+@Composable
+internal fun VisualProblem(visual: Visual, modifier: Modifier = Modifier) {
+    val problem = visual.problem ?: return
+    Text(
+        remember(problem) { revealHidden("Could not go back to this one. $problem") },
+        modifier.testTag("visual-problem").semantics { liveRegion = LiveRegionMode.Polite },
+        color = MaterialTheme.colorScheme.error,
+        inlineContent = marks,
+        style = quietText,
+    )
 }
 
 @Composable
@@ -135,7 +214,7 @@ private fun ReplyFrame(visuals: Visuals, visual: Visual, keep: (Float) -> Unit) 
         Modifier.fillMaxWidth()
             .height(height.value)
             .clipToBounds()
-            .onGloballyPositioned { visual.place = it.boundsInWindow() }
+            .onGloballyPositioned { visual.bounds = it.boundsInWindow() }
             .testTag("visual-frame-${visual.id}")
     ) {
         LiveFrame(
@@ -324,6 +403,16 @@ internal fun VisualMenu(
         }
         RoundMenu(open, { open = false }) {
             if (!listing || connection == null) {
+                if (visual.earlier != null)
+                    MenuItem(
+                        "Go back to this one",
+                        LineIcons.history,
+                        "visual-go-back",
+                        enabled = connection != null,
+                    ) {
+                        open = false
+                        visuals.goBack(visual)
+                    }
                 MenuItem(
                     "Reload",
                     LineIcons.refreshCw,
