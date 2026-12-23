@@ -1,6 +1,15 @@
-import { splitId, type Base, type SessionSource } from "../sessions";
+import { splitId, type Base, type MachineSettings, type SessionSource } from "../sessions";
 import { draftFor, lastNewSession, newSessionKey } from "../composer/drafts";
 import type { PermissionMode } from "../permissions";
+import {
+  agentDefault,
+  modeDefault,
+  readKept,
+  stillChosen,
+  writeKept,
+  type KeptChoices,
+  type PickedModel,
+} from "./kept-choices";
 import { useSyncExternalStore } from "react";
 
 export { newSessionKey };
@@ -16,44 +25,35 @@ export interface WorktreeChoice {
 
 export interface NewSessionMemory {
   machine: string | null;
-  picked?: { agent: string; mode: PermissionMode };
-  pickedModel?: {
-    fast?: boolean;
-    agent: string;
-    model: string | null;
-    level: string | null;
-    /** The model's name where it was picked. */
-    name?: string;
-  };
-  /** The picked model came along from another connection, which may not offer it. */
-  carried?: boolean;
-  /** The picked mode came along from another connection, whose agent may not offer it. */
-  carriedMode?: boolean;
+  /** What was last chosen on this computer for a new session there. */
+  kept: KeptChoices;
+  /** What came along with the message from another connection, which may not offer it here. */
+  carried: { model?: PickedModel; mode?: PermissionMode };
+  /** What was chosen for the message being written, which goes along to another connection. */
+  prepared: { model?: boolean; mode?: boolean };
   choice?: WorktreeChoice;
   creating: boolean;
   draft: string;
   /** The project last chosen, or of the session last opened. */
   project: string | null;
-  agent: string | null;
-  /** Whether the agent or model was picked for the session being prepared, not for an earlier one. */
-  prepared: boolean;
   starting: boolean;
 }
 
 const empty: NewSessionMemory = {
   machine: null,
-  picked: undefined,
-  pickedModel: undefined,
+  kept: {},
+  carried: {},
+  prepared: {},
   choice: undefined,
   creating: false,
   draft: "",
   project: null,
-  agent: null,
-  prepared: false,
   starting: false,
 };
 
-let memory = empty;
+const freshFor = (machine: string): NewSessionMemory => ({ ...empty, kept: readKept(machine) });
+
+let memory = freshFor("local");
 let returned = false;
 const saved = new Map<string, NewSessionMemory>();
 
@@ -67,7 +67,11 @@ export function returnToWritten(machines: readonly string[]) {
   returned = true;
   if (memory.machine !== null || memory.project !== null) return;
   const last = lastNewSession(new Set(machines));
-  if (last) remember(last.project ? { project: last.project } : { machine: last.machine });
+  if (last)
+    remember({
+      ...(last.project ? { project: last.project } : { machine: last.machine }),
+      kept: readKept(last.machine),
+    });
 }
 
 export function useNewMachine() {
@@ -75,7 +79,7 @@ export function useNewMachine() {
 }
 
 export function memoryFor(machine: string) {
-  return machine === newMachine() ? memory : (saved.get(machine) ?? empty);
+  return machine === newMachine() ? memory : (saved.get(machine) ?? freshFor(machine));
 }
 
 export function selectTarget(machine: string, project?: string, explicit = true) {
@@ -87,17 +91,14 @@ export function selectTarget(machine: string, project?: string, explicit = true)
   }
   saved.delete(machine);
   const moved = explicit && previous !== machine;
-  const carryModel = moved && memory.prepared && memory.pickedModel;
-  const carryMode = moved && memory.picked;
+  const { model, mode } = pickedIn(memory);
+  const along = {
+    ...((memory.prepared.model || memory.carried.model) && { model }),
+    ...((memory.prepared.mode || memory.carried.mode) && { mode }),
+  };
   remember({
     ...next,
-    ...(carryModel && {
-      agent: memory.agent,
-      pickedModel: memory.pickedModel,
-      prepared: true,
-      carried: true,
-    }),
-    ...(carryMode && { picked: memory.picked, carriedMode: true }),
+    ...(moved && { carried: { ...next.carried, ...along } }),
     machine: explicit ? machine : null,
     ...(project && { project, choice: next.choice?.project === project ? next.choice : undefined }),
   });
@@ -118,12 +119,52 @@ export function visitedProject(source: SessionSource, project: string) {
 
 export function forgetTarget(id: string, removed: boolean) {
   saved.delete(id);
+  if (removed) writeKept(id, {});
   if (id !== newMachine()) return;
   if (removed && id !== "local") {
     const local = saved.get("local");
     saved.delete("local");
-    remember(local ?? empty);
-  } else remember({ ...empty, machine: id });
+    remember(local ?? freshFor("local"));
+  } else remember({ ...freshFor(id), machine: id });
+}
+
+/** What counts as chosen for a new session on a computer: what came along, then what was kept. */
+export function pickedIn({ carried, kept }: Pick<NewSessionMemory, "carried" | "kept">) {
+  return { model: carried.model ?? kept.model?.pick, mode: carried.mode ?? kept.mode?.pick };
+}
+
+export function pickModel(pick: PickedModel, settings: MachineSettings | null | undefined) {
+  const kept = { ...memory.kept, model: { pick, over: agentDefault(settings, pick.agent) } };
+  writeKept(newMachine(), kept);
+  remember({
+    kept,
+    carried: { ...memory.carried, model: undefined },
+    prepared: { ...memory.prepared, model: true },
+  });
+}
+
+export function pickMode(pick: PermissionMode, settings: MachineSettings | null | undefined) {
+  const kept = { ...memory.kept, mode: { pick, over: modeDefault(settings) } };
+  writeKept(newMachine(), kept);
+  remember({
+    kept,
+    carried: { ...memory.carried, mode: undefined },
+    prepared: { ...memory.prepared, mode: true },
+  });
+}
+
+/** Lets the defaults of a computer count again once they are no longer those chosen over. */
+export function followDefaults(machine: string, settings: MachineSettings) {
+  const { kept, prepared } = memoryFor(machine);
+  const next = stillChosen(kept, settings);
+  if (next === kept) return;
+  writeKept(machine, next);
+  const change = {
+    kept: next,
+    prepared: { model: prepared.model && !!next.model, mode: prepared.mode && !!next.mode },
+  };
+  if (machine === newMachine()) remember(change);
+  else if (saved.has(machine)) saved.set(machine, { ...memoryFor(machine), ...change });
 }
 const listeners = new Set<() => void>();
 
@@ -156,5 +197,5 @@ export function useMemory(): NewSessionMemory {
 export function resetNewSession() {
   saved.clear();
   returned = false;
-  remember(empty);
+  remember(freshFor("local"));
 }

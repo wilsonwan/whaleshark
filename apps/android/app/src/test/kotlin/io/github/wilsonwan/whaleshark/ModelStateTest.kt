@@ -652,7 +652,7 @@ class ModelStateTest {
     }
 
     @Test
-    fun agentChangesAndNewVisitsResetChoicesAndDefaultDoesNotNeedAList() = runTest {
+    fun anAgentChangeResetsTheModelAVisitKeepsItAndDefaultDoesNotNeedAList() = runTest {
         open()
         openForm()
         choose(ModelChoice("a", "low"))
@@ -670,8 +670,10 @@ class ModelStateTest {
         val held = fake.hold("agents.models")
         openForm()
         form.edit("first")
-        assertEquals(ModelChoice(), choices.choice)
+        assertEquals(ModelChoice("a", "high"), choices.choice)
         assertNull(owner.models.offered(connection, "fake"))
+        form.chooseModelOf("fake", null)
+        assertEquals(ModelChoice(), choices.choice)
         form.start(connection, choices)
         testScheduler.runCurrent()
         assertEquals(

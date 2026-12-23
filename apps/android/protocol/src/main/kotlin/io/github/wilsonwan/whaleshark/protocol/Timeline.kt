@@ -65,6 +65,8 @@ sealed interface ItemContent {
         val outcome: TurnOutcome,
         val error: String?,
         val signedOut: SignedOut? = null,
+        /** Whether it failed because its project is not trusted. */
+        val untrusted: Boolean = false,
     ) : ItemContent
 
     /**
@@ -330,6 +332,10 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                     if (outcome != TurnOutcome.FAILED) invalid(path, "expected a failed turn end")
                     ItemContent.SignedOut(f.fields("signedOut").orNull("words", ::readString))
                 },
+                f.optional("untrusted") { _, path ->
+                    if (outcome != TurnOutcome.FAILED) invalid(path, "expected a failed turn end")
+                    f.boolean("untrusted")
+                } ?: false,
             )
         }
         "request" -> readRequestItem(f)

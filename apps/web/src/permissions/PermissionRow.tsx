@@ -7,7 +7,8 @@ const enforcedByApp = "Whaleshark enforces this mode, not the agent.";
 
 export interface PermissionRowProps {
   agent: Agent;
-  mode: string;
+  /** Null until one is chosen. */
+  mode: string | null;
   /** The mode a switch that still runs goes to. */
   next?: PermissionMode;
   disabled: boolean;
@@ -37,13 +38,17 @@ export function PermissionRow({
       <div className="flex min-w-0 flex-col">
         <span className="font-medium">Permissions</span>
         <span aria-live="polite" data-permission-mode="" className="truncate text-muted">
-          {next ? `Changing to ${modeName(next)}…` : modeName(mode)}
+          {next
+            ? `Changing to ${modeName(next)}…`
+            : mode === null
+              ? "Not chosen yet"
+              : modeName(mode)}
         </span>
       </div>
       {!fixed && (
         <SegmentedControl
           aria-label="Permission mode"
-          value={mode}
+          value={mode ?? ""}
           disabled={disabled}
           onValueChange={(chosen) => onChoose?.(chosen as PermissionMode)}
           options={offered.map(({ mode, enforcedBy }) => {

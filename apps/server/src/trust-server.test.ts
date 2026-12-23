@@ -1,9 +1,8 @@
-import type { ProjectTrust } from "@whaleshark/protocol";
+import { trustWhyText, type ProjectTrust } from "@whaleshark/protocol";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { settingsText } from "./fake-scripts.ts";
-import { trustWhyText } from "./sessions.ts";
 import {
   agentPids,
   connect,

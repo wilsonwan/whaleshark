@@ -19,7 +19,7 @@ async function show(found: object, end = "e") {
   render(
     <SourceProvider source={source}>
       <SessionAgentProvider value={{ id: "pi", name: "Pi" }}>
-        <SendAgainProvider value={{ end, send }}>
+        <SendAgainProvider value={{ end, project: "p", send }}>
           <SignedOutEnd id="e" error={error} words={words} />
         </SendAgainProvider>
       </SessionAgentProvider>

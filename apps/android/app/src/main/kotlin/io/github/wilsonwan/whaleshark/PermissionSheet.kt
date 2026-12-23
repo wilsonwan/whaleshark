@@ -25,9 +25,8 @@ internal fun PermissionSheet(choices: AgentChoices, close: () -> Unit) =
     }
 
 internal fun AgentChoices.permissions(open: () -> Unit): Permissions? =
-    mode
-        ?.takeIf { offers.isNotEmpty() }
-        ?.let { Permissions(it, !modeBusy && connection != null, open) }
+    if (offers.isEmpty() || mode == null && !modeMissing) null
+    else Permissions(mode, !modeBusy && connection != null, open)
 
 /** The modes to choose from. A choice goes [back] first. */
 @Composable
@@ -67,12 +66,12 @@ internal fun ColumnScope.PermissionOptions(choices: AgentChoices, back: () -> Un
 
 /** Full access is amber, whatever [tint] the others have. */
 @Composable
-internal fun ModeIcon(mode: String, tint: Color? = null) {
+internal fun ModeIcon(mode: String?, tint: Color? = null) {
     Icon(
         mode.modeIcon(),
         contentDescription = null,
         Modifier.size(24.dp),
-        tint = modeColor(mode) ?: tint ?: MaterialTheme.colorScheme.onSurfaceVariant,
+        tint = mode?.let { modeColor(it) } ?: tint ?: MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 
@@ -80,7 +79,9 @@ internal fun ModeIcon(mode: String, tint: Color? = null) {
 internal fun modeColor(mode: String) =
     LocalWhalesharkColors.current[ColorTokens.statusApprBadgeFg].takeIf { mode == "full-access" }
 
-internal fun String.modeIcon() =
+internal const val MODE_MISSING = "Not chosen yet"
+
+internal fun String?.modeIcon() =
     when (this) {
         "ask" -> LineIcons.shieldQuestion
         "accept-edits" -> LineIcons.shieldCheck

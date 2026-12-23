@@ -649,7 +649,6 @@ new-session/memory.ts <- projects/CloneForm.tsx
 new-session/memory.ts <- projects/Clones.dom.test.tsx
 new-session/memory.ts <- schedules/Editor.tsx
 new-session/memory.ts <- schedules/Schedules.dom.test.tsx
-new-session/memory.ts <- settings/NewSessionAgent.tsx
 new-session/memory.ts <- shell/SessionView.tsx
 new-session/memory.ts <- start/GettingStarted.tsx
 new-session/memory.ts <- test/app.tsx

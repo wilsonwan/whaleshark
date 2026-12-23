@@ -17,7 +17,7 @@ import { id, run, sample, setup, summary } from "./fixtures";
 import { when } from "./Runs";
 import { outcomes } from "./results";
 import { oldScriptAdvice, updateAdvice } from "./source";
-import { getMemory } from "../new-session/memory";
+import { getMemory, pickedIn } from "../new-session/memory";
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const rowOf = (name = sample.name) => button(new RegExp(`^${name}, `));
@@ -190,7 +190,8 @@ test("an agent that cannot make automations is named, and one that can takes its
   expect(disabled()).toBe(true);
   await user.click(button("Use Oak"));
   expect(screen.queryByText("Pine cannot make automations.")).toBeNull();
-  expect(getMemory().agent).toBe("b");
+  expect(pickedIn(getMemory()).model?.agent).toBe("b");
+  expect(getMemory().kept).toEqual({});
   expect(disabled()).toBe(false);
   act(() => showView({ kind: "new" }));
   expect(screen.queryByRole("button", { name: "Use Oak" })).toBeNull();

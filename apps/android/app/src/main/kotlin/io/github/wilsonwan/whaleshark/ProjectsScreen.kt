@@ -39,10 +39,10 @@ internal fun String.marked() = buildString {
     }
 }
 
-private val ProjectTrust.words
+internal val ProjectTrust.words
     get() =
         when (this) {
-            ProjectTrust.ASK -> "Ask first"
+            ProjectTrust.ASK -> "Asks about trust"
             ProjectTrust.TRUSTED -> "Trusted"
             ProjectTrust.UNTRUSTED -> "Not trusted"
         }

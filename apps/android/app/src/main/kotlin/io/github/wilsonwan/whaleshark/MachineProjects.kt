@@ -276,6 +276,7 @@ internal class MachineProjects(private val machine: MachineSessions) {
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val result = machine.actions.changeProject(connection, addProject(path), ::eligible)
+                if (result is SessionResult.Success) machine.newSession.startIn(result.value.id)
                 if (view !== browser) return@launch
                 if (result is SessionResult.Failure && result.replyLost) {
                     view.refused(path, result)

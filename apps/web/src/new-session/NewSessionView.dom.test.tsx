@@ -250,18 +250,73 @@ describe("the permission mode picker", () => {
     ]);
   });
 
-  test("starts again by the rule when the agent changes, and keeps a choice while it does not", async () => {
+  test("keeps the choice when the agent changes, and goes to the nearest stricter mode for one that lacks it", async () => {
     const { user } = start({
       settings: withDefault("auto"),
       agents: [agent("a"), agent("b", "ready", null, nearlyAll)],
     });
     await listed();
-    await chooseMode(user, "Ask for everything");
-    expect(shownMode()).toBe("Ask for everything");
     await chooseAgent(user, "Agent b");
     expect(shownMode()).toBe("Accept edits");
     await chooseAgent(user, "Agent a");
     expect(shownMode()).toBe("Auto");
+    await chooseMode(user, "Ask for everything");
+    await chooseAgent(user, "Agent b");
+    expect(shownMode()).toBe("Ask for everything");
+  });
+
+  test("an agent with only looser modes waits for a choice, and Send says why", async () => {
+    const { user } = start({
+      settings: withDefault("ask"),
+      agents: [agent("a", "ready", null, [{ mode: "full-access", enforcedBy: "app" }])],
+    });
+    await listed();
+    await user.type(field(), "Hello");
+    const why = "Agent a does not offer Ask for everything. Choose a permission level to start.";
+    expect(screen.getByText(why)).toBeTruthy();
+    expect(send().getAttribute("aria-disabled")).toBe("true");
+    expect(send().getAttribute("aria-description")).toBe(why);
+    await chooseMode(user, "Full access");
+    expect(screen.queryByText(why)).toBeNull();
+    expect(send().getAttribute("aria-disabled")).toBeNull();
+  });
+});
+
+describe("what was chosen last", () => {
+  const again = {
+    settings: {
+      defaultPermissionMode: "full-access",
+      defaultProjectTrust: "ask" as const,
+      newSessionAgent: null,
+    },
+  };
+
+  test("holds after sending and after the app starts again, until its default changes", async () => {
+    const first = start(again);
+    await listed();
+    await chooseAgent(first.user, "Agent b");
+    await chooseMode(first.user, "Auto");
+    await first.user.type(field(), "Hello");
+    await first.user.click(send());
+    await waitFor(() => expect(sessionView()).toBeTruthy());
+    await show({ kind: "new" });
+    await waitFor(() => expect(pickerName()).toContain("Agent b"));
+    await openModes(first.user);
+    expect(shownMode()).toBe("Auto");
+    first.unmount();
+
+    const second = start(again);
+    await waitFor(() => expect(pickerName()).toContain("Agent b"));
+    await openModes(second.user);
+    expect(shownMode()).toBe("Auto");
+    await act(() => second.source.updateSettings({ defaultPermissionMode: "accept-edits" }));
+    expect(shownMode()).toBe("Accept edits");
+    expect(pickerName()).toContain("Agent b");
+    await act(() => second.source.updateSettings({ defaultPermissionMode: "full-access" }));
+    expect(shownMode()).toBe("Full access");
+    const preset = { agent: "a", model: null, thinkingLevel: null, fast: false };
+    await act(() => second.source.updateSettings({ newSessionAgent: preset }));
+    expect(pickerName()).toContain("Agent a");
   });
 });
 
@@ -428,7 +483,7 @@ describe("choosing the machine", () => {
     await remote();
     expect(
       await screen.findByText(
-        "Sample large is not on build-linux; using Sample agent. Ask for everything is not offered by Sample agent on build-linux; using Accept edits.",
+        "Sample large is not on build-linux; using Sample agent. Sample agent does not offer Ask for everything. Choose a permission level to start.",
       ),
     ).toBeTruthy();
     await chooseModel(user, /^Sample small/);

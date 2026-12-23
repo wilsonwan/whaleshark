@@ -93,6 +93,7 @@ class SessionExamplesTest {
                 assertEquals(raw.str("outcome"), c.outcome.name.lowercase())
                 assertEquals(raw["error"]?.jsonPrimitive?.content, c.error)
                 compareFields(raw["signedOut"], c.signedOut)
+                assertEquals("untrusted" in raw, c.untrusted)
             }
             is ItemContent.ToolRun -> {
                 assertEquals(raw.str("status"), c.status.name.lowercase())

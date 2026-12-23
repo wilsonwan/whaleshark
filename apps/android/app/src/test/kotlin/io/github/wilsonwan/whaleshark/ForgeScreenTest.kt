@@ -322,6 +322,25 @@ class ForgeScreenTest : ShellFixture() {
     }
 
     @Test
+    fun aProjectWithoutARemoteIsNotAnError() = runTest {
+        val fake = browser()
+        tap("forge-ISSUES")
+        flush()
+        fake.failNext("forge.issues", "no_remote", "This repository has no remote.")
+        op("forge-refresh")
+        flush()
+        compose.onNodeWithText("There is nothing on GitHub for this project yet.").assertExists()
+        compose.onNodeWithText("no remote", substring = true).assertDoesNotExist()
+        tag("retry-a/b").assertDoesNotExist()
+        op("forge-refresh")
+        flush()
+        tag("forge-row-41").assertExists()
+        compose
+            .onNodeWithText("There is nothing on GitHub for this project yet.")
+            .assertDoesNotExist()
+    }
+
+    @Test
     fun offlineAndRetryKeepTheCurrentPage() = runTest {
         val fake = browser()
         tap("forge-ISSUES")

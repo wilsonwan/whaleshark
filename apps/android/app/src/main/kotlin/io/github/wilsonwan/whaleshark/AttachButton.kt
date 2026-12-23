@@ -281,7 +281,8 @@ internal fun AttachButton(
 }
 
 /** The permission mode the box shows, and the way to change it. */
-internal class Permissions(val mode: String, val enabled: Boolean, val open: () -> Unit)
+/** [mode] is null until the person chooses one. */
+internal class Permissions(val mode: String?, val enabled: Boolean, val open: () -> Unit)
 
 @Composable
 internal fun PlusButton(tag: String, enabled: Boolean = true, press: () -> Unit) {
@@ -335,7 +336,7 @@ internal fun PlusMenu(
                     "Permissions",
                     permissions.mode.modeIcon(),
                     "box-permissions",
-                    permissions.mode.modeName(),
+                    permissions.mode?.modeName() ?: MODE_MISSING,
                     permissions.enabled,
                 ) {
                     change(false)

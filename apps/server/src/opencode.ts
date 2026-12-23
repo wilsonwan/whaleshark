@@ -31,6 +31,7 @@ import { fields, lostTouch, maxEventBytes, OpenCodeError, readEvents } from "./o
 import { OpenCodeTurn } from "./opencode-mapping.ts";
 import { startOpenCode, type OpenCodeProgram, type PrivateServer } from "./opencode-process.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
+import { UntrustedError } from "./untrusted.ts";
 
 function home(env: AgentEnvironment): string {
   return env.HOME && isAbsolute(env.HOME) ? env.HOME : homedir();
@@ -140,7 +141,7 @@ export function openCodeAdapter({
     },
     async open({ tools, ...open }) {
       if (!open.trusted)
-        throw new Error(
+        throw new UntrustedError(
           "OpenCode cannot run in a project that is not trusted yet. Trust the project, then send the message again.",
         );
       const program = locate(open.env);

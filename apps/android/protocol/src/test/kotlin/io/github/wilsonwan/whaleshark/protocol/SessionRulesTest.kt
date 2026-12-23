@@ -78,6 +78,16 @@ class SessionRulesTest {
     }
 
     @Test
+    fun aFailedTurnEndMaySayThatItsProjectIsNotTrusted() {
+        val end = itemExamples.first { "untrusted" in it }
+        fun read(item: JsonObject) = (item.item().content as ItemContent.TurnEnd).untrusted
+        assertTrue(read(end))
+        assertFalse(read(end.without("untrusted")))
+        unknown(end.with("untrusted", "x"))
+        unknown(end.with("outcome", "stopped").without("error"))
+    }
+
+    @Test
     fun aMessageSentAgainSaysSo() {
         assertEquals(JsonPrimitive(true), sendMessage("s", "x", again = true).params["again"])
         assertFalse("again" in sendMessage("s", "x").params)

@@ -134,6 +134,7 @@ open class WhalesharkApp : Application() {
             AutomationForms(AutomationFormFile { noBackupFilesDir }),
         )
     private val recentModels = RecentModels(scope, this)
+    private val keptChoices = KeptChoices(scope, this)
     internal val answers
         get() = drafts.answers
 
@@ -151,6 +152,7 @@ open class WhalesharkApp : Application() {
                 machineId = connection.entry.id,
                 drafts = drafts,
                 recentModels = recentModels,
+                keptChoices = keptChoices,
             )
             .also { sessions ->
                 sessions.gitHub.keepOpen = { signInHold.keep(connection) }
@@ -168,6 +170,7 @@ open class WhalesharkApp : Application() {
         shared = sharedSettings(scope, this)
         phone = PhoneSettings(scope, this, shared = shared)
         scope.launch { recentModels.load() }
+        scope.launch { keptChoices.load() }
         reading = ReadingSettings(scope, this, shared = shared)
         voice = VoiceSettings(scope, this, shared = shared)
         val prompts = PromptQueue()
@@ -183,6 +186,7 @@ open class WhalesharkApp : Application() {
                 { machine ->
                     drafts.removeMachine(machine)
                     recentModels.forget(machine)
+                    keptChoices.forget(machine)
                 },
                 voice::rename,
                 archiveGone(),

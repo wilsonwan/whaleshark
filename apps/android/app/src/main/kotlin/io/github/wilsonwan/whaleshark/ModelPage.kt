@@ -162,7 +162,7 @@ private fun ModelSettings(choices: AgentChoices, running: Running, permissions: 
         choices.speed && model?.fast == true && (choices.starting || agent == SWITCHES_SPEED)
     val ultracode = choices.ultracode && agent == ULTRACODE_AGENT
     val mode = choices.mode.takeIf { choices.offers.isNotEmpty() }
-    if (!thinks && !speed && !ultracode && mode == null) return
+    if (!thinks && !speed && !ultracode && mode == null && !choices.modeMissing) return
     SheetGroup {
         if (thinks)
             ThinkingRow(running, !choices.busy) {
@@ -188,7 +188,7 @@ private fun ModelSettings(choices: AgentChoices, running: Running, permissions: 
             ) {
                 choices.chooseModel(choices.choice.copy(ultracode = it))
             }
-        if (mode != null)
+        if (mode != null || choices.modeMissing)
             SheetRow(
                 "Permissions",
                 "sheet-mode",
@@ -196,8 +196,10 @@ private fun ModelSettings(choices: AgentChoices, running: Running, permissions: 
                 icon = { ModeIcon(mode, MaterialTheme.colorScheme.onSurface) },
                 aside = {
                     Text(
-                        mode.modeName(),
-                        color = modeColor(mode) ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                        mode?.modeName() ?: MODE_MISSING,
+                        color =
+                            mode?.let { modeColor(it) }
+                                ?: MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 },

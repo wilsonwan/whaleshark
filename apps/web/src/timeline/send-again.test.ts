@@ -3,7 +3,7 @@ import { failed, type SessionSource } from "../sessions";
 import type { TimelineItem } from "./model";
 import { sendAgain } from "./send-again";
 
-const session = { id: "s", archivedAt: null };
+const session = { id: "s", archivedAt: null, project: "p1" };
 const picture = { id: "p", kind: "image", name: "a.png", size: 4 } as const;
 const base = { seq: 1, rev: 1, time: 1 };
 const message = { ...base, id: "u", kind: "user", text: "Look", attachments: [picture] };
@@ -24,7 +24,7 @@ test("the last message goes again with its text and attachments", async () => {
 test.each([
   ["another failure", session, items(message, end)],
   ["a message after it", session, items(message, signedOut, message)],
-  ["an archived session", { id: "s", archivedAt: 5 }, items(message, signedOut)],
+  ["an archived session", { id: "s", archivedAt: 5, project: "p1" }, items(message, signedOut)],
   ["no message in what is shown", session, items(signedOut)],
   ["nothing", session, []],
 ])("nothing goes again with %s", (_, of, list) => {

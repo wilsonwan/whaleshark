@@ -388,7 +388,7 @@ private fun Subject(subject: ApprovalSubject) =
     }
 
 @Composable
-private fun Explained(text: String) =
+internal fun Explained(text: String) =
     Text(
         remember(text) { revealHidden(text) },
         color = MaterialTheme.colorScheme.onSurfaceVariant,

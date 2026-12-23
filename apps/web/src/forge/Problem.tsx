@@ -16,8 +16,9 @@ export function problemText(code: string | undefined, machine: string, message: 
   if (code === "forge_unavailable")
     return `GitHub's tool is missing on ${machine}, or it is too old. Install the newest one there, run ${signIn}, then Check again.`;
   if (code === "no_remote" || code === "not_a_repository")
-    return "This project has no GitHub remote.";
-  if (code === "not_on_forge") return message + " Only GitHub is supported for now.";
+    return "There is nothing on GitHub for this project yet.";
+  if (code === "not_on_forge")
+    return "This project is not on GitHub. Only GitHub is supported for now.";
   return message;
 }
 
@@ -33,6 +34,13 @@ export function Problem(props: ProblemProps) {
   const { code, message, retry } = props;
   if (code === "forge_signed_out") return <SignedOut {...props} />;
   if (code === "forge_unavailable") return <ByCommand {...props} />;
+  if (code && outsideGitHub.has(code))
+    return (
+      <div className="flex flex-col items-start gap-2">
+        <p className="text-muted">{problemText(code, "", message)}</p>
+        {retry && <Button onClick={retry}>Check again</Button>}
+      </div>
+    );
   return (
     <Frame text={<Revealed controls text={problemText(code, "", message)} />}>
       {retry && <Button onClick={retry}>Try again</Button>}

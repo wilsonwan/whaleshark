@@ -70,7 +70,7 @@ class ProjectsScreenTest : ShellFixture() {
                 "Apple, /" + "abc".repeat(60) + "⟨U+000A⟩⟨U+202E⟩, Trusted"
             )
         tag("project-row-b").assertContentDescriptionEquals("apple, /b, Not trusted")
-        tag("project-row-p").assertContentDescriptionEquals("Demo, /demo, Ask first")
+        tag("project-row-p").assertContentDescriptionEquals("Demo, /demo, Asks about trust")
         assertControls()
         tap("project-row-old")
         tag("trust-ask").assertDoesNotExist()
@@ -233,6 +233,7 @@ class ProjectsScreenTest : ShellFixture() {
         fake.folders[null] = folderResult("/added")
         tap("add-project")
         testScheduler.runCurrent()
+        tag("folder-add").assertIsEnabled()
         val gate = fake.hold("projects.add")
         twice("folder-add")
         testScheduler.runCurrent()
@@ -248,10 +249,9 @@ class ProjectsScreenTest : ShellFixture() {
         tag("project-row-added-2").assertIsNotSelected()
         tap("back")
         tap("place-SESSIONS")
-        filterBy("project-added-2")
         tap("new-session")
         testScheduler.runCurrent()
-        tap("new-project")
+        tag("new-project").assertContentDescriptionEquals("Project: added").performClick()
         tag("new-project-added-2").assertExists()
         assertTrue(fake.params("projects.setTrust").isEmpty())
     }
@@ -291,7 +291,7 @@ class ProjectsScreenTest : ShellFixture() {
             fake.params("projects.create"),
         )
         tag("project-row-added-1")
-            .assertContentDescriptionEquals("My game, /home/projects/My game, Ask first")
+            .assertContentDescriptionEquals("My game, /home/projects/My game, Asks about trust")
             .assertIsSelected()
     }
 

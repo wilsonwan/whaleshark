@@ -38,6 +38,7 @@ const storedButNoSetting = [
   "apps/web/src/composer/draft-store.ts",
   "apps/web/src/layout/layout.ts",
   "apps/web/src/new-session/favorites.ts",
+  "apps/web/src/new-session/kept-choices.ts",
   "apps/web/src/palette/recent.ts",
   "apps/web/src/sessions/issue-link.ts",
   "apps/web/src/shell/tool-tabs.ts",

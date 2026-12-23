@@ -189,14 +189,14 @@ class SignedOutEndTest : ConversationFixture() {
                 item(2, ItemContent.User("second")),
                 item(3, failure),
             )
-        val found = TimelineSnapshot(items = items).signedOutEnd()
+        val found = TimelineSnapshot(items = items).mendableEnd()
         assertEquals("i3" to "second", found?.id to found?.message?.text)
-        assertNull(TimelineSnapshot(items = items, detached = true).signedOutEnd())
-        assertNull(TimelineSnapshot(items = items.dropLast(1)).signedOutEnd())
-        assertNull(TimelineSnapshot(items = items.drop(2)).signedOutEnd())
+        assertNull(TimelineSnapshot(items = items, detached = true).mendableEnd())
+        assertNull(TimelineSnapshot(items = items.dropLast(1)).mendableEnd())
+        assertNull(TimelineSnapshot(items = items.drop(2)).mendableEnd())
         assertNull(
             TimelineSnapshot(items = items.dropLast(1) + item(3, failure.copy(signedOut = null)))
-                .signedOutEnd()
+                .mendableEnd()
         )
     }
 }

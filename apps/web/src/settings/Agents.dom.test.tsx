@@ -652,7 +652,7 @@ describe("Agents and agent tools", () => {
       });
     });
 
-    test("a session starts with what is set, a pick is for one session, and Use automatic clears the setting", async () => {
+    test("a session starts with what is set, a pick stays for the next one, and Use automatic clears the setting", async () => {
       const { user, start, update } = app(small);
       await user.click(await picker(/Agent and model, Codex Small High/));
       expect(popup().getByRole("button", { name: "Small" }).getAttribute("aria-pressed")).toBe(
@@ -679,7 +679,7 @@ describe("Agents and agent tools", () => {
       expect(start).toHaveBeenLastCalledWith(
         expect.objectContaining({ agent: "claudecode", model: "sonnet" }),
       );
-      expect(await picker(/Agent and model, Codex Small High/)).toBeTruthy();
+      expect(await picker(/Agent and model, Claude Code Sonnet/)).toBeTruthy();
       const page = await settingsPage();
       await page.findByRole("button", { name: /Agent and model, Codex Small High/ });
       expect(page.queryByText(/Chosen automatically/)).toBeNull();

@@ -59,6 +59,7 @@ import {
 } from "./agent-versions.ts";
 import { serverApp } from "./app.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
+import { UntrustedError } from "./untrusted.ts";
 
 export interface AcpProgram {
   command: string;
@@ -263,7 +264,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
       const program = locate(open.env);
       if (program === undefined) throw new Error(acpTexts.notInstalled(name));
       const isolation = open.trusted ? undefined : (hooks.untrusted ?? "refuse");
-      if (isolation === "refuse") throw new Error(acpTexts.untrusted(name));
+      if (isolation === "refuse") throw new UntrustedError(acpTexts.untrusted(name));
       checkFolder(open.folder);
       const version = await versionOf(program, open.env, open.folder, undefined, isolation?.args);
       open.log(

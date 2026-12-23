@@ -44,6 +44,10 @@ export const offeredModesSchema = z
 export const projectTrusts = ["ask", "trusted", "untrusted"] as const;
 export type ProjectTrust = (typeof projectTrusts)[number];
 
+/** What trusting a project's folder means, as a trust request says it. */
+export const trustWhyText =
+  "Trusting this folder lets an agent that starts here run the folder's own agent settings, hooks and MCP servers.";
+
 export const projectTrustSchema = z.enum(projectTrusts);
 
 /** The longest trust a client reads, in characters. */

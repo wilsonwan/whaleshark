@@ -213,6 +213,17 @@ test("a directory arriving first opens New session without sending, keeping atta
   expect(fake.waiting()).not.toContain("sessions.start");
 });
 
+test("a cloned project is the chosen one for the next session, also when none starts with it", async () => {
+  const { fake } = await desktop();
+  act(() => remember({ project: "original", draft: "" }));
+  enter(name());
+  await act(async () => started(fake));
+  await act(async () => reveal(fake));
+  await refresh(fake, [done]);
+  expect(getMemory().project).toBe("p1");
+  expect(getOverlays().addProject).toBeNull();
+});
+
 test("closing a known running clone leaves control with Projects even without any projects", async () => {
   const { fake } = await desktop();
   fireEvent.click(checkbox());

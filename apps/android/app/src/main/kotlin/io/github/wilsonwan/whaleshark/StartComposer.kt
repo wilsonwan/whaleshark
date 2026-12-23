@@ -112,6 +112,7 @@ internal fun StartComposer(
             read == null -> "Loading agents."
             read is SessionResult.Failure -> read.message
             agent == null -> "No agent can run"
+            choices.modeProblem != null -> choices.modeProblem
             form.unavailable -> "Choose a model and thinking level that the agent offers."
             !choices.choice.offeredBy(connection?.let { sessions.models.offered(it, agent.id) }) ->
                 "Waiting for the model list."
@@ -169,6 +170,7 @@ internal fun StartComposer(
             chooseMode = { if (agent != null) form.chooseMode(agent, it) },
             agents = agents.cached,
             starting = true,
+            modeMissing = choices.modeProblem != null,
             stars = sessions.stars.on(connection),
             chooseOther = { form.chooseModelOf(it.agent, it.model) },
             preferences = sessions.agentPreferences.current,
@@ -207,6 +209,7 @@ internal fun StartComposer(
                 WaitingLines(form, connection != null && read != null, agent)
                 for (error in form.input.attachmentErrors) MessageLine(revealHidden(error).text)
                 problem?.let { MessageLine(it) }
+                if (!busy) choices.modeProblem?.let { MessageLine(it) }
                 warning?.let { MessageLine(it) }
                 form.failure?.let { MessageLine(it) }
                 if (form.fetchFailed && !busy && connection != null)

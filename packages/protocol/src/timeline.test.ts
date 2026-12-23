@@ -133,6 +133,12 @@ describe("unknown items", () => {
     expect(read({ ...end, outcome: "stopped" })).toEqual({ ...envelope, kind: "unknown" });
   });
 
+  test("only a failed turn end can say that the project is not trusted", () => {
+    const end = { ...envelope, kind: "turn-end", untrusted: true };
+    expect(read({ ...end, outcome: "failed", error: "Trust it." })).toMatchObject(end);
+    expect(read({ ...end, outcome: "stopped" })).toEqual({ ...envelope, kind: "unknown" });
+  });
+
   test("an item whose id, seq, rev or time is wrong fails", () => {
     for (const broken of [
       { ...envelope, id: "", kind: "user", text: "a" },

@@ -50,6 +50,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
             error: item.error ?? "",
             ...(item.limit && { limit: item.limit }),
             ...(item.signedOut && { signedOut: item.signedOut }),
+            ...(item.untrusted && { untrusted: item.untrusted }),
           }
         : { ...fields, kind: "turn-end", outcome: item.outcome };
     case "request": {

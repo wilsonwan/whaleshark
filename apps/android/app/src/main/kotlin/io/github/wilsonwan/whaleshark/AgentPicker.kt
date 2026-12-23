@@ -64,6 +64,8 @@ internal class AgentChoices(
     val speed: Boolean = true,
     val ultracode: Boolean = true,
     val chosen: Boolean = true,
+    /** Whether the person still has to choose a mode. */
+    val modeMissing: Boolean = false,
     /** Null while the connection keeps none. */
     val preferences: Map<String, AgentPreference>? = null,
 ) {
