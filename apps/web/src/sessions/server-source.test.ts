@@ -1554,6 +1554,16 @@ describe("the queue, models, compaction and the session's new fields", () => {
     });
   });
 
+  test("listing models says how old a kept list may be, when it matters", async () => {
+    for (const refresh of ["recent", "now"] as const) {
+      const { fake } = await call((source) => source.listModels("fake", refresh));
+      expect(fake.requests[0]).toMatchObject({
+        method: "agents.models",
+        params: { agent: "fake", refresh },
+      });
+    }
+  });
+
   test("listing models maps each model, with whether it hears recordings, with the slow-call timeout", async () => {
     const { fake, result } = await call((source) => source.listModels("fake"));
     expect(fake.requests[0]).toMatchObject({

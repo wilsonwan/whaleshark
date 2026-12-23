@@ -97,7 +97,7 @@ export function AgentModels({
 }) {
   const source = useSource();
   const runs = canRun(agent);
-  const { list, reload } = useModelList(source, agent.id, runs);
+  const { list, reload } = useModelList(source, agent.id, runs, "recent");
   const { favorites, toggleFavorite, refused } = useModelFavorites(source);
   const [query, setQuery] = useState("");
   const [provider, setProvider] = useState(everyProvider);
@@ -140,7 +140,9 @@ export function AgentModels({
     : found;
   const groups = inGroups(visible);
   const sizes = new Map(inGroups(entries).map((group) => [group.title, group.models.length]));
-  const folds = models.length > foldFrom;
+  const long = models.length > foldFrom;
+  const [folds, setFolds] = useState<boolean>();
+  if (listed && folds === undefined) setFolds(long);
 
   useEffect(() => {
     if (focus === null) return;
@@ -272,6 +274,7 @@ export function AgentModels({
           <p className="text-small text-muted">
             The model picker lists those switched on. A star puts one in its favorites. New ones
             start switched {setup.only ? "off" : "on"}.
+            {list.outdated && " They could not be read again, so newer ones may be missing."}
           </p>
         )}
       </div>

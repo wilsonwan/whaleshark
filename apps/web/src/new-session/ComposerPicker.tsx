@@ -11,7 +11,15 @@ import {
   TriangleAlert,
   Zap,
 } from "lucide-react";
-import { Fragment, useCallback, useId, useRef, useState, type KeyboardEvent } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import {
   defaultChoice,
   defaultMark,
@@ -36,13 +44,13 @@ import {
 } from "../agents/preferences";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
-import type { AgentList } from "./agents";
+import { listAgents, type AgentList } from "./agents";
 import { openAgentSettings } from "../agents/open";
 import { states } from "../agents/setup";
 import { canRun, pickable } from "./choose";
 import { isFavorite, useModelFavorites } from "./favorites";
 import { modelSections, openAllLimit, searchModels, type ModelRow } from "./model-sections";
-import { useModelLists, type ModelList } from "./models";
+import { listModels, useModelLists, type ModelList } from "./models";
 import type { AgentChoice } from "./starting";
 
 export const sessionAgentLabel = "Each session's agent";
@@ -208,6 +216,8 @@ export function ComposerPicker({
   const [view, setView] = useState<"favorites" | "agent">();
   const [query, setQuery] = useState("");
   const [toggled, setToggled] = useState<Readonly<Record<string, boolean>>>({});
+  /** Whether the sections started open, so that models that come later close none. */
+  const [spread, setSpread] = useState<{ of: string; open: boolean }>();
   const search = useRef<HTMLInputElement>(null);
   const rows = useRef<HTMLDivElement>(null);
   const openList = useCallback((list: HTMLDivElement | null) => {
@@ -215,6 +225,7 @@ export function ComposerPicker({
     if (list?.hasAttribute("data-show-selected")) showSelected(list);
   }, []);
   const headings = useId();
+  const agentId = agent?.id;
   const choices = agentChoices(useSourceState()?.settings);
   const writer = !!onUseSessionAgent;
   const pickerName = writer ? "Written by" : "Agent and model";
@@ -261,11 +272,19 @@ export function ComposerPicker({
       setQuery("");
       setRefused(undefined);
       setToggled({});
+      setSpread(undefined);
     }
   } else if (opened && !view) {
     const known = firstView();
     if (known) setView(known);
   }
+  const listsModels = !!agent?.capabilities.models;
+  const stuck = !!agent && !canRun(agent);
+  useEffect(() => {
+    if (!opened || !agentId) return;
+    if (stuck) listAgents(source, true, true);
+    if (listsModels) listModels(source, agentId, "recent");
+  }, [opened, agentId, listsModels, stuck, source]);
   function show(next: "favorites" | "agent") {
     setView(next);
     setToggled({});
@@ -314,10 +333,11 @@ export function ComposerPicker({
       others.some((item) => modelsOf(item.id).status === "loading"));
   const sections = stars || searching ? undefined : modelSections(items);
   const selectedModel = model ?? current?.id ?? "";
+  if (opened && !stars && items.length > 0 && spread?.of !== agentId)
+    setSpread({ of: agentId ?? "", open: !modelSections(items) || items.length <= openAllLimit });
   const isOpen = ({ provider, rows }: { provider?: string; rows: readonly ModelRow[] }) =>
     provider === undefined ||
-    (toggled[provider] ??
-      (items.length <= openAllLimit || rows.some((row) => row.model === selectedModel)));
+    (toggled[provider] ?? (spread?.open || rows.some((row) => row.model === selectedModel)));
   /** So that choosing a model in one section does not close another. */
   function keepSections(changes: Readonly<Record<string, boolean>> = {}) {
     const open = sections?.flatMap((section) =>

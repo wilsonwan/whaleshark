@@ -11,6 +11,7 @@ import type {
   AdapterOpenOptions,
   AgentAdapter,
   CheckOptions,
+  ModelSwitch,
   ModeSwitch,
   SubagentStop,
   ReportedModel,
@@ -160,7 +161,7 @@ export interface PendingSwitch {
 export interface PendingModelSwitch {
   model: string | null;
   thinkingLevel: string | null;
-  settle: (result: ModeSwitch) => void;
+  settle: (result: ModelSwitch) => void;
 }
 
 export const testModels: ReportedModel[] = [

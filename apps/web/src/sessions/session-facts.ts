@@ -17,12 +17,12 @@ type Models = ReturnType<SessionSource["listModels"]>;
 async function lookUp(
   source: SessionSource,
   session: Session,
-  modelsOf: (source: SessionSource, agent: string) => Models,
+  modelsOf: (source: SessionSource, agent: string, model: string) => Models,
 ): Promise<SessionFacts> {
   const { id, project, agent, model, worktree, links } = session;
   const [bases, models, linked] = await Promise.all([
     worktree ? undefined : source.listBases(project),
-    model === null ? undefined : modelsOf(source, agent),
+    model === null ? undefined : modelsOf(source, agent, model),
     links && links.pulls + links.issues > 0
       ? source.links("links.list", { session: id })
       : undefined,
@@ -42,13 +42,18 @@ export function useSessionFacts() {
   const [facts, setFacts] = useState<ReadonlyMap<string, SessionFacts>>(new Map());
   const pending = useRef(new Set<string>());
   const lists = useRef(new WeakMap<SessionSource, Map<string, Models>>());
-  const modelsOf = useCallback((source: SessionSource, agent: string) => {
+  const modelsOf = useCallback(async (source: SessionSource, agent: string, model: string) => {
     let held = lists.current.get(source);
     if (!held) lists.current.set(source, (held = new Map<string, Models>()));
     const known = held.get(agent);
-    if (known) return known;
+    if (known) {
+      const outcome = await known;
+      if (outcome.ok && outcome.value.some((entry) => entry.id === model)) return outcome;
+    }
+    const newer = held.get(agent);
+    if (newer && newer !== known) return newer;
     const asked = source.listModels(agent).then((outcome) => {
-      if (!outcome.ok) held.delete(agent);
+      if (!outcome.ok && held.get(agent) === asked) held.delete(agent);
       return outcome;
     });
     held.set(agent, asked);

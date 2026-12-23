@@ -21,7 +21,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter } from "./adapter.ts";
 import { AgentSetups } from "./agent-setup/runs.ts";
 import { AgentChecks } from "./agent-checks.ts";
-import { AgentModels } from "./agent-models.ts";
+import { AgentModels, agentsWithOtherModels } from "./agent-models.ts";
 import { AgentModes, checkAdapterModes } from "./agent-modes.ts";
 import { AgentEnvironments, userShell, type EnvironmentReader } from "./agent-environment.ts";
 import { Attachments, type AttachmentLimits, type WriteBytes } from "./attachments/attachments.ts";
@@ -305,7 +305,7 @@ function serverHandlers(
     db: parts.db,
     directory: parts.directory,
     log: parts.log,
-    changed(params) {
+    changed(params, before) {
       if (params.allowPortForwardStreams === false) forwards.cancel();
       if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
       if (params.continueAfterLimit === false) sessions.cancelContinues();
@@ -314,10 +314,13 @@ function serverHandlers(
       parts.machine.setDisplay({ name: params.displayName, icon: params.displayIcon });
       if (params.agentPreferences !== undefined) {
         variables.prune();
+        const added = agentsWithOtherModels(before.agentPreferences, params.agentPreferences);
         for (const agent of variables.changed()) {
+          added.delete(agent);
           recheck(agent);
           reopenAgentSessions(agent);
         }
+        for (const agent of added) setups.modelsChanged(agent);
       }
     },
   });
@@ -414,6 +417,7 @@ function serverHandlers(
   function recheck(agent: string) {
     checks.forget(agent);
     models.forget(agent);
+    setups.modelsChanged(agent);
   }
   function refuseTurnedOff(agent: string) {
     if (settings.values.agentPreferences?.[agent]?.off === true)
@@ -903,7 +907,7 @@ function serverHandlers(
     "agents.setupRuns": () => setups.list(),
     "agents.list": async () => ({ agents: await checks.list() }),
     "agents.models": async (params) => ({
-      models: await models.list(sessions.adapter(params.agent)),
+      models: await models.list(sessions.adapter(params.agent), params.refresh),
     }),
     "sessions.start": start,
     "sessions.switchAgent": (params) => {

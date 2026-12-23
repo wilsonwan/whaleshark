@@ -20,6 +20,7 @@ interface AgentStore {
   list: AgentList;
   known: { agents: readonly Agent[]; connection: number | null } | null;
   latest: number;
+  answer?: Promise<void>;
   listeners: Set<() => void>;
 }
 
@@ -53,27 +54,37 @@ export function listAgents(source: SessionSource, fresh = false, keepShown = fal
   void relistAgents(source, fresh, keepShown);
 }
 
-/** As `listAgents`, and resolves when the answer is there, whether it is a list or a failure. */
-export function relistAgents(
+/**
+ * Lists the agents again after something changed them, and resolves when the newest answer is
+ * there. A listed list stays shown until a new one comes, also when that fails.
+ */
+export function refreshAgents(source: SessionSource): Promise<void> {
+  return relistAgents(source, true, true, true);
+}
+
+function relistAgents(
   source: SessionSource,
   fresh: boolean,
   keepShown: boolean,
+  keepOnFailure = false,
 ): Promise<void> {
   const store = storeOf(source);
   const listing = ++store.latest;
   const connection = connectionOf(source);
   if (!keepShown || store.list.status !== "listed") publish(store, { list: { status: "loading" } });
-  return source.listAgents(fresh).then((outcome) => {
-    if (listing !== store.latest) return;
+  const answer = source.listAgents(fresh).then((outcome) => {
+    if (listing !== store.latest) return store.answer;
     if (outcome.ok) {
       publish(store, {
         list: { status: "listed", agents: outcome.value },
         known: { agents: outcome.value, connection },
       });
-    } else {
+    } else if (!keepOnFailure || store.list.status !== "listed") {
       publish(store, { list: { status: "failed", message: outcome.failure.message } });
     }
   });
+  store.answer = answer;
+  return answer;
 }
 
 export function useAgentList(source: SessionSource): { list: AgentList; reload: () => void } {

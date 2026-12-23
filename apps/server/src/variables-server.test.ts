@@ -8,6 +8,7 @@ import {
   preamble,
   protocolMajor,
   settingsEntityId,
+  type AgentPreferences,
 } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import {
@@ -135,6 +136,36 @@ test("a missing or unreadable secret file fails the turn with an error that name
     expect(JSON.stringify(client.events).includes(value)).toBe(false);
     expect((running.stdout() + running.stderr()).includes(value)).toBe(false);
   }
+});
+
+test("every connection is told to read an agent's models again when a secret, a variable or an added model changes", async () => {
+  await start();
+  const one = await connect();
+  const two = await connect();
+  const told = () =>
+    two.events.flatMap((event) =>
+      event.name === "agents.modelsChanged" ? [(event.data as { agent: string }).agent] : [],
+    );
+  const update = (agentPreferences: AgentPreferences) =>
+    one.client.call("settings.update", { agentPreferences });
+
+  await one.client.call("agents.setSecret", {
+    agent: "fake",
+    name: "SERVICE_TOKEN",
+    value: "first-value",
+  });
+  await vi.waitFor(() => expect(told()).toContain("fake"));
+  await two.client.call("agents.list", {});
+  const before = told().length;
+  await update({ fake: { env: [{ name: "REGION", value: "one" }] } });
+  await vi.waitFor(() => expect(told()).toHaveLength(before + 1));
+  const added = { env: [{ name: "REGION", value: "one" }], added: [{ id: "mine" }] };
+  await update({ fake: added });
+  await vi.waitFor(() => expect(told()).toHaveLength(before + 2));
+  await update({ fake: { ...added, hidden: ["mine"] } });
+  await two.client.call("agents.list", {});
+  expect(told()).toHaveLength(before + 2);
+  expect(new Set(told())).toEqual(new Set(["fake"]));
 });
 
 test("an agent signed in only through its variables is checked and lists its models with them, and is checked again when they change", async () => {

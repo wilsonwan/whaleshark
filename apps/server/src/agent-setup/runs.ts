@@ -35,7 +35,7 @@ import { SetupSteps } from "./steps.ts";
 type Peer = Pick<Call, "transfers" | "sendEvent">;
 type Start = ParsedParams<"agents.setupStart">;
 interface Options {
-  sessions: Pick<Sessions, "adapter" | "hasRunningTurn">;
+  sessions: Pick<Sessions, "adapter" | "hasRunningTurn" | "reopenAgents">;
   checks: Pick<AgentChecks, "get" | "forget" | "saw">;
   environments: Pick<AgentEnvironments, "get">;
   log: (line: string) => void;
@@ -150,8 +150,20 @@ export class AgentSetups {
       if (action !== "list") {
         checks.forget(agent);
         models.forget(agent);
+        this.#reopen(agent, "the providers of its agent changed");
+        this.modelsChanged(agent);
       }
     }
+  }
+
+  /** Tells every connection to read the agent's models again. The end of a run says it too. */
+  modelsChanged(agent: string) {
+    for (const send of this.#peers.values()) send("agents.modelsChanged", { agent });
+  }
+
+  /** An agent that is open keeps the program and the sign-in it started with. */
+  #reopen(agent: string, reason: string) {
+    this.#options.sessions.reopenAgents((record) => record.agent === agent, reason);
   }
 
   async start(params: Start, call: Call) {
@@ -349,10 +361,12 @@ export class AgentSetups {
     await active.steps?.end(exitCode !== 0 && !outcome && !active.muted);
     const signedIn = !install && exitCode === 0 && !outcome;
     const check = await this.#checkAgain(adapter, install && !outcome && !refusal, signedIn);
-    if (adapter.setup?.signIn?.providers) this.#options.models.forget(adapter.id);
+    this.#options.models.forget(adapter.id);
     if (this.#closed) return;
     const stopped = install && (outcome === "stopped" || !output);
     const succeeded = install ? installed(check) && !refusal && !outcome : exitCode === 0;
+    if (succeeded && !outcome)
+      this.#reopen(adapter.id, install ? "its agent was updated" : "its agent was signed in");
     const state = stopped
       ? "stopped"
       : outcome

@@ -1087,8 +1087,13 @@ describe("open", () => {
       const { session, events } = await open(h);
       await session.startTurn("first", []);
       await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"), wait);
-      expect(await session.setModel("wrong", null)).toMatchObject({ outcome: "refused" });
-      expect(await session.setModel("model-1", "wrong")).toMatchObject({ outcome: "refused" });
+      expect(await session.setModel("wrong", null)).toMatchObject({
+        outcome: "refused",
+        unlisted: true,
+      });
+      const level = await session.setModel("model-1", "wrong");
+      expect(level).toMatchObject({ outcome: "refused" });
+      expect(level).not.toHaveProperty("unlisted");
       expect(
         await Promise.all([session.setModel(null, null), session.setMode("full-access")]),
       ).toEqual([{ outcome: "switched" }, { outcome: "switched" }]);

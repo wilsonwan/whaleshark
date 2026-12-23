@@ -10,4 +10,4 @@ export { canRun, startingAgent } from "./choose";
 export { getMemory, memoryFor, newMachine, pickedIn, selectTarget } from "./memory";
 export { useModelFavorites } from "./favorites";
 export { askForAutomation, automationRequest } from "./start";
-export { useModelList } from "./models";
+export { listModels, useModelList } from "./models";

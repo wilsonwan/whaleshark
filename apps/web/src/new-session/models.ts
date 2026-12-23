@@ -1,14 +1,20 @@
+import type { ModelsRefresh } from "@whaleshark/protocol";
 import { useCallback, useEffect, useEffectEvent, useSyncExternalStore } from "react";
-import { useConnection, type Model, type SessionSource } from "../sessions";
+import { useConnection, type Model, type SessionSource, type SetupEvent } from "../sessions";
+import { refreshAgents } from "./agents";
 
 export type ModelList =
   | { status: "loading" }
   | { status: "failed"; message: string }
-  | { status: "listed"; models: readonly Model[] };
+  /** `outdated` says that the models could not be read again since. */
+  | { status: "listed"; models: readonly Model[]; outdated?: boolean };
 
 interface ModelStore {
   lists: Map<string, ModelList>;
-  latest: Map<string, number>;
+  /** The number of the last reading that was asked for, and of the last that answered. */
+  asked: Map<string, number>;
+  answered: Map<string, number>;
+  subscribe: (listener: () => void) => () => void;
   listeners: Set<() => void>;
   /** Counts the changes of `lists`. */
   version: number;
@@ -18,12 +24,41 @@ const stores = new WeakMap<SessionSource, ModelStore>();
 const loading: ModelList = { status: "loading" };
 
 function storeOf(source: SessionSource): ModelStore {
-  let store = stores.get(source);
-  if (!store) {
-    store = { lists: new Map(), latest: new Map(), listeners: new Set(), version: 0 };
-    stores.set(source, store);
-  }
+  const known = stores.get(source);
+  if (known) return known;
+  let unfollow = () => {};
+  const listeners = new Set<() => void>();
+  const store: ModelStore = {
+    lists: new Map(),
+    asked: new Map(),
+    answered: new Map(),
+    listeners,
+    version: 0,
+    subscribe(listener) {
+      if (listeners.size === 0) unfollow = source.subscribeSetup((event) => follow(source, event));
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) unfollow();
+      };
+    },
+  };
+  stores.set(source, store);
   return store;
+}
+
+/** The agent whose sign-in, program or settings the event says have changed. */
+function changedAgent(event: SetupEvent) {
+  if (event.name === "agents.modelsChanged") return event.data.agent;
+  if (event.name === "agents.setupChanged" && event.data.run.state !== "running")
+    return event.data.run.agent;
+}
+
+function follow(source: SessionSource, event: SetupEvent) {
+  const agent = changedAgent(event);
+  if (agent === undefined) return;
+  void refreshAgents(source);
+  if (storeOf(source).lists.has(agent)) listModels(source, agent);
 }
 
 function set(store: ModelStore, agent: string, list: ModelList) {
@@ -32,27 +67,40 @@ function set(store: ModelStore, agent: string, list: ModelList) {
   for (const listener of store.listeners) listener();
 }
 
-export function listModels(source: SessionSource, agent: string) {
+/** Reads the models again. A list that is there stays until the new one comes, or if none does. */
+export function listModels(source: SessionSource, agent: string, refresh?: ModelsRefresh) {
   const store = storeOf(source);
-  const listing = (store.latest.get(agent) ?? 0) + 1;
-  store.latest.set(agent, listing);
+  const reading = (store.asked.get(agent) ?? 0) + 1;
+  store.asked.set(agent, reading);
   if (store.lists.get(agent)?.status !== "listed") set(store, agent, loading);
-  void source.listModels(agent).then((outcome) => {
-    if (listing !== store.latest.get(agent)) return;
-    set(
-      store,
-      agent,
-      outcome.ok
-        ? { status: "listed", models: outcome.value }
-        : { status: "failed", message: outcome.failure.message },
-    );
+  const answer = refresh ? source.listModels(agent, refresh) : source.listModels(agent);
+  void answer.then((outcome) => {
+    const list = store.lists.get(agent);
+    const shown = list?.status === "listed" ? list : undefined;
+    if (outcome.ok) {
+      if (reading < (store.answered.get(agent) ?? 0)) return;
+      store.answered.set(agent, reading);
+      const same = shown && JSON.stringify(shown.models) === JSON.stringify(outcome.value);
+      if (same && !shown.outdated) return;
+      set(store, agent, { status: "listed", models: same ? shown.models : outcome.value });
+    } else if (reading === store.asked.get(agent)) {
+      set(
+        store,
+        agent,
+        shown
+          ? { ...shown, outdated: true }
+          : { status: "failed", message: outcome.failure.message },
+      );
+    }
   });
 }
 
+/** With `offered`, it reads the models when it is first shown, on a new connection, and after a change. */
 export function useModelList(
   source: SessionSource,
   agent: string,
   offered: boolean,
+  refresh?: ModelsRefresh,
 ): { list: ModelList; reload: () => void } {
   const store = storeOf(source);
   const connection = useConnection();
@@ -62,48 +110,30 @@ export function useModelList(
     (!source.forMachine || connection.live)
       ? connection.state.connection
       : null;
-  const subscribe = useCallback(
-    (listener: () => void) => {
-      store.listeners.add(listener);
-      return () => {
-        store.listeners.delete(listener);
-      };
-    },
-    [store],
-  );
   const list = useSyncExternalStore(
-    subscribe,
+    store.subscribe,
     () => store.lists.get(agent) ?? loading,
     () => store.lists.get(agent) ?? loading,
   );
   const reload = useCallback(() => listModels(source, agent), [source, agent]);
   const away = connection.source === "server" && connected === null;
   useEffect(() => {
-    if (offered && !away) listModels(source, agent);
-  }, [source, agent, offered, connected, away]);
+    if (offered && !away) listModels(source, agent, refresh);
+  }, [source, agent, offered, connected, away, refresh]);
   return { list, reload };
 }
 
-/** The model lists of several agents. Those not read yet are asked for once they are wanted. */
+/** The model lists of several agents, read again each time they become wanted. */
 export function useModelLists(
   source: SessionSource,
   agents: readonly string[],
   wanted: boolean,
 ): (agent: string) => ModelList {
   const store = storeOf(source);
-  const subscribe = useCallback(
-    (listener: () => void) => {
-      store.listeners.add(listener);
-      return () => {
-        store.listeners.delete(listener);
-      };
-    },
-    [store],
-  );
   const read = () => store.version;
-  useSyncExternalStore(subscribe, read, read);
+  useSyncExternalStore(store.subscribe, read, read);
   const ask = useEffectEvent(() => {
-    for (const agent of agents) if (!store.lists.has(agent)) listModels(source, agent);
+    for (const agent of agents) listModels(source, agent, "recent");
   });
   const names = agents.join(" ");
   useEffect(() => {

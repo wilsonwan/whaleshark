@@ -337,7 +337,10 @@ export type ModeSwitch =
   | { outcome: "refused"; text: string }
   | { outcome: "failed"; text: string };
 
-export type ModelSwitch = ModeSwitch;
+/** `unlisted` says that the agent's process does not know the model, which a new one may. */
+export type ModelSwitch =
+  | Exclude<ModeSwitch, { outcome: "refused" }>
+  | { outcome: "refused"; text: string; unlisted?: true };
 
 /** A model as an adapter reports it, checked by the server against the protocol's schema. */
 export type ReportedModel = Readonly<Record<string, unknown>>;

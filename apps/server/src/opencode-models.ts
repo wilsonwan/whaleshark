@@ -28,6 +28,8 @@ export class ModelRefused extends OpenCodeError {
     super(text);
   }
 }
+/** This OpenCode does not list the model. */
+export class ModelUnlisted extends ModelRefused {}
 
 export function openCodeModelId(value: unknown) {
   if (
@@ -261,11 +263,11 @@ export class OpenCodeModels {
     current: () => boolean,
   ) {
     const choice = await this.find(model, current);
+    if (!choice && current() && model === null)
+      throw new ModelRefused("OpenCode has no default model. Choose a model, then try again.");
     if (!choice && current())
-      throw new ModelRefused(
-        model === null
-          ? "OpenCode has no default model. Choose a model, then try again."
-          : `OpenCode does not offer the model ${this.#clean.line(model, maxModelNameLength)} now. Choose another model, then try again.`,
+      throw new ModelUnlisted(
+        `OpenCode does not offer the model ${this.#clean.line(model!, maxModelNameLength)} now. Choose another model, then try again.`,
       );
     if (
       !choice ||

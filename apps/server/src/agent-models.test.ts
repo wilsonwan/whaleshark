@@ -11,10 +11,12 @@ import { describe, expect, test } from "vite-plus/test";
 import type { AgentCheck, ReportedModel } from "./adapter.ts";
 import {
   AgentModels,
+  agentsWithOtherModels,
   listingFailedText,
   listModelsMs,
   loggedModelDrops,
   modelsCacheMs,
+  recentModelsMs,
 } from "./agent-models.ts";
 import { MethodError } from "./method-error.ts";
 import { TestClock, testAdapter, testModels } from "./test-sessions.ts";
@@ -130,6 +132,62 @@ describe("listing an agent's models", () => {
     clock.advance(1);
     await models.list(adapter);
     expect(listings).toHaveLength(2);
+  });
+
+  test("a request for a recent list takes one of up to a minute, and lists again after it", async () => {
+    const { models, adapter, listings, clock } = setup();
+    await models.list(adapter);
+    clock.advance(recentModelsMs - 1);
+    await models.list(adapter, "recent");
+    expect(listings).toHaveLength(1);
+    clock.advance(1);
+    await models.list(adapter);
+    expect(listings).toHaveLength(1);
+    await models.list(adapter, "recent");
+    expect(listings).toHaveLength(2);
+  });
+
+  test("a request for the list of now skips the kept one, which others then get", async () => {
+    const { models, adapter, listing, listings } = setup();
+    await models.list(adapter);
+    listing.models = [model("new")];
+    expect(await models.list(adapter)).toEqual(testModels);
+    expect(await models.list(adapter, "now")).toEqual([model("new")]);
+    expect(await models.list(adapter)).toEqual([model("new")]);
+    expect(listings).toHaveLength(2);
+  });
+
+  test("while a list is read again, the kept one still answers, and stays when the reading fails", async () => {
+    const { models, adapter, listing } = setup();
+    await models.list(adapter);
+    let fail = (_: Error) => {};
+    listing.hold = new Promise((_, reject) => (fail = reject));
+    const again = refusal(models.list(adapter, "now"));
+    await tick();
+    await models.checkChoice(adapter, "small", null);
+    expect(await models.list(adapter)).toEqual(testModels);
+    fail(new Error("no network"));
+    expect((await again).code).toBe("agent_unavailable");
+    expect(await models.list(adapter)).toEqual(testModels);
+  });
+
+  test("a listing that runs while the agent is forgotten is not kept, and says nothing of the sign-in", async () => {
+    const { models, adapter, listing, listings, none } = setup();
+    let release = () => {};
+    listing.hold = new Promise((resolve) => (release = resolve));
+    listing.models = [];
+    const before = models.list(adapter);
+    await tick();
+    models.forget(adapter.id);
+    listing.hold = undefined;
+    listing.models = [model("new")];
+    expect(await models.list(adapter)).toEqual([model("new")]);
+    listing.models = [];
+    release();
+    await before;
+    expect(await models.list(adapter)).toEqual([model("new")]);
+    expect(listings).toHaveLength(2);
+    expect(none).toEqual([]);
   });
 
   test("ten requests at once share one listing", async () => {
@@ -314,6 +372,15 @@ describe("checking a choice of model", () => {
 });
 
 describe("models added by id", () => {
+  test("only the agents whose added models differ have other models", () => {
+    expect([
+      ...agentsWithOtherModels(
+        { a: { added: [{ id: "one" }] }, b: { added: [{ id: "one" }] }, c: { off: true } },
+        { a: { added: [{ id: "one" }], off: true }, d: { added: [{ id: "two" }] } },
+      ),
+    ]).toEqual(["b", "d"]);
+  });
+
   test("follow the listed models, marked added and named by their id when unnamed", async () => {
     const { models, adapter } = setup({}, [{ id: "fresh", name: "Fresh" }, { id: "plain" }]);
     const listed = await models.list(adapter);
