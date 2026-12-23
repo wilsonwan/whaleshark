@@ -647,4 +647,44 @@ class StartComposerTest : ShellFixture() {
             fake.params("sessions.send").single().getValue("text").jsonPrimitive.content,
         )
     }
+
+    @Test
+    fun theEmptyFormStartsAVoiceConversationThatOpensItsSession() = runTest {
+        val fake = openList()
+        fake.drop()
+        fake.features = listOf("dictation")
+        fake.connect()
+        flush()
+        val sessions = shell.machines.value!!.single().sessions!!
+        val microphone = TestMicrophone()
+        sessions.microphone = microphone
+        tap("new-session")
+        loaded("talk")
+        flush()
+        tag("talk")
+            .assertContentDescriptionEquals("Voice conversation")
+            .assertIsEnabled()
+            .performClick()
+        flush()
+        assertEquals(1, microphone.starts)
+        tag("conversation-phase").assertTextEquals("Listening")
+        tag("start").assertDoesNotExist()
+        assertTrue(microphone.samples(ShortArray(16 * 400)))
+        assertTrue(microphone.samples(ShortArray(16 * 400) { if (it % 2 == 0) 4000 else -4000 }))
+        fake.piece("begin here")
+        flush()
+        repeat(3) { assertTrue(microphone.samples(ShortArray(16 * 400))) }
+        flush()
+        fake.ended()
+        flush()
+        flush()
+        loaded("conversation-phase")
+        tag("conversation-phase").assertTextEquals("The agent is working")
+        assertEquals(1, fake.params("sessions.start").size)
+        assertNotNull(sessions.composer!!.conversation)
+        tap("conversation-end")
+        flush()
+        tag("conversation-phase").assertDoesNotExist()
+        tag("stop").assertIsEnabled()
+    }
 }

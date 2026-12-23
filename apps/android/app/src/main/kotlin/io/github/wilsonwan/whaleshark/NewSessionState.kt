@@ -86,6 +86,8 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                 ?.takeIf { EntityKey("project", it) in directory.entities }
                 ?.let { DictationPlace(it, agentId) }
 
+    override var conversation by mutableStateOf<VoiceConversation?>(null)
+
     val modelSheet = AgentSheetState()
     private var opened = false
     val modelAgent
@@ -258,6 +260,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     }
 
     fun close() {
+        conversation?.left()
         modelSheet.close()
         input.focus(false)
         opened = false

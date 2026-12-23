@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -17,50 +18,59 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import io.github.wilsonwan.whaleshark.dictation.Microphone
 
-/** What starts a voice conversation in the session. It asks for the microphone first. */
+/**
+ * What starts a voice conversation in the message box. It asks for the microphone first. The
+ * [begin] is as in [VoiceConversation].
+ */
 @Composable
-internal fun rememberTalk(composer: ComposerState): () -> Unit {
+internal fun rememberTalk(owner: Dictated, begin: () -> Boolean = { false }): () -> Unit {
+    val newest by rememberUpdatedState(begin)
+    val activity = LocalActivity.current as? LifecycleOwner
     val context = LocalContext.current
     val open = LocalOpenSettings.current
     val voice = LocalVoice.current
-    fun begin() {
-        val connection = composer.machine.connection ?: return
-        if (composer.conversation != null) return
-        if (!composer.draft.text.isBlank() || composer.draft.attachments.isNotEmpty()) {
-            composer.failure = "Send or clear the message before a voice conversation."
+    fun talk() {
+        val connection = owner.machine.connection ?: return
+        if (owner.conversation != null) return
+        if (!owner.draft.text.isBlank() || owner.draft.attachments.isNotEmpty()) {
+            owner.failure = "Send or clear the message before a voice conversation."
             return
         }
         val microphone: Microphone =
-            composer.machine.microphone
+            owner.machine.microphone
                 ?: AndroidMicrophone(context.applicationContext, echoCancelled = true)
         val conversation =
             VoiceConversation(
-                composer,
+                owner,
                 connection,
                 microphone,
                 PhoneSpeaker(context),
                 { voice.pauseMs },
                 { voice.firstPart },
                 { open("dictation") },
+                { activity?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) != false },
+                { newest() },
             )
-        composer.conversation = conversation
+        owner.conversation = conversation
         conversation.start()
     }
     val launcher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-            if (it) begin()
-            else composer.failure = "Whaleshark needs the microphone for a voice conversation."
+            if (it) talk()
+            else owner.failure = "Whaleshark needs the microphone for a voice conversation."
         }
     return {
         if (
-            composer.machine.microphone == null &&
+            owner.machine.microphone == null &&
                 context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
                     PackageManager.PERMISSION_GRANTED
         )
             launcher.launch(Manifest.permission.RECORD_AUDIO)
-        else begin()
+        else talk()
     }
 }
 
