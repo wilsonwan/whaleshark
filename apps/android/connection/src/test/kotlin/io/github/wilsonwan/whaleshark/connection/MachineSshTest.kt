@@ -29,6 +29,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
@@ -38,6 +39,7 @@ import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -94,6 +96,18 @@ class MachineSshTest {
                 .filterIsInstance<EntityData.Machine>()
                 .singleOrNull()
                 ?.name
+
+    private fun assertSameEvents(sent: List<Event>, seen: List<Event>) {
+        fun brief(event: Event?) = event?.let {
+            "${it.name} ${it.data["n"]} of ${it.data.toString().length} characters"
+        }
+        val at = (0..maxOf(sent.size, seen.size)).find { sent.getOrNull(it) != seen.getOrNull(it) }
+        if (at == null) return
+        fail(
+            "Sent ${sent.size} events and saw ${seen.size}. The first difference is at $at: " +
+                "sent ${brief(sent.getOrNull(at))}, saw ${brief(seen.getOrNull(at))}"
+        )
+    }
 
     private fun snapshots(machine: MachineConnection): List<DirectorySnapshot> {
         val shown = CopyOnWriteArrayList<DirectorySnapshot>()
@@ -350,20 +364,22 @@ class MachineSshTest {
         machine.reaches<MachineState.Connected>()
         val stuck = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        val seen = CopyOnWriteArrayList<Event>()
-        phone.scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            machine.events.collect {
-                seen.add(it)
-                stuck.complete(Unit)
-                release.await()
-            }
-        }
-        val link = server.links.receive()
         val filler = JsonPrimitive("x".repeat(256 * 1024))
         val sent =
             List(64) { number ->
                 Event("large", JsonObject(mapOf("n" to JsonPrimitive(number), "filler" to filler)))
             }
+        val seen = CopyOnWriteArrayList<Event>()
+        val allSeen = CompletableDeferred<Unit>()
+        phone.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            machine.events.collect {
+                seen.add(it)
+                if (seen.size == sent.size) allSeen.complete(Unit)
+                stuck.complete(Unit)
+                release.await()
+            }
+        }
+        val link = server.links.receive()
         val sending = launch(Dispatchers.IO) { sent.forEach { link.send(it) } }
         stuck.await()
         ssh.awaitProbes(ssh.probes.get() + 8)
@@ -374,7 +390,8 @@ class MachineSshTest {
         release.complete(Unit)
         sending.join()
         machine.call("ping", JsonObject(emptyMap()))
-        assertEquals(sent, seen)
+        withTimeoutOrNull(10.seconds) { allSeen.await() }
+        assertSameEvents(sent, seen)
         assertEquals(1, ssh.sessionsOpened.get())
     }
 

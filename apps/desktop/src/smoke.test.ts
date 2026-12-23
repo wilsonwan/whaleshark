@@ -26,10 +26,13 @@ test("only the app's own files count as local requests", () => {
   expect(isLocalRequest("data:font/woff2;base64,AAAA")).toBe(false);
 });
 
-test("a picture's colours are counted once each", () => {
-  expect(coloursIn(Buffer.alloc(0))).toBe(0);
-  expect(coloursIn(Buffer.from([1, 2, 3, 255, 1, 2, 3, 255]))).toBe(1);
-  expect(coloursIn(Buffer.from([1, 2, 3, 255, 1, 2, 4, 255, 1, 2, 3, 255]))).toBe(2);
+test("a picture's colours are listed once each, the most common first", () => {
+  expect(coloursIn(Buffer.alloc(0))).toEqual([]);
+  expect(coloursIn(Buffer.from([1, 2, 3, 255, 1, 2, 3, 255]))).toEqual(["rgb(3, 2, 1)"]);
+  expect(coloursIn(Buffer.from([1, 2, 4, 255, 1, 2, 3, 255, 1, 2, 3, 255]))).toEqual([
+    "rgb(3, 2, 1)",
+    "rgb(4, 2, 1)",
+  ]);
 });
 
 function smokeProfile(cleanup: (fn: () => void) => void) {

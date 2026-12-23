@@ -474,6 +474,7 @@ async function openWindow() {
   window.webContents.setWindowOpenHandler(windowOpenHandler((url) => shell.openExternal(url)));
 
   if (smoke) {
+    if (app.commandLine.hasSwitch("smoke-shown")) window.show();
     const project = app.commandLine.getSwitchValue("smoke-project");
     installSmokeChecks(window, {
       project,

@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -47,7 +47,9 @@ export function writeStandInSsh(folder: string): string {
 }
 
 export function setStandIn(folder: string, script: StandInScript): void {
-  writeFileSync(join(folder, "script.json"), JSON.stringify(script));
+  const next = join(folder, "script.json.next");
+  writeFileSync(next, JSON.stringify(script));
+  renameSync(next, join(folder, "script.json"));
 }
 
 export function standInCalls(folder: string): StandInCall[] {
