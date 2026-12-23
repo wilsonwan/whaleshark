@@ -5,16 +5,24 @@ import { useConnection } from "../sessions";
 import { openSettings } from "../shell/overlays";
 import { cx } from "../ui/classes";
 import { Tooltip } from "../ui/Tooltip";
-import { connectionSummary, machineSummary, toneDot } from "./status";
+import { useInstallStep } from "./ServerSetup";
+import { connectionSummary, installingSummary, machineSummary, toneDot } from "./status";
 
 export function ConnectionButton() {
   const connection = useConnection();
   const status = useMachinesStore()?.sample ? { source: "sample" as const } : connection;
   const { machines } = useMachines();
-  const off = machines.find(
-    ({ id, active }) => !active && status.source === "server" && id === status.state.machine,
-  );
-  const { text, tone } = off ? machineSummary(off) : connectionSummary(status);
+  const id = status.source === "server" ? status.state.machine : undefined;
+  const machine = machines.find((m) => m.id === id);
+  const step = useInstallStep(id);
+  const summary =
+    machine && !machine.active
+      ? machineSummary(machine)
+      : step
+        ? installingSummary
+        : connectionSummary(status);
+  const { tone } = summary;
+  const text = machine && step ? `Installing on ${machine.name}… ${step}` : summary.text;
   return (
     <Tooltip content={text} side="top">
       <Button

@@ -1,5 +1,5 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { expect, test, vi } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 import {
   readDesktop,
   type SetupReply,
@@ -44,6 +44,7 @@ function setupApi() {
     rollback: vi.fn(success),
     enableLinger: vi.fn(success),
     cancelUpdate: vi.fn(success),
+    cancelInstall: vi.fn(success),
     onProgress: () => () => {},
   } satisfies DesktopSetup;
 }
@@ -179,6 +180,7 @@ test("the desktop bridge reader passes on only checked values", async () => {
     { ...event, machine: "bad" },
     { ...event, step: "constructor" },
     { ...event, waiting: 1 },
+    { ...event, report: { current: "bad" } },
   ])
     send!(bad);
   send!(event);
@@ -394,11 +396,12 @@ function remoteSetup(
   extra: Partial<DesktopSetup> = {},
   sshMultiplexing?: boolean,
   draw?: typeof renderApp,
+  change: Parameters<typeof sshSummary>[3] = {},
 ) {
   const remote = sshState(forgeId, state);
   const list = (activity: "idle" | "busy") => [
     localSummary(),
-    sshSummary(forgeId, "Forge", remote, { activity }),
+    sshSummary(forgeId, "Forge", remote, { activity, ...change }),
   ];
   const machines = fakeMachines(list("idle"));
   machines.mocks.chosen.mockResolvedValue(forgeId);
@@ -420,8 +423,8 @@ function remoteSetup(
     api,
     machines,
     busy: () => act(() => machines.set(list("busy"))),
-    progress: (step: Progress["step"], waiting = false) =>
-      act(() => notify({ machine: forgeId, step, waiting })),
+    progress: (step: Progress["step"], more: Partial<Progress> = {}) =>
+      act(() => notify({ machine: forgeId, step, ...more })),
   };
 }
 
@@ -446,45 +449,31 @@ test("the setup check explains why a machine cannot be installed, and can check 
     unmount();
   }
 });
-test("the install warns of new sign-ins when SSH connections are not shared", async () => {
-  const { user, api } = remoteSetup(available, missing, {}, false);
-  await user.click(await screen.findByRole("button", { name: "Check again" }));
-  expect(api.probe).toHaveBeenLastCalledWith(forgeId);
-  (await screen.findByRole("button", { name: "Install the server" })).focus();
-  await user.keyboard("{Enter}");
-  const dialog = await screen.findByRole("dialog", { name: "Install the server on Forge" });
-  expect(dialog.textContent).toContain(reconnectWarning);
-});
-
-test("a keyboard install returns focus, explains both folders and keeps progress in Settings", async () => {
+test("a computer from before installs at its button, with the folders under closed details", async () => {
   const result = deferred<SetupReply>();
   const install = vi.fn(() => result.promise);
   const { user, progress } = remoteSetup(available, missing, { install });
-  const button = await screen.findByRole("button", { name: "Install the server" });
-  button.focus();
-  await user.keyboard("{Enter}");
-  const title = "Install the server on Forge";
-  const dialog = await screen.findByRole("dialog", { name: title });
-  expect(dialog.textContent).toContain("68 MB");
-  expect(dialog.textContent).toContain("~/.local/share/whaleshark/server");
-  expect(dialog.textContent).toContain("~/.whaleshark");
-  expect(dialog.textContent).toContain("It starts with the computer.");
-  expect(dialog.textContent).toContain("already set up there is replaced");
-  expect(dialog.textContent).not.toMatch(/XDG_DATA_HOME|checkout|Updating restarts/);
-  expect(dialog.textContent).not.toContain(reconnectWarning);
-  await user.keyboard("{Escape}");
+  const details = (await screen.findByText(/68 MB/)).closest("details")!;
+  expect(details.open).toBe(false);
+  expect(details.textContent).toContain("~/.local/share/whaleshark/server");
+  expect(details.textContent).toContain("~/.whaleshark");
+  expect(details.textContent).toContain("It starts with the computer.");
   expect(install).not.toHaveBeenCalled();
-  await waitFor(() => expect(document.activeElement === button).toBe(true));
-  await user.click(button);
-  await user.click(
-    within(await screen.findByRole("dialog", { name: title })).getByRole("button", {
-      name: "Install the server",
-    }),
-  );
+  screen.getByRole("button", { name: "Install the server" }).focus();
+  await user.keyboard("{Enter}");
   expect(install).toHaveBeenCalledExactlyOnceWith(forgeId);
-  for (const step of ["space", "download", "verify", "unpack", "install", "cleanup"] as const) {
-    progress(step);
-    expect(screen.getByText(stepNames[step] + "…").getAttribute("role")).toBe("status");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText("Installing on Forge…")).toBeTruthy();
+  for (const [step, text] of [
+    ["space", stepNames.space],
+    ["download", stepNames.download],
+    ["verify", stepNames.verify],
+    ["unpack", stepNames.unpack],
+    ["install", "Setting up the server"],
+    ["cleanup", stepNames.cleanup],
+  ] as const) {
+    progress(step, { installing: true });
+    expect(screen.getByRole("status").textContent).toBe(text + "…");
   }
   const page = await settings();
   expect(page.getByText("Cleaning up…")).toBeTruthy();
@@ -494,6 +483,227 @@ test("a keyboard install returns focus, explains both folders and keeps progress
   await user.keyboard("{Escape}");
   expect(screen.getByRole("alert").textContent).toBe("<img src=x> & failed");
 });
+
+test("a server that is set up another way is replaced only at the button", async () => {
+  const report = { ...available, system: { ...system, tools: [...system.tools], service: true } };
+  const { user, api } = remoteSetup(report);
+  await screen.findByText("Another Whaleshark server is set up on Forge. Installing replaces it.");
+  expect(api.install).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Install the server" }));
+  expect(api.install).toHaveBeenCalledExactlyOnceWith(forgeId, "replace");
+});
+
+describe("a connection that was just added", () => {
+  test("shows its step at the button of the sidebar until it is connected", async () => {
+    const { progress, reply, turn, fake } = added(missing, {}, { draw: renderApp });
+    const button = await screen.findByRole("button", {
+      name: /^Connections: Installing on Forge…/,
+    });
+    progress("unpack", { installing: true });
+    expect(button.getAttribute("aria-label")).toBe(
+      "Connections: Installing on Forge… " + stepNames.unpack + "…",
+    );
+    await turn(connectedState(2));
+    await act(async () => fake.subscribed(2, { epoch: "e", seq: 1, reset: true, entities: [] }));
+    await reply({ ok: true, report: { ...available, current: carriedServer.version } });
+    expect(button.getAttribute("aria-label")).toBe("Connections: Connected");
+  });
+
+  const connecting = { state: "connecting" };
+  const needsPerson = { state: "needs-person", reason: "auth", message: "Sign in." };
+  function added(
+    state: object = missing,
+    extra: Partial<DesktopSetup> = {},
+    options: { sshMultiplexing?: boolean; draw?: typeof renderApp } = {},
+  ) {
+    const result = deferred<SetupReply>();
+    const install = vi.fn<DesktopSetup["install"]>(() => result.promise);
+    const page = remoteSetup(
+      available,
+      state,
+      { install, ...extra },
+      options.sshMultiplexing,
+      options.draw,
+      { adding: true },
+    );
+    const turn = (next: object, change: Parameters<typeof sshSummary>[3] = {}) =>
+      act(async () => {
+        const state = sshState(forgeId, next);
+        page.machines.set([localSummary(), sshSummary(forgeId, "Forge", state, change)]);
+        page.fake.setState(state);
+      });
+    return { ...page, install, turn, reply: (r: SetupReply) => act(async () => result.resolve(r)) };
+  }
+  const row = async () => within((await settings()).getByRole("group", { name: "Forge" }));
+
+  test("gets the server by itself, says where it is, and leaves nothing to dismiss", async () => {
+    const { install, progress, reply, turn, api, fake } = added();
+    await screen.findByText("Installing on Forge…");
+    expect(install).toHaveBeenCalledExactlyOnceWith(forgeId);
+    expect(api.probe).not.toHaveBeenCalledWith(forgeId, "background");
+    progress("download", { installing: true, cancellable: true, report: available });
+    expect(screen.getByRole("status").textContent).toBe("Downloading…");
+    expect(screen.getByText(/68 MB/).closest("details")!.open).toBe(false);
+    const line = await row();
+    expect(line.getByText("Installing on Forge…")).toBeTruthy();
+    expect(line.getByText("Installing the server")).toBeTruthy();
+    expect(line.queryByText(/Windows opens a new SSH connection/)).toBeNull();
+    expect(line.queryByRole("button", { name: "Try again" })).toBeNull();
+    progress("install", { installing: true, cancellable: false });
+    expect(line.queryByRole("button", { name: "Cancel" })).toBeNull();
+    await turn(connectedState(2));
+    await act(async () => fake.subscribed(2, { epoch: "e", seq: 1, reset: true, entities: [] }));
+    await reply({ ok: true, report: { ...available, current: carriedServer.version } });
+    expect(line.getByText("Connected")).toBeTruthy();
+    expect(line.queryByRole("status")).toBeNull();
+    expect(line.queryByRole("button", { name: "Dismiss" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Connection", hidden: true })).toBeNull();
+    expect(install).toHaveBeenCalledOnce();
+  });
+
+  test("waits for the sign-in, however late it works", async () => {
+    const { install, turn } = added(connecting);
+    await turn(needsPerson, { adding: true });
+    expect(install).not.toHaveBeenCalled();
+    await turn(missing, { adding: true });
+    expect(install).toHaveBeenCalledExactlyOnceWith(forgeId);
+  });
+
+  test.each([
+    ["does not run", { state: "not-running", connectedBefore: false }],
+    ["is older", { state: "not-installed", reason: "old" }],
+    [
+      "speaks another protocol",
+      {
+        state: "incompatible",
+        server: { name: "s", version: "1.0.0" },
+        serverProtocol: 1,
+        appProtocol: 2,
+      },
+    ],
+    ["runs", connectedState(2)],
+  ])("keeps a server that %s", async (_name, state) => {
+    const { install, turn } = added(connecting);
+    await turn(state);
+    await row();
+    expect(install).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [{ unsupported: "Forge runs on sparc." }, "Not supported. Forge runs on sparc."],
+    [{ missing: "Forge needs tar." }, "Missing tools. Forge needs tar."],
+  ])("says why nothing can be installed: %o", async (fields, text) => {
+    const { reply, turn, install } = added();
+    await screen.findByText("Installing on Forge…");
+    await turn(missing);
+    await reply({ ok: true, report: { ...available, ...fields } });
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.queryByText("Installing on Forge…")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+    expect(install).toHaveBeenCalledOnce();
+  });
+
+  test("can be cancelled, and then waits for the button", async () => {
+    const { user, api, progress, reply, turn, install } = added();
+    await screen.findByText("Installing on Forge…");
+    progress("download", { installing: true, cancellable: true });
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(api.cancelInstall).toHaveBeenCalledExactlyOnceWith(forgeId);
+    await turn(missing);
+    await reply({ ok: true, report: available });
+    expect(screen.queryByText("Installing on Forge…")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Install the server" })).toBeTruthy();
+    expect(install).toHaveBeenCalledOnce();
+  });
+
+  test("keeps a failure until it is dismissed or tried again, and never repeats by itself", async () => {
+    const { user, reply, turn, install } = added();
+    await screen.findByText("Installing on Forge…");
+    await turn(missing);
+    await reply({ ok: false, message: "Could not download.", report: available });
+    expect(screen.getByRole("alert").textContent).toBe("Could not download.");
+    await turn({ state: "unavailable", message: "Gone", connectedBefore: false });
+    await turn(missing);
+    expect(screen.getByRole("alert").textContent).toBe("Could not download.");
+    expect(install).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "Install the server" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(install).toHaveBeenCalledTimes(2);
+  });
+
+  test("a dismissed failure leaves the button", async () => {
+    const { user, reply, turn, install } = added();
+    await screen.findByText("Installing on Forge…");
+    await turn(missing);
+    await reply({ ok: false, message: "Could not download.", report: available });
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Install the server" })).toBeTruthy();
+    expect(install).toHaveBeenCalledOnce();
+  });
+
+  test("a fresh page joins the install that runs, and starts none beside it", async () => {
+    const result = deferred<SetupReply>();
+    const resume = vi.fn(() => result.promise);
+    const jobs = async () => [
+      { machine: forgeId, step: "download" as const, installing: true as const, cancellable: true },
+    ];
+    const { install } = added(missing, { jobs, resume });
+    await screen.findByText("Downloading…");
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    expect(resume).toHaveBeenCalledExactlyOnceWith(forgeId);
+    expect(install).not.toHaveBeenCalled();
+  });
+
+  test("the row alone says that Windows may ask to sign in again", async () => {
+    added(missing, {}, { sshMultiplexing: false });
+    await screen.findByText("Installing on Forge…");
+    expect(screen.queryByText(reconnectWarning)).toBeNull();
+    expect((await row()).getByText(reconnectWarning)).toBeTruthy();
+  });
+});
+
+test.each(["update", "rollback", "enableLinger"] as const)(
+  "a %s that works leaves nothing to dismiss",
+  async (action) => {
+    const report = { ...older, system: { ...system, tools: [...system.tools] } };
+    const { user, fake, api } = remoteSetup(report, connectedState(2, "1.0.0"), {
+      rollbackPreview: async () => ({
+        ok: true,
+        preview: { from: "1.0.0", to: "0.9.0", restoresBackupFrom: null },
+      }),
+    });
+    await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
+    await act(async () => fake.subscribed(2, { epoch: "e", seq: 1, reset: true, entities: [] }));
+    await settings();
+    const row = unfoldComputer("Forge");
+    const [opens, confirms] = {
+      update: [update, "Update now"],
+      rollback: ["Roll back to 0.9.0…", "Roll back"],
+      enableLinger: ["Keep it running", "Keep it running"],
+    }[action];
+    await user.click(await row.findByRole("button", { name: opens }));
+    const question = within(await screen.findByRole("dialog", { name: /on Forge$/ }));
+    await user.click(question.getByRole("button", { name: confirms }));
+    expect(api[action]).toHaveBeenCalledOnce();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /on Forge$/ })).toBeNull());
+    expect(row.queryByRole("status")).toBeNull();
+    expect(row.queryByRole("button", { name: "Dismiss" })).toBeNull();
+  },
+);
+
+test("an install on this computer that works leaves nothing to dismiss", async () => {
+  const { user, fake, result } = setup(offline);
+  await user.click(await screen.findByRole("button", { name: "Install the server" }));
+  await confirmInstall(user);
+  await act(async () => result.resolve({ ok: true }));
+  act(() => fake.setState(connectedState(1)));
+  await act(async () => fake.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: [] }));
+  expect(screen.queryByRole("region", { name: "Connection" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+});
+
 const incompatible = {
   state: "incompatible",
   server: { name: "server", version: "1.0.0" },
@@ -559,7 +769,7 @@ test("the wait stays on the named row, which can cancel it", async () => {
   expect(now.hasAttribute("disabled")).toBe(true);
   await user.click(screen.getByRole("button", { name: "Update when idle" }));
   expect(updateServer).toHaveBeenCalledExactlyOnceWith(forgeId, "idle");
-  progress("update", true);
+  progress("update", { waiting: true });
   expect(page.getByText("Update waiting for idle")).toBeTruthy();
   expect(page.getByRole("button", { name: "Update now" }).hasAttribute("disabled")).toBe(true);
   await user.click(page.getByRole("button", { name: "Cancel" }));
@@ -683,9 +893,9 @@ test("a fresh page finds a waiting update and can cancel it", async () => {
   expect(api.probe).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Cancel" }));
   expect(api.cancelUpdate).toHaveBeenCalledExactlyOnceWith(forgeId);
-  await act(async () => result.resolve({ ok: true, message: "Update cancelled.", report: older }));
+  await act(async () => result.resolve({ ok: true, report: older }));
   expect(screen.queryByText("Update waiting for idle")).toBeNull();
-  expect(screen.getByText("Update cancelled.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
 });
 test("a revised rollback shows the new restore and waits for another confirmation", async () => {
   const rollbackPreview = vi.fn<DesktopSetup["rollbackPreview"]>(async () => ({
@@ -699,7 +909,7 @@ test("a revised rollback shows the new restore and waits for another confirmatio
       preview: { from: "2.0.0", to: "1.0.0", restoresBackupFrom: "20260301T000000Z" },
       message: "Review the new plan.",
     })
-    .mockResolvedValueOnce({ ok: true, message: "Rolled back.", report: older });
+    .mockResolvedValueOnce({ ok: true, report: older });
   const { user, fake } = remoteSetup(older, connectedState(2, "1.0.0"), {
     rollbackPreview,
     rollback,
@@ -719,5 +929,5 @@ test("a revised rollback shows the new restore and waits for another confirmatio
   expect(rollback).toHaveBeenCalledOnce();
   await user.click(dialog.getByRole("button", { name: "Roll back" }));
   expect(rollback).toHaveBeenCalledTimes(2);
-  expect(row.getByText("Rolled back.")).toBeTruthy();
+  expect(row.queryByRole("button", { name: "Dismiss" })).toBeNull();
 });

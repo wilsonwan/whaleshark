@@ -475,7 +475,7 @@ describe("saving", () => {
     expect(
       JSON.parse(require("node:fs").readFileSync(join(folder, storeFileName), "utf8")),
     ).toEqual({
-      machines: [{ id: added, name: input.host, ...input }],
+      machines: [{ id: added, name: input.host, ...input, adding: true }],
       "chosen-machine": added,
     });
     expect(t.machines.list().map((item) => item.name)).toEqual([
@@ -572,6 +572,54 @@ describe("saving", () => {
       state: "connected",
       socket: "ssh://new.example.test",
     });
+  });
+});
+
+describe("adding", () => {
+  const input = { host: "new.example.test", connectAtStart: true };
+  const outcome = (state: "not-installed" | "needs-person" | "not-running", reason?: string) => ({
+    message: "",
+    outcome: { state, reason, message: "" } as never,
+  });
+  const adding = (t: ReturnType<typeof setup>, machineId: string) =>
+    t.machines.list().find((row) => row.id === machineId)?.adding;
+  function add(t = setup()) {
+    const added = t.machines.save(input);
+    if (!added.ok) throw new Error(added.message);
+    return { t, added: added.id };
+  }
+
+  test("lasts through a sign-in that fails, an edit and a computer without a server", async () => {
+    const { t, added } = add();
+    t.last(added).events.failed(outcome("needs-person", "auth"));
+    expect(adding(t, added)).toBe(true);
+    t.machines.save({ ...input, id: added, host: "other.example.test" });
+    t.last(added).events.failed(outcome("not-installed", "missing"));
+    expect(adding(t, added)).toBe(true);
+    expect(new MachineStore(folder).read().data.machines[0]?.adding).toBe(true);
+    t.registry.added(added);
+    expect(adding(t, added)).toBeUndefined();
+    expect(new MachineStore(folder).read().data.machines[0]).not.toHaveProperty("adding");
+    t.machines.save({ ...input, id: added, host: "third.example.test" });
+    expect(adding(t, added)).toBeUndefined();
+  });
+
+  test.each([
+    ["connected", (socket: FakeSocket) => socket.hello()],
+    ["incompatible", (socket: FakeSocket) => socket.hello(999)],
+    ["stopped", (socket: FakeSocket) => socket.events.failed(outcome("not-running"))],
+    ["old", (socket: FakeSocket) => socket.events.failed(outcome("not-installed", "old"))],
+  ])("ends at a server that is there and %s", async (_name, answer) => {
+    const { t, added } = add();
+    answer(t.last(added));
+    await settle();
+    expect(adding(t, added)).toBeUndefined();
+  });
+
+  test("a connection from before is not being added", () => {
+    const t = setup({ entries: [machine(1)] });
+    t.last(id(1)).events.failed(outcome("not-installed", "missing"));
+    expect(adding(t, id(1))).toBeUndefined();
   });
 });
 

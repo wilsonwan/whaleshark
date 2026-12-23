@@ -5,7 +5,10 @@ import {
   ServerSetup,
   SetupMessage,
   useDesktop,
+  useInstallFailed,
+  useInstallStep,
   connectionSummary,
+  installingSummary,
   machineSummary,
   awakeProblemText,
   type Summary,
@@ -117,7 +120,10 @@ function MachineRow({
   onRemove: () => void;
 }) {
   const { app, carriedServer, linux } = useDesktop();
-  const { entry, state, summary } = row;
+  const { entry, state } = row;
+  const installing = !!useInstallStep(row.id);
+  const installFailed = useInstallFailed(row.id);
+  const summary = installing ? installingSummary : row.summary;
   const way = wayTo(row);
   const phones = useConnectedPhones(row.id);
   const notListed = state.state === "needs-person" && state.reason === "not-listed";
@@ -132,6 +138,8 @@ function MachineRow({
   const triesAgain =
     !connects &&
     !notListed &&
+    !installing &&
+    !installFailed &&
     (entry ? row.active && tryAgainStates.has(state.state) : !connected && !goingOn);
   return (
     <div aria-label={row.name} role="group" className="flex flex-col">

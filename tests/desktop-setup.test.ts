@@ -1,4 +1,4 @@
-import { Setup } from "../apps/desktop/src/setup/actions";
+import { Setup, type Progress } from "../apps/desktop/src/setup/actions";
 import { preamble, encodeMessage, protocolMajor } from "../packages/protocol/src/index";
 import { carriedRelease } from "../apps/desktop/src/carried-server";
 import { createHash, randomBytes } from "node:crypto";
@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { makeBundle } from "../apps/server/src/bundle/test-bundle";
 import { packRelease } from "../scripts/server-tarball";
 import {
@@ -236,6 +236,7 @@ esac
     prompts,
     page,
     registry,
+    store,
     setup,
     links,
     target,
@@ -275,6 +276,7 @@ test("probe, stage and install from a private directory through the command befo
     packages: "none",
     tools: ["sha256sum", "tar", "gzip"],
     free: 716800,
+    service: false,
     current: null,
     versions: [],
   });
@@ -388,7 +390,7 @@ test.each(["curl", "wget"])(
     f.remote({ HTTP: "500" });
     const failed = await f.setup.invoke("install", entry.id);
     expect(failed.ok).toBe(false);
-    expect(failed.message).toContain("Could not stage the server.");
+    expect(failed.message).toContain("The server could not be downloaded. Nothing was installed.");
     f.remote();
     expect(await f.setup.invoke("install", entry.id)).toMatchObject({
       ok: true,
@@ -403,7 +405,7 @@ test.each(["curl", "wget"])(
     f.remote({ HTTP: "404" });
     const result = await f.setup.invoke("install", entry.id);
     expect(result.ok).toBe(false);
-    expect(result.message).toContain("Could not stage the server.");
+    expect(result.message).toContain("The server could not be downloaded. Nothing was installed.");
     expect(result.message).not.toContain("MISSING");
     if (program === "curl") expect(f.fileText("downloads")).not.toContain(" -D ");
   },
@@ -527,7 +529,8 @@ test.each([0, 8])(
       ok: code === 0,
       report: { current: version, system: { linger: "no" } },
     });
-    expect(result.message).toContain(code === 0 ? version : "already runs a newer");
+    if (code === 0) expect(result).not.toHaveProperty("message");
+    else expect(result.message).toContain("already runs a newer");
     expect(steps.at(-1)).toBe("probe");
     expect(
       f
@@ -543,11 +546,12 @@ test.each([0, 8])(
     );
     const retry = calls.findIndex((c) => c.args.at(-1) !== "sh -s");
     expect(retry).toBeGreaterThan(0);
-    expect(calls.slice(retry)).toHaveLength(2);
-    for (const call of calls.slice(retry)) {
-      expect(call.hasToken).toBe(false);
-      expect(call.args).toContain("BatchMode=yes");
-    }
+    expect(
+      calls.slice(retry).map((c) => [c.args.at(-1) === "sh -s", c.args.includes("BatchMode=yes")]),
+    ).toEqual([
+      [false, false],
+      [true, true],
+    ]);
   },
 );
 
@@ -637,10 +641,9 @@ test("a lingering failure gives the placeholder, a successful retry checks the r
       "Build box needs an administrator for this. Run sudo loginctl enable-linger <user> on Build box, then press Check again.",
   });
   f.remote({ LINGER: "yes" });
-  expect(await f.setup.invoke("enableLinger", entry.id)).toMatchObject({
-    ok: true,
-    report: { system: { linger: "yes" } },
-  });
+  const kept = await f.setup.invoke("enableLinger", entry.id);
+  expect(kept).toMatchObject({ ok: true, report: { system: { linger: "yes" } } });
+  expect(kept).not.toHaveProperty("message");
   expect(
     f
       .fileText("login")
@@ -682,9 +685,158 @@ test("stage first and abandon the waiting change on cancel", async () => {
   expect(existsSync(join(f.home, "calls"))).toBe(false);
 });
 
+function checkoutService() {
+  const units = join(f.env.XDG_CONFIG_HOME!, "systemd/user");
+  mkdirSync(units, { recursive: true });
+  writeFileSync(join(units, "whaleshark-server.service"), "");
+}
+
+describe("a connection that is being added", () => {
+  const input = { host: "new.example.test", connectAtStart: true };
+  const summary = (id: string) => f.registry.list().find((row) => row.id === id)!;
+  async function add() {
+    const added = f.registry.save(input);
+    if (!added.ok) throw new Error(added.message);
+    await until(() => summary(added.id).state.state === "not-installed", "a computer without it");
+    expect(summary(added.id).adding).toBe(true);
+    return added.id;
+  }
+  const saved = (id: string) => f.store.read().data.machines.find((row) => row.id === id);
+  function hangingDownload() {
+    rmSync(join(f.bin, "curl"));
+    f.stub(
+      "curl",
+      'echo started >> "$HOME/downloads"\nwhile [ ! -e "$HOME/end" ]; do /usr/bin/sleep 0.05; done\nexit 1',
+    );
+    return {
+      started: () => existsSync(join(f.home, "downloads")),
+      end: () => writeFileSync(join(f.home, "end"), ""),
+    };
+  }
+
+  test("gets the server, and leaves nothing to dismiss", async () => {
+    const id = await add();
+    const seen: Progress[] = [];
+    f.setup.progress = (event) => seen.push(event);
+    const retry = vi.spyOn(f.registry, "retry");
+    const reply = await f.setup.invoke("install", id);
+    expect(reply).toMatchObject({ ok: true, report: { current: version } });
+    expect(retry.mock.calls).toEqual([[id, "person"]]);
+    expect(reply).not.toHaveProperty("message");
+    expect(summary(id).adding).toBeUndefined();
+    expect(saved(id)).not.toHaveProperty("adding");
+    expect(seen.every((event) => event.installing)).toBe(true);
+    const cancellable = (step: Step) => seen.find((event) => event.step === step)?.cancellable;
+    expect(seen.find((event) => event.step === "download")?.report).toMatchObject({ version });
+    expect([cancellable("download"), cancellable("install")]).toEqual([true, false]);
+  });
+
+  test("an unsupported system gets no install, and the report says why", async () => {
+    f.remote({ OS: "Darwin" });
+    const id = await add();
+    const reply = await f.setup.invoke("install", id);
+    expect(reply).toMatchObject({ ok: true, report: { unsupported: expect.any(String) } });
+    expect(reply).not.toHaveProperty("message");
+    expect(existsSync(join(f.home, "downloads"))).toBe(false);
+    expect(summary(id).adding).toBeUndefined();
+  });
+
+  test("a service from a checkout is left alone, also when it is stopped", async () => {
+    checkoutService();
+    const reply = await f.setup.invoke("install", await add());
+    expect(reply).toMatchObject({ ok: true, report: { current: null, system: { service: true } } });
+    expect(existsSync(join(f.home, "downloads"))).toBe(false);
+  });
+
+  test("missing tools are named, and nothing is installed", async () => {
+    rmSync(join(f.bin, "gzip"));
+    const reply = await f.setup.invoke("install", await add());
+    expect(reply).toMatchObject({ ok: true, report: { missing: expect.stringContaining("gzip") } });
+    expect(existsSync(join(f.home, "downloads"))).toBe(false);
+  });
+
+  test("a server that appeared meanwhile is not replaced", async () => {
+    const id = await add();
+    mkdirSync(join(f.program, "0.9.0"), { recursive: true, mode: 0o700 });
+    symlinkSync("0.9.0", join(f.program, "current"));
+    expect(await f.setup.invoke("install", id)).toEqual({
+      ok: true,
+      report: expect.objectContaining({ current: "0.9.0" }),
+    });
+    expect(existsSync(join(f.home, "downloads"))).toBe(false);
+  });
+
+  test.each(["cancel", "disconnect"])("%s stops the download and changes nothing", async (how) => {
+    const { started, end } = hangingDownload();
+    const id = await add();
+    const install = f.setup.invoke("install", id);
+    await until(started, "the download");
+    if (how === "cancel") expect(await f.setup.invoke("cancelInstall", id)).toEqual({ ok: true });
+    else f.registry.disconnect(id);
+    const reply = await install;
+    expect(reply.ok).toBe(true);
+    expect(reply).not.toHaveProperty("message");
+    expect(existsSync(join(f.home, "calls"))).toBe(false);
+    expect(summary(id)).toMatchObject({ active: how === "cancel" });
+    expect(summary(id).adding).toBeUndefined();
+    expect(await f.setup.invoke("cancelInstall", id)).toMatchObject({ ok: false });
+    end();
+  });
+
+  test("a failure says what failed in plain words, and another try works", async () => {
+    f.remote({ FETCH_EXIT: "6" });
+    const id = await add();
+    const failed = await f.setup.invoke("install", id);
+    expect(failed).toMatchObject({ ok: false, report: { current: null } });
+    expect(failed.message).toMatch(/^The server could not be downloaded\. Nothing was installed\./);
+    expect(failed.message).not.toMatch(/STEP|STAGED/);
+    expect(summary(id).adding).toBeUndefined();
+    f.remote();
+    expect(await f.setup.invoke("install", id)).toMatchObject({ ok: true });
+  });
+
+  test("an app that closes in the middle goes on at its next start, with one install", async () => {
+    const { started, end } = hangingDownload();
+    const id = await add();
+    const cut = f.setup.invoke("install", id);
+    expect(await f.setup.invoke("install", id)).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("already running"),
+    });
+    await until(started, "the download");
+    f.registry.close();
+    expect((await cut).ok).toBe(false);
+    expect(saved(id)?.adding).toBe(true);
+    end();
+
+    rmSync(join(f.bin, "curl"));
+    f.stub("curl", 'cat "$FILE"');
+    const registry = new MachineRegistry({ store: f.store, ...f.links });
+    const next = new Setup({
+      home: f.home,
+      env: f.env,
+      commands: f.links.commands,
+      registry,
+      release: f.release,
+    });
+    expect(registry.list().find((row) => row.id === id)?.adding).toBe(true);
+    expect(await next.invoke("install", id)).toMatchObject({
+      ok: true,
+      report: { current: version },
+    });
+    expect(f.fileText("calls").match(/install/g)).toHaveLength(1);
+    expect(saved(id)).not.toHaveProperty("adding");
+    registry.close();
+  });
+});
+
 test("an active checkout service needs a readable directory", async () => {
+  checkoutService();
   f.remote({ SERVICE: "active" });
-  const result = await f.setup.invoke("install", entry.id);
+  const left = await f.setup.invoke("install", entry.id);
+  expect(left).toMatchObject({ ok: true, report: { current: null, system: { service: true } } });
+  expect(existsSync(join(f.home, "downloads"))).toBe(false);
+  const result = await f.setup.invoke("install", entry.id, "replace");
   expect(result).toMatchObject({
     ok: false,
     message: expect.stringContaining("cannot tell whether a session is working"),

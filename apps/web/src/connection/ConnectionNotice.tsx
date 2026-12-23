@@ -13,6 +13,8 @@ import {
   ServerSetup,
   SetupMessage,
   useDesktop,
+  useInstallFailed,
+  useInstallStep,
   useSetupResult,
   useSetupRows,
 } from "./ServerSetup";
@@ -104,9 +106,16 @@ export function ConnectionNotice({ hasData }: { hasData: boolean }) {
   const store = useMachinesStore();
   const { linux } = useDesktop();
   const { setup } = useLinux(linux);
+  const installing = useInstallStep(status.source === "server" ? status.state.machine : undefined);
   if (store?.sample || status.source !== "server" || status.state.state === "no-machine")
     return null;
   const { state } = status;
+  if (installing)
+    return (
+      <Notice title={`Installing on ${inSentence(machine.name)}…`}>
+        <ServerSetup state={state} />
+      </Notice>
+    );
   const known = hasData ? undefined : noticeText(state, machine, status.tooOld, !!linux);
   const without = state.state === "not-installed" && state.reason === "no-linux";
   const text = known && without && setup ? setupNotice(setup) : known;
@@ -171,6 +180,7 @@ function ConnectionDetails({
   /** Off where the buttons stand below the text. */
   actions: boolean;
 }) {
+  const installFailed = useInstallFailed(state.machine);
   switch (state.state) {
     case "no-machine":
       return undefined;
@@ -234,8 +244,8 @@ function ConnectionDetails({
     case "not-installed":
       return (
         <>
-          {text.advice ? <p className="text-muted">{text.advice}</p> : null}
-          {actions && <Retry id={state.machine} />}
+          {text.advice && !installFailed ? <p className="text-muted">{text.advice}</p> : null}
+          {actions && !installFailed && <Retry id={state.machine} />}
         </>
       );
   }

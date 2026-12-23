@@ -282,7 +282,7 @@ test("Cancel still stops the update while the final directory check is outstandi
   await advance(60000);
   expect(f.requests()).toHaveLength(2);
   expect(await f.setup.invoke("cancelUpdate", "local")).toEqual({ ok: true });
-  expect(await update).toMatchObject({ ok: true, message: "Update cancelled." });
+  expect(await update).toEqual({ ok: true, report: expect.anything() });
   await f.reply();
   expect(f.install).not.toHaveBeenCalled();
 });
@@ -443,7 +443,7 @@ test.each(["idle", "busy", "lost"] as const)(
       if (kind === "lost") await finish(facts);
       expect(await update).toMatchObject({
         ok: false,
-        message: expect.stringContaining(kind === "busy" ? "working" : "may or may not be done"),
+        message: expect.stringContaining(kind === "busy" ? "working" : "Nothing was installed"),
       });
       expect(spawned.some((c) => c.child.written[0]?.toString().includes("STEP install"))).toBe(
         false,
@@ -522,7 +522,7 @@ test.each(["2.0.0", "3.0.0"])(
     await advance(60000);
     if (f.requests().length > 1) await f.reply();
     expect(f.install).not.toHaveBeenCalled();
-    expect((await update).message).toContain("no longer older");
+    expect(await update).toEqual({ ok: true, report: expect.anything() });
   },
 );
 test.each(
@@ -590,7 +590,7 @@ test.each(
       expect(progress.mock.lastCall?.[0].waiting).toBe(true);
       expect(await setup.invoke("cancelUpdate", entry.id)).toEqual({ ok: true });
     }
-    expect(await update).toMatchObject({ message: "Update cancelled." });
+    expect(await update).toEqual({ ok: true, report: expect.anything() });
     spawned[0]!.child.end(0);
   },
 );
@@ -658,11 +658,9 @@ test("a staged update also reads the installed version on the live link before l
   expect(spawned.at(-1)!.args).toContain("BatchMode=yes");
   expect(spawned.at(-1)!.args).toContain("ControlMaster=no");
   await finish(facts.replace("1.0.0", "2.0.0+other"));
-  expect(await task).toMatchObject({
-    ok: true,
-    message: expect.stringContaining("no longer older"),
-    report: { current: "2.0.0+other" },
-  });
+  const done = await task;
+  expect(done).toMatchObject({ ok: true, report: { current: "2.0.0+other" } });
+  expect(done).not.toHaveProperty("message");
   expect(spawned.some((c) => c.child.written[0]?.toString().includes("STEP install"))).toBe(false);
   spawned[0]!.child.end(0);
 });

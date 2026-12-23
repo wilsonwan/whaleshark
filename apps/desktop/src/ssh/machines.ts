@@ -49,6 +49,8 @@ export interface MachineSummary {
   connectAtStart?: boolean;
   /** It came from the list of the person's computers, and accepts only the host keys it is pinned to. */
   listed?: true;
+  /** The person is still adding it, so the server is to be installed there once. */
+  adding?: true;
 }
 
 export type JoinResult =
@@ -142,7 +144,15 @@ function identified(input: unknown, saved: MachineEntry | undefined): unknown {
     hostKeys: saved?.hostKeys,
     ownKey: identityFile ? undefined : saved?.ownKey,
     expected: saved ? saved.expected : expected,
+    adding: saved ? saved.adding : true,
   };
+}
+
+/** Whether an attempt found a server there, also one that does not run or is another version. */
+function hasServer(state: ConnectionState): boolean {
+  return state.state === "not-installed"
+    ? state.reason === "old"
+    : ["connected", "not-running", "incompatible"].includes(state.state);
 }
 
 export class MachineRegistry {
@@ -176,7 +186,10 @@ export class MachineRegistry {
   }
 
   #addLink(link: Omit<Link, "off" | "route" | "routeNumber" | "signIn">): Link {
-    const offState = link.connection.onStateChange(() => this.#changed());
+    const offState = link.connection.onStateChange((state) => {
+      if (hasServer(state)) this.added(link.id);
+      this.#changed();
+    });
     const offActivity = link.connection.directory.onChange(() => {
       this.#keepIdentity(full);
       this.#keepServers();
@@ -315,6 +328,16 @@ export class MachineRegistry {
     this.#persist(this.#entries(), this.#current?.id);
   }
 
+  /** Nothing is installed there by itself from now on. */
+  added(id: string): void {
+    const link = this.#links.get(id);
+    if (!link?.entry?.adding) return;
+    const { adding: _until, ...entry } = link.entry;
+    link.entry = entry;
+    this.#persist(this.#entries(), this.#current?.id);
+    this.#changed();
+  }
+
   #serverId(link: Link): string | undefined {
     return link.entry ? link.entry.serverId : this.#localServerId;
   }
@@ -368,6 +391,7 @@ export class MachineRegistry {
         if (entry.identityFile !== undefined) summary.identityFile = entry.identityFile;
         summary.connectAtStart = entry.connectAtStart;
         if (entry.hostKeys) summary.listed = true;
+        if (entry.adding) summary.adding = true;
       }
       return summary;
     });
@@ -457,7 +481,10 @@ export class MachineRegistry {
     if (found.state !== "access") return found;
     const { host, port, own: withOwnKey } = found;
     const checked = checkEntry(
-      joinedEntry(newMachineId(), pinned, { host, port, own: withOwnKey }),
+      {
+        ...joinedEntry(newMachineId(), pinned, { host, port, own: withOwnKey }),
+        adding: true,
+      },
       this.#entries(),
       undefined,
       this.#options.store.platform,
