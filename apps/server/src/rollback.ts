@@ -17,7 +17,7 @@ import {
 import type { Server } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { backupsFolderName, listBackups, timeStamp, type FoundBackup } from "./backup.ts";
+import { backupsFolderName, readMigration, timeStamp, type FoundBackup } from "./backup.ts";
 import {
   findRunningBundle,
   programFolderProblem,
@@ -64,6 +64,8 @@ interface Plan {
   from: string;
   to: string;
   toDatabase: number;
+  /** The database version of the server that is rolled back. */
+  database: number;
   dataDir: string;
   backup: FoundBackup | undefined;
 }
@@ -77,11 +79,9 @@ type ServiceState = "started" | "not installed" | "stopped";
 
 const keptPattern = /^server\.db\.rolled-back-\d{8}T\d{6}Z$/;
 const copyChunkBytes = 1024 * 1024;
-// The SQLite file format: a 100-byte header with the read and write format versions at offsets
-// 18 and 19 (1 for a rollback journal, 2 for a write-ahead log) and the user version, big-endian,
-// at offset 60.
+// The SQLite file format: a 100-byte header with the user version, big-endian, at offset 60.
 const sqliteHeaderBytes = 100;
-const rollbackJournalFormat = 1;
+const userVersionOffset = 60;
 
 const noEarlierVersion = () =>
   new ExitError(exitCode.unusable, "There is no earlier version to roll back to.");
@@ -148,27 +148,40 @@ function planRollback(entry: string, context: ServiceContext): Plan {
     );
   }
   const dataDir = realOrGiven(defaultDataDir(context.home));
-  let backup: FoundBackup | undefined;
-  if (current.database > previous.database) {
-    const atVersion = previous.database;
-    backup = readBackups(join(dataDir, backupsFolderName)).find(
-      (found) => found.version === atVersion,
-    );
-    if (backup === undefined) {
-      throw new ExitError(
-        exitCode.noBackup,
-        `No backup of the database at version ${atVersion} is kept, so ${previous.version} cannot open it.`,
-      );
-    }
-  }
+  const target = { dataDir, to: previous.version, toDatabase: previous.database };
   return {
+    ...target,
     program,
     from: current.version,
-    to: previous.version,
-    toDatabase: previous.database,
-    dataDir,
-    backup,
+    database: current.database,
+    backup: neededBackup({ ...target, database: current.database }),
   };
+}
+
+/**
+ * The backup to restore before the older server can open the database: the one that the start
+ * which changed the database took right before. Undefined when it can open the database as it is.
+ */
+function neededBackup({
+  dataDir,
+  to,
+  toDatabase,
+  database,
+}: Pick<Plan, "dataDir" | "to" | "toDatabase" | "database">): FoundBackup | undefined {
+  const version = databaseVersion(join(dataDir, databaseFileName));
+  if ((version ?? database) <= toDatabase) return undefined;
+  const migration = readRecord(join(dataDir, backupsFolderName));
+  if (
+    migration === undefined ||
+    migration.from > toDatabase ||
+    migration.to !== (version ?? database)
+  ) {
+    throw new ExitError(
+      exitCode.noBackup,
+      `No backup from before the database changed is kept, so ${to} cannot open it.`,
+    );
+  }
+  return migration;
 }
 
 function readCurrentVersion(program: string, uid: number): BundleManifest {
@@ -231,15 +244,15 @@ function realOrGiven(path: string): string {
   }
 }
 
-function readBackups(folder: string): FoundBackup[] {
+function readRecord(folder: string): ReturnType<typeof readMigration> {
   const unusableFolder = () =>
     new ExitError(exitCode.unusable, "The backups folder cannot be read.");
   try {
     const stats = lstatSync(folder);
     if (!stats.isDirectory()) throw unusableFolder();
-    return listBackups(folder);
+    return readMigration(folder);
   } catch (error) {
-    if (isSystemError(error) && error.code === "ENOENT") return [];
+    if (isSystemError(error) && error.code === "ENOENT") return undefined;
     if (error instanceof ExitError) throw error;
     throw unusableFolder();
   }
@@ -348,10 +361,8 @@ function changeOver(
       "Cannot remove the partial copy a rollback left, so nothing was rolled back.",
     );
   }
-  const restored =
-    plan.backup !== undefined && !openableBy(dbPath, plan.toDatabase)
-      ? restore(plan, plan.backup, hooks)
-      : undefined;
+  const backup = neededBackup(plan);
+  const restored = backup && restore(plan, backup, hooks);
   hooks.beforeStep("prune");
   pruneKept(plan.dataDir, restored?.kept, context);
   hooks.beforeStep("swap");
@@ -372,7 +383,7 @@ function restore(plan: Plan, backup: FoundBackup, hooks: RollbackHooks): Restore
     hooks.beforeStep("copy");
     copyFile(join(dataDir, backupsFolderName, backup.name), partial);
     hooks.beforeStep("check");
-    if (!backupSound(partial, plan.toDatabase)) {
+    if (!backupSound(partial, backup.version)) {
       throw new ExitError(
         exitCode.unusable,
         `The backup taken at ${backup.time} failed its check, so nothing was rolled back.`,
@@ -436,25 +447,37 @@ function checkpoint(dbPath: string, backupTime: string): void {
   }
 }
 
-/** In write-ahead-log mode the log may hold a newer header, so the answer is no. */
-function openableBy(dbPath: string, version: number): boolean {
-  let fd: number;
+/**
+ * The version of the database, or undefined when there is none. It writes nothing beside a
+ * database that has no log: a write-ahead log may hold a newer version than the file, and SQLite
+ * is asked only when there is one.
+ */
+function databaseVersion(dbPath: string): number | undefined {
+  const existing = statOrUndefined(dbPath);
+  if (existing === undefined) return undefined;
   try {
-    fd = openSync(dbPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch {
-    return false;
-  }
-  try {
-    if (!fstatSync(fd).isFile()) return false;
+    if (!existing.isFile()) throw new Error("The database is not a regular file");
+    if (statOrUndefined(`${dbPath}-wal`)?.size) {
+      const db = new DatabaseSync(dbPath, { readOnly: true, timeout: busyTimeoutMs });
+      try {
+        return readNumber(db, "PRAGMA user_version", "user_version");
+      } finally {
+        db.close();
+      }
+    }
     const header = Buffer.alloc(sqliteHeaderBytes);
-    if (readSync(fd, header, 0, header.length, 0) !== header.length) return false;
-    return (
-      header[18] === rollbackJournalFormat &&
-      header[19] === rollbackJournalFormat &&
-      header.readUInt32BE(60) <= version
+    const fd = openSync(dbPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      if (readSync(fd, header, 0, header.length, 0) !== header.length) return 0;
+    } finally {
+      closeSync(fd);
+    }
+    return header.readUInt32BE(userVersionOffset);
+  } catch {
+    throw new ExitError(
+      exitCode.unusable,
+      "The version of the database cannot be read, so nothing was rolled back.",
     );
-  } finally {
-    closeSync(fd);
   }
 }
 

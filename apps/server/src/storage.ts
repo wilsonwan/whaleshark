@@ -3,8 +3,10 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   backupsFolderName,
   describeNewestBackup,
+  forgetMigration,
   prepareBackupsFolder,
   pruneBackups,
+  recordMigration,
   removeUnfinishedBackups,
   writeBackup,
 } from "./backup.ts";
@@ -154,9 +156,15 @@ async function bringUpToDate(
       stopRequested,
     });
     if (result.kind === "abandoned") return true;
-    pruneBackups(backupsFolder, result.path.slice(backupsFolder.length + 1), info.version);
+    const backup = result.path.slice(backupsFolder.length + 1);
+    recordMigration(backupsFolder, {
+      backup,
+      from: info.version,
+      to: latestVersion(migrations),
+    });
+    pruneBackups(backupsFolder, backup, info.version);
     note = `The backup ${result.path} is kept.`;
-  }
+  } else forgetMigration(backupsFolder);
   if (await stopSeen(stopRequested)) return true;
   runMigrations({
     db,
