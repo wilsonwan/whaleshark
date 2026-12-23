@@ -34,9 +34,11 @@ function spoken(bar: Bar, loading: boolean): string {
       if (bar.replay) return "Turning the recording into text";
       return loading ? "Loading the model. Dictation listens." : "Dictation listens";
     case "transcribing":
-      return "Dictation stopped listening and writes the last words";
+      return bar.send
+        ? "Dictation writes the last words and then sends the message"
+        : "Dictation stopped listening and writes the last words";
     case "recording":
-      return "Recording";
+      return bar.sending ? "Sending the recording" : "Recording";
     case "downloading":
       return bar.failure ?? `Downloading ${bar.model.name}`;
     default:
