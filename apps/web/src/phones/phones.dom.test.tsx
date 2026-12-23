@@ -1,5 +1,5 @@
 import { act, screen, within } from "@testing-library/react";
-import type { PairedPhone, PairingChange } from "@whaleshark/protocol";
+import type { PairedPhone, PairingChange, PhoneList } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import type { ServerState } from "../desktop/server";
 import { guideLink } from "../help";
@@ -48,6 +48,8 @@ async function connections(state: ServerState = connectedState(1, "0.7.0", featu
           data: { pairing, change },
         }),
       ),
+    changed: (data: PhoneList) =>
+      act(async () => fake.emit({ kind: "event", connection: 1, name: "phones.changed", data })),
     list: (list: PairedPhone[]) =>
       act(async () => fake.replyTo("phones.subscribe", result({ phones: list }))),
   };
@@ -238,39 +240,102 @@ test("without a connection there is nothing to add a phone to", async () => {
   expect(screen.queryByRole("button", { name: "Add a phone" })).toBeNull();
 });
 
+const phoneRow = (name: string) =>
+  within(within(screen.getByRole("list", { name: "Phones" })).getByRole("group", { name }));
+const unfold = (name: string) => phoneRow(name).getByRole("button", { expanded: false }).click();
+const rowTexts = () =>
+  within(screen.getByRole("list", { name: "Phones" }))
+    .getAllByRole("group")
+    .map((row) => row.textContent);
+
 test("the phones are listed, follow the server, and Remove asks once", async () => {
-  const { user, fake, asked, list } = await connections();
+  const { user, asked, fake, list, changed } = await connections();
   await list(phones);
-  const rows = () =>
-    within(screen.getByRole("list", { name: /^Devices that .* lets in$/ }))
-      .getAllByRole("listitem")
-      .map((row) => row.textContent);
-  expect(rows()).toEqual([
-    expect.stringMatching(/Pixel 11Added .* · Connected now/),
-    expect.stringMatching(/Old tabletAdded .* · Last connected 3d ago/),
+  expect(rowTexts()).toEqual([
+    "Pixel 11Connected to this computer",
+    "Old tabletLast connected 3d ago",
   ]);
-  await user.click(screen.getByRole("button", { name: "Remove Pixel 11" }));
+  act(() => unfold("Pixel 11"));
+  expect(phoneRow("Pixel 11").getByText(/^Added .* · Connected now$/)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Remove Pixel 11 from this computer" }));
   const question = dialog("Remove Pixel 11?");
   expect(question.getByText(/takes its key away .* ends its open connections/)).toBeTruthy();
   await user.click(question.getByRole("button", { name: "Remove" }));
   expect(asked("phones.remove")[0]?.params).toEqual({ id: phones[0]!.id });
   await act(async () => fake.replyTo("phones.remove", result({ keyElsewhere: false })));
   expect(screen.queryByRole("dialog", { name: "Remove Pixel 11?" })).toBeNull();
-  await act(async () =>
-    fake.emit({
-      kind: "event",
-      connection: 1,
-      name: "phones.changed",
-      data: { phones: [phones[1]!] },
-    }),
+  await changed({ phones: [phones[1]!] });
+  expect(rowTexts()).toHaveLength(1);
+});
+
+test("the row of the computer names the phones connected there now", async () => {
+  const { list, changed } = await connections();
+  const icon = () => screen.queryByRole("img", { name: "Phones connected now" });
+  await list([{ ...phones[1]!, connected: false }]);
+  expect(icon()).toBeNull();
+  const laptop = { ...phones[0]!, id: "3".repeat(32), name: "Laptop", device: "computer" as const };
+  await changed({
+    phones: [phones[0]!, { ...laptop, key: undefined }],
+    byHand: [{ id: 1, name: "Fold 9" }],
+  });
+  expect(icon()?.parentElement?.textContent).toBe("Pixel 11, Fold 9");
+  await changed({ phones: [phones[1]!], byHand: [] });
+  expect(icon()).toBeNull();
+});
+
+test("a phone added by hand shows while it is connected, and has no Remove", async () => {
+  const { list, changed } = await connections();
+  await list([]);
+  expect(screen.queryByRole("list", { name: "Phones" })).toBeNull();
+  await changed({ phones: [], byHand: [{ id: 1, name: "Pixel 11" }] });
+  expect(rowTexts()).toEqual(["Pixel 11Connected to this computer · Added by hand"]);
+  act(() => unfold("Pixel 11"));
+  expect(phoneRow("Pixel 11").getByRole("listitem").textContent).toBe(
+    "This computerIts key was added by hand. To take it away, delete its line from ~/.ssh/authorized_keys on this computer.",
   );
-  expect(rows()).toHaveLength(1);
+  expect(phoneRow("Pixel 11").queryByRole("button", { name: /Remove/ })).toBeNull();
+  await changed({ phones: [], byHand: [] });
+  expect(screen.queryByRole("list", { name: "Phones" })).toBeNull();
+});
+
+test("a phone on two computers has one row, and Remove goes to the right one", async () => {
+  const state = sshState(forgeId, {
+    state: "connected",
+    connection: 1,
+    server: { name: "whaleshark-server", version: "0.7.0" },
+    protocol: 1,
+    features,
+  });
+  const here = connectedState(1, "0.7.0", features);
+  const machines = fakeMachines([localSummary(here), sshSummary(forgeId, "Forge", state)]);
+  const fake = fakeServer(here);
+  const { user } = renderApp({
+    source: createServerSource(fake.server),
+    desktop: { server: fake.server, machines: machines.part },
+  });
+  act(() => openSettings("connections"));
+  await screen.findByRole("dialog", { name: "Connections" });
+  await flush();
+  const there = { ...phones[0]!, id: "4".repeat(32) };
+  await act(async () => {
+    machines.fake("local").replyTo("phones.subscribe", result({ phones: [phones[0]!] }));
+    machines.fake(forgeId).replyTo("phones.subscribe", result({ phones: [there] }));
+  });
+  expect(rowTexts()).toEqual(["Pixel 11Connected to this computer and Forge"]);
+  act(() => unfold("Pixel 11"));
+  await user.click(screen.getByRole("button", { name: "Remove Pixel 11 from Forge" }));
+  await user.click(dialog("Remove Pixel 11?").getByRole("button", { name: "Remove" }));
+  const removed = (id: string) =>
+    machines.fake(id).requests.filter(({ method }) => method === "phones.remove");
+  expect(removed(forgeId).map(({ params }) => params)).toEqual([{ id: there.id }]);
+  expect(removed("local")).toEqual([]);
 });
 
 test("Remove says when it failed, and when the key is on another line", async () => {
   const { user, fake, list } = await connections();
   await list(phones);
-  await user.click(screen.getByRole("button", { name: "Remove Old tablet" }));
+  act(() => unfold("Old tablet"));
+  await user.click(screen.getByRole("button", { name: "Remove Old tablet from this computer" }));
   const remove = () => user.click(screen.getByRole("button", { name: "Remove" }));
   await remove();
   await act(async () =>

@@ -257,6 +257,23 @@ const phoneLists = [
       },
     ],
   },
+  {
+    phones: [
+      {
+        id: phoneId,
+        name: "Pixel 11",
+        addedAt: 1770000000000,
+        lastConnectedAt: 1770000003000,
+        connected: true,
+        key: phonePublicKey,
+        device: "phone",
+      },
+    ],
+    byHand: [
+      { id: 1, name: "Pixel 11", key: phonePublicKey },
+      { id: 2, name: "Phone" },
+    ],
+  },
 ];
 const phoneExamples = {
   "phones.subscribe": { params: [{}], result: phoneLists },
@@ -330,7 +347,10 @@ const phoneExamples = {
     result: [{ state: "waiting" }, { state: "used" }],
   },
   "phones.arrived": { params: [{ oneTimeKey: phonePublicKey }], result: [{}] },
-  "phones.introduce": { params: [{ name: "Pixel 11" }], result: [{}] },
+  "phones.introduce": {
+    params: [{ name: "Pixel 11" }, { name: "Pixel 11", key: phonePublicKey }],
+    result: [{}],
+  },
   "phones.letIn": {
     params: [{ key: phonePublicKey, name: "Pixel 11" }],
     result: [

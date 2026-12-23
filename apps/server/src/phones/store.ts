@@ -9,6 +9,8 @@ const noteSchema = z.object({
   /** Null when the server does not know it. */
   addedAt: z.number().nullable(),
   lastConnectedAt: z.number().nullable(),
+  /** Missing until an app connected. */
+  device: z.enum(["phone", "computer"]).optional(),
 });
 export type PhoneNote = z.output<typeof noteSchema>;
 const fileSchema = z.object({ version: z.literal(1), phones: z.record(z.string(), noteSchema) });

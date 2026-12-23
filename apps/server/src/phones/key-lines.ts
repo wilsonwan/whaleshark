@@ -43,6 +43,11 @@ export function encodedKey(publicKey: Uint8Array): string {
   return Buffer.concat([head, publicKey]).toString("base64");
 }
 
+/** The key of a line as the protocol sends it: base64 of its 32 bytes. */
+export function publicKeyOf(encoded: string): string {
+  return Buffer.from(encoded, "base64").subarray(-publicKeyBytes).toString("base64");
+}
+
 /** A key that a phone uses for everything it runs over SSH. */
 export function phoneLineText(id: string, publicKey: Uint8Array): string {
   return phoneText(id, encodedKey(publicKey));

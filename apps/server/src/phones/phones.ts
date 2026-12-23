@@ -1,8 +1,8 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { hostname, userInfo } from "node:os";
 import {
+  androidAppName,
   errorCode,
-  maxPhoneNameLength,
   maxPhones,
   pairingLifetimeMs,
   phoneSshPort,
@@ -12,7 +12,6 @@ import {
   type PhoneAnswer,
   type Result,
 } from "@whaleshark/protocol";
-import { plainText } from "../clean-text.ts";
 import type { Transfers } from "../connection.ts";
 import { osReason } from "../exit.ts";
 import { MethodError } from "../method-error.ts";
@@ -20,7 +19,7 @@ import type { Call } from "../methods.ts";
 import type { SessionClock } from "../timeline.ts";
 import { AuthorizedKeys, KeysFileError, type AuthorizedKeysOptions } from "./authorized-keys.ts";
 import { computerName, pairingCode, phoneNumber, validUser } from "./code.ts";
-import { encodedKey, instanceOf, pairLineText, phoneLineText } from "./key-lines.ts";
+import { encodedKey, instanceOf, publicKeyOf, pairLineText, phoneLineText } from "./key-lines.ts";
 import { pairCommand, type PhoneProgram } from "./program.ts";
 import {
   blockedNow,
@@ -32,6 +31,7 @@ import {
   type Refusal,
 } from "./problems.ts";
 import { outsideAddress } from "./outside.ts";
+import { phoneName, unnamedPhone } from "./phone-name.ts";
 import { systemSsh, type Ssh } from "./ssh.ts";
 import { endSshSessions } from "./ssh-sessions.ts";
 import { PhoneNotes } from "./store.ts";
@@ -39,7 +39,6 @@ import { PhoneNotes } from "./store.ts";
 /** How long a phone that was let in has to connect before the server stops waiting for it. */
 const connectWaitMs = 60_000;
 const maxPairings = 8;
-const unnamed = "Phone";
 
 type Peer = Pick<Call, "transfers" | "sendEvent">;
 
@@ -108,14 +107,16 @@ export class Phones {
     return this.#keys
       .read()
       .own.filter(({ kind }) => kind === "phone")
-      .map(({ id }) => {
+      .map(({ id, key }) => {
         const note = this.#notes.get(id);
         return {
           id,
-          name: note?.name ?? unnamed,
+          name: note?.name ?? unnamedPhone,
           addedAt: note?.addedAt ?? null,
           lastConnectedAt: note?.lastConnectedAt ?? null,
           connected: this.#open.has(id),
+          key: publicKeyOf(key),
+          ...(note?.device && { device: note.device }),
         };
       });
   }
@@ -384,15 +385,24 @@ export class Phones {
 
   #connectedNow(id: string): void {
     const now = this.#options.clock.now();
-    const note = this.#notes.get(id) ?? { name: unnamed, addedAt: now };
+    const note = this.#notes.get(id) ?? { name: unnamedPhone, addedAt: now };
     this.#notes.set(id, { ...note, lastConnectedAt: now });
+  }
+
+  /** Notes which app connected over the line of `id`. */
+  greeted(id: string, app: string | undefined): void {
+    const note = this.#notes.get(id);
+    const device = app === androidAppName ? "phone" : "computer";
+    if (!note || note.device === device) return;
+    this.#notes.set(id, { ...note, device });
+    this.#changed();
   }
 
   introduce({ name: given }: ParsedParams<"phones.introduce">, { phone }: Pick<Call, "phone">) {
     const note = phone === undefined ? undefined : this.#notes.get(phone);
-    if (phone === undefined || note?.name !== unnamed) return;
+    if (phone === undefined || note?.name !== unnamedPhone) return;
     const name = phoneName(given);
-    if (name === unnamed) return;
+    if (name === unnamedPhone) return;
     this.#notes.set(phone, { ...note, name });
     this.#changed();
   }
@@ -483,14 +493,4 @@ function oneTimeKey(): { publicKey: Buffer; seed: Buffer } {
   const { x } = publicKey.export({ format: "jwk" });
   const { d } = privateKey.export({ format: "jwk" });
   return { publicKey: Buffer.from(x!, "base64url"), seed: Buffer.from(d!, "base64url") };
-}
-
-/** What a phone calls itself, as one short line of visible text. */
-export function phoneName(text: string): string {
-  const line = plainText
-    .line(text)
-    .replace(/[\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return Array.from(line).slice(0, maxPhoneNameLength).join("").trim() || unnamed;
 }

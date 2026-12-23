@@ -327,7 +327,11 @@ class SessionExamplesTest {
                 )
             "projects.removal" -> projectRemoval(p.str("id"))
             "phones.arrived" -> Phones.arrived(Base64.getDecoder().decode(p.str("oneTimeKey")))
-            "phones.introduce" -> Phones.introduce(p.str("name"))
+            "phones.introduce" ->
+                Phones.introduce(
+                    p.str("name"),
+                    p["key"]?.jsonPrimitive?.content?.let(Base64.getDecoder()::decode),
+                )
             "projects.remove" -> removeProject(p.str("id"))
             "projects.icon" ->
                 if (p["types"] != JsonArray(projectIconTypes.map(::JsonPrimitive))) null

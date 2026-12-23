@@ -26,9 +26,20 @@ object Phones {
 
     val introduce = SessionMethod("phones.introduce") { Unit }
 
-    /** Tells a server that announced [NAMES] what this phone calls itself. */
-    fun introduce(name: String) =
-        SessionCall(introduce, buildJsonObject { put("name", name.take(MAX_SENT_NAME)) })
+    /**
+     * Tells a server that announced [NAMES] what this phone calls itself, and its Ed25519 public
+     * key, by which it is the same phone on every computer.
+     */
+    fun introduce(name: String, publicKey: ByteArray? = null): SessionCall<Unit> {
+        require(publicKey == null || publicKey.size == PUBLIC_KEY_BYTES)
+        return SessionCall(
+            introduce,
+            buildJsonObject {
+                put("name", name.take(MAX_SENT_NAME))
+                publicKey?.let { put("key", Base64.getEncoder().encodeToString(it)) }
+            },
+        )
+    }
 
     /** [problem] says to the person why the device is not let in, and is null when it is. */
     class LetIn(val problem: String?)

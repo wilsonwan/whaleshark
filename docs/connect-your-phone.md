@@ -93,6 +93,16 @@ let running work finish first.
 
 Then start a session, as in [Get started](get-started.md#start-a-session).
 
+## See which phones are connected
+
+In the app on a computer, open **Settings**, then **Connections**. A computer's row names the phones
+that are connected to it now. Under **Phones**, each phone has one row, with a green dot while it is
+connected. Open the row to see each of its computers, and press **Remove** to take its key away there.
+
+**Added by hand** means that Whaleshark did not add the phone's key to that computer. Such a phone
+shows only while it is connected, and has no **Remove**. To take its key away, delete its line from
+`~/.ssh/authorized_keys` on that computer.
+
 ## A Windows computer
 
 This is new. It was tried on a test computer with Windows Server, but not yet with a real phone and a
