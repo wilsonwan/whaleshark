@@ -15,7 +15,7 @@ export function OfferKeepRunning() {
         disabled={busy}
         onCheckedChange={(next) => void set(next)}
         label="Keep running in the background"
-        description="The phone can then also connect when you close the window. Whaleshark starts when you sign in to Windows. You can change this under Connections."
+        description="The phone can then also connect when you close the window. Whaleshark starts when you sign in to Windows. You can change this in Settings, under Windows."
       />
       {failure ? (
         <p role="alert" className="text-small text-error wrap-anywhere">

@@ -107,7 +107,7 @@ export function ConnectionNotice({ hasData }: { hasData: boolean }) {
   if (store?.sample || status.source !== "server" || status.state.state === "no-machine")
     return null;
   const { state } = status;
-  const known = hasData ? undefined : noticeText(state, machine, status.tooOld);
+  const known = hasData ? undefined : noticeText(state, machine, status.tooOld, !!linux);
   const without = state.state === "not-installed" && state.reason === "no-linux";
   const text = known && without && setup ? setupNotice(setup) : known;
   const inLinux = !!text && !!linux && machine.local && state.state !== "connected";

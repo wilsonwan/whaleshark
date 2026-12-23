@@ -1,6 +1,6 @@
 import { downloadAction } from "../update/current";
 import { useAgentPickerAvailable } from "../agent-line/picker";
-import { directorySummary, machineDescription } from "../connection";
+import { directorySummary, machineDescription, useDesktop } from "../connection";
 import { AgentMark } from "../agent-line/AgentMark";
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { useFileMatches, openFile, viewerTarget } from "../files";
@@ -230,6 +230,7 @@ export function CommandPalette() {
   const source = useSource();
   const state = useSourceState();
   const machines = useMachinesStore();
+  const { platform } = useDesktop();
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [step, setStep] = useState<Step | null>(null);
@@ -363,7 +364,7 @@ export function CommandPalette() {
         .map((name) => automationChoice(state, name))
         .filter((choice) => choiceMatches(choice, text));
       if (named.length) found.push({ value: "Automations", items: choiceItems(named) });
-      const settings = findSettings(text).map(settingChoice);
+      const settings = findSettings(text, platform).map(settingChoice);
       if (settings.length) found.push({ value: "Settings", items: choiceItems(settings) });
     }
     groups.push(

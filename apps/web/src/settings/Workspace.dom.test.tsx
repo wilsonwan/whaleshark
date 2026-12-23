@@ -539,8 +539,8 @@ describe("Worktrees", () => {
   });
 });
 
-describe("Connections page", () => {
-  describe("port forwarding from Windows", () => {
+describe("Windows page", () => {
+  describe("port forwarding", () => {
     const setting = (allowPortForwardStreams?: boolean) =>
       ({
         kind: "settings",
@@ -552,13 +552,13 @@ describe("Connections page", () => {
           allowPortForwardStreams,
         },
       }) as const;
-    const toggle = () => screen.getByRole("switch", { name: "Allow port forwarding from Windows" });
+    const toggle = () => screen.getByRole("switch", { name: "Allow port forwarding" });
 
     test("the named machine accepts Space only when its directory publishes a policy, and remains authoritative", async () => {
       const { source, fake } = await liveSource({ entities: [setting()] });
-      const { user } = renderApp({ source });
-      act(() => openSettings("connections"));
-      await screen.findByRole("dialog", { name: "Connections" });
+      const { user } = renderApp({ source, desktop: { platform: "windows" } });
+      act(() => openSettings("windows"));
+      await screen.findByRole("dialog", { name: "Windows" });
       expect(toggle().hasAttribute("data-disabled")).toBe(true);
       await user.click(toggle());
       expect((await source.updateSettings({ allowPortForwardStreams: true })).ok).toBe(false);

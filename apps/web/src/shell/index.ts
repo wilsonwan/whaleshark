@@ -7,6 +7,7 @@ export {
   openAddProject,
   openSettings,
   overlayOpen,
+  type SettingsPage,
   showAddedProject,
   subscribeOverlays,
   useOverlays,
