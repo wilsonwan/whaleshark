@@ -163,6 +163,9 @@ describe.skipIf(!name)("phones and the server in WSL", { timeout: 5 * minute }, 
       `whaleshark phones over tailscale|domain, private, public|${rest}`,
     ]);
 
+    expect(phones.state.agreed).toEqual(["public", "organisation"]);
+    expect(await phones.stopAllowing("organisation")).toEqual({ ok: true });
+    expect(phones.state.agreed).toEqual(["public"]);
     expect(await fromLinux()).toBe("SSH-2.0-");
     expect(await firewall.allow(onlyOrganisations)).toBe("done");
     expect(await fromLinux()).toBe("");
@@ -207,7 +210,7 @@ describe.skipIf(!name)("phones and the server in WSL", { timeout: 5 * minute }, 
     expect((await attached.client.call("directory.subscribe", {})).entities).toBeDefined();
     const [entry] = await list();
     expect(entry).toMatchObject({ name: "Pixel", connected: true });
-    expect(phones.state).toEqual({ open: true });
+    expect(phones.state).toEqual({ open: true, agreed: ["public"] });
     await removeRules();
     phones.done();
     await attached.ended;
@@ -220,7 +223,7 @@ describe.skipIf(!name)("phones and the server in WSL", { timeout: 5 * minute }, 
     const renew = { networks: ["public"], later: false };
     await vi.waitFor(() => expect(phones.state.renew).toEqual(renew), slow);
     expect(await phones.renew()).toEqual({ ok: true });
-    expect(phones.state).toEqual({ open: true });
+    expect(phones.state).toEqual({ open: true, agreed: ["public"] });
     expect((await phone.run("id -un")).stdout).toBe(`${user}\n`);
     expect((await old.read())?.rules.private).toBe(false);
     await removeRules();

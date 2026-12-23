@@ -1,6 +1,7 @@
 import { createForgeNavigation, setForgeNavigation, type ForgeNavigation } from "./forge";
 import type { Workspace } from "./machines/workspace";
 import { SpeechSourcesContext } from "./dictation/place";
+import { finishOngoing } from "./dictation";
 import { DictationProvider } from "./dictation/source";
 import {
   ready,
@@ -198,6 +199,15 @@ function AppContent({
     };
   }, [workspace]);
   useEffect(() => () => readAloud.player.stop(), [readAloud]);
+  const background = desktop.linux?.background;
+  useEffect(
+    () =>
+      background?.onClosed(() => {
+        void finishOngoing();
+        readAloud.player.stop();
+      }),
+    [background, readAloud],
+  );
   useEffect(() => keepConversations(source), [source]);
   useEffect(followDrafts, []);
   useEffect(() => forgetBoxes, []);

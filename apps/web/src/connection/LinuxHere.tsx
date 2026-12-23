@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { localMachine, type ServerState, useLinux } from "../desktop";
+import { localMachine, type ServerState, useBackground, useLinux } from "../desktop";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Select } from "../ui/Select";
@@ -9,11 +9,13 @@ import { SetUpLinux } from "./SetUpLinux";
 /** What a person can expect of a server whose Linux stops with the app. */
 export function LinuxLifetime() {
   const { linux } = useDesktop();
+  const { on } = useBackground(linux?.background);
   if (!linux) return null;
   return (
     <p className="text-small text-muted">
-      When you close Whaleshark, agents that are working finish first, and then the server stops.
-      Automations do not run while Whaleshark is closed or Windows sleeps.
+      {on
+        ? "The server runs while Whaleshark does, also when its window is closed. When you quit Whaleshark, agents that are working finish first, and then the server stops. Automations do not run while Windows sleeps."
+        : "When you close Whaleshark, agents that are working finish first, and then the server stops. Automations do not run while Whaleshark is closed or Windows sleeps."}
     </p>
   );
 }

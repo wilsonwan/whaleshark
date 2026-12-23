@@ -31,6 +31,7 @@ import { Button } from "../ui/Button";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { ForwardSetting } from "./ForwardSetting";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
+import { WindowsSettings } from "./WindowsSettings";
 
 function Detail({ term, children }: { term: string; children: ReactNode }) {
   return (
@@ -334,6 +335,7 @@ export function ConnectionsPage() {
           />
         ))}
       </SettingsGroup>
+      <WindowsSettings />
       <Access />
       {dialog?.kind === "check" ? (
         <ConnectionHelp machine={dialog.id} open onOpenChange={() => setDialog(null)} />

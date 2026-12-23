@@ -96,7 +96,7 @@ export function BeforePhone({
         everything in Linux, reach your Windows files and start Windows programs. Add only your own
         phone.
       </p>
-      <p>The phone can connect only while Whaleshark is open on this computer.</p>
+      <p>The phone can connect only while Whaleshark runs on this computer.</p>
       {network ? (
         <div className="flex flex-col gap-2.5 rounded-card bg-fill px-3.5 py-3">
           <p>{kept[network].reason}</p>

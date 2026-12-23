@@ -26,7 +26,13 @@ test("an instance follows the resolved folder, including aliases and missing pat
 });
 
 function fakeApp() {
-  const window = { restore: vi.fn(), focus: vi.fn(), isMinimized: () => true };
+  const window = {
+    restore: vi.fn(),
+    focus: vi.fn(),
+    isMinimized: () => true,
+    isVisible: () => true,
+    show: vi.fn(),
+  };
   const app = {
     commandLine: {
       appendSwitch: vi.fn(),
@@ -74,7 +80,9 @@ test.each(["/home/.whaleshark", "/home/ws"])(
       ).title,
     ).toBe(data.endsWith("/ws") ? "Whaleshark (ws)" : "Whaleshark");
     expect(app.on).toHaveBeenCalledWith("second-instance", expect.any(Function));
-    app.on.mock.calls[0]![1]();
+    app.on.mock.calls[0]![1]({}, ["app", "--in-background"]);
+    expect(window.focus).not.toHaveBeenCalled();
+    app.on.mock.calls[0]![1]({}, ["app"]);
     expect(window.restore).toHaveBeenCalledBefore(window.focus);
   },
 );

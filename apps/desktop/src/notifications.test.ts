@@ -297,10 +297,18 @@ test("child and same-document navigation leave the notification clickable", () =
   expect(webContents.send).toHaveBeenCalledExactlyOnceWith(channels.click, item.key);
 });
 
+test("a window that only goes to the background still notifies", () => {
+  const { show, window, webContents } = setup();
+  window.emit("close", { defaultPrevented: true });
+  show().emit("click");
+  expect(window.show).toHaveBeenCalledOnce();
+  expect(webContents.send).toHaveBeenCalledExactlyOnceWith(channels.click, item.key);
+});
+
 test("window close refuses clicks and new shows before closed", () => {
   const { show, window, webContents, platform, send } = setup();
   const first = show();
-  window.emit("close");
+  window.emit("close", { defaultPrevented: false });
   first.emit("click");
   send(channels.show, item);
   expect(window.show).not.toHaveBeenCalled();
@@ -339,7 +347,7 @@ test.each(["close", "failed", "click", "replace", "evict", "teardown"])(
     await Promise.resolve();
     expect(finished).not.toHaveBeenCalled();
     if (reason === "replace") show();
-    else if (reason === "teardown") window.emit("close");
+    else if (reason === "teardown") window.emit("close", { defaultPrevented: false });
     else if (reason === "evict") for (let i = 0; i < 24; i++) show("local/" + i);
     else delivery.emit(reason);
     await Promise.resolve();

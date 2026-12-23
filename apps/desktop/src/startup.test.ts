@@ -27,7 +27,13 @@ test.each(["linux", "win32"] as const)("identity, lock and sandbox on %s", (os) 
     requestSingleInstanceLock: vi.fn(() => true),
     on: vi.fn(),
   };
-  const window = { isMinimized: () => true, restore: vi.fn(), focus: vi.fn() };
+  const window = {
+    isMinimized: () => true,
+    isVisible: () => false,
+    show: vi.fn(),
+    restore: vi.fn(),
+    focus: vi.fn(),
+  };
   const start = (packaged = false) =>
     startInstance(
       app,
@@ -51,7 +57,8 @@ test.each(["linux", "win32"] as const)("identity, lock and sandbox on %s", (os) 
     expect(app.setDesktopName).toHaveBeenCalledWith("whaleshark");
     expect(app.commandLine.appendSwitch).toHaveBeenCalledWith("class", "whaleshark");
   }
-  app.on.mock.calls[0]![1]();
+  app.on.mock.calls[0]![1]({}, ["app"]);
+  expect(window.show).toHaveBeenCalledOnce();
   expect(window.restore).toHaveBeenCalledBefore(window.focus);
   app.requestSingleInstanceLock.mockReturnValue(false);
   smoke = true;

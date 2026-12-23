@@ -1,3 +1,4 @@
+import type { Background } from "./background";
 import type { ReleaseNotes } from "./update/notes";
 import { signIns, type Browser } from "./mcp/sign-in";
 import { methods } from "@whaleshark/protocol";
@@ -10,6 +11,7 @@ import {
   openLogsChannel,
   releaseNotesChannel,
   linuxChannels,
+  backgroundChannels,
   linuxPhonesChannels,
   mcpSignInChannels,
   setupChannels,
@@ -194,13 +196,30 @@ export function installLinuxPhonesBridge(
   window: PhonesWindow,
   phones: Pick<
     LinuxPhones,
-    "state" | "onChange" | "needs" | "prepare" | "done" | "renew" | "later"
+    | "state"
+    | "onChange"
+    | "needs"
+    | "prepare"
+    | "done"
+    | "renew"
+    | "later"
+    | "look"
+    | "stopAllowing"
   >,
 ) {
   const own = (event: Pick<IpcMainEvent, "sender" | "senderFrame">) =>
     !window.isDestroyed() && fromOwnPage(window, event);
   const { state, changed, needs, prepare, done, renew, later } = linuxPhonesChannels;
-  ipc.handle(state, (event) => (own(event) ? phones.state : undefined));
+  ipc.handle(state, (event) => {
+    if (!own(event)) return;
+    phones.look();
+    return phones.state;
+  });
+  ipc.handle(linuxPhonesChannels.stopAllowing, (event, network) =>
+    own(event) && (network === "public" || network === "organisation")
+      ? phones.stopAllowing(network)
+      : undefined,
+  );
   ipc.handle(needs, (event) => (own(event) ? phones.needs() : undefined));
   ipc.handle(prepare, (event, network, unblock) =>
     own(event) &&
@@ -222,6 +241,30 @@ export function installLinuxPhonesBridge(
     if (!window.isDestroyed() && !window.webContents.isDestroyed())
       window.webContents.send(changed, next);
   });
+}
+
+export function installBackgroundBridge(
+  ipc: ServerIpc,
+  window: BridgedWindow,
+  background: Pick<Background, "state" | "onChange" | "onClosed" | "set" | "look">,
+) {
+  const own = (event: Pick<IpcMainEvent, "sender" | "senderFrame">) =>
+    !window.isDestroyed() && fromOwnPage(window, event);
+  const send = (channel: string, ...args: unknown[]) => {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed())
+      window.webContents.send(channel, ...args);
+  };
+  const { state, changed, set, closed } = backgroundChannels;
+  ipc.handle(state, (event) => {
+    if (!own(event)) return;
+    void background.look();
+    return background.state;
+  });
+  ipc.handle(set, (event, on) =>
+    own(event) && typeof on === "boolean" ? background.set(on) : undefined,
+  );
+  background.onChange((next) => send(changed, next));
+  background.onClosed(() => send(closed));
 }
 
 interface PromptWindow extends BridgedWindow {

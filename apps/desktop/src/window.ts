@@ -1,4 +1,4 @@
-import type { BrowserWindowConstructorOptions, WebContents } from "electron";
+import type { BrowserWindow, BrowserWindowConstructorOptions, WebContents } from "electron";
 import { startupSwitch, type Startup } from "./server-channels";
 
 export const defaultSize = { width: 1920, height: 1080 } as const;
@@ -37,6 +37,15 @@ export function windowOptions(
       webviewTag: true,
     },
   };
+}
+
+/** Brings the window back when it is closed to the background or minimised. */
+export function showWindow(
+  window: Pick<BrowserWindow, "restore" | "focus" | "isMinimized" | "isVisible" | "show">,
+): void {
+  if (window.isMinimized()) window.restore();
+  if (!window.isVisible()) window.show();
+  window.focus();
 }
 
 export function allowPermission(

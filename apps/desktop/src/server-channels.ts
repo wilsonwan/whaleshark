@@ -90,6 +90,18 @@ export const linuxPhonesChannels = {
   /** Invoke: lets phones in again after an update. Windows asks for permission. */
   renew: "linux-phones:renew",
   later: "linux-phones:later",
+  /** Invoke: takes back what the person agreed to for a kind of network. Windows asks. */
+  stopAllowing: "linux-phones:stop-allowing",
+} as const;
+
+/** Staying open on Windows while the window is closed. */
+export const backgroundChannels = {
+  state: "background:state",
+  changed: "background:changed",
+  /** Invoke: turns it on or off, and answers what did not work. */
+  set: "background:set",
+  /** The window was closed and the app goes on. */
+  closed: "background:closed",
 } as const;
 
 export const mcpSignInChannels = {

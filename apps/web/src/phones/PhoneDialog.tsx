@@ -6,6 +6,7 @@ import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
 import { BeforePhone } from "./BeforePhone";
+import { OfferKeepRunning } from "./OfferKeepRunning";
 import { PairingQr } from "./PairingQr";
 import type { Pairing, PairingStep, PhonesSource } from "./source";
 
@@ -152,6 +153,8 @@ const makingText = {
 interface Windows {
   phones: DesktopPhones;
   step?: PhonesDoor["step"];
+  /** No phone was let in before. */
+  first: boolean;
 }
 
 interface View {
@@ -171,6 +174,8 @@ function viewOf(
     byHand?: () => void;
     close: () => void;
     making: string;
+    /** Follows the news that a phone is in. */
+    afterwards?: ReactNode;
   },
 ): View {
   const title = "Add a phone";
@@ -193,7 +198,12 @@ function viewOf(
   });
   const done = (text: string): View => ({
     title,
-    body: <p role="status">{text}</p>,
+    body: (
+      <>
+        <p role="status">{text}</p>
+        {tools.afterwards}
+      </>
+    ),
     footer: (
       <Button variant="primary" onClick={tools.close}>
         Done
@@ -321,6 +331,7 @@ function Steps({
   const now = useSyncExternalStore(pairing.subscribe, pairing.step);
   const [answering, setAnswering] = useState(false);
   const [byHand, setByHand] = useState(false);
+  const [first] = useState(windows?.first === true);
   const [code, setCode] = useState<PairingCode>();
   if (now.step === "code" && now.code !== code) setCode(now.code);
   if (byHand && now.step !== "asked")
@@ -343,6 +354,7 @@ function Steps({
     again: onAgain,
     byHand: windows ? undefined : () => setByHand(true),
     close: onClose,
+    afterwards: first ? <OfferKeepRunning /> : undefined,
     making: windows?.step ? makingText[windows.step] : "Making a code…",
   });
   return (

@@ -295,7 +295,7 @@ test("after an update, one yes lets phones in as before", async () => {
   expect(await phones.renew()).toEqual({ ok: true });
   await open();
   expect(did.at(-1)).toBe("ask public");
-  expect(phones.state).toEqual({ open: true });
+  expect(phones.state).toEqual({ open: true, agreed: ["public"] });
 });
 
 test("offers no renewal when more is wrong than the update", async () => {
@@ -367,6 +367,28 @@ test("a network that is not private is kept out until the person agrees", async 
   world.addresses = [tailscale, lan];
   letIn(1);
   await vi.waitFor(() => expect(phones.state.problem).toMatch(/Over Tailscale they can/));
+});
+
+test("takes back one kind of network and keeps the rest", async () => {
+  const { world, phones, did, open, letIn } = await fixture();
+  world.facts = { ...world.facts!, networks: { WLAN: "public" } };
+  await phones.prepare({ network: "public" });
+  await phones.prepare({ network: "organisation" });
+  letIn(1);
+  phones.done();
+  await open();
+  await vi.waitFor(() => expect(phones.state.agreed).toEqual(["public", "organisation"]));
+  world.says = "refused";
+  expect(await phones.stopAllowing("public")).toMatchObject({ ok: false });
+  expect(phones.state.agreed).toEqual(["public", "organisation"]);
+  world.says = "done";
+  expect(await phones.stopAllowing("public")).toEqual({ ok: true });
+  expect(did.at(-1)).toBe("ask organisation");
+  expect(phones.state).toMatchObject({ open: true, agreed: ["organisation"] });
+  expect(phones.state.problem).toMatch(/cannot connect in this network/);
+  const asked = did.length;
+  expect(await phones.stopAllowing("public")).toEqual({ ok: true });
+  expect(did).toHaveLength(asked);
 });
 
 test("a rule that blocks the app is turned off only when the person was told", async () => {

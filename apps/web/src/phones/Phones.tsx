@@ -2,7 +2,7 @@ import type { PairedPhone } from "@whaleshark/protocol";
 import { Smartphone } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useDesktop } from "../connection";
-import { localMachine, usePhonesDoor } from "../desktop";
+import { localMachine, useBackground, usePhonesDoor } from "../desktop";
 import { useMachinesStore } from "../machines/context";
 import { agoText } from "../sessions";
 import { Button } from "../ui/Button";
@@ -127,6 +127,7 @@ export function Phones({
   const { linux } = useDesktop();
   const windows = linux && machine === localMachine ? linux.phones : undefined;
   const door = usePhonesDoor(windows);
+  const { on: running } = useBackground(windows && linux?.background);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<PairedPhone>();
   const offline = status.status === "unavailable" && status.reason === "not-connected";
@@ -172,7 +173,9 @@ export function Phones({
       ) : null}
       {phones.length && windows && !door.problem ? (
         <p className="text-small text-muted">
-          They can connect only while Whaleshark is open on this computer.
+          {running
+            ? "They can connect while Whaleshark runs on this computer, also when its window is closed."
+            : "They can connect only while Whaleshark is open on this computer."}
         </p>
       ) : null}
       <Button size="small" icon={<Smartphone />} onClick={() => setAdding(true)}>
@@ -182,7 +185,7 @@ export function Phones({
         <PhoneDialog
           source={source}
           name={name}
-          windows={windows && { phones: windows, step: door.step }}
+          windows={windows && { phones: windows, step: door.step, first: !phones.length }}
           onClose={() => setAdding(false)}
         />
       ) : null}

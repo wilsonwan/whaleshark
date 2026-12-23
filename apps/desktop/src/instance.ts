@@ -1,5 +1,7 @@
+import { backgroundSwitch } from "./background";
 import type { Platform } from "./platform";
-import type { App, BrowserWindow } from "electron";
+import { showWindow } from "./window";
+import type { App } from "electron";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -34,14 +36,17 @@ type InstanceApp = Pick<
   App,
   "setPath" | "getPath" | "setDesktopName" | "setAppUserModelId" | "requestSingleInstanceLock"
 > & {
-  on(event: "second-instance", listener: () => void): unknown;
+  on(
+    event: "second-instance",
+    listener: (event: unknown, args: readonly string[]) => void,
+  ): unknown;
   commandLine: Pick<App["commandLine"], "appendSwitch" | "hasSwitch" | "getSwitchValue">;
 };
 
 export function startInstance(
   app: InstanceApp,
   instance: Instance,
-  getWindow: () => Pick<BrowserWindow, "restore" | "focus" | "isMinimized"> | undefined,
+  getWindow: () => Parameters<typeof showWindow>[0] | undefined,
   exit: (code: number) => never,
   platform: Platform,
   packaged = false,
@@ -72,10 +77,9 @@ export function startInstance(
     command.appendSwitch("class", name);
   }
   if (!app.requestSingleInstanceLock()) exit(0);
-  app.on("second-instance", () => {
+  app.on("second-instance", (_event, args) => {
     const window = getWindow();
-    if (window?.isMinimized()) window.restore();
-    window?.focus();
+    if (window && !args.includes(`--${backgroundSwitch}`)) showWindow(window);
   });
   return sandboxOff;
 }
