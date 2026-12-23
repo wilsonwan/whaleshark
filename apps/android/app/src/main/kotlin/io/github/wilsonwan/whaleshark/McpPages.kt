@@ -44,7 +44,7 @@ internal fun McpTransport.line() =
 internal val McpNeed.words
     get() = if (this is McpNeed.Key) "Needs a key" else "Signed out"
 
-private val McpNeed.button
+internal val McpNeed.button
     get() = if (this is McpNeed.Key) "Add the key" else "Sign in"
 
 internal fun McpKey.title() =
@@ -66,10 +66,14 @@ internal fun McpPage(
 ) {
     val known = machine?.sessions?.mcpList()
     val connected = machine?.state() is MachineState.Connected
+    val place = machine?.mcpHub(machines)
+    val joined = place?.takeIf { !it.isHub }
     val add =
         HeaderAction(LineIcons.plus, "Add a server", "mcp-add", connected) { open(MCP_ADD) }
             .takeIf {
-                known != null && known.servers.isNotEmpty() && known.servers.size < MAX_MCP_SERVERS
+                known != null &&
+                    (known.servers.isNotEmpty() || joined != null) &&
+                    known.servers.size < MAX_MCP_SERVERS
             }
     ServerPage("MCP servers", "mcp", machine, machines, pick, back, actions = listOfNotNull(add)) {
         targets ->
@@ -89,7 +93,7 @@ internal fun McpPage(
                         }
                     }
             }
-            mcp.servers.isEmpty() -> {
+            mcp.servers.isEmpty() && joined == null -> {
                 Quiet(
                     LineIcons.plug,
                     "MCP servers give agents extra tools, such as your issues, notes or a database.",
@@ -106,8 +110,12 @@ internal fun McpPage(
                     "Extra tools for agents. Sign in once for all of them.",
                     Modifier.padding(horizontal = besideRow, vertical = 8.dp),
                 )
+                machine?.let { RanForOthers(it, mcp.servers, place?.isHub == true) }
+                joined?.let { OnTheHub(it, mcp.servers, connected, open) }
                 for (server in mcp.servers) key(server.id) {
-                    McpRow(sessions.mcp, server, connected) { open("$MCP_SERVER/${server.id}") }
+                    McpRow(sessions.mcp, server, connected, place) {
+                        open("$MCP_SERVER/${server.id}")
+                    }
                 }
                 if (mcp.servers.size >= MAX_MCP_SERVERS)
                     Caption(
@@ -139,7 +147,15 @@ private fun Centred(content: @Composable () -> Unit) =
     }
 
 @Composable
-private fun McpRow(book: McpBook, server: McpServer, connected: Boolean, open: () -> Unit) {
+private fun McpRow(
+    book: McpBook,
+    server: McpServer,
+    connected: Boolean,
+    place: McpHub?,
+    open: () -> Unit,
+) {
+    val moved = place?.moved(server.id)
+    var removing by rememberSaveable { mutableStateOf(false) }
     val need = server.need
     val free = connected && !book.busy(server.id)
     Column(Modifier.fillMaxWidth().padding(horizontal = besideRow, vertical = 6.dp)) {
@@ -160,6 +176,11 @@ private fun McpRow(book: McpBook, server: McpServer, connected: Boolean, open: (
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                if (place?.isHub == true && place.shared(server.id) != null)
+                    Text(
+                        "For other computers too",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                 if (need != null) Text(need.words, style = MaterialTheme.typography.bodyMedium)
             }
             Box(
@@ -184,9 +205,46 @@ private fun McpRow(book: McpBook, server: McpServer, connected: Boolean, open: (
             ) {
                 book.solve(server)
             }
+        if (moved != null) {
+            Caption(moved.words())
+            if (moved.done)
+                Action(
+                    "Remove…",
+                    "mcp-remove-${server.id}",
+                    Modifier.semantics { contentDescription = "Remove ${server.name} here" },
+                    enabled = free,
+                ) {
+                    removing = true
+                }
+        }
         book.problem(server.id)?.let { MessageLine(it) }
     }
+    if (removing) RemoveDialog(server, free, { removing = false }) { book.remove(server) }
 }
+
+@Composable
+private fun RemoveDialog(
+    server: McpServer,
+    free: Boolean,
+    dismiss: () -> Unit,
+    remove: () -> Unit,
+) =
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Remove ${server.name}?") },
+        text = {
+            Text(
+                "Its saved keys and your choices by project and agent are deleted too. Sessions lose it at once."
+            )
+        },
+        confirmButton = {
+            Action("Remove", "mcp-confirm-remove", enabled = free, look = Look.DANGER) {
+                dismiss()
+                remove()
+            }
+        },
+        dismissButton = { Action("Cancel", "mcp-cancel-remove", onClick = dismiss) },
+    )
 
 @Composable
 internal fun McpServerPage(
@@ -235,6 +293,10 @@ internal fun McpServerPage(
             What(server)
             SignInAndKeys(book, server, sessions.name, free)
             WhoGetsIt(sessions, mcp, server, free)
+            machine.mcpHub(machines)?.let {
+                if (it.isHub) SharedFromHere(it, server, connected, open)
+                else ToTheHub(it, server, connected, open)
+            }
             Box(Modifier.padding(horizontal = besideRow, vertical = 20.dp)) {
                 Action("Remove…", "mcp-remove", enabled = free, look = Look.DANGER) {
                     removing = true
@@ -243,27 +305,14 @@ internal fun McpServerPage(
         }
     }
     if (removing)
-        AlertDialog(
-            onDismissRequest = { removing = false },
-            title = { Text("Remove ${server.name}?") },
-            text = {
-                Text(
-                    "Its saved keys and your choices by project and agent are deleted too. Sessions lose it at once."
-                )
-            },
-            confirmButton = {
-                Action("Remove", "mcp-confirm-remove", enabled = free, look = Look.DANGER) {
-                    removing = false
-                    book.remove(server)
-                    leave()
-                }
-            },
-            dismissButton = { Action("Cancel", "mcp-cancel-remove") { removing = false } },
-        )
+        RemoveDialog(server, free, { removing = false }) {
+            book.remove(server)
+            leave()
+        }
 }
 
 @Composable
-private fun What(server: McpServer) {
+internal fun What(server: McpServer) {
     when (val transport = server.transport) {
         is McpTransport.Remote ->
             InfoRow("Address", transport.url.oneLine().marked(), "mcp-address")
@@ -339,10 +388,22 @@ private fun Boolean?.words() =
 
 private const val PICK_PROJECT = "pick"
 
-private class Chooser(val scope: McpScope, val id: String, val name: String) {
+internal class Chooser(val scope: McpScope, val id: String, val name: String) {
     val key
         get() = "${scope.wire}/$id"
 }
+
+internal fun DirectorySnapshot.projectChoosers() =
+    projects().map {
+        Chooser(McpScope.PROJECT, it.id, it.data.name.marked())
+    }
+
+/** The agents that can use these servers, and those [chosen] before by their id. */
+@Composable
+internal fun MachineSessions.agentChoosers(chosen: (String) -> Boolean) =
+    agents.cached
+        .filter { chosen(it.id) || it.mcpServers != false && it.state != AgentState.MISSING }
+        .map { Chooser(McpScope.AGENT, it.id, it.displayName.marked()) }
 
 @Composable
 private fun WhoGetsIt(
@@ -354,16 +415,9 @@ private fun WhoGetsIt(
     val book = sessions.mcp
     val directory by sessions.link.directory.snapshot.collectAsState()
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
-    val projects =
-        directory.projects().map { Chooser(McpScope.PROJECT, it.id, it.data.name.marked()) }
+    val projects = directory.projectChoosers()
     val chosen = mcp.choices(server.id).map { it.scope to it.id }.toSet()
-    val agents =
-        sessions.agents.cached
-            .filter {
-                McpScope.AGENT to it.id in chosen ||
-                    it.mcpServers != false && it.state != AgentState.MISSING
-            }
-            .map { Chooser(McpScope.AGENT, it.id, it.displayName.marked()) }
+    val agents = sessions.agentChoosers { McpScope.AGENT to it in chosen }
     Group("Who gets it")
     SwitchRow(
         "On for every session",

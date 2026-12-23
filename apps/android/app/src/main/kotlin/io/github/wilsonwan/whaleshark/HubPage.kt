@@ -151,6 +151,7 @@ internal fun HubPage(
     back: (() -> Unit)?,
     open: (String) -> Unit,
     connect: (Machine) -> Unit,
+    showMcp: (Machine) -> Unit,
 ) {
     val chosen by owner.choice.state.collectAsState()
     val picture by owner.computers.picture.collectAsState()
@@ -205,9 +206,13 @@ internal fun HubPage(
                 }
                 ?.let { Problem(it) }
             if (left.isNotEmpty()) Left(left)
+            McpBefore(owner, hub.takeIf { chosen.here }, picture.states, machines, showMcp)
             Group("What the hub can see")
             Words(
                 "The titles and short texts of these notices, and which computer sent them. It cannot open your other computers or answer for you."
+            )
+            Words(
+                "When MCP servers run on it: also what the agents on your computers send to these servers, and what the servers return."
             )
             if (hub != null)
                 Action(
@@ -488,6 +493,40 @@ private fun Command(command: String, tag: String) =
         }
         CopyButton("Copy command", tag, command)
     }
+
+/** The MCP servers that an earlier hub ran for the others. Nothing sets them up on the next one. */
+@Composable
+private fun McpBefore(
+    owner: HubOwner,
+    used: String?,
+    states: Map<String, HubState>,
+    machines: List<Machine>,
+    show: (Machine) -> Unit,
+) {
+    for ((computer, state) in states) {
+        val count = state.mcpBefore.size
+        if (computer == used || count == 0) continue
+        val name = owner.nameOf(computer) ?: ANOTHER
+        val (what, them) =
+            if (count == 1) "An MCP server ran there for your other computers and is" to "it"
+            else "$count MCP servers ran there for your other computers and are" to "them"
+        val next =
+            if (used == null) "" else " Set $them up on the new hub if the others need $them."
+        Group("MCP servers on $name")
+        Words("$what only for $name now.$next")
+        machines
+            .find { it.serverId == computer }
+            ?.let {
+                Action(
+                    "Show them",
+                    "hub-mcp-$computer",
+                    Modifier.padding(horizontal = 20.dp),
+                ) {
+                    show(it)
+                }
+            }
+    }
+}
 
 @Composable
 private fun Left(left: List<NamedComputer>) {

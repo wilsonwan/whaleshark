@@ -13,12 +13,14 @@ import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.HubAdmission
 import io.github.wilsonwan.whaleshark.protocol.HubLink
+import io.github.wilsonwan.whaleshark.protocol.HubMcp
 import io.github.wilsonwan.whaleshark.protocol.HubState
 import io.github.wilsonwan.whaleshark.protocol.ListedAddress
 import io.github.wilsonwan.whaleshark.protocol.ListedKey
 import io.github.wilsonwan.whaleshark.protocol.NamedComputer
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.sessions.MachineLink
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import java.util.Base64
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -52,6 +54,8 @@ data class HubPicture(
     val states: Map<String, HubState> = emptyMap(),
     /** The connected computers whose server knows no hub. */
     val old: Set<String> = emptySet(),
+    /** The connected computers that can use MCP servers of a hub, and run them as the hub. */
+    val withMcp: Set<String> = emptySet(),
     val joining: Set<String> = emptySet(),
     val problems: Map<String, JoinProblem> = emptyMap(),
 )
@@ -97,6 +101,7 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
             HubPicture(
                 talking().mapValues { checkNotNull(it.value.state) },
                 open.values.filter { it.old }.mapNotNull { it.own.computer }.toSet(),
+                open.values.filter { it.hasMcp }.mapNotNull { it.own.computer }.toSet(),
                 joining,
                 problems,
             )
@@ -203,6 +208,28 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
         return hub.tell(Hub.remove(computer))
     }
 
+    /** Makes one change to the MCP servers of the hub, on the [computer] that has to know. */
+    suspend fun <T> changeMcp(computer: String, call: SessionCall<T>): SessionResult<T> {
+        val one = talking()[computer] ?: return SessionResult.Failure(AWAY)
+        return try {
+            SessionResult.Success(one.request(call))
+        } catch (_: NotConnectedException) {
+            SessionResult.Failure(AWAY)
+        } catch (_: ConnectionEndedException) {
+            SessionResult.Failure(LOST, replyLost = true)
+        } catch (e: CallException) {
+            when (val failure = e.failure) {
+                is CallFailure.Server ->
+                    SessionResult.Failure(
+                        cutMessage(serverText(failure.error.message)),
+                        failure.error.code,
+                    )
+                is CallFailure.Ended -> SessionResult.Failure(LOST, replyLost = true)
+                else -> SessionResult.Failure(UNREADABLE)
+            }
+        }
+    }
+
     /**
      * Makes [computer] the hub, in place of an earlier one, or turns the hub off for null. What a
      * person removed from the earlier hub stays away from the next one too.
@@ -231,6 +258,9 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
         var connected: MachineState.Connected? = null
         var state: HubState? = null
         var old = false
+        val hasMcp
+            get() = connected?.features.orEmpty().contains(HubMcp.FEATURE)
+
         private var jobs = emptyList<Job>()
 
         fun start() {
@@ -299,4 +329,6 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
 }
 
 private const val NO_KEY = "This phone has no host key for the hub. Connect to it, then try again."
+private const val AWAY = "It is not connected now. Connect to it, then try again."
+private const val LOST = "The connection ended. Look at the list again."
 private const val UNREADABLE = "The answer could not be read. Update Whaleshark there."

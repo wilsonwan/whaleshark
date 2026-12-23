@@ -16,6 +16,7 @@ import io.github.wilsonwan.whaleshark.protocol.GITHUB_TOOL
 import io.github.wilsonwan.whaleshark.protocol.GROWN_ITEMS
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.Hub
+import io.github.wilsonwan.whaleshark.protocol.HubMcp
 import io.github.wilsonwan.whaleshark.protocol.IMAGE_READ
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
@@ -108,6 +109,7 @@ internal class ProtocolSession(
             GITHUB_REPOSITORIES,
             SavedSettings.FEATURE,
             Hub.FEATURE,
+            HubMcp.FEATURE,
             visuals?.let { VisualChecks.FEATURE },
         ),
 ) {

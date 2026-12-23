@@ -74,6 +74,74 @@ class HubTest {
     }
 
     @Test
+    fun theMcpServersOfTheHubAreReadWithWhoMayUseThem() {
+        val read = results("hub.subscribe").map { Hub.subscribe().method.result(it) }
+        val here = checkNotNull(read[3].mcpHere)
+        assertEquals(
+            listOf(
+                HubMcpServer("d1", "docs", McpStatus.OK, false),
+                HubMcpServer("n1", "notes", McpStatus.NEEDS_SECRET, true),
+            ),
+            here.servers,
+        )
+        assertEquals(
+            listOf(HubMcpOut("d1", McpScope.PROJECT, "p1"), HubMcpOut("n1", null, null)),
+            here.out,
+        )
+        assertEquals(
+            listOf(HubMcpMoved("n1", "d1", true), HubMcpMoved("n2", "n1", false)),
+            here.moved,
+        )
+        assertNotNull(read[4].mcpHere?.message)
+        assertNull(read[5].mcpHere)
+        val hub = read.last()
+        assertEquals(listOf(null, listOf(lamp.computer)), hub.mcp?.map { it.computers })
+        assertEquals(lamp.computer, hub.mcp?.first()?.uses?.single()?.computer)
+        assertEquals(listOf("n2"), hub.mcpBefore)
+        assertNull(read[2].mcp)
+    }
+
+    @Test
+    fun everyChangeOfAnMcpServerOnTheHubIsMadeAsInTheExamples() {
+        val (every, moved) = params("hub.mcpAdd")
+        val saved = HubMcp.add(definition(every), null).method
+        assertEquals("docs", saved.result(results("hub.mcpAdd").single()).name)
+        assertEquals(every, HubMcp.add(definition(every), null).params)
+        val chosen = listOf(lamp.computer)
+        assertEquals(moved, HubMcp.add(definition(moved), chosen, moved = true).params)
+        assertEquals(
+            params("hub.mcpShare"),
+            listOf(HubMcp.share("d1", null), HubMcp.share("n1", chosen)).map { it.params },
+        )
+        assertEquals(params("hub.mcpKeep").single(), HubMcp.keep("n2").params)
+        assertEquals(
+            params("hub.mcpLeaveOut"),
+            listOf(
+                    HubMcp.leaveOut(HubMcpOut("d1", null, null), true),
+                    HubMcp.leaveOut(HubMcpOut("d1", McpScope.PROJECT, "p1"), false),
+                    HubMcp.leaveOut(HubMcpOut("n1", McpScope.AGENT, "codex"), true),
+                )
+                .map { it.params },
+        )
+        assertEquals(
+            params("hub.mcpMove"),
+            listOf(HubMcp.move("n1", "d1"), HubMcp.move("n1", null)).map { it.params },
+        )
+        for (wrong in listOf(listOf("lamp"), chosen + chosen)) assertThrows(
+            IllegalArgumentException::class.java
+        ) {
+            HubMcp.share("d1", wrong)
+        }
+    }
+
+    private fun definition(raw: JsonObject) =
+        McpDefinition(
+            raw.text("name"),
+            raw.getValue("enabled") == JsonPrimitive(true),
+            exampleTransport(raw.obj("transport")),
+        )
+
+    @Test
     fun noticesAreReadWithTheComputerThatTheHubNames() {
         val all = Hub.follow(null).method.result(results("hub.follow").first())
         assertEquals(3, all.seq)

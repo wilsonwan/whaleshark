@@ -2,7 +2,6 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.setValue
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.McpKey
@@ -18,7 +17,6 @@ import io.github.wilsonwan.whaleshark.sessions.mcp.draft
 import io.github.wilsonwan.whaleshark.sessions.mcp.mcp
 import io.github.wilsonwan.whaleshark.sessions.mcp.need
 import kotlin.time.TimeSource
-import kotlinx.coroutines.launch
 
 /** The key that is asked for now, of the server with the id [server]. */
 internal data class McpEntry(val server: String, val key: McpKey)
@@ -27,10 +25,7 @@ internal class McpBook(private val machine: MachineSessions, clock: TimeSource) 
     private val servers = McpServers(machine.link, machine.actions)
     val signIn = McpSignIn(machine.link, machine.actions, machine.scope, clock)
 
-    private data class Problem(val place: String, val message: String)
-
-    private val changing = mutableStateSetOf<String>()
-    private var problem by mutableStateOf<Problem?>(null)
+    private val changes = Changes(machine.scope)
 
     var entering by mutableStateOf<McpEntry?>(null)
 
@@ -38,44 +33,25 @@ internal class McpBook(private val machine: MachineSessions, clock: TimeSource) 
     var copied: McpDraft? = null
 
     /** [place] is the id of a server, or [FORM], [KEY] or [IMPORT]. */
-    fun busy(place: String) = place in changing
+    fun busy(place: String) = changes.busy(place)
 
-    fun problem(place: String) = problem?.takeIf { it.place == place }?.message
+    fun problem(place: String) = changes.problem(place)
 
-    fun forget(place: String) {
-        if (problem?.place == place) problem = null
-    }
+    fun forget(place: String) = changes.forget(place)
 
     private fun <T> change(
         place: String,
         done: (T) -> Unit = {},
         run: suspend (Connected) -> SessionResult<T>,
     ) {
-        val source = machine.connection
-        if (source == null) {
-            problem = Problem(place, "Not connected to ${machine.name}.")
-            return
-        }
-        if (!changing.add(place)) return
-        problem = null
-        machine.scope.launch {
-            val result =
-                try {
-                    run(source)
-                } finally {
-                    changing.remove(place)
-                }
-            when (result) {
-                is SessionResult.Failure -> problem = Problem(place, result.message)
-                is SessionResult.Success -> done(result.value)
-            }
-        }
+        val source =
+            machine.connection ?: return changes.fail(place, "Not connected to ${machine.name}.")
+        changes.run(place, done) { run(source) }
     }
 
     fun enable(server: McpServer, on: Boolean) =
         change(server.id) { servers.enable(it, server, on) }
 
-    /** Offers what the server still needs, once it is saved. */
     fun save(draft: McpDraft, old: McpServer?, done: () -> Unit) =
         change(
             FORM,
@@ -88,7 +64,8 @@ internal class McpBook(private val machine: MachineSessions, clock: TimeSource) 
             else servers.replace(it, old, draft.definition())
         }
 
-    private fun offer(server: McpServer) =
+    /** Asks for what a server that was just saved still needs. */
+    fun offer(server: McpServer) =
         when (val need = server.need) {
             is McpNeed.Key -> entering = McpEntry(server.id, need.key)
             McpNeed.SignIn -> signIn.start(server, asked = false)

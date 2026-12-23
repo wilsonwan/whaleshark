@@ -8,6 +8,9 @@ A **hub** solves this. It is one of your own computers that is always on. Your o
 their notices to it, and the phone keeps one quiet connection to the hub instead of one to each
 computer. There is no account and no service of ours or of Google in the middle.
 
+The hub can also run [MCP servers](mcp-servers.md#use-one-server-on-all-your-computers) for the agents
+on all your computers, so that you set one up only once.
+
 You do not need a hub. Without one, everything works as before.
 
 ## Which computer to choose
@@ -74,22 +77,29 @@ The page lists your computers under **Computers that send their notices**:
 hub is, so it does not pass its address on. Run `ssh` with the address of the hub once in a terminal,
 compare the fingerprint, and try again.
 
-Press the cross next to a computer to remove it. The hub takes nothing more from it at once. It stays
-away, also when you choose another hub, until you press **Add**.
+Press the cross next to a computer to remove it. The hub takes nothing more from it at once, and it loses
+the MCP servers of the hub, also in the middle of a call. It stays away, also when you choose another
+hub, until you press **Add**.
 
 ## What the hub can see and do
 
 - The hub sees the titles and short texts of the notices, and which computer sent them.
 - It has no key to your other computers. It cannot open them, read your code there or answer for you.
-- A computer that has joined can only hand over notices, and only in its own name. It cannot open the
-  hub or read the notices of others.
+- When MCP servers run on it, the hub also sees what the agents on your computers send to these servers,
+  and what the servers return. It keeps their keys and sign-ins. It keeps nothing of the calls, only
+  which computer last used which server, and when.
+- A computer that has joined can do two things on the hub, and only in its own name: hand over notices,
+  and use the MCP servers that you allow it. It cannot open the hub, read the notices of others, change
+  the list of servers or read their keys.
 
-So someone who takes over your hub can read these notices, hold them back, or invent some. They can do
-nothing on your other computers through it. When a notice surprises you, open the session: the app
-shows what the computer itself says.
+So someone who takes over your hub can read these notices, hold them back, or invent some. They can also
+read and change what goes to and from the MCP servers there, and use the keys of these servers. The hub
+itself cannot open your other computers. But agents read what these servers return, so a false answer can
+mislead an agent there. The question before an agent uses a tool still comes from the computer where the
+session runs. When a notice surprises you, open the session: the app shows what the computer itself says.
 
 Each computer makes a key of its own for this and never sends the private half. The hub keeps the
-public half in `~/.ssh/authorized_keys`, on a line that allows nothing but handing over notices.
+public half in `~/.ssh/authorized_keys`, on a line that allows nothing but these two things.
 
 ## Turn it off, or choose another
 
@@ -97,4 +107,6 @@ Open **Settings**, then **Hub**, and press **Turn off the hub**. This is for all
 and lines go away on every computer that is connected. The page names the others under **Still to clean
 up**. They clean up by themselves when one of your apps is next connected to them.
 
-**Choose another computer** moves everything to the new hub.
+**Choose another computer** lets your computers join the new hub. MCP servers do not move with it. They
+stay on the earlier hub, only for that computer, and the page says so. Set them up on the new hub if your
+other computers need them.

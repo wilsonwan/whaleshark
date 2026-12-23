@@ -4,9 +4,11 @@ import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.HostKey
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hub
+import io.github.wilsonwan.whaleshark.protocol.HubMcp
 import io.github.wilsonwan.whaleshark.protocol.NamedComputer
 import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import java.util.Base64
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.TestScope
@@ -279,5 +281,31 @@ class HubComputersTest {
         home.kiln.fake.drop()
         testScheduler.runCurrent()
         assertFalse(home.computers.remove(NamedComputer(DESK, "desk")))
+    }
+
+    @Test
+    fun aChangeOfTheMcpServersGoesToOneComputerAndSaysWhyItFailed() = runTest {
+        val home = home()
+        home.kiln.fake.features += HubMcp.FEATURE
+        home.kiln.fake.answers("hub.mcpKeep") { json("{}") }
+        for (one in listOf(home.kiln, home.lamp)) one.fake.connect()
+        home.update()
+        testScheduler.runCurrent()
+        assertEquals(setOf(KILN), home.computers.picture.value.withMcp)
+        assertEquals(
+            SessionResult.Success(Unit),
+            home.computers.changeMcp(KILN, HubMcp.keep("d1")),
+        )
+        assertEquals(json("""{"server":"d1"}"""), home.kiln.calls("hub.mcpKeep").single())
+        home.kiln.fake.failNext("hub.mcpKeep", "failed", "The disk is full.")
+        assertEquals(
+            SessionResult.Failure("The disk is full.", "failed"),
+            home.computers.changeMcp(KILN, HubMcp.keep("d1")),
+        )
+        val away = home.computers.changeMcp(DESK, HubMcp.keep("d1")) as SessionResult.Failure
+        assertTrue(away.message, away.message.startsWith("It is not connected now."))
+        home.kiln.fake.drop()
+        testScheduler.runCurrent()
+        assertEquals(emptySet<String>(), home.computers.picture.value.withMcp)
     }
 }

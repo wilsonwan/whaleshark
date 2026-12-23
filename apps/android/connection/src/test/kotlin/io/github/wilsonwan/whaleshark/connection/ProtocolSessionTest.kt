@@ -59,6 +59,7 @@ class ProtocolSessionTest {
                     "github-repositories",
                     "saved-settings",
                     "hub",
+                    "hub-mcp",
                 ),
                 (server.received.first() as Hello).features,
             )

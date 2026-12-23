@@ -211,6 +211,7 @@ class MachineSshTest {
                     "github-repositories",
                     "saved-settings",
                     "hub",
+                    "hub-mcp",
                 ),
                 AppInfo("whaleshark-android", AttachFixture.APP_VERSION),
             ),
