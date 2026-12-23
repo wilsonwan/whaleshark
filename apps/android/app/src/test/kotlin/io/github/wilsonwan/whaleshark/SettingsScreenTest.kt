@@ -281,7 +281,8 @@ class SettingsScreenTest : ShellFixture() {
     @Test
     fun anOlderServerHasNoSuggestionSwitch() = runTest {
         val current = FakeMachine.settings()
-        val older = current.getValue("data").jsonObject - "promptSuggestions" - "keepAwake" - "keepRecord"
+        val older =
+            current.getValue("data").jsonObject - "promptSuggestions" - "keepAwake" - "keepRecord"
         connected(JsonObject(current + ("data" to JsonObject(older))))
         openSettings("new-sessions")
         settle()
