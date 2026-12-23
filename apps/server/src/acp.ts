@@ -20,7 +20,7 @@ import type {
 } from "./adapter.ts";
 import { noFacts, readId, readInitialize, readSessionId, type AgentFacts } from "./acp-answers.ts";
 import { acpLimits, headlessCommand, quotaStop } from "./acp-limits.ts";
-import type { AcpHooks } from "./acp-hooks.ts";
+import type { AcpHooks, AcpSignIn } from "./acp-hooks.ts";
 import { acpInput, acpCommands, checkedHooks } from "./acp-input.ts";
 import { badCommandReason } from "./agent-commands.ts";
 import { AcpTools } from "./acp-tools.ts";
@@ -169,8 +169,8 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
     const env = { ...options.env, ...hooks.limitsEnv };
     return { program: await auxiliary({ ...options, env }, homeOf(env)), env };
   }
-  /** Undefined where the program did not say in time, which leaves the check time to answer. */
-  async function askSignedIn(program: AcpProgram, options: CheckOptions) {
+  /** Unknown where the program did not say in time, which leaves the check time to answer. */
+  async function askSignedIn(program: AcpProgram, options: CheckOptions): Promise<AcpSignIn> {
     const controller = new AbortController();
     const stop = () => controller.abort();
     options.signal.addEventListener("abort", stop, { once: true });
@@ -189,10 +189,10 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
         async () => program,
         initializeParams(hooks),
         learn,
-        { initialized: async (reply) => hooks.initializeSignedIn?.(reply) },
+        { initialized: async (reply) => hooks.initializeSignedIn?.(reply) ?? { known: undefined } },
       );
     } catch {
-      return undefined;
+      return { known: undefined };
     } finally {
       clock.clearTimeout(timer);
       options.signal.removeEventListener("abort", stop);
@@ -293,11 +293,15 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
       if (signedIn === undefined) {
         if (!hooks.initializeSignedIn && !hooks.headlessSignedIn)
           return { state: "ready", version: found };
-        const known = await askSignedIn(program, { env, clean, signal });
-        if (known === undefined) return { state: "ready", version: found, signInUnknown: true };
-        return known
-          ? { state: "ready", version: found }
-          : { state: "signed-out", version: found, message: acpTexts.signedOut(name) };
+        const { known, note } = await askSignedIn(program, { env, clean, signal });
+        if (known === false)
+          return { state: "signed-out", version: found, message: acpTexts.signedOut(name) };
+        return {
+          state: "ready",
+          version: found,
+          ...(known === undefined && { signInUnknown: true }),
+          ...(note && { message: note }),
+        };
       }
       const code = await readExitCode({ ...run, args: [...program.args, ...signedIn.args] });
       if (code !== undefined && signedIn.signedIn.includes(code)) {

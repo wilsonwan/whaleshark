@@ -247,6 +247,16 @@ test("an installed agent whose sign-in is unknown is not enough, and has Sign in
   expect(isOff("Continue")).toBe(true);
 });
 
+test("an installed agent says what the server knows of its sign-in", async () => {
+  const { fake, source } = await liveSource({ entities: [settingsEntity()] });
+  renderApp({ source, fresh: true });
+  const message = "There is a token, which is not confirmed yet.";
+  await answerAgents(fake, [{ ...readyAgent("fake", "Fake"), signInUnknown: true, message }]);
+  await heading("Pick your agent");
+  expect(screen.getByRole("group", { name: "Fake" }).textContent).toContain(message);
+  expect(isOff("Continue")).toBe(true);
+});
+
 test("the permission step starts at today's default, offers what the agent has, and saves the choice", async () => {
   writeSavedSetting("gettingStarted.step", "permissions");
   const { fake, source } = await liveSource({ entities: [settingsEntity()] });

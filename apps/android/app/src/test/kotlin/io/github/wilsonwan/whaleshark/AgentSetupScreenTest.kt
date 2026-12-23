@@ -547,6 +547,7 @@ class AgentSetupScreenTest : ShellFixture() {
         tag("agent-future7").assertContentDescriptionEquals("Fixture, Installed")
         tap("agent-future7")
         compose.onNodeWithText("Installed").assertExists()
+        compose.onNodeWithText("Check this agent").assertExists()
         compose.onAllNodesWithTag("setup-signIn-future7").assertCountEquals(1)
         tap("back")
         tag("setup-signIn-future7").assertTextEquals("Sign in").performClick()

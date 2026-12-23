@@ -589,10 +589,10 @@ describe("whether anyone is signed in", () => {
       "--",
     ],
   });
-  const initialized = (method: string | null) => ({
+  const initialized = (method: string | null, listed = "cached_token") => ({
     protocolVersion: 1,
     agentCapabilities: {},
-    authMethods: [{ id: "cached_token", name: "Stored" }],
+    authMethods: [{ id: listed, name: "Stored" }],
     _meta: { defaultAuthMethodId: method },
   });
 
@@ -616,6 +616,17 @@ describe("whether anyone is signed in", () => {
       state: "signed-out",
       message: acpTexts.signedOut(grok.name),
     });
+  });
+
+  test("Grok is ready with an API key only when it says that it uses one", async () => {
+    const version = minimumOf(grok);
+    expect(await check(grok, grokSaying(initialized("xai.api_key", "xai.api_key")))).toEqual({
+      state: "ready",
+      version,
+      message: "Uses an API key.",
+    });
+    for (const reply of [initialized("xai.api_key"), initialized(null, "xai.api_key")])
+      expect(await check(grok, grokSaying(reply))).toMatchObject({ state: "signed-out" });
   });
 
   test("a program that does not say it in time is ready, with the sign-in unknown", async () => {

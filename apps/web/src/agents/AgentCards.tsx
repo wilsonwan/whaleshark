@@ -15,7 +15,7 @@ import { SetupDialog, type Selection } from "./SetupDialog";
 
 function stateText(agent: Agent, off: boolean): string {
   if (off) return "Turned off";
-  if (agent.state === "unknown") return agent.message ?? states.unknown;
+  if (agent.state === "unknown" || agent.signInUnknown) return agent.message ?? stateWords(agent);
   return stateWords(agent);
 }
 

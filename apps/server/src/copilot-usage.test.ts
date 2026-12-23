@@ -71,17 +71,25 @@ function tracker(reference?: string, usageSoFar?: UsageSoFar) {
 }
 
 test.each([
-  ["a sign-in", {}, { isAuthenticated: true }, true],
-  ["none", {}, { isAuthenticated: false }, false],
-  ["none, with an empty token", { GH_TOKEN: "" }, { isAuthenticated: false }, false],
-  ["a token that GitHub did not confirm", { GH_TOKEN: "x" }, { isAuthenticated: false }, undefined],
-  ["an answer that says nothing", {}, {}, undefined],
-  ["a model provider of one's own", { COPILOT_PROVIDER_BASE_URL: "http://x" }, {}, true],
+  ["a sign-in", {}, { isAuthenticated: true }, { known: true }],
+  ["none", {}, { isAuthenticated: false }, { known: false }],
+  ["none, with an empty token", { GH_TOKEN: "" }, { isAuthenticated: false }, { known: false }],
+  [
+    "a token that GitHub did not confirm",
+    { GH_TOKEN: "x" },
+    { isAuthenticated: false },
+    {
+      known: undefined,
+      note: "There is a token in GH_TOKEN, which is not confirmed yet. Send a message to see whether it works.",
+    },
+  ],
+  ["an answer that says nothing", { GH_TOKEN: "x" }, {}, { known: undefined }],
+  ["a model provider of one's own", { COPILOT_PROVIDER_BASE_URL: "http://x" }, {}, { known: true }],
 ])(
   "Copilot's own status decides whether anyone is signed in: %s",
   async (_, env, result, known) => {
     const run = async () => JSON.stringify({ jsonrpc: "2.0", id: 2, result });
-    expect(await copilotSignedIn(run, env)).toBe(known);
+    expect(await copilotSignedIn(run, env)).toEqual(known);
   },
 );
 

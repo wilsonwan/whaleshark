@@ -99,7 +99,7 @@ export class AgentChecks {
           state: check.state,
           ...(check.state === "ready" && check.signInUnknown && { signInUnknown: true as const }),
           version: check.version,
-          message: "message" in check ? check.message : null,
+          message: check.message ?? null,
           tools: adapter.tools !== undefined,
           canWriteTitles: adapter.title !== undefined,
           ...(adapter.setup && {
@@ -125,7 +125,8 @@ export class AgentChecks {
     if (check.state === "signed-out") this.#seen.delete(adapter.id);
     if (check.state !== "ready") return check;
     const seen = this.#seen.get(adapter.id);
-    const { signInUnknown, ...ready } = check;
+    const { signInUnknown, message, ...found } = check;
+    const ready = { ...found, ...(message && !signInUnknown && { message }) };
     if (seen === "signed-out")
       return signInUnknown
         ? { state: "signed-out", version: check.version, message: signedOutText(adapter.name) }
@@ -161,7 +162,7 @@ export class AgentChecks {
       if (check.state === "unknown" && !controller.signal.aborted) {
         log(`The check of the agent ${adapter.id} could not tell whether it can start a session`);
       }
-      return limit("message" in check ? { ...check, message: scrub(check.message) } : check);
+      return limit(check, scrub);
     } catch (error) {
       if (error instanceof MissingSecretError) {
         log(`The check of the agent ${adapter.id} could not read a secret environment variable`);
@@ -182,9 +183,15 @@ function signedOutText(name: string) {
   return cutString(`You are not signed in to ${name}.`, maxAgentTextLength);
 }
 
-function limit(check: AgentCheck): AgentCheck {
+function limit(check: AgentCheck, scrub: (text: string) => string): AgentCheck {
   const version = check.version === null ? null : cutString(check.version, maxAgentTextLength);
+  const text = (message: string) => cutString(scrub(message), maxAgentTextLength);
   return check.state === "ready"
-    ? { state: "ready", version, ...(check.signInUnknown && { signInUnknown: true }) }
-    : { state: check.state, version, message: cutString(check.message, maxAgentTextLength) };
+    ? {
+        state: "ready",
+        version,
+        ...(check.signInUnknown && { signInUnknown: true }),
+        ...(check.message && { message: text(check.message) }),
+      }
+    : { state: check.state, version, message: text(check.message) };
 }

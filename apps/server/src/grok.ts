@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { modelIdSchema } from "@whaleshark/protocol";
 import { z } from "zod";
 import { chooseMode, readId } from "./acp-answers.ts";
-import type { AcpHooks } from "./acp-hooks.ts";
+import type { AcpHooks, AcpSignIn } from "./acp-hooks.ts";
 import { currentMode } from "./acp-modes.ts";
 import { advertised, type OpeningRefusal } from "./acp-opening.ts";
 import { isObject } from "./acp-updates.ts";
@@ -31,13 +31,20 @@ function grokArgs(mode: string, model?: string) {
   ];
 }
 
-function signedIn(reply: unknown): boolean {
-  return (
-    isObject(reply) &&
-    isObject(reply._meta) &&
-    reply._meta.defaultAuthMethodId === "cached_token" &&
-    advertised(reply, "cached_token")
-  );
+/** The way in that Grok uses by itself: a stored sign-in or an API key. */
+function wayIn(reply: unknown): "cached_token" | "xai.api_key" | undefined {
+  if (!isObject(reply) || !isObject(reply._meta)) return;
+  const method = reply._meta.defaultAuthMethodId;
+  if (method !== "cached_token" && method !== "xai.api_key") return;
+  return advertised(reply, method) ? method : undefined;
+}
+
+function signedIn(reply: unknown): AcpSignIn {
+  const way = wayIn(reply);
+  return {
+    known: way !== undefined,
+    ...(way === "xai.api_key" && { note: "Uses an API key." }),
+  };
 }
 
 export const grok: AcpHooks = {
@@ -47,7 +54,7 @@ export const grok: AcpHooks = {
   models: true,
   sessionModelDefaults: true,
   initializeModels(reply, clean) {
-    if (!signedIn(reply) || !isObject(reply) || !isObject(reply._meta)) return [];
+    if (!wayIn(reply) || !isObject(reply) || !isObject(reply._meta)) return [];
     const state = reply._meta.modelState;
     if (!isObject(state)) return [];
     return catalog(state.availableModels, state.currentModelId, clean, (row) => ({
@@ -118,7 +125,7 @@ export const grok: AcpHooks = {
       return (input) => {
         if (input.type === "initialize") {
           const result = input.result;
-          if (!signedIn(result) || !isObject(result)) return "signed-out";
+          if (!wayIn(result) || !isObject(result)) return "signed-out";
           const caps = result.agentCapabilities;
           return isObject(caps) && isObject(caps._meta) && isObject(caps._meta["x.ai/hooks"])
             ? "waiting"

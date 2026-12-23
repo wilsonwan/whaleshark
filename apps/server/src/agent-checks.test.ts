@@ -378,6 +378,8 @@ test("forget waits for a pending check and shares a fresh check with its own dea
 });
 
 const installed: AgentCheck = { ...ready, signInUnknown: true };
+const unconfirmed: AgentCheck = { ...installed, message: "not confirmed" };
+const withKey: AgentCheck = { ...ready, message: "with a key" };
 const signedOut: AgentCheck = { state: "signed-out", version: "1.2.3", message: "sign in" };
 const said: AgentCheck = {
   state: "signed-out",
@@ -388,6 +390,8 @@ const said: AgentCheck = {
 test.each<[string, AgentCheck, "signed-in" | "signed-out", AgentCheck]>([
   ["an unknown sign-in is ready after one that worked", installed, "signed-in", ready],
   ["an unknown sign-in is signed out after a turn said so", installed, "signed-out", said],
+  ["what was unknown is not said after a turn that worked", unconfirmed, "signed-in", ready],
+  ["an API key is still named after a turn that worked", withKey, "signed-in", withKey],
   ["a program that claims a sign-in stays usable after a turn", ready, "signed-out", installed],
   ["a program that says signed out is believed", signedOut, "signed-in", signedOut],
 ])("%s", async (_, found, seen, shown) => {
@@ -434,4 +438,14 @@ test("the list says that a sign-in is unknown, and only then", async () => {
   const agents = await list;
   expect(agents[0]).toMatchObject({ state: "ready", signInUnknown: true, message: null });
   expect(agents[1]).not.toHaveProperty("signInUnknown");
+  expect(agents[1]!.message).toBeNull();
+});
+
+test("the list says what is known of a sign-in", async () => {
+  const { adapter, pending } = adapterWith("one");
+  const { checks } = setup([adapter]);
+  const list = checks.list();
+  await settled();
+  pending[0]?.resolve(unconfirmed);
+  expect((await list)[0]).toMatchObject({ signInUnknown: true, message: "not confirmed" });
 });
