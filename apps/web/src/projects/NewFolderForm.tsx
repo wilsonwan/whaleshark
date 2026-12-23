@@ -11,7 +11,7 @@ import { entryPath, newProjectsFolder } from "@whaleshark/protocol";
 import { PathText } from "../git";
 import { useMachineName } from "../machines";
 import { checkFolderName, ready, useConnection, useSource, type Failure } from "../sessions";
-import { newMachine, selectTarget } from "../new-session/memory";
+import { newMachine, selectTarget } from "../new-session";
 import { closeAddProject, getOverlays, showAddedProject } from "../shell";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
