@@ -66,6 +66,7 @@ describe("compatibility", () => {
       "session-links",
       "phones",
       "visualChecks",
+      "grown-items",
     ]);
   });
 

@@ -37,6 +37,7 @@ import {
   type Result,
 } from "./methods.ts";
 import { MessageReader } from "./reader.ts";
+import { grownItemsFeature } from "./grown-items.ts";
 import { compatible, featuresInUse, protocolMajor, supportedFeatures } from "./version.ts";
 import {
   maxVisualChecks,
@@ -108,6 +109,8 @@ export type KnownEvent = {
 export interface ClientOptions {
   browserAct?(params: BrowserActParams, signal: AbortSignal): Promise<BrowserActResult>;
   browserRead?(params: BrowserReadParams, signal: AbortSignal): Promise<BrowserReadResult>;
+  /** Whether `onEvent` handles the `grown` items of a `timeline.changed` event. */
+  grownItems?: boolean;
   /** Draws a visual out of sight. Rejects when the app cannot draw it now. */
   visualCheck?(params: VisualCheckParams, signal: AbortSignal): Promise<VisualCheckResult>;
   /** Writes bytes to the carrier, in order. */
@@ -226,6 +229,7 @@ export class ClientConnection {
       if (options.browserAct) this.hello.features.push("browserActions");
     }
     if (options.visualCheck && unsentBytes) this.hello.features.push("visualChecks");
+    if (options.grownItems) this.hello.features.push(grownItemsFeature);
     this.ready = new Promise<Hello>((resolve, reject) => {
       this.#resolveReady = resolve;
       this.#rejectReady = reject;

@@ -1,6 +1,7 @@
 import { PortForwards, type ForwardSocketFactory } from "./port-forwards.ts";
 import {
   errorCode,
+  grownItemsFeature,
   maxTimelineSubscriptions,
   type DirectoryChanged,
   type Entity,
@@ -916,8 +917,10 @@ function serverHandlers(
           `This connection already follows ${maxTimelineSubscriptions} timelines, its most, so it cannot follow another`,
         );
       }
-      const subscription = sessions.subscribe(params, (change) =>
-        call.sendEvent("timeline.changed", change),
+      const subscription = sessions.subscribe(
+        params,
+        (change) => call.sendEvent("timeline.changed", change),
+        call.features?.includes(grownItemsFeature),
       );
       call.subscribe(stream, subscription.unsubscribe);
       return subscription.result;

@@ -1060,7 +1060,6 @@ timeline/model.ts <- sessions/mock-timeline.test.ts
 timeline/model.ts <- sessions/mock.ts
 timeline/model.ts <- sessions/sample-tools.ts
 timeline/model.ts <- sessions/server-items.ts
-timeline/model.ts <- sessions/server-source.ts
 timeline/model.ts <- sessions/whole-id.ts
 timeline/model.ts <- subagents/activity.test.ts
 timeline/model.ts <- subagents/activity.ts

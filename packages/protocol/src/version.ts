@@ -35,7 +35,8 @@ export const supportedFeatures: readonly string[] = [
  * place of a session. `session-links`: a session holds several pull requests and issues, with the
  * `links.*` methods and `links` in its directory entity. `phones`: it lets phones in with a code,
  * with the `phones.*` methods. `visualChecks`: it may ask the client to draw a visual out of sight,
- * with the client method `visual.check`.
+ * with the client method `visual.check`. `grown-items`: to a client that also announces it, a
+ * `timeline.changed` event sends only the text added to an item, in `grown`.
  */
 export const serverFeatures: readonly string[] = [
   "dictation",
@@ -52,6 +53,7 @@ export const serverFeatures: readonly string[] = [
   "session-links",
   "phones",
   "visualChecks",
+  "grown-items",
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

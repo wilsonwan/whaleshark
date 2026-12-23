@@ -2038,14 +2038,22 @@ export class Sessions implements ToolSessions {
 
   /**
    * Builds the reply to `timeline.subscribe` and attaches the listener to the session's timeline,
-   * in one step, so that every version committed after the reply's `seq` reaches the listener.
+   * in one step, so that every version committed after the reply's `seq` reaches the listener. With
+   * `takesGrown` a later version of an item it was sent may come as what was added to it.
    */
   subscribe(
     params: ParsedParams<"timeline.subscribe">,
     listener: TimelineListener,
+    takesGrown = false,
   ): { result: Result<"timeline.subscribe">; unsubscribe: () => void } {
     const live = this.#get(params.session);
-    return live.feed.subscribe(this.#store, live.timeline.seq, params.cursor, listener);
+    return live.feed.subscribe(
+      this.#store,
+      live.timeline.seq,
+      params.cursor,
+      listener,
+      takesGrown && !params.whole,
+    );
   }
 
   /**

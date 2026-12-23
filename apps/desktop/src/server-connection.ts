@@ -748,6 +748,7 @@ export class ServerConnection {
         app: this.#options.app,
         browserRead: browser.read,
         browserAct: browser.act,
+        grownItems: true,
         visualCheck: draw && ((params, signal) => this.#checkVisual(attempt, draw, params, signal)),
         portForwardStreams: this.#options.portForwardStreams
           ? { schedule: (work) => setImmediate(work) }

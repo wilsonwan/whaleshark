@@ -104,6 +104,7 @@ describe("hello and states", () => {
         "phones",
         "clientRequests",
         "browserActions",
+        "grown-items",
       ],
       app: { name: "whaleshark-desktop", version: "0.0.0" },
     });

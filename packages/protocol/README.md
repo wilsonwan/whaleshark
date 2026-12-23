@@ -152,7 +152,7 @@ The server also treats any message of a known type other than `hello` before the
 - Each side sends its preamble and hello as soon as the connection is open, without waiting for the other's.
 - The protocol major version is `protocolMajor` in `src/version.ts`, starting at 1. There is no minor version.
 - Two peers can talk when their major versions are equal. Nothing else is compared. When they differ, the side that sees it sends `bye` with `incompatible` and closes. The peer has still received this side's hello, so it knows the other version and can offer an update.
-- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts. One that announces `project-icons` answers [`projects.icon`](#a-projects-icon). With `automation-notifications`, it also notifies about failed automation runs, see [Automation notifications](#automation-notifications). `favorites` says that the server keeps the starred models, see [Favorite models](#favorite-models). One that announces `read-aloud` reads text aloud, see [Read aloud](#read-aloud). One that announces `session-links` links several pull requests and issues to a session, see [Session links](#session-links). One that announces `phones` lets phones in with a code, see [Phones](#phones). With `audio-attachments`, a client can send [recordings](#recordings).
+- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts. One that announces `project-icons` answers [`projects.icon`](#a-projects-icon). With `automation-notifications`, it also notifies about failed automation runs, see [Automation notifications](#automation-notifications). `favorites` says that the server keeps the starred models, see [Favorite models](#favorite-models). One that announces `read-aloud` reads text aloud, see [Read aloud](#read-aloud). One that announces `session-links` links several pull requests and issues to a session, see [Session links](#session-links). One that announces `phones` lets phones in with a code, see [Phones](#phones). With `audio-attachments`, a client can send [recordings](#recordings). A client that announces `grown-items` takes [grown items](#grown-items).
 
 ## Methods and events
 
@@ -197,7 +197,7 @@ The server also treats any message of a known type other than `hello` before the
 | `sessions.archived`     | `before`, optional: `at` and `id`. `query`, optional: 1 to 200 characters.                        | `epoch`, `sessions` and `next`. See [Listing archived sessions](#listing-archived-sessions).                                      |
 | `sessions.get`          | `sessions`: 1 to 100 session ids, each at most once.                                              | `epoch`, `sessions` and `missing`. See [Reading sessions by id](#reading-sessions-by-id).                                         |
 | `timeline.fetch`        | `session`: a session's id. `before`, optional: a `seq`, an integer of 1 or more.                  | `items` and `older`. See [Fetching a timeline](#fetching-a-timeline).                                                             |
-| `timeline.subscribe`    | `session`: a session's id. `cursor`, optional: `epoch` and `seq`.                                 | `epoch` and `seq`: the session's current cursor. `reset`, `items` and `older`. See [Following a timeline](#following-a-timeline). |
+| `timeline.subscribe`    | `session`: a session's id. `cursor`, optional: `epoch` and `seq`. `whole`, optional: a boolean.   | `epoch` and `seq`: the session's current cursor. `reset`, `items` and `older`. See [Following a timeline](#following-a-timeline). |
 | `timeline.unsubscribe`  | `session`: a session's id.                                                                        | An empty object.                                                                                                                  |
 | `phones.subscribe`      | None.                                                                                             | `phones`, the phones let in. See [Phones](#phones).                                                                               |
 | `phones.pair`           | `port` and `reached`, both optional.                                                              | A code for one phone, or why there is none. See [Phones](#phones).                                                                |
@@ -1144,7 +1144,26 @@ A client follows a session's timeline as it is written by subscribing to it. A t
 - `timeline.changed` carries `session`, `epoch`, `previous`, `seq` and `items`: the items that changed, each whole, in its latest version, in `rev` order.
 - The server sends one event per committed batch of a session's versions, after the commit. An event holds at most 8 MiB of encoded items; a larger batch is sent as several events, each following on from the one before.
 - `seq` is above `previous`. A receiver relies only on `previous` and `seq`: it never counts items.
-- An event never carries a text delta. Each item in it is a whole version, which replaces any version of the same `id` with a lower or equal `rev`.
+- Each item in `items` is a whole version, which replaces any version of the same `id` with a lower or equal `rev`. Text that was added comes without the text before it only in `grown`, below.
+
+### Grown items
+
+A message that is being written, and the output of a command that runs, change up to ten times a second. When both peers announce `grown-items`, an event can carry such a version in `grown` in place of `items`. Without the feature the field is absent and every item is whole.
+
+`grown` is an array in `rev` order. An item is in `items` or in `grown`, never in both. Each entry has:
+
+- `item`: the new version with all its fields, as in `items`, but its growing text holds only what was added at the end. The growing text is `text` of the kinds `agent` and `thinking`, and `tool.output` of a `tool`. The added text can be empty.
+- `after`: the `rev` of the version it grew from.
+- `dropped`: how much of the start of the earlier text is gone. It is above 0 when a long output lost its oldest part.
+- `length`: the length of the whole new text.
+
+`dropped` and `length` count UTF-16 code units, as the strings of Kotlin and JavaScript do. The new text is the earlier text without its first `dropped` units, followed by the added text. The added text never starts in the middle of a surrogate pair.
+
+The server uses `grown` only for an item whose version `after` it sent on the same subscription: in the reply to the last `timeline.subscribe` for the session, or in an event since. So a client needs to hold only the items that such replies and events brought while they were still being written or running. A version that does more than add at the end, such as one that masks an earlier part, comes whole in `items`.
+
+A client applies an event whole or not at all. When it does not hold the version `after`, when `dropped` is more than the earlier text has, or when the text it makes does not have `length` units, it changes nothing, keeps its cursor and subscribes again with it. The reply then holds every changed item whole.
+
+When that happens a second time on a connection with no grown item made in between, the client subscribes with `whole` set to `true`, and does so for every timeline until it connects again. The server then sends that subscription no `grown`, so the two can never go in a circle. The client notes it in its log, without any text of the conversation.
 
 ### What a client does
 

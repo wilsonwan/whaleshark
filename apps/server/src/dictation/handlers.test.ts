@@ -39,6 +39,7 @@ describe("the dictation methods", () => {
         "session-links",
         "phones",
         "visualChecks",
+        "grown-items",
       ],
     });
   });

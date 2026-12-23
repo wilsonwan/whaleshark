@@ -2648,6 +2648,7 @@ const timelineSubscribe = {
     { session: sessionId },
     { session: sessionId, cursor: { epoch, seq: 52 } },
     { session: otherSessionId, cursor: { epoch: "an epoch from before a restart", seq: 120 } },
+    { session: sessionId, cursor: { epoch, seq: 52 }, whole: true },
   ],
   result: [
     { epoch, seq: 30, reset: true, items: itemExamples.slice(3), older: true },
@@ -2706,6 +2707,34 @@ const timelineChanged = [
     previous: 0,
     seq: 1,
     items: [{ ...envelope(1), kind: "user", text: "Run the tests" }],
+  },
+  {
+    session: sessionId,
+    epoch,
+    previous: 60,
+    seq: 62,
+    items: [],
+    grown: [
+      { item: streamingMessage(61, ", then the 🐋 tests"), after: 57, dropped: 0, length: 118 },
+      {
+        item: {
+          ...envelope(59, 62),
+          kind: "tool",
+          tool: {
+            kind: "command",
+            command: "pnpm test",
+            output: "ok 4102\n",
+            outputTruncated: true,
+            exitCode: null,
+          },
+          status: "running",
+          duration: null,
+        },
+        after: 60,
+        dropped: 8,
+        length: 1_047_552,
+      },
+    ],
   },
   { session: sessionId, epoch, previous: 75, seq: 76, items: [pageItem] },
   {
