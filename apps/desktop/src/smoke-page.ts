@@ -138,10 +138,8 @@ function agentPickerText(root: ParentNode, view: View): string | null {
   return label ? label.slice(agentPickerLabel.length + 2) : null;
 }
 
-function popup(root: ParentNode, label: string): HTMLElement | null {
-  return root.querySelector<HTMLElement>(
-    `[role="dialog"][aria-label="${label}"]:not([data-ending-style])`,
-  );
+export function popup(root: ParentNode, label: string): HTMLElement | null {
+  return root.querySelector<HTMLElement>(`[role="dialog"][aria-label="${label}"][data-open]`);
 }
 
 /** The option of the open list whose name starts with the label, if any. */

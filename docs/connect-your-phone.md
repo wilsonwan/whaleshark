@@ -8,6 +8,8 @@ You need Android 14 or later, and a Linux computer with an SSH server.
 it on and find the user name, the address and the fingerprint. The phone must be on the same
 network, or both must use [Tailscale](connect-a-computer.md#from-outside-your-home).
 
+A phone cannot reach a server that runs in Linux on a Windows computer yet.
+
 ## 1. Add the computer
 
 **With a code**, when you also have the desktop app and it is connected to that computer:

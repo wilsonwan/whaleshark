@@ -54,6 +54,9 @@ const Context = createContext<Setup>({
   run: () => {},
   dismiss: () => {},
 });
+/** Nothing can be asked of this computer's Linux before it is there and ready. */
+const needsLinux = (state: ServerState) =>
+  state.state === "not-installed" && (state.reason === "no-linux" || state.reason === "no-systemd");
 const route = (m: MachineSummary) => JSON.stringify([m.host, m.port, m.user, m.identityFile]);
 
 export function SetupProvider({ desktop, children }: { desktop: Desktop; children: ReactNode }) {
@@ -154,9 +157,9 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
       states.current.set(id, key);
       if (
         key !== before &&
-        (id !== localMachine || desktop.carriedServer) &&
+        (id !== localMachine || desktop.carriedServer || desktop.linux) &&
         (state.state === "incompatible" ||
-          state.state === "not-installed" ||
+          (state.state === "not-installed" && !needsLinux(state)) ||
           (state.state === "connected" &&
             (rows[id]?.needsProbe || rows[id]?.info?.current === null)))
       )
@@ -215,7 +218,7 @@ export function SetupMessage({
 }
 
 export function offer(info: SetupReport, state: ServerState, name: string) {
-  const local = state.machine === localMachine;
+  const local = state.machine === localMachine && !info.system;
   const running =
     state.state === "connected" || state.state === "incompatible"
       ? state.server.version
@@ -290,15 +293,20 @@ export function ServerSetup({
   const fallback = useConnection();
   const id = state.machine ?? "";
   const status = useSourceState()?.machines.find((m) => m.id === id)?.connection ?? fallback;
-  const local = id === localMachine;
+  const linux = id === localMachine ? desktop.linux : undefined;
+  const local = id === localMachine && !linux;
   const machine = useMachines().machines.find((m) => m.id === id);
   const known = useMachineName(id);
-  const name = inSentence(local ? known! : (machine?.name ?? state.socket));
+  const name = inSentence(id === localMachine ? known! : (machine?.name ?? state.socket));
   const { setup, carriedServer } = desktop;
   const { progress, result, info: checked } = rows[id] ?? {};
   const [dialog, setDialog] = useState<Change>();
   const key = machine ? route(machine) : "";
-  const allowed = !!id && !!setup && (!local || (!!carriedServer && !!desktop.server?.install));
+  const allowed =
+    !!id &&
+    !!setup &&
+    !needsLinux(state) &&
+    (!local || (!!carriedServer && !!desktop.server?.install));
   useEffect(() => {
     setDialog(undefined);
     if (ready && row && allowed) run(id, "probe", () => setup!.probe(id, "background"), true);
@@ -339,7 +347,7 @@ export function ServerSetup({
           : setup.update(id, choice === "idle" ? "idle" : "now"),
       );
   };
-  const linger = info?.system?.linger;
+  const linger = linux ? undefined : info?.system?.linger;
   return (
     <div className="flex flex-col gap-1.5 text-small [overflow-wrap:anywhere]">
       {message ? <p>{message}</p> : null}
@@ -401,9 +409,10 @@ export function ServerSetup({
         <SetupDialog
           key={String(exception)}
           action={dialog}
-          sshMultiplexing={desktop.sshMultiplexing}
+          sshMultiplexing={linux ? undefined : desktop.sshMultiplexing}
           name={name}
           local={local}
+          linux={!!linux}
           info={info}
           exception={!!exception}
           hold={dialog === "install" && state.state !== "connected" ? undefined : hold}

@@ -5,6 +5,7 @@ import { maxFileBytes } from "@whaleshark/protocol/attachment-limits";
 import { contextBridge, ipcRenderer } from "electron";
 import {
   browserChannels,
+  linuxChannels,
   mcpSignInChannels,
   setupChannels,
   machinesChannels,
@@ -110,6 +111,15 @@ contextBridge.exposeInMainWorld("whaleshark", {
         const failure: unknown = await ipcRenderer.invoke(openLogsChannel);
         return typeof failure === "string" ? failure : "The logs folder could not be opened.";
       },
+    },
+  }),
+  ...(startup?.linux && {
+    linux: {
+      state: () => ipcRenderer.invoke(linuxChannels.state),
+      onChange: (listener: unknown) => listen(linuxChannels.changed, listener),
+      choose: (id: unknown) => ipcRenderer.send(linuxChannels.choose, id),
+      folder: () => ipcRenderer.invoke(linuxChannels.folder),
+      enableSystemd: () => ipcRenderer.invoke(setupChannels.action, "enableSystemd", "local"),
     },
   }),
   releaseNotes: { read: () => ipcRenderer.invoke(releaseNotesChannel) },

@@ -242,11 +242,13 @@ test.each([
     const args = openWindow.mock.calls[0]![0].webPreferences!.additionalArguments!;
     const startup = args.find((arg) => arg.startsWith(startupSwitch))!;
     expect(JSON.parse(startup.slice(startupSwitch.length))).toMatchObject({
-      localServer: enabled,
+      localServer: true,
       platform: enabled ? "linux" : "windows",
     });
-    for (const action of [path, socket, bundle, menu, installer, start])
+    expect(JSON.parse(startup.slice(startupSwitch.length)).linux).toBe(enabled ? undefined : true);
+    for (const action of [path, socket, bundle, menu, installer])
       expect(action).toHaveBeenCalledTimes(Number(enabled));
+    expect(start).toHaveBeenCalledOnce();
     if (!enabled) {
       expect(app.setAppUserModelId).toHaveBeenCalledBefore(openWindow);
       expect(app.setDesktopName).not.toHaveBeenCalled();

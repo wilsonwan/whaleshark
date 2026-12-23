@@ -34,6 +34,8 @@ export interface Report extends Versions {
   size?: number;
   unsupported?: string;
   missing?: string;
+  /** What the app itself installs there before the server. */
+  adds?: string[];
   system?: Facts;
 }
 
@@ -186,11 +188,11 @@ const installCommands = {
   zypper: "sudo zypper install",
   pacman: "sudo pacman -S",
 };
-type PackageManager = keyof typeof installCommands;
+export type PackageManager = keyof typeof installCommands;
 const isPackageManager = (name: string): name is PackageManager =>
   Object.hasOwn(installCommands, name);
 
-function missingTools(name: string, f: Facts): string | undefined {
+function missingTools(f: Facts) {
   const tools: string[] = [];
   const packages: string[] = [];
   if (f.fetch === "none") {
@@ -202,11 +204,25 @@ function missingTools(name: string, f: Facts): string | undefined {
     tools.push(tool);
     packages.push(tool === "sha256sum" ? "coreutils" : tool);
   }
+  return { tools, packages };
+}
+
+function missingText(name: string, f: Facts): string | undefined {
+  const { tools, packages } = missingTools(f);
   if (tools.length === 0) return;
   const needs = `${name} needs ${tools.join(", ")}.`;
   return f.packages === "none"
     ? `${needs} Install that on it, then check again.`
     : `${needs} Run this in a terminal on it, then check again: ${installCommands[f.packages]} ${packages.join(" ")}`;
+}
+
+/** The report of a computer on which the app may act as the administrator. */
+export function ownReport(name: string, f: Facts, release?: ServerRelease): Report {
+  const report = remoteReport(name, f, release);
+  const { packages } = missingTools(f);
+  if (f.packages === "none" || packages.length === 0) return report;
+  const { missing: _asksThePerson, ...rest } = report;
+  return { ...rest, adds: packages };
 }
 
 export function remoteReport(name: string, f: Facts, release?: ServerRelease): Report {
@@ -216,7 +232,7 @@ export function remoteReport(name: string, f: Facts, release?: ServerRelease): R
     size: arch ? release?.files[`linux-${arch}`].size : undefined,
     system: f,
     unsupported: unsupported(name, f),
-    missing: missingTools(name, f),
+    missing: missingText(name, f),
   };
 }
 

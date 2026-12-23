@@ -4,6 +4,7 @@ import { notificationChannels } from "./notification-channels";
 import { maxFileBytes } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import {
+  linuxChannels,
   mcpSignInChannels,
   setupChannels,
   microphoneDeniedChannel,
@@ -337,6 +338,29 @@ test("the Windows preload exposes only remote capabilities and a no-argument mic
     const check = exposed.microphoneDenied as unknown as (...args: unknown[]) => Promise<boolean>;
     expect(await check("camera")).toBe(false);
     expect(ipcRenderer.invoke).toHaveBeenCalledExactlyOnceWith(microphoneDeniedChannel);
+  } finally {
+    process.argv.pop();
+  }
+});
+
+test("a server in Linux on Windows brings the choice of a system and no carried server", async () => {
+  process.argv.push(
+    startupSwitch + JSON.stringify({ platform: "windows", localServer: true, linux: true }),
+  );
+  try {
+    vi.resetModules();
+    await import("./preload");
+    expect(exposed).toMatchObject({ platform: "windows", localServer: true });
+    expect(exposed.server).not.toHaveProperty("install");
+    const linux = exposed.linux as unknown as Record<string, (...args: unknown[]) => unknown>;
+    linux.choose!("{id}");
+    expect(ipcRenderer.send).toHaveBeenLastCalledWith(linuxChannels.choose, "{id}");
+    await linux.enableSystemd!();
+    expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(
+      setupChannels.action,
+      "enableSystemd",
+      "local",
+    );
   } finally {
     process.argv.pop();
   }

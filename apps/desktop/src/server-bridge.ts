@@ -9,12 +9,14 @@ import {
   microphoneDeniedChannel,
   openLogsChannel,
   releaseNotesChannel,
+  linuxChannels,
   mcpSignInChannels,
   setupChannels,
   machinesChannels,
   promptChannels,
   serverChannels,
 } from "./server-channels";
+import type { LinuxHere } from "./wsl/local";
 import type { MachineServers, Machines } from "./ssh/machines";
 import { fromOwnPage, type PageWindow } from "./window-controls";
 
@@ -146,6 +148,30 @@ export function installMachinesBridge(
     if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
       window.webContents.send(machinesChannels.changed, list);
     }
+  });
+}
+
+export function installLinuxBridge(
+  ipc: ServerIpc,
+  window: BridgedWindow,
+  linux: Pick<LinuxHere, "state" | "onChange" | "choose" | "folder">,
+  changed: () => void,
+  pick: () => Promise<string | undefined>,
+) {
+  const own = (event: Pick<IpcMainEvent, "sender" | "senderFrame">) =>
+    !window.isDestroyed() && fromOwnPage(window, event);
+  ipc.handle(linuxChannels.state, (event) => (own(event) ? linux.state : undefined));
+  ipc.on(linuxChannels.choose, (event, id) => {
+    if (own(event) && linux.choose(id)) changed();
+  });
+  ipc.handle(linuxChannels.folder, async (event, ...args) => {
+    if (!own(event) || args.length) return;
+    const path = await pick();
+    return path === undefined ? undefined : linux.folder(path);
+  });
+  linux.onChange((state) => {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed())
+      window.webContents.send(linuxChannels.changed, state);
   });
 }
 

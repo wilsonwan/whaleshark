@@ -126,6 +126,7 @@ export function NewSessionAgentSetting() {
                 state.mixed ? "Mixed" : !agent && preset.choice ? preset.choice.agent : undefined
               }
               arrow
+              filled
               disabled={state.disabled}
               onPick={({ agent: next, model, level, fast }) =>
                 void state.write({ agent: next, model, thinkingLevel: level, fast })

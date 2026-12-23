@@ -133,6 +133,7 @@ export function TitleWriterSetting() {
               fast={false}
               mode={null}
               arrow
+              filled
               label={label()}
               automatic={state.mixed}
               disabled={state.disabled}

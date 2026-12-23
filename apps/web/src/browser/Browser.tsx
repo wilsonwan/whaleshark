@@ -79,7 +79,7 @@ export function Browser({ session }: { session: Session | null }) {
       </div>
     );
   const target = { machine: parsed.machine, session: parsed.id, route };
-  const local = session.machine === "local";
+  const local = session.machine === "local" && !desktop.linux;
   return (
     <Pane
       key={route}
@@ -101,6 +101,7 @@ export function Browser({ session }: { session: Session | null }) {
       problem={problem}
       connection={connection}
       sample={browser === sample}
+      forwarded={!local}
     >
       {local ? (
         <p className="p-2 text-muted">{problem ?? "Ports on this computer need no forwarding."}</p>
@@ -242,7 +243,7 @@ function Forwards({
           }
           description="Any program on this computer, including one running under another account, can use the port while it is open. There is no sign-in on the listener."
         >
-          {snapshot?.windows && <p>{windowsNotice}</p>}
+          {snapshot?.windows && machine !== "local" && <p>{windowsNotice}</p>}
           <form
             className="flex flex-col gap-3"
             onSubmit={(event) => {

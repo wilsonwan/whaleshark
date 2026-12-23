@@ -18,6 +18,8 @@
     "lint": "vp check --deny-warnings",
     "test": "node scripts/test.ts",
     "test:windows": "node scripts/test-windows.ts",
+    "bundle:wsl": "node scripts/build-wsl-servers.ts",
+    "test:wsl": "node scripts/test-wsl.ts",
     "test:report": "node scripts/test-report.ts",
     "check": "pnpm lint && pnpm test",
     "smoke": "node apps/desktop/smoke.ts",

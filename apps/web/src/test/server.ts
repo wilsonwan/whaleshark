@@ -175,6 +175,8 @@ export const agent = (id: string, name: string) => ({
   message: null,
 });
 
+export const sourceOf = (fake: FakeServer) => createServerSource(fake.server);
+
 /** The app's server source on connection 1, after its first agents and directory. */
 export async function liveSource({
   entities = [] as Entity[],

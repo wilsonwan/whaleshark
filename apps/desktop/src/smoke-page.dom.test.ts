@@ -4,6 +4,7 @@ import {
   completedWorktreeRow,
   defaultTurnMissing,
   onlySmokeSessionShown,
+  popup,
   sampleRowShown,
   sampleRowTitle,
   sessionRowCount,
@@ -99,4 +100,15 @@ test("the smoke check wants the version as About shows it, for an own build, a r
   expect(aboutVersion("0.0.1+3c6ae10395f8")).toBe("Version 0.0.1, own build (3c6ae10395f8) · ");
   expect(aboutVersion("0.0.1")).toBe("Version 0.0.1 · ");
   expect(aboutVersion("0.0.1-nightly.20261222.1")).toBe("Version 0.0.1-nightly.20261222.1 · ");
+});
+
+test("the smoke check takes a popup for open while its closing animation still waits for a frame", () => {
+  const shown = (state: string) =>
+    popup(
+      page(`<div role="dialog" aria-label="Agent and model" ${state}></div>`),
+      "Agent and model",
+    );
+  expect(shown("data-open")).not.toBeNull();
+  expect(shown("data-open data-ending-style")).not.toBeNull();
+  expect(shown("data-closed data-ending-style")).toBeNull();
 });

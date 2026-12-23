@@ -1,5 +1,7 @@
 import {
   ConnectionHelp,
+  LinuxHere,
+  LinuxLifetime,
   ServerSetup,
   SetupMessage,
   useDesktop,
@@ -128,7 +130,7 @@ function MachineRow({
   onEdit: () => void;
   onRemove: () => void;
 }) {
-  const { app, carriedServer } = useDesktop();
+  const { app, carriedServer, linux } = useDesktop();
   const { entry, state, summary } = row;
   const server = serverOf(state);
   const message = messageOf(state);
@@ -186,7 +188,7 @@ function MachineRow({
         <dl className="mt-1 flex flex-col gap-1 text-small">
           {entry ? <ConnectsAs machine={entry} /> : null}
           {row.hostName ? <Detail term="Host name">{row.hostName}</Detail> : null}
-          {!entry && state.socket ? (
+          {!entry && state.socket && !linux ? (
             <Detail term="Socket">
               <span className="font-code text-code">{state.socket}</span>
             </Detail>
@@ -216,7 +218,9 @@ function MachineRow({
           {awakeProblemText(row.awakeProblem)}
         </p>
       )}
+      <LinuxHere state={state} />
       <ServerSetup state={state} row />
+      {entry ? null : <LinuxLifetime />}
       <SetupMessage id={row.id} />
       {row.active ? <Phones machine={row.id} name={row.name} /> : null}
     </div>

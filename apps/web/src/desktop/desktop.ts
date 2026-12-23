@@ -8,6 +8,7 @@ import { readPages, type DesktopPages } from "../pages/desktop";
 import { validReport, validVersion, textField, type SetupReport } from "../machines/setup-report";
 export type { SetupReport } from "../machines/setup-report";
 import { parseVersion } from "@whaleshark/protocol";
+import { readLinux, type DesktopLinux } from "./linux";
 import { readMachines, type DesktopMachines } from "../machines/interface";
 import { readZoom, type DesktopZoom } from "./zoom";
 import { readServers, unavailableServer, type DesktopServer } from "./server";
@@ -29,6 +30,8 @@ export interface Desktop {
   update?: DesktopUpdate;
   platform?: "linux" | "windows";
   localServer?: boolean;
+  /** Present on Windows, where the server of this computer runs in Linux. */
+  linux?: DesktopLinux;
   sandboxOff?: boolean;
   microphoneDenied?: () => Promise<boolean>;
   sshMultiplexing?: boolean;
@@ -140,6 +143,7 @@ export function readDesktop(source: unknown): Desktop {
     (value) => (typeof value === "boolean" ? value : undefined),
     "localServer",
   );
+  const linux = part(readLinux, "linux");
   const denied = part((value) => (callable(value) ? value : undefined), "microphoneDenied");
   const carriedServer =
     localServer !== false && instance?.kind === "default"
@@ -177,6 +181,7 @@ export function readDesktop(source: unknown): Desktop {
     ...(platform && { platform }),
     ...(part((value) => value === true, "sandboxOff") && { sandboxOff: true }),
     ...(localServer === undefined ? {} : { localServer }),
+    ...(linux && { linux }),
     ...(platform === "windows" &&
       denied && { microphoneDenied: async () => (await denied()) === true }),
     ...(sshMultiplexing === undefined ? {} : { sshMultiplexing }),
@@ -316,6 +321,8 @@ export const stepNames = {
   rollbackPreview: "Checking the previous version",
   rollback: "Rolling back",
   enableLinger: "Setting the server to keep running",
+  enableSystemd: "Turning on systemd",
+  tools: "Installing what is missing",
 };
 export type Progress = { machine: string; step: keyof typeof stepNames; waiting?: boolean };
 export interface DesktopSetup {

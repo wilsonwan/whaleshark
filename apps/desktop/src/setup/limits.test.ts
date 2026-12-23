@@ -1,8 +1,8 @@
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { serverReleaseFileName, type ServerRelease } from "@whaleshark/server-release";
 import { entry, fakeSpawn, temporaryFolder } from "../ssh/test-support";
-import { sshCarrier, type SshCarrierDeps } from "../ssh/carrier";
-import { checkChange, parseProbe, remoteReport, report, type Facts } from "./probe";
+import { sshCarrier, sshTransport, type SshCarrierDeps } from "../ssh/carrier";
+import { checkChange, ownReport, parseProbe, remoteReport, report, type Facts } from "./probe";
 import { Output, runRemote, type Run } from "./run";
 import { rollbackResult } from "./rollback";
 import { Directory } from "./directory";
@@ -253,7 +253,7 @@ afterEach(() => vi.useRealTimers());
 async function command(action: Run["action"], client = true) {
   vi.useFakeTimers();
   const { spawn, spawned } = fakeSpawn();
-  const deps: SshCarrierDeps = {
+  const ssh: SshCarrierDeps = {
     spawn,
     env: { PATH: "/fixture" },
     entry: () => entry,
@@ -262,6 +262,7 @@ async function command(action: Run["action"], client = true) {
     hint: async () => undefined,
     log: vi.fn(),
   };
+  const deps = { ...ssh, transport: sshTransport(ssh) };
   const options = { ...run(action), kind: "person" as const, script: "echo test" };
   const pending = runRemote(deps, client, options);
   const answer = pending.catch((e: unknown) => e);
@@ -355,4 +356,15 @@ test("a changed host key keeps its explanation", async () => {
   expect(await answer).toMatchObject({
     message: expect.stringContaining("host key of build.example.test has changed"),
   });
+});
+
+test("where the app is the administrator, it adds the tools that a package manager has", () => {
+  const facts = { ...read(), fetch: "none" as const, tools: ["tar", "gzip"] };
+  const own = ownReport("this computer", facts, release);
+  expect(own.adds).toEqual(["curl", "ca-certificates", "coreutils"]);
+  expect(own.missing).toBeUndefined();
+  expect(ownReport("this computer", { ...facts, packages: "none" }, release)).toEqual(
+    remoteReport("this computer", { ...facts, packages: "none" }, release),
+  );
+  expect(ownReport("this computer", read(), release).adds).toBeUndefined();
 });

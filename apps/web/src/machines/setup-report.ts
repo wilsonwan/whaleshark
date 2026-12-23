@@ -6,6 +6,8 @@ export interface SetupReport {
   size?: number;
   unsupported?: string;
   missing?: string;
+  /** What the app itself installs there before the server. */
+  adds?: string[];
   system?: {
     os: string;
     arch: string;
@@ -43,7 +45,13 @@ export function validReport(value: unknown): value is SetupReport {
         Number(info.size) < 1 ||
         Number(info.size) > 160 * 1024 * 1024)) ||
     (info.unsupported !== undefined && !textField(info.unsupported)) ||
-    (info.missing !== undefined && !textField(info.missing))
+    (info.missing !== undefined && !textField(info.missing)) ||
+    (info.adds !== undefined &&
+      !(
+        Array.isArray(info.adds) &&
+        info.adds.length <= 8 &&
+        info.adds.every((item) => textField(item, 64))
+      ))
   )
     return false;
   if (info.system === undefined) return true;
