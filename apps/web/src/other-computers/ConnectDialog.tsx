@@ -78,15 +78,14 @@ function Steps({
   const hasAsked = useRef(false);
   if (state.step === "asking") hasAsked.current = true;
   const isDone = state.step === "ended" && state.end === "connected";
-  const isDoneUnasked = isDone && !hasAsked.current;
   useEffect(() => {
-    if (isDoneUnasked) onClose();
-  }, [isDoneUnasked, onClose]);
+    if (isDone) onClose();
+  }, [isDone, onClose]);
   const only = computers.length === 1 ? computers[0] : undefined;
+  if (isDone) return null;
   const left = computers.filter(({ name }) => !state.connected.includes(name));
   const isOther = state.problems.some(({ problem }) => problem === "other-key");
-  const canUsePassword =
-    only && !isDone && !isOther && (state.step === "asking" || state.step === "ended");
+  const canUsePassword = only && !isOther && (state.step === "asking" || state.step === "ended");
   return (
     <Dialog
       open
@@ -97,11 +96,7 @@ function Steps({
           {canUsePassword ? (
             <Button onClick={() => onPassword(only)}>Use the password instead</Button>
           ) : null}
-          {isDone ? (
-            <Button variant="primary" onClick={onClose}>
-              Done
-            </Button>
-          ) : state.step === "ended" ? (
+          {state.step === "ended" ? (
             <>
               <Button onClick={onClose}>Close</Button>
               <Button variant="primary" onClick={() => onAgain(left)}>
