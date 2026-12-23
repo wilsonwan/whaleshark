@@ -29,9 +29,9 @@ internal fun InstallPage(
     openConnection: () -> Unit,
 ) {
     val offer = view.offer
-    val installing = view.running && view.progress.action == Operation.INSTALL
+    val installing = view.installing
     val installed = view.progress.result is Outcome.Installed
-    val failed = view.failure != null && view.progress.action == Operation.INSTALL
+    val failed = view.installFailed
     var replacing by remember(panel) { mutableStateOf<ServerView?>(null) }
     fun install() {
         if (offer?.replaces == true) replacing = view
@@ -42,7 +42,7 @@ internal fun InstallPage(
         "Put Whaleshark on your computer",
         AnnotatedString(
             when {
-                installing -> "Keep this app open until it is done."
+                installing -> "You can look around meanwhile. Keep the app open until it is done."
                 installed -> "It is on $name. Connecting…"
                 view.checking -> "Checking $name…"
                 view.release == null || offer?.install != true ->
@@ -64,13 +64,20 @@ internal fun InstallPage(
                         enabled = !view.busy,
                         onClick = ::install,
                     )
+                view.checking -> MainAction("Checking…", "start-check", enabled = false) {}
                 else ->
                     MainAction("Check again", "start-check", enabled = !view.busy) {
                         panel.sendIfCurrent(ServerCommand.CHECK, view)
                     }
             }
         },
-        { if (installed) QuietAction("Open the connection", "start-connection", openConnection) },
+        {
+            if (installed) QuietAction("Open the connection", "start-connection", openConnection)
+            else if (installing && view.progress.canCancel)
+                QuietAction("Cancel", "server-cancel") {
+                    panel.sendIfCurrent(ServerCommand.CANCEL, view)
+                }
+        },
         later = !installing,
     ) {
         if (installing) {

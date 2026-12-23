@@ -682,6 +682,9 @@ internal fun ShellScreen(shell: Shell) {
                                 opening = pending != null,
                                 notice = {
                                     MeetingNotices(all)
+                                    for (added in all) key(added.entry.id) {
+                                        InstallNotice(added, dialogs)
+                                    }
                                     if (activity != null)
                                         SharedLine((activity.application as WhalesharkApp).sharing)
                                     if (activity != null)

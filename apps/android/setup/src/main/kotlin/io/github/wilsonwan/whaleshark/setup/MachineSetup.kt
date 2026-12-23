@@ -170,6 +170,20 @@ internal constructor(
         return Outcome.Cancelled
     }
 
+    /** Stops an install that has not changed the computer yet, and leaves a later one alone. */
+    suspend fun cancelInstall(): Outcome {
+        val job =
+            synchronized(lock) {
+                val run = active
+                if (run?.action != Action.INSTALL || !running.value.canCancel)
+                    return Outcome.Failure("There is no install to cancel.")
+                run.job.cancel()
+                run.job
+            }
+        job.join()
+        return Outcome.Cancelled
+    }
+
     suspend fun rollbackPreview(): Outcome = submit(Action.PREVIEW)
 
     /** Pass the exact [offer] whose plan the person reviewed. */
@@ -235,7 +249,7 @@ internal constructor(
             plan = null
             publish()
         }
-        if (!refreshing) running.value = Progress(action)
+        if (!refreshing) running.value = Progress(action, canCancel = action == Action.INSTALL)
         run.job =
             scope.launch(start = CoroutineStart.LAZY) {
                 var result: Outcome = Outcome.Cancelled

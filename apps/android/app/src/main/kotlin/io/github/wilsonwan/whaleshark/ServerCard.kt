@@ -41,9 +41,12 @@ internal fun ServerRow(
 ) {
     val view = panel.view()
     val name = machine.name
-    if (view.offer != null || view.checking) ServerFacts(name, state, view, compact = true)
+    if (!view.installing && (view.offer != null || view.checking))
+        ServerFacts(name, state, view, compact = true)
     ServerReport(name, view, compact = true)
-    if (view.progress.canCancel || view.signIn)
+    if (view.installing)
+        CancelInstall(panel, view, "Cancel the install on $name", "-${machine.entry.id}")
+    else if (view.updateWaits || view.signIn)
         WaitingActions(machine, panel, view, dialogs, row = true)
     else if (state.needsServerCard()) OfferButton(machine, panel, view, dialogs, row = true)
 }
@@ -55,17 +58,21 @@ internal fun ServerCard(machine: Machine, panel: ServerPanel, dialogs: ServerDia
     val offer = view.offer
     Column(Modifier.fillMaxWidth().testTag("server-card").padding(vertical = 8.dp)) {
         Text("Server", style = MaterialTheme.typography.titleMedium)
+        if (view.installing) {
+            KeepAwake()
+            InstallSteps(view.progress.step)
+            Text("You can look around meanwhile. Keep the app open until it is done.")
+            CancelInstall(panel, view)
+            return@Column
+        }
         ServerFacts(name, machine.state(), view, compact = false)
         ServerReport(name, view)
-        if (view.progress.canCancel || view.signIn) WaitingActions(machine, panel, view, dialogs)
+        if (view.updateWaits || view.signIn) WaitingActions(machine, panel, view, dialogs)
         else {
             OfferButton(machine, panel, view, dialogs)
             if (offer?.install == true && !view.busy) InstallDetails(view)
         }
-        if (
-            view.progress.action in listOf(Operation.INSTALL, Operation.UPDATE) &&
-                !view.progress.waiting
-        )
+        if (view.progress.action == Operation.UPDATE && !view.progress.waiting)
             Action(if (view.running) "Show progress" else "Show result", "server-progress") {
                 dialogs.progress(panel)
             }
@@ -136,6 +143,7 @@ private fun OfferButton(
     val text =
         when {
             offer.update -> "Update the server to $version"
+            offer.install && view.installFailed -> "Try again"
             offer.install -> "Install the server"
             missing ->
                 if (
@@ -159,9 +167,46 @@ private fun OfferButton(
     }
 }
 
+@Composable
+internal fun CancelInstall(
+    panel: ServerPanel,
+    view: ServerView,
+    text: String = "Cancel",
+    suffix: String = "",
+) {
+    if (view.progress.canCancel)
+        Action(text, "server-cancel$suffix") { panel.sendIfCurrent(ServerCommand.CANCEL, view) }
+}
+
+/** What the page a person is on tells about the install on a computer that was just added. */
+@Composable
+internal fun InstallNotice(machine: Machine, dialogs: ServerDialogs) {
+    val panel = machine.server ?: return
+    val view = panel.view()
+    val state = machine.state()
+    val waits = view.adding && state is MachineState.NotInstalled
+    if (!waits && view.progress.action != Operation.INSTALL) return
+    Column(
+        Modifier.fillMaxWidth()
+            .testTag("install-${machine.entry.id}")
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        if (view.installing) {
+            KeepAwake()
+            Text(
+                "Installing Whaleshark on ${machine.name}",
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
+        ServerRow(machine, state, panel, dialogs)
+    }
+}
+
 internal fun ServerPanel.sendIfCurrent(command: ServerCommand, shown: ServerView): Boolean {
     if (command == ServerCommand.CANCEL) {
-        if (!shown.progress.canCancel || !current().progress.canCancel) return false
+        val now = current().progress
+        if (!shown.progress.canCancel || !now.canCancel) return false
+        if (shown.progress.action != now.action) return false
     } else if (current() != shown) return false
     send(command, shown)
     return true
@@ -187,7 +232,7 @@ internal fun WaitingActions(
     val name = machine.name
     val suffix = if (row) "-${machine.entry.id}" else ""
     val offer = view.offer
-    if (view.progress.canCancel) {
+    if (view.updateWaits) {
         Action(if (row) "Cancel update on $name" else "Cancel", "server-cancel$suffix") {
             panel.sendIfCurrent(ServerCommand.CANCEL, view)
         }
@@ -206,7 +251,7 @@ internal fun WaitingActions(
             }
         }
     }
-    if (view.progress.canCancel) {
+    if (view.updateWaits) {
         Text("The update waits while Whaleshark is open and connected to $name.")
         if (!row)
             Text(
@@ -233,7 +278,7 @@ internal fun ServerReport(
     showingStep: Boolean = false,
 ) {
     val progress = view.progress
-    if (progress.canCancel) Text("Update waiting for idle")
+    if (view.updateWaits) Text("Update waiting for idle")
     if (!showingStep && view.running && !progress.waiting && progress.action != Operation.PROBE)
         Text(
             progress.step?.title
@@ -245,20 +290,9 @@ internal fun ServerReport(
                 }
         )
     when (val result = progress.result) {
-        is Outcome.Installed ->
-            Text(
-                when {
-                    result.version != null -> "Installed ${result.version}."
-                    view.asksSignIn ->
-                        "The installer finished. Sign in to see the installed version."
-                    else -> "The installer finished. Check again for the installed version."
-                }
-            )
-        is Outcome.RolledBack -> Text(result.change.message)
+        is Outcome.Installed -> Text("Whaleshark is on $name. Connecting…")
         is Outcome.UnexpectedRollback ->
             Text(result.message, color = MaterialTheme.colorScheme.error)
-        Outcome.Enabled -> Text("The server now keeps running when you log out.")
-        Outcome.Cancelled -> Text("Setup cancelled.")
         else -> Unit
     }
     for (change in progress.changedHostKeys) ConnectionStatus(MachineState.NeedsPerson(change))

@@ -50,7 +50,7 @@ internal class ServerDialogs {
         if (panel.current() != shown || shown.busy) return
         if (shown.offer?.install != true || shown.offer.replaces)
             open = OpenDialog(panel, ServerPage.CONFIRM, shown)
-        else if (panel.sendIfCurrent(ServerCommand.INSTALL, shown)) progress(panel)
+        else panel.sendIfCurrent(ServerCommand.INSTALL, shown)
     }
 
     fun preview(panel: ServerPanel, shown: ServerView) {
@@ -91,7 +91,8 @@ internal class ServerDialogs {
         fun start(command: ServerCommand) {
             if (shell.machines.value.orEmpty().none { it.server === panel }) return
             if (open !== dialog || view.busy || shown == null || !shown.sameOffer(view)) return
-            if (panel.sendIfCurrent(command, view)) move(ServerPage.PROGRESS)
+            if (panel.sendIfCurrent(command, view))
+                move(ServerPage.PROGRESS.takeUnless { command == ServerCommand.INSTALL })
         }
         val reviewed = view.progress.result as? Outcome.Reviewed
         if (
@@ -180,22 +181,15 @@ internal class ServerDialogs {
         val step = view.progress.step
         if (running) {
             if (step != null) KeepAwake()
-            if (view.progress.action in listOf(Operation.INSTALL, Operation.UPDATE))
-                InstallSteps(step)
+            if (view.progress.action == Operation.UPDATE) InstallSteps(step)
             else if (step != null) CurrentStep(step)
             Text("Keep Whaleshark open until this finishes.")
         }
         ServerReport(machine.name, view, showingStep = step != null)
-        if (view.progress.canCancel || view.signIn) WaitingActions(machine, panel, view, this)
-        if (view.progress.result is Outcome.Installed) ConnectionStatus(machine.state())
-        if (
-            view.failure != null &&
-                !view.signIn &&
-                view.progress.action in listOf(Operation.INSTALL, Operation.UPDATE)
-        ) {
+        if (view.updateWaits || view.signIn) WaitingActions(machine, panel, view, this)
+        if (view.failure != null && !view.signIn && view.progress.action == Operation.UPDATE) {
             Action("Try again", "server-retry", enabled = !view.busy) {
-                if (view.offer?.install == true || view.offer?.update == true) confirm(panel, view)
-                else back()
+                if (view.offer?.update == true) confirm(panel, view) else back()
             }
         }
         Action(if (running) "Back" else "Done", "server-done", look = Look.FILLED, onClick = back)

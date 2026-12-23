@@ -30,6 +30,11 @@ internal class OrderedPreferences(
         scope?.launch(storage) { file()?.edit(action = change) }
     }
 
+    /** Returns once the change is stored. */
+    suspend fun write(change: SharedPreferences.Editor.() -> Unit) {
+        withContext(storage) { file()?.edit(commit = true, action = change) }
+    }
+
     /** Puts the text kept as [from] under [to] instead. Without such a text it changes nothing. */
     fun move(from: String, to: String) {
         scope?.launch(storage) {
