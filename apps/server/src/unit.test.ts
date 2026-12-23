@@ -49,7 +49,12 @@ test("the unit starts with the user's service manager, stops with SIGTERM and ta
   expect(service.get("ExecStart")).toMatch(/ --disable-sigusr1 .* run$/);
 });
 
-test("the unit uses only directives that systemd 240 has", () => {
+test("a child of the server that is killed for memory does not stop the service", () => {
+  expect(directives("Service").get("OOMPolicy")).toBe("continue");
+});
+
+test("the unit uses only directives that systemd 240 has, or ignores with a warning", () => {
+  const ignoredBefore243 = "OOMPolicy";
   const known = new Set([
     "Description",
     "StartLimitIntervalSec",
@@ -63,6 +68,7 @@ test("the unit uses only directives that systemd 240 has", () => {
     "TimeoutStopSec",
     "SyslogIdentifier",
     "WantedBy",
+    ignoredBefore243,
   ]);
   for (const section of ["Unit", "Service", "Install"]) {
     for (const name of directives(section).keys()) expect(known).toContain(name);
