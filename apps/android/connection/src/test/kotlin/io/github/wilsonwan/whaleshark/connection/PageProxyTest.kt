@@ -278,7 +278,7 @@ class PageProxyTest {
         client.head()
         proxy.close()
         assertEquals(-1, client.getInputStream().read())
-        assertTrue(runCatching { Socket(loopback, proxy.port) }.isFailure)
+        assertFree(proxy.port)
         val other = PageProxy(PageOrigin("localhost", 80), scope) { throw PortClosedException() }
         assertNotEquals(proxy.password, other.password)
         assertEquals("http://localhost", "${other.origin}")
