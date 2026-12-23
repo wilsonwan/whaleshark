@@ -15,6 +15,9 @@ Agents work in a server. This step is not there when the server runs already.
 **On Linux**, press **Install the server** and confirm. The server starts now, and again each time
 the computer starts. It keeps working when you close the app.
 
+If the app does not open and a terminal shows **Cannot mount AppImage**, install the `fuse3` package,
+for example with `sudo apt install fuse3`.
+
 **On Windows**, the server runs in Linux, which you add once. Press **Set up Linux on this
 computer**; [Linux on Windows](#linux-on-windows) says what that does. Then press **Install the
 server** and confirm. It is downloaded, and starts each time you open the app. If you have more than

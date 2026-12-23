@@ -212,17 +212,20 @@ private fun InstallConfirmation(
             }
             .orEmpty()
     Text("$verb server ${view.release} on $name?$download")
-    Text(
-        "The program goes in ~/.local/share/whaleshark/server or \$XDG_DATA_HOME/whaleshark/server if XDG_DATA_HOME is absolute. Data stays in ~/.whaleshark."
-    )
-    Text(
-        "This installs a user service that starts with the computer and can replace an existing service, including one running from a checkout."
-    )
-    if (!install) Text("Updating restarts the server.")
-    if (offer.canWait)
+    if (install) {
         Text(
-            "Update when idle stages the download immediately and waits for 60 consecutive idle seconds to cover gaps between turns."
+            "The server usually goes in ~/.local/share/whaleshark/server, and its data stays in ~/.whaleshark."
         )
+        Text(
+            "It starts with the computer. A Whaleshark server that is already set up there is replaced."
+        )
+    } else {
+        Text("Updating restarts the server.")
+        if (offer.canWait)
+            Text(
+                "Update when idle waits until no session has worked for 60 seconds. Keep this app open while it waits."
+            )
+    }
     val needsIdle =
         if (install) machine.state() is MachineState.Connected else offer.confirmation == null
     if (needsIdle) IdleHold(name, offer.idle)
