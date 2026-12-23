@@ -2,7 +2,11 @@ import type { ChangeKind, FileChange } from "../diff";
 import type { Tool, ToolCall, ToolStatus } from "./model";
 import { count } from "../ui/count";
 
-export const statusWords: Record<ToolStatus, string> = {
+/** A step that waits for an answer has not started, though its status says that it runs. */
+export type StepState = ToolStatus | "waiting";
+
+export const statusWords: Record<StepState, string> = {
+  waiting: "waiting for you",
   running: "running",
   done: "done",
   failed: "failed",
@@ -10,7 +14,7 @@ export const statusWords: Record<ToolStatus, string> = {
   cancelled: "cancelled",
 };
 
-export const endedWords: Partial<Record<ToolStatus, string>> = {
+export const endedWords: Partial<Record<StepState, string>> = {
   declined: "Declined",
   cancelled: "Cancelled",
 };
@@ -22,6 +26,14 @@ const verbs: Record<Exclude<Tool["kind"], "edit" | "other">, readonly [string, s
   fetch: ["Fetching", "Fetched"],
 };
 
+const wantedVerbs: Record<Exclude<Tool["kind"], "other">, string> = {
+  command: "Wants to run",
+  edit: "Wants to edit",
+  read: "Wants to read",
+  search: "Wants to search",
+  fetch: "Wants to fetch",
+};
+
 const changeVerbs: Record<ChangeKind, readonly [string, string]> = {
   added: ["Creating", "Created"],
   modified: ["Editing", "Edited"],
@@ -30,12 +42,15 @@ const changeVerbs: Record<ChangeKind, readonly [string, string]> = {
 };
 
 /**
-  The verb on a tool line: one while it runs, another after, and "Declined" or "Cancelled" for
-  a call that never finished. Other tools show their name.
+  The verb on a tool line: one while it waits for an answer, one while it runs, another after, and
+  "Declined" or "Cancelled" for a call that never finished. Other tools show their name.
 */
-export function toolVerb(tool: Tool, status: ToolStatus): string {
+export function toolVerb(tool: Tool, status: StepState): string {
+  if (status === "waiting")
+    return tool.kind === "other" ? `Wants to use ${tool.name}` : wantedVerbs[tool.kind];
   if (tool.kind === "other") return tool.name;
-  if (tool.kind === "edit") return status === "running" ? "Editing" : "Edited";
+  if (tool.kind === "edit")
+    return endedWords[status] ?? (status === "running" ? "Editing" : "Edited");
   return endedWords[status] ?? verbs[tool.kind][status === "running" ? 0 : 1];
 }
 
@@ -155,15 +170,18 @@ export function toolLineEnd(call: ToolCall & { tool: Exclude<Tool, { kind: "edit
   The accessible name of a tool line: the verb, the subject, the status in words, and what
   the line shows at its right end. "Declined" and "Cancelled" are said once.
 */
-export function toolLineName(call: ToolCall & { tool: Exclude<Tool, { kind: "edit" }> }): string {
+export function toolLineName(
+  call: ToolCall & { tool: Exclude<Tool, { kind: "edit" }> },
+  state: StepState = call.status,
+): string {
   const subject = toolSubject(call.tool)
     .map((part) => part.text)
     .join("");
-  const verb = toolVerb(call.tool, call.status);
+  const verb = toolVerb(call.tool, state);
   const end = toolLineEnd(call)
     .filter((part) => part.kind !== "ended")
     .map((part) => part.text);
-  const status = verb === endedWords[call.status] ? [] : [statusWords[call.status]];
+  const status = verb === endedWords[state] ? [] : [statusWords[state]];
   return [subject ? `${verb} ${subject}` : verb, ...status, ...end].join(", ");
 }
 

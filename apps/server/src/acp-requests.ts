@@ -10,7 +10,6 @@ import {
   maxRequestIdLength,
   maxRequestTitleLength,
   type Answer,
-  type Approval,
   type RequestDetails,
 } from "@whaleshark/protocol";
 import type { AdapterEvent } from "./adapter.ts";
@@ -81,6 +80,14 @@ function usable(options: unknown[]) {
   });
 }
 
+const remembered = " (the agent will remember this)";
+const kindLabels: Record<string, string> = {
+  allow_once: "Allow once",
+  allow_always: "Allow",
+  reject_once: "Deny",
+  reject_always: "Deny",
+};
+
 function choicesOf(options: ReturnType<typeof usable>, clean: TextCleaner) {
   const first = (allows: boolean) =>
     options.find((o) => o.allows === allows && !o.always) ??
@@ -93,28 +100,24 @@ function choicesOf(options: ReturnType<typeof usable>, clean: TextCleaner) {
     if (kept.size === maxChoices) break;
     if (!option.always) kept.add(option);
   }
+  const offered = options.filter((option) => kept.has(option));
   const labels = new Set<string>();
-  const choices: Approval["choices"] = [];
-  const ids: string[] = [];
-  for (const option of options) {
-    if (!kept.has(option)) continue;
-    const { name, allows, always, optionId } = option;
-    const warning = always ? " (the agent will remember this)" : "";
-    const effect = allows ? "Allow" : "Deny";
-    const text = markedText(clean.whole(name));
+  const choices = offered.map((option, index) => {
+    const own = kindLabels[option.kind]!;
+    const warning = option.always ? remembered : "";
+    const alone = offered.every((other) => other === option || other.kind !== option.kind);
+    const words = alone ? "" : markedText(clean.whole(option.name));
     let label = "";
     for (let n = 1; ; n++) {
       const suffix = (n === 1 ? "" : ` (${n})`) + warning;
       label =
-        clean.cut(text ? `${effect} — ${text}` : effect, maxChoiceLabelLength - suffix.length) +
-        suffix;
+        clean.cut(words ? `${own} — ${words}` : own, maxChoiceLabelLength - suffix.length) + suffix;
       if (!labels.has(label)) break;
     }
     labels.add(label);
-    choices.push({ id: String(ids.length), label, allows });
-    ids.push(optionId);
-  }
-  return { choices, ids };
+    return { id: String(index), label, allows: option.allows };
+  });
+  return { choices, ids: offered.map((option) => option.optionId) };
 }
 
 type Pending = { key: string } & (

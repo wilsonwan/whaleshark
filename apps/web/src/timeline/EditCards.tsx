@@ -10,7 +10,8 @@ import { cx } from "../ui/classes";
 import { count } from "../ui/count";
 import type { EditTool, ToolCall } from "./model";
 import type { FileCall } from "./reader";
-import { changeSubject, statusWords } from "./tools";
+import { changeSubject, statusWords, toolVerb } from "./tools";
+import { useWaitingSteps } from "./waiting";
 import { DisclosureButton, useDisclosure } from "./Disclosure";
 import { StepIcon, stepPanel, stepRow } from "./Step";
 import { useShownPath } from "./session-folder";
@@ -90,18 +91,24 @@ export function FileActivity({
     0,
   );
   const shown = useShownPath();
+  const waiting = useWaitingSteps();
+  const waits = calls.some((call) => waiting.has(call.id));
   return (
     <article className="-mx-1.5 min-w-0 text-small">
       <DisclosureButton {...trigger} arrow={false} className={stepRow}>
         <StepIcon kind={read ? "read" : "edit"} status={first.status} />
-        <span className="sr-only">{read ? "Read" : "Edit"}</span>
+        {waits ? (
+          <span className="shrink-0">{toolVerb(first.tool, "waiting")}</span>
+        ) : (
+          <span className="sr-only">{read ? "Read" : "Edit"}</span>
+        )}
         <span className="truncate font-code text-meta">
           <Revealed text={label} />
         </span>
         {unique.length > named.length && (
           <span className="text-meta text-muted">+{unique.length - named.length}</span>
         )}
-        {first.status !== "done" ? (
+        {waits ? null : first.status !== "done" ? (
           <span
             className={cx(
               "ml-auto shrink-0 first-letter:uppercase",

@@ -132,8 +132,8 @@ test("Copilot leaves a pending command with the person and never selects a lasti
   const { client, session, ask, finish, items } = await openSession("ask");
   const [pending] = await ask("copilot-ask");
   expect(approval(pending).choices).toEqual([
-    { id: "0", label: "Allow — Once", allows: true },
-    { id: "1", label: "Deny — No", allows: false },
+    { id: "0", label: "Allow once", allows: true },
+    { id: "1", label: "Deny", allows: false },
   ]);
   await client.client.call("sessions.setMode", { session, mode: "auto" });
   expect(await waitForOpenRequests(client, session)).toEqual([pending]);

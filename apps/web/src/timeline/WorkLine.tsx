@@ -2,6 +2,7 @@ import { ChevronRight } from "lucide-react";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import { Elapsed } from "./Jobs";
+import { useWaitingSteps } from "./waiting";
 import { activityOf, hasMore, workWords, type StepRow } from "./work";
 
 /** Says "Working" and for how long, while no step says more. */
@@ -34,7 +35,8 @@ export function WorkLine({
   open: boolean;
   onToggle: () => void;
 }) {
-  const now = live ? activityOf(steps) : null;
+  const waiting = useWaitingSteps();
+  const now = live ? activityOf(steps, waiting) : null;
   const words = now ? (
     <>
       <span className="min-w-0 truncate">
@@ -57,7 +59,7 @@ export function WorkLine({
     <Working since={since} />
   ) : (
     <span className="min-w-0 truncate">
-      <Revealed text={workWords(steps)} />
+      <Revealed text={workWords(steps, waiting)} />
     </span>
   );
   const line = "flex min-h-7 w-fit max-w-full min-w-0 items-center gap-2 text-small text-muted";

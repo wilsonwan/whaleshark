@@ -86,8 +86,33 @@ export function failedSteps(steps: readonly StepRow[]): StepRow[] {
 const counted = (n: number, one: string, many: string) =>
   n === 1 ? one : many.replace("#", count(n));
 
-/** What the steps did, in the order they first did it: "Ran 2 commands, edited a file". */
-export function workWords(steps: readonly StepRow[]): string {
+const nothingWaits: ReadonlySet<string> = new Set();
+
+function callSubject({ tool }: ToolCall): string {
+  if (tool.kind === "edit") return tool.changes.map((change) => fileName(change.path)).join(", ");
+  if (tool.kind === "read") return fileName(tool.path);
+  return toolSubject(tool)
+    .map((part) => part.text)
+    .join("");
+}
+
+function newest(calls: readonly ToolCall[], state: "running" | "waiting"): string[] {
+  const call = calls.at(-1);
+  if (!call) return [];
+  const words = [toolVerb(call.tool, state), callSubject(call)].filter(Boolean).join(" ");
+  const more = calls.length > 1 ? ` and ${calls.length - 1} more` : "";
+  return [words.charAt(0).toLowerCase() + words.slice(1) + more];
+}
+
+/**
+  What the steps did, in the order they first did it, then what those in `waiting` want to do:
+  "Ran 2 commands, wants to edit a.ts". What still runs is said only when there is nothing else.
+*/
+export function workWords(
+  steps: readonly StepRow[],
+  waiting: ReadonlySet<string> = nothingWaits,
+): string {
+  const open = callsOf(steps).filter((call) => call.status === "running");
   const done = new Map<string, Set<string>>();
   const note = (what: string, name: string) =>
     done.set(what, (done.get(what) ?? new Set()).add(name));
@@ -124,6 +149,13 @@ export function workWords(steps: readonly StepRow[]): string {
         return counted(size, `1 step ${what}`, `# steps ${what}`);
     }
   });
+  parts.push(
+    ...newest(
+      open.filter((call) => waiting.has(call.id)),
+      "waiting",
+    ),
+  );
+  if (parts.length === 0) parts.push(...newest(open, "running"));
   const words = parts.join(", ") || "thought";
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
@@ -137,21 +169,19 @@ export interface Activity {
   start: number;
 }
 
-/** The step that runs now, or null when none does. */
-export function activityOf(steps: readonly StepRow[]): Activity | null {
-  const running = callsOf(steps).filter((call) => call.status === "running");
+/** The step that runs now and is not in `waiting`, or null when none does. */
+export function activityOf(
+  steps: readonly StepRow[],
+  waiting: ReadonlySet<string> = nothingWaits,
+): Activity | null {
+  const running = callsOf(steps).filter(
+    (call) => call.status === "running" && !waiting.has(call.id),
+  );
   const call = running.at(-1);
   if (call) {
     const { tool, time } = call;
     const verb = toolVerb(tool, "running");
-    const subject =
-      tool.kind === "edit"
-        ? tool.changes.map((change) => fileName(change.path)).join(", ")
-        : tool.kind === "read"
-          ? fileName(tool.path)
-          : toolSubject(tool)
-              .map((part) => part.text)
-              .join("");
+    const subject = callSubject(call);
     return { verb, subject, others: running.length - 1, start: time };
   }
   const last = steps.at(-1);
