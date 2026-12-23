@@ -48,6 +48,7 @@ describe("the dictation methods", () => {
         "github-tool",
         "saved-settings",
         "new-folder",
+        "other-computers",
       ],
     });
   });
