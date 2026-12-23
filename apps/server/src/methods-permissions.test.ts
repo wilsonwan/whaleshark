@@ -143,6 +143,7 @@ describe("settings.update", () => {
       onlyHere: [],
       promptSuggestions: true,
       keepAwake: true,
+      keepRecord: true,
     });
     const seq = directory.seq;
     expect(await call("settings.update", { defaultPermissionMode: "accept-edits" })).toMatchObject({
@@ -172,6 +173,7 @@ describe("settings.update", () => {
       onlyHere: [],
       promptSuggestions: true,
       keepAwake: true,
+      keepRecord: true,
     });
     expect(directory.seq).toBe(seq + 1);
     expect(logs).toContain("Set the setting defaultPermissionMode to accept-edits");

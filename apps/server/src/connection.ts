@@ -35,6 +35,7 @@ import { restartForgeList } from "./forge-cache.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import type { Call, Handlers } from "./methods.ts";
+import { endingOf, known, record, type Attributes } from "./record/index.ts";
 
 /** How long a client has, from the moment it connects, to send its preamble and a valid hello. */
 export const helloTimeoutMs = 30_000;
@@ -273,6 +274,15 @@ export class ServerConnection {
     return this.#state === "closed";
   }
 
+  #client(): Attributes {
+    const app = this.#peer?.app;
+    return {
+      "whaleshark.app": known("whaleshark.app", app?.name),
+      "whaleshark.app.version": app?.version,
+      "whaleshark.phone": this.phone !== undefined,
+    };
+  }
+
   #sendHello(): void {
     if (this.#write(preamble)) this.#send(this.#hello);
   }
@@ -297,6 +307,7 @@ export class ServerConnection {
       this.#reader.helloAccepted();
       this.#features = featuresInUse(this.#hello, message);
       this.#app = message.app.name;
+      record.event("client.connected", this.#client());
       this.#requester = new ClientRequests(
         this.#features,
         this.#clock,
@@ -350,6 +361,9 @@ export class ServerConnection {
       return this.#replyError(id, browserFailure(errorCode.invalidParams));
     const params = methods[method].params.safeParse(request.params ?? {});
     if (!params.success) {
+      record
+        .start("call", { "whaleshark.method": method }, { root: true })
+        .end({ "error.type": errorCode.invalidParams });
       if (method === "browser.announce")
         return this.#replyError(id, browserFailure(errorCode.invalidParams));
       if (
@@ -406,6 +420,7 @@ export class ServerConnection {
       });
     };
     const tooLarge = () => {
+      span.set({ "error.type": errorCode.tooLarge });
       abandon();
       this.#log(
         `The reply to ${method} does not fit in one frame of ${maxFrameLength} bytes, so the server sent ${errorCode.tooLarge}`,
@@ -416,10 +431,16 @@ export class ServerConnection {
       });
     };
     const handler = this.#handlers[method] as (params: unknown, call: Call) => unknown;
+    const span = record.start(
+      "call",
+      { "whaleshark.method": method, "whaleshark.app": known("whaleshark.app", this.#app) },
+      { root: true },
+    );
     let result: unknown;
     try {
-      result = handler(params.data, call);
+      result = record.run(span, () => handler(params.data, call));
     } catch (error) {
+      span.end(endingOf(error));
       return failed(error);
     }
     const reply = (value: unknown) => {
@@ -433,9 +454,19 @@ export class ServerConnection {
       this.#replyResult(id, value, failed, tooLarge, afterReply);
     };
     if (result instanceof Promise) {
-      result.then(reply, failed);
+      result.then(
+        (value) => {
+          reply(value);
+          span.end();
+        },
+        (error: unknown) => {
+          span.end(endingOf(error));
+          failed(error);
+        },
+      );
     } else {
       reply(result);
+      span.end();
     }
   }
 
@@ -584,6 +615,11 @@ export class ServerConnection {
         `Skipped ${this.#strayFrames - loggedStrayFrames} more data frames from the client on its transfers${this.#peerText()}`,
       );
     }
+    if (this.#state === "open")
+      record.event("client.disconnected", {
+        ...this.#client(),
+        ...(this.#failed && { "error.type": "connection_failed" }),
+      });
     this.#state = "closed";
     this.#streams?.close();
     this.#streams = undefined;

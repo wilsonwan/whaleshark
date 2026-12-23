@@ -835,6 +835,7 @@ const settings = (seq: number, defaultPermissionMode: string, defaultProjectTrus
     worktreeIdleDays: 14,
     promptSuggestions: true,
     keepAwake: true,
+    keepRecord: true,
     priceOverrides,
   },
 });
@@ -2345,6 +2346,7 @@ const settingsUpdate = {
     { worktreeSweep: true, worktreeIdleDays: 30 },
     { promptSuggestions: false },
     { keepAwake: false },
+    { keepRecord: false },
     { onlyModels: { fake: ["fake-small", "fake-large"], other: [] } },
     { onlyModels: {} },
     { priceOverrides },

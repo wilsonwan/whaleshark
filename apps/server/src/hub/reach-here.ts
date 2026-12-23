@@ -2,6 +2,7 @@ import type { ForwardRequest, HubState } from "@whaleshark/protocol";
 import { osReason } from "../exit.ts";
 import { connectStream, type ForwardSocketFactory, type Refusal } from "../forward-socket.ts";
 import type { Endpoint } from "../phones/ssh.ts";
+import { hubChanged } from "../record/hub.ts";
 import type { SessionClock } from "../timeline.ts";
 import { openLineToHub, telling, type NoLine, type startSsh, type Way } from "./courier.ts";
 import { reachProblem } from "./problems.ts";
@@ -124,6 +125,7 @@ export class ReachHere {
     if (state === this.#state) return;
     this.#state = state;
     this.#options.log(`Being reached through the hub: ${state}`);
+    hubChanged("reach", state);
     this.#options.changed();
   }
 

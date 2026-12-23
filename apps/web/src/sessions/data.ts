@@ -75,6 +75,7 @@ export interface MachineSettings {
   onlyModels?: OnlyModels;
   promptSuggestions?: boolean;
   keepAwake?: boolean;
+  keepRecord?: boolean;
   /**
     The settings that follow the person and have a value for this computer only. Absent from an older
     server, whose settings do not follow.
@@ -108,6 +109,7 @@ export type SettingsChange = {
   | { snoozeUntilLimit: boolean }
   | { promptSuggestions: boolean }
   | { keepAwake: boolean }
+  | { keepRecord: boolean }
   | { allowPortForwardStreams: boolean }
   | { worktreeIdleDays: number }
   | { worktreeSweep: boolean }

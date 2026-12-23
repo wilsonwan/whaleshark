@@ -336,6 +336,7 @@ describe("requests, modes, trust and settings", () => {
       onlyHere: [],
       promptSuggestions: true,
       keepAwake: true,
+      keepRecord: true,
       newSessionAgent: null,
       titleWriter: null,
       titleApi: null,
@@ -528,6 +529,7 @@ describe("requests, modes, trust and settings", () => {
       onlyHere: [],
       promptSuggestions: true,
       keepAwake: true,
+      keepRecord: true,
       defaultPermissionMode: "ask",
       defaultProjectTrust: "ask",
     });
@@ -555,6 +557,7 @@ describe("requests, modes, trust and settings", () => {
       onlyHere: [],
       promptSuggestions: true,
       keepAwake: true,
+      keepRecord: true,
       defaultPermissionMode: "ask",
       defaultProjectTrust: "trusted",
     });

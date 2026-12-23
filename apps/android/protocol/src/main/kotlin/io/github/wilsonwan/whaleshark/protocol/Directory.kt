@@ -128,6 +128,7 @@ sealed interface EntityData {
         val snoozeUntilLimit: Boolean? = null,
         val promptSuggestions: Boolean? = null,
         val keepAwake: Boolean? = null,
+        val keepRecord: Boolean? = null,
         val worktreeSweep: Boolean? = null,
         val worktreeIdleDays: Int? = null,
         /** Null for a server that forwards no ports. */
@@ -304,6 +305,7 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                     snoozeUntilLimit = data.optional("snoozeUntilLimit", ::readBoolean),
                     promptSuggestions = data.optional("promptSuggestions", ::readBoolean),
                     keepAwake = data.optional("keepAwake", ::readBoolean),
+                    keepRecord = data.optional("keepRecord", ::readBoolean),
                     worktreeSweep = data.optional("worktreeSweep", ::readBoolean),
                     allowPortForwardStreams =
                         data.optional("allowPortForwardStreams", ::readBoolean),

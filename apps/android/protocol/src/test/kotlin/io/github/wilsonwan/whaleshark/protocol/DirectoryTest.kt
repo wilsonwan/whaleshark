@@ -434,7 +434,7 @@ class DirectoryTest {
                         "newSessionAgent":{"agent":"codex","model":"m","thinkingLevel":null,"fast":true},
                         "worktreeFolder":null,"branchPrefix":"","branchNaming":"semantic",
                         "branchInstructions":"Say why","continueAfterLimit":true,
-                        "snoozeUntilLimit":false,"promptSuggestions":true,"keepAwake":false,"worktreeSweep":false,
+                        "snoozeUntilLimit":false,"promptSuggestions":true,"keepAwake":false,"keepRecord":false,"worktreeSweep":false,
                         "worktreeIdleDays":14,
                         "onlyHere":["branchPrefix","later"],"later":1}""",
                     )
@@ -455,6 +455,7 @@ class DirectoryTest {
                 snoozeUntilLimit = false,
                 promptSuggestions = true,
                 keepAwake = false,
+                keepRecord = false,
                 worktreeSweep = false,
                 worktreeIdleDays = 14,
                 onlyHere = setOf(FollowedSetting.BRANCH_PREFIX),

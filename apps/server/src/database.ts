@@ -202,8 +202,8 @@ export function createDatabaseFile(path: string): void {
  * Opens the server's one connection to the database, with foreign key enforcement on, extension
  * loading off, a busy timeout and `synchronous = FULL`. It does not read or write the file yet.
  */
-export function openDatabase(path: string): DatabaseSync {
-  const db = new DatabaseSync(path, {
+export function openDatabase(path: string, Database = DatabaseSync): DatabaseSync {
+  const db = new Database(path, {
     timeout: busyTimeoutMs,
     enableForeignKeyConstraints: true,
     allowExtension: false,

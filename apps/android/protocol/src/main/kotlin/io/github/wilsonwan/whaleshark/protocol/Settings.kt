@@ -125,6 +125,7 @@ data class SettingsChange(
     val snoozeUntilLimit: Boolean? = null,
     val promptSuggestions: Boolean? = null,
     val keepAwake: Boolean? = null,
+    val keepRecord: Boolean? = null,
     val worktreeSweep: Boolean? = null,
     val worktreeIdleDays: Int? = null,
     val allowPortForwardStreams: Boolean? = null,
@@ -183,6 +184,7 @@ data class SettingsChange(
         snoozeUntilLimit?.let { put("snoozeUntilLimit", it) }
         promptSuggestions?.let { put("promptSuggestions", it) }
         keepAwake?.let { put("keepAwake", it) }
+        keepRecord?.let { put("keepRecord", it) }
         worktreeSweep?.let { put("worktreeSweep", it) }
         worktreeIdleDays?.let { put("worktreeIdleDays", it) }
         allowPortForwardStreams?.let { put("allowPortForwardStreams", it) }

@@ -7,6 +7,8 @@ import type { AgentProcessRecorder } from "./agent-records.ts";
 import { handoverOpening } from "./handover.ts";
 import { isSystemError, osReason } from "./exit.ts";
 import { LineSplitter } from "./line-splitter.ts";
+import { genAi } from "./record/genai.ts";
+import { known, record, type Span } from "./record/index.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
 export { LineSplitter };
@@ -124,7 +126,9 @@ export class AgentProcess {
     this.#options = options;
     this.pid = child.pid;
     const { log, sessionId } = options;
+    const agent = record.inherited(genAi.agent);
     let spawned = false;
+    let life: Span | undefined;
     this.started = new Promise<void>((resolve, reject) => {
       child.once("spawn", () => {
         try {
@@ -139,6 +143,15 @@ export class AgentProcess {
           return;
         }
         spawned = true;
+        life = record.start(
+          "agent_process",
+          {
+            [genAi.agent]: agent,
+            [genAi.conversation]: sessionId,
+            "process.pid": this.pid,
+          },
+          { root: true },
+        );
         log(`Started the agent process ${this.pid} for session ${sessionId}`);
         resolve();
       });
@@ -188,6 +201,10 @@ export class AgentProcess {
         if (spawned) {
           options.processes.remove(this.pid as number);
           const exit = { code, signal };
+          life?.end({
+            "process.exit.code": code ?? undefined,
+            "process.exit.signal": known("process.exit.signal", signal),
+          });
           log(
             `The agent process ${this.pid} of session ${sessionId} ended with ${describeExit(exit)}`,
           );

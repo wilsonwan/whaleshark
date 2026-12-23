@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { osReason } from "../exit.ts";
+import { hubChanged } from "../record/hub.ts";
 import type { SessionClock } from "../timeline.ts";
 import { openLineToHub, telling, type NoLine, type startSsh, type Way } from "./courier.ts";
 import { maxCalls } from "./mcp-counter.ts";
@@ -158,6 +159,7 @@ export class HubLine {
     }
     if (refusals.includes(failure)) this.#refusedAt = this.#options.clock.now();
     this.#options.log(`Cannot use the MCP servers of the hub: ${failure}`);
+    hubChanged("mcp", failure);
     this.#end(failure);
     return false;
   }
@@ -218,6 +220,7 @@ export class HubLine {
     this.#told = undefined;
     this.#refusedAt = undefined;
     this.state = "open";
+    hubChanged("mcp", "open");
     this.#watchIdle();
   }
 

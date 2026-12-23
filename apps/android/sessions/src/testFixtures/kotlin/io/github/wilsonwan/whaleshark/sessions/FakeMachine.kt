@@ -150,6 +150,7 @@ class FakeMachine(
                         put("snoozeUntilLimit", false)
                         put("promptSuggestions", true)
                         put("keepAwake", true)
+                        put("keepRecord", true)
                         put("worktreeSweep", false)
                         put("worktreeIdleDays", 30)
                     } + values

@@ -549,6 +549,7 @@ export function createServerSource(
           onlyModels,
           promptSuggestions,
           keepAwake,
+          keepRecord,
           onlyHere,
         } = entity.data;
         const next = {
@@ -578,6 +579,7 @@ export function createServerSource(
           ...(snoozeUntilLimit !== undefined && { snoozeUntilLimit }),
           ...(promptSuggestions !== undefined && { promptSuggestions }),
           ...(keepAwake !== undefined && { keepAwake }),
+          ...(keepRecord !== undefined && { keepRecord }),
           ...(onlyHere !== undefined && { onlyHere }),
         };
         if (JSON.stringify(settings) !== JSON.stringify(next)) changedSettings = next;

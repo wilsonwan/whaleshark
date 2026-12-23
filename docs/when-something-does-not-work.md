@@ -78,6 +78,12 @@ again and compare the fingerprint.
 | **Notifications** come late or never on the phone      | Open **Settings**, then **Notifications**, and press **Allow background use**                                                                                               |
 | No notice when a session starts while the phone sleeps | Open **Settings**, then **Hub**. It says which computer [does not reach the hub](hub.md#see-who-has-joined), and why                                                        |
 
+## When something was slow
+
+Each computer keeps [a record of what happened](what-stays-private.md#the-record-of-what-happened): what
+its server did, how long that took and what failed, without your messages, names or code. It is in
+`~/.whaleshark/record` and stays on that computer.
+
 ## Report a problem
 
 1. On the desktop, choose **Help**, then **Report a problem…**. On the phone, open **Settings**, then

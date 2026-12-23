@@ -19,6 +19,7 @@ import {
   useSessionServers,
 } from "../test-session-server.ts";
 import { sinkVariable } from "../fake-tool-scripts.ts";
+import { readEvents } from "../record/test-reading.ts";
 import { httpDocs, reply, serveDocs } from "../mcp/http-docs.ts";
 import { FakeSink } from "./test-sink.ts";
 import { agentRecordsFolder } from "../agent-records.ts";
@@ -126,6 +127,10 @@ test("the fake reaches each offered server in its worktree and credentials stay 
       expect(readFileSync("/proc/" + pid + "/environ").includes(token)).toBe(false);
     }
     await stop(server);
+    const relayed = readEvents(join(dataDir, "record")).filter(
+      ({ attributes }) => attributes["whaleshark.quick.operation"] === "mcp",
+    );
+    expect(relayed.map(({ attributes }) => attributes["mcp.method.name"])).toContain("tools/call");
     for (const [value, only] of values) {
       expect(JSON.stringify([items, server.stderr()]).includes(value)).toBe(false);
       for (const path of [home, dataDir]) {

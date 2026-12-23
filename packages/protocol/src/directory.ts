@@ -598,6 +598,7 @@ export const entityKinds = {
       promptSuggestions: z.boolean().optional(),
       /** Whether the server keeps its computer awake while an agent works. Absent from older servers. */
       keepAwake: z.boolean().optional(),
+      keepRecord: z.boolean().optional(),
       /** Absent from older servers. */
       agentPreferences: agentPreferencesSchema.optional(),
       /** Absent from older servers. */

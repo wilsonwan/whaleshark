@@ -9,6 +9,8 @@ import { shortCredential } from "../mcp/secrets.ts";
 import type { McpList } from "../mcp/list.ts";
 import type { SessionClock } from "../timeline.ts";
 import type { Grant } from "./tokens.ts";
+import { genAi } from "../record/genai.ts";
+import { known, type Attributes } from "../record/index.ts";
 import type { HttpOptions } from "./http-transport.ts";
 import { RelayBudget, maxMcpSessionsPerToken } from "./relay-buffers.ts";
 import { RelayLink, refuse, startMs } from "./relay-link.ts";
@@ -75,6 +77,12 @@ interface Route {
   reading: AbortController;
   links: Set<RelayLink>;
 }
+
+const about = ({ session, context, transport }: Route): Attributes => ({
+  [genAi.conversation]: session,
+  [genAi.agent]: known(genAi.agent, context.agent),
+  "whaleshark.mcp.transport": transport.kind,
+});
 
 export const perSession = 16;
 export const perMachine = 64;
@@ -318,6 +326,7 @@ export class CommandRelay {
         secrets: context.secrets,
         name,
         refused,
+        about: about(route),
         established: () => {
           route.links.delete(link);
           route.links.add(link);
@@ -369,6 +378,7 @@ export class CommandRelay {
       secrets: context.secrets,
       name,
       refused,
+      about: about(route),
       ended: () => {
         route.links.delete(link);
         route.reading.abort();
@@ -437,6 +447,7 @@ export class CommandRelay {
       secrets: context.secrets,
       name,
       refused,
+      about: about(route),
       established: () => {
         links.delete(link);
         links.add(link);

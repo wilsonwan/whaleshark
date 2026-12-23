@@ -223,6 +223,7 @@ test("what decides what an agent may do is never taken from elsewhere", () => {
     "worktreeFolder",
     "displayName",
     "keepAwake",
+    "keepRecord",
     "subagentsRunning",
   ];
   const values = [
@@ -235,6 +236,7 @@ test("what decides what an agent may do is never taken from elsewhere", () => {
     "api",
     "/",
     "x",
+    false,
     false,
     9,
   ];

@@ -86,6 +86,7 @@ import { GivenSecrets, maxGivenSecrets, secretMark, type ScrubOptions } from "./
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import type { RawLogWriter } from "./raw-log.ts";
+import { TurnRecord } from "./record/turns.ts";
 import {
   answerForm,
   closingOf,
@@ -190,6 +191,15 @@ export const maxQueued = 1000;
 /** How long a stopped turn has to end before the server closes its agent. */
 export const stopTimeoutMs = 5000;
 
+type FailureCode =
+  | "agent_exited"
+  | "agent_failed"
+  | "agent_not_started"
+  | "conversation_gone"
+  | "signed_out"
+  | "untrusted_project"
+  | "usage_limit";
+
 export type TurnOutcome =
   | { kind: "done" }
   /** It failed, as the adapter reported, or the agent could not start or ended during it. */
@@ -199,6 +209,8 @@ export type TurnOutcome =
       limit?: { resetsAt: number | null };
       signedOut?: { words: string | null };
       untrusted?: true;
+      /** What failed, for the record. */
+      code?: FailureCode;
     }
   /** The user stopped it. */
   | { kind: "stopped" }
@@ -382,6 +394,7 @@ interface Turn {
   startedIn?: AdapterSession;
   suggestion?: string;
   step: StepText;
+  record: TurnRecord;
 }
 
 function changeInProgress() {
@@ -442,7 +455,9 @@ interface WrittenRequest {
   next: SessionRecord;
 }
 
-type RequestScope = Pick<Turn, "requests" | "requestKeys" | "stop">;
+type RequestScope = Pick<Turn, "requests" | "requestKeys" | "stop"> & { record?: TurnRecord };
+
+type RecordedUsageTurn = UsageTurn & { record: TurnRecord };
 
 interface Live {
   record: SessionRecord;
@@ -453,8 +468,8 @@ interface Live {
   generation: number;
   turn?: Turn;
   replacement?: RequestScope & { state: SessionRecord["state"] };
-  usageTurn?: UsageTurn;
-  pendingResult?: UsageTurn;
+  usageTurn?: RecordedUsageTurn;
+  pendingResult?: RecordedUsageTurn;
   drops: number;
   referenceReported: boolean;
   idleTimer?: unknown;
@@ -2984,13 +2999,14 @@ export class Sessions implements ToolSessions {
 
   async #begin(live: Live, turn: Turn, adapter: AgentAdapter, input: TurnInput): Promise<void> {
     if (live.opening) {
-      await live.opening;
+      const { opening } = live;
+      await turn.record.step("earlier_agent", () => opening);
       if (this.#closed || live.turn !== turn) return;
     }
     if (live.adapter?.closing) void this.#closeWithLastItems(live);
     const closing = this.#closing.get(live.record.id);
     if (closing) {
-      await closing.catch(() => {});
+      await turn.record.step("earlier_agent", () => closing.catch(() => {}));
       if (this.#closed || live.turn !== turn) return;
     }
     if (live.adapter === undefined && !(await this.#decided(live, turn))) return;
@@ -3001,17 +3017,22 @@ export class Sessions implements ToolSessions {
         const generation = ++live.generation;
         live.referenceReported = false;
         const { id } = live.record;
-        const [inherited] = await Promise.all([
-          this.#options.environment(),
-          adapter.capabilities.relayedServers && this.#prepareTools(),
-        ]);
+        turn.record.opensAgent();
+        const [inherited] = await turn.record.step("environment", () =>
+          Promise.all([
+            this.#options.environment(),
+            adapter.capabilities.relayedServers && this.#prepareTools(),
+          ]),
+        );
         if (this.#closed || generation !== live.generation) return;
         if (!(await this.#decided(live, turn))) return;
         if (this.#closed || generation !== live.generation) return;
         const owner = this.#owner(id);
         const { worktree } = owner.record;
         if (worktree !== null) {
-          const present = await this.#presence.present(worktree);
+          const present = await turn.record.step("worktree_presence", () =>
+            this.#presence.present(worktree),
+          );
           if (this.#closed || generation !== live.generation) return;
           this.#markPresence(owner, present);
           this.#refuseWorktree(live);
@@ -3043,42 +3064,44 @@ export class Sessions implements ToolSessions {
           granted?.revoke();
           this.#endHold(live, generation);
         };
-        const opening = adapter
-          .open({
-            sessionId: id,
-            usageSoFar: this.usage.soFar(id),
-            latestLimits: () => this.#options.limits?.latest(adapter.id),
-            folder: worktree?.sessionFolder ?? project.path,
-            mode: live.record.mode,
-            ...(live.record.fast &&
-              (live.record.agent === "claudecode" || !live.record.reference) && { fast: true }),
-            model: live.record.model,
-            thinkingLevel: live.record.thinkingLevel,
-            ...(live.record.ultracode && { ultracode: true }),
-            ...(this.#suggestsIn(live) && { promptSuggestions: true }),
-            trusted: project.trust === "trusted",
-            reference: live.record.reference,
-            ...this.#titleOptions(live, generation, turn.firstTitle),
-            ...(granted && { tools: granted.tools }),
-            report: (event) => {
-              if (event.type === "exited") release();
-              this.#report(live, generation, event);
-              if (event.type === "exited") live.secrets.forget(generation);
-            },
-            drop: (reason) => {
-              if (!this.#closed && generation === live.generation) this.#drop(live, reason);
-            },
-            rawLog: (line) => {
-              if (!line.includes(handoverOpening))
-                this.#options.rawLog.write(id, live.secrets.scrub(line));
-            },
-            log: (line) => {
-              if (!line.includes(handoverOpening)) this.#options.log(live.secrets.scrub(line));
-            },
-            env,
-            clean: new TextCleaner(live.secrets),
-            processes: this.#options.processes,
-          })
+        const opening = turn.record
+          .step("open_agent", () =>
+            adapter.open({
+              sessionId: id,
+              usageSoFar: this.usage.soFar(id),
+              latestLimits: () => this.#options.limits?.latest(adapter.id),
+              folder: worktree?.sessionFolder ?? project.path,
+              mode: live.record.mode,
+              ...(live.record.fast &&
+                (live.record.agent === "claudecode" || !live.record.reference) && { fast: true }),
+              model: live.record.model,
+              thinkingLevel: live.record.thinkingLevel,
+              ...(live.record.ultracode && { ultracode: true }),
+              ...(this.#suggestsIn(live) && { promptSuggestions: true }),
+              trusted: project.trust === "trusted",
+              reference: live.record.reference,
+              ...this.#titleOptions(live, generation, turn.firstTitle),
+              ...(granted && { tools: granted.tools }),
+              report: (event) => {
+                if (event.type === "exited") release();
+                this.#report(live, generation, event);
+                if (event.type === "exited") live.secrets.forget(generation);
+              },
+              drop: (reason) => {
+                if (!this.#closed && generation === live.generation) this.#drop(live, reason);
+              },
+              rawLog: (line) => {
+                if (!line.includes(handoverOpening))
+                  this.#options.rawLog.write(id, live.secrets.scrub(line));
+              },
+              log: (line) => {
+                if (!line.includes(handoverOpening)) this.#options.log(live.secrets.scrub(line));
+              },
+              env,
+              clean: new TextCleaner(live.secrets),
+              processes: this.#options.processes,
+            }),
+          )
           .then(
             (session) =>
               granted
@@ -3121,7 +3144,9 @@ export class Sessions implements ToolSessions {
           prompt = handover + "\n\n" + prompt;
           turn.handover = pendingHandover;
         }
-        await opened.startTurn(prompt, this.#handed(input.attachments));
+        await turn.record.step("send_message", async () =>
+          opened.startTurn(prompt, this.#handed(input.attachments)),
+        );
         if (live.turn !== turn) return;
         turn.startedIn = opened;
         for (const entry of live.queue) {
@@ -3142,7 +3167,11 @@ export class Sessions implements ToolSessions {
         : {
             kind: "failed",
             error: describe(error),
-            ...(error instanceof UntrustedError && { untrusted: true }),
+            code: "agent_not_started",
+            ...(error instanceof UntrustedError && {
+              untrusted: true,
+              code: "untrusted_project",
+            }),
           };
     }
     if (outcome === undefined || this.#closed || live.turn !== turn) return;
@@ -3167,7 +3196,9 @@ export class Sessions implements ToolSessions {
         if (turn) {
           this.#settle(
             live,
-            turn.stop ? { kind: "stopped" } : { kind: "failed", error: unexpectedExit(event) },
+            turn.stop
+              ? { kind: "stopped" }
+              : { kind: "failed", error: unexpectedExit(event), code: "agent_exited" },
           );
         }
         return;
@@ -3217,8 +3248,10 @@ export class Sessions implements ToolSessions {
         if (event.late && !event.more) live.pendingResult = undefined;
         const model =
           typeof event.model === "string" ? live.secrets.scrub(event.model) : event.model;
-        const reason = this.usage.record(live.record, usageTurn, { ...event, model });
+        const usage = { ...event, model };
+        const reason = this.usage.record(live.record, usageTurn, usage);
         if (reason) this.#drop(live, reason);
+        else usageTurn.record.used(usage);
         return;
       }
       case "context":
@@ -3265,6 +3298,7 @@ export class Sessions implements ToolSessions {
               ? { kind: "stopped" }
               : {
                   kind: "failed",
+                  code: "conversation_gone",
                   error:
                     live.record.pendingHandover === undefined
                       ? conversationGoneText
@@ -3315,6 +3349,7 @@ export class Sessions implements ToolSessions {
           timeline.commit(() => timeline.omitSubagents(now));
         else if (reason !== undefined) this.#drop(live, reason);
         else if (event.type !== "text-appended") {
+          turn?.record.item(event);
           this.#logEnded(live.record.id, event.content);
           this.#showLine(live);
         }
@@ -3437,6 +3472,7 @@ export class Sessions implements ToolSessions {
     next: SessionRecord,
   ): void {
     turn.requests.set(request.id, request);
+    turn.record?.asks(request.id, request.kind);
     live.record = next;
     live.suggestion = undefined;
     if (live.turn) live.turn.suggestion = undefined;
@@ -3485,7 +3521,10 @@ export class Sessions implements ToolSessions {
       next.seq = live.timeline.seq;
       this.#store.updateSession(next);
     });
-    for (const request of requests) turn.requests.delete(request.id);
+    for (const request of requests) {
+      turn.requests.delete(request.id);
+      turn.record?.answered(request.id, closing.outcome);
+    }
     live.record = next;
     this.#put(live);
     for (const request of requests) {
@@ -3523,6 +3562,7 @@ export class Sessions implements ToolSessions {
     if (this.#options.projects.trustStored(projectId, trust)) this.trustChanged(projectId);
     for (const { live: other, turn, request, next } of answered) {
       turn.requests.delete(request.id);
+      turn.record.answered(request.id, "answered");
       other.record = next;
       this.#put(other);
       this.#logClosed(other.record.id, request.id, request.kind, "answered");
@@ -3829,6 +3869,7 @@ export class Sessions implements ToolSessions {
     }
     if (live.usageTurn) live.usageTurn.at = now;
     live.turn = undefined;
+    turn.record.end(outcome.kind, outcome.kind === "failed" ? failureCode(outcome) : undefined);
     live.suggestion = this.#suggests() ? turn.suggestion : undefined;
     turn.browserActions?.abort();
     if (turn.firstChildTurn && next.parent) {
@@ -4073,6 +4114,14 @@ export class Sessions implements ToolSessions {
       requests: new Map(),
       requestKeys: new Set(),
       told: new Map(),
+      record: new TurnRecord({
+        session: live.record.id,
+        project: live.record.project,
+        parentSession: live.record.parent,
+        agent: live.record.agent,
+        model: live.record.model,
+        cause: causeOf(input),
+      }),
       step: new StepText(input.kind === "compact" ? compactingText : startedText, (text, options) =>
         live.secrets.scrub(text, options),
       ),
@@ -4093,7 +4142,7 @@ export class Sessions implements ToolSessions {
           : (input.origin?.hops ?? 0);
     live.turn = turn;
     live.suggestion = undefined;
-    live.usageTurn = { seq: firstSeq, at: null };
+    live.usageTurn = { seq: firstSeq, at: null, record: turn.record };
     if (cancelled && input.kind === "message" && input.automatic !== "limit-reset")
       this.#continues.schedule();
     this.#put(live);
@@ -5209,6 +5258,25 @@ interface JobDelivery {
 }
 
 export const sender = Symbol("sending session");
+
+function failureCode(outcome: Extract<TurnOutcome, { kind: "failed" }>): FailureCode {
+  if (outcome.limit) return "usage_limit";
+  if (outcome.signedOut) return "signed_out";
+  return outcome.code ?? "agent_failed";
+}
+
+const automaticCauses = {
+  "limit-reset": "limit_reset",
+  schedule: "schedule",
+  "job-ended": "job",
+  watch: "watch",
+} as const;
+
+function causeOf(input: TurnInput) {
+  if (input.kind === "compact") return "compact";
+  if (input.automatic) return automaticCauses[input.automatic];
+  return input.origin || input.report !== undefined ? "session" : "message";
+}
 
 export class ActionError extends MethodError {}
 

@@ -44,6 +44,7 @@ const protectedNames = [
   "subagentFailures",
 ];
 const privateNames = [
+  "keepRecord",
   "agentSettingsAccess",
   "agentAnswerScope",
   "allowPortForwardStreams",
@@ -306,7 +307,9 @@ test.each(["default", "widened"])(
       );
       expect(
         await h.update({ branchPrefix: "new", worktreeSweep: true, [name]: values[name] }),
-      ).toEqual(refusal(name === "titleApi" ? "invalid_input" : "not_allowed"));
+      ).toEqual(
+        refusal(["titleApi", "keepRecord"].includes(name) ? "invalid_input" : "not_allowed"),
+      );
     }
     expect(
       await h.update({ branchPrefix: "ws/", priceOverrides: [], worktreeFolder: null }),
