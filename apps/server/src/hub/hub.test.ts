@@ -1,0 +1,681 @@
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  hubNoticeLifetimeMs,
+  hubNoticeSchema,
+  maxHubBatch,
+  maxHubMembers,
+  maxHubNoticeBytes,
+  maxHubNotices,
+  maxHubTitleLength,
+  type EventName,
+  type HubNotice,
+  type HubState,
+  type KeptHubNotice,
+} from "@whaleshark/protocol";
+import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { Directory, type EntityChange } from "../directory.ts";
+import type { Call } from "../methods.ts";
+import { notificationHandlers } from "../notifications/handlers.ts";
+import type { Ssh } from "../phones/ssh.ts";
+import { memoryDatabase } from "../test-connection.ts";
+import { TestClock } from "../test-sessions.ts";
+import type { Delivery, Way } from "./courier.ts";
+import { Hub, type HubOptions } from "./index.ts";
+import { retryMs } from "./member.ts";
+import { visibleLine } from "./notice.ts";
+
+const ids = ["1", "2", "3"].map((digit) => `${digit.repeat(8)}-0000-4000-8000-000000000000`);
+const [hubId, lampId, thirdId] = ids as [string, string, string];
+const publicKey = (byte: number) => Buffer.alloc(32, byte).toString("base64");
+const hostKeys = [{ type: "ssh-ed25519", encoded: "AAAA" }];
+const way = { user: "sam", addresses: [{ address: "192.0.2.1", port: 22 }], hostKeys };
+
+let root: string;
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "whaleshark-hub-"));
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+const takesAll: Partial<Ssh> = {
+  find: async () => ({ host: "127.0.0.1", port: 22, software: "OpenSSH_10.0" }),
+  scan: async () => [{ type: "ssh-ed25519", encoded: "AAAA" }],
+  reachable: async () => [{ address: "192.0.2.1", port: 22, keys: [], tailnet: false }],
+  accepts: async () => "accepted",
+};
+
+/** One computer. `restart` gives the same one after its server started again. */
+function computer(
+  id: string,
+  {
+    ssh = takesAll,
+    db = memoryDatabase(),
+    clock = new TestClock(),
+    ...more
+  }: { ssh?: Partial<Ssh>; db?: ReturnType<typeof memoryDatabase>; clock?: TestClock } & Partial<
+    Pick<HubOptions, "account" | "inWsl">
+  > = {},
+  before?: { chosen: string | null; name: string },
+) {
+  const name = before?.name ?? id.slice(0, 1);
+  const home = join(root, name, "home");
+  const dataDir = join(root, name, "data");
+  for (const folder of [home, dataDir]) mkdirSync(folder, { recursive: true });
+  let chosen = before?.chosen ?? null;
+  let kept = () => {};
+  const sent: HubNotice[][] = [];
+  const answers: Delivery[] = [];
+  const directory = new Directory();
+  const log: string[] = [];
+  const hub = new Hub({
+    id,
+    db,
+    dataDir,
+    uid: process.getuid!(),
+    directory,
+    clock,
+    log: (line) => log.push(line),
+    saved: { value: () => chosen, onKept: (_name, listener) => void (kept = listener) },
+    shown: () => ({ icon: "laptop" }),
+    displayName: () => "Kiln",
+    automationName: () => "Nightly checks",
+    account: {
+      home,
+      user: "sam",
+      program: () => ({ node: "/node", entry: "/main.js", dataDir }),
+      ssh: ssh as Ssh,
+    },
+    inWsl: false,
+    deliver: async (_folder, _way, notices) => {
+      sent.push([...notices]);
+      return answers.shift() ?? "taken";
+    },
+    ...more,
+  });
+  notificationHandlers(
+    directory,
+    clock,
+    () => {},
+    (notice) => hub.made(notice),
+  );
+  const keysPath = join(home, ".ssh/authorized_keys");
+  return {
+    hub,
+    db,
+    clock,
+    directory,
+    sent,
+    answers,
+    log,
+    dataDir,
+    keysPath,
+    choose(next: string | null) {
+      chosen = next;
+      kept();
+    },
+    state: () => client(hub).call("hub.subscribe", {}) as HubState,
+    keys: () => (existsSync(keysPath) ? readFileSync(keysPath, "utf8") : ""),
+    session: (data: object, session = "s1") =>
+      directory.put({
+        kind: "session",
+        id: session,
+        data: {
+          title: "Fix the login page",
+          project: "p1",
+          state: "working",
+          unread: true,
+          parent: null,
+          ...data,
+        },
+      } as unknown as EntityChange),
+    restart: () => {
+      hub.stop();
+      return computer(id, { ssh, db, clock, ...more }, { chosen, name });
+    },
+  };
+}
+type Computer = ReturnType<typeof computer>;
+
+function client(hub: Hub) {
+  const events: { name: EventName; data: unknown }[] = [];
+  const call = {
+    sendEvent: (name: EventName, data: unknown) => events.push({ name, data }),
+    subscribe: () => {},
+  } as unknown as Call;
+  return {
+    events,
+    notices: () =>
+      events.flatMap(({ name, data }) =>
+        name === "hub.notices" ? (data as { notices: KeptHubNotice[] }).notices : [],
+      ),
+    call: (method: keyof Hub["handlers"], params: object): unknown =>
+      hub.handlers[method](params as never, call),
+  };
+}
+
+const lineOf = (hub: Computer) => / hub-take ([0-9a-f]{32})/.exec(hub.keys())![1]!;
+const failed = (at = 1) => ({ state: "error", unread: true, lastActivity: at });
+const asks = (id: string) => ({ state: "needs-you", request: { id, kind: "approval" } });
+
+/** Lets a delivery that runs come to its end. */
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+async function pass(one: Computer, ms = 1000) {
+  one.clock.advance(ms);
+  await settle();
+}
+
+async function joined() {
+  const lamp = computer(lampId);
+  lamp.choose(hubId);
+  await client(lamp.hub).call("hub.key", { hub: hubId });
+  client(lamp.hub).call("hub.join", { hub: hubId, ...way });
+  lamp.hub.start();
+  await pass(lamp);
+  expect(lamp.sent.splice(0)).toEqual([[]]);
+  lamp.directory.put({ kind: "project", id: "p1", data: { name: "shop" } } as never);
+  return lamp;
+}
+
+async function hubWith(...members: string[]) {
+  const kiln = computer(hubId);
+  kiln.choose(hubId);
+  kiln.hub.start();
+  const lines: string[] = [];
+  for (const [index, member] of members.entries()) {
+    const before = kiln.keys();
+    const admitted = await client(kiln.hub).call("hub.admit", {
+      computer: member,
+      name: "Lamp",
+      key: publicKey(index + 1),
+    });
+    expect(admitted).toEqual({ state: "admitted", user: "sam", addresses: way.addresses });
+    lines.push(/ hub-take ([0-9a-f]{32})/.exec(kiln.keys().replace(before, ""))![1]!);
+  }
+  return { kiln, lines };
+}
+
+const notice = (number: number, text = "Tests failed") => ({
+  id: `n${number}`,
+  session: `s${number}`,
+  cause: "failed",
+  request: null,
+  at: 1,
+  text,
+});
+
+test("a notice leaves with its words, and its end follows once the hub has it", async () => {
+  const lamp = await joined();
+  lamp.session({});
+  lamp.session({
+    ...asks("r1"),
+    title: "Fix\u202e the\nlogin page",
+    line: { kind: "request", text: "Wants to run pnpm test" },
+  });
+  await pass(lamp);
+  const [[first]] = lamp.sent.splice(0) as [[HubNotice]];
+  expect(first).toMatchObject({
+    session: "s1",
+    cause: "needs-you",
+    request: { id: "r1", kind: "approval" },
+    title: "Fix the login page",
+    project: "shop",
+    text: "Wants to run pnpm test",
+  });
+  expect(hubNoticeSchema.safeParse(first).success).toBe(true);
+  lamp.session({ unread: false });
+  await pass(lamp);
+  expect(lamp.sent).toEqual([[{ id: first.id, session: "s1", schedule: undefined, ended: true }]]);
+  await pass(lamp, hubNoticeLifetimeMs);
+  expect(lamp.sent).toHaveLength(1);
+});
+
+test("a failed automation is handed over by its name", async () => {
+  const lamp = await joined();
+  const run = (outcome: string, at: number) =>
+    lamp.directory.put({
+      kind: "schedule",
+      id: "a".repeat(22),
+      data: { enabled: true, nextDueAt: null, updatedAt: 1, lastRun: { outcome, at } },
+    } as never);
+  run("starting", 1);
+  run("failed", 1);
+  await pass(lamp);
+  expect(lamp.sent.splice(0)).toMatchObject([
+    [{ schedule: "a".repeat(22), cause: "automation-failed", title: "Nightly checks" }],
+  ]);
+  run("sent", 2);
+  await pass(lamp);
+  expect(lamp.sent).toMatchObject([[{ schedule: "a".repeat(22), ended: true }]]);
+});
+
+test("a notice that is over before it left never leaves", async () => {
+  const lamp = await joined();
+  lamp.session({});
+  lamp.session(failed());
+  lamp.session({ archivedAt: 5 });
+  await pass(lamp, 60_000);
+  expect(lamp.sent).toEqual([]);
+});
+
+test("a hub that cannot be reached is tried again with growing pauses, and old notices are dropped", async () => {
+  const lamp = await joined();
+  lamp.answers.push(...Array<Delivery>(200).fill("unreachable"));
+  lamp.session({});
+  lamp.session(failed());
+  await pass(lamp);
+  for (const [index, pause] of retryMs.entries()) {
+    expect(lamp.sent).toHaveLength(index + 1);
+    await pass(lamp, pause - 1);
+    expect(lamp.sent).toHaveLength(index + 1);
+    await pass(lamp, 1);
+  }
+  const { link } = lamp.state();
+  expect(link).toMatchObject({ state: "failed", message: expect.stringContaining("192.0.2.1") });
+  expect(link!.message).toContain("Tailscale");
+  for (let hours = 0; hours < 50; hours++) await pass(lamp, 30 * 60_000);
+  expect(lamp.sent.at(-1)).toEqual([]);
+  lamp.answers.splice(0);
+  await pass(lamp, 30 * 60_000);
+  expect(lamp.state().link).toMatchObject({ state: "reached" });
+});
+
+test("what waits, and an end that came while the server was off, survive a restart", async () => {
+  const lamp = await joined();
+  lamp.session({});
+  lamp.session(failed());
+  lamp.session({}, "s2");
+  lamp.session(failed(), "s2");
+  await pass(lamp);
+  expect(lamp.sent.at(-1)).toHaveLength(2);
+  lamp.answers.push("unreachable");
+  lamp.session({}, "s3");
+  lamp.session(failed(), "s3");
+  await pass(lamp);
+
+  const again = lamp.restart();
+  again.session(failed(), "s1");
+  again.session(failed(), "s3");
+  again.hub.start();
+  await pass(again);
+  expect(again.sent.flat()).toHaveLength(2);
+  expect(again.sent.flat()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ session: "s2", ended: true }),
+      expect.objectContaining({ session: "s3", cause: "failed" }),
+    ]),
+  );
+});
+
+test("a computer that was refused stops asking until it has something", async () => {
+  const lamp = await joined();
+  lamp.answers.push("gone");
+  lamp.session({});
+  lamp.session(failed());
+  await pass(lamp);
+  expect(lamp.state().link).toMatchObject({ state: "refused" });
+  await pass(lamp, 2 * hubNoticeLifetimeMs);
+  const { length } = lamp.sent;
+  await pass(lamp, hubNoticeLifetimeMs);
+  expect(lamp.sent).toHaveLength(length);
+});
+
+test("another hub, or none, takes the key away, and the new hub hears what still stands", async () => {
+  const lamp = await joined();
+  lamp.session({});
+  lamp.session(failed());
+  await pass(lamp);
+  const file = join(lamp.dataDir, "hub/key");
+  const { key } = lamp.state().link!;
+  expect(readFileSync(file, "utf8")).toContain("PRIVATE KEY");
+  lamp.choose(thirdId);
+  expect(existsSync(file)).toBe(false);
+  expect(lamp.state()).toMatchObject({ hub: thirdId, link: { state: "new" } });
+  await expect(client(lamp.hub).call("hub.key", { hub: hubId })).rejects.toThrow(/Another hub/);
+  const made = (await client(lamp.hub).call("hub.key", { hub: thirdId })) as { key: string };
+  expect(made.key).not.toBe(key);
+  client(lamp.hub).call("hub.join", { hub: thirdId, ...way });
+  lamp.sent.splice(0);
+  await pass(lamp);
+  expect(lamp.sent).toMatchObject([[{ session: "s1", cause: "failed" }]]);
+  expect(lamp.log.join("\n")).not.toContain(made.key);
+
+  lamp.choose(null);
+  expect(existsSync(join(lamp.dataDir, "hub"))).toBe(false);
+  expect(lamp.state()).toEqual({ hub: null, stays: "sleeps", removed: [] });
+  expect(lamp.db.prepare("SELECT count(*) AS n FROM hub_outbox").get()).toEqual({ n: 0 });
+});
+
+test("without a hub nothing is kept or sent", async () => {
+  const lamp = computer(lampId);
+  lamp.hub.start();
+  lamp.session({});
+  lamp.session(failed());
+  await pass(lamp, 60_000);
+  expect(lamp.sent).toEqual([]);
+  expect(lamp.db.prepare("SELECT count(*) AS n FROM hub_outbox").get()).toEqual({ n: 0 });
+  expect(() => client(lamp.hub).call("hub.follow", {})).toThrow(/not the hub/);
+});
+
+test("a computer that is the hub itself keeps its own notices without SSH", async () => {
+  const { kiln } = await hubWith();
+  const phone = client(kiln.hub);
+  phone.call("hub.follow", {});
+  kiln.session({});
+  kiln.session(failed());
+  await pass(kiln);
+  expect(phone.notices()).toMatchObject([{ computer: hubId, notice: { session: "s1" } }]);
+  kiln.session({ unread: false });
+  await pass(kiln);
+  expect(phone.notices()).toMatchObject([{}, { computer: hubId, notice: { ended: true } }]);
+  expect(kiln.sent).toEqual([]);
+  expect(kiln.state().link).toBeUndefined();
+});
+
+test("the sender is the line, whatever a notice says", async () => {
+  const { kiln, lines } = await hubWith(lampId, thirdId);
+  const phone = client(kiln.hub);
+  phone.call("hub.follow", {});
+  const claimed = { ...notice(1), computer: hubId, member: lines[0], seq: 99 };
+  phone.call("hub.take", { member: lines[1], notices: [claimed] });
+  expect(phone.notices()).toEqual([{ seq: 1, computer: thirdId, notice: notice(1) }]);
+  phone.call("hub.take", {
+    member: lines[0],
+    notices: [{ id: "n1", session: "s1", ended: true }],
+  });
+  const { notices } = phone.call("hub.follow", {}) as { notices: KeptHubNotice[] };
+  expect(notices).toMatchObject([
+    { computer: thirdId, notice: { cause: "failed" } },
+    { computer: lampId, notice: { ended: true } },
+  ]);
+  expect(phone.call("hub.take", { member: "f".repeat(32), notices: [] })).toEqual({
+    state: "gone",
+  });
+});
+
+test("each phone gets every notice once, and catches up from where it was", async () => {
+  const { kiln, lines } = await hubWith(lampId);
+  const [one, two] = [client(kiln.hub), client(kiln.hub)];
+  const start = one.call("hub.follow", {}) as { epoch: string; seq: number };
+  two.call("hub.follow", {});
+  const take = (...notices: unknown[]) => one.call("hub.take", { member: lines[0], notices });
+  take(notice(1));
+  take(notice(1), notice(2));
+  take({ id: "n1", session: "s1", ended: true });
+  take(notice(1));
+  for (const phone of [one, two])
+    expect(phone.notices().map(({ seq, notice: { id } }) => [seq, id])).toEqual([
+      [1, "n1"],
+      [2, "n2"],
+      [3, "n1"],
+    ]);
+  const catchUp = (after: object) =>
+    (one.call("hub.follow", { after }) as { notices: KeptHubNotice[] }).notices.map(
+      ({ seq }) => seq,
+    );
+  expect(catchUp({ epoch: start.epoch, seq: 2 })).toEqual([3]);
+  expect(catchUp({ epoch: "x".repeat(22), seq: 2 })).toEqual([2, 3]);
+});
+
+test("one computer that sends too much loses its oldest notices and no other's", async () => {
+  const { kiln, lines } = await hubWith(lampId, thirdId);
+  const phone = client(kiln.hub);
+  const kept = (of: string) =>
+    (phone.call("hub.follow", {}) as { notices: KeptHubNotice[] }).notices.filter(
+      ({ computer: from }) => from === of,
+    );
+  const send = (line: string, from: number, count: number, text?: string) => {
+    for (let at = from; at < from + count; at += maxHubBatch)
+      phone.call("hub.take", {
+        member: line,
+        notices: Array.from({ length: Math.min(maxHubBatch, from + count - at) }, (_, index) =>
+          notice(at + index, text),
+        ),
+      });
+  };
+  send(lines[0]!, 0, 1);
+  send(lines[1]!, 0, maxHubNotices + 30);
+  expect(kept(lampId)).toHaveLength(1);
+  expect(kept(thirdId).map(({ notice: { id } }) => id)).toEqual(
+    Array.from({ length: maxHubNotices }, (_, index) => `n${index + 30}`),
+  );
+  const long = (number: number) => ({
+    ...notice(number, "🐋".repeat(160)),
+    title: "🐋".repeat(200),
+    project: "🐋".repeat(100),
+  });
+  for (let at = 0; at < 100; at += 25)
+    phone.call("hub.take", {
+      member: lines[1],
+      notices: Array.from({ length: 25 }, (_, index) => long(at + index)),
+    });
+  const rest = kept(thirdId);
+  const bytes = rest.map(({ notice: one }) => Buffer.byteLength(JSON.stringify(one)));
+  expect(bytes.reduce((sum, one) => sum + one)).toBeLessThanOrEqual(maxHubNoticeBytes);
+  expect(rest.at(-1)!.notice.id).toBe("n99");
+  expect(kept(lampId)).toHaveLength(1);
+});
+
+test("a notice the hub cannot read is left out, and the others are kept", async () => {
+  const { kiln, lines } = await hubWith(lampId);
+  const phone = client(kiln.hub);
+  phone.call("hub.follow", {});
+  phone.call("hub.take", {
+    member: lines[0],
+    notices: [
+      null,
+      "text",
+      { ...notice(1), text: "two\nlines" },
+      { ...notice(2), title: "x".repeat(maxHubTitleLength + 1) },
+      { ...notice(3), title: "gnp.\u202Eexe" },
+      { ...notice(4), session: "../../etc" + "x".repeat(400) },
+      { ...notice(5), request: null, cause: "needs-you" },
+      { ...notice(6), schedule: "a".repeat(22) },
+      { ...notice(7), url: "https://example.com", command: "rm" },
+    ],
+  });
+  expect(phone.notices().map(({ notice: one }) => one)).toEqual([notice(7)]);
+});
+
+test("nothing is kept longer than a day, also with a clock that is ahead", async () => {
+  const { kiln, lines } = await hubWith(lampId);
+  const phone = client(kiln.hub);
+  phone.call("hub.follow", {});
+  const ahead = { ...notice(1), at: kiln.clock.now() + 10 * hubNoticeLifetimeMs };
+  phone.call("hub.take", { member: lines[0], notices: [ahead] });
+  expect(phone.notices()).toMatchObject([{ notice: { at: kiln.clock.now() } }]);
+  const count = () => kiln.db.prepare("SELECT count(*) AS n FROM hub_notices").get()!.n;
+  kiln.clock.advance(hubNoticeLifetimeMs - 1);
+  expect(count()).toBe(1);
+  kiln.clock.advance(1);
+  expect(count()).toBe(0);
+});
+
+test("a hub that starts again keeps its notices and gives them all to a phone that was there before", async () => {
+  const { kiln, lines } = await hubWith(lampId);
+  const phone = client(kiln.hub);
+  const { epoch } = phone.call("hub.follow", {}) as { epoch: string };
+  phone.call("hub.take", { member: lines[0], notices: [notice(1)] });
+  const again = kiln.restart();
+  const after = client(again.hub).call("hub.follow", { after: { epoch, seq: 1 } });
+  expect(after).toMatchObject({ seq: 1, notices: [{ seq: 1, notice: { id: "n1" } }] });
+  expect(client(again.hub).call("hub.take", { member: lines[0], notices: [] })).toEqual({
+    state: "taken",
+  });
+});
+
+test("a removed computer hands over nothing, loses its notices, and comes back only when it is added again", async () => {
+  const { kiln, lines } = await hubWith(lampId);
+  const phone = client(kiln.hub);
+  phone.call("hub.take", { member: lines[0], notices: [notice(1)] });
+  phone.call("hub.remove", { computer: lampId, name: "Lamp" });
+  expect(kiln.keys()).toBe("");
+  expect(phone.call("hub.take", { member: lines[0], notices: [notice(2)] })).toEqual({
+    state: "gone",
+  });
+  expect(phone.call("hub.follow", {})).toMatchObject({ notices: [] });
+  const admit = { computer: lampId, name: "Lamp", key: publicKey(1) };
+  expect(await phone.call("hub.admit", admit)).toEqual({ state: "removed" });
+  kiln.choose(null);
+  kiln.choose(hubId);
+  expect(kiln.state().removed).toEqual([{ computer: lampId, name: "Lamp" }]);
+  expect(await phone.call("hub.admit", admit)).toEqual({ state: "removed" });
+  expect(await phone.call("hub.admit", { ...admit, again: true })).toMatchObject({
+    state: "admitted",
+  });
+  expect(kiln.state()).toMatchObject({ members: [{ computer: lampId }], removed: [] });
+});
+
+test("a computer removed while it is being added stays out", async () => {
+  let asked = () => {};
+  const asking = new Promise<void>((resolve) => (asked = resolve));
+  let answer = (_taken: "accepted") => {};
+  const kiln = computer(hubId, {
+    ssh: {
+      ...takesAll,
+      accepts: () => {
+        asked();
+        return new Promise((resolve) => (answer = resolve));
+      },
+    },
+  });
+  kiln.choose(hubId);
+  const app = client(kiln.hub);
+  const admitted = app.call("hub.admit", { computer: lampId, name: "Lamp", key: publicKey(1) });
+  await asking;
+  expect(kiln.keys()).toContain("whaleshark-hub");
+  app.call("hub.remove", { computer: lampId, name: "Lamp" });
+  answer("accepted");
+  await expect(admitted).rejects.toThrow(/removed/);
+  expect(kiln.keys()).toBe("");
+  expect(kiln.state().members).toEqual([]);
+});
+
+test("a hub that is turned off keeps no line, computer or notice, and tells its phones", async () => {
+  const { kiln, lines } = await hubWith(lampId, thirdId);
+  writeFileSync(kiln.keysPath, `# mine\nssh-rsa AAAA me\n${kiln.keys()}`);
+  const phone = client(kiln.hub);
+  phone.call("hub.follow", {});
+  phone.call("hub.take", { member: lines[0], notices: [notice(1)] });
+  kiln.choose(lampId);
+  expect(kiln.keys()).toBe("# mine\nssh-rsa AAAA me\n");
+  expect(phone.events.at(-1)).toEqual({ name: "hub.gone", data: {} });
+  expect(kiln.state().members).toBeUndefined();
+  for (const table of ["hub_members", "hub_notices"])
+    expect(kiln.db.prepare(`SELECT count(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
+  expect(phone.call("hub.take", { member: lines[0], notices: [] })).toEqual({ state: "gone" });
+});
+
+test("a hub that starts again drops a line it does not know, and a computer whose line is gone", async () => {
+  const { kiln, lines } = await hubWith(lampId, thirdId);
+  const [lamp, third] = kiln.keys().trim().split("\n") as [string, string];
+  expect(lamp).toContain(lines[0]);
+  const unknown = third.replaceAll(lines[1]!, "e".repeat(32));
+  writeFileSync(kiln.keysPath, `# mine\n${lamp}\n${unknown}\n`);
+  const again = kiln.restart();
+  expect(again.keys()).toBe(`# mine\n${lamp}\n`);
+  expect(again.state()).toMatchObject({
+    members: [{ computer: lampId }],
+    removed: [{ computer: thirdId, name: "Lamp" }],
+  });
+});
+
+test("the same computer with a new key has one line, and another cannot use its key", async () => {
+  const { kiln } = await hubWith(lampId);
+  const app = client(kiln.hub);
+  const first = lineOf(kiln);
+  const admit = (of: string, key: string) =>
+    app.call("hub.admit", { computer: of, name: "Lamp", key });
+  await admit(lampId, publicKey(1));
+  expect(lineOf(kiln)).toBe(first);
+  await Promise.all([admit(lampId, publicKey(8)), admit(lampId, publicKey(9))]);
+  expect(kiln.keys().trim().split("\n")).toHaveLength(1);
+  expect(kiln.state().members).toMatchObject([{ key: publicKey(9) }]);
+  expect(await admit(thirdId, publicKey(9))).toMatchObject({ state: "failed" });
+  expect(kiln.state().members).toHaveLength(1);
+});
+
+test("a hub is full at its limit", async () => {
+  const { kiln } = await hubWith();
+  const app = client(kiln.hub);
+  const states: string[] = [];
+  for (let index = 0; index <= maxHubMembers; index++) {
+    const id = `${String(index).padStart(8, "0")}-0000-4000-8000-000000000000`;
+    const params = { computer: id, name: "Lamp", key: publicKey(index) };
+    states.push(((await app.call("hub.admit", params)) as { state: string }).state);
+  }
+  expect(states.filter((state) => state === "admitted")).toHaveLength(maxHubMembers);
+  expect(states.at(-1)).toBe("failed");
+});
+
+test("a computer that cannot be the hub of others says so before and leaves no line", async () => {
+  const windows = computer(hubId, { inWsl: true });
+  expect(windows.state()).toMatchObject({
+    stays: "sleeps",
+    closed: expect.stringContaining("Windows"),
+  });
+  windows.choose(hubId);
+  const params = { computer: lampId, name: "Lamp", key: publicKey(1) };
+  expect(await client(windows.hub).call("hub.admit", params)).toMatchObject({ state: "failed" });
+
+  for (const [ssh, words] of [
+    [{ find: async () => undefined }, "No SSH server is running on Kiln"],
+    [{ accepts: async () => "no-keys" as const }, "does not take keys"],
+    [{ accepts: async () => "refused" as const }, "did not take the key"],
+    [{ reachable: async () => [] }, "no address"],
+  ] as const) {
+    const kiln = computer(thirdId, { ssh: { ...takesAll, ...ssh } });
+    kiln.choose(thirdId);
+    const failure = (await client(kiln.hub).call("hub.admit", params)) as { message: string };
+    expect(failure).toMatchObject({ state: "failed" });
+    expect(failure.message).toContain(words);
+    expect(failure.message).not.toContain("phone");
+    expect(kiln.keys()).toBe("");
+    expect(kiln.state().members).toEqual([]);
+  }
+});
+
+test("a hub whose keys file cannot be changed says that the keys are still there", async () => {
+  const { kiln } = await hubWith(lampId);
+  const lines = kiln.keys();
+  writeFileSync(join(root, "elsewhere"), lines);
+  rmSync(kiln.keysPath);
+  symlinkSync(join(root, "elsewhere"), kiln.keysPath);
+  kiln.choose(null);
+  expect(kiln.state().problem).toContain("still on this computer");
+  rmSync(kiln.keysPath);
+  writeFileSync(kiln.keysPath, lines);
+  const again = kiln.restart();
+  expect(again.keys()).toBe("");
+  expect(again.state().problem).toBeUndefined();
+});
+
+test("a text is one line without tricks, cut to its limit", () => {
+  expect(visibleLine(" a\r\n\tb\u200b\u202e ", 10)).toBe("a b");
+  expect(visibleLine("\u0000\u200b", 10)).toBeUndefined();
+  expect(visibleLine("🐋".repeat(20), 5)).toBe("🐋🐋🐋🐋…");
+});
+
+test("a way keeps its latest addresses first, and only the new host keys", async () => {
+  const lamp = await joined();
+  const other = { address: "100.64.0.1", port: 22 };
+  const next = {
+    user: "sam",
+    addresses: [other],
+    hostKeys: [{ type: "ssh-rsa", encoded: "BBBB" }],
+  };
+  client(lamp.hub).call("hub.join", { hub: hubId, ...next });
+  const stored = JSON.parse(String(lamp.db.prepare("SELECT way FROM hub_link").get()!.way)) as Way;
+  expect(stored).toEqual({ ...next, addresses: [other, ...way.addresses] });
+  expect(readFileSync(join(lamp.dataDir, "hub/known_hosts"), "utf8")).toBe(
+    "whaleshark-hub ssh-rsa BBBB\n",
+  );
+});

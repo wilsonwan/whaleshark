@@ -22,6 +22,7 @@ export class SavedSettings {
   readonly #run = randomBytes(4).toString("hex");
   readonly #followers = new Map<object, (settings: SavedSetting[]) => void>();
   readonly #uses = new Map<string, () => void>();
+  readonly #watched = new Map<string, () => void>();
 
   constructor(db: DatabaseSync, now: () => number) {
     this.#keeper = new SavedSettingsKeeper(db, now);
@@ -40,6 +41,16 @@ export class SavedSettings {
         return own?.setting === setting ? [[own.part, value]] : [];
       }),
     );
+  }
+
+  /** The value kept under exactly this name, or undefined. */
+  value(name: string): unknown {
+    return this.#keeper.list().find((setting) => setting.name === name)?.value;
+  }
+
+  /** Calls the listener after an app brought a change of the setting with exactly this name. */
+  onKept(name: string, listener: () => void) {
+    this.#watched.set(name, listener);
   }
 
   /** Calls the listener after an app brought a change of the setting or list. */
@@ -86,6 +97,7 @@ export class SavedSettings {
       this.tell(kept, call.transfers);
       const taken = new Set(kept.map(({ name }) => splitServerSettingName(name)?.setting));
       for (const setting of taken) if (setting !== undefined) this.#uses.get(setting)?.();
+      for (const { name } of kept) this.#watched.get(name)?.();
       return { refused };
     },
   };

@@ -130,6 +130,7 @@ describe("hello and ping", () => {
         "other-computers",
         "git-folders",
         "github-repositories",
+        "hub",
       ],
       app: { name: "whaleshark-server", version },
     };

@@ -807,6 +807,49 @@ export const migrations: readonly Migration[] = [
         INSERT INTO settings_to_share SELECT name FROM settings;`);
     },
   },
+  {
+    number: 42,
+    name: "keep the notices for a hub and the ones a hub collects",
+    run(db) {
+      db.exec(`
+        CREATE TABLE hub_link (
+          only INTEGER PRIMARY KEY CHECK (only = 1),
+          hub TEXT NOT NULL,
+          key TEXT,
+          way TEXT
+        ) STRICT;
+        CREATE TABLE hub_outbox (
+          subject TEXT PRIMARY KEY,
+          id TEXT NOT NULL,
+          notice TEXT NOT NULL,
+          state TEXT NOT NULL CHECK (state IN ('new', 'tried', 'taken', 'ended')),
+          at INTEGER NOT NULL
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE hub_members (
+          computer TEXT PRIMARY KEY,
+          line TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          key TEXT NOT NULL,
+          added_at INTEGER NOT NULL,
+          last_at INTEGER
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE hub_removed (
+          computer TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          at INTEGER NOT NULL
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE hub_notices (
+          seq INTEGER PRIMARY KEY AUTOINCREMENT,
+          computer TEXT NOT NULL,
+          subject TEXT NOT NULL,
+          id TEXT NOT NULL,
+          ended INTEGER NOT NULL,
+          notice TEXT NOT NULL,
+          at INTEGER NOT NULL,
+          UNIQUE (computer, subject)
+        ) STRICT;`);
+    },
+  },
 ];
 
 /**

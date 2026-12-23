@@ -18,7 +18,7 @@ export type PairStatus = PhoneAnswer | "waiting" | "used" | "not-running" | "inv
 export const pairStatusLine = (status: PairStatus) => `WHALESHARK-PAIR 1 ${status}\n`;
 
 /** The JSON object on the first line of `input`, or undefined when it is not one, too long or too late. */
-function firstObject(input: Readable): Promise<string | undefined> {
+export function firstObject(input: Readable, maxBytes: number): Promise<string | undefined> {
   return new Promise((resolve) => {
     let held = Buffer.alloc(0);
     const timer = setTimeout(() => finish(), askMs);
@@ -32,8 +32,8 @@ function firstObject(input: Readable): Promise<string | undefined> {
       held = Buffer.concat([held, chunk]);
       if (held[0] !== 0x7b) return finish();
       const end = held.indexOf(0x0a);
-      if (end >= 0 && end <= maxAskBytes) finish(held.toString("utf8", 0, end));
-      else if (held.length > maxAskBytes) finish();
+      if (end >= 0 && end <= maxBytes) finish(held.toString("utf8", 0, end));
+      else if (held.length > maxBytes) finish();
     };
     input.on("data", take);
     input.once("end", () => finish());
@@ -58,7 +58,7 @@ async function runPair(id: string, dataDir: string): Promise<void> {
     process.stdout.write(pairStatusLine(status), () => process.exit(code));
   };
   process.stdout.on("error", () => process.exit(0));
-  const ask = parseAsk(await firstObject(process.stdin));
+  const ask = parseAsk(await firstObject(process.stdin, maxAskBytes));
   if (!ask) return done("invalid", exitCode.usage);
   const connection = await connectSocket(socketPathFor(dataDir));
   if (connection.kind !== "ok") return done("not-running", exitCode.notRunning);

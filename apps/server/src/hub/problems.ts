@@ -1,0 +1,54 @@
+import type { HubLink, HubState } from "@whaleshark/protocol";
+import type { MachineIcon } from "@whaleshark/protocol";
+import type { Delivery, Way } from "./courier.ts";
+
+export const inWindows =
+  "Other computers cannot join a hub in the Linux of a Windows computer yet.";
+export const otherHome =
+  "This server does not use its account's own home folder, so other computers cannot join it.";
+
+/** Why a computer could not hand its notices over, for the page of that computer. */
+export function linkProblem(
+  delivery: Exclude<Delivery, "taken">,
+  addresses: Way["addresses"],
+): { message: string } & Pick<HubLink, "command"> {
+  switch (delivery) {
+    case "gone":
+    case "refused":
+      return { message: "The hub does not take notices from this computer any more." };
+    case "not-running":
+      return { message: "Whaleshark is not running on the hub. Start it there." };
+    case "no-program":
+      return {
+        message: "The SSH programs are missing on this computer. Install the OpenSSH client there.",
+      };
+    case "other-key":
+      return {
+        message:
+          "The hub answered with another host key than the one your app knows. If it was set up again, connect to it with your app first.",
+      };
+    case "failed":
+      return {
+        message: "The hub could not take the notices. Update Whaleshark on both computers.",
+      };
+    case "unreachable": {
+      const tried = addresses.map(({ address }) => address).join(", ");
+      return {
+        message: `This computer cannot reach the hub at ${tried}. Check that the hub is on and that both are in the same network. If they are not, connect both to Tailscale.`,
+      };
+    }
+  }
+}
+
+const likely: Partial<Record<MachineIcon, "on" | "sleeps">> = {
+  server: "on",
+  cloud: "on",
+  "mini-pc": "on",
+  board: "on",
+  container: "on",
+  laptop: "sleeps",
+};
+
+/** Whether a computer stays on, as far as its kind tells. The Linux of Windows ends with Windows. */
+export const staysOn = (icon: MachineIcon | undefined, inWsl: boolean): HubState["stays"] =>
+  inWsl ? "sleeps" : icon && likely[icon];

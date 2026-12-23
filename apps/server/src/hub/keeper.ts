@@ -1,0 +1,367 @@
+import { randomBytes } from "node:crypto";
+import { hostname, userInfo } from "node:os";
+import type { DatabaseSync } from "node:sqlite";
+import {
+  errorCode,
+  listedUserSchema,
+  maxComputerAddresses,
+  maxHubMembers,
+  type HubMember,
+  type HubState,
+  type KeptHubNotice,
+  type ParsedParams,
+  type Result,
+} from "@whaleshark/protocol";
+import { newEpoch } from "../directory.ts";
+import { osReason } from "../exit.ts";
+import { MethodError } from "../method-error.ts";
+import { AuthorizedKeys, KeysFileError } from "../phones/authorized-keys.ts";
+import { computerName } from "../phones/code.ts";
+import { encodedKey, hubLineText, instanceOf, type OwnLine } from "../phones/key-lines.ts";
+import type { PhonesOptions } from "../phones/phones.ts";
+import { hubTakeCommand } from "../phones/program.ts";
+import { systemSsh } from "../phones/ssh.ts";
+import type { SessionClock } from "../timeline.ts";
+import { admitProblem, type AdmitProblem } from "./admit-problems.ts";
+import { HubNotices } from "./notices.ts";
+
+/** A person sees them on a page, so more than this many are no use. */
+const maxRemoved = 100;
+
+type Follower = {
+  notices(notices: KeptHubNotice[]): void;
+  gone(): void;
+};
+type Admitted = Result<"hub.admit">;
+
+export interface KeeperOptions {
+  db: DatabaseSync;
+  dataDir: string;
+  uid: number;
+  clock: SessionClock;
+  log: (line: string) => void;
+  displayName: () => string | undefined;
+  /** Without it no other computer can join. */
+  account: Pick<PhonesOptions, "home" | "program" | "ssh" | "user"> | undefined;
+  /** Why no other computer can join, for a person. */
+  closed: string | undefined;
+  changed: () => void;
+}
+
+/** The hub: the computers that joined, with a line for each in `authorized_keys`, and their notices. */
+export class Keeper {
+  readonly epoch = newEpoch();
+  readonly #options: KeeperOptions;
+  readonly #instance: string;
+  readonly #keys: AuthorizedKeys | undefined;
+  readonly #notices: HubNotices;
+  readonly #followers = new Set<Follower>();
+  readonly #stop = new AbortController();
+  #isHub = false;
+  #problem: string | undefined;
+  #admitting: Promise<unknown> = Promise.resolve();
+
+  constructor(options: KeeperOptions) {
+    this.#options = options;
+    this.#instance = instanceOf(options.dataDir);
+    this.#keys =
+      options.account &&
+      new AuthorizedKeys({
+        home: options.account.home,
+        uid: options.uid,
+        instance: this.#instance,
+      });
+    this.#notices = new HubNotices(options.db, options.clock);
+  }
+
+  /** Takes the role on, or gives it up with every line, computer and notice. */
+  use(isHub: boolean): void {
+    this.#isHub = isHub;
+    this.#problem = undefined;
+    if (isHub) {
+      this.#matchLines();
+      this.#notices.expire();
+      return;
+    }
+    this.#notices.clear();
+    try {
+      this.#keys?.change({ remove: ({ kind }) => kind === "hub" });
+      this.#options.db.exec("DELETE FROM hub_members");
+    } catch (error) {
+      if (!(error instanceof KeysFileError)) throw error;
+      if (this.#members().length) {
+        this.#problem = `The keys of the computers that joined are still on this computer. ${error.message}`;
+        this.#options.log(`The keys of computers were not removed: ${error.message}`);
+      }
+    }
+    for (const follower of this.#followers) follower.gone();
+    this.#followers.clear();
+  }
+
+  stop(): void {
+    this.#stop.abort();
+    this.#notices.stop();
+  }
+
+  get state(): Pick<HubState, "members" | "removed" | "problem"> {
+    const removed = this.#options.db
+      .prepare("SELECT computer, name FROM hub_removed ORDER BY at")
+      .all()
+      .map(({ computer, name }) => ({ computer: String(computer), name: String(name) }));
+    return {
+      removed,
+      ...(this.#problem && { problem: this.#problem }),
+      ...(this.#isHub && { members: this.#members() }),
+    };
+  }
+
+  follow(after: ParsedParams<"hub.follow">["after"], follower: Follower) {
+    this.#checkHub();
+    this.#followers.add(follower);
+    const from = after?.epoch === this.epoch ? after.seq : 0;
+    return {
+      result: { epoch: this.epoch, notices: this.#notices.after(from), seq: this.#notices.seq },
+      unsubscribe: () => {
+        this.#followers.delete(follower);
+      },
+    };
+  }
+
+  /** Keeps the notices of a computer that is known to have sent them. */
+  take(computer: string, notices: readonly unknown[]): void {
+    const kept = this.#notices.keep(computer, notices);
+    if (kept.length) for (const follower of this.#followers) follower.notices(kept);
+  }
+
+  /** Keeps notices under the computer whose line it is, whatever they say. */
+  takeFrom({ member: line, notices }: ParsedParams<"hub.take">): Result<"hub.take"> {
+    const row = this.#options.db
+      .prepare("SELECT computer FROM hub_members WHERE line = ?")
+      .get(line);
+    if (!this.#isHub || !row || !this.#hasLine(line)) return { state: "gone" };
+    const computer = String(row.computer);
+    this.#options.db
+      .prepare("UPDATE hub_members SET last_at = ? WHERE computer = ?")
+      .run(this.#options.clock.now(), computer);
+    this.take(computer, notices);
+    this.#options.changed();
+    return { state: "taken" };
+  }
+
+  /** One after the other, so that two apps that add the same computer leave one line. */
+  admit(params: ParsedParams<"hub.admit">): Promise<Admitted> {
+    const admitted = this.#admitting.then(() => this.#admit(params));
+    this.#admitting = admitted.catch(() => {});
+    return admitted;
+  }
+
+  remove({ computer, name }: ParsedParams<"hub.remove">): void {
+    const { log, changed } = this.#options;
+    const line = this.#lineOf(computer);
+    this.#noteRemoved(computer, name);
+    changed();
+    if (line === undefined) return;
+    try {
+      this.#keys?.change({ remove: ({ kind, id }) => kind === "hub" && id === line });
+    } catch (error) {
+      if (!(error instanceof KeysFileError)) throw error;
+      throw new MethodError(
+        errorCode.notAllowed,
+        `The hub takes nothing more from ${name}, but its key is still there. ${error.message} Remove the line that ends in ${line} by hand.`,
+      );
+    }
+    log(`Removed the computer ${computer} from the hub`);
+  }
+
+  #noteRemoved(computer: string, name: string): void {
+    const { db, clock } = this.#options;
+    db.prepare("DELETE FROM hub_members WHERE computer = ?").run(computer);
+    this.#notices.drop(computer);
+    db.prepare("INSERT OR REPLACE INTO hub_removed (computer, name, at) VALUES (?, ?, ?)").run(
+      computer,
+      name,
+      clock.now(),
+    );
+    db.prepare(
+      "DELETE FROM hub_removed WHERE computer IN (SELECT computer FROM hub_removed ORDER BY at DESC LIMIT -1 OFFSET ?)",
+    ).run(maxRemoved);
+  }
+
+  #checkHub(): void {
+    if (!this.#isHub) throw new MethodError(errorCode.notAllowed, "This computer is not the hub.");
+  }
+
+  #members(): HubMember[] {
+    return this.#options.db
+      .prepare("SELECT * FROM hub_members ORDER BY added_at, computer")
+      .all()
+      .map((row) => ({
+        computer: String(row.computer),
+        name: String(row.name),
+        key: String(row.key),
+        addedAt: Number(row.added_at),
+        lastAt: row.last_at === null ? null : Number(row.last_at),
+      }));
+  }
+
+  #lineOf(computer: string): string | undefined {
+    const row = this.#options.db
+      .prepare("SELECT line FROM hub_members WHERE computer = ?")
+      .get(computer);
+    return row && String(row.line);
+  }
+
+  #ownLines(): OwnLine[] {
+    return this.#keys?.read().own.filter(({ kind }) => kind === "hub") ?? [];
+  }
+
+  #hasLine(line: string): boolean {
+    try {
+      return this.#ownLines().some(({ id }) => id === line);
+    } catch (error) {
+      if (error instanceof KeysFileError) return false;
+      throw error;
+    }
+  }
+
+  #isRemoved(computer: string): boolean {
+    return !!this.#options.db.prepare("SELECT 1 FROM hub_removed WHERE computer = ?").get(computer);
+  }
+
+  async #admit(params: ParsedParams<"hub.admit">): Promise<Admitted> {
+    this.#checkHub();
+    const { computer, name, again } = params;
+    if (this.#isRemoved(computer)) {
+      if (!again) return { state: "removed" };
+      this.#options.db.prepare("DELETE FROM hub_removed WHERE computer = ?").run(computer);
+      this.#options.changed();
+    }
+    try {
+      const admitted = await this.#letIn(params);
+      if ("message" in admitted) return { state: "failed", ...admitted };
+      this.#options.log(`Added the computer ${computer} to the hub`);
+      this.#options.changed();
+      return { state: "admitted", ...admitted };
+    } catch (error) {
+      if (error instanceof KeysFileError || error instanceof RangeError)
+        return { state: "failed", message: error.message };
+      if (error instanceof MethodError) throw error;
+      this.#options.log(`Could not add ${computer} to the hub: ${osReason(error)}`);
+      return { state: "failed", message: `The hub could not add ${name}. Try again.` };
+    }
+  }
+
+  async #letIn({
+    computer,
+    name,
+    key,
+  }: ParsedParams<"hub.admit">): Promise<
+    AdmitProblem | Pick<Extract<Admitted, { state: "admitted" }>, "user" | "addresses">
+  > {
+    const { account, closed, db, clock, displayName } = this.#options;
+    if (closed !== undefined) return { message: closed };
+    if (!account || !this.#keys) return { message: "Other computers cannot join this one." };
+    const members = this.#members();
+    const others = members.filter((member) => member.computer !== computer);
+    if (others.length >= maxHubMembers)
+      return { message: `This hub already has ${maxHubMembers} computers. Remove one first.` };
+    if (others.some((member) => member.key === key))
+      return { message: `Another computer of this hub uses the key of ${name}.` };
+
+    const { signal } = this.#stop;
+    const ssh = account.ssh ?? systemSsh;
+    const user = account.user ?? userInfo().username;
+    const problem = admitProblem(computerName(hostname(), displayName()), user, account.home);
+    if (!listedUserSchema.safeParse(user).success) return problem("user");
+    const server = await ssh.find(undefined, signal);
+    if (!server) return problem("no-ssh");
+    if (server === "blocked") return problem("blocked");
+    if (!server.software.startsWith("OpenSSH_")) return problem("not-openssh");
+    const own = await ssh.scan(server, signal);
+    if (own === "missing") return problem("no-keyscan");
+    if (!own.length) return problem("blocked");
+    const reachable = await ssh.reachable(server.port, signal);
+    if (!reachable.length) return problem("no-address");
+    const addresses = [...reachable]
+      .sort((a, b) => Number(b.tailnet) - Number(a.tailnet))
+      .slice(0, maxComputerAddresses)
+      .map(({ address, port }) => ({ address, port }));
+
+    this.#checkStill(computer);
+    const known = members.find((member) => member.computer === computer);
+    const before = this.#lineOf(computer);
+    if (known?.key === key && before !== undefined && this.#hasLine(before)) {
+      db.prepare("UPDATE hub_members SET name = ? WHERE computer = ?").run(name, computer);
+      return { user, addresses };
+    }
+    const id = randomBytes(16).toString("hex");
+    const publicKey = Buffer.from(key, "base64");
+    const line = hubLineText({
+      id,
+      instance: this.#instance,
+      publicKey,
+      command: hubTakeCommand(account.program(), id),
+    });
+    const remove = (other: string) => (one: OwnLine) => one.kind === "hub" && one.id === other;
+    this.#keys.change({
+      remove: (one) => one.kind === "hub" && one.key === encodedKey(publicKey),
+      add: line,
+    });
+    let isIn = false;
+    try {
+      const taken = await ssh.accepts(server, own, user, line, signal);
+      if (taken === "no-keys" || taken === "refused") return problem(taken);
+      this.#checkStill(computer);
+      const now = clock.now();
+      db.prepare(
+        "INSERT OR REPLACE INTO hub_members (computer, line, name, key, added_at, last_at) VALUES (?, ?, ?, ?, ?, NULL)",
+      ).run(computer, id, name, key, now);
+      isIn = true;
+    } finally {
+      if (!isIn) this.#keys.change({ remove: remove(id) });
+      else if (before !== undefined) this.#keys.change({ remove: remove(before) });
+    }
+    return { user, addresses };
+  }
+
+  /** The person can turn the hub off, or remove the computer, while it is being added. */
+  #checkStill(computer: string): void {
+    this.#checkHub();
+    if (this.#isRemoved(computer))
+      throw new MethodError(errorCode.superseded, "The computer was removed from the hub.");
+  }
+
+  /**
+   * Makes the lines and the computers match after a start. Whoever deleted a line by hand removed
+   * that computer.
+   */
+  #matchLines(): void {
+    const { account, log } = this.#options;
+    if (!this.#keys || !account) return;
+    try {
+      const lines = new Map(this.#ownLines().map((line) => [line.id, line]));
+      for (const member of this.#members()) {
+        const id = this.#lineOf(member.computer)!;
+        const line = lines.get(id);
+        lines.delete(id);
+        const publicKey = Buffer.from(member.key, "base64");
+        if (line?.key !== encodedKey(publicKey)) {
+          this.#noteRemoved(member.computer, member.name);
+          if (line) lines.set(id, line);
+          continue;
+        }
+        const command = hubTakeCommand(account.program(), id);
+        if (line.command === command) continue;
+        this.#keys.change({
+          remove: (one) => one.kind === "hub" && one.id === id,
+          add: hubLineText({ id, instance: this.#instance, publicKey, command }),
+        });
+      }
+      if (lines.size)
+        this.#keys.change({ remove: ({ kind, id }) => kind === "hub" && lines.has(id) });
+    } catch (error) {
+      if (!(error instanceof KeysFileError || error instanceof RangeError)) throw error;
+      log(`The keys of the computers on this hub were not checked: ${error.message}`);
+    }
+  }
+}

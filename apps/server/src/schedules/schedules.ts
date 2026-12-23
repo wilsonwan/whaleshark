@@ -277,6 +277,10 @@ export class Schedules {
     return { schedule: this.#store.get(id) };
   }
 
+  name(id: string): string | undefined {
+    return this.#store.find(id)?.name;
+  }
+
   visible(project: string, only?: string) {
     const ids = only === undefined ? this.#store.ids().sort() : [only];
     return ids.flatMap((id) => {
