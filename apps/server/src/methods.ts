@@ -80,6 +80,7 @@ import { usageReport } from "./usage/report.ts";
 import { systemFiles } from "./files-system.ts";
 import { VisualChecks } from "./visual-checks.ts";
 import { worktreeFolder, Worktrees } from "./worktrees.ts";
+import { windowsHomes } from "./wsl.ts";
 import { WorktreePresence, type PresenceFiles } from "./worktree-presence.ts";
 import { createTerminalHandlers } from "./terminals/handlers.ts";
 import { hostLaunch } from "./terminals/launch.ts";
@@ -227,13 +228,14 @@ export function createProjectHandlers(
     ...(options.worktreeFolder ? { worktreeFolder: options.worktreeFolder } : {}),
     ...(options.reader ? { reader: options.reader } : {}),
     ...(options.clock ? { clock: options.clock } : {}),
+    windowsHomes: windowsHomes(),
   });
   return {
     projects,
     folders,
     handlers: {
       "folders.list": (params) => folders.list(params),
-      "folders.repositories": () => folders.repositories(),
+      "folders.repositories": (params) => folders.repositories(params),
       "projects.add": async (params) => {
         const path = await folders.checkProjectFolder(params.path);
         return { project: clientProject(projects.add(path)) };

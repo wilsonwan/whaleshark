@@ -1,3 +1,4 @@
+import { windowsDrivePath } from "@whaleshark/protocol";
 import { ArrowUp, Folder, FolderOpen, House, Link2 } from "lucide-react";
 import {
   useEffectEvent,
@@ -15,6 +16,8 @@ import { localMachine } from "../desktop";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
 import { CloneForm } from "./CloneForm";
+import { useGitFolderSearch } from "./git-folder-search";
+import { gitFolderRowClass, GitFolderRows, inWindowsNote, inWindowsTitle } from "./GitFolderRows";
 import { holdsProjects, useOffersNewFolder } from "./new-folder";
 import { NewFolderForm } from "./NewFolderForm";
 import { newMachine, selectTarget } from "../new-session";
@@ -90,9 +93,6 @@ export function rowName(entry: FolderEntry): string {
     .filter(Boolean)
     .join(", ");
 }
-
-/** A folder on a Windows drive, as Linux on Windows shows it. */
-export const onWindowsDrive = (path: string) => /^\/mnt\/[a-z](?:\/|$)/.test(path);
 
 interface Snapshot {
   field: string;
@@ -209,7 +209,9 @@ export function FolderDialog({
     (project) => !source.forMachine || project.machine === source.machineId,
   );
   const [codeAtHome, setCodeAtHome] = useState(false);
-  const usual = projects?.length === 0 && !codeAtHome ? "new" : "existing";
+  const { windows: inWindows } = useGitFolderSearch(open && addProject, projects ?? []);
+  const usual =
+    projects?.length === 0 && !codeAtHome && !inWindows.folders.length ? "new" : "existing";
   const wanted = choice?.tab ?? ownTab ?? usual;
   const tab = wanted === "new" && !offersNew ? "existing" : wanted;
   const setTab = choice?.setTab ?? setOwnTab;
@@ -534,7 +536,7 @@ export function FolderDialog({
             Choose a Windows folder…
           </Button>
           <p className="min-w-0 flex-1 text-small text-muted">
-            {onWindowsDrive(field || location)
+            {!inWindows.folders.length && windowsDrivePath.test(field || location)
               ? "Agents and Git are much slower in a folder on a Windows drive than in one in Linux."
               : "The list below shows the folders in Linux."}
           </p>
@@ -630,6 +632,26 @@ export function FolderDialog({
           Not every folder here is shown. Type a path in the folder field to reach any folder.
         </p>
       ) : null}
+      <GitFolderRows
+        group={inWindows}
+        title={inWindowsTitle}
+        note={inWindowsNote}
+        row={({ path, shown: written }, content) => (
+          <button
+            type="button"
+            title={written}
+            aria-pressed={field === path}
+            disabled={!live || adding}
+            className={gitFolderRowClass(field === path)}
+            onClick={() => {
+              setSelected(null);
+              changeField(path);
+            }}
+          >
+            {content}
+          </button>
+        )}
+      />
     </>
   );
   return (

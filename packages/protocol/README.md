@@ -161,7 +161,7 @@ The server also treats any message of a known type other than `hello` before the
 | `ping`                    | None.                                                                                             | An empty object. It checks that the connection is alive and that the server answers.                                              |
 | `directory.subscribe`     | `cursor`, optional: `epoch` and `seq`.                                                            | `epoch` and `seq`: the directory's current cursor. `reset`: a boolean. `entities`: an array.                                      |
 | `folders.list`            | `path`, optional: a path. `hidden`, optional: a boolean, `false` when absent.                     | `path`, `parent`, `home`, `project`, optional, `entries` and `truncated`. See [Folders](#folders).                                |
-| `folders.repositories`    | None.                                                                                             | `home`, `folders` and `complete`. See [Git folders](#git-folders).                                                                |
+| `folders.repositories`    | `place`.                                                                                          | `home`, `folders`, `complete` and `windows`. See [Git folders](#git-folders).                                                     |
 | `projects.add`            | `path`: a path.                                                                                   | `project`: the new project's `id`, `name` and `path`. See [Projects](#projects).                                                  |
 | `projects.create`         | `name` and optional `parent`. See [Making a new folder](#making-a-new-folder).                    | `project`: the new project's `id`, `name` and `path`.                                                                             |
 | `projects.clone`          | `url`, `parent` and `name`. See [Cloning a project](#cloning-a-project).                          | `clone`, the job's UUID.                                                                                                          |
@@ -456,12 +456,13 @@ The server looks in the project's folder first, then in folders with names such 
 
 ### Git folders
 
-`folders.repositories` takes `{}` and returns `{ home, folders, complete }`: Git repositories in the home folder of the server's user, for a person to pick as a first project. A server that has it announces `git-folders`. It only looks. A folder becomes a project only through `projects.add`.
+`folders.repositories` takes `{ place }`, which may be left out, and returns `{ home, folders, complete, windows }`: Git repositories in the home folder of the server's user, for a person to pick as a first project. A server that has it announces `git-folders`. It only looks. A folder becomes a project only through `projects.add`.
 
 - Each entry of `folders` has `path`, its real path, and `used`: when Git last wrote the index, `HEAD` or its log there, in milliseconds since the epoch, or null. The ones used last come first, at most 100.
 - The server looks in the folders directly in the home folder, and up to three levels deeper in those with a usual name for code, such as `code`, `projects`, `src`, `work`, `Documents` and `Desktop`. Upper and lower case are the same there. On macOS it leaves out `Documents`, `Desktop` and the other folders that the system guards with a question.
 - It never enters a hidden folder, a folder of dependencies or build output, or a repository, and follows no link. It leaves out projects and what is in them, linked worktrees, submodules, the server's data folder and the worktree folder.
 - It stops after one second. `complete` is false when it stopped before it had looked everywhere, or left out some that it found.
+- `windows` is true when the server runs in Linux on Windows (WSL), and absent otherwise. Only then may a client also ask with `place: "windows"`. The server then looks in the home folder of each person in `C:\Users`, in the same way and with the same usual names, and also in a OneDrive folder there. It takes up to four seconds, so a client asks for it apart, after it has the first answer.
 
 ### Making a new folder
 

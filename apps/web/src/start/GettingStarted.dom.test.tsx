@@ -24,7 +24,7 @@ import {
 } from "../test/server";
 import { project } from "../test/sessions";
 import { closeSettings, openSettings } from "../shell";
-import { treeWith } from "../test/folders";
+import { treeWith, windowsTreeWith } from "../test/folders";
 import type { SessionSource } from "../sessions";
 import { gettingStartedDone } from "./progress";
 
@@ -491,6 +491,58 @@ test("more than five Git folders wait behind Show all", async () => {
   expect(screen.getAllByRole("checkbox")).toHaveLength(5);
   await user.click(button("Show all 7"));
   expect(screen.getAllByRole("checkbox")).toHaveLength(7);
+});
+
+test("the Git folders in Windows come after the ones in Linux, and nothing is ticked", async () => {
+  writeSavedSetting("gettingStarted.step", "project");
+  const source = createMockSource({
+    projects: [],
+    sessions: [],
+    folders: windowsTreeWith(["api"], ["shop"]),
+  });
+  const find = source.findGitFolders;
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  vi.spyOn(source, "findGitFolders").mockImplementation(async (place) => {
+    if (place === "windows") await held;
+    return find(place);
+  });
+  const { user } = renderApp({ source, fresh: true });
+  await act(async () => showView({ kind: "start" }));
+  await screen.findByRole("list", { name: "Git folders on this computer" });
+  expect(screen.getByText("Looking for Git folders in Windows…")).toBeTruthy();
+  await act(async () => answer());
+  const list = await screen.findByRole("list", { name: "In Windows" });
+  expect(screen.getByText(/^Agents and Git are slower/)).toBeTruthy();
+  const box = within(list).getByRole("checkbox", {
+    name: String.raw`shop C:\Users\ada\source\repos\shop used today`,
+  });
+  expect(box.getAttribute("aria-checked")).toBe("false");
+  await user.click(box);
+  await user.click(button("Add it and start"));
+  await waitFor(noSheet);
+  expect(source.getState()!.projects.map(({ path }) => path)).toEqual([
+    "/mnt/c/Users/ada/source/repos/shop",
+  ]);
+});
+
+test.each([
+  [["shop"], false],
+  [[], true],
+])("with only %j in Windows, a new folder is offered first: %s", async (inWindows, first) => {
+  writeSavedSetting("gettingStarted.step", "project");
+  const source = createMockSource({
+    projects: [],
+    sessions: [],
+    folders: windowsTreeWith([], inWindows),
+  });
+  renderApp({ source, fresh: true });
+  await act(async () => showView({ kind: "start" }));
+  if (first) expect(await screen.findByText(/^No code yet\?/)).toBeTruthy();
+  else {
+    await screen.findByRole("list", { name: "In Windows" });
+    expect(screen.queryByText(/^No code yet\?/)).toBeNull();
+  }
 });
 
 test("a server that cannot look for Git folders is not asked", async () => {

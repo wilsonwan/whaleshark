@@ -1408,7 +1408,7 @@ const projectsAdd = {
 };
 
 const foldersRepositories = {
-  params: [{}],
+  params: [{}, { place: "windows" }],
   result: [
     {
       home: "/home/ada",
@@ -1419,6 +1419,12 @@ const foldersRepositories = {
       complete: true,
     },
     { home: "/home/ada", folders: [], complete: false },
+    {
+      home: "/home/ada",
+      folders: [{ path: "/mnt/c/Users/ada/source/repos/shop", used: 1790164800000 }],
+      complete: true,
+      windows: true,
+    },
   ],
 };
 
