@@ -34,7 +34,7 @@ internal fun AgentState.status(): Status {
         }
     return Status(
         words,
-        if (this == AgentState.READY) ColorTokens.statusDone else ColorTokens.statusError,
+        if (this == AgentState.READY) ColorTokens.statusDone else ColorTokens.textMuted,
     )
 }
 

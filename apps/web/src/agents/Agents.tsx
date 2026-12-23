@@ -26,7 +26,7 @@ import { Menu, MenuItem } from "../ui/Menu";
 import { Tabs } from "../ui/Tabs";
 import { SetupDialog, type Selection } from "./SetupDialog";
 import type { Setups } from "./runs";
-import { offers, states } from "./setup";
+import { explanation, offers, states } from "./setup";
 import { InstallNote } from "./InstallNote";
 import { SetupActions, setupsOf } from "./SetupActions";
 
@@ -315,6 +315,7 @@ function AgentRow({
   note: ReactNode;
 }) {
   const missing = agent.state === "missing";
+  const said = missing ? null : explanation(agent);
   return (
     <div
       role="group"
@@ -332,7 +333,7 @@ function AgentRow({
             <ShownModels agent={agent} counted={counted} after={agent.version ? " · " : ""} />
           </p>
         )}
-        {!missing && agent.message && <p className="text-small text-muted">{agent.message}</p>}
+        {said && <p className="text-small text-muted">{said}</p>}
       </div>
       {!missing && (
         <span className="shrink-0 text-small text-muted">
@@ -386,6 +387,7 @@ function AgentHeader({
   const off = isOff(preferences.value?.agentPreferences, agent.id);
   const locked = preferences.disabled || preferences.value === undefined;
   const providers = useProviderCount(agent);
+  const said = explanation(agent);
   const again =
     setups.status !== "unsupported" &&
     agent.state === "ready" &&
@@ -450,7 +452,7 @@ function AgentHeader({
           )}
         </Menu>
       </div>
-      {agent.message && <p className="text-small text-muted">{agent.message}</p>}
+      {said && <p className="text-small text-muted">{said}</p>}
       {off && (
         <p className="text-small text-muted">
           It is left out of the agent pickers and automations on this connection. Its sessions stay

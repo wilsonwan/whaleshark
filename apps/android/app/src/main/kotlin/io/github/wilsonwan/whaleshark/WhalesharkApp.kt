@@ -152,6 +152,7 @@ open class WhalesharkApp : Application() {
             )
             .also { sessions ->
                 sessions.gitHub.keepOpen = { signInHold.keep(connection) }
+                sessions.setups.keepOpen = { signInHold.keep(connection) }
                 sessions.closing = { updates.install?.closing == true }
                 sessions.drawing = { drawing.busy }
                 sessions.fetchFirst = { phone.fetchBeforeWorktree }

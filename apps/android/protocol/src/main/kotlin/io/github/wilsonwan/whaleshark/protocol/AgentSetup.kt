@@ -14,7 +14,21 @@ data class InstallOffer(
     val unattended: Boolean = false,
 )
 
-data class SignInOffer(val command: String, val docs: String?, val provider: Boolean)
+/**
+ * [steps] is whether the server says what a sign-in needs next. [apiKeys] is whether a provider can
+ * be used with an API key in place of an account.
+ */
+data class SignInOffer(
+    val command: String,
+    val docs: String?,
+    val provider: Boolean,
+    val steps: Boolean = false,
+    val apiKeys: Boolean = false,
+    val commonProviders: List<CommonProvider> = emptyList(),
+)
+
+/** With [apiKey] it has no account to sign in to. */
+data class CommonProvider(val id: String, val name: String, val apiKey: Boolean = false)
 
 enum class SetupAction(val wire: String) {
     INSTALL("install"),
@@ -65,6 +79,26 @@ data class SetupOutputEvent(
     val replace: Boolean,
     val hasLink: Boolean = link != null,
 )
+
+sealed interface SetupAsk {
+    /** With [optional] an empty line is an answer too. */
+    data class Line(val question: String, val secret: Boolean, val optional: Boolean) : SetupAsk
+
+    data class Choice(val question: String, val options: List<String>) : SetupAsk
+
+    /** The agent seems to wait for something that only its output shows. */
+    data object Unknown : SetupAsk
+}
+
+/** Where a sign-in is. [ask] is null while there is nothing to answer. */
+data class SetupStep(
+    val step: Long,
+    val code: String? = null,
+    val ask: SetupAsk? = null,
+    val problem: String? = null,
+)
+
+data class SetupStepEvent(val run: String, val step: SetupStep)
 
 private val uuid =
     Regex(
@@ -177,6 +211,13 @@ internal fun readAgentSetup(value: JsonElement, path: String): AgentSetup {
                 command(offer.required("command"), offer.at("command")),
                 offer.orNull("docs", ::docs),
                 offer.boolean("provider"),
+                offer.flag("steps"),
+                "providerMethods" in offer.json,
+                if ("commonProviders" in offer.json)
+                    offer.list("commonProviders", max = 16) {
+                        CommonProvider(it.string("id"), it.text("name", 64), it.flag("apiKey"))
+                    }
+                else emptyList(),
             )
         },
     )
@@ -285,6 +326,37 @@ fun readSetupOutput(data: JsonObject): SetupOutputEvent {
         },
         replace,
         "link" in data,
+    )
+}
+
+private fun Fields.question(key: String) = text(key, Limits.MAX_SETUP_QUESTION_LENGTH)
+
+private fun readAsk(f: Fields) =
+    when (f.string("kind")) {
+        "line" -> SetupAsk.Line(f.question("question"), f.boolean("secret"), f.flag("optional"))
+        "choice" ->
+            SetupAsk.Choice(
+                f.question("question"),
+                f.array("options")
+                    .also {
+                        if (it.size !in 2..Limits.MAX_SETUP_OPTIONS)
+                            invalid(f.at("options"), "wrong number of options")
+                    }
+                    .map { readText(it, f.at("options"), Limits.MAX_SETUP_QUESTION_LENGTH) },
+            )
+        else -> SetupAsk.Unknown
+    }
+
+fun readSetupStep(data: JsonObject): SetupStepEvent {
+    val f = Fields(data, "data")
+    return SetupStepEvent(
+        f.runId("run"),
+        SetupStep(
+            f.count("step"),
+            f.optional("code") { v, p -> readText(v, p, 64) },
+            f.optional("ask") { v, p -> readAsk(Fields(readObject(v, p), p)) },
+            f.optional("problem") { v, p -> readText(v, p, Limits.MAX_SETUP_QUESTION_LENGTH) },
+        ),
     )
 }
 

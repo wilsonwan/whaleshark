@@ -93,6 +93,7 @@ test("the export holds the major, the limits, the states and every example of ev
     maxSetupLinkLength: 2048,
     maxActiveSetups: 4,
     maxEndedSetups: 8,
+    maxSetupQuestionLength: 300,
     maxSetupOptions: 30,
     maxAgentTextLength: 1024,
     maxOfferedModes: 64,

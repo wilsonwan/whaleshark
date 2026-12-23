@@ -228,8 +228,8 @@ internal class Notices(
         builder(BACKGROUND)
             .setOngoing(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .setContentTitle("Signing in to GitHub")
-            .setContentText("Open Whaleshark to see the code.")
+            .setContentTitle("Signing in")
+            .setContentText("Open Whaleshark to finish it.")
             .setContentIntent(
                 context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
                     PendingIntent.getActivity(context, 0, it, FLAGS)

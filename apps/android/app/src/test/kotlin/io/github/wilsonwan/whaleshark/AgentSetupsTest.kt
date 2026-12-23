@@ -17,6 +17,7 @@ internal fun setupAgents(
     command: String? = "fixture install",
     sign: Boolean = true,
     unattended: Boolean = false,
+    steps: Boolean = false,
 ) = buildJsonObject {
     putJsonArray("agents") {
         addJsonObject {
@@ -39,6 +40,24 @@ internal fun setupAgents(
                         )
                         put("docs", JsonNull)
                         put("provider", provider)
+                        if (steps) put("steps", true)
+                        if (steps && provider) {
+                            putJsonObject("providerMethods") {
+                                put("canAdd", false)
+                                put("apiKeyCommand", "fixture key <provider>")
+                            }
+                            putJsonArray("commonProviders") {
+                                addJsonObject {
+                                    put("id", "acme")
+                                    put("name", "Acme")
+                                }
+                                addJsonObject {
+                                    put("id", "keys")
+                                    put("name", "Only keys")
+                                    put("apiKey", true)
+                                }
+                            }
+                        }
                     }
                 else put("signIn", JsonNull)
             }
@@ -91,6 +110,31 @@ internal suspend fun FakeMachine.output(
         )
     )
 
+internal suspend fun FakeMachine.step(
+    step: Int,
+    n: Int = 1,
+    fields: JsonObjectBuilder.() -> Unit = {},
+) =
+    emit(
+        Event(
+            "agents.setupStep",
+            buildJsonObject {
+                put("run", setupId(n))
+                put("step", step)
+                fields()
+            },
+        )
+    )
+
+internal fun JsonObjectBuilder.line(question: String, secret: Boolean, optional: Boolean = false) {
+    putJsonObject("ask") {
+        put("kind", "line")
+        put("question", question)
+        put("secret", secret)
+        if (optional) put("optional", true)
+    }
+}
+
 class AgentSetupsTest {
     private lateinit var worker: ComposerRulesTest.PausableWorker
     private lateinit var fake: FakeMachine
@@ -124,6 +168,34 @@ class AgentSetupsTest {
         fake.setupStart = setupRun(action = action)
         store.review(connection, agent, action)
         store.start(target, provider) { true }
+    }
+
+    @Test
+    fun aSignInKeepsTheConnectionOpenUntilItEnds() = runTest {
+        prepare()
+        var held = 0
+        store.keepOpen = {
+            held++
+            { held-- }
+        }
+        start()
+        testScheduler.runCurrent()
+        assertEquals(1, held)
+        fake.setupChange(setupRun(state = "failed"))
+        testScheduler.runCurrent()
+        assertEquals(0, held)
+        start()
+        testScheduler.runCurrent()
+        fake.setupStart = setupRun(2)
+        store.leave()
+        assertEquals(0, held)
+        store.review(connection, agent, SIGN_IN)
+        store.start(target, "") { true }
+        testScheduler.runCurrent()
+        assertEquals(1, held)
+        fake.restart()
+        testScheduler.runCurrent()
+        assertEquals(0, held)
     }
 
     @Test

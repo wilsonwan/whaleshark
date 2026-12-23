@@ -8,8 +8,8 @@ import io.github.wilsonwan.whaleshark.connection.MachineConnection
 import io.github.wilsonwan.whaleshark.connection.MachineConnections
 
 /**
- * Runs while a sign-in to GitHub waits for its code to be used in a browser. Android otherwise
- * freezes a hidden app and closes its connections.
+ * Runs while a sign-in waits for what the person does in a browser. Android otherwise freezes a
+ * hidden app and closes its connections.
  */
 class SignInService : Service() {
     override fun onBind(intent: Intent?) = null

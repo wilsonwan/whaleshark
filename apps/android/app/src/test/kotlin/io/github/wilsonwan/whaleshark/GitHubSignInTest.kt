@@ -406,7 +406,7 @@ class GitHubSignInScreenTest : ShellFixture() {
         service.startCommand(0, 1)
         val shown = shadowOf(service.get()).lastForegroundNotification
         assertEquals("background", shown.channelId)
-        assertEquals("Signing in to GitHub", shown.extras.getCharSequence("android.title"))
+        assertEquals("Signing in", shown.extras.getCharSequence("android.title"))
         first()
         assertNull(shadowOf(app).nextStoppedService)
         second()

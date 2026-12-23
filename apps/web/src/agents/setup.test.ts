@@ -1,7 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import { noCapabilities, type Agent } from "../sessions";
 import { sampleSetup } from "./mock";
-import { append, offers, preview, validLine } from "./setup";
+import { append, explanation, offers, preview, validLine } from "./setup";
 
 const agent: Agent = {
   id: "new-agent",
@@ -33,6 +33,15 @@ test.each([
     expect(actions.install ?? null).toEqual(canInstall ? (setup?.install ?? null) : null);
     expect(actions.signIn ?? null).toEqual(canLogin ? (setup?.signIn ?? null) : null);
   }
+});
+
+test("a signed-out agent explains itself only where no sign-in is offered", () => {
+  const said = { ...agent, message: "You are not signed in." };
+  const withSignIn = { ...said, setup: { install, signIn } };
+  expect(explanation({ ...withSignIn, state: "signed-out" })).toBeNull();
+  expect(explanation({ ...said, state: "signed-out" })).toBe(said.message);
+  for (const state of ["ready", "outdated", "unknown"] as const)
+    expect(explanation({ ...withSignIn, state })).toBe(said.message);
 });
 
 test("only safe providers are substituted, and only when requested", () => {

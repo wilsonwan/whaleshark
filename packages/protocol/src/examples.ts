@@ -1543,7 +1543,10 @@ const agentsList = {
               command: "opencode auth login <provider>",
               docs: "https://opencode.ai/docs",
               provider: true,
-              commonProviders: [{ id: "anthropic", name: "Anthropic" }],
+              commonProviders: [
+                { id: "anthropic", name: "Anthropic" },
+                { id: "google", name: "Google Gemini", apiKey: true },
+              ],
               steps: true,
             },
           },

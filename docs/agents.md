@@ -28,6 +28,9 @@ A sign-in shows only what you have to do: open a page, **Copy** a code that the 
 a code or key that you got, or choose from a few buttons. It closes when the agent is ready. If the
 agent asks something that Whaleshark does not know, open **Show details** and answer it there.
 
+On the phone, the sign-in goes on while you are in the browser. Come back to Whaleshark when you are
+done there.
+
 Pi and OpenCode can use several companies. They first ask which provider you use.
 
 A sign-in page of OpenAI for OpenCode ends at an address that starts with `http://127.0.0.1`. If the
