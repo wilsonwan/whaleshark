@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.computers.JoinResult
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.HostKey
 import io.github.wilsonwan.whaleshark.connection.PhoneKey
@@ -15,6 +16,8 @@ import io.github.wilsonwan.whaleshark.protocol.ListedKey
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -292,6 +295,27 @@ class YourOtherComputersTest : ShellFixture() {
         assertEquals(app.offered, pinOf("Kiln"))
         assertEquals(emptyList<Any>(), fake.sent("access.ask"))
         tag("connections").assertIsDisplayed()
+    }
+
+    @Test
+    fun aRemovedComputerConnectsAsSoonAsItLeftTheList() = runTest {
+        val kiln = listed(KILN, "Kiln")
+        open(kiln)
+        app.scope.launch { shell.takeIn(kiln, mapOf(kilnAddress to app.offered)) }
+        awaitSaved("Kiln")
+        val entry = shell.machines.value!!.single { it.name == "Kiln" }.entry
+        val joined =
+            app.scope.async {
+                shell.machines.first { "Kiln" !in saved() }
+                PhoneEntrance(shell).join(kiln, letIn = false)
+            }
+        app.scope.launch { shell.edit(entry, null, emptyMap()) }
+        compose.waitUntil(10000) {
+            flush()
+            joined.isCompleted
+        }
+        assertEquals(JoinResult.Joined::class, joined.await()::class)
+        assertEquals(listOf("Kiln", "Lathe"), saved())
     }
 
     @Test
