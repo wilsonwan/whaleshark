@@ -33,6 +33,7 @@ import type { Directory } from "./directory.ts";
 import { Favorites } from "./favorites.ts";
 import { createReadAloudHandlers, type ReadAloudHandlerOptions } from "./read-aloud/handlers.ts";
 import { Files } from "./files-methods.ts";
+import { openCloudKeys } from "./cloud-keys.ts";
 import { Clones } from "./clone.ts";
 import { Folders, type FolderReader } from "./folders.ts";
 import { createProject } from "./new-folder.ts";
@@ -837,8 +838,9 @@ function serverHandlers(
   });
   parts.machine.follow(() => others.shownChanged());
   parts.onStop(async () => others.stop());
+  const keys = openCloudKeys(parts.dataDir, parts.log);
   const dictation = createDictationHandlers(
-    { ...parts, saved },
+    { ...parts, saved, keys: keys.dictation },
     { clock: sessionClock, ...options.dictation },
   );
   dictation.useSessions(sessions);
@@ -876,7 +878,10 @@ function serverHandlers(
     "titleApi.setKey": (params) => titleApi.setKey(params),
     "titleApi.removeKey": () => titleApi.removeKey(),
     "titleApi.check": (params) => titleApi.check(params),
-    ...createReadAloudHandlers(parts, { clock: sessionClock, ...options.readAloud }),
+    ...createReadAloudHandlers(
+      { ...parts, keys: keys.readAloud },
+      { clock: sessionClock, ...options.readAloud },
+    ),
     ...createTerminalHandlers(terminals),
     connected: (peer) => {
       phones.greeted(peer);

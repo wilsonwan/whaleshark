@@ -215,6 +215,15 @@ const readAloudStates = [
       customAddress: "https://speech.example/v1",
       services: [
         {
+          id: "groq",
+          keySet: true,
+          keySharing: "lent",
+          consented: true,
+          hasModels: true,
+          model: "canopylabs/orpheus-v1-english",
+          voice: "hannah",
+        },
+        {
           id: "elevenlabs",
           keySet: true,
           consented: true,
@@ -3667,7 +3676,13 @@ const dictationStates = [
       providers: [
         { id: "openai", keySet: false, consented: false, model: "gpt-transcribe" },
         { id: "xai", keySet: false, consented: false, model: "grok-voice-transcribe-2.0" },
-        { id: "groq", keySet: false, consented: false, model: "whisper-large-v3-turbo" },
+        {
+          id: "groq",
+          keySet: true,
+          keySharing: "borrowed",
+          consented: false,
+          model: "whisper-large-v3-turbo",
+        },
         { id: "openrouter", keySet: false, consented: false, model: "openai/whisper-large-v3" },
         { id: "custom", keySet: true, consented: true, model: "speech" },
       ],

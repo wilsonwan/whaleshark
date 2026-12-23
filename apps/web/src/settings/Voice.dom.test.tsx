@@ -7,7 +7,7 @@ import {
   ticksPerDownload,
   type MockDictationSource,
 } from "../dictation/mock-source";
-import type { UnavailableReason, DictationSource } from "../dictation/source";
+import type { DictationSource, MachineDictation, UnavailableReason } from "../dictation/source";
 import { createWorkspace } from "../machines/workspace";
 import { deferred, done } from "../test/agents";
 import { failed, type Outcome } from "../sessions";
@@ -654,6 +654,45 @@ describe("Cloud transcription", () => {
     expect(screen.getByText(/^No key yet\./)).toBeTruthy();
     expect(screen.getByText("Allowed")).toBeTruthy();
     expect(setKey).toHaveBeenCalledTimes(2);
+  });
+
+  test.each([
+    ["borrowed", "Uses the key from read aloud", null],
+    [
+      "lent",
+      "Key saved on this server. Read aloud uses it too.",
+      "Read aloud uses this key too. Without it, neither can use Groq on this server.",
+    ],
+    ["separate", "Key saved on this server", "The key from read aloud is used from then on."],
+  ] as const)("a %s key says what read aloud has to do with it", async (...row) => {
+    const [keySharing, line, warning] = row;
+    const source = mock();
+    const { state } = source.state() as { state: MachineDictation };
+    source.update({
+      cloud: {
+        ...state.cloud!,
+        providers: state.cloud!.providers.map((entry) =>
+          entry.id === "groq" ? { ...entry, keySet: true, keySharing } : entry,
+        ),
+      },
+    });
+    const user = await open(source);
+    await view(user, "Groq");
+    expect(screen.getByText(line)).toBeTruthy();
+    expect(screen.getByText("Not allowed")).toBeTruthy();
+    if (warning) {
+      await user.click(button("Remove key"));
+      const asked = await dialog("Remove the Groq key from this server?");
+      expect(within(asked).getByText(warning)).toBeTruthy();
+    } else {
+      expect(screen.queryByRole("button", { name: "Remove key" })).toBeNull();
+      await user.click(button("Add separate key"));
+      await dialog("Add the Groq key");
+      fireEvent.change(input("API key"), { target: { value: "example" } });
+      await user.click(button("Save"));
+      await dialog("Send dictation to Groq?");
+      expect(screen.getByText("Key saved on this server")).toBeTruthy();
+    }
   });
 
   test("model saves on blur, keeps refused text and sends only this provider", async () => {

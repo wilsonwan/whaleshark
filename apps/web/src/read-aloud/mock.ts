@@ -17,7 +17,9 @@ const service = (
   hasModels = true,
 ) => ({ id, keySet: false, consented: false, hasModels, model, voice });
 
-const sampleCloud: ReadAloudCloud = {
+type ServiceState = ReadAloudCloud["services"][number];
+
+export const sampleCloud: ReadAloudCloud = {
   customAddress: null,
   services: [
     service("xai", null, "eve", false),
@@ -67,7 +69,6 @@ const sampleState: ReadAloudState = {
     { id: "am_michael", name: "Michael", language: "American English" },
   ],
   engine: { state: "stopped" },
-  cloud: sampleCloud,
 };
 
 /** Silence as base64 PCM, in whole groups of three samples, which are six bytes. */
@@ -78,8 +79,8 @@ function silence(characters: number, speed: number): string {
 }
 
 /** A voice that says nothing, at the pace of speech, for sample data and tests. */
-export function createMockReadAloud(): ReadAloudSource {
-  let state = sampleState;
+export function createMockReadAloud(initial = sampleCloud): ReadAloudSource {
+  let state: ReadAloudState = { ...sampleState, cloud: initial };
   let status: ReadAloudStatus = { status: "available", state };
   const listeners = new Set<() => void>();
   const readings = new Map<
@@ -93,8 +94,8 @@ export function createMockReadAloud(): ReadAloudSource {
     for (const listener of listeners) listener();
     return Promise.resolve(ok(undefined));
   };
-  const cloud = () => state.cloud ?? sampleCloud;
-  const change = (id: ReadAloudService, next: { keySet?: boolean; consented?: boolean }) =>
+  const cloud = () => state.cloud ?? initial;
+  const change = (id: ReadAloudService, next: Partial<ServiceState>) =>
     publish({
       cloud: {
         ...cloud(),
@@ -119,9 +120,8 @@ export function createMockReadAloud(): ReadAloudSource {
       if (customAddress !== cloud().customAddress) await change("custom", { consented: false });
       return publish({ cloud: { ...cloud(), customAddress } });
     },
-    setKey: ({ service }) => change(service, { keySet: true }),
-    useDictationKey: ({ service }) => change(service, { keySet: true }),
-    removeKey: ({ service }) => change(service, { keySet: false }),
+    setKey: ({ service }) => change(service, { keySet: true, keySharing: undefined }),
+    removeKey: ({ service }) => change(service, { keySet: false, keySharing: undefined }),
     consent: ({ service, given }) => change(service, { consented: given }),
     cloudModels: ({ service }) => Promise.resolve(ok({ models: sampleModels[service] ?? [] })),
     cloudVoices: ({ service }) => Promise.resolve(ok({ voices: sampleVoices[service] ?? [] })),

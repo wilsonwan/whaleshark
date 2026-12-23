@@ -43,7 +43,7 @@ function inFolder<T>(path: string, create: boolean, use: (folder: string, stats:
   }
 }
 
-type Service = CloudProvider | ReadAloudService;
+export type Service = CloudProvider | ReadAloudService;
 type KeySlot = Service | "title-api";
 /** What the keys are for, as messages say it. */
 type Purpose = "dictation" | "reading aloud" | "title API";

@@ -1,60 +1,66 @@
-import { cloudKeySchema } from "@whaleshark/protocol";
+import { cloudKeySchema, type KeySharing } from "@whaleshark/protocol";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
 import { SettingsRow } from "./SettingsGroup";
 
+/** What a service says of its key. */
+interface KeyState {
+  keySet: boolean;
+  keySharing?: KeySharing | undefined;
+}
+
+export const hasOwnKey = ({ keySet, keySharing }: KeyState) => keySet && keySharing !== "borrowed";
+
+const features = { dictation: "Dictation", readAloud: "Read aloud" };
+type Feature = keyof typeof features;
+
+function keyLine(name: string, machine: string, state: KeyState, other: Feature) {
+  if (!state.keySet) return `No key yet. Add a key to use ${name}.`;
+  if (state.keySharing === "borrowed") return `Uses the key from ${features[other].toLowerCase()}`;
+  const saved = `Key saved on ${machine}`;
+  return state.keySharing === "lent" ? `${saved}. ${features[other]} uses it too.` : saved;
+}
+
 export function KeyRow({
   name,
   machine,
-  keySet,
+  state,
+  other,
   pending,
   failure,
   onAdd,
   onRemove,
-  offered,
 }: {
   /** The service's. */
   name: string;
   machine: string;
-  keySet: boolean;
+  state: KeyState;
+  /** The feature that may share the key. */
+  other: Feature;
   pending: boolean;
   failure?: string | null | undefined;
   onAdd: (opener: HTMLElement) => void;
   onRemove: (opener: HTMLElement) => void;
-  /** A key that is there for something else, and can be used here too. */
-  offered?: { label: string; line: string; use: (opener: HTMLElement) => void } | undefined;
 }) {
+  const own = hasOwnKey(state);
   return (
     <SettingsRow
       name="Key"
-      description={
-        keySet
-          ? `Key saved on ${machine}`
-          : (offered?.line ?? `No key yet. Add a key to use ${name}.`)
-      }
+      description={keyLine(name, machine, state, other)}
       failure={failure ?? null}
       control={() => (
         <div className="flex gap-2">
-          {!keySet && offered && (
-            <Button
-              focusableWhenDisabled
-              disabled={pending}
-              onClick={(event) => offered.use(event.currentTarget)}
-            >
-              {offered.label}
-            </Button>
-          )}
           <Button
             focusableWhenDisabled
             disabled={pending}
-            aria-label={keySet ? "Replace key" : undefined}
+            aria-label={own ? "Replace key" : undefined}
             onClick={(event) => onAdd(event.currentTarget)}
           >
-            {keySet ? "Replace" : "Add key"}
+            {own ? "Replace" : state.keySet ? "Add separate key" : "Add key"}
           </Button>
-          {keySet && (
+          {own && (
             <Button
               focusableWhenDisabled
               disabled={pending}
@@ -116,7 +122,8 @@ export function CloudDialog({
   name,
   question,
   machine,
-  keySet,
+  state,
+  other,
   close,
   submit,
   opener,
@@ -128,7 +135,9 @@ export function CloudDialog({
   /** Asks for consent. */
   question: string;
   machine: string;
-  keySet: boolean;
+  state: KeyState;
+  /** The feature that may share the key. */
+  other: Feature;
   close: () => void;
   submit: (key?: string) => void;
   opener: HTMLElement | null;
@@ -150,7 +159,7 @@ export function CloudDialog({
   const title = consent
     ? question
     : setting
-      ? `${keySet ? "Replace" : "Add"} the ${name} key`
+      ? `${hasOwnKey(state) ? "Replace" : "Add"} the ${name} key`
       : `Remove the ${name} key from ${machine}?`;
   function confirm() {
     if (!setting) return submit();
@@ -208,6 +217,14 @@ export function CloudDialog({
             </p>
           )}
         </>
+      )}
+      {kind === "remove" && state.keySharing === "lent" && (
+        <p>
+          {features[other]} uses this key too. Without it, neither can use {name} on {machine}.
+        </p>
+      )}
+      {kind === "remove" && state.keySharing === "separate" && (
+        <p>The key from {features[other].toLowerCase()} is used from then on.</p>
       )}
       {consent && children}
     </Dialog>

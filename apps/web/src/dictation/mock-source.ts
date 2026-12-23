@@ -279,7 +279,7 @@ export function createMockDictationSource({
 
   function updateProvider(
     provider: CloudProvider,
-    change: { keySet: boolean } | { consented: boolean },
+    change: Partial<CloudSettings["providers"][number]>,
   ) {
     return act<void>(() => {
       const { cloud } = machine;
@@ -418,8 +418,8 @@ export function createMockDictationSource({
         } else publish();
         return ok(undefined);
       }),
-    setKey: ({ provider }) => updateProvider(provider, { keySet: true }),
-    removeKey: ({ provider }) => updateProvider(provider, { keySet: false }),
+    setKey: ({ provider }) => updateProvider(provider, { keySet: true, keySharing: undefined }),
+    removeKey: ({ provider }) => updateProvider(provider, { keySet: false, keySharing: undefined }),
     consent: ({ provider, address, given = true }) => {
       if (given && provider === "custom" && address !== machine.cloud?.customAddress)
         return Promise.resolve(

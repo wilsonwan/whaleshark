@@ -56,7 +56,6 @@ function fakeSource(options: { fail?: string } = {}) {
     deleteModel: () => Promise.resolve(ok(undefined)),
     configure: () => Promise.resolve(ok(undefined)),
     setKey: () => Promise.resolve(ok(undefined)),
-    useDictationKey: () => Promise.resolve(ok(undefined)),
     removeKey: () => Promise.resolve(ok(undefined)),
     consent: () => Promise.resolve(ok(undefined)),
     cloudModels: () => Promise.resolve(ok({ models: [] })),

@@ -363,6 +363,18 @@ private fun MachineDictation(machine: Machine, voice: VoiceSettings) {
         Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
             .testTag("dictates-${machine.entry.id}"),
     )
+    if (engines && provider != null && provider.keyBorrowed)
+        key(provider.id) {
+            BorrowedKey(name) { key ->
+                scope.launch {
+                    failure =
+                        (sessions.actions.dictation.setKey(connected, provider.id, key)
+                                as? SessionResult.Failure)
+                            ?.message
+                            ?.dictationMessage()
+                }
+            }
+        }
     if (engines && provider != null && !provider.usable())
         key(provider.id) {
             CloudSetup(provider, name, machine.name) { key ->
@@ -445,6 +457,31 @@ private fun Choice(
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
+    }
+}
+
+/** Says that the key is the one from reading aloud, and takes a separate one. */
+@Composable
+private fun BorrowedKey(name: String, save: (String) -> Unit) {
+    val key = remember { TextFieldState() }
+    var adding by remember { mutableStateOf(false) }
+    Column(
+        Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp),
+        Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            "Uses the key from read aloud.",
+            Modifier.testTag("borrowed-key"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        if (adding) {
+            PasswordField(key, "$name key", Modifier.testTag("separate-key"))
+            Action("Save key", "separate-key-save", enabled = key.text.isNotBlank()) {
+                save(key.text.toString().trim())
+                key.clearText()
+            }
+        } else Action("Add separate key", "separate-key-add") { adding = true }
     }
 }
 

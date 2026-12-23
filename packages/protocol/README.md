@@ -1977,7 +1977,7 @@ The dictation state has these fields:
 - `using`: `gpu` or `cpu`, the device the loaded model runs on, or `null`.
 - `gpu`: its `state` is `available`; `none` when the library reports no GPU; or `failed` with the remembered `message`, when a GPU failure is remembered and the CPU is used instead.
 - `dictating`: true while a dictation runs on the machine, whichever connection began it. It is sent to every subscriber.
-- `cloud` is absent on older servers. It holds `provider`, `cloudFallback`, `customAddress`, the detector's download state in `voiceDetection`, and a `providers` array. Each entry gives `id`, `model`, `keySet` and `consented`. The custom model is `null` until set.
+- `cloud` is absent on older servers. It holds `provider`, `cloudFallback`, `customAddress`, the detector's download state in `voiceDetection`, and a `providers` array. Each entry gives `id`, `model`, `keySet`, `consented` and, where a key is shared, `keySharing`; see [Shared keys](#shared-keys). The custom model is `null` until set.
 
 ### Cloud dictation
 
@@ -1986,6 +1986,14 @@ The dictation state has these fields:
 Before granting consent, tell the person that audio and the word list go to that provider. Include the current `address` when granting custom consent. Changing the address clears that consent. Send `given: false` to withdraw consent and cancel a running dictation with that provider. The key travels to the server once. Only `keySet` comes back.
 
 Without consent or a key, `dictation.begin` fails with `cloud_consent_needed` or `cloud_key_missing`. Otherwise it returns `cloud.<provider>` as the model and `false` for `liveText`. The machine detects speech and sends each piece once in order. If a request fails and fallback is on, the downloaded local model transcribes that piece and the rest of the recording. The originating connection receives one `dictation.notice` with `dictation` and `text`. Without an available fallback the recording ends with `failed`.
+
+### Shared keys
+
+Dictation and [reading aloud](#read-aloud) share the keys of `xai`, `groq` and `openrouter`. One that has no key of its own for a company uses the other's. The server looks the key up for each request and keeps no copy. Consent stays separate. `openai`, `elevenlabs` and `custom` never share.
+
+`keySet` is true when there is a key to use, also a shared one. `keySharing` says whose it is: `borrowed`, this one has none and uses the other's; `lent`, the other has none and uses this one's; `separate`, each has its own. It is absent without a key, for a service that never shares, and on an older server.
+
+`dictation.setKey` and `readAloud.setKey` keep a separate key. When it is the same as the other's, it is kept once, where it was typed last. `dictation.removeKey` and `readAloud.removeKey` remove the own key and fail with `conflict` when the key is borrowed. `readAloud.useDictationKey` is for older apps: it gives up the own key for dictation's, and fails with `not_found` when dictation has none of its own.
 
 ### Dictating
 
