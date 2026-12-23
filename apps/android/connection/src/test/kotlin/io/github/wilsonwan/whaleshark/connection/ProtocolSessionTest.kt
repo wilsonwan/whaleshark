@@ -40,6 +40,7 @@ class ProtocolSessionTest {
                     "dictation",
                     "dictation-engines",
                     "favorites",
+                    "grown-items",
                     "phones",
                     "phone-names",
                     "project-icons",

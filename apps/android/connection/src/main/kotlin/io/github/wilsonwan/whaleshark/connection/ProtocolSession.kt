@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.protocol.ConnectionEnd
 import io.github.wilsonwan.whaleshark.protocol.ConnectionState
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.GROWN_ITEMS
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
 import io.github.wilsonwan.whaleshark.protocol.PageRead
@@ -72,6 +73,7 @@ internal class ProtocolSession(
                 "dictation",
                 "dictation-engines",
                 "favorites",
+                GROWN_ITEMS,
                 Phones.FEATURE,
                 Phones.NAMES,
                 "project-icons",

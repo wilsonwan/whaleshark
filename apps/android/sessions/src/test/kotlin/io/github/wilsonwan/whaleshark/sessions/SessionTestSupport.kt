@@ -34,8 +34,9 @@ internal fun FakeMachine.summary(id: String = "s") = checkNotNull(session(id).re
 internal fun TestScope.testActions(
     link: MachineLink,
     scope: CoroutineScope = backgroundScope,
+    log: (String) -> Unit = {},
     random: () -> Double = Math::random,
-) = SessionActions(link, { "Demo" }, scope, StandardTestDispatcher(testScheduler), random)
+) = SessionActions(link, { "Demo" }, scope, StandardTestDispatcher(testScheduler), random, log)
 
 internal fun TestScope.settle() = testScheduler.runCurrent()
 

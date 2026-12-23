@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.runtime.*
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.machines.androidLog
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.MachineLink
 import io.github.wilsonwan.whaleshark.sessions.SessionActions
@@ -37,7 +38,7 @@ internal class MachineSessions(
     var name by mutableStateOf(name)
 
     internal val scope = parent + SupervisorJob(parent.coroutineContext.job)
-    val actions = SessionActions(link, { this.name }, scope, worker)
+    val actions = SessionActions(link, { this.name }, scope, worker, log = androidLog::line)
     val dictation = ComposerDictation(this)
     var microphone: io.github.wilsonwan.whaleshark.dictation.Microphone? = null
 
