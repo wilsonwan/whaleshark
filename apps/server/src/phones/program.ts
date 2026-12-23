@@ -49,7 +49,11 @@ function word(path: string): string {
 }
 
 /** Throws a RangeError for a path that the line cannot hold. */
-export function pairCommand({ node, entry, dataDir }: PhoneProgram, id: string): string {
+function keyCommand(name: string, { node, entry, dataDir }: PhoneProgram, id: string): string {
   const option = dataDir === undefined ? "" : ` --data-dir ${word(dataDir)}`;
-  return `sh -c 'exec ${word(node)} ${word(entry)} pair ${id}${option}'`;
+  return `sh -c 'exec ${word(node)} ${word(entry)} ${name} ${id}${option}'`;
 }
+
+export const pairCommand = (program: PhoneProgram, id: string) => keyCommand("pair", program, id);
+export const hubTakeCommand = (program: PhoneProgram, id: string) =>
+  keyCommand("hub-take", program, id);

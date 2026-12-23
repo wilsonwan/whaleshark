@@ -4,15 +4,20 @@ const keyType = "ssh-ed25519";
 export const publicKeyBytes = 32;
 
 export interface OwnLine {
-  kind: "pair" | "phone";
+  kind: "pair" | "phone" | "hub";
   id: string;
   /** The key as `authorized_keys` holds it. */
   key: string;
+  /** What the key of a computer that joined this hub runs. */
+  command?: string;
 }
 
 const key = "(AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43})";
 const pairLine = new RegExp(
   `^restrict,expiry-time="\\d{14}Z?",command="([^"]*)" ${keyType} ${key} whaleshark-pair-([0-9a-f]{12})-([0-9a-f]{32})$`,
+);
+const hubLine = new RegExp(
+  `^restrict,command="([^"]*)" ${keyType} ${key} whaleshark-hub-([0-9a-f]{12})-([0-9a-f]{32})$`,
 );
 const phoneLine = new RegExp(`^restrict,.* ${keyType} ${key} whaleshark-phone-([0-9a-f]{32})$`);
 
@@ -72,9 +77,22 @@ export function pairLineText(input: {
   return line;
 }
 
+/** The key of a computer that joined this hub: it can run `command` and nothing else. */
+export function hubLineText(input: {
+  id: string;
+  instance: string;
+  publicKey: Uint8Array;
+  command: string;
+}): string {
+  const { id, instance, publicKey, command } = input;
+  const line = `restrict,command="${command}" ${keyType} ${encodedKey(publicKey)} whaleshark-hub-${instance}-${id}`;
+  if (!parseOwnLine(line, instance)) throw new Error("The line for authorized_keys is not valid");
+  return line;
+}
+
 /**
  * The line when Whaleshark wrote it and nobody changed it since. A phone belongs to the user, and
- * a one-time key to the server `instance` that made it.
+ * a one-time key or a computer that joined to the server `instance` that wrote it.
  */
 export function parseOwnLine(line: string, instance: string): OwnLine | undefined {
   const phone = phoneLine.exec(line);
@@ -82,6 +100,13 @@ export function parseOwnLine(line: string, instance: string): OwnLine | undefine
     const [, encoded, id] = phone;
     return line === phoneText(id!, encoded!)
       ? { kind: "phone", id: id!, key: encoded! }
+      : undefined;
+  }
+  const hub = hubLine.exec(line);
+  if (hub) {
+    const [, command, encoded, owner, id] = hub;
+    return owner === instance && command!.includes(` hub-take ${id}`)
+      ? { kind: "hub", id: id!, key: encoded!, command: command! }
       : undefined;
   }
   const [, command, encoded, owner, id] = pairLine.exec(line) ?? [];

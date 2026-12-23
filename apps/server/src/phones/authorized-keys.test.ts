@@ -21,7 +21,14 @@ import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { temporaryFolder } from "../test-support.ts";
 import { AuthorizedKeys, KeysFileError, maxKeysFileBytes } from "./authorized-keys.ts";
 import cases from "./authorized-keys-cases.json" with { type: "json" };
-import { encodedKey, instanceOf, pairLineText, parseOwnLine, phoneLineText } from "./key-lines.ts";
+import {
+  encodedKey,
+  hubLineText,
+  instanceOf,
+  pairLineText,
+  parseOwnLine,
+  phoneLineText,
+} from "./key-lines.ts";
 
 const instance = instanceOf("/data");
 const { phone } = cases;
@@ -288,6 +295,31 @@ test("a partial file of a server that ended is removed, and nothing else", () =>
     ".authorized_keys.whaleshark-ffffffffffff-00ff",
     "authorized_keys",
   ]);
+});
+
+test("the line of a computer on the hub belongs to the server that wrote it, and only unchanged", () => {
+  const id = "b".repeat(32);
+  const command = `sh -c 'exec /n /m hub-take ${id}'`;
+  const line = hubLineText({ id, instance, publicKey: Buffer.alloc(32, 7), command });
+  const key = encodedKey(Buffer.alloc(32, 7));
+  expect(line).toBe(
+    `restrict,command="${command}" ssh-ed25519 ${key} whaleshark-hub-${instance}-${id}`,
+  );
+  expect(parseOwnLine(line, instance)).toEqual({ kind: "hub", id, key, command });
+  for (const other of [
+    ` ${line}`,
+    `${line} `,
+    `# ${line}`,
+    line.replace("restrict,", ""),
+    line.replace("restrict,", "restrict,pty,"),
+    line.replace(`hub-take ${id}`, `hub-take ${"c".repeat(32)}`),
+  ])
+    expect(parseOwnLine(other, instance)).toBeUndefined();
+  expect(parseOwnLine(line, instanceOf("/other"))).toBeUndefined();
+
+  place(`# mine\n${line}\n${pair("a")}\n${phone.line}\n`);
+  keys().change({ remove: ({ kind }) => kind === "hub" });
+  expect(text()).toBe(`# mine\n${pair("a")}\n${phone.line}\n`);
 });
 
 test("a line is never built from a key of another size", () => {

@@ -258,6 +258,9 @@ export const savedSettings = {
   ),
   "readAloud.skipCode": everywhere(yesNo(true)),
 
+  /** The computer that collects the notices of the others, by the id of its server. */
+  "hub.computer": everywhere(computer(null)),
+
   "notify.on": onDevice(yesNo(true)),
   "notify.approval": onDevice(oneOf(alerts, "sound")),
   "notify.question": onDevice(oneOf(alerts, "sound")),

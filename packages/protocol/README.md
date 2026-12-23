@@ -152,7 +152,7 @@ The server also treats any message of a known type other than `hello` before the
 - Each side sends its preamble and hello as soon as the connection is open, without waiting for the other's.
 - The protocol major version is `protocolMajor` in `src/version.ts`, starting at 1. There is no minor version.
 - Two peers can talk when their major versions are equal. Nothing else is compared. When they differ, the side that sees it sends `bye` with `incompatible` and closes. The peer has still received this side's hello, so it knows the other version and can offer an update.
-- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts. One that announces `project-icons` answers [`projects.icon`](#a-projects-icon). With `automation-notifications`, it also notifies about failed automation runs, see [Automation notifications](#automation-notifications). One that announces `git-folders` finds repositories, see [Git folders](#git-folders). `favorites` says that the server keeps the starred models, see [Favorite models](#favorite-models). One that announces `read-aloud` reads text aloud, see [Read aloud](#read-aloud). One that announces `session-links` links several pull requests and issues to a session, see [Session links](#session-links). One that announces `phones` lets phones in with a code, see [Phones](#phones). With `phone-names`, a phone tells it its name, see [Phones](#phones). With `audio-attachments`, a client can send [recordings](#recordings). One that announces `saved-settings` keeps a copy of the settings that follow a person, see [Keeping settings the same](#keeping-settings-the-same). A client that announces `grown-items` takes [grown items](#grown-items). One that announces `timeline-edits` gives [only the edits](#fetching-only-the-edits) of a timeline. A server that announces `github-sign-in` signs in to GitHub, see [Sign in to GitHub](#sign-in-to-github). A server that announces `new-folder` makes folders for new projects, see [Making a new folder](#making-a-new-folder). One that announces `github-repositories` lists the repositories of the signed-in GitHub account and chooses where a clone goes, see [Repositories on GitHub](#repositories-on-github). One that announces `other-computers` describes its computer for the other devices and carries their requests for access, see [The person's computers](#the-persons-computers). A phone that announces `agent-fields` sends back the fields of `agentPreferences` that it does not know, and so the variables of each agent. When an Android app without it saves `agentPreferences`, the server keeps each agent's variables as they are.
+- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts. One that announces `project-icons` answers [`projects.icon`](#a-projects-icon). With `automation-notifications`, it also notifies about failed automation runs, see [Automation notifications](#automation-notifications). One that announces `git-folders` finds repositories, see [Git folders](#git-folders). `favorites` says that the server keeps the starred models, see [Favorite models](#favorite-models). One that announces `read-aloud` reads text aloud, see [Read aloud](#read-aloud). One that announces `session-links` links several pull requests and issues to a session, see [Session links](#session-links). One that announces `phones` lets phones in with a code, see [Phones](#phones). With `phone-names`, a phone tells it its name, see [Phones](#phones). With `audio-attachments`, a client can send [recordings](#recordings). One that announces `saved-settings` keeps a copy of the settings that follow a person, see [Keeping settings the same](#keeping-settings-the-same). A client that announces `grown-items` takes [grown items](#grown-items). One that announces `timeline-edits` gives [only the edits](#fetching-only-the-edits) of a timeline. A server that announces `github-sign-in` signs in to GitHub, see [Sign in to GitHub](#sign-in-to-github). A server that announces `new-folder` makes folders for new projects, see [Making a new folder](#making-a-new-folder). One that announces `github-repositories` lists the repositories of the signed-in GitHub account and chooses where a clone goes, see [Repositories on GitHub](#repositories-on-github). One that announces `other-computers` describes its computer for the other devices and carries their requests for access, see [The person's computers](#the-persons-computers). One that announces `hub` can collect the notices of the person's other computers, see [The hub](#the-hub). A phone that announces `agent-fields` sends back the fields of `agentPreferences` that it does not know, and so the variables of each agent. When an Android app without it saves `agentPreferences`, the server keeps each agent's variables as they are.
 
 ## Methods and events
 
@@ -227,6 +227,13 @@ The server also treats any message of a known type other than `hello` before the
 | `access.offer`            | `request` and `value`.                                                                            | An empty object. See [Asking for access](#asking-for-access).                                                                     |
 | `access.answer`           | `request`, `letIn`, `done` and `problems`.                                                        | An empty object. See [Asking for access](#asking-for-access).                                                                     |
 | `access.agree`            | `commitment` and `value`.                                                                         | `value`, the one that stands. See [Asking for access](#asking-for-access).                                                        |
+| `hub.subscribe`           | None.                                                                                             | The state: `hub`, `stays`, `closed`, `link`, `members`, `problem` and `removed`. See [The hub](#the-hub).                         |
+| `hub.key`                 | `hub`: a server's id.                                                                             | `key`: the public half of the computer's key. See [The hub](#the-hub).                                                            |
+| `hub.admit`               | `computer`, `name`, `key`, and `again`, optional.                                                 | `state`: `admitted` with `user` and `addresses`, `removed`, or `failed`. See [The hub](#the-hub).                                 |
+| `hub.join`                | `hub`, `user`, `addresses` and `hostKeys`.                                                        | An empty object. See [The hub](#the-hub).                                                                                         |
+| `hub.remove`              | `computer` and `name`.                                                                            | An empty object. See [The hub](#the-hub).                                                                                         |
+| `hub.take`                | `member`: a secret id. `notices`: at most 50.                                                     | `state`: `taken` or `gone`. See [The hub](#the-hub).                                                                              |
+| `hub.follow`              | `after`, optional: `epoch` and `seq`.                                                             | `epoch`, `seq` and `notices`. See [The hub](#the-hub).                                                                            |
 
 | Event                   | Data                                                                                                                                     |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
@@ -241,6 +248,9 @@ The server also treats any message of a known type other than `hello` before the
 | `access.changed`        | `requests`, the whole list as in `access.subscribe`.                                                                                     |
 | `access.offered`        | `request` and `value`: another device answers what this connection asked.                                                                |
 | `access.ended`          | `request`, `done`, `problems` and `letIn`, which is absent when nobody answered in time.                                                 |
+| `hub.changed`           | The state, as in `hub.subscribe`.                                                                                                        |
+| `hub.notices`           | `epoch` and `notices`, new ones as in `hub.follow`.                                                                                      |
+| `hub.gone`              | An empty object: the server is no longer the hub.                                                                                        |
 
 The client connection checks each event's `data` against the event table in `src/methods.ts`. A known event whose `data` fails its schema, such as one with a value from a newer server, is dropped and the connection stays: the client reports it through `onUnreadableEvent`, and a client that follows what the event changes reads it again. For `directory.changed`, the client subscribes to the directory again. An event of a name it does not know is ignored.
 
@@ -1011,6 +1021,44 @@ A device without access asks the devices that have it. The servers it is connect
 7. The asking device then asks its person whether the other device shows the same number. After a yes it trusts the host keys of the computers that it asked for and that were let in, and connects. After a no, or without an answer within five minutes, or when the connection that told the outcome ends, it trusts and connects to nothing. An outcome that comes before it showed a number counts for nothing.
 
 The asking device is bound to its key before it sees the other's value, and the other's value is fixed before it sees the opening. So one in the middle has one try at a number, by chance one in a million. An app takes part in at most 8 requests within five minutes. A request lives for five minutes and no longer than the connection that made it, and at most 4 wait at a server. Agents have no tool for any of this.
+
+## The hub
+
+The hub is one of the person's computers that collects the notices of the others, so that a phone hears of all of them over one connection. It is the normal server with one more role. The setting `hub.computer`, which [belongs everywhere](#keeping-settings-the-same), holds the id of its server, or `null`. Each server reads its own part from its own copy: it is the hub, it hands its notices to the hub, or it does nothing. A server that knows this announces the feature `hub`. One that does not keeps the setting as it came.
+
+### Joining
+
+An app that is connected to a computer and to the hub joins the two. It does so only for a hub that its person chose or confirmed on that app, because any server that keeps the settings could write another id there.
+
+1. `hub.key` asks the computer for the public half of its key for this hub. The private half stays in the data folder of that computer and is never sent.
+2. `hub.admit` gives that key to the hub. The hub adds a line for it to `~/.ssh/authorized_keys`, checks that its SSH server takes the key, and answers with its user and addresses. With `failed` it says why it could not, in words for a person.
+3. `hub.join` tells the computer how to reach the hub. `hostKeys` are only the keys that this app verified and pinned itself, never the ones on the list of computers, which are a claim. The computer then tries the way at once, and accepts no other key there.
+
+The app puts the address it uses itself first. A later `hub.join` puts its addresses before the ones that are known, of which at most 8 stay, and replaces the host keys.
+
+`hub.remove` makes the hub take nothing more from a computer, at once, also over a connection that is open. The hub remembers it, also while it is not the hub, and answers `removed` to `hub.admit` until a person adds the computer `again`. A person who deletes the line of a computer by hand removed it too.
+
+When the setting changes, each server cleans up by itself once it hears of it. A computer deletes its key, and the old hub its lines, computers and notices. `problem` says what the old hub could not remove.
+
+### Handing over
+
+The line of a computer lets its key run one program, `hub-take`, with the id of that line. It has no shell, forwarding or terminal. The program ignores the command it was asked for, reads one line `{"notices":[…]}` of at most 256 KiB, gives it to the server with `hub.take`, and prints one line: `WHALESHARK-HUB 1` and `taken`, `gone`, `not-running` or `invalid`. The hub knows the sender by the id from the line and by nothing in the message.
+
+A notice is a [notification](#session-notifications) with a `title`, a `project` and a `text`, each one line of visible text and each absent when there is none. An ended notice has the `id`, the `session` or `schedule`, and `ended`: that session or automation has nothing left to tell.
+
+- A computer connects when it has something, and once after it joined or started. When that fails it tries again after 5 seconds and then with growing pauses, at most 30 minutes.
+- It drops what it could not hand over within a day. A notice that was over before it left is never sent.
+- The hub keeps the last notice about each session or automation for a day, and of each computer at most 100 notices and 128 KiB. Past that the computer loses its oldest.
+- The hub leaves out a notice it cannot read and keeps the others.
+- At most 32 computers join a hub.
+
+### Following
+
+`hub.follow` gives what the hub keeps, in the order of `seq`, and sends each later notice as `hub.notices`. A phone that comes back gives the `epoch` and the last `seq` it has, and gets what is newer. The `epoch` changes when the server starts, and the phone then gets everything that is kept. So a phone tells notices apart by their `id`, which is the same in `notifications.sent` of the computer itself. A `needs-you` notice only says that there is a request. The phone connects to that computer to read and answer it.
+
+### What the hub can do
+
+Someone who controls the hub can read these notices, hold them back and invent some. They can do nothing on the other computers, because the hub has no key to them. A computer that joined can hand over notices as itself, and can read nothing on the hub.
 
 ## Favorite models
 

@@ -53,6 +53,7 @@ import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
 import { GitWriter, GitWriteSlots } from "./git-write.ts";
+import { Hub } from "./hub/index.ts";
 import { readServerId, type Machine } from "./machine.ts";
 import { createMcpHandlers } from "./mcp/handlers.ts";
 import { MethodError } from "./method-error.ts";
@@ -373,7 +374,24 @@ function serverHandlers(
   });
   const rawLog = new RawLog({ dataDir: parts.dataDir, uid: parts.uid, log: parts.log });
   const sessionClock = options.sessionClock ?? systemSessionClock;
-  const notifications = notificationHandlers(parts.directory, sessionClock, parts.log);
+  const hub = new Hub({
+    id: readServerId(parts.db),
+    db: parts.db,
+    dataDir: parts.dataDir,
+    uid: parts.uid,
+    directory: parts.directory,
+    saved,
+    clock: sessionClock,
+    log: parts.log,
+    shown: () => parts.machine.shown,
+    displayName: () => settings.values.displayName,
+    automationName: (id) => schedules.name(id),
+    account: options.phones,
+  });
+  parts.onStop(async () => hub.stop());
+  const notifications = notificationHandlers(parts.directory, sessionClock, parts.log, (notice) =>
+    hub.made(notice),
+  );
   const { sleepBlock } = options;
   const awake = sleepBlock && keepAwake(parts, sessionClock, settings, sleepBlock);
   const gitHubTool =
@@ -760,6 +778,7 @@ function serverHandlers(
   sessions.load();
   watches.load();
   sessions.useSchedules(schedules);
+  hub.start();
   const jobs = new TerminalJobs({
     db: parts.db,
     sessions,
@@ -885,6 +904,7 @@ function serverHandlers(
     ...mcp.handlers,
     ...phones.handlers,
     ...others.handlers,
+    ...hub.handlers,
     ...(phones.connected ? { phoneConnected: phones.connected } : {}),
     ...dictation.handlers,
     "titleApi.state": () => titleApi.state(),

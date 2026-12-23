@@ -1,0 +1,308 @@
+import { execFile } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import {
+  errorCode,
+  maxComputerAddresses,
+  type HubLink,
+  type HubNotice,
+  type Notification,
+  type ParsedParams,
+} from "@whaleshark/protocol";
+import type { Directory } from "../directory.ts";
+import { isSystemError, osReason } from "../exit.ts";
+import { MethodError } from "../method-error.ts";
+import { publicKeyOf } from "../phones/key-lines.ts";
+import type { SessionClock } from "../timeline.ts";
+import {
+  deliver as deliverOverSsh,
+  keyFile,
+  knownHosts,
+  knownHostsFile,
+  type Delivery,
+  type Way,
+} from "./courier.ts";
+import { stands, subjectOf, withWords } from "./notice.ts";
+import { Outbox } from "./outbox.ts";
+import { linkProblem } from "./problems.ts";
+
+/** Lets the title and the text of a session arrive before its notice leaves. */
+const gatherMs = 1000;
+const second = 1000;
+const minute = 60 * second;
+export const retryMs = [5, 15, 60, 5 * 60, 15 * 60, 30 * 60].map((seconds) => seconds * second);
+
+export interface MemberOptions {
+  db: DatabaseSync;
+  dataDir: string;
+  directory: Directory;
+  clock: SessionClock;
+  log: (line: string) => void;
+  /** Takes the notices of this computer while it is the hub itself. */
+  takeOwn: (notices: readonly HubNotice[]) => void;
+  automationName: (id: string) => string | undefined;
+  changed: () => void;
+  deliver?: typeof deliverOverSsh;
+}
+
+/** The part of a computer that hands its notices to the hub. */
+export class Member {
+  readonly #options: MemberOptions;
+  readonly #outbox: Outbox;
+  readonly #folder: string;
+  #hub: string | null = null;
+  #isHub = false;
+  #key: string | undefined;
+  #way: Way | undefined;
+  #making: Promise<string> | undefined;
+  #last: { delivery: Delivery; at: number } | undefined;
+  #timer: unknown;
+  #failures = 0;
+  /** Set while the hub has to be tried, also without a notice. */
+  #untested = false;
+  #running: AbortController | undefined;
+  #started = false;
+
+  constructor(options: MemberOptions) {
+    this.#options = options;
+    this.#folder = join(options.dataDir, "hub");
+    this.#outbox = new Outbox(options.db);
+    options.directory.observeSessions({
+      log: options.log,
+      changed: (_previous, { id }) => this.#check(subjectOf({ session: id })),
+      removed: (id) => this.#check(subjectOf({ session: id })),
+      scheduleChanged: (_previous, { id }) => this.#check(subjectOf({ schedule: id })),
+    });
+  }
+
+  /** `isHub`: the chosen hub is this computer. */
+  use(hub: string | null, isHub: boolean): void {
+    const row = this.#options.db.prepare("SELECT hub, key, way FROM hub_link").get();
+    this.#isHub = isHub;
+    if (row?.hub === hub) {
+      if (this.#hub === hub) return;
+      this.#hub = hub;
+      this.#key = row.key === null ? undefined : String(row.key);
+      this.#way = row.way === null ? undefined : (JSON.parse(String(row.way)) as Way);
+      this.#untested = this.#way !== undefined;
+      return;
+    }
+    this.#cancel();
+    this.#forget();
+    this.#hub = hub;
+    if (hub === null) this.#outbox.clear();
+    else {
+      this.#outbox.startOver();
+      this.#save();
+    }
+    if (this.#started) this.#soon();
+  }
+
+  /** Call it once the directory holds every session and automation. */
+  start(): void {
+    this.#started = true;
+    for (const subject of this.#outbox.standing.keys()) this.#check(subject);
+    this.#soon();
+  }
+
+  stop(): void {
+    this.#started = false;
+    this.#cancel();
+  }
+
+  get link(): HubLink | undefined {
+    if (this.#hub === null || this.#isHub) return undefined;
+    const link = { ...(this.#key && { key: this.#key }) };
+    if (!this.#last) return { ...link, state: "new" };
+    const { delivery, at } = this.#last;
+    if (delivery === "taken") return { ...link, state: "reached", at };
+    return {
+      ...link,
+      state: delivery === "gone" || delivery === "refused" ? "refused" : "failed",
+      at,
+      ...linkProblem(delivery, this.#way?.addresses ?? []),
+    };
+  }
+
+  made(notice: Notification): void {
+    if (this.#hub === null) return;
+    this.#outbox.add(notice, this.#options.clock.now());
+    this.#soon();
+  }
+
+  async key(hub: string): Promise<string> {
+    this.#checkHub(hub);
+    if (this.#key && this.#hasKeyFile()) return this.#key;
+    this.#making ??= this.#makeKey().finally(() => {
+      this.#making = undefined;
+    });
+    const key = await this.#making;
+    this.#checkHub(hub);
+    return key;
+  }
+
+  join({ hub, user, addresses, hostKeys }: ParsedParams<"hub.join">): void {
+    this.#checkHub(hub);
+    if (!this.#key)
+      throw new MethodError(errorCode.notAllowed, "This computer has no key for the hub yet.");
+    const all = [...addresses, ...(this.#way?.addresses ?? [])];
+    const named = new Map(all.map((one) => [`${one.address} ${one.port}`, one]));
+    this.#cancel();
+    this.#way = { user, hostKeys, addresses: [...named.values()].slice(0, maxComputerAddresses) };
+    writeFileSync(join(this.#folder, knownHostsFile), knownHosts(this.#way), { mode: 0o600 });
+    this.#save();
+    this.#failures = 0;
+    this.#untested = true;
+    this.#wait(0);
+  }
+
+  #checkHub(hub: string): void {
+    if (this.#hub !== hub || this.#isHub)
+      throw new MethodError(errorCode.notAllowed, "Another hub is chosen on this computer.");
+  }
+
+  #check(subject: string): void {
+    const notice = this.#started && this.#outbox.standing.get(subject);
+    if (!notice || stands(notice, this.#options.directory, this.#options.clock.now())) return;
+    this.#outbox.end(subject, this.#options.clock.now());
+    this.#soon();
+  }
+
+  /** Sends what waits in a moment, unless the last try failed just now. */
+  #soon(): void {
+    if (!this.#started || this.#running || !this.#hasWork()) return;
+    const since = this.#last ? this.#options.clock.now() - this.#last.at : Infinity;
+    if (this.#failures > 0 && since < minute) {
+      if (this.#timer === undefined) this.#wait(this.#pause());
+      return;
+    }
+    this.#wait(gatherMs);
+  }
+
+  #hasWork(): boolean {
+    if (this.#isHub) return this.#outbox.waits;
+    return this.#way !== undefined && (this.#untested || this.#outbox.waits);
+  }
+
+  #pause(): number {
+    return retryMs[Math.min(this.#failures, retryMs.length) - 1]!;
+  }
+
+  #wait(ms: number): void {
+    this.#options.clock.clearTimeout(this.#timer);
+    this.#timer = this.#options.clock.setTimeout(() => {
+      this.#timer = undefined;
+      this.#send().catch((error: unknown) =>
+        this.#options.log(`Could not hand notices to the hub: ${osReason(error)}`),
+      );
+    }, ms);
+  }
+
+  #cancel(): void {
+    this.#options.clock.clearTimeout(this.#timer);
+    this.#timer = undefined;
+    this.#running?.abort();
+    this.#running = undefined;
+  }
+
+  async #send(): Promise<void> {
+    if (this.#running || !this.#started || !this.#hasWork()) return;
+    const { clock, directory, log, takeOwn, automationName } = this.#options;
+    const waiting = this.#outbox.next(clock.now());
+    const notices = waiting.map(({ notice, ended }): HubNotice => {
+      const { id, session, schedule } = notice;
+      return ended
+        ? { id, session, schedule, ended: true }
+        : withWords(notice, directory, automationName);
+    });
+    if (this.#isHub) {
+      takeOwn(notices);
+      this.#outbox.taken(waiting);
+      this.#soon();
+      return;
+    }
+    const way = this.#way;
+    if (!way || (!notices.length && !this.#untested)) return;
+    const running = new AbortController();
+    this.#running = running;
+    const [before] = way.addresses;
+    let delivery: Delivery;
+    try {
+      const send = this.#options.deliver ?? deliverOverSsh;
+      delivery = await send(this.#folder, way, notices, running.signal);
+    } catch (error) {
+      if (running.signal.aborted) return;
+      log(`Could not hand notices to the hub: ${osReason(error)}`);
+      delivery = "failed";
+    }
+    if (running.signal.aborted) return;
+    this.#running = undefined;
+    if (this.#last?.delivery !== delivery) log(`Handing notices to the hub: ${delivery}`);
+    this.#last = { delivery, at: clock.now() };
+    if (way.addresses[0] !== before) this.#save();
+    if (delivery === "taken") {
+      this.#failures = 0;
+      this.#untested = false;
+      this.#outbox.taken(waiting);
+      this.#soon();
+    } else {
+      this.#failures++;
+      this.#untested = delivery !== "gone" && delivery !== "refused";
+      if (this.#hasWork()) this.#wait(this.#pause());
+    }
+    this.#options.changed();
+  }
+
+  #hasKeyFile(): boolean {
+    try {
+      return readFileSync(join(this.#folder, keyFile)).length > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  async #makeKey(): Promise<string> {
+    const hub = this.#hub;
+    this.#cancel();
+    rmSync(this.#folder, { recursive: true, force: true });
+    mkdirSync(this.#folder, { mode: 0o700 });
+    const args = ["-q", "-t", "ed25519", "-N", "", "-C", "whaleshark-hub", "-f", keyFile];
+    await new Promise<void>((resolve, reject) => {
+      execFile("ssh-keygen", args, { cwd: this.#folder, timeout: minute }, (error) => {
+        if (!error) resolve();
+        else if (isSystemError(error) && error.code === "ENOENT")
+          reject(new MethodError(errorCode.failed, linkProblem("no-program", []).message));
+        else reject(new MethodError(errorCode.failed, "This computer could not make a key."));
+      });
+    });
+    if (hub !== this.#hub) {
+      rmSync(this.#folder, { recursive: true, force: true });
+      throw new MethodError(errorCode.superseded, "Another hub was chosen.");
+    }
+    const [, encoded] = readFileSync(join(this.#folder, `${keyFile}.pub`), "utf8").split(" ");
+    const key = publicKeyOf(encoded!);
+    this.#key = key;
+    this.#way = undefined;
+    this.#last = undefined;
+    this.#save();
+    this.#options.changed();
+    return key;
+  }
+
+  #save(): void {
+    this.#options.db
+      .prepare("INSERT OR REPLACE INTO hub_link (only, hub, key, way) VALUES (1, ?, ?, ?)")
+      .run(this.#hub, this.#key ?? null, this.#way ? JSON.stringify(this.#way) : null);
+  }
+
+  #forget(): void {
+    this.#key = undefined;
+    this.#way = undefined;
+    this.#last = undefined;
+    this.#failures = 0;
+    this.#untested = false;
+    this.#options.db.exec("DELETE FROM hub_link");
+    rmSync(this.#folder, { recursive: true, force: true });
+  }
+}

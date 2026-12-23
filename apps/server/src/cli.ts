@@ -27,6 +27,8 @@ Commands:
                               app keeps its Linux system open with it.
   pair [--data-dir <path>] <id>
                               Ask to let a phone in. A one-time key runs it over SSH.
+  hub-take [--data-dir <path>] <id>
+                              Take the notices of a computer. Its key runs it over SSH.
   rollback [--dry-run] [--json]
                               Move the installed server back to the kept previous version,
                               restoring the database backup when the newer version migrated it.

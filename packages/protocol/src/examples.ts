@@ -459,6 +459,109 @@ const accessEnds = [
   { request: accessId, letIn: false, done: [], problems: [] },
   { request: accessId, done: [], problems: [] },
 ];
+const hubLink = { key: phonePublicKey, state: "reached", at: 1765450800000 };
+const hubStates = [
+  { hub: null, stays: "on", removed: [] },
+  { hub: kilnId, stays: "sleeps", link: { state: "new" }, removed: [] },
+  { hub: kilnId, link: hubLink, removed: [] },
+  {
+    hub: kilnId,
+    link: {
+      ...hubLink,
+      state: "failed",
+      message: "This computer cannot reach the hub at 192.168.1.20.",
+    },
+    removed: [],
+  },
+  {
+    hub: kilnId,
+    stays: "on",
+    closed: "Other computers cannot join a hub in the Linux of a Windows computer yet.",
+    members: [
+      {
+        computer: lampId,
+        name: "Lamp",
+        key: phonePublicKey,
+        addedAt: 1765450800000,
+        lastAt: 1765451100000,
+      },
+    ],
+    removed: [{ computer: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", name: "Old laptop" }],
+  },
+];
+const hubNotices = [
+  {
+    id: "3f1c2b7a-9d4e-4f60-8a15-6b2c7d8e9f01",
+    session: "7Qm1Zr0bT5yXv2Lk9Wd3Ha",
+    cause: "needs-you",
+    request: { id: "request-1", kind: "approval" },
+    at: 1765451100000,
+    title: "Fix the login page",
+    project: "shop",
+    text: "Wants to run pnpm test",
+  },
+  {
+    id: "5a2d3c8b-0e5f-4a71-9b26-7c3d8e9f0a12",
+    schedule: "AbCdEfGhIjKlMnOpQrStUv",
+    cause: "automation-failed",
+    request: null,
+    at: 1765451160000,
+    title: "Nightly checks",
+  },
+  { id: "3f1c2b7a-9d4e-4f60-8a15-6b2c7d8e9f01", session: "7Qm1Zr0bT5yXv2Lk9Wd3Ha", ended: true },
+];
+const hubKept = hubNotices.map((notice, index) => ({
+  seq: index + 1,
+  computer: lampId,
+  notice,
+}));
+const hubEpoch = "Zr0bT5yXv2Lk9Wd3Ha7Qm1";
+const hubExamples = {
+  "hub.subscribe": { params: [{}], result: hubStates },
+  "hub.key": { params: [{ hub: kilnId }], result: [{ key: phonePublicKey }] },
+  "hub.admit": {
+    params: [
+      { computer: lampId, name: "Lamp", key: phonePublicKey },
+      { computer: lampId, name: "Lamp", key: phonePublicKey, again: true },
+    ],
+    result: [
+      { state: "admitted", user: "sam", addresses: [{ address: "192.168.1.20", port: 22 }] },
+      { state: "removed" },
+      {
+        state: "failed",
+        message: "No SSH server is running on Kiln. Run this command there, then try again.",
+        command: "sudo systemctl enable --now ssh",
+      },
+    ],
+  },
+  "hub.join": {
+    params: [
+      {
+        hub: kilnId,
+        user: "sam",
+        addresses: [{ address: "192.168.1.20", port: 22 }],
+        hostKeys: kilnKeys,
+      },
+    ],
+    result: [{}],
+  },
+  "hub.remove": { params: [{ computer: lampId, name: "Lamp" }], result: [{}] },
+  "hub.take": {
+    params: [
+      { member: phoneId, notices: hubNotices },
+      { member: phoneId, notices: [] },
+    ],
+    result: [{ state: "taken" }, { state: "gone" }],
+  },
+  "hub.follow": {
+    params: [{}, { after: { epoch: hubEpoch, seq: 2 } }],
+    result: [
+      { epoch: hubEpoch, seq: 3, notices: hubKept },
+      { epoch: hubEpoch, seq: 3, notices: hubKept.slice(2) },
+    ],
+  },
+};
+const hubArrivals = [{ epoch: hubEpoch, notices: hubKept }];
 const phonePairings = [
   { state: "asked", name: "Pixel 11", number: "042917" },
   { state: "let-in", name: "Pixel 11" },
@@ -5269,6 +5372,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.entries({ ...computersExamples, ...accessExamples }).flatMap(
       ([name, examples], index) => requests(name as MethodName, 8700 + index * 10, examples.params),
     ),
+    ...Object.entries(hubExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 8900 + index * 10, examples.params),
+    ),
   ],
   reply: [
     ...replies(3400, announce.result),
@@ -5523,6 +5629,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.values({ ...computersExamples, ...accessExamples }).flatMap((examples, index) =>
       replies(8700 + index * 10, examples.result),
     ),
+    ...Object.values(hubExamples).flatMap((examples, index) =>
+      replies(8900 + index * 10, examples.result),
+    ),
     refusal(8441, "model_missing", "The voice model is not downloaded."),
     refusal(8442, "limit_reached", "Too many readings are open."),
     refusal(8302, "limit_reached", "There is no room for another favorite model."),
@@ -5541,6 +5650,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...computerDescriptions.map((data) => ({ type: "event", name: "computers.changed", data })),
     ...accessWaiting.map((data) => ({ type: "event", name: "access.changed", data })),
     ...accessEnds.map((data) => ({ type: "event", name: "access.ended", data })),
+    ...hubStates.map((data) => ({ type: "event", name: "hub.changed", data })),
+    ...hubArrivals.map((data) => ({ type: "event", name: "hub.notices", data })),
+    { type: "event", name: "hub.gone", data: {} },
     ...cloneStates.map((data) => ({ type: "event", name: "clones.changed", data })),
     ...dictationRevised.map((data) => ({ type: "event", name: "dictation.revised", data })),
     ...dictationText.map((data) => ({ type: "event", name: "dictation.text", data })),
@@ -6333,6 +6445,7 @@ export const methodExamples: Record<
   ...phoneExamples,
   ...computersExamples,
   ...accessExamples,
+  ...hubExamples,
   "mcp.add": {
     params: [...mcpExamples["mcp.add"].params, registration],
     result: [...mcpExamples["mcp.add"].result, registeredServer],
@@ -6480,6 +6593,9 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "access.changed": accessWaiting,
   "access.offered": [{ request: accessId, value: accessValue }],
   "access.ended": accessEnds,
+  "hub.changed": hubStates,
+  "hub.notices": hubArrivals,
+  "hub.gone": [{}],
   "clones.changed": cloneStates,
   "dictation.text": dictationText,
   "dictation.revised": dictationRevised,

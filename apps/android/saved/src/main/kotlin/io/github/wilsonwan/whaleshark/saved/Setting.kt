@@ -159,6 +159,7 @@ object SettingNames {
             "readAloud.modelComputer",
             "readAloud.cloudComputer",
             "readAloud.from",
+            "hub.computer",
         )
 
     /** The others that follow the person. */

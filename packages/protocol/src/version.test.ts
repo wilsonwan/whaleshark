@@ -94,6 +94,7 @@ describe("compatibility", () => {
       "other-computers",
       "git-folders",
       "github-repositories",
+      "hub",
     ]);
   });
 
