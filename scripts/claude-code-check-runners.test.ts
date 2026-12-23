@@ -44,7 +44,15 @@ vi.mock("../apps/server/src/pi-program.ts", async (importOriginal) => ({
 }));
 vi.mock("../apps/server/src/opencode-process.ts", () => ({
   startOpenCode: async () => ({
-    http: { get: fixture.get, close: () => {} },
+    http: {
+      get: fixture.get,
+      parse: (line: string) => JSON.parse(line) as unknown,
+      close: () => {},
+    },
+    events: new ReadableStream({
+      start: (stream) =>
+        stream.enqueue(new TextEncoder().encode('data: {"type":"plugin.updated"}\n\n')),
+    }),
     process: { close: async () => {} },
   }),
 }));

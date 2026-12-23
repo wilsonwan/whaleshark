@@ -1,6 +1,6 @@
 import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { afterEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { browserMicrophone, type Microphone } from "../dictation/microphone";
 import { createMockDictationSource } from "../dictation/mock-source";
 import { createWorkspace } from "../machines/workspace";
@@ -13,12 +13,16 @@ import { machinesConnected } from "../test/connections";
 import { project, session } from "../test/sessions";
 import { userItem } from "../test/timeline";
 import { setDraft } from "./drafts";
+import { hush, voice } from "../test/sound";
 import { restoreRealTimers } from "../test/timers";
 
 const field = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
 const bar = () => screen.getByRole("region", { name: "Dictation" });
 const idle = () => expect(screen.queryByRole("region", { name: "Dictation" })).toBeNull();
+const hearing = (name: string | RegExp = /^Listening with /) => screen.getByRole("img", { name });
+const writing = () => hearing(/^Writing the last words with /);
+const quiet = () => expect(screen.queryByRole("button", { name: /^Stop / })).toBeNull();
 const click = async (name: string) =>
   act(async () => {
     fireEvent.click(button(name));
@@ -35,7 +39,7 @@ const enter = async () =>
   });
 const escape = () => fireEvent.keyDown(field(), { key: "Escape" });
 const change = (text: string) => fireEvent.change(field(), { target: { value: text } });
-const live = () => screen.queryByRole("group", { name: "Live text" });
+const live = () => document.querySelector("[data-live-words]");
 const announced = () =>
   Array.from(document.querySelectorAll('[aria-live="polite"]'))
     .map((node) => node.textContent)
@@ -85,7 +89,7 @@ async function setup(
     release,
     finish,
     cancel,
-    chunk: (samples = new Int16Array(3200)) => chunk(samples),
+    chunk: (samples: Int16Array = new Int16Array(3200)) => chunk(samples),
     unplug: async () => act(async () => unplug()),
   };
 }
@@ -101,7 +105,7 @@ test("every shortcut mode starts and stops as set, a hold survives a machine ren
   const { source, start, release, finish, tick, send } = await setup([]);
   writeSavedSetting("dictation.shortcut", "hold");
   await click("Dictate");
-  expect(bar().textContent).toContain("Listening");
+  hearing();
   await act(async () => {
     fireEvent.keyDown(window, { key: "k", code: "KeyK", ctrlKey: true });
   });
@@ -110,7 +114,7 @@ test("every shortcut mode starts and stops as set, a hold survives a machine ren
     fireEvent.click(within(dialog).getByText("Dictate"));
   });
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(bar().textContent).toContain("Transcribing…");
+  writing();
   await tick();
   idle();
   vi.useFakeTimers();
@@ -185,7 +189,7 @@ test("the button toggles and each pause replaces the saved selection then advanc
   field().scrollTop = 17;
   await click("Dictate");
   expect(start.mock.calls[0]?.[0]).toBe("usb");
-  expect(button("Dictate").getAttribute("aria-pressed")).toBe("true");
+  expect(screen.queryByRole("button", { name: "Dictate" })).toBeNull();
   expect(field().readOnly).toBe(true);
   expect([field().selectionStart, field().selectionEnd]).toEqual([11, 14]);
   field().setSelectionRange(0, 0);
@@ -194,10 +198,10 @@ test("the button toggles and each pause replaces the saved selection then advanc
   expect(field().scrollTop).toBe(17);
   await tick();
   expect(field().value).toBe("/fix @file First,.next");
-  await click("Dictate");
+  await click("Stop dictation");
   expect(release).toHaveBeenCalledOnce();
   expect(field().readOnly).toBe(true);
-  expect(button("Dictate").getAttribute("aria-pressed")).toBe("false");
+  expect(button("Dictate").getAttribute("aria-disabled")).toBe("true");
   await tick();
   expect(field().value).toBe("/fix @file First, second.next");
   expect(field().readOnly).toBe(false);
@@ -216,7 +220,7 @@ test("insertion spaces itself from the text around the caret and survives Cancel
     field().setSelectionRange(at, at);
     await click("Dictate");
     await tick(2);
-    if (end === "Cancel") await click("Cancel");
+    if (end === "Cancel") await click("Cancel dictation");
     else await act(async () => escape());
     expect(cancel).toHaveBeenCalledTimes(index + 1);
     expect(field().value).toBe(expected);
@@ -231,20 +235,21 @@ test("only stable pieces are inserted and neither elapsed time nor live text is 
   vi.useFakeTimers();
   dictation.update({ model: "parakeet-unified-en", engine: { state: "starting" } });
   await click("Dictate");
-  expect(announced()).toContain("Loading Parakeet Unified English…");
+  expect(announced()).toContain("Loading the model");
   act(() => dictation.update({ engine: { state: "loading" } }));
-  expect(bar().textContent).toContain("Loading");
+  expect(screen.getByText("Loading the model…")).toBeTruthy();
   act(() => dictation.update({ engine: { state: "ready" } }));
   act(() => {
     vi.advanceTimersByTime(4100);
   });
-  expect(bar().textContent).toContain("Listening · Parakeet Unified English · test machine");
-  expect(bar().textContent).toContain("0:04");
+  hearing("Listening with Parakeet Unified English on test machine");
+  expect(screen.getByRole("timer").textContent).toBe("0:04");
+  idle();
   await tick();
   expect(live()?.textContent).toContain("Stable phrase");
-  expect(announced()).toContain("Listening");
+  expect(announced()).toContain("Dictation listens");
   expect(announced()).not.toMatch(/0:04|Stable/);
-  expect(field().value).toBe("");
+  expect(field().value).toBe("Stable phrase");
   act(() =>
     dictation.emit({
       name: "dictation.preview",
@@ -256,9 +261,10 @@ test("only stable pieces are inserted and neither elapsed time nor live text is 
   await tick();
   expect(live()).toBeNull();
   expect(field().value).toBe("Stable phrase");
-  await click("Stop");
-  expect(announced()).toContain("Transcribing…");
+  await click("Stop dictation");
+  expect(announced()).toContain("Dictation stopped listening and writes the last words");
   await tick();
+  expect(announced()).toContain("Dictation ended");
   idle();
 });
 
@@ -441,7 +447,7 @@ const elsewhere = (name: string, value: unknown) =>
     `whaleshark.setting.${name}`,
     JSON.stringify({ value, stamp: { at: Date.now(), count: 0, by: "aaaaaaaaaaaa-bbbbbbbb" } }),
   );
-const cancelDictation = () => act(async () => fireEvent.click(within(bar()).getByText("Cancel")));
+const cancelDictation = () => click("Cancel dictation");
 
 test("the first dictation after another device moved speech says once where it goes, with the setting", async () => {
   await cloudSetup();
@@ -450,7 +456,8 @@ test("the first dictation after another device moved speech says once where it g
   expect(bar().textContent).toMatch(/Speech now goes to Groq through .+, as chosen on another/);
   await cancelDictation();
   await click("Dictate");
-  expect(bar().textContent).not.toContain("Speech now goes");
+  hearing();
+  idle();
 });
 
 test("the line about where speech goes leads to the setting", async () => {
@@ -464,14 +471,16 @@ test("the line about where speech goes leads to the setting", async () => {
 test("where speech goes is not told when it was chosen on this device", async () => {
   await cloudSetup();
   await click("Dictate");
-  expect(bar().textContent).not.toContain("Speech now goes");
+  hearing();
+  idle();
 });
 
 test("a choice from another device that leaves speech where it goes is not told", async () => {
   await setup();
   elsewhere("dictation.with", "model");
   await click("Dictate");
-  expect(bar().textContent).not.toContain("Speech now goes");
+  hearing();
+  idle();
 });
 
 test("cloud skips the local download, uses the actual provider and sends once, a withdrawn consent drops delivery, and a missing key leads to settings", async () => {
@@ -488,12 +497,12 @@ test("cloud skips the local download, uses the actual provider and sends once, a
   change("Start end");
   field().setSelectionRange(5, 5);
   await click("Dictate");
-  expect(bar().textContent).toContain("Groq (cloud)");
+  hearing(/Groq \(cloud\)/);
   chunk();
   expect(audio).not.toHaveBeenCalled();
   await act(async () => wait.resolve());
   expect(audio).toHaveBeenCalledOnce();
-  expect(bar().textContent).toContain("xAI (cloud)");
+  hearing(/xAI \(cloud\)/);
   act(() =>
     dictation.emit({
       name: "dictation.preview",
@@ -547,8 +556,7 @@ test("fallback lasts for the recording and the notice lasts for five seconds", a
   await click("Dictate");
   const text = "Using local.";
   act(() => dictation.emit({ name: "dictation.notice", data: { dictation: "sample-1", text } }));
-  expect(bar().textContent).toContain("Cohere Transcribe 2 Nano");
-  expect(bar().textContent).not.toContain("(cloud)");
+  hearing("Listening with Cohere Transcribe 2 Nano on test machine");
   expect(bar().textContent).toContain(text);
   act(() => {
     vi.advanceTimersByTime(4999);
@@ -557,8 +565,8 @@ test("fallback lasts for the recording and the notice lasts for five seconds", a
   act(() => {
     vi.advanceTimersByTime(1);
   });
-  expect(bar().textContent).not.toContain(text);
-  expect(bar().textContent).toContain("Cohere Transcribe 2 Nano");
+  idle();
+  hearing(/Cohere Transcribe 2 Nano/);
   expect(dictation.state()).toMatchObject({ state: { cloud: { provider: "groq" } } });
   await tick();
   await enter();
@@ -591,14 +599,14 @@ test("revise a piece once, keep the preview, caret, scroll and surrounding punct
     dictation.emit(revised(3, "unknown"));
     dictation.emit(revised(1, "stale", "other"));
   });
-  expect(live()?.textContent).toContain("speaking");
-  expect(field().value).toBe("before, second after");
+  expect(field().value).toBe("before, second still speaking after");
+  expect(live()?.textContent).toBe(field().value);
   expect(field().selectionStart).toBe(14);
   expect(field().scrollTop).toBe(17);
   act(() => setDraft("a", "unrelated"));
   act(() => dictation.emit(revised(1, "changed")));
-  expect(field().value).toBe("unrelated");
-  await click("Cancel");
+  expect(field().value).toBe("unrelated still speaking");
+  await click("Cancel dictation");
   act(() => dictation.emit(revised(1, "late")));
   expect(field().value).toBe("unrelated");
 });
@@ -628,9 +636,7 @@ test("a transcription error and clean-up failure are both visible and earlier re
 
 async function correct(tick: () => Promise<void>, fixed: string) {
   await click("Dictate");
-  await act(async () => {
-    fireEvent.click(within(bar()).getByRole("button", { name: "Stop" }));
-  });
+  await click("Stop dictation");
   await tick();
   change(fixed);
 }
@@ -642,7 +648,7 @@ test("undone dictation teaches nothing, queue and steer count once each, dismiss
     change("GitHub");
     field().select();
     await click("Dictate");
-    await click("Stop");
+    await click("Stop dictation");
     await tick();
     fireEvent.keyDown(field(), { key: "z", ctrlKey: true });
     expect(field().value).toBe("GitHub");
@@ -723,8 +729,139 @@ test("only ordinary sends and an accepted write carry a private correction", asy
 
 const away = () => screen.queryByRole("region", { name: "Dictation in another place" });
 const inAway = (name: string) => within(away()!).getByRole<HTMLButtonElement>("button", { name });
+const newestBar = (root: ParentNode = document) =>
+  Number.parseFloat(
+    root.querySelector<HTMLElement>("[data-sound-bars] [style]:last-child")!.style.height,
+  );
 const show = (view: Parameters<typeof showView>[0]) => act(async () => showView(view));
 const goTo = (id: string) => show({ kind: "session", id });
+
+describe("what the message box shows while it listens", () => {
+  const speech = () => voice(200, 6000);
+  const bars = () =>
+    Array.from(document.querySelectorAll<HTMLElement>("[data-sound-bars] [style]"), (each) =>
+      Number.parseFloat(each.style.height),
+    );
+  const said = () => screen.queryAllByText(/^(No sound|Nothing heard)/).map((e) => e.textContent);
+
+  test("the newest sound comes in at the end and moves along, low when quiet and high when spoken", async () => {
+    const { chunk } = await setup();
+    await click("Dictate");
+    act(() => chunk(speech()));
+    const [first, second] = bars().slice(-2);
+    expect(Math.min(first!, second!)).toBeGreaterThan(60);
+    act(() => chunk(hush(200)));
+    expect(bars().slice(-4, -2)).toEqual([first, second]);
+    expect(Math.max(...bars().slice(-2))).toBeLessThan(15);
+  });
+
+  test("with reduced motion nothing slides and every bar follows the sound", async () => {
+    const slide = vi.fn();
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("reduced-motion"),
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    HTMLElement.prototype.animate = slide;
+    onTestFinished(() => {
+      Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    });
+    const { chunk } = await setup();
+    await click("Dictate");
+    act(() => chunk(speech()));
+    expect(slide).not.toHaveBeenCalled();
+    expect(Math.min(...bars().slice(-9))).toBeGreaterThan(30);
+  });
+
+  test("a hidden window draws nothing", async () => {
+    const { chunk } = await setup();
+    await click("Dictate");
+    const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    act(() => chunk(speech()));
+    expect(Math.max(0, ...bars())).toBe(0);
+    hidden.mockReturnValue("visible");
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    act(() => chunk(speech()));
+    expect(newestBar()).toBeGreaterThan(60);
+  });
+
+  test("a level renders nothing again", async () => {
+    const { chunk } = await setup();
+    await click("Dictate");
+    act(() => chunk(speech()));
+    const changed = vi.fn();
+    const observer = new MutationObserver(changed);
+    observer.observe(document.body, { childList: true, characterData: true, subtree: true });
+    act(() => chunk(speech()));
+    await act(async () => {});
+    expect(changed).not.toHaveBeenCalled();
+    observer.disconnect();
+  });
+
+  test("silence is said after some seconds, a muted microphone in other words, and speech takes the line away", async () => {
+    const { chunk } = await setup();
+    vi.useFakeTimers();
+    await click("Dictate");
+    act(() => chunk(speech()));
+    act(() => void vi.advanceTimersByTime(4900));
+    expect(said()).toEqual([]);
+    act(() => chunk(hush(200)));
+    act(() => void vi.advanceTimersByTime(200));
+    expect(said()).toContain("Nothing heard. Check the microphone.");
+    expect(announced()).toContain("Nothing heard");
+    act(() => chunk(new Int16Array(3200)));
+    expect(said()).toContain("No sound from the microphone. Is it muted?");
+    act(() => chunk(speech()));
+    expect(said()).toEqual([]);
+  });
+
+  test("a microphone that sends nothing at all is said too", async () => {
+    await setup();
+    vi.useFakeTimers();
+    await click("Dictate");
+    act(() => void vi.advanceTimersByTime(5000));
+    expect(said()).toContain("No sound from the microphone. Is it muted?");
+    await click("Cancel dictation");
+    expect(said()).toEqual([]);
+  });
+
+  test("stopping takes the bars down for a working sign, and the focus stays on the microphone", async () => {
+    const { chunk, tick } = await setup();
+    await click("Dictate");
+    act(() => chunk(speech()));
+    button("Stop dictation").focus();
+    await click("Stop dictation");
+    expect(document.querySelector("[data-finishing]")).not.toBeNull();
+    expect(Math.max(...bars())).toBe(0);
+    expect(screen.queryByRole("timer")).toBeNull();
+    expect(document.activeElement).toBe(button("Dictate"));
+    expect(button("Cancel dictation")).toBeTruthy();
+    await tick(2);
+    expect(document.querySelector("[data-finishing]")).toBeNull();
+    quiet();
+  });
+
+  test("live words stand in the text where they will go, and the selection comes back when they are cancelled", async () => {
+    const { dictation } = await setup([]);
+    act(() => dictation.update({ model: "parakeet-unified-en" }));
+    change("Fix the old test.");
+    field().setSelectionRange(8, 11);
+    await click("Dictate");
+    act(() =>
+      dictation.emit({
+        name: "dictation.preview",
+        data: { dictation: "sample-1", piece: 0, committed: "sign-", tentative: "out" },
+      }),
+    );
+    expect(field().value).toBe("Fix the sign-out test.");
+    expect(live()?.textContent).toBe("Fix the sign-out test.");
+    await click("Cancel dictation");
+    expect(live()).toBeNull();
+    expect(field().value).toBe("Fix the old test.");
+    expect([field().selectionStart, field().selectionEnd]).toEqual([8, 11]);
+  });
+});
 
 describe("away from its box", () => {
   test("it goes on over the Forge, Usage, settings, another session and a new one, and says where it writes and how loud it is", async () => {
@@ -737,10 +874,8 @@ describe("away from its box", () => {
     await show({ kind: "usage" });
     expect(away()?.textContent).toContain("Listening");
     expect(away()?.textContent).toContain("Fix the login");
-    const meter = () => within(away()!).getByRole("meter").getAttribute("aria-valuenow");
-    expect(meter()).toBe("0");
     act(() => chunk(new Int16Array(3200).fill(16384)));
-    expect(Number(meter())).toBeGreaterThan(80);
+    expect(newestBar(away()!)).toBe(100);
     await tick();
     await show({ kind: "new" });
     await tick();
@@ -760,8 +895,8 @@ describe("away from its box", () => {
     expect(away()).toBeNull();
     expect(field().value).toBe("Start. One two");
     expect(document.activeElement).toBe(field());
-    expect(bar().textContent).toContain("Listening");
-    await click("Stop");
+    hearing();
+    await click("Stop dictation");
     await tick(2);
     expect(field().value).toBe("Start. One two three");
     expect(send).not.toHaveBeenCalled();
@@ -776,7 +911,7 @@ describe("away from its box", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(away()).toBeNull();
     expect(document.activeElement).toBe(field());
-    expect(bar().textContent).toContain("Listening");
+    hearing();
   });
 
   test("the bar shows over the list of settings pages too, where a narrow window shows only that", async () => {
@@ -850,7 +985,7 @@ describe("away from its box", () => {
     expect(audio).toHaveBeenCalledOnce();
     expect(field().value).toBe("");
     await tick();
-    await click("Stop");
+    await click("Stop dictation");
     await tick();
     expect(field().value).toBe("Hello world");
     await goTo("a");
@@ -985,12 +1120,10 @@ describe("sending a recording as it is", () => {
       });
     const record = async () => {
       await click("Record");
-      expect(bar().textContent).toContain("Recording to send as it is");
-      expect(bar().textContent).not.toContain("raw audio");
+      hearing("Recording to send as it is");
+      idle();
       await act(async () => chunk(new Int16Array(16_000).fill(4000)));
-      await act(async () => {
-        fireEvent.click(within(bar()).getByRole("button", { name: "Stop" }));
-      });
+      await click("Stop recording");
       await waitFor(() =>
         expect(chip().getAttribute("aria-label")).toMatch(/0:01, recording, ready$/),
       );
@@ -1061,14 +1194,14 @@ describe("sending a recording as it is", () => {
   test("with the setting off, or a model that cannot hear, the microphone dictates as before", async () => {
     const { source, upload } = await setupRecording("sample-ear");
     await click("Dictate");
-    expect(bar().textContent).toContain("Listening");
-    await click("Cancel");
+    hearing();
+    await click("Cancel dictation");
     act(() => writeSavedSetting("dictation.sendRecordings", true));
     await act(async () => {
       await source.setModel("a", null, null);
     });
     await click("Dictate");
-    expect(bar().textContent).toContain("Listening");
+    hearing();
     expect(upload).not.toHaveBeenCalled();
   });
 
@@ -1141,8 +1274,8 @@ describe("where dictation runs", () => {
       terms: [{ term: "pytest", heardAs: ["pie test"] }],
     });
     expect(away).not.toHaveBeenCalled();
-    expect(bar().textContent).toContain("workstation");
-    await click("Cancel");
+    hearing(/on workstation$/);
+    await click("Cancel dictation");
 
     writeSavedSetting("dictation.with", "cloud");
     writeSavedSetting("dictation.service", "openai");
@@ -1151,7 +1284,7 @@ describe("where dictation runs", () => {
     await click("Dictate");
     await waitFor(() => expect(begin).toHaveBeenCalledTimes(2));
     expect(begin.mock.calls[1]?.[1]).toMatchObject({ engine: "local" });
-    await click("Cancel");
+    await click("Cancel dictation");
     await here.consent({ provider: "openai", given: true });
     await click("Dictate");
     await waitFor(() => expect(begin).toHaveBeenCalledTimes(3));
@@ -1164,7 +1297,7 @@ describe("where dictation runs", () => {
     const finish = vi.spyOn(here, "finish");
     await openSession(id);
     await click("Dictate");
-    await waitFor(() => expect(bar().textContent).toContain("Listening"));
+    await waitFor(() => hearing());
     await show({ kind: "usage" });
     const { source } = workspace;
     const status = source.forMachine!(remote).getConnection();
@@ -1183,7 +1316,7 @@ describe("where dictation runs", () => {
   test("a new session's box is found again on the connection it was written for", async () => {
     const { user } = await start();
     await click("Dictate");
-    await waitFor(() => expect(bar().textContent).toContain("Listening"));
+    await waitFor(() => hearing());
     expect(away()).toBeNull();
     await user.click(screen.getByRole("combobox", { name: "Connection" }));
     await user.click(await screen.findByRole("option", { name: "build-linux" }));
@@ -1192,7 +1325,7 @@ describe("where dictation runs", () => {
     await openSession(id);
     await act(async () => fireEvent.click(inAway("Go back")));
     expect(away()).toBeNull();
-    expect(bar().textContent).toContain("Listening");
+    hearing();
     expect(document.activeElement).toBe(field());
   });
 

@@ -4,7 +4,7 @@ export { DictatedField } from "./DictatedField";
 export { Draft, machineOf } from "./drafts";
 export { composerOf, focusComposer } from "./focus";
 export { composerColumn } from "./MessageField";
-export { MicrophoneButton } from "./MicrophoneButton";
+export { DictationControls } from "./DictationControls";
 export { AwayBar } from "./AwayBar";
 export { closeBox, forgetBoxes, useBox, useFinishBeforeClosing } from "./ongoing";
 export { stopRecording } from "./recording";

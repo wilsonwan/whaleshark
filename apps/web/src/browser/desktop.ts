@@ -182,7 +182,7 @@ export function readBrowser(value: unknown): DesktopBrowser | undefined {
 }
 
 export const windowsNotice =
-  "The server connects to its own loopback ports. SSH forwarding rules do not govern these connections. Linux SSH forwards are independent.";
+  "The server on that computer opens the port itself, so SSH rules there that forbid port forwarding do not stop it.";
 
 export const messages = {
   empty: "Choose a dev server.",

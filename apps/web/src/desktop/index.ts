@@ -1,4 +1,10 @@
-export { type Desktop, type DesktopSetup, readDesktop, type SetupReport } from "./desktop";
+export {
+  type Desktop,
+  type DesktopPlatform,
+  type DesktopSetup,
+  readDesktop,
+  type SetupReport,
+} from "./desktop";
 export { type DesktopLinux, type LinuxSetup, type LinuxState, useLinux } from "./linux";
 export {
   type DesktopPhones,

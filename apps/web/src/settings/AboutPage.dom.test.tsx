@@ -176,5 +176,5 @@ test("Settings search finds every row of the page", async () => {
     ["repository", "Source code"],
     ["server versions", "Connections"],
   ])
-    expect(findSettings(query!).map((item) => item.name)).toContain(name);
+    expect(findSettings(query!, "linux").map((item) => item.name)).toContain(name);
 });

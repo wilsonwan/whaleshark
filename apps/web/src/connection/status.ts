@@ -79,6 +79,7 @@ export function noticeText(
   state: ServerState,
   machine: NoticeMachine,
   tooOld: boolean,
+  inLinuxOnWindows: boolean,
 ): NoticeText | undefined {
   const where = inSentence(machine.name);
   switch (state.state) {
@@ -106,17 +107,24 @@ export function noticeText(
     case "needs-person":
       return needsPersonNotice(state.reason, machine.name);
     case "not-installed":
-      return notInstalledNotice(state.reason, where, machine.local);
+      return notInstalledNotice(state.reason, where, machine.local, inLinuxOnWindows);
   }
 }
 
-function notInstalledNotice(reason: NotInstalledReason, where: string, local: boolean): NoticeText {
+function notInstalledNotice(
+  reason: NotInstalledReason,
+  where: string,
+  local: boolean,
+  inLinuxOnWindows: boolean,
+): NoticeText {
   switch (reason) {
     case "missing":
       return {
         title: `The Whaleshark server is not installed on ${where}.`,
         advice: local
-          ? "It runs your agents, in Linux on this computer. Install it there with one press."
+          ? inLinuxOnWindows
+            ? "It runs your agents, in Linux on this computer. Install it there with one press."
+            : "It runs your agents on this computer. Install it with one press."
           : "Install the server there. This app checks again every 5 minutes.",
       };
     case "old":

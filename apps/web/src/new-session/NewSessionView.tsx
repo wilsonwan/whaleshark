@@ -32,7 +32,7 @@ import {
 } from "../composer/drafts";
 import { blockedBy } from "../composer/attachments";
 import { messageText } from "../composer/Composer";
-import { MicrophoneButton, useBox } from "../composer";
+import { DictationControls, useBox } from "../composer";
 import { MessageField, SendButton } from "../composer/MessageField";
 import { modeName, startingMode } from "../permissions";
 import {
@@ -268,9 +268,7 @@ export function NewSessionView() {
       <div data-column className="m-auto flex w-full max-w-[712px] flex-col gap-5 p-4">
         <h1 className="text-center text-heading">What should your agent do?</h1>
         <div className="flex flex-col">
-          {source.forMachine && dictation && (
-            <DictationBar bar={dictation} dismiss={() => inputs.update({ dictation: undefined })} />
-          )}
+          {source.forMachine && <DictationBar draft={inputs} bar={dictation} />}
           {deafChip && (
             <NewDeafNotice
               field={field}
@@ -499,7 +497,7 @@ function NewDictation({
   useBox(draft, field, openMachine);
   useEscapeToCancel(draft);
   return (
-    <MicrophoneButton
+    <DictationControls
       bar={draft.read().dictation}
       records={recordsAsIs}
       disabled={disabled}

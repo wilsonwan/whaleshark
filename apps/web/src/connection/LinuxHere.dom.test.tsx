@@ -206,6 +206,7 @@ test("one main button and a quiet one show, and the rest is under Details", asyn
   setup(missing("missing"));
   const here = within(await step());
   await here.findByRole("button", { name: "Install the server" });
+  expect(here.getByText(/runs your agents, in Linux on this computer/)).toBeTruthy();
   const folded = here.getByText("Details").closest("details")!;
   const names = (within_: HTMLElement[]) => within_.map((button) => button.textContent);
   const buttons = here.getAllByRole("button").filter((button) => !folded.contains(button));
@@ -225,8 +226,7 @@ test("Connections says what happens when the app closes, and offers to add a pho
   expect(row.getByText(/agents that are working finish first/)).toBeTruthy();
   expect(row.getByRole("combobox", { name: "Linux system" })).toBeTruthy();
   expect(row.queryByRole("button", { name: "Check again" })).toBeNull();
-  expect(screen.getByText(/open the pages that programs in Linux serve/)).toBeTruthy();
-  expect(screen.queryByText(/SSH forwarding rules/)).toBeNull();
+  expect(screen.queryByText(/port forwarding/i)).toBeNull();
 });
 
 test("a Windows folder is chosen in the dialog of Windows, with a word about its speed", async () => {

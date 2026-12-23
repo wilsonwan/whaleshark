@@ -48,6 +48,32 @@ function setup(scenario = "normal", version = "2.5.1") {
   return { adapter, options, clock, processes, events, logs, raw, drops };
 }
 
+/** Lets the time a late list of models gets pass while the call runs. */
+async function pass<T>(clock: TestClock, call: Promise<T>) {
+  const timer = setInterval(() => clock.advance(10), 5);
+  return call.finally(() => clearInterval(timer));
+}
+
+test.each(["models-steps", "models-late"])(
+  "a message runs with a model that is listed last, and the listing has it too (%s)",
+  async (scenario) => {
+    const { adapter, options, clock, events } = setup(scenario);
+    const session = await adapter.open({ ...options, model: "account/own" });
+    try {
+      await session.startTurn("models", []);
+      await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
+      const signal = new AbortController().signal;
+      const listed = await pass(
+        clock,
+        adapter.listModels({ clean: plainText, env: options.env, signal }),
+      );
+      expect(listed.map((model) => model.id)).toContain("account/own");
+    } finally {
+      await session.close();
+    }
+  },
+);
+
 test("looks for an executable on PATH, then in the two home folders", () => {
   const env = { HOME: home, PATH: folder };
   expect(installedOpenCode(env)).toBeUndefined();
@@ -115,20 +141,17 @@ test.each([
 });
 
 test("discards a greeting over 4096 bytes and accepts the next address", async () => {
-  const { adapter, options, drops, processes, raw } = setup("long");
+  const { adapter, options, clock, drops, processes, raw } = setup("long");
   const session = await adapter.open(options);
   try {
     await session.startTurn("idle", []);
     expect(drops).toEqual(["an OpenCode startup line over 4 KiB"]);
     expect(raw.join("")).not.toContain("server listening");
     expect(await session.setMode("full-access")).toEqual({ outcome: "switched" });
-    expect(await session.setModel(null, null)).toMatchObject({ outcome: "switched" });
+    const signal = new AbortController().signal;
+    expect(await pass(clock, session.setModel(null, null))).toMatchObject({ outcome: "switched" });
     expect(
-      await adapter.listModels({
-        clean: plainText,
-        env: options.env,
-        signal: new AbortController().signal,
-      }),
+      await pass(clock, adapter.listModels({ clean: plainText, env: options.env, signal })),
     ).toHaveLength(2);
   } finally {
     await session.close();
@@ -354,7 +377,7 @@ test("a hung listing times out and leaves no process or folder", async () => {
 });
 
 test("a steer with attachments preserves order, and oversized messages are never submitted", async () => {
-  const { adapter, options, events, raw, logs } = setup();
+  const { adapter, options, clock, events, raw, logs } = setup();
   const path = join(folder, "a file");
   writeFileSync(path, Buffer.from("89504e470d0a1a0a", "hex"));
   const image = { kind: "image", mediaType: "image/png", size: 8, name: "x", path } as const;
@@ -365,9 +388,10 @@ test("a steer with attachments preserves order, and oversized messages are never
     await session.startTurn("steer", []);
     session.steer("too-large", "", large);
     session.steer("ok", "finish", [image, file]);
-    await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }), {
-      timeout: 5000,
-    });
+    await pass(
+      clock,
+      waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }), { timeout: 5000 }),
+    );
     expect(logs).toContain(
       "These images are too large to send together. Try fewer or smaller images.",
     );

@@ -10,7 +10,9 @@ import {
 import { GuideLink } from "../help";
 import { Button } from "../ui/Button";
 import { Switch } from "../ui/Switch";
-import { SettingsGroup, SettingsRow } from "./SettingsGroup";
+import { ForwardSetting } from "./ForwardSetting";
+import { LeftOut, MachineScope } from "./MachineCaption";
+import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 
 const notAtSignIn =
   "Windows does not start Whaleshark when you sign in, because that is turned off in the settings of Windows, under Apps, then Startup.";
@@ -99,14 +101,23 @@ function Removing() {
   );
 }
 
-/** What the app does on a Windows computer whose server runs in Linux. */
-export function WindowsSettings() {
-  if (!useDesktop().linux?.background) return null;
+export function WindowsPage() {
   return (
-    <SettingsGroup title="On this Windows computer">
-      <KeepRunningSetting />
-      <AgreedNetworks />
-      <Removing />
-    </SettingsGroup>
+    <SettingsPageBody>
+      <SettingsGroup title="This computer">
+        <KeepRunningSetting />
+        <AgreedNetworks />
+      </SettingsGroup>
+      <SettingsGroup
+        title="Port forwarding"
+        note={<LeftOut />}
+        actions={<MachineScope own={false} />}
+      >
+        <ForwardSetting />
+      </SettingsGroup>
+      <SettingsGroup label="Removing Whaleshark">
+        <Removing />
+      </SettingsGroup>
+    </SettingsPageBody>
   );
 }

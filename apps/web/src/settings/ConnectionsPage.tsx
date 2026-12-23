@@ -29,10 +29,8 @@ import { Phones } from "../phones";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
-import { ForwardSetting } from "./ForwardSetting";
 import { InStepProblem, InStepText } from "./InStepLine";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
-import { WindowsSettings } from "./WindowsSettings";
 
 function Detail({ term, children }: { term: string; children: ReactNode }) {
   return (
@@ -91,14 +89,6 @@ function ConnectsAs({ machine }: { machine: MachineSummary }) {
     <Detail term="Connects as">
       {"error" in view ? view.error : `${view.user}@${view.hostname}:${view.port}`}
     </Detail>
-  );
-}
-
-function Access() {
-  return (
-    <SettingsGroup title="Access">
-      <ForwardSetting />
-    </SettingsGroup>
   );
 }
 
@@ -256,7 +246,6 @@ export function ConnectionsPage() {
         <p className="text-muted">
           This window shows sample data. It is not connected to a server.
         </p>
-        <Access />
         <SettingsGroup title="Phones">
           <div className="px-3.5 py-1.5">
             <Phones machine={localMachine} name="studio" sample />
@@ -340,8 +329,6 @@ export function ConnectionsPage() {
           />
         ))}
       </SettingsGroup>
-      <WindowsSettings />
-      <Access />
       {dialog?.kind === "check" ? (
         <ConnectionHelp machine={dialog.id} open onOpenChange={() => setDialog(null)} />
       ) : null}

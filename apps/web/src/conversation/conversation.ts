@@ -2,7 +2,7 @@ import type { SpokenUnit } from "../read-aloud";
 import type { Answer, Request } from "../requests/model";
 import { answerUnits, type ReadLength } from "./answer";
 import { askAgain, heardAnswer, spokenRequest, type VoiceAnswer } from "./requests";
-import { meterLevel } from "../dictation";
+import { createSoundFeed } from "../dictation";
 import { createVoiceActivity, type VoiceActivityOptions } from "./voice-activity";
 import { sampleRateHz } from "../dictation/pcm";
 
@@ -52,8 +52,6 @@ export interface ConversationState {
   muted: boolean;
   paused: boolean;
   ended: boolean;
-  /** From 0 to 1, while listening. */
-  level: number;
   /** The last thing worth showing besides the phase: a failure, or that an answer is on screen. */
   note: string | null;
 }
@@ -92,12 +90,12 @@ type TurnOutcome = "done" | "stopped" | "failed";
 export function createConversation(options: ConversationOptions) {
   const { ears, transcriber, mouth, session, timer } = options;
   const listeners = new Set<() => void>();
+  const sound = createSoundFeed();
   let state: ConversationState = {
     phase: options.running ? "working" : "listening",
     muted: false,
     paused: false,
     ended: false,
-    level: 0,
     note: null,
   };
   let running = options.running;
@@ -159,7 +157,6 @@ export function createConversation(options: ConversationOptions) {
     close?.();
     close = undefined;
     drop();
-    set({ level: 0 });
   }
 
   async function listen() {
@@ -189,7 +186,7 @@ export function createConversation(options: ConversationOptions) {
     const events = activity.feed(pcm, strict);
     keep(pcm);
     current?.audio(pcm);
-    set({ level: meterLevel(activity.level()) });
+    sound.hear(pcm);
     for (const event of events) {
       if (event.kind === "start") heard();
       else void spoken();
@@ -298,6 +295,8 @@ export function createConversation(options: ConversationOptions) {
 
   return {
     state: () => state,
+    /** What the microphone hears. */
+    sound: { subscribe: sound.subscribe },
     subscribe(this: void, listener: () => void) {
       listeners.add(listener);
       return () => {

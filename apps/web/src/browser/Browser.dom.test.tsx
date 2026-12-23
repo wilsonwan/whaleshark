@@ -98,7 +98,7 @@ test("a new revision wins over a late snapshot and every action stays bound to t
   expect(request).toHaveBeenLastCalledWith({ ...target, action: "open", id: 1, generation: 2 });
   await user.click(forward());
   expect(screen.getByRole("dialog", { name: "Forward a port" }).textContent).toContain(
-    "SSH forwarding rules",
+    "SSH rules there",
   );
   await user.type(input(), "65535{Enter}");
   expect(request).toHaveBeenLastCalledWith({

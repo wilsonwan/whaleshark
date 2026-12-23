@@ -27,7 +27,6 @@ agents/setup.ts <- settings/TitleWriter.tsx
 browser/Browser.tsx <- shell/ToolsPane.tsx
 browser/desktop.ts <- desktop/desktop.ts
 browser/desktop.ts <- machines/store.ts
-browser/desktop.ts <- settings/ForwardSetting.tsx
 browser/mock.ts <- machines/workspace.ts
 commands/groups.ts <- help/HelpMenu.tsx
 commands/keyboard.ts <- App.tsx
@@ -245,7 +244,6 @@ dictation/server-source.ts <- machines/workspace.ts
 dictation/shortcut.ts <- commands/registry.ts
 dictation/shortcut.ts <- new-session/NewSessionView.tsx
 dictation/source.ts <- App.tsx
-dictation/source.ts <- composer/DictationBar.tsx
 dictation/source.ts <- composer/Suggestion.tsx
 dictation/source.ts <- composer/dictate.ts
 dictation/source.ts <- composer/learning.ts
@@ -603,7 +601,6 @@ machines/workspace.ts <- settings/SettingsWindow.dom.test.tsx
 machines/workspace.ts <- settings/Voice.dom.test.tsx
 machines/workspace.ts <- test/app.tsx
 machines/workspace.ts <- usage/UsageWorkspace.dom.test.tsx
-mcp/McpPage.tsx <- settings/SettingsWindow.tsx
 mcp/Repository.tsx <- settings/ProjectsPage.tsx
 mcp/mock.ts <- sessions/mock.test.ts
 mcp/mock.ts <- sessions/mock.ts

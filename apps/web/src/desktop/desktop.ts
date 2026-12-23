@@ -25,10 +25,14 @@ export interface DesktopWindow {
   onScreenLock?(this: void, listener: () => void): () => void;
 }
 
+const platforms = ["linux", "windows", "macos"] as const;
+export type DesktopPlatform = (typeof platforms)[number];
+
 export interface Desktop {
   mcpSignIn?: Bridge;
   update?: DesktopUpdate;
-  platform?: "linux" | "windows";
+  /** The system the app runs on. Missing in a browser. */
+  platform?: DesktopPlatform;
   localServer?: boolean;
   /** Present on Windows, where the server of this computer runs in Linux. */
   linux?: DesktopLinux;
@@ -135,10 +139,7 @@ export function readDesktop(source: unknown): Desktop {
   const zoom = part(readZoom, "zoom");
   const instance = part(readInstance, "instance");
   const app = part(readVersion, "app");
-  const platform = part(
-    (value) => (value === "linux" || value === "windows" ? value : undefined),
-    "platform",
-  );
+  const platform = part((value) => platforms.find((name) => name === value), "platform");
   const localServer = part(
     (value) => (typeof value === "boolean" ? value : undefined),
     "localServer",

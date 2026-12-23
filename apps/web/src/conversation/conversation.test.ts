@@ -306,7 +306,7 @@ describe("a voice conversation", () => {
     await t.speak(t.saying());
     t.conversation.turnEnded({ answer: { text: "Answer.", item: "a1" }, outcome: "done" });
     t.conversation.end();
-    expect(t.conversation.state()).toMatchObject({ ended: true, level: 0 });
+    expect(t.conversation.state()).toMatchObject({ ended: true });
     expect(t.ears().open).toBe(false);
     expect(t.log).toContain("stop");
   });

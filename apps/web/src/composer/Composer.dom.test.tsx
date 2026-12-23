@@ -61,7 +61,7 @@ describe("sending", () => {
     const { user, source } = start();
     const send = vi.spyOn(source, "send");
     await openSession();
-    expect(field().placeholder).toBe("Send a message");
+    expect(field().placeholder).toBe("Message Sample agent");
     await user.click(field());
     await user.keyboard("  Hi{Shift>}{Enter}{/Shift}yo {Shift>}{Enter}{/Shift}");
     expect(field().value).toBe("  Hi\nyo \n");
@@ -1099,7 +1099,7 @@ describe("the predicted reply", () => {
 
     await user.keyboard("{Escape}");
     expect(shown()).toBeNull();
-    expect(messageField().placeholder).toBe("Send a message");
+    expect(messageField().placeholder).toBe("Message sample-ready");
     await user.keyboard("{Tab}");
     expect(messageField().value).toBe("");
   });

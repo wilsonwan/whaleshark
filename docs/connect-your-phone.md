@@ -117,7 +117,7 @@ Then go on with [step 4](#4-agents-permissions-a-project-and-notifications).
 ### Keep Whaleshark running
 
 After the first phone is let in, the app offers **Keep running in the background**. You can also turn
-it on later in **Settings**, then **Connections**.
+it on later in **Settings** of Whaleshark, then **Windows**.
 
 Whaleshark then stays next to the clock of Windows when you close its window, and starts when you
 sign in. Phones can connect, and automations run. Click its icon to open the window. Windows can hide
@@ -136,8 +136,8 @@ these:
   counts for this network only.
 - **Choose "Phones on this network may connect too"** in **Add a phone**. This then holds for every
   public network that the computer joins, also the one in a café. Others there can reach the door for
-  phones, but only a phone that you let in gets through it. To take this back, open **Settings**, then
-  **Connections**, press **Stop allowing**, and press **Yes** when Windows asks.
+  phones, but only a phone that you let in gets through it. To take this back, open **Settings** of
+  Whaleshark, then **Windows**, press **Stop allowing**, and press **Yes** when Windows asks.
 
 ### After an update of Whaleshark
 

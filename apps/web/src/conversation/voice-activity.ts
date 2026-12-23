@@ -43,12 +43,10 @@ export function createVoiceActivity(options: VoiceActivityOptions) {
   let voicedMs = 0;
   let silentMs = 0;
   let speaking = false;
-  let level = 0;
   let pending = new Int16Array(0);
 
   function frame(samples: Int16Array, strict: boolean): VoiceEvent | undefined {
     const value = rms(samples);
-    level = value;
     if (frames < warmUpFrames) {
       noise = frames ? Math.max(noise, value) : value;
       frames++;
@@ -97,8 +95,6 @@ export function createVoiceActivity(options: VoiceActivityOptions) {
       pending = all.slice(at);
       return events;
     },
-    /** The level of the last frame, from 0 to 1, as `rms` gives it. */
-    level: () => level,
     speaking: () => speaking,
     /** Forgets speech in progress, keeping what it learnt of the noise. */
     reset() {
