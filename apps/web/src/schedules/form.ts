@@ -86,6 +86,10 @@ export function changes(value: Definition, original: Schedule) {
     patch.script = value.script ?? null;
   return patch;
 }
+/** Whether two readings of an automation hold the same. */
+export function sameContent(a: Schedule, b: Schedule) {
+  return Object.keys(changes({ ...a, script: a.check?.script ?? null }, b)).length === 0;
+}
 export function preserve(text: string, original?: string) {
   return original?.replace(/\r\n?/g, "\n") === text ? original : text;
 }

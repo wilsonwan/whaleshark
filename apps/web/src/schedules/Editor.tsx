@@ -7,7 +7,7 @@ import { ComposerPicker } from "../new-session/ComposerPicker";
 import { memoryFor, newMachine } from "../new-session/memory";
 import { useModelsOf, usePreset } from "../new-session/starting";
 import { offered } from "../new-session/WorktreeChoice";
-import { modeItems, isPermissionMode } from "../permissions";
+import { modeItems, isPermissionMode, type PermissionMode } from "../permissions";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import {
   useSource,
@@ -39,6 +39,21 @@ export interface Draft {
   target: "new" | "self";
   worktree: boolean;
   script?: string;
+}
+
+/** Where an automation runs, as chosen so far. What is undefined follows the computer. */
+interface Target {
+  kind: "new" | "self";
+  session?: string | undefined;
+  project?: string | undefined;
+  agent?: string | undefined;
+  mode?: PermissionMode | undefined;
+  model: string | null;
+  level: string | null;
+  fast: boolean;
+  worktree?: boolean | undefined;
+  base?: Base | undefined;
+  hint: string;
 }
 
 type Place = Field | "runs" | "project" | "agent" | "mode" | "worktree";
@@ -115,8 +130,14 @@ const dayNames = {
   sun: "Sun",
 };
 
+const splitTimes = (text: string) => text.split(",").map((t) => t.trim());
+
 function Timing({ time, set, error }: { time: Time; set: (time: Time) => void; error?: string }) {
-  const [times, change] = useState(time.kind === "daily" ? time.times.join(", ") : "09:00");
+  const [typed, change] = useState(time.kind === "daily" ? time.times.join(", ") : "09:00");
+  const times =
+    time.kind === "daily" && splitTimes(typed).join() !== time.times.join()
+      ? time.times.join(", ")
+      : typed;
   const zone = localZone();
   const next = nextText(time, Date.now());
   return (
@@ -129,15 +150,16 @@ function Timing({ time, set, error }: { time: Time; set: (time: Time) => void; e
           { value: "daily", label: "Daily" },
         ]}
         value={time.kind}
-        onValueChange={(kind) =>
+        onValueChange={(kind) => {
+          change(times);
           set(
             kind === "once"
               ? { kind, at: Math.ceil(Date.now() / 60000 + 60) * 60000 }
               : kind === "every"
                 ? { kind, minutes: 60 }
-                : { kind, zone, days: [...weekdays], times: times.split(",").map((t) => t.trim()) },
-          )
-        }
+                : { kind, zone, days: [...weekdays], times: splitTimes(times) },
+          );
+        }}
       />
       {time.kind === "once" ? (
         <label className="flex flex-col gap-1 text-small text-muted">
@@ -167,7 +189,7 @@ function Timing({ time, set, error }: { time: Time; set: (time: Time) => void; e
               value={times}
               onChange={(e) => {
                 change(e.target.value);
-                set({ ...time, times: e.target.value.split(",").map((t) => t.trim()) });
+                set({ ...time, times: splitTimes(e.target.value) });
               }}
             />
           </label>
@@ -219,15 +241,18 @@ function ScriptText({ text }: { text: string }) {
 const scriptRule =
   "Exit 0 runs the automation with the script's output added to the prompt. Exit 1 skips this run. Anything else counts as failed.";
 
+/** What the person did not change shows `original`, also when that is replaced. */
 export function Editor({
   original,
   draft,
+  onTouch,
   save,
   cancel,
   disabled,
 }: {
   original?: Schedule;
   draft?: Draft;
+  onTouch?: () => void;
   save: (value: Definition) => void;
   cancel?: () => void;
   disabled: boolean;
@@ -253,23 +278,47 @@ export function Editor({
   const memory = memoryFor(source.machineId ?? newMachine());
   const initial = original?.target;
   const start = initial?.kind === "new" ? initial : undefined;
-  const [name, setName] = useState(original?.name ?? draft?.name ?? "");
-  const [enabled, setEnabled] = useState(original?.enabled ?? false);
-  const [prompt, setPrompt] = useState(original?.prompt ?? draft?.prompt ?? "");
-  const [time, setTime] = useState<Time>(
-    original?.trigger.time ?? draft?.time ?? { kind: "every", minutes: 60 },
-  );
-  const [changedTarget, markTarget] = useState(false);
-  const [kind, setKind] = useState<"new" | "self">(initial?.kind ?? draft?.target ?? "new");
-  const [selected, select] = useState(start ? whole(source, start.project) : undefined);
-  const lastProject = projects.find((p) => p.id === memory.project)?.id;
-  const project = selected ?? lastProject ?? projects[0]?.id;
-  const chosenProject = projects.find((p) => p.id === project);
+  const [own, change] = useState<{
+    name?: string;
+    enabled?: boolean;
+    prompt?: string;
+    time?: Time;
+    target?: Target;
+    script?: string;
+    useScript?: boolean;
+  }>({});
+  function edit(values: typeof own) {
+    onTouch?.();
+    change((before) => ({ ...before, ...values }));
+  }
+  const name = own.name ?? original?.name ?? draft?.name ?? "";
+  const enabled = own.enabled ?? original?.enabled ?? false;
+  const prompt = own.prompt ?? original?.prompt ?? draft?.prompt ?? "";
+  const time: Time = own.time ??
+    original?.trigger.time ??
+    draft?.time ?? { kind: "every", minutes: 60 };
   const saved = initial?.kind === "self" ? whole(source, initial.session) : undefined;
+  const place: Target = own.target ?? {
+    kind: initial?.kind ?? draft?.target ?? "new",
+    session: saved,
+    project: start ? whole(source, start.project) : undefined,
+    agent: start?.agent,
+    mode: start?.mode,
+    model: start?.model ? chosenModel(start.agent, start.model) : null,
+    level: start?.thinkingLevel ?? null,
+    fast: !!start?.fast,
+    worktree: start ? !!start.worktree : draft?.worktree,
+    base: start?.worktree?.base,
+    hint: start?.worktree?.hint ?? "",
+  };
+  const aim = (values: Partial<Target>) => edit({ target: { ...place, ...values } });
+  const { kind, mode, hint } = place;
+  const lastProject = projects.find((p) => p.id === memory.project)?.id;
+  const project = place.project ?? lastProject ?? projects[0]?.id;
+  const chosenProject = projects.find((p) => p.id === project);
   useSessionReference(saved === creator ? undefined : saved);
-  const [chosen, choose] = useState(saved);
   const archived = state?.sessions.find(
-    (s) => s.id === saved && chosen === saved && here(s) && s.archivedAt !== null,
+    (s) => s.id === saved && place.session === saved && here(s) && s.archivedAt !== null,
   );
   const sessionItems = sessions.map((s) => ({
     value: s.id,
@@ -282,26 +331,19 @@ export function Editor({
       label: displayTitle(archived.title) + " (archived)",
       disabled: true,
     });
-  const session = chosen ?? sessions[0]?.id;
+  const session = place.session ?? sessions[0]?.id;
   const { list, reload } = useOfferedAgents(source, start?.agent);
   useListAgentsWhenShown(source, "schedules");
   const agents = list.status === "listed" ? list.agents : [];
-  const [picked, pick] = useState(start?.agent);
   const preset = usePreset(source, list.status === "listed" ? list.agents : null);
-  const set = !picked && !preset.problem && preset.agent ? preset.choice : null;
-  const agent = picked ?? set?.agent ?? startingAgent(agents, memory.agent);
+  const set = !place.agent && !preset.problem && preset.agent ? preset.choice : null;
+  const agent = place.agent ?? set?.agent ?? startingAgent(agents, memory.agent);
   const entry = agents.find((a) => a.id === agent);
-  const [mode, setMode] = useState(start?.mode);
-  const [ownModel, setModel] = useState<string | null>(
-    start?.model ? chosenModel(start.agent, start.model) : null,
-  );
-  const [ownLevel, setLevel] = useState<string | null>(start?.thinkingLevel ?? null);
-  const [ownFast, setFast] = useState(!!start?.fast);
   const models = useModelsOf(source, entry, preset, kind === "new");
-  const model = set ? set.model : ownModel;
+  const model = set ? set.model : place.model;
   const found = model === null ? defaultModel(models.list) : findModel(models.list, model);
-  const level = set ? keptLevel(found, set.level) : ownLevel;
-  const fast = !!found?.fast && (set ? set.fast : ownFast);
+  const level = set ? keptLevel(found, set.level) : place.level;
+  const fast = !!found?.fast && (set ? set.fast : place.fast);
   const sentModel = model ?? (level === null && !fast ? null : (found?.id ?? null));
   const {
     bases,
@@ -311,13 +353,10 @@ export function Editor({
     kind === "new" && projects.some((p) => p.id === project) ? (project ?? null) : null,
     "new-session",
   );
-  const [checked, toggleWorktree] = useState(start ? !!start.worktree : draft?.worktree);
-  const worktree = checked ?? bases?.defaults.worktreeByDefault ?? false;
-  const [choice, setBase] = useState<Base | undefined>(start?.worktree?.base);
-  const base = choice ?? bases?.default;
-  const [hint, setHint] = useState(start?.worktree?.hint ?? "");
-  const [script, setScript] = useState(original?.check?.script ?? draft?.script ?? "");
-  const [useScript, toggle] = useState(!!original?.check || !!draft?.script);
+  const worktree = place.worktree ?? bases?.defaults.worktreeByDefault ?? false;
+  const base = place.base ?? bases?.default;
+  const script = own.script ?? original?.check?.script ?? draft?.script ?? "";
+  const useScript = own.useScript ?? (!!original?.check || !!draft?.script);
   const text = useScript ? preserve(script, original?.check?.script) : undefined;
   const [problem, report] = useState<Problem>();
   const errorOf = (field: Place) => (problem?.field === field ? problem.message : undefined);
@@ -326,7 +365,7 @@ export function Editor({
   }
   function submit() {
     let target: Schedule["target"];
-    if (initial && !changedTarget) target = initial;
+    if (initial && !own.target) target = initial;
     else if (kind === "self") {
       if (!session || !sessions.some((s) => s.id === session))
         return fail("runs", "Choose an available session.");
@@ -345,7 +384,7 @@ export function Editor({
       if (worktree && (!bases || !base || !offered(bases, base)))
         return fail("worktree", "Choose an available worktree base.");
       const selectedBase =
-        base?.kind === "remote" && !choice ? { ...base, fetch: base.fetch !== false } : base;
+        base?.kind === "remote" && !place.base ? { ...base, fetch: base.fetch !== false } : base;
       target = {
         kind,
         project: raw(project),
@@ -380,7 +419,7 @@ export function Editor({
           <div className="flex flex-col gap-1.5">
             <label className="flex flex-col gap-1.5 text-small font-medium">
               Name
-              <Input value={name} onChange={(e) => setName(e.target.value)} />
+              <Input value={name} onChange={(e) => edit({ name: e.target.value })} />
             </label>
             <FieldError error={errorOf("name")} />
           </div>
@@ -401,14 +440,14 @@ export function Editor({
                 className={cx(fieldLook, "min-h-48 w-full flex-1 resize-y px-3 py-2 font-normal")}
                 rows={12}
                 value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
+                onChange={(e) => edit({ prompt: e.target.value })}
               />
             </label>
             <FieldError error={errorOf("prompt")} />
           </div>
         </div>
         <div className="flex min-w-0 flex-col gap-4">
-          <Timing time={time} set={setTime} error={errorOf("when")} />
+          <Timing time={time} set={(time) => edit({ time })} error={errorOf("when")} />
           <Group label="Runs as" error={errorOf("runs")}>
             <SegmentedControl
               aria-label="Runs as"
@@ -417,10 +456,7 @@ export function Editor({
                 { value: "self", label: "Continue a session" },
               ]}
               value={kind}
-              onValueChange={(v) => {
-                markTarget(true);
-                setKind(v);
-              }}
+              onValueChange={(kind) => aim({ kind })}
             />
             {kind === "self" && (
               <Select
@@ -428,10 +464,7 @@ export function Editor({
                 placeholder="Choose a session"
                 items={sessionItems}
                 value={session ?? null}
-                onValueChange={(v) => {
-                  markTarget(true);
-                  choose(v);
-                }}
+                onValueChange={(session) => aim({ session })}
               />
             )}
             {creator && (
@@ -458,13 +491,9 @@ export function Editor({
                     icon: <ProjectIcon project={p.id} name={p.name} />,
                   }))}
                   value={project ?? null}
-                  onValueChange={(value) => {
-                    markTarget(true);
-                    select(value);
-                    toggleWorktree(undefined);
-                    setBase(undefined);
-                    setHint("");
-                  }}
+                  onValueChange={(project) =>
+                    aim({ project, worktree: undefined, base: undefined, hint: "" })
+                  }
                 />
               </Group>
               <Group label="Agent and model" error={errorOf("agent")}>
@@ -479,14 +508,15 @@ export function Editor({
                     fast={fast}
                     arrow
                     disabled={false}
-                    onPick={(next) => {
-                      markTarget(true);
-                      if (next.agent !== agent) setMode(undefined);
-                      pick(next.agent);
-                      setModel(next.model);
-                      setLevel(next.level);
-                      setFast(next.fast);
-                    }}
+                    onPick={(next) =>
+                      aim({
+                        agent: next.agent,
+                        model: next.model,
+                        level: next.level,
+                        fast: next.fast,
+                        mode: next.agent === agent ? mode : undefined,
+                      })
+                    }
                     retryAgents={reload}
                     retryModels={models.reload}
                   />
@@ -498,10 +528,7 @@ export function Editor({
                     aria-label="Permission mode"
                     value={mode ?? ""}
                     items={[{ value: "", label: "Default" }, ...modeItems(entry?.modes ?? [])]}
-                    onValueChange={(v) => {
-                      markTarget(true);
-                      setMode(isPermissionMode(v) ? v : undefined);
-                    }}
+                    onValueChange={(v) => aim({ mode: isPermissionMode(v) ? v : undefined })}
                   />
                 </Group>
               )}
@@ -510,10 +537,7 @@ export function Editor({
                   label="Run in a new worktree"
                   checked={worktree}
                   disabled={!bases && !worktree}
-                  onCheckedChange={(v) => {
-                    markTarget(true);
-                    toggleWorktree(v);
-                  }}
+                  onCheckedChange={(worktree) => aim({ worktree })}
                 />
                 {!bases ? (
                   <BasesStatus failure={failure} reload={retry} />
@@ -525,30 +549,18 @@ export function Editor({
                         bases={bases}
                         value={base}
                         disabled={false}
-                        onChange={(value) => {
-                          markTarget(true);
-                          setBase(value ?? undefined);
-                        }}
+                        onChange={(value) => aim({ base: value ?? undefined })}
                       />
                       {base.kind === "remote" && (
                         <Checkbox
                           label="Fetch first"
                           checked={base.fetch !== false}
-                          onCheckedChange={(fetch) => {
-                            markTarget(true);
-                            setBase({ ...base, fetch });
-                          }}
+                          onCheckedChange={(fetch) => aim({ base: { ...base, fetch } })}
                         />
                       )}
                       <label className="flex flex-col gap-1 text-small text-muted">
                         Branch hint
-                        <Input
-                          value={hint}
-                          onChange={(e) => {
-                            markTarget(true);
-                            setHint(e.target.value);
-                          }}
-                        />
+                        <Input value={hint} onChange={(e) => aim({ hint: e.target.value })} />
                       </label>
                     </>
                   )
@@ -557,7 +569,11 @@ export function Editor({
             </>
           )}
           <Group label="Check script" error={errorOf("script")} several>
-            <Switch label="Run a script first" checked={useScript} onCheckedChange={toggle} />
+            <Switch
+              label="Run a script first"
+              checked={useScript}
+              onCheckedChange={(useScript) => edit({ useScript })}
+            />
             {text !== undefined && (
               <>
                 <p className="text-small text-muted">{scriptRule}</p>
@@ -566,7 +582,7 @@ export function Editor({
                   className={cx(fieldLook, "w-full px-3 py-2 font-code")}
                   rows={7}
                   value={script}
-                  onChange={(e) => setScript(e.target.value)}
+                  onChange={(e) => edit({ script: e.target.value })}
                 />
                 {hidden(text) && (
                   <>
@@ -583,7 +599,7 @@ export function Editor({
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
-        <Switch label="On" checked={enabled} onCheckedChange={setEnabled} />
+        <Switch label="On" checked={enabled} onCheckedChange={(enabled) => edit({ enabled })} />
         <span className="ml-auto" />
         {cancel && <Button onClick={cancel}>Cancel</Button>}
         <Button

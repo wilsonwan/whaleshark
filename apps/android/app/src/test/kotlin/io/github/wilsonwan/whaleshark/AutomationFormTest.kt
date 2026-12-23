@@ -289,6 +289,56 @@ class AutomationFormTest : ShellFixture() {
     }
 
     @Test
+    fun duplicateOpensTheFormOfANewOneThatIsOff() = runTest {
+        val fake = open()
+        tap("automation-${id("report")}")
+        settle()
+        tag("menu-Nightly report").performClick()
+        tap("automation-duplicate")
+        settle()
+        assertTrue(fake.params("schedules.create").isEmpty())
+        tag("automation-name").assertTextContains("Nightly report (copy)")
+        tag("automation-form-on").performScrollTo().assertIsOff()
+        type("automation-name", "Second report")
+        tap("automation-save")
+        settle()
+        val old = checkNotNull(fake.schedules.detail(id("report")))
+        val sent = fake.params("schedules.create").single()
+        assertEquals("Second report", sent.getValue("name").jsonPrimitive.content)
+        assertEquals(JsonPrimitive(false), sent["enabled"])
+        assertEquals(JsonPrimitive("exit 1"), sent["script"])
+        for (part in listOf("prompt", "trigger", "target")) assertEquals(old[part], sent[part])
+        assertTrue(fake.params("schedules.update").isEmpty())
+    }
+
+    @Test
+    fun duplicateAsksBeforeItReplacesTheOneThatWasBegun() = runTest {
+        open()
+        tap("automation-new")
+        press("automation-blank")
+        settle()
+        type("automation-name", "Begun")
+        systemBack()
+        settle()
+        tap("automation-${id("report")}")
+        settle()
+        tag("menu-Nightly report").performClick()
+        tap("automation-duplicate")
+        text("Replace the new automation").assertExists()
+        tap("cancel")
+        assertEquals("Begun", forms.fresh?.let(forms::get)?.name)
+        tag("menu-Nightly report").performClick()
+        tap("automation-duplicate")
+        tap("confirm")
+        settle()
+        tag("automation-name").assertTextContains("Nightly report (copy)")
+        systemBack()
+        settle()
+        tag("automation-page").assertExists()
+        assertNull(forms.fresh)
+    }
+
+    @Test
     fun theServersRefusalIsShownAndTheFormStays() = runTest {
         val fake = open()
         edit("off")

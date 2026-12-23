@@ -282,6 +282,22 @@ internal fun nextWords(time: TimeDraft, words: TimeWords, now: Long): String? =
         null
     }
 
+private const val COPY = " (copy)"
+
+/** The form of a new automation with the values of this one, turned off. */
+internal fun Schedule.copyDraft(zone: ZoneId): AutomationDraft {
+    val kept = MAX_SCHEDULE_NAME - COPY.length
+    val end = if (name.within(kept)) name.length else name.offsetByCodePoints(0, kept)
+    return AutomationDraft(
+        name.take(end) + COPY,
+        prompt,
+        time.draft(zone.id),
+        target.draft(),
+        script?.text,
+        enabled = false,
+    )
+}
+
 /** The form with the values of the template filled in. */
 internal fun AutomationTemplate.draft(now: Long, zone: ZoneId): AutomationDraft {
     val id = zone.id

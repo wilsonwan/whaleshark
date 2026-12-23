@@ -5,7 +5,7 @@ import { Dialog } from "../ui/Dialog";
 import { Revealed } from "../ui/Revealed";
 import { Editor, type Draft } from "./Editor";
 import { TemplateGrid } from "./Templates";
-import { changes, type Definition } from "./form";
+import { changes, sameContent, type Definition } from "./form";
 import { ScheduleError, type Row, type Schedules } from "./source";
 export type Action =
   | { kind: "new"; draft?: Draft }
@@ -36,36 +36,34 @@ export function Actions({
   const { kind } = action;
   const { rows, pending } = store.snapshot();
   const current = "row" in action ? rows.get(action.row.id) : undefined;
-  const [row, setRow] = useState("row" in action ? action.row : undefined);
   const [version, reload] = useState(0);
-  const [loaded, set] = useState<{ row: Row; schedule: Schedule; version: number }>();
+  const [loaded, set] = useState<{ row: Row; schedule: Schedule }>();
+  const [base, touch] = useState<Schedule>();
+  const [form, restart] = useState(0);
   const [error, report] = useState("");
-  const [failed, fail] = useState(false);
-  const schedule =
-    loaded?.row === row && loaded?.version === version ? loaded?.schedule : undefined;
-  const changed = row !== current;
+  const [failed, fail] = useState("");
+  const schedule = loaded?.schedule;
+  const conflict = !!base && !!schedule && !sameContent(base, schedule);
+  const changed = action.kind === "delete" && action.row !== current;
   const busy = unavailable || pending.has(current?.id ?? "");
+  const reading = kind === "edit" && loaded?.row !== current;
   useEffect(() => {
-    if (!row || kind === "delete" || kind === "templates") return;
+    if (!current || kind !== "edit" || unavailable) return;
     const controller = new AbortController();
-    fail(false);
-    void store.get(row, controller.signal).then(
+    fail("");
+    void store.get(current, controller.signal).then(
       (schedule) => {
-        if (!controller.signal.aborted) set({ row, schedule, version });
+        if (!controller.signal.aborted) set({ row: current, schedule });
       },
       (error: unknown) => {
-        const failure = error instanceof Error ? error : new Error(String(error));
-        if (!controller.signal.aborted) {
-          report(failure.message);
-          fail(true);
-        }
+        if (!controller.signal.aborted)
+          fail(error instanceof Error ? error.message : String(error));
       },
     );
     return () => controller.abort();
-  }, [store, row, version, kind]);
-  function refresh() {
+  }, [store, current, version, kind, unavailable]);
+  function retry() {
     report("");
-    setRow(current);
     reload((v) => v + 1);
   }
   async function send(value?: Definition) {
@@ -79,12 +77,18 @@ export function Actions({
       else if (kind === "edit" && schedule && value) {
         const patch = changes(value, schedule);
         if (Object.keys(patch).length)
-          await store.write(current, "schedules.update", { id: current.id, ...patch });
+          await store.write(current, "schedules.update", {
+            id: current.id,
+            ...patch,
+            ifUpdatedAt: schedule.updatedAt,
+          });
       } else return;
       close();
     } catch (error) {
-      if (error instanceof ScheduleError && error.code === "conflict") refresh();
-      report(error instanceof Error ? error.message : "Could not save the automation.");
+      if (kind === "edit" && error instanceof ScheduleError && error.code === "conflict") {
+        retry();
+        report("The automation just changed. Save again.");
+      } else report(error instanceof Error ? error.message : "Could not save the automation.");
     }
   }
   return (
@@ -100,20 +104,42 @@ export function Actions({
       {unavailable && <p role="status">Automations are unavailable. Saving is disabled.</p>}
       {kind === "templates" ? (
         <TemplateGrid choose={start} />
-      ) : kind !== "new" && !current && !unavailable ? (
+      ) : kind !== "new" && !current && !unavailable && !base ? (
         <p role="alert">This automation was removed.</p>
       ) : (
         <>
+          {base && !current && !unavailable && (
+            <p role="alert">This automation was removed. Your changes are not saved.</p>
+          )}
           {!unavailable && changed && (
-            <p role="alert">
-              This automation changed in another window.{" "}
-              {kind === "edit" && (
-                <>
-                  Saving overwrites the fields you changed.{" "}
-                  <Button onClick={refresh}>Reload</Button>
-                </>
-              )}
-            </p>
+            <p role="alert">This automation changed in another window.</p>
+          )}
+          {conflict && current && (
+            <div role="alert" className="flex flex-col gap-2">
+              <p>
+                This automation was changed since you opened it. Your changes are not saved. If you
+                keep them, everything you did not touch stays as it is now.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  onClick={() => {
+                    report("");
+                    touch(schedule);
+                  }}
+                >
+                  Keep my changes
+                </Button>
+                <Button
+                  onClick={() => {
+                    report("");
+                    touch(undefined);
+                    restart((n) => n + 1);
+                  }}
+                >
+                  Take the new one
+                </Button>
+              </div>
+            </div>
           )}
           {kind === "delete" ? (
             <>
@@ -126,21 +152,28 @@ export function Actions({
             </>
           ) : kind === "new" || (kind === "edit" && schedule) ? (
             <Editor
-              key={version}
+              key={form}
               original={schedule}
               draft={action.kind === "new" ? action.draft : undefined}
-              disabled={busy}
+              disabled={busy || conflict || reading}
+              onTouch={() => touch((before) => before ?? schedule)}
               cancel={close}
               save={(value) => void send(value)}
             />
-          ) : failed ? (
-            <Button onClick={refresh}>Retry</Button>
-          ) : (
+          ) : failed ? null : (
             <p role="status">Loading automation…</p>
+          )}
+          {failed && current && (
+            <div role="alert" className="flex flex-wrap items-center gap-2">
+              <p>
+                <Revealed text={failed} controls />
+              </p>
+              <Button onClick={retry}>Retry</Button>
+            </div>
           )}
         </>
       )}
-      {error && (
+      {error && !conflict && (
         <p role="alert">
           <Revealed text={error} controls />
         </p>

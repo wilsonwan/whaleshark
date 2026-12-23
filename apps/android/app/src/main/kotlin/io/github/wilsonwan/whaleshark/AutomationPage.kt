@@ -51,6 +51,7 @@ internal fun AutomationPage(
     back: (() -> Unit)?,
     leave: () -> Unit,
     edit: () -> Unit,
+    duplicate: (AutomationDraft) -> Unit,
     openSession: (String) -> Unit,
 ) {
     val sessions = source.sessions ?: return
@@ -77,6 +78,7 @@ internal fun AutomationPage(
     val name = detail?.name ?: "An automation"
     val online = source.connected != null
     var deleting by rememberSaveable(id) { mutableStateOf(false) }
+    var replacing by rememberSaveable(id) { mutableStateOf(false) }
     val place =
         listOfNotNull(
             source.name.takeIf { several },
@@ -87,7 +89,11 @@ internal fun AutomationPage(
     val words = rememberTimeWords()
     val now = clock(60_000)
     val history = book.history?.takeIf { it.id == id }
-    val unsaved = sessions.drafts.automations[AutomationKey(source.id, id)]?.typed == true
+    val forms = sessions.drafts.automations
+    fun copy() {
+        if (detail?.known == true) duplicate(detail.copyDraft(words.zone))
+    }
+    val unsaved = forms[AutomationKey(source.id, id)]?.typed == true
     val list = rememberLazyListState()
     var sought by rememberSaveable(id) { mutableStateOf(failed) }
     val runs = history?.runs.orEmpty()
@@ -103,6 +109,14 @@ internal fun AutomationPage(
         menu =
             listOf(
                 MenuEntry(
+                    "Duplicate",
+                    LineIcons.copy,
+                    enabled = online && detail?.known == true,
+                    tag = "automation-duplicate",
+                ) {
+                    if (forms.fresh?.let(forms::get)?.typed == true) replacing = true else copy()
+                },
+                MenuEntry(
                     "Delete",
                     LineIcons.trash,
                     enabled = online && !automation.changing,
@@ -110,7 +124,7 @@ internal fun AutomationPage(
                     tag = "automation-delete",
                 ) {
                     deleting = true
-                }
+                },
             ),
         actions =
             listOf(
@@ -158,6 +172,11 @@ internal fun AutomationPage(
             item(key = "end") { RunsEnd(history, online) }
         }
     }
+    if (replacing)
+        ReplaceBegun({ replacing = false }) {
+            replacing = false
+            copy()
+        }
     if (deleting)
         Confirm(
             "Delete ${name.marked()} and its run history?",

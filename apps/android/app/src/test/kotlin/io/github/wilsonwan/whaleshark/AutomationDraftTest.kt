@@ -124,6 +124,20 @@ class AutomationDraftTest {
     }
 
     @Test
+    fun aCopyHoldsTheSameTurnedOffWithinTheNameLimit() {
+        val daily =
+            saved.copy(
+                time = ScheduleTime.Daily(listOf("09:00"), listOf("mon"), "UTC"),
+                script = ScheduleScript("exit 1", true),
+            )
+        val copy = AutomationValues(daily.copyDraft(zone), null).plan(daily.target)
+        assertEquals(daily.plan.copy(name = "Report (copy)", enabled = false), copy)
+        val long = saved.copy(name = "🐋".repeat(60)).copyDraft(zone)
+        assertEquals("🐋".repeat(53) + " (copy)", long.name)
+        assertNull(problem(long))
+    }
+
+    @Test
     fun theNextTimesNeedACompleteTime() {
         val words = TimeWords(zone, true)
         fun next(draft: AutomationDraft) = nextWords(checkNotNull(draft.time), words, now)

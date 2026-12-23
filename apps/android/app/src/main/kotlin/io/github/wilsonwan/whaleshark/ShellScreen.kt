@@ -675,6 +675,25 @@ internal fun ShellScreen(shell: Shell) {
                             )
                         }
                     }
+                    fun openForm(machine: String, draft: AutomationDraft? = null) {
+                        val forms = sources.find { it.id == machine }?.sessions?.drafts?.automations
+                        if (draft != null) forms?.set(AutomationKey(machine, null), draft)
+                        editing = "$machine/"
+                    }
+                    fun makeAutomation(draft: AutomationDraft?) {
+                        val forms =
+                            sources.firstNotNullOfOrNull { it.sessions }?.drafts?.automations
+                        val on =
+                            if (draft == null) forms?.fresh?.machine
+                            else
+                                sources
+                                    .find {
+                                        it.connected != null &&
+                                            it.sessions?.automations?.old == false
+                                    }
+                                    ?.id
+                        if (on != null) openForm(on, draft)
+                    }
                     val automationPage: @Composable (String) -> Unit = { shown ->
                         val owner = sources.find { it.id == shown.automationMachine() }
                         if (owner == null)
@@ -695,6 +714,7 @@ internal fun ShellScreen(shell: Shell) {
                                     back.takeIf { !wide },
                                     { if (automation == shown) automation = null },
                                     { editing = shown },
+                                    { openForm(owner.id, it) },
                                 ) { id ->
                                     all.find { it.entry.id == owner.id }
                                         ?.let {
@@ -741,23 +761,6 @@ internal fun ShellScreen(shell: Shell) {
                                     ),
                                 )
                             }
-                    }
-                    fun makeAutomation(draft: AutomationDraft?) {
-                        val forms =
-                            sources.firstNotNullOfOrNull { it.sessions }?.drafts?.automations
-                        val kept = forms?.fresh
-                        val on =
-                            if (draft == null) kept?.machine
-                            else
-                                sources
-                                    .find {
-                                        it.connected != null &&
-                                            it.sessions?.automations?.old == false
-                                    }
-                                    ?.id
-                        if (forms == null || on == null) return
-                        if (draft != null) forms[AutomationKey(on, null)] = draft
-                        editing = "$on/"
                     }
                     val automations: @Composable (Frame, (@Composable () -> Unit)?) -> Unit =
                         { itsFrame, side ->
