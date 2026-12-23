@@ -21,7 +21,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter } from "./adapter.ts";
 import { AgentSetups } from "./agent-setup/runs.ts";
 import { AgentChecks } from "./agent-checks.ts";
-import { AgentModels } from "./agent-models.ts";
+import { AgentModels, agentsWithOtherModels } from "./agent-models.ts";
 import { AgentModes, checkAdapterModes } from "./agent-modes.ts";
 import { AgentEnvironments, userShell, type EnvironmentReader } from "./agent-environment.ts";
 import { Attachments, type AttachmentLimits, type WriteBytes } from "./attachments/attachments.ts";
@@ -80,6 +80,7 @@ import { usageReport } from "./usage/report.ts";
 import { systemFiles } from "./files-system.ts";
 import { VisualChecks } from "./visual-checks.ts";
 import { worktreeFolder, Worktrees } from "./worktrees.ts";
+import { windowsHomes } from "./wsl.ts";
 import { WorktreePresence, type PresenceFiles } from "./worktree-presence.ts";
 import { createTerminalHandlers } from "./terminals/handlers.ts";
 import { hostLaunch } from "./terminals/launch.ts";
@@ -121,8 +122,7 @@ export interface Call {
 
 export type Handlers = {
   connected?: (
-    peer: Pick<Call, "transfers" | "sendEvent" | "requester"> & {
-      app?: string;
+    peer: Pick<Call, "transfers" | "sendEvent" | "requester" | "app" | "phone"> & {
       forwards?: (open: NonNullable<ForwardCarrier["onOpen"]>) => void;
     },
   ) => () => void;
@@ -228,13 +228,14 @@ export function createProjectHandlers(
     ...(options.worktreeFolder ? { worktreeFolder: options.worktreeFolder } : {}),
     ...(options.reader ? { reader: options.reader } : {}),
     ...(options.clock ? { clock: options.clock } : {}),
+    windowsHomes: windowsHomes(),
   });
   return {
     projects,
     folders,
     handlers: {
       "folders.list": (params) => folders.list(params),
-      "folders.repositories": () => folders.repositories(),
+      "folders.repositories": (params) => folders.repositories(params),
       "projects.add": async (params) => {
         const path = await folders.checkProjectFolder(params.path);
         return { project: clientProject(projects.add(path)) };
@@ -306,7 +307,7 @@ function serverHandlers(
     db: parts.db,
     directory: parts.directory,
     log: parts.log,
-    changed(params) {
+    changed(params, before) {
       if (params.allowPortForwardStreams === false) forwards.cancel();
       if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
       if (params.continueAfterLimit === false) sessions.cancelContinues();
@@ -315,10 +316,13 @@ function serverHandlers(
       parts.machine.setDisplay({ name: params.displayName, icon: params.displayIcon });
       if (params.agentPreferences !== undefined) {
         variables.prune();
+        const added = agentsWithOtherModels(before.agentPreferences, params.agentPreferences);
         for (const agent of variables.changed()) {
+          added.delete(agent);
           recheck(agent);
           reopenAgentSessions(agent);
         }
+        for (const agent of added) setups.modelsChanged(agent);
       }
     },
   });
@@ -415,6 +419,7 @@ function serverHandlers(
   function recheck(agent: string) {
     checks.forget(agent);
     models.forget(agent);
+    setups.modelsChanged(agent);
   }
   function refuseTurnedOff(agent: string) {
     if (settings.values.agentPreferences?.[agent]?.off === true)
@@ -880,6 +885,7 @@ function serverHandlers(
     ...createReadAloudHandlers(parts, { clock: sessionClock, ...options.readAloud }),
     ...createTerminalHandlers(terminals),
     connected: (peer) => {
+      phones.greeted(peer);
       const disconnect = setups.connect(peer);
       const leaveSignIn = gitHubSignIn.connect(peer.transfers);
       if (peer.requester) visuals.connect(peer.requester, peer.app ?? "");
@@ -903,7 +909,7 @@ function serverHandlers(
     "agents.setupRuns": () => setups.list(),
     "agents.list": async () => ({ agents: await checks.list() }),
     "agents.models": async (params) => ({
-      models: await models.list(sessions.adapter(params.agent)),
+      models: await models.list(sessions.adapter(params.agent), params.refresh),
     }),
     "sessions.start": start,
     "sessions.switchAgent": (params) => {

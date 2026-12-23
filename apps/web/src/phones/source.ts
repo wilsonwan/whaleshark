@@ -5,6 +5,8 @@ import type {
   PairingCode,
   PairingRefusal,
   Params,
+  PhoneByHand,
+  PhoneList,
   Result,
 } from "@whaleshark/protocol";
 import type { DesktopPhones, DoorAgreement } from "../desktop";
@@ -19,7 +21,12 @@ const pairTimeoutMs = 60_000;
 export type PhonesStatus =
   | { status: "unavailable"; reason: "not-connected" | "old-server" | "reading" }
   | { status: "failed"; message: string }
-  | { status: "available"; phones: readonly PairedPhone[] };
+  | {
+      status: "available";
+      phones: readonly PairedPhone[];
+      /** Empty from an earlier server, which does not know them. */
+      byHand: readonly PhoneByHand[];
+    };
 
 /** Where a pairing is. All but `making`, `code`, `asked` and `let-in` are its end. */
 export type PairingStep =
@@ -76,6 +83,12 @@ function store<T>(first: T) {
   };
 }
 
+const available = ({ phones, byHand = [] }: PhoneList): PhonesStatus => ({
+  status: "available",
+  phones,
+  byHand,
+});
+
 function stepOf(change: PairingChange): PairingStep {
   const { state, ...rest } = change;
   return { step: state, ...rest } as PairingStep;
@@ -114,9 +127,7 @@ export function createPhonesSource(
     void request("phones.subscribe", {}).then((reply) => {
       if (asked !== subscription) return;
       status.set(
-        reply.ok
-          ? { status: "available", phones: reply.value.phones }
-          : { status: "failed", message: reply.failure.message },
+        reply.ok ? available(reply.value) : { status: "failed", message: reply.failure.message },
       );
     });
   }
@@ -143,7 +154,7 @@ export function createPhonesSource(
     if (event.connection !== connection) return;
     if (event.name === "phones.changed") {
       subscription++;
-      status.set({ status: "available", phones: event.data.phones });
+      status.set(available(event.data));
     } else if (event.name === "phones.pairing")
       for (const pairing of pairings) pairing.changed(event.data.pairing, event.data.change);
   }

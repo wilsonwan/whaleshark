@@ -31,6 +31,8 @@ interface Row {
   needsProbe?: boolean;
   result?: SetupReply;
   progress?: Progress;
+  /** The last install on another computer failed, and the person did not dismiss it. */
+  installFailed?: boolean;
 }
 interface Setup {
   desktop: Desktop;
@@ -43,7 +45,8 @@ interface Setup {
     restored?: Progress,
   ) => void;
   ready: boolean;
-  control: (id: string, action: "cancel" | "now") => void;
+  install: (id: string, replace?: boolean) => void;
+  control: (id: string, action: "cancel" | "now" | "cancelInstall") => void;
   dismiss: (id: string) => void;
 }
 const Context = createContext<Setup>({
@@ -51,12 +54,15 @@ const Context = createContext<Setup>({
   rows: {},
   ready: false,
   control: () => {},
+  install: () => {},
   run: () => {},
   dismiss: () => {},
 });
 /** Nothing can be asked of this computer's Linux before it is there and ready. */
 export const needsLinux = (state: ServerState) =>
   state.state === "not-installed" && (state.reason === "no-linux" || state.reason === "no-systemd");
+const isMissing = (state: ServerState) =>
+  state.state === "not-installed" && state.reason === "missing";
 const route = (m: MachineSummary) => JSON.stringify([m.host, m.port, m.user, m.identityFile]);
 
 export function SetupProvider({ desktop, children }: { desktop: Desktop; children: ReactNode }) {
@@ -65,6 +71,7 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
   const [ready, setReady] = useState(!desktop.setup);
   const routes = useRef(new Map<string, string>());
   const pending = useRef(new Map<string, symbol>());
+  const begun = useRef(new Set<string>());
   const patch = useCallback(
     (id: string, change: Partial<Row>) =>
       setRows((all) => ({ ...all, [id]: { ...all[id], ...change } })),
@@ -77,7 +84,7 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
       pending.current.set(id, token);
       patch(id, {
         progress: restored ?? { machine: id, step },
-        ...(!automatic && { result: undefined }),
+        ...(!automatic && { result: undefined, installFailed: false }),
       });
       void task().then((reply) => {
         if (pending.current.get(id) !== token) return;
@@ -90,7 +97,9 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
           const needsProbe = !info && (change || !!restored || before?.needsProbe);
           const result =
             automatic && (reply.ok || before?.result?.message) ? before?.result : reply;
-          return { ...all, [id]: { info, result, needsProbe } };
+          const installFailed =
+            step === "install" && id !== localMachine ? !reply.ok : before?.installFailed;
+          return { ...all, [id]: { info, result, needsProbe, installFailed } };
         });
       });
     },
@@ -110,7 +119,8 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
     void setup.jobs().then((jobs) => {
       if (disposed) return;
       for (const progress of jobs) {
-        const { machine, step } = progress;
+        const { machine } = progress;
+        const step = progress.installing ? "install" : progress.step;
         run(machine, step, () => setup.resume(machine), false, progress);
       }
       setReady(true);
@@ -119,11 +129,31 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
       disposed = true;
     };
   }, [desktop, run]);
+  const install = useCallback<Setup["install"]>(
+    (id, replace = false) => {
+      const setup = desktop.setup;
+      if (!setup) return;
+      begun.current.add(id);
+      run(
+        id,
+        "install",
+        () => (replace ? setup.install(id, "replace") : setup.install(id)),
+        false,
+        { machine: id, step: "probe", installing: true },
+      );
+    },
+    [desktop, run],
+  );
   const control: Setup["control"] = (id, action) => {
     const setup = desktop.setup;
     if (!setup) return;
     const token = pending.current.get(id);
-    const task = action === "cancel" ? setup.cancelUpdate(id) : setup.update(id, "now");
+    const task =
+      action === "cancelInstall"
+        ? setup.cancelInstall(id)
+        : action === "cancel"
+          ? setup.cancelUpdate(id)
+          : setup.update(id, "now");
     void task.then((result) => {
       if (!result.ok && token && pending.current.get(id) === token) patch(id, { result });
     });
@@ -135,6 +165,7 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
       if (next.get(id) !== previous) {
         pending.current.delete(id);
         states.current.delete(id);
+        begun.current.delete(id);
         setRows((all) => {
           const copy = { ...all };
           delete copy[id];
@@ -145,7 +176,7 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
     routes.current = next;
     const setup = desktop.setup;
     if (!setup || !ready) return;
-    for (const { id, state } of machines) {
+    for (const { id, state, adding } of machines) {
       if (pending.current.has(id)) continue;
       const key =
         state.state === "not-installed"
@@ -155,6 +186,10 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
             : state.state;
       const before = states.current.get(id);
       states.current.set(id, key);
+      if (adding) {
+        if (isMissing(state) && !begun.current.has(id)) install(id);
+        continue;
+      }
       if (
         key !== before &&
         (id !== localMachine || desktop.carriedServer || desktop.linux) &&
@@ -165,7 +200,7 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
       )
         run(id, "probe", () => setup.probe(id, "background"), true);
     }
-  }, [machines, desktop, rows, run, ready]);
+  }, [machines, desktop, rows, run, install, ready]);
   return (
     <Context.Provider
       value={{
@@ -174,7 +209,8 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
         run,
         ready,
         control,
-        dismiss: (id) => patch(id, { result: undefined }),
+        install,
+        dismiss: (id) => patch(id, { result: undefined, installFailed: false }),
       }}
     >
       {children}
@@ -187,6 +223,22 @@ export function useDesktop() {
 export function useSetupRows() {
   return useContext(Context).rows;
 }
+const installStepNames = { ...stepNames, install: "Setting up the server" };
+
+/** The step an install on that computer is at, or is about to begin with. Undefined without one. */
+export function useInstallStep(id: string | null | undefined) {
+  const progress = useSetupRows()[id ?? ""]?.progress;
+  const { desktop } = useContext(Context);
+  const { machines } = useMachines();
+  const machine = machines.find((m) => m.id === id);
+  const due = !!desktop.setup && !!machine?.adding && isMissing(machine.state);
+  return progress?.installing || due
+    ? installStepNames[progress?.step ?? "probe"] + "…"
+    : undefined;
+}
+export function useInstallFailed(id: string | null) {
+  return !!useSetupRows()[id ?? ""]?.installFailed;
+}
 export function useSetupResult(id = localMachine) {
   const result = useSetupRows()[id]?.result;
   return result?.message ? result : undefined;
@@ -198,8 +250,11 @@ export function SetupMessage({
   id?: string;
   children?: ReactNode;
 }) {
-  const { dismiss } = useContext(Context);
+  const { dismiss, install } = useContext(Context);
   const result = useSetupResult(id);
+  const installFailed = useInstallFailed(id);
+  const { machines } = useMachines();
+  const connected = machines.find((m) => m.id === id)?.state.state === "connected";
   if (!result) return null;
   return (
     <div className="flex flex-col gap-1.5 text-small">
@@ -211,6 +266,11 @@ export function SetupMessage({
       </p>
       <div className="flex flex-wrap items-center gap-2">
         {children}
+        {installFailed && !connected ? (
+          <Button variant="primary" onClick={() => install(id)}>
+            Try again
+          </Button>
+        ) : null}
         <Button onClick={() => dismiss(id)}>Dismiss</Button>
       </div>
     </div>
@@ -253,7 +313,9 @@ export function offer(info: SetupReport, state: ServerState, name: string) {
         : install
           ? running
             ? undefined
-            : "Not installed"
+            : !local && info.system?.service
+              ? `Another Whaleshark server is set up on ${name}. Installing replaces it.`
+              : "Not installed"
           : older
             ? "Older"
             : info.version && current
@@ -283,6 +345,60 @@ function WaitingActions({ id, disabled }: { id: string; disabled: boolean }) {
   );
 }
 
+/** What a person can look up about an install. Nothing here has to be read first. */
+function InstallDetails({ name, info }: { name: string; info: SetupReport }) {
+  return (
+    <details>
+      <summary className="cursor-pointer text-muted">Details</summary>
+      <div className="mt-1.5 flex flex-col gap-1.5 text-muted">
+        <p>
+          Version {info.version} downloads on {name}
+          {info.size ? ` (${formatSize(info.size)})` : ""}.
+        </p>
+        <p>
+          The server usually goes in <code>~/.local/share/whaleshark/server</code>, and its data
+          stays in <code>~/.whaleshark</code>. It starts with the computer.
+        </p>
+      </div>
+    </details>
+  );
+}
+
+function Installing({
+  id,
+  step,
+  name,
+  row,
+}: {
+  id: string;
+  step: string;
+  name: string;
+  row: boolean;
+}) {
+  const { desktop, rows, control } = useContext(Context);
+  const { progress, info: checked } = rows[id] ?? {};
+  const info = progress?.report ?? checked;
+  return (
+    <div className="flex flex-col gap-1.5 text-small [overflow-wrap:anywhere]">
+      <div role="status" className="flex flex-col gap-1.5">
+        {row ? <p>Installing on {name}…</p> : null}
+        <p className="text-muted">{step}</p>
+      </div>
+      {row && desktop.sshMultiplexing === false ? (
+        <p className="text-muted">
+          Windows opens a new SSH connection for each step. {name} may ask you to sign in again.
+        </p>
+      ) : null}
+      {info?.version ? <InstallDetails name={name} info={info} /> : null}
+      {progress?.cancellable ? (
+        <div>
+          <Button onClick={() => control(id, "cancelInstall")}>Cancel</Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function CheckAgain({ id }: { id: string }) {
   const { desktop, rows, run } = useContext(Context);
   const { setup } = desktop;
@@ -306,7 +422,7 @@ export function ServerSetup({
   /** Shows only what the person should know or do about the server. */
   brief?: boolean;
 }) {
-  const { desktop, rows, run, ready } = useContext(Context);
+  const { desktop, rows, run, ready, install: installThere } = useContext(Context);
   const fallback = useConnection();
   const id = state.machine ?? "";
   const status = useSourceState()?.machines.find((m) => m.id === id)?.connection ?? fallback;
@@ -316,7 +432,9 @@ export function ServerSetup({
   const known = useMachineName(id);
   const name = inSentence(id === localMachine ? known! : (machine?.name ?? state.socket));
   const { setup, carriedServer } = desktop;
-  const { progress, result, info: checked } = rows[id] ?? {};
+  const { progress, result, info: checked, installFailed } = rows[id] ?? {};
+  const installStep = useInstallStep(id);
+  const adding = !!machine?.adding;
   const [dialog, setDialog] = useState<Change>();
   const key = machine ? route(machine) : "";
   const allowed =
@@ -326,13 +444,19 @@ export function ServerSetup({
     (!local || (!!carriedServer && !!desktop.server?.install));
   useEffect(() => {
     setDialog(undefined);
-    if (ready && row && allowed) run(id, "probe", () => setup!.probe(id, "background"), true);
-  }, [row, allowed, key, id, run, setup, ready]);
+    if (ready && row && allowed && !adding)
+      run(id, "probe", () => setup!.probe(id, "background"), true);
+  }, [row, allowed, key, id, run, setup, ready, adding]);
   if (!allowed || !setup) return children;
+  if (installStep) return <Installing id={id} step={installStep} name={name} row={row} />;
   const info = local
     ? { ...checked, current: checked?.current ?? null, version: carriedServer?.version }
     : checked;
-  const { action, message, exception } = info ? offer(info, state, name) : {};
+  const remote = id !== localMachine;
+  const offered = info && offer(info, state, name);
+  const { message, exception } = offered ?? {};
+  const action =
+    offered?.action ?? (remote && !info && !progress && isMissing(state) ? "install" : undefined);
   const syncing =
     status.source === "server" && status.state.machine === id && (!status.live || status.tooOld);
   const hold =
@@ -390,11 +514,14 @@ export function ServerSetup({
           <WaitingActions id={id} disabled={!!hold} />
         ) : (
           <>
-            {action ? (
+            {action && !(action === "install" && installFailed) ? (
               <Button
                 variant="primary"
                 disabled={!!busy || !!info?.missing}
-                onClick={() => setDialog(action)}
+                onClick={() => {
+                  if (action === "install" && remote) installThere(id, info?.system?.service);
+                  else setDialog(action);
+                }}
               >
                 {action === "install"
                   ? "Install the server"
@@ -422,6 +549,7 @@ export function ServerSetup({
         )}
         {children}
       </div>
+      {remote && action === "install" && info ? <InstallDetails name={name} info={info} /> : null}
       {dialog && info && ((dialog !== "update" && dialog !== "install") || dialog === action) ? (
         <SetupDialog
           key={String(exception)}

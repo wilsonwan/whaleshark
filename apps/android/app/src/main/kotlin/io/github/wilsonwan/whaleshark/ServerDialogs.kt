@@ -5,6 +5,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -20,6 +22,7 @@ import androidx.compose.ui.window.DialogProperties
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.setup.*
 import io.github.wilsonwan.whaleshark.setup.Action as Operation
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -36,14 +39,18 @@ private class OpenDialog(
     val panel: ServerPanel,
     val page: ServerPage,
     val shown: ServerView? = null,
-)
+) {
+    var ran = false
+}
 
 internal class ServerDialogs {
     private var open by mutableStateOf<OpenDialog?>(null)
 
     fun confirm(panel: ServerPanel, shown: ServerView) {
-        if (panel.current() == shown && !shown.busy)
+        if (panel.current() != shown || shown.busy) return
+        if (shown.offer?.install != true || shown.offer.replaces)
             open = OpenDialog(panel, ServerPage.CONFIRM, shown)
+        else panel.sendIfCurrent(ServerCommand.INSTALL, shown)
     }
 
     fun preview(panel: ServerPanel, shown: ServerView) {
@@ -84,7 +91,8 @@ internal class ServerDialogs {
         fun start(command: ServerCommand) {
             if (shell.machines.value.orEmpty().none { it.server === panel }) return
             if (open !== dialog || view.busy || shown == null || !shown.sameOffer(view)) return
-            if (panel.sendIfCurrent(command, view)) move(ServerPage.PROGRESS)
+            if (panel.sendIfCurrent(command, view))
+                move(ServerPage.PROGRESS.takeUnless { command == ServerCommand.INSTALL })
         }
         val reviewed = view.progress.result as? Outcome.Reviewed
         if (
@@ -98,7 +106,11 @@ internal class ServerDialogs {
         ) {
             SideEffect { move(ServerPage.ROLLBACK, view) }
         }
-        if (dialog.page == ServerPage.LEAVE && !running) SideEffect { move(ServerPage.PROGRESS) }
+        val over = view.progress.action == null
+        if (dialog.page == ServerPage.LEAVE && !running)
+            SideEffect { move(ServerPage.PROGRESS.takeUnless { over }) }
+        if (dialog.page == ServerPage.PROGRESS)
+            SideEffect { if (!over) dialog.ran = true else if (dialog.ran) move(null) }
         val confirming =
             dialog.page in listOf(ServerPage.CONFIRM, ServerPage.ANYWAY, ServerPage.ROLLBACK)
         if (confirming && (shown?.sameOffer(view) != true || view.busy)) {
@@ -122,9 +134,14 @@ internal class ServerDialogs {
                             Text("Server · $name", style = MaterialTheme.typography.titleLarge)
                             when (dialog.page) {
                                 ServerPage.CONFIRM ->
-                                    InstallConfirmation(machine, view, ::back, ::start) {
-                                        move(ServerPage.ANYWAY, shown)
-                                    }
+                                    if (view.offer?.install == true)
+                                        ReplaceConfirmation(machine, view, ::back) {
+                                            start(ServerCommand.INSTALL)
+                                        }
+                                    else
+                                        UpdateConfirmation(name, view, ::back, ::start) {
+                                            move(ServerPage.ANYWAY, shown)
+                                        }
                                 ServerPage.ANYWAY -> {
                                     Text(checkNotNull(view.offer?.confirmation))
                                     CancelFirst(::back)
@@ -164,20 +181,15 @@ internal class ServerDialogs {
         val step = view.progress.step
         if (running) {
             if (step != null) KeepAwake()
-            Steps(step, view.progress.action)
+            if (view.progress.action == Operation.UPDATE) InstallSteps(step)
+            else if (step != null) CurrentStep(step)
             Text("Keep Whaleshark open until this finishes.")
         }
         ServerReport(machine.name, view, showingStep = step != null)
-        if (view.progress.canCancel || view.signIn) WaitingActions(machine, panel, view, this)
-        if (view.progress.result is Outcome.Installed) ConnectionStatus(machine.state())
-        if (
-            view.failure != null &&
-                !view.signIn &&
-                view.progress.action in listOf(Operation.INSTALL, Operation.UPDATE)
-        ) {
+        if (view.updateWaits || view.signIn) WaitingActions(machine, panel, view, this)
+        if (view.failure != null && !view.signIn && view.progress.action == Operation.UPDATE) {
             Action("Try again", "server-retry", enabled = !view.busy) {
-                if (view.offer?.install == true || view.offer?.update == true) confirm(panel, view)
-                else back()
+                if (view.offer?.update == true) confirm(panel, view) else back()
             }
         }
         Action(if (running) "Back" else "Done", "server-done", look = Look.FILLED, onClick = back)
@@ -194,53 +206,80 @@ private fun CancelFirst(cancel: () -> Unit) {
 }
 
 @Composable
-private fun InstallConfirmation(
+private fun ReplaceConfirmation(
     machine: Machine,
+    view: ServerView,
+    back: () -> Unit,
+    replace: () -> Unit,
+) {
+    val offer = checkNotNull(view.offer)
+    val name = machine.name
+    Text(replaceQuestion(name))
+    val needsIdle = machine.state() is MachineState.Connected
+    if (needsIdle) IdleHold(name, offer.idle)
+    InstallDetails(view)
+    CancelFirst(back)
+    Action(
+        "Replace",
+        "server-install",
+        enabled = !needsIdle || offer.idle == Idle.IDLE,
+        look = Look.FILLED,
+        onClick = replace,
+    )
+}
+
+internal fun replaceQuestion(name: String) =
+    "Whaleshark is already set up on $name. Put this app's version in its place? " +
+        "Projects and sessions stay."
+
+/** What an install downloads and where it goes, closed until the person asks. */
+@Composable
+internal fun InstallDetails(view: ServerView) {
+    val facts = view.offer?.facts ?: return
+    var open by rememberSaveable { mutableStateOf(false) }
+    DetailsToggle("Details", "server-details", open) { open = !open }
+    if (!open) return
+    val made = listOfNotNull(view.release, facts.cpu?.name?.lowercase()?.let { "for $it" })
+    val size = facts.size?.let { ", ${fileSize(it.toLong())} to download" }.orEmpty()
+    Text("Server ${made.joinToString(" ")}$size.")
+    Text(
+        "It usually goes in ~/.local/share/whaleshark/server, and its data stays in ~/.whaleshark. It starts with the computer."
+    )
+}
+
+@Composable
+private fun UpdateConfirmation(
+    name: String,
     view: ServerView,
     back: () -> Unit,
     start: (ServerCommand) -> Unit,
     anyway: () -> Unit,
 ) {
     val offer = checkNotNull(view.offer)
-    val name = machine.name
-    val install = offer.install
-    val verb = if (install) "Install" else "Update"
     val download =
         offer.facts.size
             ?.let {
                 " Download ${fileSize(it.toLong())} for ${offer.facts.cpu?.name?.lowercase()}."
             }
             .orEmpty()
-    Text("$verb server ${view.release} on $name?$download")
-    if (install) {
+    Text("Update server ${view.release} on $name?$download")
+    Text("Updating restarts the server.")
+    if (offer.canWait)
         Text(
-            "The server usually goes in ~/.local/share/whaleshark/server, and its data stays in ~/.whaleshark."
+            "Update when idle waits until no session has worked for 60 seconds. Keep this app open while it waits."
         )
-        Text(
-            "It starts with the computer. A Whaleshark server that is already set up there is replaced."
-        )
-    } else {
-        Text("Updating restarts the server.")
-        if (offer.canWait)
-            Text(
-                "Update when idle waits until no session has worked for 60 seconds. Keep this app open while it waits."
-            )
-    }
-    val needsIdle =
-        if (install) machine.state() is MachineState.Connected else offer.confirmation == null
+    val needsIdle = offer.confirmation == null
     if (needsIdle) IdleHold(name, offer.idle)
     CancelFirst(back)
-    val enabled = !needsIdle || offer.idle == Idle.IDLE
-    if (install)
-        Action("Install", "server-install", enabled = enabled, look = Look.FILLED) {
-            start(ServerCommand.INSTALL)
-        }
-    else {
-        Action("Update now", "server-update", enabled = enabled, look = Look.FILLED) {
-            if (offer.confirmation != null) anyway() else start(ServerCommand.NOW)
-        }
-        if (offer.canWait) Action("Update when idle", "server-wait") { start(ServerCommand.WAIT) }
+    Action(
+        "Update now",
+        "server-update",
+        enabled = !needsIdle || offer.idle == Idle.IDLE,
+        look = Look.FILLED,
+    ) {
+        if (offer.confirmation != null) anyway() else start(ServerCommand.NOW)
     }
+    if (offer.canWait) Action("Update when idle", "server-wait") { start(ServerCommand.WAIT) }
 }
 
 @Composable
@@ -296,17 +335,37 @@ internal val Step.title: String
             Step.LINGER -> "Setting the server to keep running"
         }
 
+private val installSteps =
+    listOf(Step.SPACE, Step.DOWNLOAD, Step.VERIFY, Step.UNPACK, Step.INSTALL, Step.CLEANUP)
+
 @Composable
-private fun Steps(current: Step?, action: Operation?) {
-    val steps =
-        listOf(Step.SPACE, Step.DOWNLOAD, Step.VERIFY, Step.UNPACK, Step.INSTALL, Step.CLEANUP)
-    if (current != null)
-        Text(
-            "${current.title}, running",
-            Modifier.testTag("server-step").semantics { liveRegion = LiveRegionMode.Polite },
-            style = MaterialTheme.typography.titleMedium,
-        )
-    if (action == Operation.INSTALL || action == Operation.UPDATE) {
-        for (step in steps) Text(if (step == current) "› ${step.title}" else step.title)
+internal fun CurrentStep(step: Step) =
+    Text(
+        "${step.title}, running",
+        Modifier.testTag("server-step").semantics { liveRegion = LiveRegionMode.Polite },
+        style = MaterialTheme.typography.titleMedium,
+    )
+
+/** The steps of an install or an update: those that are done, the one that runs, those to come. */
+@Composable
+internal fun InstallSteps(current: Step?) {
+    if (current != null && current !in installSteps) CurrentStep(current)
+    val at = installSteps.indexOf(current)
+    val colors = MaterialTheme.colorScheme
+    for ((index, step) in installSteps.withIndex()) Row(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(20.dp), Alignment.Center) {
+            if (index == at) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            else if (index < at)
+                Icon(LineIcons.check, "Done", Modifier.size(18.dp), tint = colors.primary)
+        }
+        if (index == at) CurrentStep(step)
+        else
+            Text(
+                step.title,
+                color = if (index < at) colors.onSurface else colors.onSurfaceVariant,
+            )
     }
 }

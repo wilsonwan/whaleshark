@@ -49,6 +49,12 @@ export function entryPath(folder: string, name: string): string {
   return folder.endsWith("/") ? `${folder}${name}` : `${folder}/${name}`;
 }
 
+/**
+ * The folder with this path is on a Windows drive, as Linux on Windows (WSL) shows it. Group 1 is
+ * the letter of the drive.
+ */
+export const windowsDrivePath = /^\/mnt\/([a-z])(?=\/|$)/;
+
 /** The most repositories `folders.repositories` gives. */
 export const maxGitFolders = 100;
 
@@ -63,11 +69,14 @@ export type GitFolder = z.output<typeof gitFolderSchema>;
 
 export const gitFolderMethods = {
   /**
-    Looks for about a second for Git repositories in the usual places of the server's home folder,
-    and changes nothing. Leaves out projects and linked worktrees.
+    Looks for a few seconds at most for Git repositories in the usual places of the server's home
+    folder, and changes nothing. Leaves out projects and linked worktrees.
   */
   "folders.repositories": {
-    params: z.object({}),
+    params: z.object({
+      /** Looks in the home folders of Windows instead, when the server runs in Linux on Windows. */
+      place: z.literal("windows").optional(),
+    }),
     result: z.object({
       /** The server's home folder, as a real path. */
       home: realPathSchema,
@@ -75,6 +84,8 @@ export const gitFolderMethods = {
       folders: z.array(gitFolderSchema).max(maxGitFolders),
       /** False when the search ended before it had looked everywhere. */
       complete: z.boolean(),
+      /** True when the server runs in Linux on Windows, and so takes `place`. */
+      windows: z.boolean().optional(),
     }),
   },
 };

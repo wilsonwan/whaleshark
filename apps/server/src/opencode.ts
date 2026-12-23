@@ -3,7 +3,12 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { commandFor, openCodeCommands, openCodeInput } from "./opencode-input.ts";
-import { listOpenCodeModels, ModelRefused, OpenCodeModels } from "./opencode-models.ts";
+import {
+  listOpenCodeModels,
+  ModelRefused,
+  ModelUnlisted,
+  OpenCodeModels,
+} from "./opencode-models.ts";
 import { clearOpenCodeInbox, OpenCodeSteering } from "./opencode-steering.ts";
 import type { AgentCapabilities, AgentCommand, Answer, PermissionMode } from "@whaleshark/protocol";
 import { maxTurnRequests, OpenCodeRequests } from "./opencode-requests.ts";
@@ -435,7 +440,11 @@ export class OpenCodeSession {
       return { outcome: "switched" };
     } catch (error) {
       if (!this.closed && error instanceof ModelRefused)
-        return { outcome: "refused", text: error.message };
+        return {
+          outcome: "refused",
+          text: error.message,
+          ...(error instanceof ModelUnlisted && { unlisted: true as const }),
+        };
       this.#fail(error);
       return { outcome: "failed", text: lostTouch };
     }

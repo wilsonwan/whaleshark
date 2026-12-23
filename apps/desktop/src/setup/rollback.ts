@@ -24,10 +24,7 @@ function time(value: unknown): value is string | null {
   );
 }
 
-export function rollbackResult(
-  { code, output }: Result,
-  preview: boolean,
-): { preview?: Preview; message?: string } {
+export function rollbackResult({ code, output }: Result, preview: boolean): { preview?: Preview } {
   const line = output.stderr.toString().trimEnd().split("\n").at(-1) ?? "";
   const diagnostic = plainText(Buffer.from(line).subarray(-512).toString());
   const error = code
@@ -62,6 +59,7 @@ export function rollbackResult(
         !time(keptDatabase.slice(prefix.length))))
   )
     throw bad;
+  if (!error) return {};
   const message = [
     `Rolled back from ${from} to ${to}.`,
     restoredBackup ? `Restored the backup from ${restoredBackup}.` : "No backup was restored.",
@@ -69,6 +67,5 @@ export function rollbackResult(
   ]
     .filter(Boolean)
     .join(" ");
-  if (error) throw new SetupError(error + " " + message);
-  return { message };
+  throw new SetupError(error + " " + message);
 }

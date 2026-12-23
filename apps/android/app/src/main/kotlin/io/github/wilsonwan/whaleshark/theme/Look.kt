@@ -65,11 +65,7 @@ internal fun ColorScheme.with(look: LookColors) =
         surfaceContainerHighest = look.button,
     )
 
-/** The title of a page while nothing on it is scrolled. */
 val pageTitle = TextStyle(fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 36.sp)
-
-/** The title of a page beside its buttons. */
-val smallTitleSize = 18.5.sp
 
 internal val lookTypography =
     Typography().run {
@@ -85,7 +81,7 @@ internal val lookTypography =
                 titleLarge
                     .even()
                     .copy(
-                        fontSize = smallTitleSize,
+                        fontSize = 18.5.sp,
                         lineHeight = 24.sp,
                         fontWeight = FontWeight.Medium,
                     ),

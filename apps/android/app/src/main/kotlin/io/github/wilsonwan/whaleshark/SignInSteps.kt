@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.*
 import androidx.compose.material3.*
@@ -13,6 +15,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.SessionResult.*
 
 /** Which provider to sign in to, for an agent that works with several. */
 @Composable
@@ -34,6 +37,22 @@ internal fun SignInStart(setups: AgentSetups, target: SetupView, review: SetupRe
     ) {
         setups.start(target, provider.id, provider.apiKey) { true }
     }
+    if (offer.apiKeys) {
+        var choosing by remember { mutableStateOf(false) }
+        Action("Another provider", "setup-others", Modifier.fillMaxWidth(), look = Look.TONAL) {
+            choosing = true
+            if (review.providers !is Success) setups.readProviders(review)
+        }
+        Action("Cancel", "setup-cancel", onClick = setups::back)
+        if (choosing)
+            ProviderSheet(review, { setups.readProviders(review) }, { choosing = false }) {
+                provider,
+                apiKey ->
+                choosing = false
+                setups.start(target, provider, apiKey) { true }
+            }
+        return
+    }
     val input = remember { TextFieldState() }
     val typed = input.text.toString()
     var refused by remember { mutableStateOf(false) }
@@ -51,17 +70,65 @@ internal fun SignInStart(setups: AgentSetups, target: SetupView, review: SetupRe
     if (refused) Text(INVALID_ENTRY)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Action(
-            if (offer.apiKeys) "Use an account" else "Continue",
+            "Continue",
             "setup-start",
             enabled = review.accepts(typed),
         ) {
             setups.start(target, typed) { input.text.toString() == typed }
         }
-        if (offer.apiKeys)
-            Action("Use an API key", "setup-start-key", enabled = review.accepts(typed)) {
-                setups.start(target, typed, apiKey = true) { input.text.toString() == typed }
-            }
         Action("Cancel", "setup-cancel", onClick = setups::back)
+    }
+}
+
+@Composable
+private fun ProviderSheet(
+    review: SetupReview,
+    read: () -> Unit,
+    close: () -> Unit,
+    choose: (provider: String, apiKey: Boolean) -> Unit,
+) {
+    val search = rememberTextFieldState()
+    var chosen by remember { mutableStateOf<SetupProvider?>(null) }
+    val both = chosen
+    Sheet(both?.name?.oneLine() ?: "Choose a provider", close, tall = both == null) {
+        if (both != null) {
+            Option("Use an account", "provider-account", false) { choose(both.id, false) }
+            Option("Use an API key", "provider-key", false) { choose(both.id, true) }
+            return@Sheet
+        }
+        when (val providers = review.providers) {
+            null -> LinearProgressIndicator(Modifier.fillMaxWidth().testTag("providers-loading"))
+            is Failure ->
+                Column(Modifier.padding(horizontal = 16.dp)) {
+                    MessageLine(providers.message.oneLine())
+                    Action("Try again", "providers-again", onClick = read)
+                }
+            is Success -> {
+                SheetSearch(search, "Search providers", "provider-search")
+                val query = search.text.trim().toString()
+                val rows =
+                    remember(providers, query) {
+                        providers.value
+                            .filter {
+                                (it.account || it.apiKey) &&
+                                    (it.name.contains(query, true) || it.id.contains(query, true))
+                            }
+                            .sortedBy { it.name.lowercase() }
+                    }
+                if (rows.isEmpty()) Text("No provider found.", Modifier.padding(horizontal = 24.dp))
+                LazyColumn(
+                    Modifier.weight(1f, fill = false).testTag("providers"),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                ) {
+                    items(rows, { it.id }) { row ->
+                        Option(row.name.oneLine(), "provider-${row.id}", false) {
+                            if (row.account && row.apiKey) chosen = row
+                            else choose(row.id, row.apiKey)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

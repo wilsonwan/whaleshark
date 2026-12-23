@@ -1832,7 +1832,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       };
     },
     listFolder: (params) => Promise.resolve(folders.list(params)),
-    findGitFolders: () => Promise.resolve(folders.repositories(Date.now())),
+    findGitFolders: (place) => Promise.resolve(folders.repositories(Date.now(), place)),
     addProject(path) {
       const checked = folders.checkProjectFolder(path);
       if (!checked.ok) return Promise.resolve(checked);

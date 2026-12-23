@@ -275,7 +275,7 @@ export function routed(
       return call(machine, (source) => source.spendReset(params));
     },
     listAgents: (machine, fresh) => call(machine, (s) => s.listAgents(fresh)),
-    listModels: (machine, agent) => call(machine, (s) => s.listModels(agent)),
+    listModels: (machine, ...args) => call(machine, (s) => s.listModels(...args)),
     upload: (machine, ...args) => call(machine, (s) => s.upload(...args)),
     uploadRecording: (machine, ...args) => call(machine, (s) => s.uploadRecording(...args)),
     readRecording: (machine, id) => call(machine, (s) => s.readRecording(id)),
@@ -289,7 +289,7 @@ export function routed(
             : { ...entry, project: target.translate.key(entry.project) };
         return ok({ ...qualify(reply.value), entries: reply.value.entries.map(qualify) });
       }),
-    findGitFolders: (machine) => call(machine, (source) => source.findGitFolders()),
+    findGitFolders: (machine, place) => call(machine, (source) => source.findGitFolders(place)),
     titleApiState: (machine) => call(machine, (source) => source.titleApiState()),
     checkTitleApi: (machine, params) => call(machine, (source) => source.checkTitleApi(params)),
     setTitleKey: (machine, params) => call(machine, (source) => source.setTitleKey(params)),
@@ -364,12 +364,12 @@ export function bind(source: Explicit, machine: string): SessionSource {
     usageLimits: (params) => source.usageLimits(machine, params),
     spendReset: (params) => source.spendReset(machine, params),
     listAgents: (fresh) => source.listAgents(machine, fresh),
-    listModels: (agent) => source.listModels(machine, agent),
+    listModels: (...args) => source.listModels(machine, ...args),
     upload: (...args) => source.upload(machine, ...args),
     uploadRecording: (...args) => source.uploadRecording(machine, ...args),
     readRecording: (id) => source.readRecording(machine, id),
     listFolder: (params) => source.listFolder(machine, params),
-    findGitFolders: () => source.findGitFolders(machine),
+    findGitFolders: (place) => source.findGitFolders(machine, place),
     addProject: (path) => source.addProject(machine, path),
     createProject: (input) => source.createProject(machine, input),
     updateSettings: (change) => source.updateSettings(machine, change),

@@ -257,6 +257,23 @@ const phoneLists = [
       },
     ],
   },
+  {
+    phones: [
+      {
+        id: phoneId,
+        name: "Pixel 11",
+        addedAt: 1770000000000,
+        lastConnectedAt: 1770000003000,
+        connected: true,
+        key: phonePublicKey,
+        device: "phone",
+      },
+    ],
+    byHand: [
+      { id: 1, name: "Pixel 11", key: phonePublicKey },
+      { id: 2, name: "Phone" },
+    ],
+  },
 ];
 const phoneExamples = {
   "phones.subscribe": { params: [{}], result: phoneLists },
@@ -330,7 +347,10 @@ const phoneExamples = {
     result: [{ state: "waiting" }, { state: "used" }],
   },
   "phones.arrived": { params: [{ oneTimeKey: phonePublicKey }], result: [{}] },
-  "phones.introduce": { params: [{ name: "Pixel 11" }], result: [{}] },
+  "phones.introduce": {
+    params: [{ name: "Pixel 11" }, { name: "Pixel 11", key: phonePublicKey }],
+    result: [{}],
+  },
   "phones.letIn": {
     params: [{ key: phonePublicKey, name: "Pixel 11" }],
     result: [
@@ -1388,7 +1408,7 @@ const projectsAdd = {
 };
 
 const foldersRepositories = {
-  params: [{}],
+  params: [{}, { place: "windows" }],
   result: [
     {
       home: "/home/ada",
@@ -1399,6 +1419,12 @@ const foldersRepositories = {
       complete: true,
     },
     { home: "/home/ada", folders: [], complete: false },
+    {
+      home: "/home/ada",
+      folders: [{ path: "/mnt/c/Users/ada/source/repos/shop", used: 1790164800000 }],
+      complete: true,
+      windows: true,
+    },
   ],
 };
 
@@ -1552,7 +1578,14 @@ const setupProviders = {
     },
     { agent: "pi", action: "remove", id: "studio" },
   ],
-  result: [{ providers: [{ id: "studio", account: false, apiKey: true, removable: true }] }],
+  result: [
+    {
+      providers: [
+        { id: "studio", account: false, apiKey: true, removable: true },
+        { id: "mistral", name: "Mistral", account: false, apiKey: true, removable: false },
+      ],
+    },
+  ],
 };
 const setupStart = {
   params: [
@@ -1589,6 +1622,7 @@ const setupChanged = [
   { run: waitingInstall },
   { run: finishedSetup },
 ];
+const modelsChanged = [{ agent: "fake" }];
 const setupStep = [
   { run: setupId, step: 0 },
   { run: setupId, step: 1, code: "ABCD-1234" },
@@ -1925,7 +1959,12 @@ const fakeLarge = {
 };
 
 const agentsModels = {
-  params: [{ agent: "fake" }, { agent: "claudecode" }],
+  params: [
+    { agent: "fake" },
+    { agent: "claudecode" },
+    { agent: "fake", refresh: "recent" },
+    { agent: "fake", refresh: "now" },
+  ],
   result: [
     { models: [fakeSmall, fakeLarge] },
     { models: [] },
@@ -5454,6 +5493,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...dictationEnded.map((data) => ({ type: "event", name: "dictation.ended", data })),
     ...forgeSignInChanges.map((data) => ({ type: "event", name: "forge.signInChanged", data })),
     ...setupChanged.map((data) => ({ type: "event", name: "agents.setupChanged", data })),
+    ...modelsChanged.map((data) => ({ type: "event", name: "agents.modelsChanged", data })),
     ...setupStep.map((data) => ({ type: "event", name: "agents.setupStep", data })),
     ...setupOutput.map((data) => ({ type: "event", name: "agents.setupOutput", data })),
     ...terminalsChanged.map((data) => ({ type: "event", name: "terminals.changed", data })),
@@ -6389,6 +6429,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "dictation.ended": dictationEnded,
   "forge.signInChanged": forgeSignInChanges,
   "agents.setupChanged": setupChanged,
+  "agents.modelsChanged": modelsChanged,
   "agents.setupStep": setupStep,
   "agents.setupOutput": setupOutput,
   "terminals.changed": terminalsChanged,

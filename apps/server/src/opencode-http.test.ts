@@ -1746,6 +1746,7 @@ test.each([
   const refusal = {
     outcome: "refused",
     text: "OpenCode does not offer the model account/own now. Choose another model, then try again.",
+    unlisted: true,
   };
   const switching = f.session.setModel("account/own", null);
   await f.waited(1);

@@ -59,6 +59,9 @@ internal class PanelPeer(private val features: List<String> = emptyList()) : Ssh
     val requests = ConcurrentLinkedQueue<Request>()
     var old = false
     var installed = "1.0.0"
+    var installs = false
+    var missing = false
+    var service = "no"
     val replies = ConcurrentLinkedQueue<String>()
     val changes = ConcurrentLinkedQueue<String>()
 
@@ -72,7 +75,10 @@ internal class PanelPeer(private val features: List<String> = emptyList()) : Ssh
         PanelChannel(requests).apply {
             if (command == ATTACH_COMMAND) {
                 if (old) finish(2)
-                else {
+                else if (missing && installed == "none") {
+                    stdout.send("WHALESHARK-ATTACH 1 not-installed\n".encodeToByteArray())
+                    finish(0)
+                } else {
                     protocol = true
                     stdout.send(
                         "WHALESHARK-ATTACH 1 ok\n".encodeToByteArray() +
@@ -97,6 +103,7 @@ internal class PanelPeer(private val features: List<String> = emptyList()) : Ssh
                             }
                             "install" -> {
                                 changes.add(operation)
+                                if (installs) installed = "2.0.0"
                                 "STEP install\n"
                             }
                             else ->
@@ -111,11 +118,12 @@ packages=apt
 tools=sha256sum tar gzip
 free=800000
 current=$installed
+service=$service
 versions=0.9.0
 """
                         }
                     stdout.trySend("WHALESHARK-SETUP\n$text".encodeToByteArray())
-                    finish(if (operation == "install") 255 else 0)
+                    finish(if (operation == "install" && !installs) 255 else 0)
                 }
             }
         }
@@ -128,6 +136,7 @@ class MachineServerPanelTest : ShellFixture() {
     private lateinit var machine: MachineConnection
     private lateinit var setup: MachineSetup
     private lateinit var panel: MachineServerPanel
+    private val added = AddedConnections()
 
     @After fun stop() = scope.cancel()
 
@@ -151,7 +160,7 @@ class MachineServerPanelTest : ShellFixture() {
             )
         machine = MachineConnection(entry, parts, scope)
         setup = SetupFixture.withRelease(machine, scope)
-        panel = MachineServerPanel(machine, setup, scope)
+        panel = MachineServerPanel(machine, setup, scope, added)
         if (attach) {
             machine.start()
             awaitState {
@@ -215,6 +224,70 @@ class MachineServerPanelTest : ShellFixture() {
     }
 
     @Test
+    fun anInstallIsForgottenOnceTheComputerAnswers() {
+        peer.installed = "none"
+        peer.installs = true
+        start()
+        send(ServerCommand.INSTALL)
+        assertTrue(finished(Operation.INSTALL) is Outcome.Installed)
+        assertTrue(panel.current().progress.result is Outcome.Installed)
+        compose.runOnUiThread { machine.start() }
+        awaitState { panel.current().progress.action == null }
+        send(ServerCommand.CHECK)
+        finished(Operation.PROBE)
+        assertNull(panel.current().progress.result as? Outcome.Installed)
+    }
+
+    private fun connectAdded() {
+        peer.installed = "none"
+        peer.missing = true
+        added.add("m")
+        start()
+        compose.runOnUiThread { machine.start() }
+    }
+
+    @Test
+    fun anAddedConnectionInstallsByItselfOnceAndLeavesNothingToDismiss() {
+        peer.installs = true
+        connectAdded()
+        awaitState { machine.state.value is MachineState.Connected }
+        awaitState { panel.current().progress.action == null && !panel.current().busy }
+        assertEquals(listOf("stage", "install"), peer.changes.toList())
+        assertFalse(added.holds("m"))
+        peer.installed = "none"
+        compose.runOnUiThread { machine.retryAfterChange(machine.currentAttach) }
+        awaitState { machine.state.value is MachineState.NotInstalled }
+        awaitState { panel.current().offer?.install == true && !panel.current().busy }
+        assertEquals(2, peer.changes.size)
+    }
+
+    @Test
+    fun aFailedFirstInstallKeepsItsReasonAndWaitsForThePerson() {
+        connectAdded()
+        awaitState { panel.current().installFailed && !panel.current().busy }
+        assertEquals(listOf("stage", "install"), peer.changes.toList())
+        assertFalse(added.holds("m"))
+    }
+
+    @Test
+    fun anAddedConnectionNeverReplacesAServerWithoutAsking() {
+        peer.service = "yes"
+        connectAdded()
+        awaitState { !added.holds("m") }
+        awaitState { panel.current().offer?.replaces == true && !panel.current().busy }
+        assertTrue(peer.changes.isEmpty())
+    }
+
+    @Test
+    fun anUpdateThatWorkedLeavesNothingToDismiss() {
+        peer.installs = true
+        start(attach = true)
+        send(ServerCommand.NOW)
+        assertTrue(finished(Operation.UPDATE) is Outcome.Installed)
+        assertNull(panel.current().progress.action)
+    }
+
+    @Test
     fun updateAnywayConfirmsTheDisplayedOldServerOffer() {
         peer.old = true
         start(attach = true)
@@ -237,6 +310,7 @@ class MachineServerPanelTest : ShellFixture() {
         val first = panel.current()
         send(ServerCommand.CANCEL, first)
         assertEquals(Outcome.Cancelled, finished(Operation.UPDATE))
+        assertNull(panel.current().progress.action)
         send(ServerCommand.WAIT)
         awaitState { setup.progress.value.waiting }
         compose.runOnUiThread { panel.sendIfCurrent(ServerCommand.CANCEL, first) }
@@ -279,5 +353,6 @@ class MachineServerPanelTest : ShellFixture() {
         send(ServerCommand.ROLLBACK, fresh)
         val result = finished(Operation.ROLLBACK)
         assertTrue((result as? Outcome.Failure)?.message, result is Outcome.RolledBack)
+        assertNull(panel.current().progress.action)
     }
 }

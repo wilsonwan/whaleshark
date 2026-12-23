@@ -298,6 +298,16 @@ test.each(["set_model", "set_thinking_level", "get_state"])(
   },
 );
 
+test.each([
+  ["Model not found: other/reason", true],
+  ["Model refused", undefined],
+])("a refusal %j tells whether this Pi lacks the model", async (error, unlisted) => {
+  const f = running();
+  const change = f.pi.setModel("other/reason", "high");
+  f.reply(f.commands.length - 1, undefined, { success: false, error });
+  expect(await change).toEqual({ outcome: "refused", text: error, unlisted });
+});
+
 test("the manual reply keeps figures, failure details and cancellation supplied only by the event", () => {
   const f = fixture();
   f.pi.compact();

@@ -408,10 +408,15 @@ describe("SSH questions", () => {
       const prompt = String(index).repeat(32);
       const text = `${base.text} ED25519 key fingerprint ${prefix} ${fingerprint}`;
       app.show({ ...base, id: prompt, kind: "host-key", text, fingerprint, keyType: "ED25519" });
-      const dialog = within(await screen.findByRole("dialog", { name: "New host key for Forge" }));
-      expect(dialog.getByText(text)).toBeTruthy();
-      expect(dialog.getByText(fingerprint)).toBeTruthy();
-      expect(dialog.getByText(/Check that this fingerprint/)).toBeTruthy();
+      const dialog = within(
+        await screen.findByRole("dialog", { name: "First connection to Forge" }),
+      );
+      expect(dialog.getByText(/remembers the computer from now on/)).toBeTruthy();
+      const check = dialog.getByText("How to check").closest("details")!;
+      expect(check.open).toBe(false);
+      expect(within(check).getByText(text)).toBeTruthy();
+      expect(within(check).getByText(fingerprint)).toBeTruthy();
+      expect(within(check).getByText(/ssh-keygen/)).toBeTruthy();
       await app.user.click(dialog.getByRole("button", { name: "Trust and connect" }));
       expect(app.answer).toHaveBeenLastCalledWith(forgeId, prompt, "yes");
       app.show(null);

@@ -4,6 +4,7 @@ import { currentView, getHistory } from "../history";
 import { closeAddProject, getOverlays, openAddProject } from "../shell";
 import { createMockSource, folder, renderApp, repo, type TreeFolder } from "../test/app";
 import { connectedState, fakeServer, result, sourceOf } from "../test/server";
+import { windowsTreeWith } from "../test/folders";
 import { project } from "../test/sessions";
 
 const form = () => within(screen.getByRole("dialog", { name: "Add project" }));
@@ -130,4 +131,22 @@ test("a server that cannot make folders offers none, and one that can is asked b
     unmount();
     act(closeAddProject);
   }
+});
+
+test("Add project lists the Git folders in Windows, and a click chooses one", async () => {
+  const source = createMockSource({
+    projects: [],
+    sessions: [],
+    folders: windowsTreeWith([], ["shop"]),
+  });
+  const { user } = renderApp({ source });
+  await act(async () => openAddProject());
+  const dialog = await screen.findByRole("dialog", { name: "Add project" });
+  const list = await within(dialog).findByRole("list", { name: "In Windows" });
+  await user.click(within(list).getByRole("button", { name: /^shop/ }));
+  expect(within(dialog).getByLabelText<HTMLInputElement>("Folder").value).toBe(
+    "/mnt/c/Users/ada/source/repos/shop",
+  );
+  await user.click(within(dialog).getByRole("button", { name: "Add project" }));
+  await waitFor(() => expect(source.getState()!.projects).toHaveLength(1));
 });

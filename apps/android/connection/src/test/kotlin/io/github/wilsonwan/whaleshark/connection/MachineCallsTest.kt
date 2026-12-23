@@ -364,7 +364,8 @@ class MachineCallsTest {
     }
 
     @Test
-    fun onlyAServerThatTakesNamesIsToldTheNameOfThisPhone() = phoneTest { phone ->
+    fun onlyAServerThatTakesNamesIsToldTheNameAndKeyOfThisPhone() = phoneTest { phone ->
+        val key = phone.keys.getOrMake().publicKey
         for (takes in listOf(false, true)) {
             phone.server.received.clear()
             phone.server.greeting =
@@ -377,7 +378,7 @@ class MachineCallsTest {
             phone.connected(machine)
             phone.settle()
             assertEquals(
-                if (takes) listOf(Phones.introduce("Pixel 11").params) else emptyList(),
+                if (takes) listOf(Phones.introduce("Pixel 11", key).params) else emptyList(),
                 phone.server.requests
                     .filter { it.method == Phones.introduce.name }
                     .map { it.params },
@@ -385,5 +386,18 @@ class MachineCallsTest {
             assertTrue(machine.state.value is MachineState.Connected)
             machine.close()
         }
+    }
+
+    @Test
+    fun aPhoneWithoutAKeyTellsItsNameAndMakesNoKey() = phoneTest { phone ->
+        phone.server.greeting =
+            Hello(1, listOf(Phones.NAMES), AppInfo("whaleshark-server", "3.2.1"))
+        phone.connected(phone.machine())
+        phone.settle()
+        assertEquals(
+            listOf(Phones.introduce("Pixel 11").params),
+            phone.server.requests.filter { it.method == Phones.introduce.name }.map { it.params },
+        )
+        assertEquals(PhoneKeyState.None, phone.keys.read())
     }
 }

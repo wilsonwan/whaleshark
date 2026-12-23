@@ -137,6 +137,8 @@ export const setupProviderList = z
   .array(
     z.object({
       id: setupProviderId,
+      /** Its name for people. Absent from older servers, and where only the id is known. */
+      name: boundedText(64).optional(),
       account: z.boolean(),
       apiKey: z.boolean(),
       removable: z.boolean(),
@@ -212,6 +214,8 @@ export const setupMethods = {
 
 export const setupEvents = {
   "agents.setupChanged": { data: changed },
+  /** What decides an agent's models changed outside a setup run. */
+  "agents.modelsChanged": { data: z.object({ agent: agentIdSchema }) },
   /** Where a sign-in is. Only its starter gets it, and only from a server that offers `steps`. */
   "agents.setupStep": { data: setupStep.extend({ run }) },
   "agents.setupOutput": {

@@ -12,7 +12,12 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { systemClock } from "./connection.ts";
 import { Folders, systemFolderReader } from "./folders.ts";
-import { findGitFolders, searchTimeMs, type GitFolderSearch } from "./git-folders.ts";
+import {
+  findGitFolders,
+  searchTimeMs,
+  windowsSearchTimeMs,
+  type GitFolderSearch,
+} from "./git-folders.ts";
 import { FakeClock } from "./test-connection.ts";
 
 let home: string;
@@ -33,7 +38,7 @@ function repository(path: string, used = 0) {
 const search = (changes: Partial<GitFolderSearch> = {}) =>
   findGitFolders({
     reader: systemFolderReader,
-    home,
+    start: home,
     platform: "linux",
     clock: systemClock,
     leaveOut: () => false,
@@ -168,6 +173,67 @@ test("the server leaves out projects, its data folder and the worktree folder", 
   expect(await folders.repositories()).toEqual({
     home,
     folders: [{ path: join(home, "code/free"), used: null }],
+    complete: true,
+  });
+});
+
+test("in Windows it looks in every home folder and in OneDrive, and not in what Windows keeps there", async () => {
+  for (const path of [
+    "ada/source/repos/shop",
+    "ada/Documents/notes",
+    "ada/OneDrive - Contoso/Desktop/plan",
+    "ben/dotted",
+  ])
+    repository(path);
+  for (const path of ["Public/Documents/a", "Default/code/b", "ada/AppData/c", "ada/Music/x/d"])
+    repository(path);
+  repository("elsewhere/Documents/e");
+  mkdirSync(join(home, "cy"));
+  symlinkSync(join(home, "elsewhere"), join(home, "cy/Documents"));
+  expect(
+    await paths({ platform: "windows drive", leaveOut: (path) => path.endsWith("/elsewhere") }),
+  ).toEqual([
+    "ada/Documents/notes",
+    "ada/OneDrive - Contoso/Desktop/plan",
+    "ada/source/repos/shop",
+    "ben/dotted",
+  ]);
+});
+
+test("the search in Windows has its own limit of time", async () => {
+  const clock = new FakeClock();
+  const reader: GitFolderSearch["reader"] = {
+    ...systemFolderReader,
+    entries: () => ({ [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }) }),
+  };
+  let ended = false;
+  const running = search({ reader, clock, platform: "windows drive" }).finally(
+    () => (ended = true),
+  );
+  clock.advance(windowsSearchTimeMs - 1);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(ended).toBe(false);
+  clock.advance(1);
+  expect(await running).toEqual({ folders: [], complete: false });
+});
+
+test("a server in Linux on Windows says so, and looks there only when it is asked to", async () => {
+  repository("linux/code/a");
+  repository("Users/ada/source/repos/shop");
+  const options = { home: join(home, "linux"), dataDir: "/none", projectAt: () => undefined };
+  const inWsl = new Folders({ ...options, windowsHomes: join(home, "Users") });
+  expect(await inWsl.repositories()).toEqual({
+    home: join(home, "linux"),
+    folders: [{ path: join(home, "linux/code/a"), used: null }],
+    complete: true,
+    windows: true,
+  });
+  expect((await inWsl.repositories({ place: "windows" })).folders).toEqual([
+    { path: join(home, "Users/ada/source/repos/shop"), used: null },
+  ]);
+  expect(await new Folders(options).repositories({ place: "windows" })).toEqual({
+    home: join(home, "linux"),
+    folders: [],
     complete: true,
   });
 });

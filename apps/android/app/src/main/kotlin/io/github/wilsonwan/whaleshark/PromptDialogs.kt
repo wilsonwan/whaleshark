@@ -70,6 +70,7 @@ internal fun PromptDialogs(
                 val answer = remember { TextFieldState() }
                 DisposableEffect(answer) { onDispose { answer.clearText() } }
                 var refused by remember { mutableStateOf(false) }
+                var shown by remember { mutableStateOf(question.echo) }
                 fun finish(value: String?) {
                     answer.clearText()
                     prompt.reply.complete(value)
@@ -85,7 +86,7 @@ internal fun PromptDialogs(
                                 answer,
                                 question.label(),
                                 Modifier.testTag("answer"),
-                                visible = question.echo,
+                                visible = shown,
                                 inputTransformation = {
                                     refused =
                                         length > 4096 || !asCharSequence().toString().fits(4096)
@@ -94,6 +95,10 @@ internal fun PromptDialogs(
                                 isError = refused,
                             )
                             if (refused) Text("Use at most 4 KiB for your answer.")
+                            if (!question.echo)
+                                Action(if (shown) "Hide" else "Show", "answer-show") {
+                                    shown = !shown
+                                }
                         }
                     },
                     confirmButton = {
@@ -112,18 +117,8 @@ internal fun PromptDialogs(
 private fun TrustDialog(question: HostKeyQuestion, cancel: () -> Unit, trust: () -> Unit) {
     AlertDialog(
         onDismissRequest = cancel,
-        title = { Text(question.connectionName) },
-        text = {
-            Text(
-                "This is the first connection to ${question.address.host}. Check that this fingerprint matches the one on ${question.connectionName} before you trust it.\n\n${question.keyType.oneLine()}\n${question.fingerprint}" +
-                    hostKeyFile(question.keyType)
-                        ?.let {
-                            "\n\nTo see it there, run this in a terminal:\nssh-keygen -lf $it"
-                        }
-                        .orEmpty(),
-                Modifier.verticalScroll(rememberScrollState()),
-            )
-        },
+        title = { Text("First connection to ${question.connectionName}") },
+        text = { FirstConnection(question) },
         confirmButton = {
             Action("Trust and connect", "trust", look = Look.FILLED) {
                 trust()
@@ -147,6 +142,28 @@ private fun OtherComputerDialog(question: HostKeyQuestion, close: () -> Unit) {
         },
         confirmButton = { Action("Close", "not-listed", onClick = close) },
     )
+}
+
+@Composable
+private fun FirstConnection(question: HostKeyQuestion) {
+    var checking by remember { mutableStateOf(false) }
+    Column(Modifier.verticalScroll(rememberScrollState())) {
+        Text(
+            "This phone remembers the computer from now on, and warns you if it ever changes.\n\n" +
+                "Is it your own computer, on your own network? Then it is fine to go on."
+        )
+        DetailsToggle("How to check", "trust-check", checking) { checking = !checking }
+        if (!checking) return@Column
+        Text(
+            "The computer shows this phone a fingerprint. It is the right computer when the same " +
+                "fingerprint is on ${question.connectionName} itself:\n\n" +
+                "${question.keyType.oneLine()}\n${question.fingerprint}" +
+                hostKeyFile(question.keyType)
+                    ?.let { "\n\nTo see it there, run this in a terminal:\nssh-keygen -lf $it" }
+                    .orEmpty(),
+            Modifier.testTag("trust-fingerprint"),
+        )
+    }
 }
 
 /** Where OpenSSH keeps the host key of this type, or null for a type it has no usual file for. */

@@ -28,6 +28,7 @@ packages=apt
 tools=sha256sum tar gzip
 free=716800
 current=1.2.3
+service=yes
 `;
 const run = (action: Run["action"]) => ({
   action,
@@ -63,6 +64,7 @@ test.each([
   "",
   "current=bad",
   "current= none",
+  "service=1",
   "tools=other",
   "current=../server",
   "free=-1",
@@ -224,15 +226,12 @@ test("one rollback record fits 4096 bytes and its nullable fields are checked", 
     rolled.replace(date, "bad"),
   ])
     expect(() => rollbackResult(result("rollback", bad), false)).toThrow();
-  expect(rollbackResult(result("rollback", rolled), false).message).toContain(
-    "server.db.rolled-back-" + date,
-  );
-  expect(
-    rollbackResult(
-      result("rollback", JSON.stringify({ ...versions, restoredBackup: null, keptDatabase: null })),
-      false,
-    ).message,
-  ).toContain("No backup was restored");
+  const plain = JSON.stringify({ ...versions, restoredBackup: null, keptDatabase: null });
+  for (const done of [rolled, plain])
+    expect(rollbackResult(result("rollback", done), false)).toEqual({});
+  const failed = (text: string) => () => rollbackResult(result("rollback", text, 1), false);
+  expect(failed(rolled)).toThrow("server.db.rolled-back-" + date);
+  expect(failed(plain)).toThrow("No backup was restored");
 });
 test.each([
   [1, "service"],
@@ -284,6 +283,10 @@ test.each([
   expect(child?.signals).toEqual(["SIGKILL"]);
   const { message } = (await answer) as Error;
   const check = action === "probe" || action === "rollbackPreview";
+  if (action === "stage")
+    return expect(message).toBe(
+      "The setup was cut off. Nothing was installed. The command timed out.",
+    );
   expect(message).toContain(check ? "The check was cut off" : "may or may not be done");
   expect(message).toMatch(/Press Check again\.$/);
 });

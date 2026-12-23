@@ -84,7 +84,11 @@ internal fun AppSettingsAction() {
 }
 
 @Composable
-internal fun Scanner(start: Boolean = false, onCode: (String) -> Unit) {
+internal fun Scanner(
+    start: Boolean = false,
+    look: Look = Look.FILLED,
+    onCode: (String) -> Unit,
+) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     var active by rememberSaveable { mutableStateOf(false) }
@@ -113,7 +117,7 @@ internal fun Scanner(start: Boolean = false, onCode: (String) -> Unit) {
     Action(
         "Scan a code",
         "scan",
-        look = Look.FILLED,
+        look = look,
         icon = LineIcons.scanLine,
         onClick = ::begin,
     )

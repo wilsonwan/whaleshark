@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.setContent
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
@@ -8,6 +9,9 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.HostKeyQuestion
 import io.github.wilsonwan.whaleshark.connection.LetInQuestion
@@ -17,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -72,10 +77,43 @@ class PromptDialogsTest {
             compose.runOnUiThread {
                 queue.pending.value = listOf(Prompt.Trust(question, CompletableDeferred()))
             }
+            compose.onNodeWithText("First connection to studio").assertIsDisplayed()
+            compose.onNodeWithText("warns you if it ever changes", substring = true).assertExists()
+            compose.onNodeWithText("SHA256:a", substring = true).assertDoesNotExist()
+            compose.onNodeWithTag("trust-check").performClick()
+            compose.onNodeWithTag("trust-fingerprint").assertTextContains("SHA256:a", true)
             val command = compose.onNodeWithText("ssh-keygen -lf", substring = true)
             if (file == null) command.assertDoesNotExist()
             else command.assertTextContains("/etc/ssh/$file", substring = true)
         }
+    }
+
+    private fun drawn(): String {
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithTag("answer").performSemanticsAction(
+            SemanticsActions.GetTextLayoutResult
+        ) {
+            assertTrue(it(layouts))
+        }
+        return layouts.single().layoutInput.text.text
+    }
+
+    @Test
+    fun aPasswordCanBeShownWhileItIsTyped() {
+        compose.runOnUiThread { compose.activity.setContent { PromptDialogs(queue) } }
+        fun ask(echo: Boolean) = compose.runOnUiThread {
+            val question = SignInQuestion("studio", "Password:", echo, null)
+            queue.pending.value = listOf(Prompt.Answer(question, CompletableDeferred()))
+        }
+        ask(echo = false)
+        compose.onNodeWithTag("answer").performTextInput("whale")
+        assertEquals("•••••", drawn())
+        compose.onNodeWithTag("answer-show").assertTextEquals("Show").performClick()
+        assertEquals("whale", drawn())
+        compose.onNodeWithTag("answer-show").assertTextEquals("Hide").performClick()
+        assertEquals("•••••", drawn())
+        ask(echo = true)
+        compose.onNodeWithTag("answer-show").assertDoesNotExist()
     }
 
     @Test

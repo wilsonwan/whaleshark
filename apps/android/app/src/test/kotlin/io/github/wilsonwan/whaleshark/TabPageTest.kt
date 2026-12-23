@@ -14,37 +14,39 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
-import kotlin.math.hypot
 import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @Config(qualifiers = "w411dp-h891dp-mdpi")
-class TopPageTest : ShellFixture() {
+class TabPageTest : ShellFixture() {
     private var going by mutableStateOf(false)
     private var refreshes = 0
-    private lateinit var title: TitleState
     private var search by mutableStateOf<HeaderSearch?>(null)
 
-    private fun show(direction: LayoutDirection = LayoutDirection.Ltr) {
+    private fun show(
+        direction: LayoutDirection = LayoutDirection.Ltr,
+        name: String = "Sessions",
+    ) {
         compose.activityRule.scenario.onActivity { activity ->
             activity.setContent {
-                title = rememberTitleState()
                 val frame = Frame(Place.SESSIONS, null, rememberSideSheet(), false) {}
                 CompositionLocalProvider(LocalLayoutDirection provides direction) {
                     WhalesharkTheme {
                         TabPage(
                             frame,
                             listOf(HeaderAction(LineIcons.search, "Search", "search") {}),
+                            title = name,
                             search = search,
-                            state = title,
                             refresh =
                                 Refresh(going) {
                                     refreshes++
@@ -85,112 +87,103 @@ class TopPageTest : ShellFixture() {
             )
         }
 
-    @Test
-    fun theTitleFollowsTheFingerAndEndsBesideTheButton() {
-        show()
-        assertEquals(122f, bounds("list").top, 1f)
-        hold(up = true)
-        drag(-14f)
-        assertEquals(0.25f, title.fraction, 0.02f)
-        assertEquals(108f, bounds("list").top, 1f)
-        assertEquals(bounds("list").top, bounds("row-0").top, 1f)
-        drag(-42f)
-        assertEquals(1f, title.fraction, 0f)
-        assertEquals(66f, bounds("list").top, 1f)
-        assertEquals(bounds("list").top, bounds("row-0").top, 1f)
-        val name = bounds("page-title")
+    private fun title() = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+    private fun titleBounds() = title().fetchSemanticsNode().boundsInRoot
+
+    private fun places() = listOf(titleBounds(), bounds("list"), bounds("bottom"))
+
+    private fun assertTitleInTheRow() {
         val button = bounds("side-sheet-open")
-        assertTrue(name.left > button.right)
-        assertEquals(button.center.y, name.center.y, 1f)
+        assertEquals(button.center.y, titleBounds().center.y, 1f)
+        assertTrue(bounds("list").top >= maxOf(button.bottom, titleBounds().bottom))
+    }
+
+    private fun rowTop() = compose.onNodeWithTag("row-0").fetchSemanticsNode().positionInRoot.y
+
+    @Test
+    fun theTitleAndTheSheetStayWhileTheListScrolls() {
+        show()
+        assertTitleInTheRow()
+        assertEquals(66f, bounds("list").top, 1f)
+        assertTrue(titleBounds().left > bounds("side-sheet-open").right)
+        assertEquals(bounds("bottom").top, bounds("list").bottom, 1f)
+        val before = places()
+        hold(up = true)
         drag(-30f)
-        assertEquals(66f, bounds("list").top, 1f)
-        assertEquals(36f, compose.onNodeWithTag("row-0").fetchSemanticsNode().positionInRoot.y, 1f)
-        drag(30f + 56f)
-        assertEquals(0f, title.fraction, 0f)
-        assertEquals(122f, bounds("row-0").top, 1f)
+        assertEquals(before, places())
+        assertEquals(36f, rowTop(), 1f)
+        drag(30f)
+        assertEquals(before, places())
+        assertEquals(66f, rowTop(), 1f)
     }
 
     @Test
-    fun lettingGoOnTheWayGoesToTheNearerEnd() {
+    fun aScreenReaderReadsTheTitleOnce() {
         show()
-        for ((way, end) in listOf(20f to 122f, 40f to 66f)) {
-            hold(up = true)
-            drag(-way)
-            compose.onNodeWithTag("list").performTouchInput {
-                advanceEventTime(400)
-                up()
-            }
-            compose.waitForIdle()
-            assertEquals(end, bounds("list").top, 1f)
-        }
-        assertTrue(title.collapsed)
-    }
-
-    private fun crossesNoButton() {
-        val button = bounds("side-sheet-open")
-        hold(up = true)
-        repeat(40) {
-            drag(-4f)
-            val name = bounds("page-title")
-            val center = button.center
-            val x = center.x.coerceIn(name.left, name.right)
-            val y = center.y.coerceIn(name.top, name.bottom)
-            val room = hypot(x - center.x, y - center.y)
-            assertTrue("$room at ${title.fraction}: $name", room >= 22f)
-        }
-        assertEquals(1f, title.fraction, 0f)
+        title().assertTextEquals("Sessions")
+        compose.onAllNodesWithText("Sessions", useUnmergedTree = true).assertCountEquals(1)
     }
 
     @Test
-    fun theTitlePassesBesideTheButton() {
-        show()
-        crossesNoButton()
-    }
-
-    @Test
-    fun theTitlePassesBesideTheButtonFromTheRight() {
+    fun theTitleIsBesideTheButtonFromTheRight() {
         show(LayoutDirection.Rtl)
-        assertTrue(bounds("side-sheet-open").left > 300f)
-        assertEquals(395f, bounds("page-title").right, 1f)
-        crossesNoButton()
-        assertTrue(bounds("page-title").right < bounds("side-sheet-open").left)
+        assertTitleInTheRow()
+        assertTrue(titleBounds().right < bounds("side-sheet-open").left)
+        assertTrue(titleBounds().left > bounds("search").right)
     }
 
     @Test
-    fun aLargeTitlePassesBesideTheButtonToo() {
+    fun aLongLargeTitleIsCutBeforeTheActions() {
         RuntimeEnvironment.setFontScale(2f)
         compose.activityRule.scenario.recreate()
-        show()
-        crossesNoButton()
-        assertTrue(bounds("page-title").right <= bounds("search").left)
+        show(name = "Sessions of every computer that is connected")
+        assertTitleInTheRow()
+        assertTrue(titleBounds().left > bounds("side-sheet-open").right)
+        assertTrue(titleBounds().right <= bounds("search").left)
+        val layouts = mutableListOf<TextLayoutResult>()
+        title().performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            assertTrue(it(layouts))
+        }
+        assertEquals(1, layouts.single().lineCount)
+        assertTrue(layouts.single().isLineEllipsized(0))
     }
 
     @Test
     @Config(qualifiers = "w740dp-h360dp-mdpi")
-    fun aLowWindowKeepsTheTitleBesideTheButton() {
+    fun aLowWindowHasTheSameRow() {
         show()
+        assertTitleInTheRow()
         assertEquals(66f, bounds("list").top, 1f)
-        assertTrue(bounds("page-title").left > bounds("side-sheet-open").right)
     }
 
     @Test
-    fun aPullOfTheWholeWayRefreshesAndRestsUntilItEnds() {
+    fun aPullOfTheWholeWayRefreshesOverAListThatStays() {
         show()
+        val before = places()
+        fun assertStill() {
+            assertEquals(before, places())
+            assertEquals(66f, rowTop(), 1f)
+        }
         hold(up = false)
         drag(40f)
         compose.onNodeWithTag("refresh-ring").assertExists()
-        assertEquals(162f, bounds("row-0").top, 1f)
+        assertStill()
         drag(24f)
-        assertEquals(186f, bounds("row-0").top, 1f)
+        assertStill()
         assertEquals(0, refreshes)
         compose.onNodeWithTag("list").performTouchInput { up() }
         compose.waitForIdle()
         assertEquals(1, refreshes)
-        assertEquals(122f + 58f, bounds("row-0").top, 1f)
-        compose.onNodeWithTag("refresh-ring").assertContentDescriptionEquals("Refreshing")
+        assertStill()
+        compose
+            .onNodeWithTag("refresh-ring")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("Refreshing")
+        assertTrue(bounds("refresh-ring").top > bounds("list").top)
         going = false
         compose.waitForIdle()
-        assertEquals(122f, bounds("row-0").top, 1f)
+        assertStill()
         compose.onNodeWithTag("refresh-ring").assertDoesNotExist()
     }
 
@@ -202,25 +195,14 @@ class TopPageTest : ShellFixture() {
         compose.onNodeWithTag("list").performTouchInput { up() }
         compose.waitForIdle()
         assertEquals(0, refreshes)
-        assertEquals(122f, bounds("row-0").top, 1f)
+        compose.onNodeWithTag("refresh-ring").assertDoesNotExist()
         hold(up = false)
         drag(80f)
         drag(-60f)
-        assertEquals(0f, title.fraction, 0f)
+        assertEquals(66f, rowTop(), 1f)
         compose.onNodeWithTag("list").performTouchInput { up() }
         compose.waitForIdle()
         assertEquals(0, refreshes)
-    }
-
-    @Test
-    fun theBottomStaysInItsPlaceWhileTheTitleMoves() {
-        show()
-        val before = bounds("bottom")
-        assertEquals(before.top, bounds("list").bottom, 1f)
-        hold(up = true)
-        drag(-30f)
-        assertEquals(before, bounds("bottom"))
-        assertEquals(before.top, bounds("list").bottom, 1f)
     }
 
     @Test
@@ -231,7 +213,7 @@ class TopPageTest : ShellFixture() {
                 search = null
             }
         compose.waitForIdle()
-        compose.onNodeWithTag("page-title").assertDoesNotExist()
+        title().assertDoesNotExist()
         compose.onNodeWithTag("side-sheet-open").assertDoesNotExist()
         compose.onNodeWithTag("search").assertDoesNotExist()
         compose.onNodeWithTag("words").assertIsDisplayed()
@@ -242,11 +224,8 @@ class TopPageTest : ShellFixture() {
         compose.onNodeWithTag("words-close").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("words").assertDoesNotExist()
-        assertEquals(122f, bounds("list").top, 1f)
+        assertEquals(66f, bounds("list").top, 1f)
         compose.onNodeWithTag("side-sheet-open").assertIsDisplayed()
-        compose
-            .onNodeWithText("Sessions")
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        title().assertIsDisplayed().assertTextEquals("Sessions")
     }
 }

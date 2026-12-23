@@ -110,7 +110,7 @@ if (script.queriesHang && (args.includes("-V") || args.includes("-G"))) {
     if (script.setup !== "smoke") finish(255);
     else {
       process.stdout.write(
-        "WHALESHARK-SETUP\nos=Linux\narch=x86_64\nlibc=glibc 2.36\nsystemd=yes\nlinger=yes\nfetch=curl\npackages=apt\ntools=sha256sum tar gzip\nfree=999999\ncurrent=0.0.1\n",
+        "WHALESHARK-SETUP\nos=Linux\narch=x86_64\nlibc=glibc 2.36\nsystemd=yes\nlinger=yes\nfetch=curl\npackages=apt\ntools=sha256sum tar gzip\nfree=999999\ncurrent=0.0.1\nservice=yes\n",
       );
       finish(0);
     }

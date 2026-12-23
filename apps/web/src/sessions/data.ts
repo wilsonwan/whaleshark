@@ -2,6 +2,7 @@ import { WatchProvider } from "./watch-actions";
 import type { Directory, Dispatch, Target } from "../mcp/source";
 import type { CloneInput, CloneSnapshot } from "./clones";
 import type {
+  ModelsRefresh,
   Agent as ProtocolAgent,
   BranchNamingChoice,
   KnownEvent,
@@ -281,7 +282,13 @@ export const noCapabilities: AgentCapabilities = {
 
 export type SetupEvent = Extract<
   KnownEvent,
-  { name: "agents.setupChanged" | "agents.setupOutput" | "agents.setupStep" }
+  {
+    name:
+      | "agents.modelsChanged"
+      | "agents.setupChanged"
+      | "agents.setupOutput"
+      | "agents.setupStep";
+  }
 >;
 export type SetupSnapshot = Result<"agents.setupRuns">["runs"];
 type Scope = [] | [machine: string];
@@ -528,8 +535,10 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** The session's queue, oldest first. */
   queue: (session: string) => Promise<Outcome<readonly QueueEntry[]>>;
   unqueue: (session: string, entry: string) => Promise<Outcome<void>>;
-  /** The agent's models, in the agent's order. */
-  listModels: (...args: [...T, agent: string]) => Promise<Outcome<readonly Model[]>>;
+  /** The agent's models, in the agent's order. Without `refresh` they may be 10 minutes old. */
+  listModels: (
+    ...args: [...T, agent: string, refresh?: ModelsRefresh]
+  ) => Promise<Outcome<readonly Model[]>>;
   /**
     Switches the session's model and thinking level together. Resolves once the source has
     switched; the new values reach the UI through a change.
@@ -583,8 +592,11 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     reaches the UI through a change, as every change does.
   */
   listFolder: (...args: [...T, params: ListFolderParams]) => Promise<Outcome<FolderListing>>;
-  /** Looks for Git folders in the usual places. Those that are projects are left out. */
-  findGitFolders: (...args: T) => Promise<Outcome<GitFolders>>;
+  /**
+    Looks for Git folders in the usual places, or in those of Windows when an earlier answer said
+    that it can. Those that are projects are left out.
+  */
+  findGitFolders: (...args: [...T, place?: "windows"]) => Promise<Outcome<GitFolders>>;
   addProject: (...args: [...T, path: string]) => Promise<Outcome<Project>>;
   /** Makes a folder and adds it as a project. Without a parent the server chooses where it goes. */
   createProject: (...args: [...T, input: Params<"projects.create">]) => Promise<Outcome<Project>>;

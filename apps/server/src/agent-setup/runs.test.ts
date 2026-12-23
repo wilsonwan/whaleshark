@@ -1,5 +1,6 @@
 import { piAdapter } from "../pi.ts";
 import { Sessions } from "../sessions.ts";
+import type { SessionRecord } from "../session-store.ts";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
@@ -490,7 +491,12 @@ test("a failed key command reports a safe next step without echoing terminal out
 });
 
 test("provider setup follows the declaration and excludes mutations on list-only adapters", async () => {
-  const manage = vi.fn(async () => ({ providers: [] }));
+  const method = { account: false, apiKey: true, removable: false };
+  const listed = [
+    { id: "mistral", ...method },
+    { id: "studio", ...method },
+  ];
+  const manage = vi.fn(async () => ({ providers: listed }));
   const adapter = adapters[0]!;
   adapters[0] = {
     ...adapter,
@@ -510,7 +516,12 @@ test("provider setup follows the declaration and excludes mutations on list-only
       return reply;
     });
   }
-  expect((await providers("a", "list")).result).toEqual({ providers: [] });
+  expect((await providers("a", "list")).result).toEqual({
+    providers: [
+      { id: "mistral", name: "Mistral", ...method },
+      { id: "studio", ...method },
+    ],
+  });
   expect((await providers("a", "remove")).error?.code).toBe("unsupported");
   expect((await providers("b", "list")).error?.code).toBe("unsupported");
   const run = await begin(peer);
@@ -661,4 +672,86 @@ wait_for finish`);
   expect(live()).toBe("begin\nnew\n");
   writeFileSync(join(home, "finish"), "");
   await done(owner, run);
+});
+
+test.each([
+  ["a sign-in", signIn, "ready", "echo ready; read -r answer"],
+  ["an install", install, "missing", "echo ready"],
+])(
+  "every connection finds the new models as soon as it hears that %s ended, and open sessions take it",
+  async (_, params, before, body) => {
+    state = before as AgentState;
+    program(body);
+    const reopened = vi.spyOn(Sessions.prototype, "reopenAgents");
+    const names = ["old"];
+    adapters[0] = {
+      ...adapters[0]!,
+      setup: {
+        ...setupAdapter.setup!,
+        signIn: { ...setupAdapter.setup!.signIn!, providers: undefined },
+      },
+      capabilities: { ...setupAdapter.capabilities, models: true },
+      listModels: async () =>
+        names.map((name) => ({
+          id: name,
+          name,
+          description: null,
+          default: false,
+          thinkingLevels: [],
+          defaultThinkingLevel: null,
+        })),
+    };
+    const handlers = sharedHandlers();
+    const starter = connect(handlers);
+    const other = connect(handlers);
+    async function models() {
+      const request = ++id;
+      other.request(request, "agents.models", { agent: "a" });
+      const reply = await waitFor(() => {
+        const found = other.sent.find((m): m is Reply => m.type === "reply" && m.id === request);
+        if (!found) throw new Error("Waiting for the models");
+        return found;
+      });
+      return (reply.result?.models as { id: string }[] | undefined)?.map((model) => model.id);
+    }
+    if (before === "ready") expect(await models()).toEqual(["old"]);
+    const run = await begin(starter, params);
+    names.push("new");
+    state = "ready";
+    if (params === signIn) {
+      expect(await models()).toEqual(["old"]);
+      await waitFor(() => expect(output(starter)).toContain("ready"));
+      await call(starter, "Input", { run, text: "done" });
+    }
+    expect(await done(other, run)).toMatchObject({ state: "succeeded" });
+    expect(await models()).toEqual(["old", "new"]);
+    const [matches] = reopened.mock.lastCall!;
+    expect(["a", "b"].map((agent) => matches({ agent } as SessionRecord))).toEqual([true, false]);
+    reopened.mockRestore();
+  },
+);
+
+test("a changed provider reaches every connection and the open sessions, and a list of them none", async () => {
+  const reopened = vi.spyOn(Sessions.prototype, "reopenAgents");
+  const manage = vi.fn(async () => ({ providers: [] }));
+  adapters[0] = {
+    ...adapters[0]!,
+    setup: {
+      ...setupAdapter.setup!,
+      signIn: { ...setupAdapter.setup!.signIn!, providers: { canAdd: true, manage } },
+    },
+  };
+  const handlers = sharedHandlers();
+  const one = connect(handlers);
+  const other = connect(handlers);
+  const told = () =>
+    other.sent.filter((m) => m.type === "event" && m.name === "agents.modelsChanged");
+  await call(one, "Providers", { agent: "a", action: "list" });
+  await waitFor(() => expect(manage).toHaveBeenCalledTimes(1));
+  expect(told()).toEqual([]);
+  expect(reopened).not.toHaveBeenCalled();
+  one.request(++id, "agents.setupProviders", { agent: "a", action: "remove", id: "one" });
+  await waitFor(() => expect(told()).toMatchObject([{ data: { agent: "a" } }]));
+  expect(reopened).toHaveBeenCalledTimes(1);
+  reopened.mockRestore();
 });

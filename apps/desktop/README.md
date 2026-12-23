@@ -35,8 +35,8 @@ without the installed Start menu shortcut. Opening the app again focuses its win
 
 Windows runs only the client. Add a Linux computer as a connection
 using Windows' OpenSSH Client (8.4 or later). Save to connect. Use **Settings →
-Connections** to manage them. A build that carries a server release can install
-or update the server over SSH. CI builds connect to existing servers. Projects,
+Connections** to manage them. A build that carries a server release installs the
+server on a computer you add when it has none, and can update it over SSH. CI builds connect to existing servers. Projects,
 terminals and agents run on the remote machine.
 
 Close Whaleshark before reinstalling. Reinstalling the same version keeps your

@@ -59,7 +59,7 @@ import type {
   AdapterSession,
   AgentAdapter,
   TitleOptions,
-  ModeSwitch,
+  ModelSwitch,
 } from "./adapter.ts";
 import { takenKinds } from "./adapter.ts";
 import type { AgentChecks } from "./agent-checks.ts";
@@ -351,7 +351,7 @@ interface Switch {
   kind: SwitchKind;
   value: string;
   target: string;
-  run(adapter: AdapterSession): Promise<ModeSwitch>;
+  run(adapter: AdapterSession): Promise<ModelSwitch>;
   store(): void;
   refused(text: string): MethodError;
 }
@@ -1220,8 +1220,9 @@ export class Sessions implements ToolSessions {
   /**
    * Switches a session's model and thinking level together, to a model in its agent's list and
    * one of that model's levels, or null for a default, as `setMode` switches its mode. A refusal
-   * fails with `model_unavailable`. One model switch of a session runs at a time, and may run
-   * beside a mode switch.
+   * fails with `model_unavailable`. An agent whose process does not know the model, such as one
+   * that started before a sign-in, takes it from the next turn on, in a new process. One model
+   * switch of a session runs at a time, and may run beside a mode switch.
    */
   async setModel(params: ParsedParams<"sessions.setModel">): Promise<Result<"sessions.setModel">> {
     this.#refuseClaim(params.session);
@@ -2055,9 +2056,13 @@ export class Sessions implements ToolSessions {
     for (const live of this.#sessions.values()) {
       if (!matches(live.record)) continue;
       if (live.adapter === undefined && live.opening === undefined) continue;
-      if (live.turn === undefined) void this.#closeAgent(live, reason);
-      else live.closeAfterTurn ??= reason;
+      this.#reopen(live, reason);
     }
+  }
+
+  #reopen(live: Live, reason: string) {
+    if (live.turn === undefined) void this.#closeAgent(live, reason);
+    else live.closeAfterTurn ??= reason;
   }
 
   /** Fails with `not_found` when no session has the id. */
@@ -2857,7 +2862,9 @@ export class Sessions implements ToolSessions {
           change.target,
           source ? "The agent could not switch model" : result.text,
         );
-      if (result.outcome === "refused") {
+      if (result.outcome === "refused" && result.unlisted) {
+        this.#reopen(live, "it did not know the model its session now uses");
+      } else if (result.outcome === "refused") {
         throw change.refused(
           cutString(live.secrets.scrubCut(diagnostic(result.text)), maxAgentTextLength),
         );
@@ -2879,7 +2886,7 @@ export class Sessions implements ToolSessions {
   #closeOnLateSwitch(
     live: Live,
     adapter: AdapterSession,
-    switching: Promise<ModeSwitch>,
+    switching: Promise<ModelSwitch>,
     change: Switch,
     byAgent: boolean,
   ): void {

@@ -78,8 +78,12 @@ password of the Linux computer. Nothing shows while you type.
 2. Type the address under **Host** and the user name under **User**. Leave **Port** and
    **Identity file** empty.
 3. Press **Save**.
-4. If the app shows **New host key**, compare the fingerprint, then press **Trust and connect**.
-5. If the server is not there yet, press **Install the server** and confirm.
+4. If the app shows **First connection**, open **How to check** and compare the fingerprint, then press
+   **Trust and connect**.
+5. If the server is not there yet, the app installs it by itself. The row says which step it is at. You
+   can go on working meanwhile, or press **Cancel**.
+
+If the install fails, the row says why. Press **Try again** when that is solved.
 
 If it says **This build of the app carries no server release**,
 [install the server by hand](../CONTRIBUTING.md#install-the-server-from-a-checkout) and press

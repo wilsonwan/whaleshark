@@ -211,7 +211,6 @@ internal fun TabPage(
     actions: List<HeaderAction> = emptyList(),
     title: String = frame.place.label,
     search: HeaderSearch? = null,
-    state: TitleState = rememberTitleState(),
     refresh: Refresh? = null,
     switch: (@Composable () -> Unit)? = null,
     bottom: (@Composable (room: Dp) -> Unit)? = null,
@@ -220,32 +219,22 @@ internal fun TabPage(
     val narrow = LocalGround.current == Ground.SHEET
     val gestures =
         if (frame.wide && frame.place == Place.SESSIONS) Modifier else Modifier.opens(frame.sheet)
-    val pull = remember { PullState() }
-    val scroll = Modifier.topScroll(state.takeIf { narrow && search == null }, pull, refresh)
-    val body: @Composable ColumnScope.() -> Unit = {
+    PageGround(
+        {
+            Header(
+                title,
+                actions = actions,
+                search = search,
+                leading = if (narrow) ({ MenuButton(frame) }) else null,
+                large = !narrow,
+            )
+        },
+        gestures,
+        bottom,
+    ) {
         switch?.invoke()
-        PullArea(pull, refresh, Modifier.weight(1f).fillMaxWidth().then(scroll)) {
-            Column(content = content)
-        }
+        PullArea(refresh, Modifier.weight(1f).fillMaxWidth()) { Column(content = content) }
     }
-    if (narrow)
-        TopPage(
-            title,
-            state,
-            { MenuButton(frame) },
-            { HeaderActions(actions) },
-            search,
-            gestures,
-            bottom,
-            body,
-        )
-    else
-        PageGround(
-            { Header(title, actions = actions, search = search, large = true) },
-            gestures,
-            bottom,
-            body,
-        )
 }
 
 /**

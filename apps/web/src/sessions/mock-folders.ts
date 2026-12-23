@@ -167,10 +167,14 @@ export interface MockFolders {
     folder, can be listed, and its real path holds no control character.
   */
   checkProjectFolder(path: string): Outcome<string>;
-  /** The repositories up to four levels below the home folder that are no project. */
-  repositories(now: number): Outcome<GitFolders>;
+  /**
+    The repositories up to four levels below the home folder, or those of Windows, that are no
+    project.
+  */
+  repositories(now: number, place?: "windows"): Outcome<GitFolders>;
 }
 
+const windowsHomes = "/mnt/c/Users";
 const daysSinceUse = [0, 1, 4, 8, 45];
 
 export function mockFolders(
@@ -222,15 +226,17 @@ export function mockFolders(
   }
 
   return {
-    repositories(now) {
-      const found = lookup(root, home, true);
-      const paths = "error" in found ? [] : repositoriesIn(found.real, found.node, 4);
+    repositories(now, place) {
+      const windows = !("error" in lookup(root, windowsHomes, false));
+      const [start, levels] = place === "windows" ? [windowsHomes, 5] : [home, 4];
+      const found = lookup(root, start, true);
+      const paths = "error" in found ? [] : repositoriesIn(found.real, found.node, levels);
       const folders = paths.map((path, index) => ({
         path,
         used: now - daysSinceUse[index % daysSinceUse.length]! * 86_400_000,
       }));
       folders.sort((a, b) => b.used - a.used);
-      return ok({ home: realHome(), folders, complete: true });
+      return ok({ home: realHome(), folders, complete: true, ...(windows ? { windows } : {}) });
     },
     occupied(path) {
       return !("error" in lookup(root, path, false));

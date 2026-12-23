@@ -651,8 +651,13 @@ describe.each([copilot, grok])("$name sessionless model selection", (hooks) => {
     await turnEnd(run);
     expect(agentTexts(run)).toEqual(["two high"]);
     expect(await run.session.setModel("three", "medium")).toEqual({ outcome: "switched" });
-    expect(await run.session.setModel("missing", null)).toMatchObject({ outcome: "refused" });
-    expect(await run.session.setModel("two", "minimal")).toMatchObject({ outcome: "refused" });
+    expect(await run.session.setModel("missing", null)).toMatchObject({
+      outcome: "refused",
+      unlisted: true,
+    });
+    const level = await run.session.setModel("two", "minimal");
+    expect(level).toMatchObject({ outcome: "refused" });
+    expect(level).not.toHaveProperty("unlisted");
     expect(
       sent(run, "session/set_config_option").map((line) => JSON.parse(line.slice(14)).params.value),
     ).toEqual(["two", "high", "three", "medium", "two", "three", "medium"]);

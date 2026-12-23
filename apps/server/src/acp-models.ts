@@ -169,7 +169,9 @@ export class AcpModels {
       this.#catalog?.find((row) => row.default)?.id ??
       this.#initial?.model ??
       this.#hooks.defaults?.model;
-    if (!prior || !target || !this.#state?.models.some((row) => row.id === target)) return refused;
+    if (!prior || !target) return refused;
+    if (!this.#state?.models.some((row) => row.id === target))
+      return model === null ? refused : { ...refused, unlisted: true };
     const desired =
       level ??
       this.#catalog?.find((row) => row.id === target)?.defaultThinkingLevel ??

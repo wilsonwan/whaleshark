@@ -39,6 +39,8 @@ export interface Run {
   signal: AbortSignal;
   progress(step: Step): void;
   guard?(): void;
+  /** The check an install starts with, which has changed nothing yet. */
+  beforeInstall?: boolean;
 }
 export type RemoteRun = Run & {
   script: string;
@@ -56,6 +58,7 @@ const marker = Buffer.from("WHALESHARK-SETUP\n");
 const unavailable = "The computer cannot be reached.";
 export const outputLimit = 65536;
 export const stageLineLimit = 4104;
+const progressLine = /^(STEP [a-z]+|STAGED \/.*|MISSING)$/;
 
 function append(bytes: Buffer, chunk: Buffer, limit: number) {
   return Buffer.concat([
@@ -84,12 +87,14 @@ class Preamble {
   }
 }
 
-function cutOff(step: Step, reason = "") {
-  const what =
-    step === "probe" || step === "rollbackPreview"
+function cutOff({ action, beforeInstall }: Run, reason = "") {
+  const unchanged = action === "stage" || beforeInstall;
+  const what = unchanged
+    ? "The setup was cut off. Nothing was installed."
+    : action === "probe" || action === "rollbackPreview"
       ? "The check was cut off before it finished."
       : "The setup was cut off, so it may or may not be done.";
-  const next = /\bPress /.test(reason) ? "" : "Press Check again.";
+  const next = unchanged || /\bPress /.test(reason) ? "" : "Press Check again.";
   return [what, reason, next].filter(Boolean).join(" ");
 }
 
@@ -150,7 +155,7 @@ export class Output {
     return plainText(this.stderr.toString());
   }
   failure(code: number, reason: string) {
-    const prefix = `${this.failedStep ?? this.step} failed (exit ${code}). ${reason}`;
+    const prefix = `${reason} (exit ${code})`;
     const tail = plainText(
       Buffer.concat([this.stdout, Buffer.from("\n"), this.stderr])
         .subarray(-outputLimit)
@@ -158,6 +163,7 @@ export class Output {
     )
       .trimEnd()
       .split("\n")
+      .filter((line) => line && !progressLine.test(line))
       .slice(-20)
       .join("\n");
     return new SetupError((prefix + "\n" + tail.slice(prefix.length + 1 - 4000)).trimEnd());
@@ -204,7 +210,7 @@ function collect(
       stopChild(child);
       if (directWindows && (child.exitCode !== null || child.signalCode !== null)) finish(null);
     }
-    const interrupted = (reason: string) => stop(cutOff(output.step, reason));
+    const interrupted = (reason: string) => stop(cutOff(run, reason));
     const abort = () => stop("Setup was cancelled.");
     function resume() {
       started = performance.now();
@@ -293,10 +299,9 @@ function collect(
           code,
           remote.person,
         );
-        if (reason !== undefined) return reject(new SetupError(cutOff(output.step, reason)));
+        if (reason !== undefined) return reject(new SetupError(cutOff(run, reason)));
       }
-      if (code === null || (remote && !out.done))
-        return reject(new SetupError(cutOff(output.step)));
+      if (code === null || (remote && !out.done)) return reject(new SetupError(cutOff(run)));
       resolve({ code, output });
     }
     run.progress(output.step);

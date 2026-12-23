@@ -53,6 +53,7 @@ import io.github.wilsonwan.whaleshark.theme.pageTitle
 import io.github.wilsonwan.whaleshark.theme.sheetCorner
 
 internal val headerHeight = 66.dp
+private val barSide = 14.dp
 private val innerCorner = CornerSize(10.dp)
 private val buttonRing = 2.dp
 private val cardMargin = 10.dp

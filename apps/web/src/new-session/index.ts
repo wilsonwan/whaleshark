@@ -18,4 +18,4 @@ export {
 } from "./memory";
 export { useModelFavorites } from "./favorites";
 export { askForAutomation, automationRequest, chooseTarget } from "./start";
-export { useModelList } from "./models";
+export { listModels, useModelList } from "./models";

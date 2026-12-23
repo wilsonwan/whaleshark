@@ -327,7 +327,11 @@ class SessionExamplesTest {
                 )
             "projects.removal" -> projectRemoval(p.str("id"))
             "phones.arrived" -> Phones.arrived(Base64.getDecoder().decode(p.str("oneTimeKey")))
-            "phones.introduce" -> Phones.introduce(p.str("name"))
+            "phones.introduce" ->
+                Phones.introduce(
+                    p.str("name"),
+                    p["key"]?.jsonPrimitive?.content?.let(Base64.getDecoder()::decode),
+                )
             "projects.remove" -> removeProject(p.str("id"))
             "projects.icon" ->
                 if (p["types"] != JsonArray(projectIconTypes.map(::JsonPrimitive))) null
@@ -384,6 +388,8 @@ class SessionExamplesTest {
                 else setupInput(p.str("run"), p.str("text"), "raw" in p)
             "agents.setupStop" -> setupStop(p.str("run"))
             "agents.setupRuns" -> setupRuns()
+            "agents.setupProviders" ->
+                if (p.str("action") == "list") setupProviders(p.str("agent")) else null
             "sessions.commands" -> listCommands(session())
             "files.list",
             "files.read",
@@ -430,7 +436,13 @@ class SessionExamplesTest {
                         p["fast"]?.jsonPrimitive?.boolean == true,
                         ultracode = p["ultracode"]?.jsonPrimitive?.boolean == true,
                     )
-            "agents.models" -> listModels(p.str("agent"))
+            "agents.models" ->
+                listModels(
+                    p.str("agent"),
+                    p["refresh"]?.jsonPrimitive?.content?.let { wire ->
+                        ModelsRefresh.entries.single { it.wire == wire }
+                    },
+                )
             "sessions.compact" -> compactSession(session())
             "sessions.setModel" ->
                 setModel(
@@ -651,6 +663,7 @@ class SessionExamplesTest {
                 "agents.list",
                 "agents.setupStart",
                 "agents.setupRuns",
+                "agents.setupProviders",
                 "agents.setupInput",
                 "agents.setupStop",
                 "sessions.commands",
@@ -875,6 +888,14 @@ class SessionExamplesTest {
                             compareFields(JsonArray(runs), result)
                             continue
                         }
+                        if (method == SessionMethods.setupProviders) {
+                            val listed = raw.objects("providers")
+                            val named = listed.map { row ->
+                                row.with("name", row["name"] ?: row["id"]!!)
+                            }
+                            compareFields(JsonArray(named), result)
+                            continue
+                        }
                         if (method == SessionMethods.queue) {
                             val entries =
                                 raw.getValue("entries").jsonArray.map {
@@ -994,6 +1015,7 @@ class SessionExamplesTest {
                 "agents.list",
                 "agents.setupStart",
                 "agents.setupRuns",
+                "agents.setupProviders",
                 "sessions.commands",
                 "files.list",
                 "files.read",

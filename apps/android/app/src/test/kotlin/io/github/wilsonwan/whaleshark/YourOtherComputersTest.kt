@@ -225,6 +225,8 @@ class YourOtherComputersTest : ShellFixture() {
         tag("same-number").performClick()
         awaitSaved("Kiln")
         assertEquals(app.offered, pinOf("Kiln"))
+        val entry = shell.machines.value!!.single { it.name == "Kiln" }.entry
+        assertTrue(app.added.holds(entry.id))
         assertTrue(signIns.get() >= 1)
         awaitTag("connections")
         tag("connect-listed").assertDoesNotExist()

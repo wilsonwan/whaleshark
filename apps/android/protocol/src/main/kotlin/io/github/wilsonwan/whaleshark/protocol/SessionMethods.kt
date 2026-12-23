@@ -15,6 +15,12 @@ enum class PermissionMode(val wire: String) {
     FULL_ACCESS("full-access"),
 }
 
+/** How old a kept model list may be: about a minute, or not kept at all. */
+enum class ModelsRefresh(val wire: String) {
+    RECENT("recent"),
+    NOW("now"),
+}
+
 enum class ModeEnforcer(val wire: String) {
     AGENT("agent"),
     APP("app"),
@@ -118,6 +124,7 @@ object SessionMethods {
     val dictationConsent = SessionMethod("dictation.consent") { Unit }
     val notifications = SessionMethod("notifications.subscribe", ::readStanding)
     val setupStart = SessionMethod("agents.setupStart") { readSetupRun(it.fields("run")) }
+    val setupProviders = SessionMethod("agents.setupProviders", ::readSetupProviders)
     val setupInput = SessionMethod("agents.setupInput") { Unit }
     val setupStop = SessionMethod("agents.setupStop") { Unit }
     val setupRuns = SessionMethod("agents.setupRuns", ::readSetupRuns)
@@ -298,6 +305,7 @@ object SessionMethods {
                 restorePage,
                 agents,
                 setupStart,
+                setupProviders,
                 setupInput,
                 setupStop,
                 setupRuns,
@@ -368,12 +376,13 @@ const val MAX_RECORDING_BYTES = 5L * 1024 * 1024
 
 fun listAgents() = SessionCall(SessionMethods.agents, JsonObject(emptyMap()))
 
-fun listModels(agent: String) =
+fun listModels(agent: String, refresh: ModelsRefresh? = null) =
     SessionCall(
         SessionMethods.models,
         buildJsonObject {
             require(agent.length <= Limits.MAX_AGENT_ID_LENGTH && agentId.matches(agent))
             put("agent", agent)
+            refresh?.let { put("refresh", it.wire) }
         },
     )
 

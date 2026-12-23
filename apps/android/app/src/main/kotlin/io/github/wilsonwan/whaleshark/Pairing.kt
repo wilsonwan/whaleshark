@@ -104,6 +104,27 @@ internal data class Form(
         return null
     }
 
+    /**
+     * Takes a first address such as `user@host` or `user@host:port` apart. More than one colon
+     * belongs to an IPv6 address, unless brackets are around it.
+     */
+    fun apart(): Form {
+        val written = endpoints.firstOrNull() ?: return this
+        val text = written.host.trim()
+        val place = text.substringAfterLast('@')
+        val port =
+            when {
+                place.startsWith('[') -> place.substringAfter("]:", "")
+                place.count { it == ':' } == 1 -> place.substringAfter(':')
+                else -> ""
+            }
+        val host = place.removeSuffix(":$port").removeSurrounding("[", "]")
+        return copy(
+            user = text.substringBeforeLast('@', "").ifEmpty { user },
+            endpoints = listOf(Endpoint(host, port.ifEmpty { written.port })) + endpoints.drop(1),
+        )
+    }
+
     fun entry(id: String): MachineEntry {
         val addresses = endpoints.map { it.address() }
         val own = name.trim().ifEmpty { addresses.first().host.take(MAX_NAME) }

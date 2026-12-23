@@ -54,7 +54,6 @@ internal data class HomeFilter(
 /** Kept above the list, which moves to another place in the window when the phone unfolds. */
 internal class HomeView(
     val listState: LazyListState,
-    val title: TitleState,
     earlier: MutableState<Boolean?>,
     snoozed: MutableState<Boolean>,
     search: MutableState<String?>,
@@ -66,20 +65,16 @@ internal class HomeView(
     /** Null while there is no search. */
     var search by search
 
-    fun toTop() {
-        listState.requestScrollToItem(0)
-        title.expand()
-    }
+    fun toTop() = listState.requestScrollToItem(0)
 }
 
 @Composable
 internal fun rememberHomeView(): HomeView {
     val listState = rememberLazyListState()
-    val title = rememberTitleState()
     val earlier = rememberSaveable { mutableStateOf<Boolean?>(null) }
     val snoozed = rememberSaveable { mutableStateOf(false) }
     val search = rememberSaveable { mutableStateOf<String?>(null) }
-    return remember(listState) { HomeView(listState, title, earlier, snoozed, search) }
+    return remember(listState) { HomeView(listState, earlier, snoozed, search) }
 }
 
 internal class HomeActions(
@@ -107,7 +102,8 @@ internal fun Machine.source(): HomeSource {
     val state = state()
     var last by remember(sessions) { mutableStateOf<Trouble?>(null) }
     val trouble =
-        if (state is MachineState.Connecting && !state.starting) last else trouble(name, state)
+        if (state is MachineState.Connecting && !state.starting) last
+        else trouble(name, state).takeUnless { installs() }
     SideEffect { if (state != MachineState.Idle) last = trouble }
     return HomeSource(entry.id, name, icon, state, shownDirectory(), sessions, trouble)
 }
@@ -207,7 +203,6 @@ internal fun HomePane(
                     view.search = null
                 }
             },
-        state = view.title,
         refresh = actions.refresh,
         bottom = start?.let { it.open },
     ) {
@@ -426,7 +421,8 @@ private fun HomeEmpty(
                 )
             project != null -> Quiet(LineIcons.messagesSquare, "No sessions in $project.")
             known.isEmpty() ->
-                if (sources.all { it.trouble == null }) Quiet(LineIcons.refreshCw, "Connecting…")
+                if (sources.none { it.trouble != null || it.state is MachineState.NotInstalled })
+                    Quiet(LineIcons.refreshCw, "Connecting…")
                 else
                     Quiet(
                         LineIcons.messagesSquare,

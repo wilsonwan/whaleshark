@@ -181,6 +181,8 @@ export interface FoldersOptions {
   projectAt: (realPath: string) => string | undefined;
   clock?: Clock;
   worktreeFolder?: () => string;
+  /** The folder with the home folders of Windows, when the server runs in Linux on Windows. */
+  windowsHomes?: string | undefined;
 }
 
 interface Listing {
@@ -222,6 +224,7 @@ export class Folders {
   #projectAt: (realPath: string) => string | undefined;
   #clock: Clock;
   #worktreeFolder: (() => string) | undefined;
+  #windowsHomes: string | undefined;
   #running = 0;
   #waiting = new Set<Waiting>();
 
@@ -232,6 +235,7 @@ export class Folders {
     this.#projectAt = options.projectAt;
     this.#clock = options.clock ?? systemClock;
     this.#worktreeFolder = options.worktreeFolder;
+    this.#windowsHomes = options.windowsHomes;
   }
 
   /** The listings and checks running now. */
@@ -255,15 +259,18 @@ export class Folders {
     );
   }
 
-  /** The repositories in the usual places of the home folder that are no project yet. */
-  repositories(): Promise<GitFolders> {
+  /** The repositories in the usual places, here or in Windows, that are no project yet. */
+  repositories({ place }: { place?: "windows" | undefined } = {}): Promise<GitFolders> {
     return this.#limited("Looking for Git folders", async (abandon) => {
       const home = await this.#realHome(abandon);
+      const windows = this.#windowsHomes === undefined ? {} : { windows: true };
+      const start = place === "windows" ? this.#windowsHomes : home;
+      if (start === undefined) return { home, folders: [], complete: true };
       const worktrees = await this.#realWorktreeFolder(abandon);
       const found = await findGitFolders({
         reader: this.#reader,
-        home,
-        platform: process.platform,
+        start,
+        platform: place === "windows" ? "windows drive" : process.platform,
         clock: this.#clock,
         leaveOut: (path) =>
           this.#projectAt(path) !== undefined ||
@@ -271,7 +278,7 @@ export class Folders {
           isInside(path, this.#dataDir) ||
           (worktrees !== undefined && isInside(path, worktrees)),
       });
-      return { home, ...found };
+      return { home, ...found, ...windows };
     });
   }
 

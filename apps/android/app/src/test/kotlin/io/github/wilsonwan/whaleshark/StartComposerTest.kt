@@ -340,6 +340,7 @@ class StartComposerTest : ShellFixture() {
         testScheduler.runCurrent()
         compose.onNodeWithText("No agent can run").assertExists()
         compose.onNodeWithText("Install it").assertExists()
+        tag("start-agent-setup").assertTextEquals("Set up Agent a")
         tag("start").assertIsNotEnabled()
         tap("model")
         tap("all-models")

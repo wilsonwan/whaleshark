@@ -131,7 +131,7 @@ open class WhalesharkApp : Application() {
     internal open fun createServerPanel(
         connection: MachineConnection,
         setup: MachineSetup,
-    ): ServerPanel = MachineServerPanel(connection, setup, scope)
+    ): ServerPanel = MachineServerPanel(connection, setup, scope, added)
 
     internal val drafts =
         Drafts(
@@ -140,6 +140,7 @@ open class WhalesharkApp : Application() {
         )
     private val recentModels = RecentModels(scope, this)
     private val keptChoices = KeptChoices(scope, this)
+    internal val added = AddedConnections(scope, this)
     internal val answers
         get() = drafts.answers
 
@@ -194,6 +195,7 @@ open class WhalesharkApp : Application() {
                     keptChoices.forget(machine)
                 },
                 voice::rename,
+                added,
                 archiveGone(),
             ) {
                 Build.VERSION.SDK_INT < 37 ||
@@ -285,6 +287,7 @@ internal class Shell(
     private val createServerPanel: (MachineConnection, MachineSetup) -> ServerPanel,
     private val removeDrafts: (String) -> Unit,
     private val renameComputer: (from: String, to: String) -> Unit,
+    private val added: AddedConnections,
     private val archiveGone: suspend (url: String) -> Boolean,
     private val allowed: () -> Boolean,
 ) {
@@ -327,6 +330,7 @@ internal class Shell(
                 }
             }
         if (saved.damaged) message.value = DAMAGED
+        added.load()
         seen = withContext(Dispatchers.IO) { identities.read() }
         withContext(Dispatchers.IO) {
             val ids = saved.entries.map { it.id }
@@ -509,6 +513,7 @@ internal class Shell(
                     return@withLock JoinResult.NotSaved(SAVE_FAILED)
                 }
                 remember(seen + (next.id to computer.identity(server = computer.id)))
+                added.add(next.id)
                 publish(updated)
                 connections.get(next.id)?.connect()
                 JoinResult.Joined(next.id)
@@ -607,6 +612,7 @@ internal class Shell(
                         withContext(Dispatchers.IO) { writing.withLock { identities.write(seen) } }
                     }
                     withContext(Dispatchers.IO) { file.write(updated, next, pins) }
+                    added.add(next.id)
                     publish(updated)
                     addState.value = AddState.Saved(next)
                     if (arrived != null) tellArrived(next.id, arrived)
@@ -648,6 +654,7 @@ internal class Shell(
                 seen[old.id]
                     ?.takeIf { moved }
                     ?.let { remember(seen + (old.id to it.copy(server = null))) }
+                if (next == null) added.remove(old.id)
                 publish(updated)
                 try {
                     val kept = if (next == null && server != null) pins(old) else emptyMap()

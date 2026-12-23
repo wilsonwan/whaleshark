@@ -39,6 +39,7 @@ private fun offer(
     linger: String = "yes",
     plan: Preview? = null,
     release: String? = "2.0.0",
+    replaces: Boolean = false,
 ): ServerOffer {
     val installed =
         if (status == ServerStatus.NOT_INSTALLED) null
@@ -60,6 +61,7 @@ private fun offer(
             123456,
             null,
             null,
+            replaces,
         )
     return ServerOffer(
         facts,
@@ -73,6 +75,7 @@ private fun offer(
         confirmation == null,
         plan,
         null,
+        replaces,
     )
 }
 
@@ -121,6 +124,7 @@ class ServerScreenTest : ShellFixture() {
         state: MachineState = connectedServer,
         initial: ServerOffer? = offer(),
         release: String? = "2.0.0",
+        menu: Boolean = true,
     ): ScriptedPanel {
         val panel = ScriptedPanel(state, initial, release)
         app.panels["m"] = panel
@@ -133,7 +137,7 @@ class ServerScreenTest : ShellFixture() {
             MachineSessions(link, connection.entry.name, backgroundScope, project)
         }
         openSavedMachine()
-        tap("side-sheet-open")
+        if (menu) tap("side-sheet-open")
         return panel
     }
 
@@ -150,9 +154,6 @@ class ServerScreenTest : ShellFixture() {
             .onAllNodesWithText(part, substring = true)
             .assertAny(hasText(part, substring = true))
     }
-
-    private fun dialog(tag: String) =
-        compose.onNode(hasTestTag(tag) and hasAnyAncestor(hasTestTag("server-dialog")))
 
     @Test
     fun cardProbesOnceOnEachOpeningAndChecksAgainOnlyByRequest() = runTest {
@@ -293,62 +294,87 @@ class ServerScreenTest : ShellFixture() {
     fun installFromTheRowKeepsProgressAcrossRotationAndLeaving() = runTest {
         val panel = machine(missing, offer(ServerStatus.NOT_INSTALLED, Idle.UNKNOWN))
         tag("server-offer-m").assertTextEquals("Install the server on office").performClick()
-        text("Install server 2.0.0 on office? Download 120 KB for arm64.")
-        text("~/.local/share/whaleshark/server")
-        text("~/.whaleshark")
-        text("It starts with the computer.")
-        text("already set up there is replaced")
-        compose.onNodeWithText("XDG_DATA_HOME", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("checkout", substring = true).assertDoesNotExist()
-        tag("server-dismiss").assertIsFocused()
-        assertControls()
-        tap("server-install")
-        panel.report(Progress(Operation.INSTALL, Step.DOWNLOAD))
+        tag("server-install").assertDoesNotExist()
+        assertEquals(listOf(ServerCommand.INSTALL), panel.calls)
+        panel.report(Progress(Operation.INSTALL, Step.DOWNLOAD, canCancel = true))
+        tag("server-dialog").assertDoesNotExist()
+        tag("server-offer-m").assertDoesNotExist()
+        text("Installing Whaleshark")
+        text("Downloading")
+        card()
+        tag("connect").assertDoesNotExist()
         tag("server-step")
             .assertTextEquals("Downloading, running")
             .assert(
                 SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
             )
-        text("Keep Whaleshark open until this finishes.")
+        text("Keep the app open until it is done.")
         text("Verifying the download")
-        compose.activityRule.scenario.recreate()
-        awaitTag("server-step")
         RuntimeEnvironment.setQualifiers("w840dp-h450dp")
         compose.activityRule.scenario.recreate()
-        tag("server-step").assertTextEquals("Downloading, running")
-        tap("server-done")
-        text("Leave? The setup goes on while Whaleshark stays open.")
-        tap("server-leave")
-        tag("server-dialog").assertDoesNotExist()
-        text("Downloading")
+        awaitTag("server-step")
         RuntimeEnvironment.setQualifiers("w400dp-h900dp")
         compose.activityRule.scenario.recreate()
-        card()
-        tap("server-progress")
-        tag("server-step").assertExists()
+        awaitTag("server-step")
+        tap("server-cancel")
+        assertEquals(ServerCommand.CANCEL, panel.calls.last())
+        panel.report(Progress(Operation.INSTALL, Step.INSTALL))
+        tag("server-cancel").assertDoesNotExist()
         panel.report(Progress(Operation.INSTALL, result = Outcome.Installed(null)))
-        text("The installer finished. Check again for the installed version.")
+        text("Whaleshark is on office. Connecting…")
+        panel.report(Progress())
+        tag("server-progress").assertDoesNotExist()
+        compose.onNodeWithText("Connecting…", substring = true).assertDoesNotExist()
+        assertEquals(1, panel.calls.count { it == ServerCommand.INSTALL })
+    }
+
+    @Test
+    fun theSessionsPageShowsTheInstallOfAnAddedConnection() = runTest {
+        val panel = machine(missing, offer(ServerStatus.NOT_INSTALLED), menu = false)
+        compose.runOnIdle { app.start.finish() }
+        tag("install-m").assertDoesNotExist()
+        panel.report(Progress(Operation.INSTALL, Step.DOWNLOAD, canCancel = true))
+        text("Installing Whaleshark on office")
+        text("Downloading")
+        tap("server-cancel-m")
+        assertEquals(listOf(ServerCommand.CANCEL), panel.calls)
+        panel.report(Progress(Operation.INSTALL), ServerFailure("No space", step = Step.UNPACK))
+        text("No space")
+        tag("server-offer-m").assertTextEquals("Try again on office").performClick()
+        assertEquals(ServerCommand.INSTALL, panel.calls.last())
+        panel.report(Progress())
+        tag("install-m").assertDoesNotExist()
         panel.display =
             panel.display.copy(
-                refreshFailure =
-                    ServerFailure(
-                        "office asks you to sign in again.",
-                        NeedsPersonReason.SignInNeeded,
-                    )
+                adding = true,
+                offer = offer(ServerStatus.MISSING_TOOLS, message = "office needs tar."),
             )
-        text("The installer finished. Sign in to see the installed version.")
-        tap("server-done")
-        tag("server-dialog").assertDoesNotExist()
-        tag("server-check").assertTextEquals("Sign in")
-        assertEquals(listOf(ServerCommand.INSTALL, ServerCommand.OPEN), panel.calls)
+        text("office needs tar.")
+        tag("server-offer-m").assertDoesNotExist()
+    }
+
+    @Test
+    fun whatAnInstallDownloadsIsOnePressAway() = runTest {
+        machine(missing, offer(ServerStatus.NOT_INSTALLED))
+        card()
+        tag("server-offer").assertExists()
+        compose.onNodeWithText("~/.local", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("arm64", substring = true).assertDoesNotExist()
+        tap("server-details")
+        text("Server 2.0.0 for arm64, 120 KB to download.")
+        text("~/.local/share/whaleshark/server")
+        text("It starts with the computer.")
+        assertControls()
     }
 
     @Test
     fun connectedInstallHoldsAndFailuresNeedANewConfirmation() = runTest {
-        val panel = machine(initial = offer(ServerStatus.NOT_INSTALLED, Idle.BUSY))
+        val panel = machine(initial = offer(ServerStatus.NOT_INSTALLED, Idle.BUSY, replaces = true))
         card()
         tap("server-offer")
-        tag("server-install").assertIsNotEnabled()
+        text("Whaleshark is already set up on office.")
+        tag("server-dismiss").assertIsFocused()
+        tag("server-install").assertIsNotEnabled().assertTextEquals("Replace")
         text("A session is working on office. Update when it finishes.")
         panel.idle(Idle.UNKNOWN)
         tag("server-install").assertIsNotEnabled()
@@ -360,24 +386,23 @@ class ServerScreenTest : ShellFixture() {
             progress,
             ServerFailure("Lost channel", step = Step.INSTALL, exit = 255, unknown = true),
         )
-        dialog("server-error").assertTextEquals("Lost channel")
+        tag("server-dialog").assertDoesNotExist()
+        tag("server-error").assertTextEquals("Lost channel")
         panel.report(progress, ServerFailure("No channel", step = Step.INSTALL, launched = false))
         text("Installing, did not start")
         val lines = (1..19).joinToString("\n") { "line $it" } + "\n[U+202E]"
         val diagnostic = "install failed\n" + lines.padEnd(3985, 'a')
         assertEquals(4000, diagnostic.length)
         panel.report(progress, ServerFailure(diagnostic, step = Step.INSTALL, exit = 5))
-        dialog("server-error").assertTextEquals(diagnostic)
-        dialog("server-error-copy").performClick()
+        tag("server-error").assertTextEquals(diagnostic)
+        tap("server-error-copy")
         assertEquals(diagnostic, clipboard())
-        tap("server-retry")
+        tag("server-offer").assertTextEquals("Try again")
+        tap("server-offer")
         tag("server-install").assertExists()
         assertEquals(1, panel.calls.count { it == ServerCommand.INSTALL })
         tap("server-install")
-        panel.report(Progress(Operation.INSTALL, result = Outcome.Installed("2.0.0")))
-        text("Installed 2.0.0.")
-        text("Connected · 1.0.0")
-        tap("server-done")
+        tag("server-dialog").assertDoesNotExist()
         assertEquals(2, panel.calls.count { it == ServerCommand.INSTALL })
     }
 
@@ -424,8 +449,7 @@ class ServerScreenTest : ShellFixture() {
         tap("side-sheet-open")
         tag("server-now-m").assertTextEquals("Update now on office")
         tag("server-cancel-m").assertTextEquals("Cancel update on office")
-        panel.report(Progress(Operation.UPDATE, result = Outcome.Installed("2.0.0")))
-        text("Installed 2.0.0.")
+        panel.report(Progress())
         tag("server-cancel-m").assertDoesNotExist()
     }
 
@@ -602,7 +626,7 @@ class ServerScreenTest : ShellFixture() {
 
     @Test
     fun aRemovedMachineAndALocalAddressWithoutPermissionHaveNoConfirmation() = runTest {
-        val panel = machine(missing, offer(ServerStatus.NOT_INSTALLED))
+        val panel = machine(missing, offer(ServerStatus.NOT_INSTALLED, replaces = true))
         tap("server-offer-m")
         tag("server-install").assertExists()
         val file = SavedMachines(app.noBackupFilesDir, app.engine.knownHosts)
@@ -656,8 +680,7 @@ class ServerScreenTest : ShellFixture() {
         assertTrue(trust.reply.await())
         shell.prompts.dismiss(trust)
         tap("server-offer")
-        tap("server-install")
-        tag("server-dialog").assertExists()
+        tag("server-dialog").assertDoesNotExist()
         text("Checking free space")
         tag("server-step").assertDoesNotExist()
         tag("answer").assertIsDisplayed()
@@ -737,7 +760,12 @@ class ServerScreenTest : ShellFixture() {
     @Test
     fun twoMachinesKeepSeparateRunsAndRemovingOneDropsItsDialog() = runTest {
         val first = machine(missing, offer(ServerStatus.NOT_INSTALLED))
-        val second = ScriptedPanel(missing, offer(ServerStatus.NOT_INSTALLED), "2.0.0")
+        val second =
+            ScriptedPanel(
+                missing,
+                offer(ServerStatus.NOT_INSTALLED, replaces = true),
+                "2.0.0",
+            )
         app.panels["second"] = second
         val file = SavedMachines(app.noBackupFilesDir, app.engine.knownHosts)
         val entry = shell.machines.value!!.single().entry
@@ -749,12 +777,9 @@ class ServerScreenTest : ShellFixture() {
         )
         shell.load()
         tap("server-offer-m")
-        tap("server-install")
         first.report(Progress(Operation.INSTALL, Step.DOWNLOAD))
-        tap("server-done")
-        tap("server-leave")
         tag("server-offer-second").assertTextEquals("Install the server on work").performClick()
-        text("Install server 2.0.0 on work?")
+        text("Whaleshark is already set up on work.")
         val stale =
             tag("server-install").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         compose.runOnUiThread {
@@ -888,5 +913,53 @@ class ServerScreenTest : ShellFixture() {
             tag("server-dialog").assertDoesNotExist()
         }
         assertTrue(panel.calls.isEmpty())
+    }
+
+    private fun TestScope.setup(initial: ServerOffer): ScriptedPanel {
+        val panel = machine(missing, initial, menu = false)
+        compose.runOnIdle { app.start.reopen() }
+        awaitTag("getting-started")
+        tap("start-next")
+        return panel
+    }
+
+    @Test
+    fun setupInstallsWithOnePressAndGoesOnByItself() = runTest {
+        val panel = setup(offer(ServerStatus.NOT_INSTALLED, Idle.UNKNOWN))
+        text("Put Whaleshark on your computer")
+        compose.onNodeWithText("arm64", substring = true).assertDoesNotExist()
+        tag("start-install").assertTextEquals("Install").performClick()
+        assertEquals(listOf(ServerCommand.INSTALL), panel.calls)
+        panel.report(Progress(Operation.INSTALL, Step.DOWNLOAD, canCancel = true))
+        tag("server-step").assertTextEquals("Downloading, running")
+        tag("start-install").assertIsNotEnabled()
+        tag("start-later").assertExists()
+        tap("server-cancel")
+        assertEquals(ServerCommand.CANCEL, panel.calls.last())
+        tag("server-dialog").assertDoesNotExist()
+        panel.report(Progress(Operation.INSTALL), ServerFailure("No space", step = Step.UNPACK))
+        text("No space")
+        tag("start-install").assertTextEquals("Try again").performClick()
+        assertEquals(2, panel.calls.count { it == ServerCommand.INSTALL })
+        panel.report(Progress(Operation.INSTALL, result = Outcome.Installed("2.0.0")))
+        text("It is on office. Connecting…")
+        panel.link.value = MachineState.Connecting(person = false, starting = true)
+        tag("start-install").assertExists()
+        panel.link.value = connectedServer
+        panel.report(Progress())
+        text("Check your agents")
+        tag("start-install").assertDoesNotExist()
+    }
+
+    @Test
+    fun setupAsksOnlyBeforeItReplacesAServer() = runTest {
+        val panel = setup(offer(ServerStatus.NOT_INSTALLED, replaces = true))
+        tap("start-install")
+        text("Whaleshark is already set up on office.")
+        tap("cancel")
+        assertTrue(panel.calls.isEmpty())
+        tap("start-install")
+        tap("confirm")
+        assertEquals(listOf(ServerCommand.INSTALL), panel.calls)
     }
 }
