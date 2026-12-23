@@ -6,8 +6,9 @@ fun realCommand(
     home: File,
     xdgDataHome: String? = null,
     workFolder: File = home,
+    line: String = ATTACH_COMMAND,
 ): CommandBehaviour = { command ->
-    val builder = ProcessBuilder("/bin/sh", "-c", ATTACH_COMMAND).directory(workFolder)
+    val builder = ProcessBuilder("/bin/sh", "-c", line).directory(workFolder)
     builder.environment().clear()
     builder.environment()["HOME"] = home.path
     if (xdgDataHome != null) builder.environment()["XDG_DATA_HOME"] = xdgDataHome

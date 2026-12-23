@@ -146,9 +146,10 @@ internal fun stepAdvice(result: HelpResult, entry: MachineEntry): String {
                     "This phone's key cannot be read. Make a new one under Settings, Phone key. " +
                         "The computer must then let this phone in again."
                 else ->
-                    "The computer did not let this phone in as ${entry.user}. Connect to sign in " +
-                        "with a password, or open Whaleshark on the computer, go to " +
-                        "Settings, Connections, choose Add a phone and scan the code."
+                    "The computer did not let this phone in as ${entry.user}. Connect and " +
+                        "sign in once with the password, and let this phone in. Or open " +
+                        "Whaleshark on the computer, go to Settings, Connections, choose Add " +
+                        "a phone and scan the code."
             }
         HelpStep.INSTALL ->
             if ((failure as? AttachResult.NotInstalled)?.reason == NotInstalledReason.Old)

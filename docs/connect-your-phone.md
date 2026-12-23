@@ -32,7 +32,11 @@ The phone connects by itself, so go on with step 4. The code works for five minu
 Compare the fingerprint that the phone shows with the one of the computer, and press **Trust and
 connect**. Then sign in with the password of your user on the computer.
 
-To stop typing the password, add the phone's key:
+The phone asks **Let this phone in without a password?** Press **Let in**, and you do not need the
+password again, also not to install the server. The app does not store the password.
+
+If the phone says that it could not be let in, or you do not want to use the password at all, add its
+key by hand:
 
 1. On the phone, open **Settings**, then **Phone key**.
 2. Press **Copy** or **Share**, and send the line to a place where you can copy it on the computer.

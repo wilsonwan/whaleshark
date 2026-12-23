@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.connection.HostKeyQuestion
+import io.github.wilsonwan.whaleshark.connection.LetInQuestion
 import io.github.wilsonwan.whaleshark.connection.PersonPrompts
 import io.github.wilsonwan.whaleshark.connection.SignInNotice
 import io.github.wilsonwan.whaleshark.connection.SignInQuestion
@@ -13,6 +14,8 @@ internal sealed interface Prompt {
 
     class Answer(val question: SignInQuestion, val reply: CompletableDeferred<String?>) : Prompt
 
+    class LetIn(val question: LetInQuestion, val reply: CompletableDeferred<Boolean>) : Prompt
+
     class Notice(val notice: SignInNotice) : Prompt
 }
 
@@ -24,6 +27,9 @@ internal class PromptQueue : PersonPrompts {
 
     override suspend fun answer(question: SignInQuestion) =
         ask<String?> { Prompt.Answer(question, it) }
+
+    override suspend fun letIn(question: LetInQuestion) =
+        ask<Boolean> { Prompt.LetIn(question, it) }
 
     private suspend fun <T> ask(create: (CompletableDeferred<T>) -> Prompt): T {
         val reply = CompletableDeferred<T>()

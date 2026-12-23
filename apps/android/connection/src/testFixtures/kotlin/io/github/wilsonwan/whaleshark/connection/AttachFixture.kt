@@ -30,10 +30,12 @@ class RecordingLog : ConnectionLog {
 class ScriptedPrompts : PersonPrompts {
     val hostKeyQuestions = CopyOnWriteArrayList<HostKeyQuestion>()
     val questions = CopyOnWriteArrayList<SignInQuestion>()
+    val letInQuestions = CopyOnWriteArrayList<LetInQuestion>()
     val notices = CopyOnWriteArrayList<SignInNotice>()
 
     @Volatile var onHostKey: suspend (HostKeyQuestion) -> Boolean = { unexpected("host key") }
     @Volatile var onQuestion: suspend (SignInQuestion) -> String? = { unexpected("question") }
+    @Volatile var onLetIn: suspend (LetInQuestion) -> Boolean = { false }
     @Volatile var onNotice: (SignInNotice) -> Unit = { unexpected("notice") }
 
     private fun unexpected(what: String): Nothing = throw AssertionError("Unexpected $what prompt")
@@ -46,6 +48,11 @@ class ScriptedPrompts : PersonPrompts {
     override suspend fun answer(question: SignInQuestion): String? {
         questions.add(question)
         return onQuestion(question)
+    }
+
+    override suspend fun letIn(question: LetInQuestion): Boolean {
+        letInQuestions.add(question)
+        return onLetIn(question)
     }
 
     override fun notice(notice: SignInNotice) {

@@ -43,6 +43,26 @@ internal fun PromptDialogs(queue: PromptQueue) {
                     dismissButton = { Action("Cancel", "cancel", onClick = cancel) },
                 )
             }
+            is Prompt.LetIn -> {
+                val question = prompt.question
+                val notNow: () -> Unit = { prompt.reply.complete(false) }
+                AlertDialog(
+                    onDismissRequest = notNow,
+                    title = { Text("Let this phone in without a password?") },
+                    text = {
+                        Text(
+                            "It can then connect to ${question.connectionName} as ${question.user} at any time, and do everything there that this app can. The password is not stored, and you will not need it again.",
+                            Modifier.verticalScroll(rememberScrollState()),
+                        )
+                    },
+                    confirmButton = {
+                        Action("Let in", "let-phone-in", look = Look.FILLED) {
+                            prompt.reply.complete(true)
+                        }
+                    },
+                    dismissButton = { Action("Not now", "not-now", onClick = notNow) },
+                )
+            }
             is Prompt.Notice -> {
                 val notice = prompt.notice
                 AlertDialog(

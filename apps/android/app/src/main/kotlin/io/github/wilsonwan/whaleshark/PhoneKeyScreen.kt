@@ -67,7 +67,7 @@ internal fun PhoneKeyScreen(keys: PhoneKeys, back: (() -> Unit)?) {
             key?.let { phone ->
                 val line = phone.openSshLine
                 Text(
-                    "Scanning a code adds this key for you. To add it by hand, put this line in ~/.ssh/authorized_keys on the computer. Computers with Tailscale SSH need no key."
+                    "Scanning a code adds this key for you, and so does the app when you sign in with a password and let this phone in. To add it by hand, put this line in ~/.ssh/authorized_keys on the computer. Computers with Tailscale SSH need no key."
                 )
                 PhoneGuideLink()
                 Text(line, Modifier.testTag("public-key"))

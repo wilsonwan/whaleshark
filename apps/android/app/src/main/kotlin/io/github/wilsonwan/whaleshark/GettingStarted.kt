@@ -201,8 +201,10 @@ internal fun GettingStarted(
                             append("Add a phone")
                         }
                         append(". Then scan the code it shows.\n\n")
-                        append("No Whaleshark on it yet? Sign in with its address and password, ")
-                        append("and set it up from this phone.")
+                        append(
+                            "No Whaleshark on it yet, or no screen? Sign in once with its address and "
+                        )
+                        append("password, and set it up from this phone.")
                     },
                 {
                     if (machine == null)

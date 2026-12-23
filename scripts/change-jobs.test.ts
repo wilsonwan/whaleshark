@@ -122,6 +122,7 @@ test.each([
   "apps/desktop/release-key.pub",
   "apps/desktop/src/update/signature.ts",
   "apps/desktop/src/update/signed-list.ts",
+  "apps/server/src/phones/authorized-keys-cases.json",
   ".node-version",
   ".github/actions/install/action.yml",
   ".github/actions/android/action.yml",
