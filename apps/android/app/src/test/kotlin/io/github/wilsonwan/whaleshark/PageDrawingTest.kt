@@ -94,24 +94,27 @@ class PageDrawingTest {
 
     @Test
     fun aTallPageKeepsItsHeightAndItsPictureIsCut() {
-        PageCalls.contentHeight = 10_000
-        val check = check(height = 400)
-        pass(2000)
-        val end = check.seen().end as VisualEnd.Drawn
-        assertEquals(5000, end.height)
-        val picture = end.picture!!
-        assertEquals(400, BitmapFactory.decodeByteArray(picture, 0, picture.size).height)
-        val plain = check(height = 0)
-        pass(2000)
-        assertNull((plain.seen().end as VisualEnd.Drawn).picture)
-        assertEquals(5000, (plain.seen().end as VisualEnd.Drawn).height)
+        PageCalls.contentWidth = 1800
+        for (height in listOf(1500, 5000)) {
+            PageCalls.contentHeight = 2 * height
+            val check = check(height = 400)
+            pass(2500)
+            val end = check.seen().end as VisualEnd.Drawn
+            assertEquals(height, end.height)
+            val picture = end.picture!!
+            assertEquals(400, BitmapFactory.decodeByteArray(picture, 0, picture.size).height)
+            val plain = check(height = 0)
+            pass(2500)
+            assertNull((plain.seen().end as VisualEnd.Drawn).picture)
+            assertEquals(height, (plain.seen().end as VisualEnd.Drawn).height)
+        }
     }
 
     @Test
     fun aPageThatOnlyFillsItsWindowGetsTheHeightItHasInTheReply() {
         PageCalls.contentHeight = 0
         val check = check()
-        pass(2000)
+        pass(2500)
         assertEquals(FILLED_HEIGHT, (check.seen().end as VisualEnd.Drawn).height)
     }
 
@@ -132,7 +135,7 @@ class PageDrawingTest {
             assertEquals("()", response.responseHeaders["Connection-Allowlist"])
             assertEquals(403, view().request("https://other.invalid")!!.statusCode)
             assertEquals(dark, view().resources.configuration.isNightModeActive)
-            pass(2000)
+            pass(2500)
             assertEquals(dark, check.seen().dark)
         }
     }
@@ -141,7 +144,7 @@ class PageDrawingTest {
     @Config(qualifiers = "+night")
     fun withoutASchemeItFollowsThePhone() {
         val check = check(dark = null)
-        pass(2000)
+        pass(2500)
         assertTrue(check.seen().dark)
     }
 
@@ -154,7 +157,7 @@ class PageDrawingTest {
             chrome.onConsoleMessage(ConsoleMessage(text, "", 7, level))
         for (level in MessageLevel.entries - MessageLevel.ERROR) say("quiet", level)
         for (i in 1..8) say("e$i", MessageLevel.ERROR)
-        pass(2000)
+        pass(2500)
         assertEquals((1..5).map { VisualError("e$it", 7) }, check.seen().errors)
         assertEquals(3, check.seen().moreErrors)
     }
@@ -196,6 +199,15 @@ class PageDrawingTest {
     }
 
     @Test
+    fun aPageThatHangsOnceItIsDrawnIsEndedToo() {
+        PageCalls.hanging = true
+        val check = check()
+        pass(2500)
+        assertTrue(check.seen().end is VisualEnd.Drawn)
+        assertTrue(view().calls.ended)
+    }
+
+    @Test
     fun nothingIsReadInTheBackgroundOrWhileLocked() {
         visible.value = false
         check().also { pass(0) }.refused()
@@ -219,7 +231,7 @@ class PageDrawingTest {
         assertTrue(shadowOf(view()).wasDestroyCalled())
         visible.value = true
         val next = check()
-        pass(2000)
+        pass(2500)
         assertTrue(next.seen().end is VisualEnd.Drawn)
     }
 

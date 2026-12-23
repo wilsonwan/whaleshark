@@ -84,11 +84,10 @@ private fun WebView.afterDrawing(done: () -> Unit) =
  * Shows one page. In the reply it is as high as the page, up to a limit, and leaves drags up and
  * down to what is around it. A [whole] page takes the room it is given and scrolls by itself.
  */
-internal class PageFrame(context: Context, cut: Int = CUT_HEIGHT, slack: Int = CUT_SLACK) :
-    FrameLayout(context) {
+internal class PageFrame(context: Context) : FrameLayout(context) {
     private var client: PageClient? = null
     private val pixels = resources.displayMetrics.density
-    private val reply = ReplyHeight((cut * pixels).toInt(), (slack * pixels).toInt())
+    private var reply = ReplyHeight((CUT_HEIGHT * pixels).toInt(), (CUT_SLACK * pixels).toInt())
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var touch: PointF? = null
     private var scrolled = 0
@@ -173,6 +172,12 @@ internal class PageFrame(context: Context, cut: Int = CUT_HEIGHT, slack: Int = C
             NewPlace.LAID_OUT,
             NewPlace.NONE -> Unit
         }
+    }
+
+    /** Shows up to [height] dp of a page in place of what a reply shows. Call it before [load]. */
+    fun cutAt(height: Int) {
+        check(isEmpty())
+        reply = ReplyHeight((height * pixels).toInt(), slack = 0)
     }
 
     /** Gives a page a height of its own, for one that only fills what it gets. */

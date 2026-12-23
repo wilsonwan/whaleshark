@@ -45,7 +45,10 @@ internal class PageCalls : ShadowWebView() {
     }
 
     @Implementation
-    fun getContentHeight() = (height / view.resources.displayMetrics.density).toInt()
+    fun getContentHeight(): Int {
+        val inflated = view.height * maxOf(contentWidth, view.width) / view.width
+        return (maxOf(height, inflated) / view.resources.displayMetrics.density).toInt()
+    }
 
     @Implementation fun computeHorizontalScrollRange() = maxOf(contentWidth, view.width)
 

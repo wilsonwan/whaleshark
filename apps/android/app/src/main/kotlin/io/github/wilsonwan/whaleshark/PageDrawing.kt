@@ -30,10 +30,12 @@ import kotlinx.coroutines.sync.withLock
 private val drawTime = 6.seconds
 /** How long a page gets after it loaded, for what it draws or moves at its start. */
 private val settleTime = 1.seconds
-/** How long a page that got its first height gets to draw itself in it. */
+/** How long a page that gets another height has to lay itself out in it. */
 private val fillTime = 200.milliseconds
 private val layoutEvery = 50.milliseconds
-/** How long a page that ran out of time gets to show that it is only slow. */
+/** The tallest page that is laid out whole, in dp. */
+private const val WHOLE_HEIGHT = 4000
+/** How long a page gets to show that it does not hang, before it is let go. */
 private val answerTime = 500.milliseconds
 /** How long the other pages of an ended process may take to hear of it. */
 private val endTime = 500.milliseconds
@@ -41,7 +43,7 @@ private val endTime = 500.milliseconds
 private val qualities = listOf(80, 50, 25)
 
 private class DrawnPage(context: Context) : WebView(context) {
-    val contentWidth
+    val pageWidth
         get() = computeHorizontalScrollRange()
 }
 
@@ -87,7 +89,7 @@ internal class PageDrawing(
         try {
             page.load(bytes, textZoom())
             val fault = withTimeoutOrNull(drawTime) { page.draw() }
-            val hangs = fault == null && page.drawn == null && !page.answers()
+            val hangs = fault == null && !page.answers()
             if (hangs) page.frame.end()
             if (hangs || fault == VisualEnd.Fault.STOPPED) delay(endTime)
             val end = fault ?: page.drawn ?: VisualEnd.Fault.UNRESPONSIVE
@@ -107,7 +109,7 @@ internal class PageDrawing(
         private val wanted: VisualCheck,
         private val dark: Boolean,
     ) {
-        val frame = PageFrame(context, maxOf(wanted.pictureHeight, 1), slack = 0)
+        val frame = PageFrame(context).apply { cutAt(WHOLE_HEIGHT) }
         val errors = PageErrors()
         var drawn: VisualEnd.Drawn? = null
             private set
@@ -150,17 +152,17 @@ internal class PageDrawing(
             val drawing = launch {
                 finished.await()
                 delay(settleTime)
-                if (view.contentHeight == 0) {
-                    frame.hold((FILLED_HEIGHT * pixels).toInt())
-                    delay(fillTime)
-                }
-                val height =
-                    view.contentHeight.takeIf { it > 0 } ?: (view.height / pixels).roundToInt()
-                val width = (view.contentWidth / pixels).roundToInt()
+                if (frame.height == 0) hold(FILLED_HEIGHT)
+                val height = (frame.height / pixels).roundToInt()
+                val width = (view.pageWidth / pixels).roundToInt()
                 drawn = VisualEnd.Drawn(height, width, null)
-                if (wanted.pictureHeight == 0) return@launch
-                val picture = picture(height.coerceIn(1, wanted.pictureHeight))
-                drawn = VisualEnd.Drawn(height, width, withContext(worker) { jpeg(picture) })
+                val picture =
+                    if (wanted.pictureHeight == 0) null
+                    else picture(height.coerceIn(1, wanted.pictureHeight))
+                val whole = if (height < WHOLE_HEIGHT) height else tallHeight()
+                drawn = VisualEnd.Drawn(whole, width, null)
+                val jpeg = picture?.let { withContext(worker) { jpeg(it) } }
+                drawn = VisualEnd.Drawn(whole, width, jpeg)
             }
             select {
                 drawing.onJoin { null }
@@ -170,6 +172,20 @@ internal class PageDrawing(
                     layout.cancel()
                     drawing.cancel()
                 }
+        }
+
+        private suspend fun hold(height: Int) {
+            frame.hold((height * pixels).toInt())
+            delay(fillTime)
+        }
+
+        /**
+         * WebView says too much for a page that is wider than its view, by as much as it is wider,
+         * unless the view is a lot lower than the page.
+         */
+        private suspend fun tallHeight(): Int {
+            hold(CUT_HEIGHT)
+            return view.contentHeight
         }
 
         /** The page as it looks on the app's own background, which it lets through. */
