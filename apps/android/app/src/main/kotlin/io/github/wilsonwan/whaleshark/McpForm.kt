@@ -15,7 +15,6 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
-import io.github.wilsonwan.whaleshark.protocol.McpServer
 import io.github.wilsonwan.whaleshark.sessions.mcp.McpAccess
 import io.github.wilsonwan.whaleshark.sessions.mcp.McpDraft
 import io.github.wilsonwan.whaleshark.sessions.mcp.McpField
@@ -35,6 +34,12 @@ private class McpForm(start: McpDraft) {
     var draft by mutableStateOf(start)
     var checked by mutableStateOf(false)
     var more by mutableStateOf(start.fields.isNotEmpty())
+    /**
+     * Null until the person chooses. A web address then starts on the hub and a program does not.
+     */
+    var onHub by mutableStateOf<Boolean?>(null)
+    /** The computers that may use it on the hub, or null for every one. */
+    var computers by mutableStateOf<List<String>?>(null)
 }
 
 /** Adds a server, or edits the one with the id [id]. */
@@ -56,25 +61,42 @@ internal fun McpFormPage(
         }
         return
     }
+    val hubBook = LocalHub.current?.mcp
+    val copied = retain { book.copied != null }
     val form = retain { McpForm(old?.draft() ?: book.copied ?: McpDraft()) }
     DisposableEffect(book) {
         book.copied = null
         onDispose { book.forget(McpBook.FORM) }
     }
+    DisposableEffect(hubBook) {
+        onDispose { hubBook?.changes?.forget(HubMcpBook.ADD) }
+    }
     val draft = form.draft
-    val problems =
-        if (form.checked) draft.problems(old, servers.filter { it !== old }.map { it.name }.toSet())
-        else McpProblems()
+    val place = machine.mcpHub(machines)?.takeIf { old == null && !copied && it.problem == null }
+    val hub = place?.takeIf { form.onHub ?: !draft.program }
+    fun check(): McpProblems {
+        if (hub == null)
+            return draft.problems(old, servers.filter { it !== old }.map { it.name }.toSet())
+        val found = draft.problems()
+        val name = hubNameProblem(draft.name.trim(), hub.list) ?: return found
+        return found.copy(inputs = found.inputs + (McpInput.NAME to name))
+    }
+    val problems = if (form.checked) check() else McpProblems()
     val connected = machine.state() is MachineState.Connected
-    val saving = book.busy(McpBook.FORM)
+    val saving = book.busy(McpBook.FORM) || hubBook?.changes?.busy(HubMcpBook.ADD) == true
     fun edit(change: McpDraft.() -> McpDraft) {
         if (!saving) form.draft = form.draft.change()
     }
     fun save() {
         form.checked = true
-        val found = draft.problems(old, servers.filter { it !== old }.map { it.name }.toSet())
+        val found = check()
         if (found.fields.isNotEmpty() || found.inputs.keys.any { it in inMore }) form.more = true
-        if (found.none) book.save(draft, old, leave)
+        if (!found.none) return
+        if (hub == null || hubBook == null) return book.save(draft, old, leave)
+        hubBook.add(hub, draft.definition(), form.computers) {
+            leave()
+            hub.machine?.sessions?.mcp?.offer(it)
+        }
     }
     Page(
         if (old == null) "Add a server" else "Edit ${old.name}",
@@ -84,7 +106,10 @@ internal fun McpFormPage(
         bottom = {
             Column(side.padding(vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
                 if (!connected) MessageLine("Not connected to ${sessions.name}.")
-                else book.problem(McpBook.FORM)?.let { MessageLine(it) }
+                else
+                    (hubBook?.changes?.problem(HubMcpBook.ADD) ?: book.problem(McpBook.FORM))?.let {
+                        MessageLine(it)
+                    }
                 Action(
                     when {
                         saving -> "Saving…"
@@ -126,11 +151,14 @@ internal fun McpFormPage(
             ) {
                 edit { copy(name = it) }
             }
-            if (draft.program) Program(draft, problems, ::edit) else Web(draft, problems, ::edit)
+            if (draft.program) Program(draft, problems, hub?.hub?.name, ::edit)
+            else Web(draft, problems, ::edit)
+            if (place != null)
+                WhereItRuns(place, form, hub != null, draft.program, enabled = !saving)
             Box(side) {
                 DetailsToggle("More", "mcp-more", form.more) { form.more = !form.more }
             }
-            if (form.more) More(draft, old, problems, ::edit)
+            if (form.more) More(draft, old == null && hub == null, problems, ::edit)
         }
     }
 }
@@ -186,7 +214,7 @@ private fun Web(draft: McpDraft, problems: McpProblems, edit: Edit) {
 }
 
 @Composable
-private fun Program(draft: McpDraft, problems: McpProblems, edit: Edit) {
+private fun Program(draft: McpDraft, problems: McpProblems, hub: String?, edit: Edit) {
     Input(
         draft.command,
         "Program",
@@ -208,11 +236,46 @@ private fun Program(draft: McpDraft, problems: McpProblems, edit: Edit) {
     ) {
         edit { copy(arguments = it) }
     }
-    Caption("Agents can run this program as you, in the folders of projects you trust.", side)
+    Caption(
+        if (hub == null) "Agents can run this program as you, in the folders of projects you trust."
+        else "Agents can run this program as you on $hub, outside the folders of your projects.",
+        side,
+    )
+}
+
+/** Asks where a new server runs, on a computer that uses a hub. */
+@Composable
+private fun WhereItRuns(
+    place: McpHub,
+    form: McpForm,
+    onHub: Boolean,
+    program: Boolean,
+    enabled: Boolean,
+) {
+    Column(Modifier, Arrangement.spacedBy(8.dp)) {
+        Text("Where it runs", side, style = MaterialTheme.typography.titleSmall)
+        Segments(
+            listOf(
+                Segment("On the hub, for your computers", "mcp-on-hub"),
+                Segment("Only on ${place.computer.name}", "mcp-only-here"),
+            ),
+            if (onHub) 0 else 1,
+            side,
+            enabled = enabled,
+            stacks = true,
+        ) {
+            form.onHub = it == 0
+        }
+        if (onHub) {
+            HubSees(place.hub.name, program)
+            Caption(HUB_NAME, side)
+            WhoMayUse(place.members, form.computers, enabled) { form.computers = it }
+        }
+    }
 }
 
 @Composable
-private fun More(draft: McpDraft, old: McpServer?, problems: McpProblems, edit: Edit) {
+private fun More(draft: McpDraft, offers: Boolean, problems: McpProblems, edit: Edit) {
     if (!draft.program) Access(draft, problems, edit)
     Column {
         Group(
@@ -242,7 +305,7 @@ private fun More(draft: McpDraft, old: McpServer?, problems: McpProblems, edit: 
             }
         }
     }
-    if (old == null)
+    if (offers)
         SwitchRow(
             "On for every session",
             "mcp-new-on",

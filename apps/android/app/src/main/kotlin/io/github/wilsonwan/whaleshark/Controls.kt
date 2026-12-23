@@ -505,6 +505,7 @@ private fun SegmentPart(
             Text(
                 segment.text,
                 Modifier.weight(1f, fill = false),
+                textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelLarge,

@@ -14,7 +14,8 @@ your own computers.
 - [The list of your computers](your-computers-everywhere.md) goes the same way: names, user names, addresses
   and public host keys, and no password or private key.
 - If you choose [a hub](hub.md), your computers hand the titles and short texts of their notices to it.
-  It is one of your own computers, and it cannot open the others.
+  It is one of your own computers, and it cannot open the others. An MCP server that you put on the hub
+  makes the hub see what agents send to it and what it returns.
 - The private half of the phone's key stays on the phone. The desktop app's own key stays in its data folder.
 - Whaleshark collects no usage statistics and sends no crash reports.
 - Dictation with **A model on a computer** turns speech into text on the computer you choose. The
@@ -42,7 +43,8 @@ your own computers.
   signed in there.
 - **Git** can contact the place your project comes from, for example before it makes a worktree.
 - **[MCP servers](mcp-servers.md) and other tools** that you add get what the agent sends them. Their
-  keys and sign-ins are saved on the computer that uses them.
+  keys and sign-ins are saved on the computer that uses them, or only on the hub for a server that runs
+  there.
 
 ## What the apps download
 

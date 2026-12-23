@@ -20,31 +20,30 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+private fun JsonObject.texts(key: String) = getValue(key).jsonArray.map { it.jsonPrimitive.content }
+
+private fun JsonObject.values(key: String) = obj(key).mapValues { it.value.jsonPrimitive.content }
+
+/** The transport of a call in the examples. */
+internal fun exampleTransport(raw: JsonObject) =
+    if (raw.str("kind") == "command")
+        McpTransport.Program(
+            raw.str("command"),
+            raw.texts("args"),
+            raw.values("env"),
+            raw.texts("secretEnv").map { McpSecret(it, false) },
+        )
+    else
+        McpTransport.Remote(
+            raw.str("url"),
+            raw.values("headers"),
+            raw.str("auth") == "oauth",
+            raw["clientId"]?.jsonPrimitive?.content,
+            null,
+            raw.texts("secretHeaders").map { McpSecret(it, false) },
+        )
+
 class McpTest {
-    private fun JsonObject.texts(key: String) =
-        getValue(key).jsonArray.map { it.jsonPrimitive.content }
-
-    private fun JsonObject.values(key: String) =
-        obj(key).mapValues { it.value.jsonPrimitive.content }
-
-    private fun transport(raw: JsonObject) =
-        if (raw.str("kind") == "command")
-            McpTransport.Program(
-                raw.str("command"),
-                raw.texts("args"),
-                raw.values("env"),
-                raw.texts("secretEnv").map { McpSecret(it, false) },
-            )
-        else
-            McpTransport.Remote(
-                raw.str("url"),
-                raw.values("headers"),
-                raw.str("auth") == "oauth",
-                raw["clientId"]?.jsonPrimitive?.content,
-                null,
-                raw.texts("secretHeaders").map { McpSecret(it, false) },
-            )
-
     private fun call(name: String, p: JsonObject): SessionCall<*> =
         when (name) {
             "mcp.add" ->
@@ -52,7 +51,7 @@ class McpTest {
                     McpDefinition(
                         p.str("name"),
                         p.flag("enabled"),
-                        transport(p.obj("transport")),
+                        exampleTransport(p.obj("transport")),
                     )
                 )
             "mcp.update" ->
@@ -60,7 +59,7 @@ class McpTest {
                     p.str("id"),
                     p["name"]?.jsonPrimitive?.content,
                     p["enabled"]?.jsonPrimitive?.booleanOrNull,
-                    p["transport"]?.jsonObject?.let(::transport),
+                    p["transport"]?.jsonObject?.let(::exampleTransport),
                 )
             "mcp.remove" -> removeMcpServer(p.str("id"))
             "mcp.setSecret" ->

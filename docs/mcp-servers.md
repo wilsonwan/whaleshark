@@ -1,7 +1,8 @@
 # MCP servers
 
 MCP servers give agents extra tools, such as your issues, notes or a database. You add one once on a
-computer, and all agents there that can use it get it. Each computer has its own list.
+computer, and all agents there that can use it get it. Each computer has its own list. With
+[a hub](hub.md), one server can also [work for all your computers](#use-one-server-on-all-your-computers).
 
 Open **Settings**, then **MCP servers**. With more than one computer, choose one at the top.
 
@@ -50,6 +51,69 @@ and its sign-in.
 Open the server to choose for one agent or one project: **As usual**, **On** or **Off**. **Off** for
 the project or the agent always wins.
 
+## Use one server on all your computers
+
+If you use [a hub](hub.md), an MCP server can run there for the agents on your other computers. You add it
+once, and enter its key or sign in once.
+
+When you add a server, choose under **Where it runs**:
+
+- **On the hub, for your computers**. This is chosen at first for a server with a web address.
+- **Only on** the computer whose list you opened. This is chosen at first for a program, because a program
+  often needs the files of one computer.
+
+Know this before you put one on the hub:
+
+- The hub sees what agents send to the server and what it returns.
+- The key and the sign-in are kept only on the hub. Your other computers never get them, and the apps never
+  show them.
+- A program runs on the hub with the rights of your account there.
+- Agents get the tools of the server. Prompts, resources and questions from a server do not come through
+  the hub.
+
+Agents see it with `hub-` in front of its name, such as `hub-tickets`. The question before an agent uses a
+tool comes where the session runs, and says that the server runs on the hub. A server of your own cannot
+get a name that begins with `hub-`. If a computer already had one with the same name, its own keeps the
+name and the one of the hub is left out there. The page says so.
+
+### Choose which computers can use it
+
+Open the server and look under **Computers that can use it**:
+
+- **Every computer** is every one that uses the hub, also one that joins later.
+- **Chosen ones** are only those with a check mark. One that joins later cannot use it until you choose it.
+
+**Last used** shows which computer used it last, and when. What was in the calls is not kept.
+
+### Leave it out on one computer
+
+Choose that computer at the top of **MCP servers**. The servers of the hub are under **On the hub**. Turn
+off the switch, or open the server to leave it out for one project or one agent.
+
+### Move one you already have
+
+Nothing moves by itself.
+
+1. Open the server and press **Move to the hub…**.
+2. Choose which computers can use it, and press **Move to the hub**.
+3. Enter its key or sign in again. They are not copied. What you chose for agents and projects does not
+   move either.
+
+The old one stays on until the one on the hub works for that computer. Then it is switched off, and its row
+says so. Press **Remove…** there when you no longer need it. **Do not move** stops
+a move that is not done yet.
+
+A server with an address that means the computer itself, such as `localhost`, cannot move: on the hub, that
+address would lead to the hub.
+
+For a server that is already on the hub's own list, open it there and press **Let other computers use
+it…**. **Only for … again**, with the name of the hub, takes it back.
+
+### When the hub is off
+
+Sessions go on without these tools and say so in one line. The tools are back at the latest in the next
+session. If the page says that Whaleshark must be updated on the hub, do that first.
+
 ## Import the ones you have
 
 Press **Import servers**.
@@ -64,6 +128,8 @@ Press **Import servers**.
 | --------------- | ---------------------- |
 | **Signed out**  | Press **Sign in**.     |
 | **Needs a key** | Press **Add the key**. |
+
+For a server on the hub, the button also names the hub, because the key or the sign-in is saved there.
 
 If the page says that the server is too old, press **Update the server**.
 

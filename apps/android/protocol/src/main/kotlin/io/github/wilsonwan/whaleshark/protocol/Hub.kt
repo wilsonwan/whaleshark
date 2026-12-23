@@ -69,6 +69,12 @@ data class HubState(
     val members: List<HubMember>?,
     val problem: String?,
     val removed: List<NamedComputer>,
+    /** The MCP servers that others may use, while the computer is a hub that knows of them. */
+    val mcp: List<SharedMcp>? = null,
+    /** The ids of own MCP servers that ran for others while the computer was the hub. */
+    val mcpBefore: List<String> = emptyList(),
+    /** Null while the computer is the hub, knows of none, or is too old for MCP servers there. */
+    val mcpHere: HubMcpHere? = null,
 ) {
     companion object {
         const val STAYS_ON = "on"
@@ -144,6 +150,10 @@ object Hub {
             if ("members" in f.json) f.list("members", read = ::readMember) else null,
             f.optionalText("problem", MAX_MESSAGE_LENGTH),
             f.list("removed") { it.named() },
+            if ("mcp" in f.json) f.list("mcp", max = MAX_MCP_SERVERS, read = HubMcp::readShared)
+            else null,
+            if ("mcpBefore" in f.json) HubMcp.readBefore(f, "mcpBefore") else emptyList(),
+            if ("mcpHere" in f.json) HubMcp.readHere(f.fields("mcpHere")) else null,
         )
 
     /** Gives the state, and starts [CHANGED] for each later change. */

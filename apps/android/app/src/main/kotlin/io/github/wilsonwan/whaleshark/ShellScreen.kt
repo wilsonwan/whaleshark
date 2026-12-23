@@ -394,6 +394,7 @@ internal fun ShellScreen(shell: Shell) {
         LocalStart provides (app?.start ?: LocalStart.current),
         LocalSharers provides
             (app?.let { Sharers(it.shared, machines.orEmpty().size > 1) } ?: LocalSharers.current),
+        LocalHub provides app?.hub,
         LocalOpenSettings provides { show(it) },
         LocalOpenAgent provides { machine, agent -> show("agents/$agent", connection = machine) },
     ) {
@@ -1528,7 +1529,13 @@ private fun SettingsPage(
     when (page) {
         "notifications" -> notifications()
         "connections" -> connections(back)
-        "hub" -> hub?.let { owner -> HubPage(owner, machines, back, open) { connect(it.entry) } }
+        "hub" ->
+            hub?.let { owner ->
+                HubPage(owner, machines, back, open, { connect(it.entry) }) {
+                    pick(it.entry.id)
+                    open("mcp")
+                }
+            }
         "key" -> PhoneKeyScreen(shell.keys, back)
         "appearance" -> AppearancePage(back)
         "new-sessions" -> NewSessionsPage(machine, machines, pick, back)
@@ -1591,6 +1598,14 @@ private fun SettingsPage(
                                 leave,
                                 open,
                             )
+                        MCP_HUB ->
+                            McpOnHubPage(machine, machines, page.substringAfter('/'), back) {
+                                leave()
+                                pick(it.entry.id)
+                                open("$MCP_SERVER/${page.substringAfter('/')}")
+                            }
+                        MCP_TO_HUB ->
+                            McpToHubPage(machine, machines, page.substringAfter('/'), back, leave)
                         "help" -> ConnectionHelpPage(machine, back) { connect(machine.entry) }
                         "projects" -> ProjectsScreen(machine, back, leave, choose)
                         "agents" ->

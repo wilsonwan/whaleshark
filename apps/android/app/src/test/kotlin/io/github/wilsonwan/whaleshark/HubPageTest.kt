@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.hub.JoinProblem
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.HubLink
+import io.github.wilsonwan.whaleshark.protocol.HubMcp
 import io.github.wilsonwan.whaleshark.protocol.HubMember
 import io.github.wilsonwan.whaleshark.protocol.HubState
 import io.github.wilsonwan.whaleshark.protocol.NamedComputer
@@ -41,6 +42,7 @@ private fun state(
 class HubPageTest : ShellFixture() {
     private var hub: String? = null
     private var members = 0
+    private var before = emptyList<String>()
 
     private fun state() = buildJsonObject {
         put("hub", hub)
@@ -58,6 +60,7 @@ class HubPageTest : ShellFixture() {
                 }
             }
         putJsonArray("removed") {}
+        if (before.isNotEmpty()) putJsonArray("mcpBefore") { before.forEach { add(it) } }
     }
 
     private suspend fun TestScope.open(
@@ -135,6 +138,26 @@ class HubPageTest : ShellFixture() {
         compose.runOnIdle { app.shared[Settings.hub] = OFFICE }
         flush()
         tag("hub-left").assertDoesNotExist()
+    }
+
+    @Test
+    fun anEarlierHubNamesTheServersThatOnlyItHasNow() = runTest {
+        val fake = open(Hub.FEATURE, HubMcp.FEATURE)
+        openSettings("hub")
+        text("what the agents on your computers send to these servers").assertExists()
+        tag("hub-mcp-$OFFICE").assertDoesNotExist()
+        before = listOf("a")
+        hears(fake, null)
+        text("An MCP server ran there for your other computers and is only for office now.")
+            .assertExists()
+        before = listOf("a", "b")
+        hears(fake, null)
+        text("2 MCP servers ran there for your other computers and are only for office now.")
+            .assertExists()
+        assertControls()
+        tag("hub-mcp-$OFFICE").performScrollTo().performClick()
+        flush()
+        tag("mcp").assertIsDisplayed()
     }
 
     @Test

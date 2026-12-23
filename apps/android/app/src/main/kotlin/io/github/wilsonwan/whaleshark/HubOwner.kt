@@ -51,6 +51,7 @@ internal class HubOwner(
 ) {
     val choice = HubChoice(storage, app.shared)
     val computers = HubComputers(scope, choice)
+    val mcp = HubMcpBook(computers, scope)
     private val shell = app.shell
     private val notices
         get() = app.watch.notices
@@ -111,6 +112,10 @@ internal class HubOwner(
 
     private fun machine(computer: String) =
         shell.machines.value.orEmpty().find { it.serverId == computer }
+
+    /** The id of the computer that a connection of this phone leads to, while it is known. */
+    fun computerOf(connection: String) =
+        shell.machines.value.orEmpty().find { it.entry.id == connection }?.serverId
 
     /** The name that the person knows a computer by, or null. */
     fun nameOf(

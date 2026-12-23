@@ -126,8 +126,8 @@ class McpSignInPage(
     val issuerExpected: Boolean = false,
 )
 
-private val mcpId = Regex("[A-Za-z0-9_-]{1,64}")
-private val mcpName = Regex("[a-z][a-z0-9_-]{0,31}")
+internal val mcpId = Regex("[A-Za-z0-9_-]{1,64}")
+internal val mcpName = Regex("[a-z][a-z0-9_-]{0,31}")
 private val headerName = Regex("[!#$%&'*+.^_`|~A-Za-z0-9-]{1,128}")
 private val signInState = Regex("[A-Za-z0-9_-]{43}")
 private val redirect = Regex("http://127\\.0\\.0\\.1:([1-9][0-9]{0,4})/mcp/callback")
@@ -290,15 +290,14 @@ private fun JsonObjectBuilder.name(name: String) {
     put("name", name)
 }
 
+internal fun JsonObjectBuilder.definition(definition: McpDefinition) {
+    name(definition.name)
+    put("enabled", definition.enabled)
+    transport(definition.transport)
+}
+
 fun addMcpServer(definition: McpDefinition) =
-    SessionCall(
-        McpMethods.add,
-        buildJsonObject {
-            name(definition.name)
-            put("enabled", definition.enabled)
-            transport(definition.transport)
-        },
-    )
+    SessionCall(McpMethods.add, buildJsonObject { definition(definition) })
 
 /** What is null stays as it is. */
 fun updateMcpServer(
@@ -412,15 +411,20 @@ internal fun readMcp(data: Fields) =
 private fun Fields.id(key: String) =
     string(key).also { if (!mcpId.matches(it)) invalid(at(key), "invalid id") }
 
-private fun readMcpServer(data: Fields) =
+internal fun readMcpServer(data: Fields) =
     McpServer(
         id = data.id("id"),
         name = data.text("name", 32),
         enabled = data.boolean("enabled"),
-        status = data.string("status").let { wire -> McpStatus.entries.find { it.wire == wire } },
+        status = readMcpStatus(data),
         transport = readTransport(data.fields("transport")),
         updatedAt = data.count("updatedAt"),
     )
+
+internal fun readMcpStatus(data: Fields): McpStatus? {
+    val wire = data.string("status")
+    return McpStatus.entries.find { it.wire == wire }
+}
 
 private fun readSwitch(data: Fields): McpSwitch? {
     val wire = data.string("scope")

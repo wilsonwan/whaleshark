@@ -59,6 +59,9 @@ internal data class Response(val selected: Set<String> = emptySet(), val written
 
 internal class PendingRequest(private val composer: ComposerState, val summary: SessionRequest) {
     private val machine = composer.machine
+    val connection
+        get() = machine.machineId
+
     private var read: Job? = null
     private var source by mutableStateOf<Connected?>(null)
     private var result by mutableStateOf<SessionResult<RequestDetails>?>(null)

@@ -408,6 +408,9 @@ private fun RequestBody(details: RequestDetails, request: PendingRequest) {
         }
         is RequestDetails.Approval -> {
             Subject(details.subject)
+            (details.subject as? ApprovalSubject.ToolCall)?.let {
+                RunsOnHub(it.name, request.connection)
+            }
             details.reason?.let { Explained(it) }
         }
         is RequestDetails.Trust -> {
