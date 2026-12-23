@@ -11,6 +11,7 @@ import {
   type Harness,
   type HarnessOptions,
 } from "./files-test-support.ts";
+import { maxRunningGit } from "./git-run.ts";
 import { initRepository, pathWith, writeGitWrapper } from "./git-test-support.ts";
 import { MethodError } from "./method-error.ts";
 import { searchTimedOutMessage } from "./files-search.ts";
@@ -266,7 +267,7 @@ describe("a search that a newer one replaces", () => {
   });
 
   test("a search holds its place only while it opens the folder, not while Git runs", async () => {
-    const controllers = Array.from({ length: 9 }, () => new AbortController());
+    const controllers = Array.from({ length: maxRunningGit }, () => new AbortController());
     let ready!: () => void;
     const allGreps = new Promise<void>((resolve) => {
       ready = resolve;
@@ -280,15 +281,14 @@ describe("a search that a newer one replaces", () => {
       },
     });
     repository(h);
-    const searches = controllers.map((controller) =>
-      h.rawSearch("needle", {}, controller.signal).catch((error: unknown) => error),
-    );
-    await allGreps;
+    const searches = controllers.map((controller) => h.rawSearch("needle", {}, controller.signal));
+    await Promise.race([allGreps, Promise.all(searches)]);
     expect(h.gitRuns.count).toBe(searches.length * 2);
     expect([h.files.running, h.files.waiting]).toEqual([0, 0]);
     expect((await h.read("a.txt")).size).toBe(7);
     for (const controller of controllers) controller.abort(superseded());
-    for (const settled of await Promise.all(searches)) expect(settled).toBeInstanceOf(MethodError);
+    for (const settled of await Promise.allSettled(searches))
+      expect(settled).toMatchObject({ reason: expect.any(MethodError) });
   });
 });
 
