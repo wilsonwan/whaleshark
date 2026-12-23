@@ -1,24 +1,22 @@
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { useSource } from "../sessions";
 import { cx } from "../ui/classes";
-import { projectTile } from "./tile";
+import { projectLetter } from "./letter";
 
 /**
-  The project's own icon, or its letter tile in a box of the same size. A quiet one has a grey letter,
-  and its own icon is grey unless `awake`, or while the pointer is on the card around it.
+  The project's own icon, or its letter in a grey box of the same size. The own icon of a quiet one is
+  grey until the pointer is on the card around it.
 */
 export function ProjectIcon({
   project,
   name,
   size = "size-4",
   quiet = false,
-  awake = false,
 }: {
   project: string;
   name: string;
   size?: string;
   quiet?: boolean;
-  awake?: boolean;
 }) {
   const source = useSource();
   const url = useSyncExternalStore(
@@ -38,23 +36,19 @@ export function ProjectIcon({
           box,
           "object-contain",
           quiet &&
-            !awake &&
             "opacity-70 grayscale transition-[filter,opacity] group-hover/card:opacity-100 group-hover/card:grayscale-0",
         )}
         onError={() => setBroken(url)}
       />
     );
-  const { colour, letter } = projectTile(name);
   return (
     <span
       aria-hidden
       data-project-icon="tile"
-      data-letter={letter}
-      style={quiet ? undefined : { backgroundColor: `var(--project-${colour})` }}
+      data-letter={projectLetter(name)}
       className={cx(
         box,
-        "@container-size flex items-center justify-center select-none before:font-semibold before:text-[length:68cqh] before:leading-none before:content-[attr(data-letter)]",
-        quiet ? "border border-line-strong text-muted" : "text-project-fg",
+        "@container-size flex items-center justify-center border border-line-strong text-muted select-none before:font-semibold before:text-[length:68cqh] before:leading-none before:content-[attr(data-letter)]",
       )}
     />
   );

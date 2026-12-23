@@ -740,7 +740,6 @@ projects/ProjectIcon.tsx <- settings/ProjectsPage.tsx
 projects/RemoveProjectDialog.tsx <- sessions/ProjectGroupHeading.tsx
 projects/RemoveProjectDialog.tsx <- settings/ProjectsPage.tsx
 projects/icon-store.ts <- sessions/server-source.ts
-projects/tile.ts <- theme/tokens.test.ts
 read-aloud/mock.ts <- machines/workspace.ts
 requests/NextRequest.tsx <- sessions/SessionLists.tsx
 requests/NextRequest.tsx <- shell/Shell.tsx

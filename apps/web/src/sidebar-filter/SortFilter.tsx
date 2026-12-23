@@ -185,7 +185,7 @@ function Showing() {
       ({ id: project, name }) => ({
         value: name,
         name,
-        icon: <ProjectIcon project={project} name={name} quiet awake />,
+        icon: <ProjectIcon project={project} name={name} />,
       }),
     ),
     computers: (state?.machines ?? []).map((machine) => ({
