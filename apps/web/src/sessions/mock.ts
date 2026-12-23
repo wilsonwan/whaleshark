@@ -1877,7 +1877,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
             errorCode.alreadyExists,
           ),
         );
-      return this.addProject(entryPath(checked.value, name));
+      return this.addProject(entryPath(checked.value, name)).then((added) => {
+        if (!added.ok) return added;
+        const project: Project = { ...added.value, trust: "trusted" };
+        publish({ projects: [project] });
+        return ok(project);
+      });
     },
     projectIcon: (project) => options.projectIcons?.[project] ?? null,
     watchProjectIcon: () => () => {},

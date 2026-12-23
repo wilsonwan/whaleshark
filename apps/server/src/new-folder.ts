@@ -12,13 +12,16 @@ const gitLimitMs = 5000;
 interface NewFolderOptions {
   home: string;
   folders: Pick<Folders, "make">;
-  projects: Pick<Projects, "add" | "checkAdd">;
+  projects: Pick<Projects, "add" | "checkAdd" | "isInsideUntrusted">;
   runGit: RunGit;
   clock: SessionClock;
   log: (line: string) => void;
 }
 
-/** Makes a folder and adds it as a project. It stays without Git when Git is missing or fails. */
+/**
+ * Makes a folder and adds it as a trusted project, or with the default trust inside a project that
+ * is not trusted. It stays without Git when Git is missing or fails.
+ */
 export async function createProject(
   { name, parent }: ParsedParams<"projects.create">,
   { home, folders, projects, runGit, clock, log }: NewFolderOptions,
@@ -40,5 +43,5 @@ export async function createProject(
     log(`Git could not start a repository in a new project: ${failure}`);
     await rm(join(folder, ".git"), { recursive: true, force: true });
   }
-  return projects.add(folder);
+  return projects.add(folder, projects.isInsideUntrusted(folder) ? undefined : "trusted");
 }

@@ -22,6 +22,7 @@ import { Collision, Mismatch, type Handoff } from "./images";
 import { identity } from "./installation";
 import { verifyInventory, verifyInventorySync } from "./inventory";
 import type { UpdateStore, WindowsAttempt } from "./store";
+import { showVersion } from "./windows-list";
 import { directory, inside, regular, WindowsInstall } from "./windows-selection";
 
 export function extractInstaller(
@@ -64,6 +65,8 @@ export interface WindowsUpdate {
   install: WindowsInstall;
   local: (signal: AbortSignal) => Promise<boolean>;
   extract: (path: string, signal: AbortSignal) => Promise<void>;
+  /** Shows the version that runs in Windows' list of apps. */
+  list?: () => Promise<void>;
 }
 
 async function verifyInstaller(
@@ -267,6 +270,7 @@ export function windowsUpdate(
       install,
       local: (signal) => platform.localInstall(root, process.env, signal),
       extract: (path, signal) => extractInstaller(path, signal, platform, process.env),
+      list: () => showVersion(copy.version, { env: process.env, platform }),
     };
   } catch {
     return;

@@ -444,6 +444,7 @@ The server looks in the project's folder first, then in folders with names such 
 
 - Without `parent`, the folder goes into `~/projects`, which the server makes when it is missing. A `parent` must exist and be writable.
 - The name follows the rules for the folder of a [clone](#cloning-a-project). An existing entry of any kind gives `already_exists` and stays as it is.
+- The project is `trusted` from the start, because its folder is new and empty. Only a folder made inside a project that is not trusted gets the default trust, like one that existed before.
 - The checks of `projects.add` hold too. When one refuses the new folder, the server removes the folder again.
 - The server then runs `git init` in the folder, for at most 5 seconds, and makes no commit. When Git is missing or fails, the project stays without Git and the request still succeeds.
 

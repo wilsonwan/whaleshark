@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
+import { lstatSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   maxReleaseListBytes,
@@ -151,6 +151,20 @@ export class WindowsInstall {
     rmdirSync(parent);
   }
 
+  /** Removes what an update could not remove of the versions before the last two. */
+  private tidy() {
+    const { active, previous } = this.read();
+    for (const name of readdirSync(this.root)) {
+      const version = name.startsWith("update-") ? name.slice("update-".length) : "";
+      if (!release(version) || version === previous || !newer(active, version)) continue;
+      try {
+        this.retire(version);
+      } catch {
+        continue;
+      }
+    }
+  }
+
   private discard(attempt: WindowsAttempt) {
     const { version, token, folder, installer, inventory } = attempt;
     const { active } = this.read();
@@ -191,6 +205,7 @@ export class WindowsInstall {
     const { active, previous } = this.read();
     if (this.version === active) {
       this.current();
+      this.tidy();
       if (!windows) return "normal";
       if (windows.root !== this.id) {
         store.save({ windows: undefined });

@@ -11,6 +11,7 @@ import { entryPath, newProjectsFolder } from "@whaleshark/protocol";
 import { PathText } from "../git";
 import { useMachineName } from "../machines";
 import { checkFolderName, ready, useConnection, useSource, type Failure } from "../sessions";
+import { newMachine, selectTarget } from "../new-session/memory";
 import { closeAddProject, getOverlays, showAddedProject } from "../shell";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
@@ -75,8 +76,10 @@ export function NewFolderForm({
       opening !== getOverlays().addOpening
     )
       return;
-    if (outcome.ok) showAddedProject(outcome.value.id, source);
-    else setFailure(reason(outcome.failure, name, place));
+    if (outcome.ok) {
+      selectTarget(source.machineId ?? newMachine(), outcome.value.id);
+      showAddedProject(outcome.value.id, source);
+    } else setFailure(reason(outcome.failure, name, place));
   }
 
   function submitOnEnter(event: KeyboardEvent<HTMLInputElement>) {

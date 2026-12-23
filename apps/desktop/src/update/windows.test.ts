@@ -172,6 +172,25 @@ test("only a loaded candidate commits, and the stable entry follows three succes
   expect(existsSync(initial.container("1.2.0"))).toBe(true);
 });
 
+test("a version that could not be removed goes at the next start, and the one before stays", async () => {
+  let current = initial;
+  for (const version of [next, "1.2.0", "1.3.0"]) {
+    await applyWindows(windows(current, version), store, offer(version), signal, actions());
+    const { token } = store.read().windows!;
+    if (version === "1.3.0") writeFileSync(join(initial.payload(next), "open"), "");
+    current = reopen(version, token);
+    expect(current.recover(store, () => true)).toBe("installed");
+  }
+  expect(existsSync(initial.container(next))).toBe(true);
+  expect(reopen("1.3.0").recover(store, () => true)).toBe("normal");
+  expect(existsSync(initial.container(next))).toBe(true);
+  unlinkSync(join(initial.payload(next), "open"));
+  expect(reopen("1.3.0").recover(store, () => true)).toBe("normal");
+  expect(existsSync(initial.container(next))).toBe(false);
+  expect(existsSync(initial.container("1.2.0"))).toBe(true);
+  expect(existsSync(initial.entry)).toBe(true);
+});
+
 test("a nightly install moves only to a newer nightly that carries the same nightly key", async () => {
   const folder = join(home, "AppData", "Local", "Nightly", "Whaleshark");
   const start = "0.0.1-nightly.20261221.1";

@@ -40,23 +40,28 @@ function Failure({ text }: { text?: string }) {
   ) : null;
 }
 
-/** Stands under the phones in Connections, next to why they cannot connect. */
+/** Stands under the phones in Connections, and says why they cannot connect. */
 export function AllowNewVersion({
   phones,
+  problem,
   networks,
 }: {
   phones: DesktopPhones;
+  problem: string | undefined;
   networks: readonly OpenNetwork[];
 }) {
   const { busy, failure, allow } = useRenew(phones);
   const more = carriedOver(networks);
   return (
     <div className="flex flex-col items-start gap-1 text-small">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Failure text={problem} />
+        <Button size="small" disabled={busy} onClick={() => void allow()}>
+          Allow
+        </Button>
+      </div>
       {more ? <p className="text-muted">{more}</p> : null}
       <Failure text={failure} />
-      <Button size="small" disabled={busy} onClick={() => void allow()}>
-        Allow
-      </Button>
       {busy ? <p role="status">{asking}</p> : null}
     </div>
   );
@@ -64,12 +69,13 @@ export function AllowNewVersion({
 
 function Notice({ phones, networks }: { phones: DesktopPhones; networks: readonly OpenNetwork[] }) {
   const { busy, failure, allow } = useRenew(phones);
+  const [open, setOpen] = useState(true);
   return (
     <Dialog
-      open
+      open={open}
       title="Allow the new version"
       onOpenChange={() => {
-        if (!busy) phones.later();
+        if (!busy) setOpen(false);
       }}
       footer={
         <>
@@ -96,7 +102,7 @@ function Notice({ phones, networks }: { phones: DesktopPhones; networks: readonl
   );
 }
 
-/** Asks once after an update, wherever the person is in the app. */
+/** Asks after an update, once each time the app starts until the person allows it or says Later. */
 export function PhonesAfterUpdate() {
   const phones = useDesktop().linux?.phones;
   const { renew } = usePhonesDoor(phones);

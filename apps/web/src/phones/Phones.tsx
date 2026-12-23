@@ -163,13 +163,13 @@ export function Phones({
           The phones could not be read. {status.message}
         </p>
       ) : null}
-      {phones.length && door.problem && !adding ? (
+      {phones.length && door.problem && !door.renew && !adding ? (
         <p role="alert" className="text-small text-error wrap-anywhere">
           {door.problem}
         </p>
       ) : null}
-      {phones.length && door.renew && windows && !adding ? (
-        <AllowNewVersion phones={windows} networks={door.renew.networks} />
+      {door.renew && windows && !adding ? (
+        <AllowNewVersion phones={windows} problem={door.problem} networks={door.renew.networks} />
       ) : null}
       {phones.length && windows && !door.problem ? (
         <p className="text-small text-muted">

@@ -246,6 +246,33 @@ test("failed checks withdraw the old offer and expose only the fixed failure", a
   expect(feed.image).not.toHaveBeenCalled();
 });
 
+test("a download takes the newest release, though the offer was for one before it", async () => {
+  const { updates } = await start();
+  await updates.check();
+  const newest = { ...offer, version: "1.2.4" };
+  const states: UpdateState[] = [];
+  updates.page(
+    () => true,
+    (state) => states.push(state),
+  );
+  feed.check.mockResolvedValueOnce(newest);
+  await updates.download(version, updates.snapshot().offerId);
+  expect(feed.image.mock.calls[0]?.[0]).toEqual(newest);
+  expect(updates.snapshot()).toMatchObject({ kind: "ready", version: "1.2.4" });
+  expect(states[0]).toMatchObject({ kind: "checking", canDownload: true });
+  for (const field of ["result", "version", "offerId", "checked", "received"] as const)
+    expect(states[0]?.[field]).toBeUndefined();
+});
+
+test("a download goes on with the offer when no newer release can be learned", async () => {
+  const { updates } = await start();
+  await updates.check();
+  feed.check.mockRejectedValueOnce(Error("offline"));
+  await updates.download(version, updates.snapshot().offerId);
+  expect(feed.image.mock.calls[0]?.[0]).toEqual(offer);
+  expect(updates.snapshot()).toMatchObject({ kind: "ready", version });
+});
+
 test("A copy without an install target refuses the download; repeated Linux checks invalidate stale actions", async () => {
   const windows = await launch("");
   await windows.updates.check();
@@ -265,7 +292,7 @@ test("A copy without an install target refuses the download; repeated Linux chec
   expect(feed.image).not.toHaveBeenCalled();
   await Promise.all([updates.download(version, 2), updates.download(version, 2), updates.check()]);
   expect(feed.image).toHaveBeenCalledOnce();
-  expect(feed.check).toHaveBeenCalledTimes(3);
+  expect(feed.check).toHaveBeenCalledTimes(4);
   expect(restart).toHaveBeenCalledExactlyOnceWith(next);
   expect(readFileSync(next)).toEqual(bytes);
   expect(lstatSync(next).mode & 0o777).toBe(0o700);
