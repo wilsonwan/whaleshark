@@ -3,7 +3,8 @@
 The app reaches another computer over SSH, a common and safe way to work on a computer from a
 distance. You need a Linux computer that is on, and a user name and password for it.
 
-On a phone, read [Connect your phone](connect-your-phone.md).
+On a phone, read [Connect your phone](connect-your-phone.md). To run agents on the Windows computer in
+front of you, you do not need this page. [Get started](get-started.md#2-get-a-server) is enough.
 
 ## 1. Prepare the Linux computer
 

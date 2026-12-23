@@ -1,12 +1,12 @@
 # The Whaleshark guide
 
-Whaleshark has two parts. The **server** runs the agents on a Linux computer, next to your code.
+Whaleshark has two parts. The **server** runs the agents on a Linux computer, or in Linux
+on a Windows computer, next to your code.
 An **app** is where you talk to them: the desktop app, the phone app, or both.
 
 ## Start here
 
-- **With the desktop app:** [Get started](get-started.md). On Windows, also read
-  [Connect a computer](connect-a-computer.md).
+- **With the desktop app:** [Get started](get-started.md), on Linux and on Windows.
 - **With only a phone:** [Connect your phone](connect-your-phone.md). The Linux computer does not
   need a screen, and you do not need the desktop app.
 
