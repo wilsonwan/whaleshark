@@ -114,6 +114,7 @@ private class SocketNotOpened(val kind: UnreachableKind) : Exception(kind.name)
 
 private class SocketTransport(private val channel: SocketChannel) : Transport {
     private val inbound = ByteBuffer.allocate(READ_BUFFER_BYTES).flip()
+    val end = ConnectionEnd()
 
     override val isConnected: Boolean
         get() = channel.isOpen && channel.isConnected
@@ -156,7 +157,11 @@ private class SocketTransport(private val channel: SocketChannel) : Transport {
     override suspend fun close() = abort()
 
     fun abort() {
-        channel.close()
+        try {
+            channel.close()
+        } finally {
+            end.reach()
+        }
     }
 
     companion object {
@@ -230,7 +235,9 @@ private class SshlibConnection(
         }
     }
 
-    override suspend fun run(command: String): SshCommand? {
+    override suspend fun run(command: String): SshCommand? = transport.end.cuts { open(command) }
+
+    private suspend fun open(command: String): SshCommand? {
         val session = client.openSession() ?: return null
         val started =
             try {
@@ -244,7 +251,7 @@ private class SshlibConnection(
             session.close()
             return null
         }
-        return SshlibCommand(session, client)
+        return SshlibCommand(session, client, transport.end)
     }
 
     override suspend fun close() {
@@ -290,15 +297,16 @@ private fun blobType(blob: ByteArray): String {
 private class SshlibCommand(
     private val session: SshSession,
     private val client: LibraryClient,
+    private val end: ConnectionEnd,
 ) : SshCommand {
     override val stdout: ReceiveChannel<ByteArray> = session.stdout
     override val stderr: ReceiveChannel<ByteArray> = session.stderr
 
     override suspend fun write(bytes: ByteArray) {
-        session.write(bytes)
+        end.cuts { session.write(bytes) }
     }
 
-    override suspend fun finishInput() = session.sendEof()
+    override suspend fun finishInput() = end.cuts { session.sendEof() }
 
     override suspend fun awaitClose() {
         // sshlib 0.6.16 ends both streams at EOF. It exposes CLOSE only through isOpen,
@@ -311,7 +319,7 @@ private class SshlibCommand(
 
     override suspend fun probe() {
         try {
-            session.requestEnv(PROBE_NAME, "1")
+            end.cuts { session.requestEnv(PROBE_NAME, "1") }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
