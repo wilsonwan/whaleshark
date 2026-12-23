@@ -5,12 +5,12 @@ import io.github.wilsonwan.whaleshark.protocol.RunOutcome
 import io.github.wilsonwan.whaleshark.protocol.ScheduleRun
 import io.github.wilsonwan.whaleshark.protocol.ScheduleTime
 import io.github.wilsonwan.whaleshark.protocol.SessionState
-import io.github.wilsonwan.whaleshark.theme.AutomationTemplate
 import io.github.wilsonwan.whaleshark.theme.ColorToken
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.TemplateTime
 import java.time.DateTimeException
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -22,7 +22,7 @@ private val weekend = setOf("sat", "sun")
 private val periods = listOf(10_080 to "week", 1_440 to "day", 60 to "hour")
 private const val NEAR_DAYS = 6L
 
-private fun List<String>.joined() =
+internal fun List<String>.joined() =
     if (size < 2) joinToString() else dropLast(1).joinToString() + " and " + last()
 
 private fun every(minutes: Int): String {
@@ -42,14 +42,14 @@ private fun daysWords(chosen: List<String>): String {
 }
 
 /** Says times in the time zone and the clock of the phone. */
-internal class TimeWords(val zone: ZoneId, hours24: Boolean) {
+internal class TimeWords(val zone: ZoneId, val hours24: Boolean) {
     private fun pattern(text: String) = DateTimeFormatter.ofPattern(text, Locale.ENGLISH)
 
     private val clock = pattern(if (hours24) "HH:mm" else "h:mm a")
     private val weekday = pattern("EEE")
     private val date = pattern("EEE d MMM")
 
-    private fun clock(time: String) =
+    fun clock(time: String) =
         try {
             LocalTime.parse(time).format(clock)
         } catch (_: DateTimeParseException) {
@@ -89,6 +89,15 @@ internal class TimeWords(val zone: ZoneId, hours24: Boolean) {
                 repeats(time.days, time.times) + if (sameZone(time.zone)) "" else " (${time.zone})"
             ScheduleTime.Unknown -> "At a time this version of the app does not know"
         }
+
+    fun date(at: Long): String = local(at).format(date)
+
+    fun date(day: LocalDate): String = day.format(date)
+
+    fun hour(hour: Int): String =
+        LocalTime.of(hour, 0).format(pattern(if (hours24) "HH" else "h a"))
+
+    fun clock(at: Long): String = local(at).format(clock)
 
     fun template(time: TemplateTime): String =
         when (time) {
@@ -143,16 +152,18 @@ internal fun ScheduleRun.words(session: EntityData.Session?): RunWords =
 
 internal const val FIRST_WORDS = "Make an automation that "
 
-/** What the message to the agent says to make [template]. */
-internal fun templateMessage(template: AutomationTemplate, words: TimeWords): String = buildString {
-    val time = words.template(template.time)
-    append("Make an automation named “${template.name}”.\n\n")
-    append("When: $time\n")
+/** What the message to the agent says to make the automation of a form. */
+internal fun agentMessage(values: AutomationValues, words: TimeWords): String = buildString {
+    val name = values.name.trim()
+    append(
+        if (name.isEmpty()) "Make an automation.\n\n" else "Make an automation named “$name”.\n\n"
+    )
+    values.time.time()?.let { append("When: ${words.time(it)}\n") }
     append("Where: a new session in this project")
-    if (template.worktree) append(", in its own worktree")
-    append("\n\nIt asks:\n${template.prompt}")
-    template.script?.let {
+    if (values.target.worktree == true) append(", in its own worktree")
+    if (values.prompt.isNotBlank()) append("\n\nIt asks:\n${values.prompt.trim()}")
+    if (values.script.isNotBlank()) {
         append("\n\nIt first runs this script, and starts only when the script ends with 0:\n\n")
-        append("```sh\n${it.trimEnd()}\n```")
+        append("```sh\n${values.script.trimEnd()}\n```")
     }
 }

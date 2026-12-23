@@ -11,6 +11,7 @@ import {
   machineIcons,
   messageExamples,
   methodExamples,
+  nextTimeExamples,
   protocolMajor,
   savedSettings,
   sessionStates,
@@ -39,6 +40,7 @@ test("the export holds the major, the limits, the states and every example of ev
   const exported = JSON.parse(exportText());
   expect(exported.forgeCommentFooter).toBe(forgeCommentFooter);
   expect(exported.protocolMajor).toBe(protocolMajor);
+  expect(exported.nextTimes).toEqual(nextTimeExamples);
   expect(exported.limits).toEqual({
     maxFrameLength: 16 * 1024 * 1024,
     maxFrameLengthBeforeHello: 64 * 1024,

@@ -9,6 +9,7 @@ class ScriptedSchedules {
     private val lastRuns = mutableMapOf<String, JsonObject>()
     private var clock = 10L
     private var manual = 0
+    private var made = 0
 
     companion object {
         fun id(name: String) = name.padEnd(22, '_')
@@ -141,8 +142,63 @@ class ScriptedSchedules {
         }
     }
 
+    /** Changes parts of an automation as another client would, and returns its entity. */
+    fun edit(name: String, parts: Map<String, JsonElement>): JsonObject {
+        val id = id(name)
+        update(id, parts)
+        return entity(id)
+    }
+
+    fun detail(id: String) = details[id]
+
+    private fun update(id: String, parts: Map<String, JsonElement>) {
+        val next = details.getValue(id) + parts + ("updatedAt" to JsonPrimitive(++clock))
+        val on = next.getValue("enabled").jsonPrimitive.boolean
+        details[id] =
+            JsonObject(
+                next +
+                    mapOf(
+                        "nextDueAt" to if (on) JsonPrimitive(4_000_000_000_000) else JsonNull,
+                        "disabledReason" to JsonNull,
+                    )
+            )
+    }
+
+    /** The parts of an automation that [params] of a call name. */
+    private fun parts(params: JsonObject) =
+        (params - setOf("id", "ifUpdatedAt", "script")) +
+            params["script"]
+                ?.let { script ->
+                    mapOf(
+                        "check" to
+                            if (script == JsonNull) JsonNull
+                            else
+                                buildJsonObject {
+                                    put("script", script)
+                                    put("sha256", "0".repeat(64))
+                                    put("approved", true)
+                                }
+                    )
+                }
+                .orEmpty()
+
+    private fun create(params: JsonObject): Pair<JsonObject, JsonObject> {
+        val name = "made-${++made}"
+        add(name)
+        update(id(name), parts(params))
+        return buildJsonObject { put("schedule", details.getValue(id(name))) } to entity(id(name))
+    }
+
+    /** Whether an update was made from a reading that is no longer the newest. */
+    internal fun outdated(method: String, params: JsonObject): Boolean {
+        val read = params["ifUpdatedAt"] ?: return false
+        val id = params.getValue("id").jsonPrimitive.content
+        return method == "schedules.update" && details[id]?.get("updatedAt") != read
+    }
+
     /** What a call answers, with the entity it changes. Null when the automation is gone. */
     internal fun respond(method: String, params: JsonObject): Pair<JsonObject, JsonObject?>? {
+        if (method == "schedules.create") return create(params)
         val id = params.getValue("id").jsonPrimitive.content
         val detail = details[id] ?: return null
         return when (method) {
@@ -156,20 +212,8 @@ class ScriptedSchedules {
                 buildJsonObject { put("run", history.getValue(id).first()) } to entity
             }
             "schedules.update" -> {
-                val on = params.getValue("enabled").jsonPrimitive.boolean
-                val next =
-                    JsonObject(
-                        detail +
-                            mapOf(
-                                "enabled" to JsonPrimitive(on),
-                                "updatedAt" to JsonPrimitive(++clock),
-                                "nextDueAt" to
-                                    if (on) JsonPrimitive(4_000_000_000_000) else JsonNull,
-                                "disabledReason" to JsonNull,
-                            )
-                    )
-                details[id] = next
-                buildJsonObject { put("schedule", next) } to entity(id)
+                update(id, parts(params))
+                buildJsonObject { put("schedule", details.getValue(id)) } to entity(id)
             }
             else -> null
         }

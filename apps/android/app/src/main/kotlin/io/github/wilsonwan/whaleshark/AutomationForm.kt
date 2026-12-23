@@ -1,0 +1,358 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.MAX_SCHEDULE_PROMPT
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import java.util.Locale
+
+internal const val AUTOMATION_UNKNOWN =
+    "It has something that this version of the app does not know, so it cannot be changed here. Update the app to change it."
+private const val HIDDEN_KEY =
+    "A key in this automation was not kept. Add it again before you save."
+private const val SCRIPT_RULE =
+    "Exit 0 runs the automation with the script’s output added to the message. Exit 1 skips this run. Anything else counts as failed."
+
+private val side = Modifier.padding(horizontal = 20.dp)
+
+internal class FormActions(
+    val back: (() -> Unit)?,
+    /** Closes the form for good, without the changes. */
+    val discard: () -> Unit,
+    val saved: (id: String) -> Unit,
+    val move: (machine: String) -> Unit,
+    val ask: (AutomationStart) -> Unit,
+)
+
+/** Makes an automation, or changes the one that [key] names. What is typed stays when it closes. */
+@Composable
+internal fun AutomationForm(
+    source: HomeSource,
+    sources: List<HomeSource>,
+    key: AutomationKey,
+    actions: FormActions,
+) {
+    val sessions = source.sessions
+    val forms = sessions?.drafts?.automations
+    val title = if (key.id == null) "New automation" else "Edit automation"
+    if (sessions == null || forms == null) {
+        Page(title, actions.back) { Box(side) { ConnectionStatus(source.state) } }
+        return
+    }
+    val book = sessions.automations
+    DisposableEffect(book) { onDispose(book.show()) }
+    LaunchedEffect(book.saved) {
+        val (form, id) = book.saved ?: return@LaunchedEffect
+        if (form != key) return@LaunchedEffect
+        book.saved = null
+        actions.saved(id)
+    }
+    val original = key.id?.let { book.find(source.directory, it)?.detail }
+    val gone =
+        key.id != null &&
+            original == null &&
+            source.directory.cursor != null &&
+            source.directory.schedule(key.id) == null
+    val draft = forms[key] ?: AutomationDraft(base = original?.fingerprint())
+    val changed = original != null && draft.base != original.fingerprint()
+    LaunchedEffect(changed, draft.typed) {
+        if (changed && !draft.typed) forms.drop(key)
+    }
+    if (book.old || gone || key.id != null && original?.known != true) {
+        Page(title, actions.back) {
+            when {
+                book.old || gone ->
+                    Quiet(
+                        LineIcons.calendarClock,
+                        if (gone) AUTOMATION_REMOVED else AUTOMATIONS_UPDATE,
+                        Modifier.weight(1f),
+                    )
+                original != null -> Text(AUTOMATION_UNKNOWN, side.padding(vertical = 16.dp))
+                else ->
+                    Column(side.padding(vertical = 16.dp), Arrangement.spacedBy(8.dp)) {
+                        ConnectionStatus(source.state)
+                        if (draft.typed)
+                            Text(
+                                "What you changed is kept. It shows here once the automation was read."
+                            )
+                    }
+            }
+        }
+        return
+    }
+    val values = AutomationValues(draft, original)
+    val saving = book.saving == key
+    fun edit(change: AutomationDraft.() -> AutomationDraft) {
+        if (!saving) forms[key] = (forms[key] ?: draft).change().copy(typed = true)
+    }
+    val target =
+        rememberAutomationTarget(source, sessions, values, !saving) { edit { copy(target = it) } }
+    val now = clock(60_000)
+    val words = rememberTimeWords()
+    var problem by remember(key) { mutableStateOf<AutomationProblem?>(null) }
+    var discarding by rememberSaveable { mutableStateOf(false) }
+    val several = sources.size > 1
+    fun save() {
+        val found =
+            automationProblem(values, System.currentTimeMillis())
+                ?: target.problem?.let { AutomationProblem(AutomationField.TARGET, it) }
+        problem = found
+        if (found != null) return
+        forms[key] = draft
+        book.save(key, target.target())
+    }
+    Page(
+        title,
+        actions.back,
+        menu =
+            listOf(
+                MenuEntry(
+                    if (key.id == null) "Discard" else "Discard changes",
+                    LineIcons.trash,
+                    enabled = draft.typed && !saving,
+                    alert = true,
+                    tag = "automation-discard",
+                ) {
+                    discarding = true
+                }
+            ),
+        detail =
+            if (!several && original == null) null
+            else
+                ({
+                    PlaceLine(
+                        if (several) source.name else checkNotNull(original).name.oneLine(),
+                        original?.name?.oneLine().takeIf { several },
+                    )
+                }),
+        bottom = {
+            Column(side.fillMaxWidth().padding(vertical = 8.dp)) {
+                val failure = problem?.message ?: book.failure
+                if (source.connected == null) ConnectionStatus(source.state)
+                else if (failure != null)
+                    Text(
+                        remember(failure) { revealHidden(failure) },
+                        Modifier.testTag("automation-problem").semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                        color = MaterialTheme.colorScheme.error,
+                        inlineContent = marks,
+                    )
+                Action(
+                    if (saving) "Saving…" else "Save",
+                    "automation-save",
+                    Modifier.fillMaxWidth(),
+                    enabled = source.connected != null && !saving && !(changed && draft.typed),
+                    look = Look.FILLED,
+                ) {
+                    save()
+                }
+            }
+        },
+    ) {
+        Column(
+            Modifier.weight(1f)
+                .testTag("automation-form")
+                .verticalScroll(rememberScrollState())
+                .padding(top = 12.dp, bottom = 16.dp)
+        ) {
+            if (changed && draft.typed)
+                Changed({ forms[key] = draft.copy(base = original.fingerprint()) }) {
+                    forms.drop(key)
+                    problem = null
+                }
+            if (draft.hidden) Warning(HIDDEN_KEY, "automation-hidden-key")
+            if (key.id == null && !values.target.continues)
+                NavRow(
+                    "Create with agent",
+                    "form-create-with-agent",
+                    LineIcons.squarePen,
+                    enabled = !saving,
+                ) {
+                    actions.ask(
+                        AutomationStart(
+                            if (values.prompt.isBlank() && values.name.isBlank()) FIRST_WORDS
+                            else agentMessage(values, words)
+                        )
+                    )
+                }
+            FormText(
+                "Message",
+                "automation-message",
+                values.prompt,
+                problem?.field == AutomationField.PROMPT,
+                !saving,
+                lines = 5,
+                note = promptCount(values.prompt),
+            ) {
+                edit { copy(prompt = it) }
+            }
+            AutomationTiming(values.time, words, now, !saving) { edit { copy(time = it) } }
+            AutomationPlace(
+                source,
+                sources.takeIf { key.id == null && several }.orEmpty(),
+                sessions,
+                target,
+                original?.madeBy != null,
+                !saving,
+                actions.move,
+            ) {
+                edit { copy(target = it) }
+            }
+            FormText(
+                "Name",
+                "automation-name",
+                values.name,
+                problem?.field == AutomationField.NAME,
+                !saving,
+            ) {
+                edit { copy(name = it.replace('\n', ' ')) }
+            }
+            More(values, problem?.field == AutomationField.SCRIPT, !saving) {
+                edit { copy(script = it) }
+            }
+            SwitchRow(
+                "On",
+                "automation-form-on",
+                values.enabled,
+                if (values.enabled) nextWords(values.time, words, now)
+                else "Does not run by itself",
+                !saving,
+            ) {
+                edit { copy(enabled = it) }
+            }
+        }
+    }
+    if (discarding)
+        Confirm(
+            if (key.id == null) "Discard this new automation?" else "Discard your changes?",
+            "Discard",
+            { discarding = false },
+        ) {
+            discarding = false
+            actions.discard()
+        }
+}
+
+private fun promptCount(prompt: String): String {
+    val count = prompt.codePointCount(0, prompt.length)
+    return String.format(Locale.US, "%,d of %,d characters", count, MAX_SCHEDULE_PROMPT)
+}
+
+@Composable
+internal fun FormText(
+    label: String,
+    tag: String,
+    value: String,
+    wrong: Boolean,
+    enabled: Boolean,
+    lines: Int = 1,
+    note: String? = null,
+    style: TextStyle = MaterialTheme.typography.bodyLarge,
+    keyboard: KeyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+    change: (String) -> Unit,
+) =
+    OutlinedTextField(
+        value,
+        change,
+        side.fillMaxWidth().padding(vertical = 4.dp).testTag(tag),
+        enabled = enabled,
+        textStyle = style,
+        label = { Text(label) },
+        supportingText = note?.let { { Text(it) } },
+        isError = wrong,
+        keyboardOptions = keyboard,
+        singleLine = lines == 1,
+        minLines = lines,
+    )
+
+@Composable
+private fun Warning(text: String, tag: String) =
+    Text(
+        text,
+        side.padding(vertical = 8.dp).testTag(tag),
+        color = LocalWhalesharkColors.current[ColorTokens.statusApprBadgeFg],
+        style = MaterialTheme.typography.bodyMedium,
+    )
+
+@Composable
+private fun Changed(keep: () -> Unit, take: () -> Unit) {
+    Warning(
+        "This automation was changed since you opened it. Your changes are not saved. If you keep them, everything you did not touch stays as it is now.",
+        "automation-changed",
+    )
+    Column(side.padding(bottom = 8.dp)) {
+        Action("Keep my changes", "automation-keep", Modifier.fillMaxWidth(), onClick = keep)
+        Action("Take the new one", "automation-take", Modifier.fillMaxWidth(), onClick = take)
+    }
+}
+
+/** What few automations need: a script that decides whether a run starts. */
+@Composable
+private fun More(
+    values: AutomationValues,
+    wrong: Boolean,
+    enabled: Boolean,
+    change: (String) -> Unit,
+) {
+    var open by rememberSaveable { mutableStateOf(values.script.isNotEmpty()) }
+    NavRow(
+        "More",
+        "automation-more",
+        detail = "Run a script first".takeUnless { open },
+        trailing = { RowEnd(if (open) LineIcons.chevronDown else LineIcons.chevronRight) },
+    ) {
+        open = !open
+    }
+    if (!open && !wrong) return
+    FormText(
+        "Script that runs first",
+        "automation-script-field",
+        values.script,
+        wrong,
+        enabled,
+        lines = 4,
+        note = SCRIPT_RULE,
+        style = codeStyle(),
+        keyboard =
+            KeyboardOptions(
+                capitalization = KeyboardCapitalization.None,
+                autoCorrectEnabled = false,
+            ),
+        change = change,
+    )
+    val shown = remember(values.script) { revealHidden(values.script) }
+    if (shown.text != values.script) {
+        Warning("Hidden characters are marked below.", "automation-hidden-characters")
+        Text(shown, side, inlineContent = marks, style = codeStyle())
+    }
+    if (values.original?.script?.approved == false && values.script == values.original.script?.text)
+        Caption(OLD_SCRIPT, side)
+}

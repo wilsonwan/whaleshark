@@ -69,6 +69,13 @@ function checkFuture(time: Schedule["trigger"]["time"], now: number) {
     throw new ScheduleLimitError(errorCode.invalidParams, "its time has passed", onceRange);
 }
 
+const changedMeanwhile = () =>
+  new MethodError(errorCode.conflict, "The automation changed in the meantime");
+
+function checkUnchanged(schedule: Schedule, updatedAt: number | undefined) {
+  if (updatedAt !== undefined && schedule.updatedAt !== updatedAt) throw changedMeanwhile();
+}
+
 function checkSession({ target, createdBy }: Schedule) {
   if (target.kind === "self") return target.session;
   return createdBy.kind === "agent" ? createdBy.session : undefined;
@@ -211,8 +218,9 @@ export class Schedules {
         throw new MethodError(errorCode.conflict, "The check script has changed");
       return { schedule };
     }
-    const { id, script, ...changes } = params;
+    const { id, script, ifUpdatedAt, ...changes } = params;
     let old = this.#store.get(id);
+    checkUnchanged(old, ifUpdatedAt);
     if (changes.trigger) checkTime(changes.trigger.time, this.#clock.now());
     else if (changes.enabled) checkFuture(old.trigger.time, this.#clock.now());
     if (changes.target || (changes.enabled && !old.enabled)) {
@@ -231,10 +239,10 @@ export class Schedules {
       await confirm(this.#changed(old, script, changes), old);
       const { nextDueAt: _, ...current } = this.#store.get(id);
       const { nextDueAt: __, ...asked } = old;
-      if (!isDeepStrictEqual(current, asked))
-        throw new MethodError(errorCode.conflict, "The automation changed in the meantime");
+      if (!isDeepStrictEqual(current, asked)) throw changedMeanwhile();
       old = this.#store.get(id);
     }
+    checkUnchanged(old, ifUpdatedAt);
     return this.#save(this.#changed(old, script, changes));
   }
 

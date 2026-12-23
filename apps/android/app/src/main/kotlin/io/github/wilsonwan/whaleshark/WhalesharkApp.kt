@@ -114,7 +114,11 @@ open class WhalesharkApp : Application() {
         setup: MachineSetup,
     ): ServerPanel = MachineServerPanel(connection, setup, scope)
 
-    internal val drafts = Drafts(DraftFiles { noBackupFilesDir })
+    internal val drafts =
+        Drafts(
+            DraftFiles { noBackupFilesDir },
+            AutomationForms(AutomationFormFile { noBackupFilesDir }),
+        )
     private val recentModels = RecentModels(scope, this)
     internal val answers
         get() = drafts.answers
@@ -174,6 +178,8 @@ open class WhalesharkApp : Application() {
         scope.launch {
             drafts.load()
             launch { drafts.keep() }
+            drafts.automations.load()
+            launch { drafts.automations.keep() }
             shell.load()
             start.load { !shell.machines.value.isNullOrEmpty() }
         }

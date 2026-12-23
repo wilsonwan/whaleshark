@@ -50,6 +50,7 @@ internal fun AutomationPage(
     failed: Boolean,
     back: (() -> Unit)?,
     leave: () -> Unit,
+    edit: () -> Unit,
     openSession: (String) -> Unit,
 ) {
     val sessions = source.sessions ?: return
@@ -86,6 +87,7 @@ internal fun AutomationPage(
     val words = rememberTimeWords()
     val now = clock(60_000)
     val history = book.history?.takeIf { it.id == id }
+    val unsaved = sessions.drafts.automations[AutomationKey(source.id, id)]?.typed == true
     val list = rememberLazyListState()
     var sought by rememberSaveable(id) { mutableStateOf(failed) }
     val runs = history?.runs.orEmpty()
@@ -110,6 +112,16 @@ internal fun AutomationPage(
                     deleting = true
                 }
             ),
+        actions =
+            listOf(
+                HeaderAction(
+                    LineIcons.pencil,
+                    "Edit",
+                    "automation-edit",
+                    enabled = detail?.known == true && (online && !automation.changing || unsaved),
+                    onClick = edit,
+                )
+            ),
         detail =
             if (place.isEmpty()) null
             else
@@ -129,6 +141,10 @@ internal fun AutomationPage(
                 ConnectionStatus(source.state, stale = true)
             }
         AutomationFailure(book)
+        if (unsaved)
+            SlimLine("You have changes that are not saved.", "Continue", "automation-unsaved") {
+                edit()
+            }
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth().testTag("automation-page"),
             list,
@@ -193,6 +209,12 @@ private fun AutomationFacts(
                 ColorTokens.statusError,
             )
         }
+        if (detail?.known == false)
+            Notice(
+                AUTOMATION_UNKNOWN,
+                "automation-unknown",
+                ColorTokens.statusApprBadgeFg,
+            )
         if (detail?.script?.approved == false) Notice(OLD_SCRIPT, "automation-old-script")
         val next = automation.data.nextDueAt.takeIf { automation.enabled }
         SwitchRow(
@@ -253,7 +275,7 @@ private fun Facts(
         when (val target = detail.target) {
             is ScheduleTarget.New -> {
                 Text(
-                    if (target.worktree) "A new session each time, in its own worktree"
+                    if (target.worktree != null) "A new session each time, in its own worktree"
                     else "A new session each time"
                 )
                 val agent = source.sessions?.agents?.name(target.agent) ?: target.agent

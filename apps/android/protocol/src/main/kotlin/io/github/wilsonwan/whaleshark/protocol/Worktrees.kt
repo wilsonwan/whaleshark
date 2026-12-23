@@ -46,7 +46,7 @@ private fun Fields.remote() =
         optional("fetch") { _, _ -> boolean("fetch") } != false,
     )
 
-private fun readBase(f: Fields): Base =
+internal fun readBase(f: Fields): Base =
     when (f.string("kind")) {
         "current" -> Base.Current
         "local" -> f.local()

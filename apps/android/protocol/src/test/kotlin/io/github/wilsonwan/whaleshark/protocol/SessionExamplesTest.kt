@@ -453,6 +453,7 @@ class SessionExamplesTest {
                         everything = false,
                     )
             "schedules.get" -> getSchedule(p.str("id"))
+            "schedules.create",
             "schedules.update" -> null
             "schedules.delete" -> deleteSchedule(p.str("id"))
             "schedules.runNow" -> runScheduleNow(p.str("id"))
@@ -556,6 +557,7 @@ class SessionExamplesTest {
                 "dictation.consent",
                 "attachments.upload",
                 "schedules.get",
+                "schedules.create",
                 "schedules.update",
                 "schedules.delete",
                 "schedules.runNow",
@@ -656,6 +658,7 @@ class SessionExamplesTest {
                 "timeline.fetch",
             )
         assertEquals(expected, SessionMethods.readers.keys)
+        val plansOfSchedules = setOf(SessionMethods.createSchedule, SessionMethods.updateSchedule)
         for ((name, method) in SessionMethods.readers) {
             val table = ExportedExamples.table("methods").obj(name)
             val calls =
@@ -665,7 +668,7 @@ class SessionExamplesTest {
                         assertEquals(raw, it.params)
                     }
                 }
-            assertEquals(name, method == SessionMethods.updateSchedule, calls.isEmpty())
+            assertEquals(name, method in plansOfSchedules, calls.isEmpty())
             for (raw in table.objects("result")) {
                 when (val result = method.result(raw.with("later", "field"))) {
                     is PullReading,

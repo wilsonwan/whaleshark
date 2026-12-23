@@ -62,7 +62,10 @@ internal class Draft(
 }
 
 /** What the person wrote and has not sent, on every connection. [files] keeps it on the phone. */
-internal class Drafts(private val files: DraftFiles? = null) {
+internal class Drafts(
+    private val files: DraftFiles? = null,
+    val automations: AutomationForms = AutomationForms(),
+) {
     val answers = HalfAnswers()
     val forge = io.github.wilsonwan.whaleshark.forge.ForgeWork()
     private var entries by mutableStateOf<Map<DraftKey, Draft>>(emptyMap())
@@ -206,6 +209,7 @@ internal class Drafts(private val files: DraftFiles? = null) {
 
     fun removeMachine(id: String) {
         answers.removeMachine(id)
+        automations.removeMachine(id)
         entries
             .filterKeys { it.machine == id }
             .values
