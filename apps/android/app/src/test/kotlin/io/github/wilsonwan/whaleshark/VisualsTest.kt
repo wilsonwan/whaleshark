@@ -162,6 +162,150 @@ class VisualsTest : ConversationFixture() {
         assertEquals("four", views().single().html())
     }
 
+    private suspend fun TestScope.versions(vararg pages: String): FakeMachine {
+        val fake = open(0) { for (page in pages) showPage("s", "chart", "Title of $page", page) }
+        await(hasTestTag("visual-chart"))
+        rest()
+        return fake
+    }
+
+    private fun step(text: String?) =
+        if (text == null) tag("visual-versions-chart").assertDoesNotExist()
+        else tag("visual-versions-chart").assertTextEquals(text)
+
+    @Test
+    fun theStepsShowEachVersionAndTheNewestComesFirst() = runTest {
+        val fake = versions("one", "two", "three")
+        assertEquals("three", views().single().html())
+        step("3 of 3")
+        tag("visual-later-chart").assertIsNotEnabled()
+        tap("visual-earlier-chart")
+        tap("visual-earlier-chart")
+        step("1 of 3")
+        assertEquals("one", views().single().html())
+        text("Title of one").assertIsDisplayed()
+        tag("visual-chart").assertContentDescriptionEquals("Visual: Title of one")
+        tag("visual-earlier-chart").assertIsNotEnabled()
+        tap("visual-later-chart")
+        tap("visual-later-chart")
+        step("3 of 3")
+        text("Title of three").assertIsDisplayed()
+        assertEquals("three", views().single().html())
+        assertFalse("version" in fake.params("pages.read").last())
+        fake.drop()
+        rest()
+        tag("visual-earlier-chart").assertIsNotEnabled()
+    }
+
+    @Test
+    fun theStepsStandBesideTheTitleWhileThereIsRoom() = runTest {
+        versions("one", "two")
+        assertTrue(top("visual-earlier-chart") < bottom("Title of two"))
+    }
+
+    @Test
+    @Config(fontScale = 2f)
+    fun largeTextPutsTheStepsBelowTheTitle() = runTest {
+        versions("one", "two")
+        assertTrue(top("visual-earlier-chart") >= bottom("Title of two"))
+        tag("visual-full-chart").performClick()
+        rest()
+        val inFull = hasAnyAncestor(hasTestTag("visual-screen"))
+        compose.onNode(hasTestTag("visual-versions-chart") and inFull).assertTextEquals("2 of 2")
+    }
+
+    private fun top(name: String) = tag(name).fetchSemanticsNode().boundsInRoot.top
+
+    private fun bottom(title: String) = text(title).fetchSemanticsNode().boundsInRoot.bottom
+
+    @Test
+    fun oneVersionOrAnOlderServerHasNoSteps() = runTest {
+        val fake = start()
+        step(null)
+        fake.keepsVersions = false
+        fake.showPage("s", "chart", "Newer", "two")
+        rest()
+        assertEquals("two", views().single().html())
+        step(null)
+        tap("visual-menu-chart")
+        tag("visual-go-back").assertDoesNotExist()
+    }
+
+    @Test
+    fun aNewVersionLeavesAnOlderOneInView() = runTest {
+        val fake = versions("one", "two")
+        tap("visual-earlier-chart")
+        val view = views().single()
+        tap("visual-full-chart")
+        fake.showPage("s", "chart", "Title of three", "three")
+        rest()
+        assertSame(view, views().single())
+        assertEquals(
+            "1 of 3",
+            compose
+                .onNode(
+                    hasTestTag("visual-versions-chart") and
+                        hasAnyAncestor(hasTestTag("visual-screen"))
+                )
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.Text]
+                .single()
+                .text,
+        )
+        tap("visual-close")
+        step("1 of 3")
+        for (page in 4..11) fake.showPage("s", "chart", "Title of $page", "$page")
+        rest()
+        step("1 of 10")
+        assertEquals("two", views().single().html())
+    }
+
+    @Test
+    fun goingBackMakesANewVersionOnceAndKeepsThePageRunning() = runTest {
+        val fake = versions("one", "two")
+        tap("visual-menu-chart")
+        tag("visual-go-back").assertDoesNotExist()
+        tap("visual-reload")
+        tap("visual-earlier-chart")
+        val view = views().single()
+        val gate = fake.hold("pages.restore")
+        repeat(2) {
+            tap("visual-menu-chart")
+            tap("visual-go-back")
+        }
+        gate.complete(Unit)
+        rest()
+        step("3 of 3")
+        assertSame(view, views().single())
+        assertEquals("one", view.html())
+        val asked = fake.params("pages.restore").single()
+        assertEquals(JsonPrimitive(1), asked["version"])
+        tap("visual-earlier-chart")
+        assertEquals("two", views().single().html())
+    }
+
+    @Test
+    fun aRefusedGoBackSaysWhyUntilThePersonStepsOn() = runTest {
+        val fake = versions("one", "two")
+        tap("visual-earlier-chart")
+        fake.failNext("pages.restore", "session_archived", "The session is archived.")
+        tap("visual-menu-chart")
+        tap("visual-go-back")
+        text("Could not go back to this one. The session is archived.").assertIsDisplayed()
+        step("1 of 2")
+        tap("visual-later-chart")
+        tag("visual-problem").assertDoesNotExist()
+    }
+
+    @Test
+    fun aVersionThatIsGoneGivesWayToTheNewest() = runTest {
+        val fake = versions("one", "two")
+        fake.failNext("pages.read", "not_found", "gone")
+        tap("visual-earlier-chart")
+        step("2 of 2")
+        assertEquals("two", views().single().html())
+    }
+
     @Test
     fun aPageRemovedWhileItIsReadSaysSo() = runTest {
         val fake = open(0) { showPage("s", "chart", "Chart", "one") }

@@ -57,6 +57,7 @@ import io.github.wilsonwan.whaleshark.protocol.removeFavorite as favoriteRemove
 import io.github.wilsonwan.whaleshark.protocol.removeProject as projectRemove
 import io.github.wilsonwan.whaleshark.protocol.removeTitleKey
 import io.github.wilsonwan.whaleshark.protocol.renameSession
+import io.github.wilsonwan.whaleshark.protocol.restorePage
 import io.github.wilsonwan.whaleshark.protocol.searchFiles
 import io.github.wilsonwan.whaleshark.protocol.sendMessage
 import io.github.wilsonwan.whaleshark.protocol.setMode as modeChange
@@ -189,8 +190,21 @@ class SessionActions(
     suspend fun pages(connection: Connected, session: String) =
         withContext(dispatcher) { client.call(listPages(session), writeOn = connection) }
 
-    suspend fun page(connection: Connected, session: String, page: String) =
-        withContext(dispatcher) { client.call(readPage(session, page), writeOn = connection) }
+    /** Reads the newest version unless [version] names another. */
+    suspend fun page(
+        connection: Connected,
+        session: String,
+        page: String,
+        version: Long? = null,
+    ) =
+        withContext(dispatcher) {
+            client.call(readPage(session, page, version), writeOn = connection)
+        }
+
+    suspend fun goBack(connection: Connected, session: String, page: String, version: Long) =
+        withContext(dispatcher) {
+            client.call(restorePage(session, page, version), writeOn = connection)
+        }
 
     suspend fun <T> setup(connection: Connected, call: SessionCall<T>, eligible: () -> Boolean) =
         withContext(dispatcher) {
