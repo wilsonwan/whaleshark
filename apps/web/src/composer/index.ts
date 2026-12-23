@@ -1,4 +1,5 @@
 export { Composer } from "./Composer";
+export { EndButton, sendHints, sendWaits } from "./EndButton";
 export { activeRecording, finishBeforeSend } from "./dictate";
 export { DictatedField } from "./DictatedField";
 export { Draft, machineOf } from "./drafts";

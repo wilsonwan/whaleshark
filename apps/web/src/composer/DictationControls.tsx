@@ -5,7 +5,7 @@ import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { SoundBars } from "../ui/SoundBars";
 import { Tooltip } from "../ui/Tooltip";
-import { hearsMicrophone, type Bar } from "./dictate";
+import { hearsMicrophone, sendsWhenReady, type Bar } from "./dictate";
 import { useModelLoading } from "./model-loading";
 
 function Elapsed({ since }: { since: number }) {
@@ -30,15 +30,24 @@ const running = (bar: Bar | undefined): Running | undefined =>
     : undefined;
 
 function detail(bar: Running) {
-  if (bar.kind === "recording") return "Recording to send as it is";
+  if (bar.kind === "recording")
+    return bar.sending ? "Sending the recording" : "Recording to send as it is";
   const place = `${bar.model} on ${bar.machine}`.replace(/\p{Cc}/gu, " ");
   return bar.kind === "transcribing"
     ? `Writing the last words with ${place}`
     : `Listening with ${place}`;
 }
 
-function Progress({ bar, loading }: { bar: Running; loading: boolean }) {
-  const finishing = bar.kind === "transcribing";
+function Progress({
+  bar,
+  loading,
+  worksElsewhere,
+}: {
+  bar: Running;
+  loading: boolean;
+  worksElsewhere: boolean;
+}) {
+  const finishing = bar.kind === "transcribing" || (bar.kind === "recording" && !!bar.sending);
   const waiting = finishing
     ? undefined
     : bar.kind === "listening" && bar.replay
@@ -62,12 +71,12 @@ function Progress({ bar, loading }: { bar: Running; loading: boolean }) {
             <span
               className={cx(
                 "flex min-w-0 transition-opacity",
-                finishing && "opacity-0 delay-(--motion-fast)",
+                finishing && !worksElsewhere && "opacity-0 delay-(--motion-fast)",
               )}
             >
               <SoundBars feed={ongoingSound} settled={finishing} />
             </span>
-            {finishing && (
+            {finishing && !worksElsewhere && (
               <LoaderCircle
                 aria-hidden
                 data-finishing
@@ -82,19 +91,25 @@ function Progress({ bar, loading }: { bar: Running; loading: boolean }) {
   );
 }
 
-const names = { listening: "Stop dictation", recording: "Stop recording" } as const;
+const stops = {
+  listening: { label: "Stop dictation", tooltip: "Stop and keep the words" },
+  recording: { label: "Stop recording", tooltip: "Stop and attach the recording" },
+} as const;
 
 /** What a dictation shows and offers in the row of its box: bars, time, Cancel and the microphone. */
 export function DictationControls({
   bar,
   disabled,
   records = false,
+  sendShowsWork = false,
   onPress,
 }: {
   bar: Bar | undefined;
   disabled: boolean;
   /** Whether it records to send the sound as it is. */
   records?: boolean;
+  /** Whether the button that sends shows that it waits for the last words, so that this does not. */
+  sendShowsWork?: boolean;
   onPress: () => void;
 }) {
   const loading = useModelLoading(bar);
@@ -102,7 +117,13 @@ export function DictationControls({
   const listening = hearsMicrophone(bar) ? bar.kind : undefined;
   return (
     <>
-      {active && <Progress bar={active} loading={loading} />}
+      {active && (
+        <Progress
+          bar={active}
+          loading={loading}
+          worksElsewhere={sendShowsWork && sendsWhenReady(active)}
+        />
+      )}
       {active && (
         <IconButton
           label={active.kind === "recording" ? "Cancel recording" : "Cancel dictation"}
@@ -112,11 +133,17 @@ export function DictationControls({
         />
       )}
       <IconButton
-        label={listening ? names[listening] : records ? "Record" : "Dictate"}
+        label={listening ? stops[listening].label : records ? "Record" : "Dictate"}
+        tooltip={listening && stops[listening].tooltip}
         shortcut={dictationShortcut}
         icon={listening ? <Square className="size-2.5! fill-current" /> : <Mic />}
-        disabled={disabled || bar?.kind === "transcribing" || bar?.kind === "downloading"}
-        focusableWhenDisabled={bar?.kind === "transcribing"}
+        disabled={
+          disabled ||
+          sendsWhenReady(bar) ||
+          bar?.kind === "transcribing" ||
+          bar?.kind === "downloading"
+        }
+        focusableWhenDisabled={sendsWhenReady(bar) || bar?.kind === "transcribing"}
         onClick={onPress}
         className={listening && "bg-accent-soft! text-primary!"}
       />

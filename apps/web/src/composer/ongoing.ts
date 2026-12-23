@@ -36,7 +36,7 @@ export interface Away {
   draft: Draft;
   /** The title of its session, or undefined for a new session. */
   title: string | undefined;
-  phase: "listening" | "recording" | "replaying" | "writing" | "message";
+  phase: "listening" | "recording" | "replaying" | "writing" | "sending" | "message";
   message?: string;
   /** What was written, when its box is gone and it can only be copied. */
   rescued?: string;
@@ -75,7 +75,7 @@ function phaseOf({ draft }: Entry): Away["phase"] | undefined {
     case "transcribing":
       return "writing";
     case "recording":
-      return "recording";
+      return bar.sending ? "sending" : "recording";
     case "error":
     case "missing":
       return "message";

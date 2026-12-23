@@ -3,6 +3,7 @@ import { localMachine } from "../desktop/server";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useState,
@@ -16,7 +17,13 @@ import { MachineChoice } from "../machines/MachineChoice";
 import { ConnectionNotice } from "../connection";
 import { inSentence } from "../machines/name";
 import { openAddProject } from "../shell/overlays";
-import { activeRecording, dictate, micBusy } from "../composer/dictate";
+import {
+  activeRecording,
+  dictate,
+  finishBeforeSend,
+  micBusy,
+  sendsWhenReady,
+} from "../composer/dictate";
 import { DeafNotice } from "../composer/DeafNotice";
 import { recordClip, stopRecording, turnIntoText, useEscapeToCancel } from "../composer/recording";
 import { DictationBar } from "../composer/DictationBar";
@@ -32,8 +39,8 @@ import {
 } from "../composer/drafts";
 import { blockedBy } from "../composer/attachments";
 import { messageText } from "../composer/Composer";
-import { DictationControls, useBox } from "../composer";
-import { MessageField, SendButton } from "../composer/MessageField";
+import { DictationControls, EndButton, sendHints, sendWaits, useBox } from "../composer";
+import { MessageField } from "../composer/MessageField";
 import { modeName, startingMode } from "../permissions";
 import {
   ready,
@@ -214,20 +221,22 @@ export function NewSessionView() {
     retryInputs: typeof retryInputs;
   } | null>(null);
   if (retry && retryInputs !== retry.retryInputs) setRetry(null);
+  const dictating = !!activeRecording(inputs);
+  const speaking = dictating || dictation?.kind === "recording";
+  const sending = sendsWhenReady(dictation);
   const sendable = message !== "" || usableChips(chips).length > 0;
   const canStart =
     live &&
-    !activeRecording(inputs) &&
-    dictation?.kind !== "recording" &&
     (!source.forMachine || !offersModels || models.status !== "loading") &&
     tree.ready &&
     !reason &&
-    sendable &&
+    (sendable || speaking) &&
     project !== null &&
     agent !== null &&
     !starting;
-  const send = (again?: StartRequest) => {
-    if (!canStart || (source.forMachine && !ready(source.getConnection()))) return;
+  const start = (again?: StartRequest) => {
+    if (!canStart || speaking || !sendable || (source.forMachine && !ready(source.getConnection())))
+      return;
     inputs.update({ failure: null });
     setRetry(null);
     const request = again ?? {
@@ -261,6 +270,23 @@ export function NewSessionView() {
       } else if (code === "branch_exists" || code === "invalid_branch") field.current?.focus();
       else reload();
     });
+  };
+
+  const [due, setDue] = useState(0);
+  const startDue = useRef(() => {});
+  useEffect(() => {
+    startDue.current = () => {
+      if (canStart) start();
+      else inputs.update({ failure: "The session could not start yet. Press Send again." });
+    };
+  });
+  useEffect(() => {
+    if (due) startDue.current();
+  }, [due]);
+  const send = () => {
+    if (!canStart || agent === null) return;
+    if (dictation && !micBusy(dictation)) inputs.update({ dictation: undefined });
+    finishBeforeSend(inputs, agent, () => setDue((times) => times + 1));
   };
 
   return (
@@ -300,9 +326,9 @@ export function NewSessionView() {
               }
               inputs.update({ failure: null });
             }}
-            onSend={() => send()}
+            onSend={send}
             placeholder="Describe a task or ask a question"
-            readOnly={starting || (!!source.forMachine && !target) || !!activeRecording(inputs)}
+            readOnly={starting || (!!source.forMachine && !target) || dictating || sending}
             offline={offline}
             action={
               <>
@@ -350,10 +376,19 @@ export function NewSessionView() {
                     disabled={!live || starting}
                   />
                 )}
-                <SendButton
-                  onClick={() => send()}
-                  disabled={!canStart}
-                  reason={reason ?? (sendable ? undefined : "Write a message")}
+                <EndButton
+                  action={{
+                    kind: "send",
+                    disabled: !canStart,
+                    ...(!sending && reason && { reason }),
+                    ...(!reason && !sendable && !speaking && { reason: "Write a message" }),
+                    ...(speaking && { hint: sendHints[dictating ? "words" : "recording"] }),
+                    ...(sending && { working: sendWaits[dictating ? "words" : "recording"] }),
+                  }}
+                  onPress={() => {
+                    field.current?.focus();
+                    send();
+                  }}
                 />
               </>
             }
@@ -361,7 +396,7 @@ export function NewSessionView() {
           <div role="status" className="px-3 pt-2 text-small text-muted empty:hidden">
             {starting ? (creating ? "Creating the worktree…" : "Starting the session") : null}
             {retry && (
-              <Button disabled={!canStart} onClick={() => send(retry.request)}>
+              <Button disabled={!canStart || speaking} onClick={() => start(retry.request)}>
                 Start without fetching
               </Button>
             )}
@@ -477,10 +512,10 @@ function NewDictation({
       rank: "page",
       start: () => {
         if (!ready(source.getConnection())) return;
+        field.current?.focus();
         if (readSavedSetting("dictation.sendRecordings") && hearing.current)
           return recordClip(draft, voice, source, newSessionKey);
         if (!field.current) return;
-        field.current.focus();
         dictate(draft, speech(), voice, source, newSessionKey, field.current, { project, agent });
       },
       listening: () => {
@@ -500,6 +535,7 @@ function NewDictation({
     <DictationControls
       bar={draft.read().dictation}
       records={recordsAsIs}
+      sendShowsWork
       disabled={disabled}
       onPress={toggleDictation}
     />

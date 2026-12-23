@@ -5,7 +5,7 @@ import { localMachine } from "../desktop/server";
 import { unavailableLines } from "../dictation/display";
 import { finishOngoing, useUnheard } from "../dictation";
 import { useSpeechTarget, type SpeechEngine, type SpeechTarget } from "../dictation/place";
-import { useDictationSource, type DictationSource } from "../dictation/source";
+import { useDictation, useDictationSource, type DictationSource } from "../dictation/source";
 import { useReadAloud, useVoice, type VoiceRequest } from "../read-aloud";
 import { agentRunning, openedSession } from "../sessions/current";
 import {
@@ -70,7 +70,10 @@ const endedState: ConversationState = {
   note: null,
 };
 
-const unfocused = () => !document.activeElement || document.activeElement === document.body;
+const unfocused = () => {
+  const focused = document.activeElement;
+  return !focused || focused === document.body || focused.matches("[data-end-button]");
+};
 
 /** The session with a voice conversation on now, if any, for code outside React. */
 export const conversationSession = () => active;
@@ -122,13 +125,18 @@ const voiceNeedsModel = (message: string) =>
     ? "A voice conversation needs a dictation model on this connection."
     : message;
 
-/** Starts a voice conversation in the session, or leads to what is missing. Null when this app has no voice. */
+/**
+  Starts a voice conversation in the session, or leads to what is missing. Null when this app has no
+  voice, or the server is too old for it.
+*/
 export function useStartConversation(session: Session): (() => void) | null {
   const source = useSource();
   const speech = useSpeechTarget(source.machineId ?? localMachine);
   const tools = useReadAloud();
   const voice = useVoice(source.machineId ?? localMachine);
-  if (!tools) return null;
+  const own = useDictation();
+  const tooOld = own.status === "unavailable" && own.reason === "no-dictation" && !speech().ok;
+  if (!tools || tooOld) return null;
   return () => {
     const dictation = dictationReady(speech());
     if (!dictation.ok)

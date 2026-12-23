@@ -178,7 +178,119 @@ test("every shortcut mode starts and stops as set, a hold survives a machine ren
   await enter();
   await tick();
   expect(send).not.toHaveBeenCalled();
-  idle();
+  expect(bar().textContent).toContain("Nothing was understood, so nothing was sent.");
+});
+
+describe("Send while the microphone is on", () => {
+  test("Send stands in an empty box that listens, takes the place of the voice button, and sends the words without another press", async () => {
+    const { tick, send, finish } = await setup();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    button("Voice conversation");
+    await click("Dictate");
+    expect(screen.queryByRole("button", { name: "Voice conversation" })).toBeNull();
+    expect(button("Send").getAttribute("aria-description")).toContain("as soon as");
+    await click("Send");
+    expect(finish).toHaveBeenCalledOnce();
+    expect(button("Finishing dictation…").getAttribute("aria-busy")).toBe("true");
+    expect(document.querySelector("[data-finishing]")).toBeNull();
+    expect(announced()).toContain("then sends the message");
+    expect(send).not.toHaveBeenCalled();
+    await tick();
+    expect(send).toHaveBeenCalledExactlyOnceWith("a", "Hello", "start");
+  });
+
+  test("Cancel takes a Send back while the last words are written", async () => {
+    const { tick, send } = await setup();
+    await click("Dictate");
+    await click("Send");
+    await click("Cancel dictation");
+    await tick();
+    expect(send).not.toHaveBeenCalled();
+    button("Voice conversation");
+    idle();
+  });
+
+  test("words that were there stay, and nothing goes, when nothing is understood", async () => {
+    const { tick, send } = await setup([]);
+    change("Typed");
+    await click("Dictate");
+    await click("Send");
+    await tick();
+    expect(send).not.toHaveBeenCalled();
+    expect(field().value).toBe("Typed");
+    expect(bar().textContent).toContain("Nothing was understood, so nothing was sent.");
+    await click("Send");
+    expect(send).toHaveBeenCalledExactlyOnceWith("a", "Typed", "start");
+    idle();
+  });
+
+  test("a failure keeps the words so far and says that nothing was sent", async () => {
+    const { tick, send, dictation } = await setup();
+    await click("Dictate");
+    await tick();
+    await click("Send");
+    act(() =>
+      dictation.emit({
+        name: "dictation.ended",
+        data: { dictation: "sample-1", reason: "failed", message: "The model stopped" },
+      }),
+    );
+    expect(send).not.toHaveBeenCalled();
+    expect(field().value).toBe("Hello");
+    expect(bar().textContent).toContain("The model stopped. Nothing was sent.");
+  });
+
+  test("Stop and Send stand side by side while the agent works", async () => {
+    const { source, tick, send } = await setup();
+    act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+    button("Stop");
+    await click("Dictate");
+    button("Stop");
+    await click("Send now");
+    await tick();
+    expect(send).toHaveBeenCalledExactlyOnceWith("a", "Hello", "steer");
+  });
+
+  test("a server without dictation keeps Send, which waits for a message", async () => {
+    const { dictation } = await setup();
+    act(() => dictation.setUnavailable("no-dictation"));
+    expect(screen.queryByRole("button", { name: "Voice conversation" })).toBeNull();
+    expect(button("Send").getAttribute("aria-description")).toBe("Write a message");
+  });
+
+  test("on the new session page, Send starts the session with the words", async () => {
+    const workspace = createWorkspace({});
+    const { user } = renderApp({ workspace });
+    await machinesConnected(workspace.source, 2);
+    act(() => showView({ kind: "usage" }));
+    const ticks = new Set<() => void>();
+    workspace.tools.get("local")!.dictation = createMockDictationSource({
+      pieces: ["Fix the build"],
+      ticker: (tick) => {
+        ticks.add(tick);
+        return () => ticks.delete(tick);
+      },
+      microphone: {
+        start: async () => async () => {},
+        inputs: async () => [],
+        watchInputs: () => () => {},
+      },
+    });
+    act(() => showView({ kind: "new" }));
+    const local = workspace.source.forMachine!("local");
+    const started = vi.spyOn(local, "startSession");
+    await user.click(await screen.findByRole("button", { name: "Dictate" }));
+    await waitFor(() => hearing());
+    await waitFor(() => expect(button("Send").disabled).toBe(false));
+    await click("Send");
+    button("Finishing dictation…");
+    expect(started).not.toHaveBeenCalled();
+    await act(async () => {
+      for (const run of ticks) run();
+    });
+    await waitFor(() => expect(started).toHaveBeenCalledOnce());
+    expect(started.mock.calls[0]![0]).toMatchObject({ text: "Fix the build" });
+  });
 });
 
 test("the button toggles and each pause replaces the saved selection then advances the caret", async () => {
@@ -1189,6 +1301,45 @@ describe("sending a recording as it is", () => {
     });
     expect(play).toHaveBeenCalledOnce();
     expect(within(sent).getByRole("button", { name: "Pause the recording, 0:01" })).toBeTruthy();
+  });
+
+  test("Send ends the recording, waits for the upload and sends it; Cancel meanwhile takes it back", async () => {
+    writeSavedSetting("dictation.sendRecordings", true);
+    const { source, send, upload, chunk } = await setupRecording("sample-ear");
+    const never = deferred<Awaited<ReturnType<typeof source.uploadRecording>>>();
+    upload.mockReturnValueOnce(never.promise);
+    await click("Record");
+    await act(async () => chunk());
+    await click("Send");
+    button("Sending the recording…");
+    expect(field().readOnly).toBe(true);
+    await click("Cancel recording");
+    expect(screen.queryByRole("group", { name: /^Recording\.wav/ })).toBeNull();
+    button("Voice conversation");
+
+    await click("Record");
+    await act(async () => chunk());
+    expect(send).not.toHaveBeenCalled();
+    await click("Send");
+    await waitFor(() =>
+      expect(send).toHaveBeenCalledExactlyOnceWith("a", "", "start", [expect.any(String)]),
+    );
+    expect(field().readOnly).toBe(false);
+  });
+
+  test("a recording that is not uploaded, or that has no sound, is not sent and says so", async () => {
+    writeSavedSetting("dictation.sendRecordings", true);
+    const { send, upload, chunk } = await setupRecording("sample-ear");
+    await click("Record");
+    await click("Send");
+    expect(bar().textContent).toContain("Nothing was recorded, so nothing was sent.");
+    upload.mockResolvedValueOnce(failed("No space left"));
+    await click("Record");
+    await act(async () => chunk());
+    await click("Send");
+    expect(bar().textContent).toContain("The recording was not uploaded, so nothing was sent.");
+    expect(chip().getAttribute("aria-label")).toMatch(/failed$/);
+    expect(send).not.toHaveBeenCalled();
   });
 
   test("with the setting off, or a model that cannot hear, the microphone dictates as before", async () => {
