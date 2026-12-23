@@ -518,6 +518,7 @@ class SessionExamplesTest {
                 subscribeTimeline(
                     session(),
                     p["cursor"]?.jsonObject?.let { Cursor(it.str("epoch"), it.num("seq")) },
+                    whole = p["whole"]?.jsonPrimitive?.boolean ?: false,
                 )
             "timeline.fetch" -> fetchTimeline(session(), p["before"]?.jsonPrimitive?.long)
             "timeline.unsubscribe" -> unsubscribeTimeline(session())
