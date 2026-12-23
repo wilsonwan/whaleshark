@@ -1,8 +1,7 @@
 import { inSentence } from "../machines/name";
 import { maxMcpServers, methods, type McpDefinition } from "@whaleshark/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
-import { useSource, useSourceState, type SessionSource } from "../sessions";
-import { ready } from "../sessions/merged-source";
+import { ready, useSource, useSourceState, type SessionSource } from "../sessions";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { Dialog } from "../ui/Dialog";

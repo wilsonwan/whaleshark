@@ -160,6 +160,12 @@ export interface Replay {
   transcribed: () => void;
 }
 
+/** Where dictated text goes, at its selection. */
+export type SpokenField = Pick<
+  HTMLTextAreaElement,
+  "selectionStart" | "selectionEnd" | "scrollTop"
+>;
+
 /**
  * Dictates into the draft of the session `id`, whose own connection's dictation is `home`, where
  * `target` says.
@@ -170,7 +176,7 @@ export function dictate(
   home: DictationSource,
   sessions: SessionSource,
   id: string,
-  field: HTMLTextAreaElement,
+  field: SpokenField,
   newSession?: { project: string | null; agent: string | null },
   replay?: Replay,
 ) {

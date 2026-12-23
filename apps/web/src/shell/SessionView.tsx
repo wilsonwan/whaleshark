@@ -2,15 +2,13 @@ import { ConversationSchedules, StartedBySchedule } from "../schedules/Links";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { WorktreeNotice } from "../worktrees/SessionWorktree";
 import { CopyNotice } from "../worktrees/CopyNotice";
-import { Composer } from "../composer/Composer";
+import { Composer, composerColumn } from "../composer";
 import { useReadAloud, PlayerBar } from "../read-aloud";
 import { useConversationSession } from "../conversation";
-import { composerColumn } from "../composer/MessageField";
 import { AgentLine } from "../agent-line/AgentLine";
 import { useListAgentsWhenShown } from "../new-session/agents";
 import { visitedProject } from "../new-session/memory";
-import { ApprovalsPanel } from "../requests/ApprovalsPanel";
-import { arrivalWords } from "../requests/model";
+import { arrivalWords } from "../requests";
 import {
   useSource,
   type SessionSource,
@@ -96,11 +94,6 @@ function Conversation({ session }: { session: Session }) {
       <Origin key={`origin-${session.id}`} session={session} />
       <Timeline key={session.id} session={session} handle={timeline} />
       <div className="flex shrink-0 flex-col overflow-hidden [scrollbar-gutter:stable_both-edges]">
-        {session.state === "needs-you" ? (
-          <div data-column className={`${composerColumn} flex max-h-[50cqh] min-h-0 flex-col pb-2`}>
-            <ApprovalsPanel session={session} request={session.request} />
-          </div>
-        ) : null}
         <div data-column className={`${composerColumn} flex flex-col pb-2`}>
           <Fragment key={session.id}>
             <SubagentsSummary session={session} />

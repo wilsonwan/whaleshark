@@ -312,7 +312,7 @@ describe("drafts", () => {
     await user.type(field(), "b");
     source.write("b", openItem(requestOf("approval", "b-r")));
     act(() => source.put({ sessions: [needing("b")] }));
-    expect(await screen.findByRole("region", { name: "Run a command" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "Run this command?" })).toBeTruthy();
     expect(field().value).toBe("Bb");
     expect(document.activeElement).toBe(field());
     act(() => source.remove({ projects: ["p2"], sessions: ["a"] }));

@@ -15,10 +15,10 @@ import { useDraft } from "../composer/drafts";
 import { PathText } from "../git/PathText";
 import { hasHiddenCharacters } from "../git/paths";
 import { showView } from "../history/history";
-import { ready as connected } from "../sessions/merged-source";
 import { chooseTarget } from "../new-session/start";
 import { memoryFor, newSessionKey, remember, useMemory } from "../new-session/memory";
 import {
+  ready as connected,
   checkClone,
   unknownClone,
   type Clone,

@@ -1,9 +1,9 @@
 import { QuoteContext, selectedMessage } from "../composer/quote";
 import { ReadingSession, ReadingFollower } from "../read-aloud";
 import { useModelList } from "../new-session/models";
-import { composerOf } from "../composer/focus";
+import { composerOf } from "../composer";
 import { sessionDraft } from "../composer/drafts";
-import { readerRows, turnNames } from "./reader";
+import { readerRows, turnNames, withRequest } from "./reader";
 import { ReaderControls, useReader } from "./ReaderControls";
 import { Jobs } from "./Jobs";
 import { FileActivity, EditCards } from "./EditCards";
@@ -24,17 +24,20 @@ import {
   type Ref,
 } from "react";
 import { flushSync } from "react-dom";
+import { RequestCard } from "../requests";
 import { useConnection, useSource, type Session } from "../sessions";
 import { SubagentStopContext } from "./SubagentLine";
 import { distanceFromEnd, nextFollowing, type FollowInput } from "./follow";
 import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
 import { TimelineEntry, WorkingIndicator } from "./Items";
 import { MessageList } from "./MessageList";
+import { RequestButton } from "./RequestButton";
 import { useFeed, useSubagentStop } from "./use-feed";
 
 const intentWindow = 250;
 const targetShownMs = 2000;
 const targetMargin = 48;
+const requestMargin = 16;
 
 function useToday() {
   const today = new Date().setHours(0, 0, 0, 0);
@@ -55,6 +58,19 @@ function useToday() {
 const pointerOnVisual = (scroller: HTMLElement) => scroller.querySelector("webview:hover") !== null;
 
 const bodyOf = (entry: HTMLElement) => entry.querySelector<HTMLElement>("[data-body]") ?? entry;
+
+const writingIn = (target: EventTarget | null) =>
+  target instanceof Element && target.closest("input, textarea, [role=radio]") !== null;
+
+/** Which way the request is when it is not in view, whole or as much of it as fits. */
+function wayToRequest(scroller: HTMLElement): "up" | "down" | null {
+  const card = scroller.querySelector("[data-request-card]")?.getBoundingClientRect();
+  if (!card) return null;
+  const view = scroller.getBoundingClientRect();
+  const shown = Math.min(card.bottom, view.bottom) - Math.max(card.top, view.top);
+  if (shown >= Math.min(card.height, view.height) - 1) return null;
+  return card.top < view.top ? "up" : "down";
+}
 
 const awayKeys = new Set(["ArrowUp", "PageUp", "Home"]);
 const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
@@ -101,12 +117,17 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
   const active = session.state === "working" || session.state === "needs-you";
   const { list: models } = useModelList(source, session.agent, false);
   const names = useMemo(() => turnNames(models), [models]);
+  const request = session.state === "needs-you" ? session.request : null;
+  const requestSeq = request?.seq;
   const rows = useMemo(
-    () => readerRows(items, reader.mode, active, names),
-    [items, reader.mode, active, names],
+    () => withRequest(readerRows(items, reader.mode, active, names), requestSeq),
+    [items, reader.mode, active, names, requestSeq],
   );
+  const asking = rows.find((row) => row.kind === "request")?.item;
+  const known =
+    asking?.kind === "request" && asking.request === request?.id ? asking.details : undefined;
   const working = session.state === "working" || session.hold !== null;
-  const empty = loaded && items.length === 0 && !view.loadingOlder;
+  const empty = loaded && rows.length === 0 && !view.loadingOlder;
 
   const scroller = useRef<HTMLElement>(null);
   const reading = useMemo(
@@ -132,7 +153,9 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
   const [followingShown, setFollowingShown] = useState(true);
   const [endInView, setEndInView] = useState(true);
   const endShown = useRef(true);
-  const noteEnd = useCallback((element: HTMLElement) => {
+  const [requestWay, setRequestWay] = useState<"up" | "down" | null>(null);
+  const noteView = useCallback((element: HTMLElement) => {
+    setRequestWay(wayToRequest(element));
     const inView = distanceFromEnd(element) < 1;
     if (inView === endShown.current) return;
     endShown.current = inView;
@@ -221,10 +244,10 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
       restoreAnchor(element);
     }
     lastTop.current = element.scrollTop;
-    noteEnd(element);
+    noteView(element);
     recordAnchor();
     loadIfNearTop();
-  }, [recordAnchor, restoreAnchor, loadIfNearTop, noteEnd]);
+  }, [recordAnchor, restoreAnchor, loadIfNearTop, noteView]);
 
   const keepInPlace = useCallback(
     (change: () => void) => {
@@ -241,10 +264,10 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
         else element.scrollTop = element.scrollHeight;
       }
       lastTop.current = element.scrollTop;
-      noteEnd(element);
+      noteView(element);
       recordAnchor();
     },
-    [recordAnchor, restoreAnchor, follow, noteEnd],
+    [recordAnchor, restoreAnchor, follow, noteView],
   );
 
   useLayoutEffect(() => {
@@ -255,7 +278,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     if (view.reloads > 0) follow({ kind: "jump" });
   }, [view.reloads, follow]);
 
-  useLayoutEffect(settle, [settle, items, view.loadingOlder, working, loaded]);
+  useLayoutEffect(settle, [settle, rows, view.loadingOlder, working, loaded]);
 
   useEffect(() => {
     const element = scroller.current;
@@ -279,7 +302,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
       if (event.deltaY < 0) away();
     };
     const onKey = (event: KeyboardEvent) => {
-      if (!scrollKeys.has(event.key)) return;
+      if (!scrollKeys.has(event.key) || writingIn(event.target)) return;
       intend();
       if (awayKeys.has(event.key) || (event.key === " " && event.shiftKey)) away();
     };
@@ -325,7 +348,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
         });
       }
       lastTop.current = top;
-      noteEnd(element);
+      noteView(element);
       recordAnchor();
       loadIfNearTop();
     };
@@ -345,7 +368,7 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
       window.removeEventListener("pointerup", onPointerUp);
       element.removeEventListener("scroll", onScroll);
     };
-  }, [follow, recordAnchor, loadIfNearTop, noteEnd]);
+  }, [follow, recordAnchor, loadIfNearTop, noteView]);
 
   const [target, setTarget] = useState<number | null>(null);
   useEffect(() => {
@@ -353,18 +376,36 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
     const timer = setTimeout(() => setTarget(null), targetShownMs);
     return () => clearTimeout(timer);
   }, [target]);
-  const goTo = (seq: number) => {
+  const scrollTo = (seq: number, margin: number) => {
     const element = scroller.current;
     const entry = content.current?.querySelector<HTMLElement>(`:scope > [data-seq="${seq}"]`);
     if (!element || !entry) return;
     follow({ kind: "user-away" });
     element.scrollTop +=
-      entry.getBoundingClientRect().top - element.getBoundingClientRect().top - targetMargin;
+      entry.getBoundingClientRect().top - element.getBoundingClientRect().top - margin;
     if (distanceFromEnd(element) === 0) follow({ kind: "jump" });
     lastTop.current = element.scrollTop;
+    noteView(element);
     recordAnchor();
+  };
+  const goTo = (seq: number) => {
+    scrollTo(seq, targetMargin);
     setTarget(seq);
   };
+  const showRequest = () => {
+    if (requestSeq === undefined) return;
+    scrollTo(requestSeq, requestMargin);
+    content.current
+      ?.querySelector<HTMLElement>("[data-request-card]")
+      ?.focus({ preventScroll: true });
+  };
+  const opened = useRef(false);
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!loaded || opened.current || !element) return;
+    opened.current = true;
+    if (requestSeq !== undefined && wayToRequest(element)) scrollTo(requestSeq, requestMargin);
+  });
 
   const jumpToLatest = () => {
     const element = scroller.current;
@@ -477,6 +518,22 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
                       <ReadingSession.Provider value={reading}>
                         <SubagentStopContext.Provider value={stop}>
                           {rows.map((row) => {
+                            if (row.kind === "request")
+                              return (
+                                request && (
+                                  <div
+                                    key={`request:${request.id}:${row.seq}`}
+                                    data-seq={row.seq}
+                                    className="min-w-0"
+                                  >
+                                    <RequestCard
+                                      session={session}
+                                      request={request}
+                                      known={known}
+                                    />
+                                  </div>
+                                )
+                              );
                             if (row.kind === "changes")
                               return (
                                 <EditCards key={"changes:" + row.edits[0]!.id} edits={row.edits} />
@@ -537,6 +594,9 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
           </div>
         )}
       </section>
+      {request && requestWay ? (
+        <RequestButton session={session} details={known} way={requestWay} onClick={showRequest} />
+      ) : null}
       <ReadingFollower scroller={scroller} session={session.id} leaveEnd={leaveEnd} />
       <div aria-live="polite" className="sr-only">
         {said.map((entry) => (

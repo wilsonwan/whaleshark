@@ -237,10 +237,10 @@ test("reports, held follow-ups and recovery notices are displayed without answer
   await waitFor(() =>
     expect(screen.getByRole("list", { name: "Queued messages" }).textContent).toContain(queued),
   );
-  expect(screen.queryByRole("region", { name: "Secret requested" })).toBeNull();
+  expect(screen.queryByRole("region", { name: /^Give .* a secret\?$/ })).toBeNull();
   await user.click(button("Show subagents of Session a"));
   await user.click(row("b"));
-  expect(await screen.findByRole("region", { name: "Secret requested" })).toBeTruthy();
+  expect(await screen.findByRole("region", { name: /^Give .* a secret\?$/ })).toBeTruthy();
   expect(answer).not.toHaveBeenCalled();
   expect(source.send).not.toHaveBeenCalled();
 });
@@ -313,7 +313,7 @@ describe("stopping background work", () => {
       name: /Needs you: Secret, working in the background: Next step/,
     });
     expect(within(waiting).getByTitle("Needs you: Secret")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Secret requested" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: /^Give .* a secret\?$/ })).toBeTruthy();
     expect(
       document.querySelector('[data-view="session"] > [aria-live="polite"]')?.textContent,
     ).toContain("Secret requested");

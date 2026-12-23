@@ -1,13 +1,19 @@
-import { placeNative } from "../shell/place-native";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi, onTestFinished } from "vite-plus/test";
 import type { FileChange } from "../diff";
-import { currentView, getHistory, goBack, showView } from "../history/history";
-import { toggleSidebar } from "../layout/layout";
-import { createMockSource, type MockOptions } from "../sessions/mock";
 import type { Session, Outcome } from "../sessions";
 import { errorCode } from "@whaleshark/protocol";
-import { renderApp } from "../test/app";
+import {
+  createMockDictationSource,
+  createMockSource,
+  currentView,
+  getHistory,
+  goBack,
+  type MockOptions,
+  renderApp,
+  showView,
+  toggleSidebar,
+} from "../test/app";
 import { approvalRequest, questionRequest, secretRequest, trustRequest } from "../test/requests";
 import { minute, needing, openItem, project, session, T0 } from "../test/sessions";
 import { approvalChoices, requestClosedText, type Request } from "./model";
@@ -49,12 +55,12 @@ async function open(id = "a") {
   await waitFor(() => expect(loading()).toBeNull());
 }
 
-const panel = (name: string) => screen.getByRole("region", { name });
-const queryPanel = () =>
-  document.querySelector<HTMLElement>("section[aria-labelledby]:has(h2)") ?? null;
+const card = (name: string) => screen.getByRole("region", { name });
+const queryCard = () => document.querySelector<HTMLElement>("[data-request-card]");
 const buttonNames = (element: HTMLElement) =>
   within(element)
     .getAllByRole("button")
+    .filter((button) => !button.closest("h2") && button.textContent)
     .map((button) => button.textContent);
 
 function holdAnswers(source: ReturnType<typeof start>["source"]) {
@@ -75,70 +81,59 @@ function holdAnswers(source: ReturnType<typeof start>["source"]) {
   };
 }
 
-describe("the panel", () => {
-  test("shows only while the session needs you, between the timeline and the composer", async () => {
+describe("the card", () => {
+  test("shows only while the session needs you, in the conversation where the agent asked, and leaves the focus alone", async () => {
     const { source } = start([session("a", { state: "working" })]);
     await open();
-    expect(queryPanel()).toBeNull();
+    expect(queryCard()).toBeNull();
     const composer = screen.getByRole("textbox", { name: "Message" });
     composer.focus();
     ask(source, asking(approvalRequest()));
-    const region = await screen.findByRole("region", { name: "Run a command" });
+    const region = await screen.findByRole("region", { name: "Run this command?" });
     expect(document.activeElement).toBe(composer);
-    const view = document.querySelector('[data-view="session"]')!;
-    const order = [
-      screen.getByRole("region", { name: "Conversation" }),
-      region,
-      screen.getByRole("textbox", { name: "Message" }),
-    ];
-    for (const [index, element] of order.slice(1).entries()) {
-      expect(
-        order[index]!.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
-    }
-    expect(view.contains(region)).toBe(true);
+    expect(screen.getByRole("region", { name: "Conversation" }).contains(region)).toBe(true);
     act(() => source.put({ sessions: [session("a", { state: "working" })] }));
-    expect(queryPanel()).toBeNull();
+    expect(queryCard()).toBeNull();
   });
 });
 
 describe("an approval", () => {
-  test("shows the command after the title and before a long reason, with all three scrolling apart from choices", async () => {
-    const title = "Run " + "command".repeat(300);
+  test("asks in its own words, shows what the agent called it, the command and a long reason in that order, and scrolls them apart from the choices", async () => {
+    const title = "Send input to a terminal";
     const reason = "Build " + "output".repeat(1_000);
     start([asking(approvalRequest("r1", { title, reason }))]);
     await open();
-    const region = panel(title);
-    const details = within(region.querySelector<HTMLElement>("[data-panel-body]")!);
-    expect(details.getByText("Approval").classList.contains("sr-only")).toBe(false);
-    const heading = details.getByRole("heading", { name: title });
-    const command = details.getByText("pnpm test");
-    const explanation = details.getByText(reason);
-    expect(
-      heading.compareDocumentPosition(command) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      command.compareDocumentPosition(explanation) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(details.queryByRole("button", { name: "Approve once" })).toBeNull();
+    const region = card("Run this command?");
+    const body = within(region.querySelector<HTMLElement>("[data-card-body]")!);
+    const parts = [
+      within(region).getByRole("heading", { name: "Run this command?" }),
+      body.getByText(title),
+      body.getByText("pnpm test"),
+      body.getByText(reason),
+    ];
+    for (const [index, part] of parts.slice(1).entries())
+      expect(
+        parts[index]!.compareDocumentPosition(part) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    expect(body.queryByRole("button")).toBeNull();
     expect(within(region).getByRole("button", { name: "Approve once" })).toBeTruthy();
   });
 
-  test("shows its command in full, and a button per choice in order, the first that allows primary, each sending its own choice", async () => {
+  test("shows its command in full, and a button per choice with the careful ones first and the first that allows last and primary, each sending its own choice", async () => {
     const command = `${"x".repeat(10_000)}\nsecond line`;
     const choices = approvalChoices([
-      { id: "no", label: "Deny", allows: false },
       { id: "yes", label: "Approve once", allows: true },
       { id: "always", label: "Approve for session", allows: true },
+      { id: "no", label: "Deny", allows: false },
     ]);
     const { user, source } = start([
       asking(approvalRequest("r1", { subject: { kind: "command", command }, choices })),
     ]);
     const answer = vi.spyOn(source, "answer");
     await open();
-    const region = panel("Run a command");
+    const region = card("Run this command?");
     expect(region.querySelector("pre")?.textContent).toBe(command);
-    expect(buttonNames(region)).toEqual(["Deny", "Approve once", "Approve for session"]);
+    expect(buttonNames(region)).toEqual(["Deny", "Approve for session", "Approve once"]);
     const approve = within(region).getByRole("button", { name: "Approve once" });
     expect(approve.className).toContain("bg-accent");
     expect(within(region).getByRole("button", { name: "Deny" }).className).not.toContain(
@@ -171,13 +166,13 @@ describe("an approval", () => {
       asking(approvalRequest("r1", { title: "Edit 2 files", subject: { kind: "edit", changes } })),
     ]);
     await open();
-    const region = panel("Edit 2 files");
+    const region = card("Edit these 2 files?");
     const first = within(region).getByRole("region", { name: "Diff of a.ts" });
     expect(first.querySelectorAll("[data-line]")).toHaveLength(30);
     const second = within(region).getByRole("region", { name: "Diff of b.ts" });
     expect(second.querySelectorAll("[data-line]")).toHaveLength(40);
     expect(within(region).queryByText(/lines not shown/)).toBeNull();
-    expect(buttonNames(region).slice(-3)).toEqual(["Approve once", "Approve for session", "Deny"]);
+    expect(buttonNames(region).slice(-3)).toEqual(["Deny", "Approve for session", "Approve once"]);
   });
 
   test("keeps the reason before another tool's name and input", async () => {
@@ -191,7 +186,7 @@ describe("an approval", () => {
       ),
     ]);
     await open();
-    const region = panel("Use a tool");
+    const region = card("Use this tool?");
     const reason = within(region).getByText("Check the page");
     const tool = within(region).getByText("browser_navigate");
     expect(reason.compareDocumentPosition(tool) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -201,7 +196,7 @@ describe("an approval", () => {
 
 describe("hidden characters", () => {
   const marked = () =>
-    [...queryPanel()!.querySelectorAll<HTMLElement>("[data-hidden-character]")].map(
+    [...queryCard()!.querySelectorAll<HTMLElement>("[data-hidden-character]")].map(
       (mark) => mark.dataset.hiddenCharacter,
     );
   const name = (code: number) => `U+${code.toString(16).toUpperCase().padStart(4, "0")}`;
@@ -220,12 +215,12 @@ describe("hidden characters", () => {
       const answer = vi.spyOn(trust.source, "answer");
       await open();
       expect(marked()).toEqual([name(code), "U+200B"]);
-      const trustRegion = panel("Trust this folder?");
+      const trustRegion = card("Trust this folder?");
       expect(trustRegion.querySelector("p.font-code")!.textContent).toBe(folder);
       expect(
         within(trustRegion).getByText("Its scripts run only in a trusted folder."),
       ).toBeTruthy();
-      expect(buttonNames(trustRegion)).toEqual(["Trust", "Don't trust"]);
+      expect(buttonNames(trustRegion)).toEqual(["Don't trust", "Trust"]);
       const trustButton = within(trustRegion).getByRole("button", { name: "Trust" });
       expect(trustButton.className).toContain("bg-accent");
       await trust.user.click(trustButton);
@@ -234,7 +229,7 @@ describe("hidden characters", () => {
       const what = `**key**${hidden}`;
       start([asking({ ...secretRequest(), what, why: "Why\u200b" })]);
       await open();
-      const region = panel("Secret requested");
+      const region = card("Give Sample agent a secret?");
       expect(within(region).getByLabelText(what)).toBeTruthy();
       expect(marked()).toEqual([name(code), "U+200B"]);
       expect(region.querySelector("strong")).toBeNull();
@@ -247,7 +242,7 @@ describe("a question", () => {
     const { user, source } = start([asking(questionRequest())]);
     const answer = vi.spyOn(source, "answer");
     await open();
-    const region = panel("The agent has questions");
+    const region = card("Sample agent has 2 questions");
     expect(within(region).getByText("Scope")).toBeTruthy();
     const radios = within(region).getByRole("radiogroup", { name: "Which part first?" });
     expect(within(radios).getAllByRole("radio")).toHaveLength(2);
@@ -255,17 +250,17 @@ describe("a question", () => {
     const checks = within(region).getByRole("group", { name: "Which checks?" });
     expect(within(checks).getAllByRole("checkbox")).toHaveLength(2);
     expect(within(region).getAllByRole("textbox", { name: "Your answer" })).toHaveLength(1);
-    expect(buttonNames(region)).toEqual(["Send answer", "Dismiss"]);
+    expect(buttonNames(region)).toEqual(["Dismiss", "Send answers"]);
     await user.click(within(region).getByRole("button", { name: "Dismiss" }));
     expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "question", answers: null });
   });
 
-  test("Send answer is enabled only when every question is answered, and sends the answers", async () => {
+  test("Send answers is enabled only when every question is answered, and sends the answers", async () => {
     const { user, source } = start([asking(questionRequest())]);
     const answer = vi.spyOn(source, "answer");
     await open();
-    const region = panel("The agent has questions");
-    const send = within(region).getByRole("button", { name: "Send answer" });
+    const region = card("Sample agent has 2 questions");
+    const send = within(region).getByRole("button", { name: "Send answers" });
     expect(send.getAttribute("aria-disabled") ?? String(send.hasAttribute("disabled"))).toBe(
       "true",
     );
@@ -288,7 +283,8 @@ describe("a question", () => {
 
 describe("a secret", () => {
   const field = () => screen.getByLabelText<HTMLInputElement>("API key for staging");
-  const button = (name: string) => within(panel("Secret requested")).getByRole("button", { name });
+  const button = (name: string) =>
+    within(card("Give Sample agent a secret?")).getByRole("button", { name });
   const editValue = (value: string) => fireEvent.change(field(), { target: { value } });
   const disabled = () => button("Provide").getAttribute("aria-disabled") === "true";
   const feedback = () => document.getElementById(field().getAttribute("aria-describedby")!)!;
@@ -396,7 +392,7 @@ describe("a secret", () => {
     const { user, source } = start([asking(secretRequest())]);
     const answer = vi.spyOn(source, "answer");
     await open();
-    const region = panel("Secret requested");
+    const region = card("Give Sample agent a secret?");
     expect(within(region).queryByText("Secret")).toBeNull();
     expect(within(region).getByText("To read health checks.")).toBeTruthy();
     const input = within(region).getByLabelText<HTMLInputElement>("API key for staging");
@@ -418,7 +414,7 @@ describe("a secret", () => {
     for (const element of document.querySelectorAll("input, textarea")) {
       expect((element as HTMLInputElement).value).not.toContain("hunter2");
     }
-    await waitFor(() => expect(queryPanel()).toBeNull());
+    await waitFor(() => expect(queryCard()).toBeNull());
     expect(document.body.innerHTML).not.toContain("hunter2");
     expect(JSON.stringify((await source.fetchTimeline("a")).items)).not.toContain("hunter2");
   });
@@ -429,24 +425,24 @@ describe("answering", () => {
     const { user, source } = start([asking(approvalRequest()), asking(trustRequest(), "b")]);
     const { spy, release } = holdAnswers(source);
     await open();
-    const deny = () => within(panel("Run a command")).getByRole("button", { name: "Deny" });
+    const deny = () => within(card("Run this command?")).getByRole("button", { name: "Deny" });
     await user.click(deny());
     await user.click(screen.getByRole("button", { name: "Next request" }));
-    expect(panel("Trust this folder?")).toBeTruthy();
+    expect(card("Trust this folder?")).toBeTruthy();
     act(goBack);
-    await screen.findByRole("region", { name: "Run a command" });
+    await screen.findByRole("region", { name: "Run this command?" });
     expect(deny().getAttribute("aria-busy")).toBe("true");
     await user.click(deny());
     expect(spy).toHaveBeenCalledTimes(1);
     await release();
-    expect(queryPanel()).toBeNull();
+    expect(queryCard()).toBeNull();
   });
 
   test("Deny sends a refusal, every button is busy and in the tab order while it is on its way, the clicked one shows a pending clock, and focus then moves to the composer", async () => {
     const { user, source } = start([asking(approvalRequest())]);
     const { spy, release } = holdAnswers(source);
     await open();
-    const region = panel("Run a command");
+    const region = card("Run this command?");
     await user.click(within(region).getByRole("button", { name: "Deny" }));
     expect(spy).toHaveBeenCalledWith("a", "r1", { kind: "approval", choice: "deny" });
     const choices = ["Approve once", "Approve for session", "Deny"].map((name) =>
@@ -459,9 +455,9 @@ describe("answering", () => {
     }
     expect(choices[2]!.querySelector("[data-pending]")).not.toBeNull();
     expect(choices[0]!.querySelector("[data-pending]")).toBeNull();
-    expect(queryPanel()).not.toBeNull();
+    expect(queryCard()).not.toBeNull();
     await release();
-    expect(queryPanel()).toBeNull();
+    expect(queryCard()).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message" }));
   });
 });
@@ -489,7 +485,7 @@ describe("other sessions waiting", () => {
           await user.paste("> next request");
           await user.keyboard("{Enter}");
         }
-        await waitFor(() => expect(document.activeElement).toBe(panel(title)));
+        await waitFor(() => expect(document.activeElement).toBe(card(title)));
         const next = screen.getByRole("button", {
           name: "Next request",
           description: "2 other sessions waiting",
@@ -501,14 +497,16 @@ describe("other sessions waiting", () => {
         description: "3 other sessions waiting",
       });
       if (path === "command") expect(first.title).toContain("oldest request");
-      await advance("Run a command");
+      await advance("Run this command?");
       await user.keyboard("{Enter}");
-      expect(document.activeElement).toBe(panel("Run a command"));
+      expect(document.activeElement).toBe(card("Run this command?"));
       await user.tab();
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Approve once" }));
-      await advance("The agent has questions");
+      expect(document.activeElement).toBe(
+        within(card("Run this command?")).getByRole("button", { name: "Run this command?" }),
+      );
+      await advance("Sample agent has 2 questions");
       await advance("Trust this folder?");
-      await advance("Run a command");
+      await advance("Run this command?");
       expect(answer).not.toHaveBeenCalled();
     },
   );
@@ -521,14 +519,14 @@ describe("other sessions waiting", () => {
       session("d"),
     ]);
     await open("a");
-    const region = panel("Run a command");
+    const region = card("Run this command?");
     expect(within(region).queryByRole("button", { name: "Next request" })).toBeNull();
     const others = screen.getByRole("button", {
       name: "Next request",
       description: "2 other sessions waiting",
     });
     await user.click(others);
-    expect(panel("Secret requested")).toBeTruthy();
+    expect(card("Give Sample agent a secret?")).toBeTruthy();
     act(() => source.remove({ sessions: ["b"] }));
     expect(
       screen.getByRole("button", { name: "Next request", description: "1 other session waiting" }),
@@ -543,7 +541,7 @@ describe("other sessions waiting", () => {
       asking(questionRequest(), "b"),
     ]);
     const answer = vi.spyOn(source, "answer");
-    const written = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Your answer" });
+    const written = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Your answer" });
     const message = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
     const tests = () => screen.getByRole("checkbox", { name: /Tests/ });
     await open();
@@ -554,7 +552,7 @@ describe("other sessions waiting", () => {
     expect(currentView(getHistory())).toEqual({ kind: "session", id: "b" });
     expect(written().value).toBe("");
     expect(message().value).toBe("");
-    expect(document.activeElement).toBe(panel("The agent has questions"));
+    expect(document.activeElement).toBe(card("Sample agent has 2 questions"));
     act(goBack);
     await screen.findByRole("textbox", { name: "Your answer" });
     expect(written().value).toBe("Ports first");
@@ -579,12 +577,12 @@ describe("other sessions waiting", () => {
     await user.type(original, "sample-value");
     const next = screen.getByRole("button", { name: "Next request" });
     expect(screen.getByRole("main").contains(next)).toBe(true);
-    expect(panel("Secret requested").contains(next)).toBe(false);
+    expect(card("Give Sample agent a secret?").contains(next)).toBe(false);
     await user.click(next);
     expect(original.value).toBe("");
     expect(answer).not.toHaveBeenCalled();
-    await user.click(within(panel("Run a command")).getByRole("button", { name: "Deny" }));
-    expect(queryPanel()).toBeNull();
+    await user.click(within(card("Run this command?")).getByRole("button", { name: "Deny" }));
+    expect(queryCard()).toBeNull();
     expect(screen.getByRole("button", { name: "Next request" })).toBe(next);
     await user.keyboard("{Control>}k{/Control}");
     const menu = within(await screen.findByRole("dialog", { name: "Command palette" }));
@@ -592,7 +590,7 @@ describe("other sessions waiting", () => {
     await user.paste("> next secret");
     expect(menu.getByRole("option", { name: "Next request" })).toBeTruthy();
     await user.keyboard("{Enter}");
-    await waitFor(() => expect(document.activeElement).toBe(panel("Secret requested")));
+    await waitFor(() => expect(document.activeElement).toBe(card("Give Sample agent a secret?")));
     expect(field().value).toBe("");
     expect(answer).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("button", { name: "Next request" })).toBeNull();
@@ -641,10 +639,20 @@ describe("loading the request", () => {
     };
   }
 
+  const withoutItem = () => {
+    const request = approvalRequest();
+    const source = createMockSource(
+      { projects: [project("p1")], sessions: [asking(request)], timelines: { a: [] } },
+      quietAgent,
+    );
+    source.requestDetails = async () => ({ ok: true, value: request });
+    return { ...renderApp({ source }), source };
+  };
+
   const failedLoad = (message: string): Outcome<Request> => ({ ok: false, failure: { message } });
 
-  test("shows a polite loading line until the details arrive, asking once", async () => {
-    const { source } = start([asking(approvalRequest())]);
+  test("when the conversation does not hold the request, shows a polite loading line until the details arrive, asking once", async () => {
+    const { source } = withoutItem();
     const { spy, release } = holdDetails(source);
     await act(async () => {
       showView({ kind: "session", id: "a" });
@@ -654,30 +662,30 @@ describe("loading the request", () => {
     expect(line).toBeTruthy();
     expect(within(region).queryByRole("button", { name: "Approve once" })).toBeNull();
     await release();
-    expect(panel("Run a command")).toBeTruthy();
+    expect(card("Run this command?")).toBeTruthy();
     expect(loading()).toBeNull();
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy).toHaveBeenCalledWith("a", "r1");
   });
 
   test("shows the failure and Try again, which loads the request; Stop still works", async () => {
-    const { user, source } = start([asking(approvalRequest())]);
+    const { user, source } = withoutItem();
     vi.spyOn(source, "requestDetails").mockResolvedValueOnce(failedLoad("The connection dropped."));
     const stop = vi.spyOn(source, "stop").mockResolvedValue({ ok: true, value: undefined });
     await open();
-    const region = panel("Approval needed");
+    const region = card("Approval needed");
     const line = within(region).getByText("The connection dropped.").closest("[role=status]")!;
     expect(line).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Stop" }));
     expect(stop).toHaveBeenCalledWith("a");
     await user.click(within(region).getByRole("button", { name: "Try again" }));
-    await screen.findByRole("region", { name: "Run a command" });
+    await screen.findByRole("region", { name: "Run this command?" });
     expect(document.activeElement).not.toBe(document.body);
   });
 });
 
 describe("a failed answer", () => {
-  test("shows its message at the bottom of the panel, announced, with the buttons enabled again, except after request_closed until the source reports another request", async () => {
+  test("shows its message above the buttons, announced, with the buttons enabled again, except after request_closed until the source reports another request", async () => {
     const { user, source } = start([asking(approvalRequest("r1"))]);
     vi.spyOn(source, "answer")
       .mockResolvedValueOnce({
@@ -689,11 +697,14 @@ describe("a failed answer", () => {
         failure: { message: requestClosedText, code: errorCode.requestClosed },
       });
     await open();
-    const region = panel("Run a command");
+    const region = card("Run this command?");
     await user.click(within(region).getByRole("button", { name: "Deny" }));
     const alert = await within(region).findByRole("alert");
     expect(alert.textContent).toBe("The server refused.");
-    expect(region.lastElementChild).toBe(alert);
+    expect(
+      alert.compareDocumentPosition(within(region).getByRole("button", { name: "Deny" })) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     for (const name of ["Approve once", "Deny"]) {
       expect(within(region).getByRole("button", { name }).getAttribute("aria-disabled")).not.toBe(
         "true",
@@ -703,18 +714,23 @@ describe("a failed answer", () => {
     await waitFor(() =>
       expect(within(region).getByRole("alert").textContent).toBe(requestClosedText),
     );
-    for (const button of within(region).getAllByRole("button")) {
+    for (const name of ["Approve once", "Deny"]) {
+      const button = within(region).getByRole("button", { name });
       expect(button.getAttribute("aria-disabled")).toBe("true");
       expect(button.getAttribute("aria-busy")).toBeNull();
     }
     act(() => source.put({ sessions: [asking(approvalRequest("r1"), "a", T0)] }));
     expect(
-      within(panel("Run a command"))
+      within(card("Run this command?"))
         .getByRole("button", { name: "Deny" })
         .getAttribute("aria-disabled"),
     ).toBe("true");
-    ask(source, asking(approvalRequest("r2", { title: "Run another command" })));
-    const next = await screen.findByRole("region", { name: "Run another command" });
+    ask(
+      source,
+      asking(approvalRequest("r2", { subject: { kind: "command", command: "pnpm build" } })),
+    );
+    await screen.findByText("pnpm build");
+    const next = card("Run this command?");
     expect(
       within(next).getByRole("button", { name: "Deny" }).getAttribute("aria-disabled"),
     ).not.toBe("true");
@@ -725,13 +741,14 @@ describe("a failed answer", () => {
 describe("several requests", () => {
   test("show the oldest, then the next once the source reports it", async () => {
     const first = approvalRequest("r1");
-    const second = approvalRequest("r2", { title: "Run the second command" });
+    const second = approvalRequest("r2", { subject: { kind: "command", command: "pnpm build" } });
     const entry = asking(first);
     const { source } = start([entry]);
     source.write("a", openItem(second));
     await open();
-    expect(panel("Run a command")).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "Run the second command" })).toBeNull();
+    expect(card("Run this command?")).toBeTruthy();
+    expect(screen.queryByText("pnpm build")).toBeNull();
+    expect(screen.getByText("Waiting for you")).toBeTruthy();
     source.write("a", {
       ...openItem(first),
       outcome: "answered",
@@ -739,32 +756,165 @@ describe("several requests", () => {
     } as never);
     const next = needing("a", "approval", T0, {}, second, 2);
     act(() => source.put({ sessions: [next] }));
-    const region = await screen.findByRole("region", { name: "Run the second command" });
+    await screen.findByText("pnpm build");
+    const region = card("Run this command?");
     expect(
       within(region).getByRole("button", { name: "Deny" }).getAttribute("aria-disabled"),
     ).not.toBe("true");
   });
 });
 
-test.each([approvalRequest()])(
-  "the $kind prompt covers native contents until dismissed",
-  async (request) => {
-    const { source } = start([session("a", { state: "working" })]);
+test("folds to what is asked and stays folded in another session and back", async () => {
+  const { user } = start([asking(approvalRequest()), session("b")]);
+  await open();
+  const heading = () =>
+    within(card("Run this command?")).getByRole("button", { name: /^Run this command/ });
+  expect(heading().getAttribute("aria-expanded")).toBe("true");
+  await user.click(heading());
+  expect(heading().getAttribute("aria-expanded")).toBe("false");
+  expect(heading().textContent).toBe("Run this command?pnpm test");
+  await open("b");
+  await open();
+  expect(heading().getAttribute("aria-expanded")).toBe("false");
+});
+
+test("a folded question says how many answers it has", async () => {
+  const { user } = start([asking(questionRequest())]);
+  await open();
+  await user.type(screen.getByRole("textbox", { name: "Your answer" }), "Ports first");
+  const heading = screen.getByRole("button", { name: "Sample agent has 2 questions" });
+  await user.click(heading);
+  expect(heading.textContent).toContain("1 of 2 answered");
+  await user.click(heading);
+  expect(screen.getByRole("textbox", { name: "Your answer" })).toHaveProperty(
+    "value",
+    "Ports first",
+  );
+});
+
+test("a single question that is folded says what is asked", async () => {
+  const request = questionRequest();
+  const [first] = request.questions;
+  const { user } = start([asking({ ...request, questions: [first] })]);
+  await open();
+  const heading = screen.getByRole("button", { name: "Sample agent has a question" });
+  await user.click(heading);
+  expect(heading.textContent).toContain(first.text);
+});
+
+test("folding clears a secret that was not given", async () => {
+  const { user } = start([asking(secretRequest())]);
+  await open();
+  await user.type(screen.getByLabelText("API key for staging"), "sample-value");
+  const heading = screen.getByRole("button", { name: "Give Sample agent a secret?" });
+  await user.click(heading);
+  expect(document.querySelector("[data-request-card] input")).toHaveProperty("value", "");
+  await user.click(heading);
+  expect(screen.getByLabelText("API key for staging")).toHaveProperty("value", "");
+});
+
+describe("dictating an answer", () => {
+  async function asked() {
+    const ticks = new Set<() => void>();
+    const dictation = createMockDictationSource({
+      pieces: ["Ports first"],
+      ticker: (tick) => {
+        ticks.add(tick);
+        return () => ticks.delete(tick);
+      },
+      microphone: {
+        start: async () => async () => {},
+        inputs: async () => [],
+        watchInputs: () => () => {},
+      },
+    });
+    const entry = asking(questionRequest());
+    const source = createMockSource(
+      {
+        projects: [project("p1")],
+        sessions: [entry],
+        timelines: { a: [openItem(questionRequest())] },
+      },
+      quietAgent,
+    );
+    const answer = vi.spyOn(source, "answer");
+    const { user } = renderApp({ source, dictation });
     await open();
-    const body = document.createElement("div");
-    body.getBoundingClientRect = () => new DOMRect(0, 0, 350, 450);
-    const place = vi.fn();
-    const off = placeNative(body, place);
-    try {
-      expect(place).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 350, height: 450 });
-      ask(source, asking(request));
-      await waitFor(() => expect(place).toHaveBeenLastCalledWith(null));
-      act(() => source.put({ sessions: [session("a", { state: "working" })] }));
-      await waitFor(() =>
-        expect(place).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 350, height: 450 }),
-      );
-    } finally {
-      off();
-    }
-  },
-);
+    const region = within(card("Sample agent has 2 questions"));
+    const tick = () =>
+      act(async () => {
+        for (let turn = 0; turn < 3; turn++) for (const run of ticks) run();
+      });
+    const field = region.getByRole<HTMLTextAreaElement>("textbox", { name: "Your answer" });
+    const message = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+    return { user, answer, region, tick, field, message };
+  }
+
+  test("its microphone writes in the field and takes the place of a choice", async () => {
+    const { user, region, tick, field, message } = await asked();
+    await user.click(region.getByRole("radio", { name: /Loop/ }));
+    await user.click(region.getByRole("button", { name: "Dictate" }));
+    expect(region.getByRole("region", { name: "Dictation" }).textContent).toContain("Listening");
+    await user.click(region.getByRole("button", { name: "Dictate" }));
+    await tick();
+    await waitFor(() => expect(field.value).toBe("Ports first"));
+    expect(region.getByRole("radio", { name: /Loop/ }).getAttribute("aria-checked")).toBe("false");
+    expect(message().value).toBe("");
+  });
+
+  test("the shortcut writes where the focus is", async () => {
+    const { user, region, field, message } = await asked();
+    await user.click(field);
+    await user.keyboard("{Control>}{Shift>}D{/Shift}{/Control}");
+    expect(region.getByRole("region", { name: "Dictation" })).toBeTruthy();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Dictation" })).toBeNull());
+    await user.click(message());
+    await user.keyboard("{Control>}{Shift>}D{/Shift}{/Control}");
+    expect(screen.getByRole("region", { name: "Dictation" })).toBeTruthy();
+    expect(region.queryByRole("region", { name: "Dictation" })).toBeNull();
+  });
+
+  test("Send answers waits for the text that is still being spoken", async () => {
+    const { user, answer, region, tick } = await asked();
+    await user.click(region.getByRole("checkbox", { name: /Tests/ }));
+    await user.click(region.getByRole("button", { name: "Dictate" }));
+    await user.click(region.getByRole("button", { name: "Send answers" }));
+    expect(answer).not.toHaveBeenCalled();
+    await tick();
+    await waitFor(() =>
+      expect(answer).toHaveBeenCalledWith("a", "r1", {
+        kind: "question",
+        answers: [
+          { chosen: [], written: "Ports first" },
+          { chosen: ["Tests"], written: null },
+        ],
+      }),
+    );
+  });
+});
+
+describe("a card out of view", () => {
+  test("a button says what is asked and goes to it, and is gone while the card is in view", async () => {
+    let top = 900;
+    const measure = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.matches("[data-request-card]")) return new DOMRect(0, top, 500, 200);
+        if (this.matches('[aria-label="Conversation"]')) return new DOMRect(0, 0, 800, 600);
+        return new DOMRect();
+      });
+    onTestFinished(() => measure.mockRestore());
+    const { user } = start([asking(approvalRequest())]);
+    await open();
+    const away = () => screen.queryByRole("button", { name: /^Needs you/ });
+    expect(away()).toBeTruthy();
+    top = 200;
+    await user.click(away()!);
+    expect(document.activeElement).toBe(card("Run this command?"));
+    expect(away()).toBeNull();
+    top = -150;
+    fireEvent.scroll(screen.getByRole("region", { name: "Conversation" }));
+    expect(away()).toBeTruthy();
+  });
+});

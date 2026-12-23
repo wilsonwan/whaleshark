@@ -1,14 +1,16 @@
 import { LimitStop } from "../usage";
 import { quotedReply } from "./quote";
 import { maxMessageLength, type Attachment } from "@whaleshark/protocol";
-import { Mic, Square } from "lucide-react";
+import { Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { commandById, runCommand } from "../commands/registry";
-import { dictationShortcut } from "../dictation/display";
-import { type HeldShortcut, registerDictation, toggleDictation } from "../dictation/shortcut";
-import { useSpeechTarget } from "../dictation/place";
-import { useDictationSource } from "../dictation/source";
-import { localMachine } from "../desktop/server";
+import {
+  type HeldShortcut,
+  registerDictation,
+  toggleDictation,
+  useDictationSource,
+  useSessionSpeechTarget,
+} from "../dictation";
 import { useNoticeMachine } from "../machines/name";
 import { activeRecording, dictate, finishBeforeSend, micBusy } from "./dictate";
 import { useHearing } from "./hearing";
@@ -44,6 +46,7 @@ import {
 } from "./drafts";
 import { blockedBy } from "./attachments";
 import { worktreeBlock } from "./worktree-block";
+import { MicrophoneButton } from "./MicrophoneButton";
 import { MessageField, SendButton, type SendLabel } from "./MessageField";
 import { useQueue } from "./queue";
 import { StopDialog } from "./StopDialog";
@@ -74,7 +77,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   const caretAtEnd = useRef(false);
   const id = session.id;
   const voice = useDictationSource();
-  const speech = useSpeechTarget(source.machineId ?? localMachine);
+  const speech = useSessionSpeechTarget();
   const connection = useConnection();
   const fallback = useNoticeMachine(connection.source === "server" ? connection.state : undefined);
   const offline = !!source.forMachine && connection.source === "server" && !connection.live;
@@ -428,20 +431,11 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         offline={offline ? fallback.name + " is not connected" : undefined}
         action={
           <>
-            <IconButton
-              label={recordsAsIs ? "Record" : "Dictate"}
-              shortcut={dictationShortcut}
-              icon={<Mic />}
-              pressed={dictation?.kind === "listening" || dictation?.kind === "recording"}
-              disabled={
-                offline ||
-                archived ||
-                conversing ||
-                !!taking ||
-                dictation?.kind === "transcribing" ||
-                dictation?.kind === "downloading"
-              }
-              onPressedChange={toggleDictation}
+            <MicrophoneButton
+              bar={dictation}
+              records={recordsAsIs}
+              disabled={offline || archived || conversing || !!taking}
+              onPress={toggleDictation}
             />
             {message || chips.length || active ? (
               <SendButton

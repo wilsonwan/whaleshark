@@ -15,7 +15,6 @@ import { ComposerPicker } from "./ComposerPicker";
 import { MachineChoice } from "../machines/MachineChoice";
 import { ConnectionNotice } from "../connection";
 import { inSentence } from "../machines/name";
-import { ready } from "../sessions/merged-source";
 import { openAddProject } from "../shell/overlays";
 import { activeRecording, dictate, micBusy } from "../composer/dictate";
 import { DeafNotice } from "../composer/DeafNotice";
@@ -39,6 +38,7 @@ import { messageText } from "../composer/Composer";
 import { composerColumn, MessageField, SendButton } from "../composer/MessageField";
 import { modeName, startingMode } from "../permissions";
 import {
+  ready,
   noCapabilities,
   useConnection,
   useSource,

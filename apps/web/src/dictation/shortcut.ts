@@ -4,13 +4,15 @@ import { readSavedSetting } from "../saved-settings/store";
 interface Control {
   toggle: () => void;
   press: () => void;
+  focused: boolean;
 }
 
-let mounted: Control | undefined;
+const mounted: Control[] = [];
+const current = () => mounted.findLast((control) => control.focused) ?? mounted.at(-1);
 
-export const canDictate = () => !!mounted;
-export const toggleDictation = () => mounted?.toggle();
-export const pressDictation = () => mounted?.press();
+export const canDictate = () => mounted.length > 0;
+export const toggleDictation = () => current()?.toggle();
+export const pressDictation = () => current()?.press();
 
 export interface HeldShortcut {
   mode: "auto" | "hold";
@@ -18,12 +20,17 @@ export interface HeldShortcut {
   running: boolean;
 }
 
+/**
+  Lets the shortcut reach a field. One registered as `focused` comes before the others, for as
+  long as it is registered. Returns what ends it.
+*/
 export function registerDictation(
   held: { current: HeldShortcut | undefined },
   start: () => void,
   listening: () => boolean,
   finish: () => void,
   cancel: () => void,
+  focused = false,
 ) {
   const toggle = () => (listening() ? finish() : start());
   function press() {
@@ -45,12 +52,13 @@ export function registerDictation(
   function escape(event: KeyboardEvent) {
     if (event.key === "Escape" && !event.defaultPrevented) cancel();
   }
-  mounted = { press, toggle };
+  const control = { press, toggle, focused };
+  mounted.push(control);
   window.addEventListener("keyup", keyUp, true);
   window.addEventListener("blur", release);
   window.addEventListener("keydown", escape);
   return () => {
-    mounted = undefined;
+    mounted.splice(mounted.indexOf(control), 1);
     window.removeEventListener("keyup", keyUp, true);
     window.removeEventListener("blur", release);
     window.removeEventListener("keydown", escape);

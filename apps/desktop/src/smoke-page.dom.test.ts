@@ -47,15 +47,15 @@ const defaultTurn = [
   changed("2 files changed"),
 ];
 
-test("the smoke check needs Provided before the hash in the last reply", () => {
-  const line = article("Secret requested", "<span data-end>Provided</span>");
+test("the smoke check needs the line of the secret before the hash in the last reply", () => {
+  const line = "<article><span>You gave a secret</span></article>";
   const reply = article("Fake agent", "<div data-body>SHA-256 of the secret: abc</div>");
   const later = article("Fake agent", "<div data-body>Other</div>");
   const check = (body: string) => secretProvided(page(conversation(body)), "abc");
   expect(check(line + reply)).toBe(true);
   expect(check(reply + line)).toBe(false);
   expect(check(line + reply + later)).toBe(false);
-  expect(check(line.replace("Provided", "Declined") + reply)).toBe(false);
+  expect(check(line.replace("gave", "did not give") + reply)).toBe(false);
   const held = smokeLabel(
     "Working, working in the background: pnpm build in the background, pinned",
   );

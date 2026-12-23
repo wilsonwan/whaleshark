@@ -22,6 +22,11 @@ import { chooseScope } from "../settings/scope";
 import { resetOverlays } from "../shell/overlays";
 import { initAppearance } from "../theme";
 
+export { createMockDictationSource, createMockSource };
+export { type MockOptions } from "../sessions/mock";
+export { currentView, getHistory, goBack, showView } from "../history/history";
+export { toggleSidebar } from "../layout/layout";
+
 export const newSessionView = () => document.querySelector('[data-view="new-session"]');
 
 export function setWindowSize(width: number, height = 900, notify = true) {

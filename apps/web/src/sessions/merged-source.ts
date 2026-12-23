@@ -13,16 +13,10 @@ import type {
 } from "./data";
 import { FollowSlots } from "./follow-slots";
 import { mergedArchive, type ArchivePart } from "./merged-archive";
+import { ready } from "./ready";
 import { bind, routed } from "./routing";
 import { createServerSource } from "./server-source";
 import { splitId, translated } from "./whole-id";
-
-export function ready(status: ConnectionStatus) {
-  return (
-    status.source === "sample" ||
-    (status.live && !status.tooOld && status.state.state === "connected")
-  );
-}
 
 const absent: ConnectionStatus = {
   source: "server",

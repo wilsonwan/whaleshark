@@ -1,5 +1,6 @@
 import { placed, type Hunk, type FileChange } from "../diff";
 import { lineChanges } from "../git/line-diff";
+import { count } from "../ui/count";
 
 export const requestKinds = ["approval", "question", "secret", "trust"] as const;
 export type RequestKind = (typeof requestKinds)[number];
@@ -160,19 +161,142 @@ export const arrivalWords: Record<SummaryKind, string> = {
 
 export const requestClosedText = "This request was already answered or has ended.";
 
-export function requestTitle(details: RequestDetails): string {
+const plainTitles = new Set([
+  "bash",
+  "edit",
+  "edit a file",
+  "edit a notebook",
+  "edit files",
+  "run a command",
+  "run a tool",
+  "shell",
+  "use a tool",
+  "write",
+  "write a file",
+]);
+
+const editWords = { added: "Create", modified: "Edit", deleted: "Delete", renamed: "Rename" };
+
+function editTitle({ changes, changesOmitted = 0 }: ApprovalSubject & { kind: "edit" }) {
+  const total = changes.length + changesOmitted;
+  const only = total === 1 ? changes[0] : undefined;
+  return only ? `${editWords[only.change]} this file?` : `Edit these ${count(total)} files?`;
+}
+
+const asksItself = ({ subject, title }: ApprovalDetails) =>
+  subject.kind === "tool" && title.trimEnd().endsWith("?");
+
+/** What the agent asks, as a question to the person. */
+export function requestTitle(details: RequestDetails, agent: string): string {
   switch (details.kind) {
     case "approval":
-      return details.title;
-    case "question":
-      return details.questions.length === 1
-        ? "The agent has a question"
-        : "The agent has questions";
+      if (asksItself(details)) return details.title;
+      if (details.subject.kind === "command") return "Run this command?";
+      return details.subject.kind === "edit" ? editTitle(details.subject) : "Use this tool?";
+    case "question": {
+      const { length } = details.questions;
+      return length === 1 ? `${agent} has a question` : `${agent} has ${length} questions`;
+    }
     case "secret":
-      return "Secret requested";
+      return `Give ${agent} a secret?`;
     case "trust":
       return "Trust this folder?";
   }
+}
+
+/** What the agent called its request, unless the title or what is asked says it already. */
+export function agentWords(details: ApprovalDetails): string | null {
+  const { subject, title } = details;
+  const words = title.trim();
+  const plain = words.toLowerCase();
+  const said =
+    !words ||
+    asksItself(details) ||
+    plainTitles.has(plain) ||
+    /^edit \d+ files$/.test(plain) ||
+    (subject.kind === "command" && subject.command.trim() === words) ||
+    (subject.kind === "tool" && subject.name === words);
+  return said ? null : title;
+}
+
+/** What is asked in a few words, for a card that is folded. Null when its title says all. */
+export function requestGist(details: RequestDetails): string | null {
+  switch (details.kind) {
+    case "approval": {
+      const { subject } = details;
+      if (subject.kind === "command") return subject.command;
+      if (subject.kind === "tool") return subject.name;
+      return subject.changes.map((change) => change.path).join(", ");
+    }
+    case "question":
+      return details.questions.length === 1 ? details.questions[0].text : null;
+    case "secret":
+      return details.what;
+    case "trust":
+      return details.folder;
+  }
+}
+
+/** The question itself, or how many there are. Null when the session's own line says what is asked. */
+export function questionAsked(details: RequestDetails, agent: string): string | null {
+  return details.kind === "question"
+    ? (requestGist(details) ?? requestTitle(details, agent))
+    : null;
+}
+
+/** The choices with those that deny first and the usual one, the first that allows, last. */
+export function carefulFirst(choices: ApprovalChoices) {
+  const usual = choices.find((choice) => choice.allows)!;
+  const lasting = choices.filter((choice) => choice.allows && choice !== usual);
+  return { careful: choices.filter((choice) => !choice.allows), lasting, usual };
+}
+
+function approvalWords({ subject }: ApprovalDetails) {
+  if (subject.kind === "command") return "a command";
+  return subject.kind === "edit" ? "an edit" : "a tool";
+}
+
+const choiceWords: ReadonlyArray<readonly [label: RegExp, words: string]> = [
+  [/^(allow|approve|accept|yes)( once)?$/i, " once"],
+  [/^(allow|approve|accept)( for)?( this| the)? session$/i, " for this session"],
+  [/^allow for this turn$/i, " for this turn"],
+  [/^always( allow)?$|^allow always$/i, " for good"],
+  [/^(deny|reject|decline|no)$/i, ""],
+];
+
+function choiceEnd(label: string) {
+  const known = choiceWords.find(([pattern]) => pattern.test(label.trim()));
+  return known ? known[1] : `: “${label}”`;
+}
+
+/** How a request that no longer waits ended, as one sentence. A question another session answered has no name in it. */
+export function endedWords(record: Exclude<RequestRecord, { outcome: "open" }>): string {
+  const { details } = record;
+  const questions =
+    details.kind === "question" && details.questions.length > 1
+      ? `${details.questions.length} questions`
+      : "a question";
+  if (record.outcome === "cancelled") {
+    const about = {
+      approval: details.kind === "approval" ? approvalWords(details) : "",
+      question: questions,
+      secret: "a secret",
+      trust: "a folder",
+    }[details.kind];
+    return `The request about ${about} ended without an answer`;
+  }
+  const byYou = !("answeredBy" in record && record.answeredBy);
+  if (record.outcome === "dismissed")
+    return `${byYou ? "You dismissed" : "Dismissed"} ${questions}`;
+  if (record.outcome === "declined") return "You did not give a secret";
+  if ("choice" in record) {
+    const { allows, label } = record.choice;
+    return `You ${allows ? "allowed" : "denied"} ${approvalWords(record.details)}${choiceEnd(label)}`;
+  }
+  if ("trusted" in record) return `You ${record.trusted ? "trusted" : "did not trust"} a folder`;
+  return details.kind === "secret"
+    ? "You gave a secret"
+    : `${byYou ? "You answered" : "Answered"} ${questions}`;
 }
 
 /**

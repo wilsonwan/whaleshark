@@ -1,40 +1,17 @@
-import { OriginLine, useOrigin } from "../sessions";
 import { Check, CircleMinus, Hand } from "lucide-react";
-import type { ReactNode } from "react";
-import { requestTitle, type QuestionAnswer, type RequestRecord } from "../requests/model";
+import { endedWords, requestTitle, type QuestionAnswer, type RequestRecord } from "../requests";
+import { OriginLine, useOrigin } from "../sessions";
 import { Badge } from "../ui/Badge";
+import { cx } from "../ui/classes";
+import { Revealed } from "../ui/Revealed";
 import { DisclosureButton, useDisclosure } from "./Disclosure";
 import type { RequestItem } from "./model";
+import { useSessionAgent } from "./session-agent";
 
-export function requestLineEnd(record: RequestRecord): string {
-  switch (record.outcome) {
-    case "open":
-      return "Waiting for you";
-    case "declined":
-      return "Declined";
-    case "dismissed":
-      return "Dismissed";
-    case "cancelled":
-      return "Cancelled";
-    case "answered":
-      break;
-  }
-  if ("choice" in record) return record.choice.label;
-  if ("trusted" in record) return record.trusted ? "Trusted" : "Not trusted";
-  return record.details.kind === "secret" ? "Provided" : "Answered";
-}
-
-export function requestLineMark(record: RequestRecord): "open" | "answered" | "refused" {
-  if (record.outcome === "open") return "open";
-  if (record.outcome !== "answered") return "refused";
-  return "choice" in record && !record.choice.allows ? "refused" : "answered";
-}
-
-const marks: Record<ReturnType<typeof requestLineMark>, ReactNode> = {
-  open: <Hand data-mark="open" className="text-appr-badge-fg" />,
-  answered: <Check data-mark="answered" className="text-done" />,
-  refused: <CircleMinus data-mark="refused" className="text-muted" />,
-};
+const mark = (record: RequestRecord) =>
+  record.outcome === "answered" && !("choice" in record && !record.choice.allows)
+    ? "answered"
+    : "refused";
 
 /** An answer in words: the options chosen, then the written answer. */
 export function answerText(answer: QuestionAnswer | undefined): string {
@@ -57,68 +34,55 @@ function Answers({ record }: { record: RequestRecord & { details: { kind: "quest
   );
 }
 
+const lineClass =
+  "flex w-fit max-w-full min-w-0 items-center gap-2 rounded-row py-0.5 text-small text-muted";
+
 /**
-  An answered or dismissed question opens to show its answers.
+  A request that is not the one shown as a card: one that ended, or one that waits its turn. An
+  answered or dismissed question opens to show its answers.
 */
 export function RequestLine({ item }: { item: RequestItem }) {
   const { open, trigger, panel } = useDisclosure();
-  const title = requestTitle(item.details);
-  const end = requestLineEnd(item);
+  const agent = useSessionAgent()?.name ?? "The agent";
   const opens =
     item.details.kind === "question" &&
     (item.outcome === "answered" || item.outcome === "dismissed");
-
   const handler = useOrigin(opens && "answeredBy" in item ? item.answeredBy?.session : undefined);
-  const description = handler ? `${end} by ${handler.name}` : undefined;
+  if (item.outcome === "open")
+    return (
+      <article className={lineClass}>
+        <Hand aria-hidden className="size-3.5 shrink-0 text-appr-badge-fg" />
+        <span className="min-w-0 truncate">
+          <Revealed text={requestTitle(item.details, agent)} />
+        </span>
+        <Badge variant="approval">Waiting for you</Badge>
+      </article>
+    );
+  const words = endedWords(item);
+  const state = mark(item);
+  const Mark = state === "answered" ? Check : CircleMinus;
   const row = (
     <>
-      <span
-        aria-hidden
-        className="inline-flex shrink-0 [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[2]"
-      >
-        {marks[requestLineMark(item)]}
+      <Mark aria-hidden data-mark={state} className="size-3.5 shrink-0" />
+      <span className="min-w-0 truncate" title={words}>
+        <Revealed text={words} />
       </span>
-      <span className="min-w-0 flex-1 truncate">{title}</span>
-      {item.outcome === "open" ? (
-        <Badge variant="approval">{end}</Badge>
-      ) : handler ? null : (
-        <span data-end className="shrink-0 text-small text-muted">
-          {end}
-        </span>
-      )}
     </>
   );
-  const rowClass = "flex h-7 w-full min-w-0 items-center gap-2 rounded-row px-1.5 text-ui";
-  const name = `${title}, ${end}`;
-
+  if (!opens) return <article className={lineClass}>{row}</article>;
   return (
-    <article aria-label={title} aria-description={description} className="-mx-1.5 min-w-0">
-      {opens ? (
-        <>
-          <DisclosureButton
-            {...trigger}
-            aria-label={name}
-            aria-description={description}
-            className={rowClass}
-          >
-            {row}
-          </DisclosureButton>
-          {handler && <OriginLine label={`${end} by`} origin={handler} />}
-          <div {...panel} className="px-1.5">
-            {open && item.details.kind === "question" ? (
-              <Answers record={item as RequestRecord & { details: { kind: "question" } }} />
-            ) : null}
-          </div>
-        </>
-      ) : (
-        <div className={rowClass}>
-          <span className="sr-only">{name}</span>
-          <span aria-hidden className="contents">
-            <span className="size-3 shrink-0" />
-            {row}
-          </span>
-        </div>
-      )}
+    <article className="flex min-w-0 flex-col">
+      <div className="-mx-1.5 flex min-w-0 items-center gap-1">
+        <DisclosureButton {...trigger} aria-label={words} className={cx(lineClass, "px-1.5")}>
+          {row}
+        </DisclosureButton>
+        {handler && <OriginLine label="by" origin={handler} />}
+      </div>
+      <div {...panel}>
+        {open && item.details.kind === "question" ? (
+          <Answers record={item as RequestRecord & { details: { kind: "question" } }} />
+        ) : null}
+      </div>
     </article>
   );
 }

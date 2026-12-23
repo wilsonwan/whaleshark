@@ -649,7 +649,7 @@ function PopoverSample() {
 function CommandCard({ title, defaultOpen }: { title: string; defaultOpen?: boolean }) {
   return (
     <NeedsYouCard
-      className="w-110"
+      className="w-110 max-w-full"
       icon={<SquareTerminal />}
       title={title}
       defaultOpen={defaultOpen}

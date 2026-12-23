@@ -1,13 +1,13 @@
 import { useSyncExternalStore } from "react";
 import { plainText } from "../git/paths";
 import {
+  ready,
   type ConnectionStatus,
   type MachineSettings,
   type SettingsChange,
   appFailures,
   type Failure,
 } from "../sessions";
-import { ready } from "../sessions/merged-source";
 import { useScope, useTargets, type SettingsTarget } from "./scope";
 
 export interface Setting<Value> {

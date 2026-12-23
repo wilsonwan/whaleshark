@@ -11,7 +11,7 @@ import {
 } from "react";
 import { currentView, useHistory } from "../history/history";
 import { toggleDrawer, useLayout, type Drawer } from "../layout/layout";
-import { ready } from "./merged-source";
+import { ready } from "./ready";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { cut } from "../ui/cut";

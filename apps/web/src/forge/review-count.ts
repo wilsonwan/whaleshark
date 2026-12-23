@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { useConnection, useSource, useSourceState } from "../sessions";
-import { ready } from "../sessions/merged-source";
+import { ready, useConnection, useSource, useSourceState } from "../sessions";
 import { distinctTotal, readProjectPage } from "./all-reads";
 import { waitingForMe } from "./groups";
 import { eligible } from "./navigation";

@@ -1,6 +1,7 @@
 import type { Params, Result, SessionLinks } from "@whaleshark/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  ready,
   useConnection,
   useSource,
   type SessionSource,
@@ -9,7 +10,6 @@ import {
   failed,
   type Outcome,
 } from "../sessions";
-import { ready } from "../sessions/merged-source";
 
 type Problem = Result<"links.refresh">["problems"][number];
 interface Held {
