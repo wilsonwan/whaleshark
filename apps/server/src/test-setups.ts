@@ -361,6 +361,8 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "pullRequests.generate": noProjects,
     "pullRequests.publish": noProjects,
     "forge.account": noProjects,
+    "forge.signIn": noProjects,
+    "forge.signInStop": noProjects,
     "forge.issues": noProjects,
     "forge.issue": noProjects,
     "forge.pullRequests": noProjects,

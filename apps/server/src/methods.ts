@@ -43,6 +43,7 @@ import { Watches } from "./watches.ts";
 import { ForgeLogs } from "./forge-log.ts";
 import { forgeReads } from "./forge-read.ts";
 import { GitHub } from "./forge-github.ts";
+import { GitHubSignIn } from "./forge-github-sign-in.ts";
 import { SessionMoves } from "./git-move.ts";
 import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
@@ -510,10 +511,13 @@ function serverHandlers(
     projects,
     removal: (session) => sessions.whenRemoved(session),
   });
+  const gitHub = new GitHub({
+    environment: () => environments.get(),
+    clock: sessionClock,
+    log: parts.log,
+  });
   const forges = new Forges({
-    forges: [
-      new GitHub({ environment: () => environments.get(), clock: sessionClock, log: parts.log }),
-    ],
+    forges: [gitHub],
     notOnForge: "This repository's remote is not on GitHub.",
     targets: gitTargets,
     runGit,
@@ -762,6 +766,14 @@ function serverHandlers(
     log: parts.log,
   });
   parts.onStop(async () => setups.shutdown());
+  const gitHubSignIn = new GitHubSignIn({
+    gitHub,
+    request: () => forges.request(),
+    clock: sessionClock,
+    home: parts.home,
+    log: parts.log,
+  });
+  parts.onStop(async () => gitHubSignIn.shutdown());
   const mcp = createMcpHandlers(parts, projects, files, options.adapters, sessionClock);
   favorites.load();
   sessionTools.relay?.({
@@ -812,6 +824,7 @@ function serverHandlers(
     ...createTerminalHandlers(terminals),
     connected: (peer) => {
       const disconnect = setups.connect(peer);
+      const leaveSignIn = gitHubSignIn.connect(peer.transfers);
       if (peer.requester) visuals.connect(peer.requester, peer.app ?? "");
       peer.forwards?.((open, request) => forwards.open(open, request));
       return () => {
@@ -822,6 +835,7 @@ function serverHandlers(
         mcp.list.oauth.disconnect(peer.transfers);
         phones.disconnected(peer.transfers);
         disconnect();
+        leaveSignIn();
       };
     },
     "agents.setupProviders": (params) => setups.providers(params),
@@ -945,6 +959,8 @@ function serverHandlers(
       return {};
     },
     "forge.account": (params) => forges.account(params),
+    "forge.signIn": (params, call) => gitHubSignIn.start(params, call),
+    "forge.signInStop": ({ run }, call) => gitHubSignIn.stop(run, call),
     ...reads,
     ...writes,
     "git.status": (params) => git.status(params),

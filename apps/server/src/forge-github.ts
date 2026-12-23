@@ -167,6 +167,17 @@ export class GitHub extends GitHubPullWrites implements Forge {
     );
   }
 
+  /** The `gh` this forge runs, with its environment. Throws when it is missing or too old. */
+  program(request: ForgeRequest) {
+    return this.runner.program(request);
+  }
+
+  /** Reads the account again, and shares no reading that began before the sign-in. */
+  accountAfterSignIn(request: ForgeRequest) {
+    this.#account.clear();
+    return this.account(request, true);
+  }
+
   async #readAccount(request: ForgeRequest): Promise<Account> {
     try {
       return await this.runner.api(request, "account", "user", account);

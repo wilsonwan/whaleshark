@@ -1,7 +1,7 @@
 import { act } from "@testing-library/react";
 import { showView } from "../history/history";
 import { createMockSource, type MockSource } from "../sessions/mock";
-import type { Session } from "../sessions";
+import type { ForgeSignInSource, Session } from "../sessions";
 import { showToolsTab } from "../shell/tools-tab";
 import { updateLayout, withTools } from "../layout/layout";
 import { renderApp } from "./app";
@@ -48,12 +48,17 @@ export function startGit({
   repositories = { s1: repositoryOf(), s2: repositoryOf() },
   options = {},
   sessions = [session("s1", { title: "Alpha" }), session("s2", { title: "Beta" })],
+  signIn,
 }: {
   repositories?: MockGitOptions["repositories"];
   options?: Partial<MockGitOptions>;
   sessions?: Session[];
+  signIn?: ForgeSignInSource;
 } = {}) {
-  const sessionSource = createMockSource({ projects: [project("p1")], sessions });
+  const sessionSource = createMockSource(
+    { projects: [project("p1")], sessions },
+    { forgeSignIn: signIn },
+  );
   const git = createMockGitSource({
     repositories,
     onPullRequest: sessionSource.setGitLink,

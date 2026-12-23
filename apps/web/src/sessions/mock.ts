@@ -62,6 +62,7 @@ import type {
   Bases,
   ConnectionStatus,
   Delivery,
+  ForgeSignInSource,
   MachineSettings,
   Model,
   QueueEntry,
@@ -199,6 +200,8 @@ export interface MockOptions {
   /** The agents a session can be started with. The sample agents unless a test gives its own. */
   agents?: readonly Agent[];
   models?: Readonly<Record<string, readonly Model[]>>;
+  /** Absent, the source cannot sign in to GitHub. */
+  forgeSignIn?: ForgeSignInSource;
   /**
     Runs before each row action, Mark seen and each load or search of archived sessions, with
     the session's id, or null for a load or a search. A failure makes the action fail with it,
@@ -1884,6 +1887,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     ...mockUsage(agents),
     usageReport: sampleReport(sample, () => state.settings?.priceOverrides ?? []),
     ...mockSetup(agents),
+    forgeSignIn: () => options.forgeSignIn ?? null,
     listAgents: () => Promise.resolve(ok([...agents])),
     startSession,
     watch({ session, number, on, repository }) {

@@ -4197,6 +4197,27 @@ const forgeAccount = {
   ],
 };
 
+const forgeSignInRun = "6f1c7a52-3f0e-4c57-9d2b-8a4e5b7c9d10";
+const forgeSignInExamples = {
+  "forge.signIn": {
+    params: [
+      { forge: "github", git: true },
+      { forge: "github", git: false },
+    ],
+    result: [{ run: forgeSignInRun }],
+  },
+  "forge.signInStop": { params: [{ run: forgeSignInRun }], result: [{}] },
+};
+const forgeSignInChanges = [
+  { state: "waiting", code: "1A2B-3C4D", link: "https://github.com/login/device" },
+  { state: "signed-in", login: "octocat", git: "set-up" },
+  { state: "signed-in", login: "octocat", git: "left-alone" },
+  { state: "signed-in", login: "octocat", git: "failed" },
+  { state: "failed", message: "GitHub did not take the sign-in. Try again." },
+  { state: "stopped" },
+  { state: "timed-out" },
+].map((change) => ({ run: forgeSignInRun, change }));
+
 const forgePerson = { login: "river" };
 const forgeLabel = { name: "bug", color: "c04a6c", description: "Something broke" };
 const forgeMilestone = { number: 2, title: "Beta", state: "open", dueOn: 1766000000000 };
@@ -4881,6 +4902,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       requests(name as MethodName, 9200 + index * 10, examples.params),
     ),
     ...requests("forge.account", 1700, forgeAccount.params),
+    ...Object.entries(forgeSignInExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 1710 + index * 10, examples.params),
+    ),
     ...Object.entries(forgeExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 1900 + index * 10, examples.params),
     ),
@@ -5187,6 +5211,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...dictationPreview.map((data) => ({ type: "event", name: "dictation.preview", data })),
     ...dictationNotice.map((data) => ({ type: "event", name: "dictation.notice", data })),
     ...dictationEnded.map((data) => ({ type: "event", name: "dictation.ended", data })),
+    ...forgeSignInChanges.map((data) => ({ type: "event", name: "forge.signInChanged", data })),
     ...setupChanged.map((data) => ({ type: "event", name: "agents.setupChanged", data })),
     ...setupOutput.map((data) => ({ type: "event", name: "agents.setupOutput", data })),
     ...terminalsChanged.map((data) => ({ type: "event", name: "terminals.changed", data })),
@@ -6019,6 +6044,7 @@ export const methodExamples: Record<
   "pullRequests.publish": pullPublish,
   ...linkExamples,
   "forge.account": forgeAccount,
+  ...forgeSignInExamples,
   ...forgeExamples,
   "files.list": filesList,
   "files.read": filesRead,
@@ -6100,6 +6126,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "dictation.preview": dictationPreview,
   "dictation.notice": dictationNotice,
   "dictation.ended": dictationEnded,
+  "forge.signInChanged": forgeSignInChanges,
   "agents.setupChanged": setupChanged,
   "agents.setupOutput": setupOutput,
   "terminals.changed": terminalsChanged,

@@ -53,8 +53,9 @@ Choose light, dark, or the look of your system.
 Whaleshark uses GitHub for pull requests, checks and publishing. For this it needs
 [GitHub's command line tool](https://cli.github.com), signed in on the computer with the server.
 
-If it is not signed in, run `gh auth login` in a terminal there, then press **Check again**. On
-Windows, use a terminal in Linux. Press **Skip** if you do not use GitHub.
+If it is not signed in, press **Sign in**, then **Get a code**. Press **Open GitHub** and enter the
+code there. If the step shows a command in place of **Sign in**, run that in a terminal, then press
+**Check again**. Press **Skip** if you do not use GitHub.
 
 ## 6. Notifications
 

@@ -312,6 +312,7 @@ export function routed(
         return result.ok ? ok(target.translate.project(result.value)) : result;
       }),
     retryConnection: (machine) => part(machine)?.source.retryConnection(),
+    forgeSignIn: (machine) => part(machine)?.source.forgeSignIn() ?? null,
     setupProviders: (machine, params) => call(machine, (s) => s.setupProviders(params)),
     setupStart: (machine, params) => call(machine, (s) => s.setupStart(params)),
     setupStop: (machine, params) => call(machine, (s) => s.setupStop(params)),
@@ -368,6 +369,7 @@ export function bind(source: Explicit, machine: string): SessionSource {
     removeTitleKey: () => source.removeTitleKey(machine),
     setAgentSecret: (...args) => source.setAgentSecret(machine, ...args),
     retryConnection: () => source.retryConnection(machine),
+    forgeSignIn: () => source.forgeSignIn(machine),
     setupProviders: (params) => source.setupProviders(machine, params),
     setupStart: (params) => source.setupStart(machine, params),
     setupStop: (params) => source.setupStop(machine, params),

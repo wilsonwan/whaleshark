@@ -12,6 +12,7 @@ import {
   splitId,
 } from "../sessions";
 import { viewVisit } from "../history/history";
+import { GitHubSignInButton, useGitHubSignIn } from "../github";
 import { inSentence } from "../machines/name";
 import { Revealed } from "../ui/Revealed";
 import { Switch } from "../ui/Switch";
@@ -255,6 +256,9 @@ export function Watch({ session, target }: { session: Session; target: WatchTarg
         </>
       )}
       <span aria-live="polite">{line(watch, name)}</span>
+      {watch?.state === "paused" && watch.reason === "signed-out" && (
+        <WatchSignIn machine={session.machine} onSignedIn={target.refresh} />
+      )}
       {offline && open && (
         <span>
           Not connected to <Revealed controls text={name} />.
@@ -267,4 +271,9 @@ export function Watch({ session, target }: { session: Session; target: WatchTarg
       )}
     </div>
   );
+}
+
+function WatchSignIn({ machine, onSignedIn }: { machine: string; onSignedIn: () => void }) {
+  const signIn = useGitHubSignIn(machine);
+  return signIn && <GitHubSignInButton signIn={signIn} onSignedIn={onSignedIn} />;
 }

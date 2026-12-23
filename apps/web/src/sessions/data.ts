@@ -14,6 +14,7 @@ import type {
   AgentVariable,
   Notification,
   PriceRow,
+  EventData,
   Params,
   Result,
   SetupRun,
@@ -287,6 +288,14 @@ export interface SetupSource<T extends Scope = []> {
   subscribeSetup: (...args: [...T, listener: (event: SetupEvent) => void]) => () => void;
 }
 
+/** GitHub's own sign-in with a one-time code, on the source's computer. */
+export interface ForgeSignInSource {
+  /** Gives the id of the run, which `subscribe` then tells about. */
+  start: (params: Params<"forge.signIn">) => Promise<Outcome<string>>;
+  stop: (params: Params<"forge.signInStop">) => Promise<Outcome<void>>;
+  subscribe: (listener: (event: EventData<"forge.signInChanged">) => void) => () => void;
+}
+
 export interface Agent {
   canWriteTitles?: boolean;
   tools?: boolean;
@@ -381,6 +390,8 @@ export type LinkMethod =
 
 export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   forge: (project: string) => import("../forge/source").RoutedForge;
+  /** Null while the server cannot sign in to GitHub, as when it is older or not connected. */
+  forgeSignIn: (...args: T) => ForgeSignInSource | null;
   schedules?: import("../schedules/source").Schedules;
   /** Absent from a source whose favorite models stay in the browser. */
   favorites?: import("../new-session/favorites").Favorites;

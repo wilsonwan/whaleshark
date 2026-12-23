@@ -19,6 +19,7 @@ import type {
   Cursor,
   DirectoryChanged,
   Entity,
+  EventData,
   MachineEntity,
   MethodName,
   Params,
@@ -30,6 +31,7 @@ import {
   GrowingItems,
   methods,
   errorCode,
+  forgeSignInFeature,
   maxBranchHintCharacters,
   maxArchivedPageSessions,
   maxArchivedQueryLength,
@@ -64,6 +66,7 @@ import type {
   ConnectionStatus,
   MachineSettings,
   SessionSource,
+  ForgeSignInSource,
   SetupEvent,
   SourceChange,
   SourceState,
@@ -340,6 +343,7 @@ export function createServerSource(
   let getGeneration = 0;
   let epochAsked: string | undefined;
   let names = new Map<string, string>();
+  const signInListeners = new Set<(event: EventData<"forge.signInChanged">) => void>();
   const setupListeners = new Set<(event: SetupEvent) => void>();
   let listing: { on: number | undefined; result: Promise<Outcome<readonly Agent[]>> } | undefined;
   let listings = 0;
@@ -1183,6 +1187,10 @@ export function createServerSource(
       for (const listener of setupListeners) listener(event);
       return;
     }
+    if (event.kind === "event" && event.name === "forge.signInChanged") {
+      for (const listener of signInListeners) listener(event.data);
+      return;
+    }
     if (event.kind === "event" && event.name === "timeline.changed") {
       const follow = follows.get(event.data.session);
       if (follow) judgeTimeline(event.data.session, follow, event.data);
@@ -1265,6 +1273,8 @@ export function createServerSource(
   async function connectionCall<
     M extends
       | "sessions.stopSubagent"
+      | "forge.signIn"
+      | "forge.signInStop"
       | "agents.setupProviders"
       | "agents.setupStart"
       | "agents.setupInput"
@@ -1292,6 +1302,15 @@ export function createServerSource(
   }
 
   const done = () => undefined;
+
+  const forgeSignIn: ForgeSignInSource = {
+    start: (params) => connectionCall("forge.signIn", params, ({ run }) => run),
+    stop: (params) => connectionCall("forge.signInStop", params, done),
+    subscribe(listener) {
+      signInListeners.add(listener);
+      return () => signInListeners.delete(listener);
+    },
+  };
 
   async function markSeen(session: string): Promise<Outcome<void>> {
     const follow = follows.get(session);
@@ -1525,6 +1544,7 @@ export function createServerSource(
       for (const lose of unanswered) lose();
       unanswered.clear();
       setupListeners.clear();
+      signInListeners.clear();
       clones.close();
       notifications.pause(true);
       stopStates();
@@ -1884,6 +1904,13 @@ export function createServerSource(
         return failed(uncertain, "uncertain");
       }
     },
+    forgeSignIn: () =>
+      status.source === "server" &&
+      status.live &&
+      status.state.state === "connected" &&
+      status.state.features.includes(forgeSignInFeature)
+        ? forgeSignIn
+        : null,
     setupProviders: (params) =>
       connectionCall("agents.setupProviders", params, ({ providers }) => providers),
     setupStart: (params) => connectionCall("agents.setupStart", params, ({ run }) => run),

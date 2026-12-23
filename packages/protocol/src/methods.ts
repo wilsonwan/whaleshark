@@ -1,5 +1,6 @@
 import { browserAnnounce, browserCancel } from "./client-methods.ts";
 import { setupMethods, setupEvents } from "./agent-setup.ts";
+import { forgeSignInEvents, forgeSignInMethods } from "./forge-sign-in.ts";
 import { linkMethods } from "./links.ts";
 import { pullRequestMethods } from "./pull-requests.ts";
 import { forgeMethods } from "./forge.ts";
@@ -345,6 +346,7 @@ export const methods = {
   ...pullRequestMethods,
   ...linkMethods,
   ...forgeMethods,
+  ...forgeSignInMethods,
   "forge.account": {
     params: z.object({ forge: z.literal("github"), refresh: z.boolean().optional() }),
     result: z.discriminatedUnion("state", [
@@ -506,6 +508,7 @@ export interface EventSpec {
 export const events = {
   "browser.cancel": browserCancel,
   ...setupEvents,
+  ...forgeSignInEvents,
   ...cloneEvents,
   ...phoneEvents,
   /** One or more changes to the directory, sent to a connection that subscribed to it. */

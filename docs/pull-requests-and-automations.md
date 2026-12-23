@@ -3,7 +3,13 @@
 ## Connect GitHub
 
 Whaleshark uses GitHub's own tool, `gh`, on the computer with the server. Install it from
-[cli.github.com](https://cli.github.com), and run this in a terminal there:
+[cli.github.com](https://cli.github.com), then open **Forge** and press **Sign in**. You get a
+code, which you enter on GitHub.
+
+This also lets Git use your GitHub account on that computer, to clone and push. You can switch that
+off before you get the code.
+
+You can also run this in a terminal there:
 
 ```sh
 gh auth login

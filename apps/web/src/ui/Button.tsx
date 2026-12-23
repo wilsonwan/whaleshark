@@ -32,6 +32,28 @@ const variants: Record<ButtonVariant, string> = {
   danger: "bg-error text-accent-fg not-data-disabled:hover:opacity-90",
 };
 
+/** Leads to another address, in a new tab or in the browser of the computer the person sits at. */
+export function ButtonLink({
+  href,
+  variant = "default",
+  children,
+}: {
+  href: string;
+  variant?: ButtonVariant;
+  children: ReactNode;
+}) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className={cx(base, sizes.default, variants[variant])}
+    >
+      <span className="min-w-0 truncate">{children}</span>
+    </a>
+  );
+}
+
 export function Button({
   variant = "default",
   size = "default",

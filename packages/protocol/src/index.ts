@@ -12,6 +12,7 @@ export * from "./favorites.ts";
 export * from "./files.ts";
 export * from "./folders.ts";
 export * from "./forge-files.ts";
+export * from "./forge-sign-in.ts";
 export * from "./forge.ts";
 export * from "./frame.ts";
 export * from "./git.ts";

@@ -4,6 +4,7 @@ import { newSessionKey } from "../composer/drafts";
 import { ConnectionNotice, useDesktop } from "../connection";
 import { localMachine, useLinux } from "../desktop";
 import { type GitSource, useGitSource } from "../git";
+import { GitHubSignInHost } from "../github";
 import { GuideLink } from "../help";
 import { closeStart, currentView, showView, useHistory } from "../history";
 import { inSentence, useMachineName } from "../machines";
@@ -89,13 +90,15 @@ function Place(props: SheetProps) {
   const source = (machine ? root.forMachine?.(machine) : undefined) ?? root;
   return (
     <SourceProvider source={source}>
-      <Sheet
-        key={stays ? "stays" : "usual"}
-        {...props}
-        client={client}
-        noLinux={noLinux}
-        machine={machine}
-      />
+      <GitHubSignInHost>
+        <Sheet
+          key={stays ? "stays" : "usual"}
+          {...props}
+          client={client}
+          noLinux={noLinux}
+          machine={machine}
+        />
+      </GitHubSignInHost>
     </SourceProvider>
   );
 }

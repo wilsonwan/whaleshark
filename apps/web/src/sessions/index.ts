@@ -13,6 +13,7 @@ export {
   type ConnectionStatus,
   type Copied,
   type Delivery,
+  type ForgeSignInSource,
   type MachineSettings,
   type Model,
   type MoveResult,

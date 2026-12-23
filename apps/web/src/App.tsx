@@ -29,6 +29,7 @@ import {
   subscribeHistory,
   useHistory,
 } from "./history/history";
+import { GitHubSignInHost } from "./github";
 import { useMouseHistoryButtons } from "./history/mouse";
 import { PromptDialog } from "./machines/PromptDialog";
 import { MachinesProvider } from "./machines/context";
@@ -224,35 +225,37 @@ function AppContent({
               <GitProvider source={active?.git ?? git}>
                 <TooltipProvider>
                   <SetupProvider desktop={desktop}>
-                    <SourceProvider source={sessionSource}>
-                      <FilesProvider source={active?.files ?? files}>
-                        <TerminalProvider source={active?.terminals ?? terminals}>
-                          <Voice source={active?.dictation}>
-                            <Shell
-                              gitFor={(machine) =>
-                                workspace
-                                  ? (workspace.tools.get(machine) ?? workspace.fallback).git
-                                  : git
-                              }
-                              forge={forge}
-                              directory={source}
-                              desktopWindow={desktop.window}
-                              pages={desktop.pages}
-                            />
-                          </Voice>
-                        </TerminalProvider>
-                      </FilesProvider>
-                    </SourceProvider>
-                    <CommandPalette />
-                    <SourceProvider source={source.forMachine?.(target) ?? source}>
-                      <CleanupOverlay />
-                    </SourceProvider>
-                    <SourceProvider source={settingsSource}>
-                      <Voice source={settings?.dictation}>
-                        <SettingsWindow inUse={open} />
-                      </Voice>
-                    </SourceProvider>
-                    <AddProjectDialog />
+                    <GitHubSignInHost>
+                      <SourceProvider source={sessionSource}>
+                        <FilesProvider source={active?.files ?? files}>
+                          <TerminalProvider source={active?.terminals ?? terminals}>
+                            <Voice source={active?.dictation}>
+                              <Shell
+                                gitFor={(machine) =>
+                                  workspace
+                                    ? (workspace.tools.get(machine) ?? workspace.fallback).git
+                                    : git
+                                }
+                                forge={forge}
+                                directory={source}
+                                desktopWindow={desktop.window}
+                                pages={desktop.pages}
+                              />
+                            </Voice>
+                          </TerminalProvider>
+                        </FilesProvider>
+                      </SourceProvider>
+                      <CommandPalette />
+                      <SourceProvider source={source.forMachine?.(target) ?? source}>
+                        <CleanupOverlay />
+                      </SourceProvider>
+                      <SourceProvider source={settingsSource}>
+                        <Voice source={settings?.dictation}>
+                          <SettingsWindow inUse={open} />
+                        </Voice>
+                      </SourceProvider>
+                      <AddProjectDialog />
+                    </GitHubSignInHost>
                   </SetupProvider>
                   {notice}
                   {desktop.notifications && (

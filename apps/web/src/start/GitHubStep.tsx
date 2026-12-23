@@ -1,4 +1,5 @@
 import { Check } from "lucide-react";
+import { GitHubSignInButton, useGitHubSignIn } from "../github";
 import { useCopy } from "../help";
 import { Button } from "../ui/Button";
 import type { GitHubReading } from "./github";
@@ -16,6 +17,7 @@ export function GitHubStep({
   check: () => void;
 }) {
   const [copied, copy] = useCopy();
+  const signIn = useGitHubSignIn();
   if (reading.state === "checking")
     return (
       <p role="status" className="text-muted">
@@ -30,6 +32,16 @@ export function GitHubStep({
           Signed in as <strong className="font-semibold">{reading.login}</strong>
         </span>
       </p>
+    );
+  if (reading.state === "signed-out" && signIn)
+    return (
+      <div className="flex flex-col gap-3">
+        <p role="status">Not signed in.</p>
+        <div className="flex flex-wrap gap-2">
+          <GitHubSignInButton signIn={signIn} onSignedIn={check} />
+          <Button onClick={check}>Check again</Button>
+        </div>
+      </div>
     );
   return (
     <div className="flex flex-col gap-3">
