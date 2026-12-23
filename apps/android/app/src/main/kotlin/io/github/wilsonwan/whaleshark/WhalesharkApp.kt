@@ -513,6 +513,7 @@ internal class Shell(
                     return@withLock JoinResult.NotSaved(SAVE_FAILED)
                 }
                 remember(seen + (next.id to computer.identity(server = computer.id)))
+                added.add(next.id)
                 publish(updated)
                 connections.get(next.id)?.connect()
                 JoinResult.Joined(next.id)
