@@ -708,7 +708,7 @@ test("answering sessions keep their machine on fetch, reload and pushed items", 
   const { source, b } = await live();
   const listener = { item: vi.fn(), reload: vi.fn() };
   source.subscribeTimeline(key, listener);
-  const reading = source.fetchTimeline(key);
+  const reading = source.fetchTimeline(key, 2);
   const question = {
     id: "q",
     kind: "request" as const,

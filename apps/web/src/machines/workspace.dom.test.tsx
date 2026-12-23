@@ -415,8 +415,11 @@ test("the page provider and the terminal pane use the raw session suffix on its 
   expect(a.waiting()).not.toContain("terminals.list");
   await act(async () =>
     b.replyTo(
-      "timeline.fetch",
+      "timeline.subscribe",
       result({
+        epoch: "e",
+        seq: 1,
+        reset: true,
         items: [
           {
             kind: "page",
