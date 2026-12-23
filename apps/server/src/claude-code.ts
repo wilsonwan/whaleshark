@@ -193,6 +193,9 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       install: {
         command: "curl -fsSL https://claude.ai/install.sh | bash",
         docs: "https://code.claude.com/docs/en/setup",
+        update: ["update"],
+        // Claude Code 2.1.357's installer uninstalls the claude package of npm's global folder.
+        env: { npm_config_prefix: "/nonexistent" },
       },
       signIn: { program: options.locate, args: ["auth", "login"] },
     },

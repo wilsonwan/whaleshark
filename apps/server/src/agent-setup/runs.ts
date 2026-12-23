@@ -4,11 +4,12 @@ import {
   errorCode,
   maxActiveSetups,
   maxEndedSetups,
+  maxSetupLogBytes,
   type ParsedParams,
   type Result,
   type SetupRun,
 } from "@whaleshark/protocol";
-import type { AgentAdapter } from "../adapter.ts";
+import type { AgentAdapter, AgentCheck } from "../adapter.ts";
 import type { AgentChecks } from "../agent-checks.ts";
 import type { AgentEnvironments } from "../agent-environment.ts";
 import { findProgram, pathFolders } from "../agent-program.ts";
@@ -17,7 +18,15 @@ import { MethodError } from "../method-error.ts";
 import type { Call } from "../methods.ts";
 import type { Sessions } from "../sessions.ts";
 import type { SessionClock } from "../timeline.ts";
-import { setupEnvironment, setupMessage, setupProgram, unsupported } from "./commands.ts";
+import {
+  installEnvironment,
+  setupEnvironment,
+  setupMessage,
+  setupProgram,
+  unsupported,
+} from "./commands.ts";
+import { installed, installFailure } from "./failure.ts";
+import { InstallProcess } from "./install-process.ts";
 import { SetupOutput } from "./output.ts";
 import { SetupProcess } from "./process.ts";
 
@@ -34,25 +43,50 @@ interface Options {
   clock: SessionClock;
 }
 
+type Program = ReturnType<typeof setupProgram>;
+
 interface Active {
   run: SetupRun;
   adapter: AgentAdapter;
+  program: Program;
+  env: Record<string, string>;
+  /** Whether it replaces an agent that is there, which no session may be using. */
+  update: boolean;
+  /** Whether its starter has the reply. */
+  admitted?: boolean;
+  ending?: boolean;
   privateInput?: boolean;
   muted?: boolean;
   owner?: Transfers;
   output?: SetupOutput;
   process?: SetupProcess;
+  install?: InstallProcess;
+}
+
+interface Ended {
+  run: SetupRun;
+  log?: string;
+  owner?: WeakRef<Transfers>;
+  timer: unknown;
 }
 
 function busy(message: string) {
   return new MethodError(errorCode.setupBusy, message);
 }
 
+function notRunning() {
+  return new MethodError(errorCode.invalidParams, "This setup is no longer running.");
+}
+
+function sessionWorking(adapter: AgentAdapter) {
+  return setupMessage(adapter.name, "A session of ", " is working. Wait for it to finish.");
+}
+
 export class AgentSetups {
   #options: Options;
   #peers = new Map<Transfers, Peer["sendEvent"]>();
   #active = new Map<string, Active>();
-  #ended = new Map<string, { run: SetupRun; owner?: WeakRef<Transfers>; timer: unknown }>();
+  #ended = new Map<string, Ended>();
   #closed = false;
 
   constructor(options: Options) {
@@ -66,9 +100,10 @@ export class AgentSetups {
       for (const active of this.#active.values()) {
         if (active.owner !== peer.transfers) continue;
         active.owner = undefined;
-        if (!active.output) this.#active.delete(active.run.id);
+        if (!active.admitted) this.#active.delete(active.run.id);
         else if (active.run.action === "signIn") active.process?.stop();
       }
+      this.#installNext();
     };
   }
 
@@ -117,22 +152,22 @@ export class AgentSetups {
         errorCode.agentUnavailable,
         setupMessage(adapter.name, "Install ", " first."),
       );
-    const program = setupProgram(adapter, params, environment);
-    const env = setupEnvironment(environment, home);
+    const program = setupProgram(adapter, params, environment, state);
+    const env = install
+      ? installEnvironment(environment, home, program.env)
+      : setupEnvironment(environment, home);
     if (this.#closed || !this.#peers.has(call.transfers))
       throw new MethodError(errorCode.notAllowed, "The connection has closed.");
     const others = [...this.#active.values()];
     if (this.#managing.has(agent)) throw busy("This agent is being set up.");
-    if (others.some(({ run }) => run.agent === agent))
-      throw busy(setupMessage(adapter.name, "", " is already being set up."));
-    if (install && others.some(({ run }) => run.action === "install"))
-      throw busy("Another agent is being installed. Wait for it to finish.");
+    const same = others.find(({ run }) => run.agent === agent);
+    if (same && install && same.run.action === "install") return { run: same.run };
+    if (same) throw busy(setupMessage(adapter.name, "", " is already being set up."));
     if (install && state !== "missing" && sessions.hasRunningTurn(agent))
-      throw new MethodError(
-        errorCode.sessionBusy,
-        setupMessage(adapter.name, "A session of ", " is working. Wait for it to finish."),
-      );
-    if (others.length >= maxActiveSetups) throw busy("Too many setups are running.");
+      throw new MethodError(errorCode.sessionBusy, sessionWorking(adapter));
+    const waiting = install && others.some(({ run }) => run.action === "install");
+    if (!waiting && others.filter(({ run }) => !run.waiting).length >= maxActiveSetups)
+      throw busy("Too many setups are running.");
 
     const run: SetupRun = {
       id: randomUUID(),
@@ -143,16 +178,42 @@ export class AgentSetups {
       ended: null,
       exitCode: null,
       check: null,
+      ...(waiting && { waiting }),
     };
-    const active: Active = { run, adapter, privateInput: params.apiKey, owner: call.transfers };
+    const active: Active = {
+      run,
+      adapter,
+      program,
+      env,
+      update: state !== "missing",
+      privateInput: params.apiKey,
+      owner: call.transfers,
+    };
     this.#active.set(run.id, active);
-    call.afterReply(() => this.#launch(active, program, env));
+    call.afterReply(() => {
+      if (!this.#active.has(run.id)) return;
+      active.admitted = true;
+      if (active.run.waiting) this.#changed(active.run);
+      if (install) this.#installNext();
+      else this.#launch(active);
+    });
     return { run };
   }
 
-  #launch(active: Active, program: ReturnType<typeof setupProgram>, env: Record<string, string>) {
-    const { run } = active;
-    const { home, log, clock } = this.#options;
+  /** One install at a time: installers change the same shell profiles and npm folders. */
+  #installNext() {
+    const next = [...this.#active.values()].find(({ run }) => run.action === "install");
+    if (this.#closed || !next?.admitted || next.output || next.ending) return;
+    if (next.run.waiting) {
+      const { waiting: _waiting, ...run } = next.run;
+      next.run = { ...run, started: this.#options.clock.now() };
+    }
+    this.#launch(next);
+  }
+
+  #launch(active: Active) {
+    const { run, env, program } = active;
+    const { home, log, clock, sessions } = this.#options;
     log(`Started setup ${run.id} ${run.agent} ${run.action}`);
     const output = new SetupOutput(run.action === "signIn", (text, link, replace) => {
       const data = { run: run.id, text, ...(link && { link }), ...(replace && { replace }) };
@@ -161,31 +222,34 @@ export class AgentSetups {
       }
     });
     active.output = output;
+    this.#changed(run);
+    if (active.update && run.action === "install" && sessions.hasRunningTurn(run.agent)) {
+      void this.#finish(active, null, sessionWorking(active.adapter));
+      return;
+    }
+    const options = {
+      args: program.args,
+      env,
+      cwd: home,
+      clock,
+      onText: (text: string) => {
+        if (!active.muted) output.push(text);
+      },
+      onEnd: (code: number | null) => void this.#finish(active, code),
+    };
     try {
       const command =
         run.action === "install"
           ? findProgram("bash", pathFolders(env.PATH))
           : findProgram(basename(program.command), [dirname(program.command)]) && program.command;
       if (!command) throw new Error("No executable");
-      active.process = new SetupProcess({
-        command,
-        args: program.args,
-        env,
-        cwd: home,
-        clock,
-        limitMs: 15 * 60_000,
-        onText: (text) => {
-          if (!active.muted) output.push(text);
-        },
-        onEnd: (code) => void this.#finish(active, code),
-      });
+      if (run.action === "install")
+        active.install = new InstallProcess({ ...options, id: run.id, command });
+      else active.process = new SetupProcess({ ...options, command, limitMs: 15 * 60_000 });
     } catch {
-      this.#changed(run);
       output.push("Whaleshark could not start the setup command.\n");
       void this.#finish(active, null);
-      return;
     }
-    this.#changed(run);
   }
 
   #changed(run: SetupRun) {
@@ -193,22 +257,28 @@ export class AgentSetups {
     for (const send of this.#peers.values()) send("agents.setupChanged", data);
   }
 
-  #owned(id: string, call: Call) {
+  #find(id: string) {
     const active = this.#active.get(id);
     const ended = this.#ended.get(id);
     if (!active && !ended) throw new MethodError(errorCode.notFound, "There is no such setup run.");
+    return { active, ended };
+  }
+
+  #owned(id: string, call: Call) {
+    const { active, ended } = this.#find(id);
     if ((active?.owner ?? ended?.owner?.deref()) !== call.transfers)
       throw new MethodError(
         errorCode.notAllowed,
         "Only the starting connection can control this setup.",
       );
     const input = active?.process?.input;
-    if (!active?.process || !input)
-      throw new MethodError(errorCode.invalidParams, "This setup is no longer running.");
+    if (!active?.process || !input) throw notRunning();
     return { active, process: active.process, input };
   }
 
+  /** An install takes no input. An older app may still send some, which is dropped. */
   input(params: ParsedParams<"agents.setupInput">, call: Call) {
+    if (this.#find(params.run).active?.run.action === "install") return {};
     const { active, input } = this.#owned(params.run, call);
     if (input.waiting) throw busy("Wait for the previous line to be written.");
     if (active.privateInput && params.text !== undefined) active.muted = true;
@@ -217,29 +287,65 @@ export class AgentSetups {
     return {};
   }
 
+  /** Everyone sees an install and may stop it. A sign-in belongs to the connection that started it. */
   stop(id: string, call: Call) {
-    this.#owned(id, call).process.stop();
+    const { active, ended } = this.#find(id);
+    if ((active ?? ended)?.run.action !== "install") {
+      this.#owned(id, call).process.stop();
+      return {};
+    }
+    if (!active) throw notRunning();
+    if (active.install) active.install.stop();
+    else if (!active.output && !active.ending) void this.#finish(active, null);
     return {};
   }
 
-  async #finish(active: Active, exitCode: number | null) {
+  /** `refusal` is why an install did not run. An install without a process was stopped. */
+  async #finish(active: Active, exitCode: number | null, refusal?: string) {
     if (this.#closed) return;
-    const { checks, log, clock } = this.#options;
-    const { adapter, run } = active;
-    const outcome = active.process?.outcome;
-    active.process = undefined;
-    active.output?.end();
-    checks.forget(adapter.id);
+    active.ending = true;
+    const { log, clock } = this.#options;
+    const { adapter, output, update } = active;
+    const { waiting: _waiting, ...run } = active.run;
+    const install = run.action === "install";
+    const outcome = active.install?.outcome ?? active.process?.outcome;
+    active.install = active.process = undefined;
+    output?.end();
+    const check = await this.#checkAgain(adapter, install && !outcome && !refusal);
     if (adapter.setup?.signIn?.providers) this.#options.models.forget(adapter.id);
-    const check = await checks.get(adapter);
     if (this.#closed) return;
+    const stopped = install && (outcome === "stopped" || !output);
+    const succeeded = install ? installed(check) && !refusal && !outcome : exitCode === 0;
+    const state = stopped
+      ? "stopped"
+      : outcome
+        ? outcome === "stalled"
+          ? "timed-out"
+          : outcome
+        : succeeded
+          ? "succeeded"
+          : "failed";
+    const text = output?.last(maxSetupLogBytes) ?? "";
+    const failed = install && (state === "failed" || state === "timed-out");
     const summary: SetupRun = {
       ...run,
       ...(active.muted && !outcome && exitCode !== 0 && { apiKeyFailed: true as const }),
+      ...(failed && {
+        reason:
+          refusal ??
+          installFailure({
+            name: adapter.name,
+            update,
+            outcome: outcome === "stopped" ? undefined : outcome,
+            exitCode,
+            log: text,
+            check,
+          }),
+      }),
       ended: clock.now(),
       exitCode,
       check: check.state,
-      state: outcome ?? (exitCode === 0 ? "succeeded" : "failed"),
+      state,
     };
     this.#active.delete(run.id);
     active.output = undefined;
@@ -251,23 +357,45 @@ export class AgentSetups {
     const timer = clock.setTimeout(() => this.#ended.delete(run.id), 10 * 60_000);
     this.#ended.set(run.id, {
       run: summary,
+      ...(failed && { log: text }),
       owner: active.owner && new WeakRef(active.owner),
       timer,
     });
     log(`Ended setup ${run.id} ${summary.state} exit ${exitCode} check ${summary.check}`);
     this.#changed(summary);
+    this.#installNext();
+  }
+
+  /** The first start of a program that was just written can take longer than a check waits. */
+  async #checkAgain(adapter: AgentAdapter, patient: boolean): Promise<AgentCheck> {
+    const { checks } = this.#options;
+    checks.forget(adapter.id);
+    const check = await checks.get(adapter);
+    if (!patient || check.state !== "unknown" || check.version !== null) return check;
+    checks.forget(adapter.id);
+    return checks.get(adapter);
   }
 
   list(): Result<"agents.setupRuns"> {
-    const runs = [...this.#active.values()].map(({ run, output }) =>
-      run.action === "install" ? { ...run, text: output?.text ?? "" } : run,
+    const active = [...this.#active.values()];
+    const waiting = active.filter(({ run }) => run.waiting).map(({ run }) => run);
+    const runs = active
+      .filter(({ run }) => !run.waiting)
+      .map(({ run, output }) =>
+        run.action === "install" ? { ...run, text: output?.text ?? "" } : run,
+      );
+    const ended = Array.from(this.#ended.values(), ({ run, log }) =>
+      log === undefined ? run : { ...run, log },
     );
-    return { runs: [...runs, ...Array.from(this.#ended.values(), ({ run }) => run)] };
+    return { runs: [...runs, ...ended], ...(waiting.length > 0 && { waiting }) };
   }
 
   shutdown() {
     this.#closed = true;
-    for (const active of this.#active.values()) active.process?.close();
+    for (const active of this.#active.values()) {
+      active.process?.close();
+      active.install?.close();
+    }
     for (const entry of this.#ended.values()) this.#options.clock.clearTimeout(entry.timer);
     this.#active.clear();
     this.#ended.clear();

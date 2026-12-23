@@ -7,7 +7,12 @@ import kotlinx.serialization.json.*
 
 data class AgentSetup(val install: InstallOffer?, val signIn: SignInOffer?)
 
-data class InstallOffer(val command: String?, val docs: String)
+/** [unattended] is whether an install never asks anything. On an older server it may. */
+data class InstallOffer(
+    val command: String?,
+    val docs: String,
+    val unattended: Boolean = false,
+)
 
 data class SignInOffer(val command: String, val docs: String?, val provider: Boolean)
 
@@ -41,6 +46,8 @@ data class SetupRun(
     val exitCode: Long?,
     val check: AgentState?,
     val text: String? = null,
+    val waiting: Boolean = false,
+    val reason: String? = null,
 ) {
     val running
         get() = state == SetupState.RUNNING
@@ -156,6 +163,7 @@ internal fun readAgentSetup(value: JsonElement, path: String): AgentSetup {
             InstallOffer(
                 offer.orNull("command", ::command),
                 docs(offer.required("docs"), offer.at("docs")),
+                offer.flag("unattended"),
             )
         },
         f.orNull("signIn") { v, p ->
@@ -168,6 +176,8 @@ internal fun readAgentSetup(value: JsonElement, path: String): AgentSetup {
         },
     )
 }
+
+private fun Fields.flag(key: String) = key in json && boolean(key)
 
 internal fun Fields.runId(key: String) =
     text(key, 36).also { if (!uuid.matches(it)) invalid(at(key), "invalid run id") }
@@ -218,11 +228,14 @@ internal fun readSetupRun(f: Fields, listed: Boolean = false): SetupRun {
                 AgentState.entries.find { it.wire == check } ?: AgentState.UNKNOWN
             },
             if (listed && "text" in f.json) f.output(Limits.MAX_SETUP_TEXT_BYTES) else null,
+            f.flag("waiting"),
+            f.optional("reason", ::readString),
         )
     if (
         run.running && (run.check != null || run.ended != null || run.exitCode != null) ||
             !run.running && (run.ended == null || run.check == null) ||
-            run.text != null && (!run.running || run.action != SetupAction.INSTALL)
+            run.text != null && (!run.running || run.action != SetupAction.INSTALL) ||
+            run.waiting && (!run.running || run.action != SetupAction.INSTALL)
     )
         invalid(f.path, "inconsistent setup")
     return run
@@ -240,7 +253,10 @@ internal fun readSetupRuns(f: Fields): List<SetupRun> {
             active.count { it.action == SetupAction.INSTALL } > 1
     )
         invalid(f.at("runs"), "too many setups")
-    return runs
+    val waiting =
+        if ("waiting" in f.json) f.list("waiting", max = Limits.MAX_AGENTS) { readSetupRun(it) }
+        else emptyList()
+    return runs + waiting
 }
 
 fun readSetupChange(data: JsonObject) = readSetupRun(Fields(data, "data").fields("run"))

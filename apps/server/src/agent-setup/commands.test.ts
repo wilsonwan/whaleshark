@@ -11,7 +11,7 @@ import { acpAdapter } from "../acp.ts";
 import { antigravity } from "../antigravity.ts";
 import { AgentEnvironments, inheritedAgentVariables } from "../agent-environment.ts";
 import { TestClock } from "../test-sessions.ts";
-import { setupEnvironment, setupOffer, setupProgram } from "./commands.ts";
+import { installEnvironment, setupEnvironment, setupOffer, setupProgram } from "./commands.ts";
 import { setupAdapter } from "./test-adapter.ts";
 
 type Data = {
@@ -65,12 +65,12 @@ test("each production row and hook uses a literal HTTPS installer and reviewed l
       "grok",
     ]);
     for (const adapter of agents) {
-      expect(setupOffer(adapter.setup!, env).signIn).toBeNull();
+      expect(setupOffer(adapter.setup!, env, "ready").signIn).toBeNull();
       expect(adapter.setup?.install?.command).toMatch(/^curl /);
     }
     for (const file of ["claude", "codex", "agy", "pi", "opencode", "copilot", "grok"])
       writeFileSync(join(home, file), "#!/bin/bash\nexit 1", { mode: 0o700 });
-    expect(agents.map((a) => setupOffer(a.setup!, env).signIn?.command)).toEqual(commands);
+    expect(agents.map((a) => setupOffer(a.setup!, env, "ready").signIn?.command)).toEqual(commands);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -108,11 +108,11 @@ test("only declared ACP setup arguments follow the locator's own arguments", () 
   const hooks = { ...antigravity, setup: { signIn: { args: ["login"] } } };
   const adapter = acpAdapter(hooks, { locate });
   const params = { agent: adapter.id, action: "signIn" } as const;
-  expect(setupOffer(adapter.setup!, {})).toEqual({
+  expect(setupOffer(adapter.setup!, {}, "ready")).toEqual({
     install: null,
     signIn: { command: "in prefix login", docs: null, provider: false },
   });
-  expect(setupProgram(adapter, params, {})).toEqual({
+  expect(setupProgram(adapter, params, {}, "ready")).toEqual({
     command: "/stand/in",
     args: ["prefix", "login"],
   });
@@ -128,15 +128,25 @@ test("the provider is a single argument and neither displayed nor expanded comma
     },
   };
   const adapter = { ...setupAdapter, setup };
-  expect(setupProgram(adapter, params, {}).args).toEqual([params.provider, "x".repeat(427)]);
+  expect(setupProgram(adapter, params, {}, "ready").args).toEqual([
+    params.provider,
+    "x".repeat(427),
+  ]);
   setup.signIn.args[1] += "a";
-  expect(() => setupProgram(adapter, params, {})).toThrow(/cannot sign in/);
+  expect(() => setupProgram(adapter, params, {}, "ready")).toThrow(/cannot sign in/);
   setup.signIn.args[1] = "a".repeat(490);
-  expect(() => setupOffer(setup, {})).toThrow();
-  expect(() => setupProgram(adapter, { ...params, provider: "a" }, {})).toThrow(/cannot sign in/);
+  expect(() => setupOffer(setup, {}, "ready")).toThrow();
+  expect(() => setupProgram(adapter, { ...params, provider: "a" }, {}, "ready")).toThrow(
+    /cannot sign in/,
+  );
   const install = { command: "x".repeat(501), docs: "https://example.org" };
   expect(() =>
-    setupProgram({ ...adapter, setup: { install } }, { agent: "test", action: "install" }, {}),
+    setupProgram(
+      { ...adapter, setup: { install } },
+      { agent: "test", action: "install" },
+      {},
+      "missing",
+    ),
   ).toThrow(/cannot install/);
 });
 
@@ -180,7 +190,7 @@ test.each([
   "only absolute programs and one provider slot can be offered and run (%s)",
   (command, args) => {
     const setup = { signIn: { program: () => ({ command, args: [] }), args } };
-    expect(setupOffer(setup, {}).signIn).toBeNull();
+    expect(setupOffer(setup, {}, "ready").signIn).toBeNull();
     expect(() =>
       setupProgram(
         { ...setupAdapter, setup },
@@ -190,6 +200,7 @@ test.each([
           ...(args.length === 2 && { provider: "test" }),
         },
         {},
+        "ready",
       ),
     ).toThrow(/cannot sign in/);
   },
@@ -232,13 +243,65 @@ test("each installer and its documentation match the vendor page", () => {
 test("only Pi declares the alternative login command, with no credential argument", () => {
   const pi = piAdapter(() => ({ command: "/bin/pi", args: [] }));
   const params = { agent: "pi", action: "signIn", provider: "studio", apiKey: true } as const;
-  expect(setupProgram(pi, params, {}).args).toEqual(["auth", "login", "studio", "--api-key"]);
-  expect(() => setupProgram(pi, { ...params, action: "install" }, {})).toThrow();
+  expect(setupProgram(pi, params, {}, "ready").args).toEqual([
+    "auth",
+    "login",
+    "studio",
+    "--api-key",
+  ]);
+  expect(() => setupProgram(pi, { ...params, action: "install" }, {}, "ready")).toThrow();
   for (const adapter of agents)
     if (adapter.id !== "pi") {
       expect(adapter.setup?.signIn?.apiKeyArgs).toBeUndefined();
-      expect(() => setupProgram(adapter, { ...params, agent: adapter.id }, {})).toThrow(
+      expect(() => setupProgram(adapter, { ...params, agent: adapter.id }, {}, "ready")).toThrow(
         "cannot sign in",
       );
     }
+});
+
+test("an agent that is there is updated by its own command, and that is the command shown", () => {
+  const home = mkdtempSync(join(tmpdir(), "update-"));
+  try {
+    for (const file of ["claude", "codex", "agy", "pi", "opencode", "copilot", "grok"])
+      writeFileSync(join(home, file), "#!/bin/bash\nexit 1", { mode: 0o700 });
+    const env = { HOME: home, PATH: home };
+    const shown = (state: "missing" | "outdated") =>
+      agents.map((agent) => setupOffer(agent.setup!, env, state).install);
+    expect(shown("outdated").map((install) => install?.command)).toEqual([
+      "claude update",
+      "codex update",
+      "agy update",
+      "pi update",
+      "opencode upgrade",
+      "copilot update",
+      "grok update",
+    ]);
+    expect(shown("missing").every((install) => install?.command?.startsWith("curl "))).toBe(true);
+    expect(shown("missing").every((install) => install?.unattended)).toBe(true);
+    const claude = agents[0]!;
+    const install = { agent: claude.id, action: "install" } as const;
+    const update = setupProgram(claude, install, env, "outdated");
+    expect(update.args.slice(-2)).toEqual([join(home, "claude"), "update"]);
+    expect(update.env).toBeUndefined();
+    expect(setupProgram(claude, install, env, "missing").env).toEqual({
+      npm_config_prefix: "/nonexistent",
+    });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("an install has no program that asks for a password and keeps the agent's own switches", () => {
+  const env = { PATH: "/bin", SUDO_ASKPASS: "/ask", SSH_ASKPASS: "/ask", GIT_ASKPASS: "/ask" };
+  const own = agents.find(({ id }) => id === "codex")!.setup!.install!.env;
+  expect(installEnvironment({ ...env, SHELL: "/bin/fish" }, "/home/test", own)).toEqual({
+    HOME: "/home/test",
+    PATH: "/bin",
+    SHELL: "/bin/fish",
+    TERM: "dumb",
+    NO_COLOR: "1",
+    GIT_TERMINAL_PROMPT: "0",
+    CODEX_NON_INTERACTIVE: "1",
+  });
+  expect(installEnvironment(env, "/home/test").SHELL).toBe("/bin/sh");
 });

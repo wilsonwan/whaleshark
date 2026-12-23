@@ -53,9 +53,9 @@ class AgentSetupScreenTest : ShellFixture() {
     private fun secure() = compose.activity.window.attributes.flags and FLAG_SECURE != 0
 
     @Test
-    fun reviewCancelDocsInstallBackAndFreshSignIn() = runTest {
+    fun onePressInstallBackAndFreshSignIn() = runTest {
         val fake = open {
-            agents = setupAgents("outdated", command = "fixture\u200b update")
+            agents = setupAgents("outdated", command = "fixture update")
             setupStart = setupRun(action = INSTALL)
         }
         tag("setup-install-future7")
@@ -63,19 +63,10 @@ class AgentSetupScreenTest : ShellFixture() {
             .assertHeightIsAtLeast(48.dp)
             .assert(namesTheAgent("Update "))
         tag("setup-signIn-future7").assertDoesNotExist()
-        tap("setup-install-future7")
-        tag("setup-command").assertTextContains("hidden character U+200B", substring = true)
-        assertTrue(secure())
-        tap("setup-docs")
-        val intent = shadowOf(app).nextStartedActivity
-        assertEquals("https://example.test/docs", intent.dataString)
-        assertTrue(intent.hasCategory(Intent.CATEGORY_BROWSABLE))
-        tap("setup-cancel")
-        tag("agents").assertExists()
         assertFalse(secure())
-        assertTrue(fake.params("agents.setupStart").isEmpty())
         tap("setup-install-future7")
-        tap("setup-start")
+        tag("setup-command").assertDoesNotExist()
+        tag("setup-start").assertDoesNotExist()
         testScheduler.runCurrent()
         val sent = fake.params("agents.setupStart").single()
         assertEquals(setOf("agent", "action"), sent.keys)
@@ -102,6 +93,41 @@ class AgentSetupScreenTest : ShellFixture() {
         tag("setup-provider").assertDoesNotExist()
         tag("setup-command").assertTextEquals("fixture login")
         tap("setup-cancel")
+    }
+
+    @Test
+    fun unattendedInstallHasNoInputWaitsAndTriesAgain() = runTest {
+        val fake = open {
+            agents = setupAgents("missing", unattended = true)
+            setupStart = setupRun(action = INSTALL, waiting = true)
+        }
+        tap("setup-install-future7")
+        testScheduler.runCurrent()
+        compose.onNodeWithText("Waiting for another installation to finish.").assertExists()
+        tap("back")
+        tag("setup-watch-future7").assertTextEquals("Waiting…")
+        fake.setupChange(setupRun(action = INSTALL))
+        testScheduler.runCurrent()
+        tag("setup-watch-future7").assertTextEquals("Installing…")
+        tap("setup-watch-future7")
+        tag("setup-stop").assertExists()
+        tag("setup-input").assertDoesNotExist()
+        tag("setup-enter").assertDoesNotExist()
+        assertFalse(secure())
+        compose.onNodeWithText("Never enter a secret here.", substring = true).assertDoesNotExist()
+        val reason = "Fixture needs unzip. Install it on this computer, then try again."
+        fake.setupChange(setupRun(action = INSTALL, state = "failed", reason = reason))
+        testScheduler.runCurrent()
+        compose.onNodeWithText(reason).assertExists()
+        fake.failNext("agents.setupStart", "session_busy", "Wait for the session.")
+        tap("setup-install-again")
+        testScheduler.runCurrent()
+        compose.onNodeWithText("Wait for the session.").assertExists()
+        fake.setupStart = setupRun(2, INSTALL)
+        tap("setup-install-again")
+        testScheduler.runCurrent()
+        assertEquals(3, fake.params("agents.setupStart").size)
+        tag("setup-stop").assertExists()
     }
 
     @Test
@@ -265,16 +291,16 @@ class AgentSetupScreenTest : ShellFixture() {
 
     @Test
     fun noBrowserAndExistingSecureFlag() = runTest {
-        open()
+        open { agents = setupAgents(command = null) }
         compose.runOnUiThread { compose.activity.window.addFlags(FLAG_SECURE) }
-        tap("setup-install-future7")
         shadowOf(app).checkActivities(true)
         try {
-            tap("setup-docs")
+            tap("setup-install-future7")
             compose.onNodeWithText("No browser is available.").assertExists()
         } finally {
             shadowOf(app).checkActivities(false)
         }
+        tap("setup-signIn-future7")
         tap("setup-cancel")
         tag("agents").assertExists()
         assertTrue(secure())
@@ -378,9 +404,8 @@ class AgentSetupScreenTest : ShellFixture() {
         fun checkAwake(expected: Boolean) = compose.runOnIdle {
             assertEquals(expected, awake(compose.activity.window.decorView))
         }
-        tap("setup-install-future7")
         checkAwake(false)
-        tap("setup-start")
+        tap("setup-install-future7")
         testScheduler.runCurrent()
         checkAwake(true)
         tap("back")

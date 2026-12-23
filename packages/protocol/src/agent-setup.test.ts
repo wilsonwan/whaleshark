@@ -1,6 +1,11 @@
 import { expect, test } from "vite-plus/test";
 import { agentSchema, agentsListResultSchema } from "./agents.ts";
-import { setupMethods, setupEvents } from "./agent-setup.ts";
+import {
+  maxSetupLogBytes,
+  maxSetupReasonLength,
+  setupEvents,
+  setupMethods,
+} from "./agent-setup.ts";
 import { encodeMessage } from "./messages.ts";
 import { maxFrameLength } from "./frame.ts";
 import { methodExamples, eventExamples } from "./examples.ts";
@@ -118,6 +123,29 @@ test("four active runs and eight ended summaries including one escaped install t
     { link: "https://a b" },
   ])
     expect(output.safeParse({ ...data, ...bad }).success).toBe(false);
+});
+
+test("eight failed installs with their reasons and logs, and 64 waiting ones, fit a frame", () => {
+  const reason = "\0".repeat(maxSetupReasonLength);
+  const log = "\0".repeat(maxSetupLogBytes);
+  const failed = { ...ended, action: "install", state: "failed", reason, log };
+  const waiting = { ...run, action: "install", waiting: true };
+  const install = { ...run, action: "install", text: "\0".repeat(256 * 1024) };
+  const full = {
+    runs: [install, ...Array.from({ length: 8 }, () => failed)],
+    waiting: Array.from({ length: 64 }, () => waiting),
+  };
+  expect(frame(list.parse(full))).toBeLessThan(maxFrameLength);
+  for (const invalid of [
+    { ...failed, reason: reason + "a" },
+    { ...failed, log: log + "a" },
+    { ...failed, action: "signIn" },
+    { ...install, reason: "why" },
+    { ...install, log: "why" },
+    { ...failed, waiting: true },
+    { ...run, waiting: true },
+  ])
+    expect(list.safeParse({ runs: [invalid] }).success).toBe(false);
 });
 
 test("64 fully populated agents fit a frame, old rows and documentation-only installs still parse", () => {

@@ -104,6 +104,7 @@ export class Setups {
       )
         run.interrupted = true;
       forgetOwner(run);
+      run.sending = run.stopping = false;
     }
     this.status = "offline";
     this.error = undefined;
@@ -143,7 +144,7 @@ export class Setups {
     );
   }
 
-  reason(agent: string, action: Action) {
+  reason(agent: string, action: Action, queues = false) {
     if (this.#connection === undefined || this.#connection !== this.#current())
       return "Connect first.";
     if (this.status !== "ready") return "Waiting for the list of setups.";
@@ -152,6 +153,7 @@ export class Setups {
       this.active().map((run) => run.summary),
       agent,
       action,
+      queues,
     );
   }
 
@@ -303,8 +305,8 @@ export class Setups {
     }
   }
 
-  async start(params: Params<"agents.setupStart">): Promise<Outcome<Run> | null> {
-    const reason = this.reason(params.agent, params.action);
+  async start(params: Params<"agents.setupStart">, queues = false): Promise<Outcome<Run> | null> {
+    const reason = this.reason(params.agent, params.action, queues);
     if (reason) return failed(reason);
     let lose!: () => void;
     const lost = new Promise<null>((resolve) => {
@@ -343,8 +345,10 @@ export class Setups {
   async control(run: Run, input?: { text: string } | { key: SetupKey }) {
     const id = run.summary.id;
     const sending = input !== undefined;
+    const on = this.#connection;
+    const shared = !sending && run.summary.action === "install";
     if (
-      !run.owned ||
+      (!run.owned && !shared) ||
       run.summary.state !== "running" ||
       run.stopping ||
       (sending && run.sending) ||
@@ -359,7 +363,8 @@ export class Setups {
     const result = await (sending
       ? this.source.setupInput({ run: id, ...input })
       : this.source.setupStop({ run: id }));
-    if (!run.owned || run.summary.state !== "running") return;
+    if ((!run.owned && !shared) || run.summary.state !== "running" || on !== this.#connection)
+      return;
     if (sending) run.sending = false;
     if (!result.ok) {
       if (!sending) run.stopping = false;

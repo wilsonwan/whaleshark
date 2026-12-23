@@ -16,6 +16,7 @@ internal fun setupAgents(
     provider: Boolean = false,
     command: String? = "fixture install",
     sign: Boolean = true,
+    unattended: Boolean = false,
 ) = buildJsonObject {
     putJsonArray("agents") {
         addJsonObject {
@@ -28,6 +29,7 @@ internal fun setupAgents(
                 putJsonObject("install") {
                     put("command", command)
                     put("docs", "https://example.test/docs")
+                    if (unattended) put("unattended", true)
                 }
                 if (sign)
                     putJsonObject("signIn") {
@@ -52,6 +54,8 @@ internal fun setupRun(
     state: String = "running",
     agent: String = "future7",
     text: String? = null,
+    waiting: Boolean = false,
+    reason: String? = null,
 ) = buildJsonObject {
     put("id", setupId(n))
     put("action", action.wire)
@@ -62,6 +66,8 @@ internal fun setupRun(
     put("exitCode", JsonNull)
     put("check", if (state == "running") null else "signed-out")
     if (text != null) put("text", text)
+    if (waiting) put("waiting", true)
+    if (reason != null) put("reason", reason)
 }
 
 internal suspend fun FakeMachine.setupChange(run: JsonObject) =
@@ -101,8 +107,12 @@ class AgentSetupsTest {
     private val target
         get() = checkNotNull(store.view)
 
-    private suspend fun TestScope.prepare(provider: Boolean = false) {
-        fake = FakeMachine(backgroundScope, agents = setupAgents(provider = provider))
+    private suspend fun TestScope.prepare(provider: Boolean = false, unattended: Boolean = false) {
+        fake =
+            FakeMachine(
+                backgroundScope,
+                agents = setupAgents(provider = provider, unattended = unattended),
+            )
         fake.connect()
         worker = ComposerRulesTest.PausableWorker(StandardTestDispatcher(testScheduler))
         machine = MachineSessions(fake, "office", backgroundScope, MutableStateFlow(null), worker)
@@ -228,6 +238,34 @@ class AgentSetupsTest {
         fake.setupChange(setupRun(action = INSTALL, state = "timed-out"))
         testScheduler.runCurrent()
         assertNull(store.blocked("other", INSTALL))
+    }
+
+    @Test
+    fun aServerThatQueuesTakesAnotherInstallAndLetsAnyoneStopIt() = runTest {
+        prepare(unattended = true)
+        for (i in 2..4) fake.setupChange(setupRun(i, agent = "other$i"))
+        fake.setupChange(setupRun(5, INSTALL, agent = "other5"))
+        testScheduler.runCurrent()
+        assertNull(store.blocked("future7", INSTALL))
+        fake.setupStart = setupRun(action = INSTALL, waiting = true)
+        store.install(connection, agent)
+        testScheduler.runCurrent()
+        assertTrue(checkNotNull(target.run).waiting)
+        assertNotNull(store.blocked("future7", INSTALL))
+        store.back()
+        fake.drop()
+        fake.setupRuns = listOf(setupRun(action = INSTALL, text = "on"))
+        fake.connect()
+        testScheduler.runCurrent()
+        val run = checkNotNull(store.running("future7"))
+        assertFalse(run.waiting)
+        assertFalse(store.owns(run.id))
+        store.watch(run)
+        store.send(target, run.id, "fixture")
+        store.stop(target, run.id)
+        testScheduler.runCurrent()
+        assertTrue(fake.params("agents.setupInput").isEmpty())
+        assertEquals(1, fake.params("agents.setupStop").size)
     }
 
     @Test

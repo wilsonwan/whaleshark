@@ -17,9 +17,21 @@ import type { OwnMcpServers } from "./mcp/configuration.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { TextCleaner } from "./clean-text.ts";
 
+export interface AgentInstall {
+  /** One line that is shown to people and run by Bash, or null when there is only documentation. */
+  command: string | null;
+  docs: string;
+  /** The installed agent's own arguments that update it the way it was installed. */
+  update?: readonly string[];
+  /** Variables for `command` alone. */
+  env?: Readonly<Record<string, string>>;
+  /** A Bash script that gets what the agent needs. `command` or the update runs in its shell. */
+  before?: string;
+}
+
 export interface AgentAdapter {
   readonly setup?: {
-    install?: { command: string | null; docs: string };
+    install?: AgentInstall;
     signIn?: {
       apiKeyArgs?: readonly string[];
       providers?: {

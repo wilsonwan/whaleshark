@@ -1,5 +1,5 @@
 import type { AgentModel, FileChange, Limits, PermissionMode, Tool } from "@whaleshark/protocol";
-import type { AgentAdapter, Usage } from "./adapter.ts";
+import type { AgentAdapter, AgentInstall, Usage } from "./adapter.ts";
 import type { LimitsExchange } from "./limits-exchange.ts";
 import type { TextCleaner } from "./clean-text.ts";
 import type { OpeningHooks } from "./acp-opening.ts";
@@ -48,7 +48,7 @@ export type AcpCommand = (args: readonly string[], exchange?: LimitsExchange) =>
 
 export interface AcpHooks {
   readonly setup?: {
-    install?: { command: string | null; docs: string };
+    install?: AgentInstall;
     signIn?: { args: readonly string[] };
   };
   /** A lowercase ASCII word of 1 to 64 characters. */

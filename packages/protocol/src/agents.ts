@@ -63,7 +63,14 @@ export const setupCommandSchema = boundedText(500).refine(
 );
 const docs = httpsAddress(300);
 export const agentSetupSchema = z.object({
-  install: z.object({ command: setupCommandSchema.nullable(), docs }).nullable(),
+  install: z
+    .object({
+      command: setupCommandSchema.nullable(),
+      docs,
+      /** Whether an install never asks anything. Absent from older servers, where it may. */
+      unattended: z.literal(true).optional(),
+    })
+    .nullable(),
   signIn: z
     .object({
       command: setupCommandSchema,
