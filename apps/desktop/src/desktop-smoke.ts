@@ -1,6 +1,6 @@
-import { checkDisplay, runElectron } from "../../../scripts/electron-process.ts";
+import { checkDisplay, endOfElectron } from "../../../scripts/electron-process.ts";
 import { runSmoke, type SmokeOptions } from "../../../scripts/smoke-server.ts";
-import { desktopTimeoutMs, smokeReport } from "./smoke-timing.ts";
+import { desktopTimeoutMs, smokeResult } from "./smoke-timing.ts";
 import { withSmokeMachine } from "./ssh/smoke-machine.ts";
 
 export function desktopSmoke(options: SmokeOptions = {}, executable?: string) {
@@ -12,7 +12,7 @@ export function desktopSmoke(options: SmokeOptions = {}, executable?: string) {
         dataDir,
         async (machineEnv) => {
           const started = Date.now();
-          const code = await runElectron(
+          const end = await endOfElectron(
             [
               "--smoke",
               `--smoke-user-data=${userData}`,
@@ -21,10 +21,10 @@ export function desktopSmoke(options: SmokeOptions = {}, executable?: string) {
             ],
             { display, executable, timeoutMs: desktopTimeoutMs, env: machineEnv },
           );
-          const report = smokeReport(userData, started, code === 0);
+          const { passed, report } = smokeResult(userData, started, end);
           if (options.report) options.report(report);
           else process.stderr.write(report);
-          return code;
+          return passed ? 0 : end.code || 1;
         },
         options,
       ),

@@ -9,6 +9,7 @@ import { pagePartition } from "./page-view";
 import { installPages } from "./pages";
 import { isRecord } from "./record";
 import type { MachineServers } from "./ssh/machines";
+import type { SmokeSteps } from "./smoke-timing";
 
 const style = (scheme: "light" | "dark", colour: string): VisualStyle => ({
   scheme,
@@ -37,7 +38,7 @@ const pages: Record<string, string> = {
 };
 
 /** Drives the app's own page code with real views: moves, sizes, colours, keys and failures. */
-export async function livePageSmoke(step: (name: string) => void) {
+export async function livePageSmoke(step: SmokeSteps) {
   step("Live pages");
   const win = new BrowserWindow({
     show: false,
@@ -87,6 +88,7 @@ export async function livePageSmoke(step: (name: string) => void) {
     state?: string,
     matches = (_: Record<string, unknown>) => true,
   ) {
+    step.waitFor(`the report ${state ?? "of any state"} of page ${load}`);
     for (;;) {
       const found = reports.findIndex(
         (item) =>
@@ -96,11 +98,13 @@ export async function livePageSmoke(step: (name: string) => void) {
       await new Promise<void>((resolve) => news.once("report", () => resolve()));
     }
   }
-  const settled = (web: WebContents, condition: string) =>
-    web.executeJavaScript(`new Promise((done) => {
+  const settled = (web: WebContents, condition: string) => {
+    step.waitFor(condition);
+    return web.executeJavaScript(`new Promise((done) => {
       const check = () => (${condition}) ? done(true) : setTimeout(check, 20);
       check();
     })`);
+  };
   let load = 0;
   async function show(page: string) {
     const key = { machine: "local", session: "s", page, load: ++load };

@@ -35,6 +35,7 @@ import {
   windowsVersion,
 } from "./package-check.ts";
 import { writeServerRelease } from "./server-release.ts";
+import { notePassed } from "../apps/desktop/src/smoke-timing.ts";
 
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
@@ -239,16 +240,19 @@ test("release metadata is validated and carried byte for byte only for release b
   await check();
 });
 
-test.each(["timeout", "crash", "failed", "passed"])(
+test.each(["timeout", "crash", "failed", "silent", "passed"])(
   "only the copied client runs in an isolated profile on smoke %s",
   (mode) => {
     const output = vi.spyOn(process.stderr, "write").mockReturnValue(true);
-    const run = vi.fn(() => ({
-      status: mode === "passed" ? 0 : mode === "failed" ? 1 : null,
-      error: mode === "timeout" ? Error("timeout") : undefined,
-    }));
-    const smoke = (root: string) => windowsSmoke(root, "C:\\Windows", run);
     const root = mkdtempSync(join(tmpdir(), "ws-"));
+    const run = vi.fn(() => {
+      if (mode === "passed") notePassed(join(root, "profile"));
+      return {
+        status: mode === "passed" || mode === "silent" ? 0 : mode === "failed" ? 1 : null,
+        error: mode === "timeout" ? Error("timeout") : undefined,
+      };
+    });
+    const smoke = (root: string) => windowsSmoke(root, "C:\\Windows", run);
     try {
       if (mode === "passed") smoke(root);
       else expect(() => smoke(root)).toThrow(/smoke/);

@@ -2,8 +2,8 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkDisplay, runElectron } from "../../../scripts/electron-process.ts";
-import { smokeReport } from "./smoke-timing.ts";
+import { checkDisplay, endOfElectron } from "../../../scripts/electron-process.ts";
+import { smokeResult } from "./smoke-timing.ts";
 
 export async function pageSmoke() {
   const home = await mkdtemp(join(tmpdir(), "page-smoke-"));
@@ -23,7 +23,7 @@ export async function pageSmoke() {
       ),
     );
     const started = Date.now();
-    const code = await runElectron(
+    const end = await endOfElectron(
       [
         "--user-data-dir=" + profile,
         "--host-resolver-rules=MAP *.listener.test 127.0.0.1",
@@ -39,8 +39,9 @@ export async function pageSmoke() {
         entry: fileURLToPath(new URL("../dist/page-smoke.cjs", import.meta.url)),
       },
     );
-    process.stderr.write(smokeReport(profile, started, code === 0));
-    return code;
+    const { passed, report } = smokeResult(profile, started, end);
+    process.stderr.write(report);
+    return passed ? 0 : end.code || 1;
   } finally {
     await rm(home, { recursive: true, force: true });
   }

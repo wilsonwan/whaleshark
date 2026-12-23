@@ -41,6 +41,9 @@ export function installSmokeChecks(
   ipcMain.on("smoke-step", (event, name: string) => {
     if (own(event)) step(name);
   });
+  ipcMain.on("smoke-wait", (event, what: string) => {
+    if (own(event)) step.waitFor(what);
+  });
   ipcMain.on("csp-violation", (event, directive, uri) => {
     if (own(event)) fail(`CSP violation: ${directive} ${uri}`);
   });

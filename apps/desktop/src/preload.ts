@@ -282,6 +282,7 @@ if (process.argv.includes("--smoke")) {
     checkShell(
       {
         step: (name) => ipcRenderer.send("smoke-step", name),
+        waitFor: (what) => ipcRenderer.send("smoke-wait", what),
         setColorScheme: (scheme) => ipcRenderer.invoke("smoke-color-scheme", scheme),
         projectFolder: async () => String(await ipcRenderer.invoke("smoke-project")),
         machineName: async () => String(await ipcRenderer.invoke("smoke-machine-name")),

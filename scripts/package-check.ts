@@ -21,7 +21,7 @@ import { verifyPackage } from "../apps/desktop/src/update/inventory.ts";
 import { bundleDir } from "./server-bundle.ts";
 import { describeFile } from "./server-release.ts";
 import { parseServerRelease, releaseListFileName } from "../apps/server/src/bundle/release.ts";
-import { desktopTimeoutMs, smokeReport } from "../apps/desktop/src/smoke-timing.ts";
+import { desktopTimeoutMs, smokeResult } from "../apps/desktop/src/smoke-timing.ts";
 import { desktopSmoke } from "../apps/desktop/src/desktop-smoke.ts";
 import { sandboxMessage } from "../apps/desktop/src/instance.ts";
 import { readManifest, verifyBundle } from "../apps/server/src/bundle/manifest.ts";
@@ -290,7 +290,12 @@ export function windowsSmoke(
     command: string,
     args: string[],
     options: import("node:child_process").SpawnSyncOptionsWithBufferEncoding,
-  ) => { status: number | null; error?: Error; stderr?: Buffer } = spawnSync,
+  ) => {
+    status: number | null;
+    signal?: NodeJS.Signals | null;
+    error?: Error;
+    stderr?: Buffer;
+  } = spawnSync,
 ) {
   const profile = join(root, "profile");
   mkdirSync(profile);
@@ -323,8 +328,13 @@ export function windowsSmoke(
       windowsHide: true,
     },
   );
-  process.stderr.write(smokeReport(profile, started, !result.error && result.status === 0));
-  if (result.error || result.status !== 0)
+  const { passed, report } = smokeResult(profile, started, {
+    code: result.status,
+    signal: result.signal,
+    stopped: result.error?.message,
+  });
+  process.stderr.write(report);
+  if (result.error || !passed)
     throw Error(
       `Windows desktop smoke check failed (${result.error?.message ?? result.status}) ${result.stderr?.subarray(0, 64000).toString() ?? ""}`,
     );

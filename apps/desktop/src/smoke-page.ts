@@ -1,5 +1,6 @@
 interface SmokeChannel {
   step: (name: string) => void;
+  waitFor(what: string): void;
   setColorScheme(scheme: "light" | "dark"): Promise<void>;
   projectFolder(): Promise<string>;
   /** The name the server gave for the machine the app runs on. */
@@ -30,6 +31,8 @@ const bundledFonts = ["Geist Variable", "Geist Mono Variable"] as const;
 
 export const sampleRowTitle = "Release checklist v0.0.1";
 
+let sayWait = (_what: string) => {};
+
 function until(
   condition: (remainingMs: number) => boolean,
   what: string | (() => string),
@@ -50,6 +53,7 @@ function until(
         reject(new Error(`Timed out: ${typeof what === "string" ? what : what()}`));
       else setTimeout(poll, 10);
     }
+    sayWait(typeof what === "string" ? what : what());
     poll();
   });
 }
@@ -824,6 +828,7 @@ async function checkModelStart() {
 }
 
 function seenOnAnyChange(condition: () => boolean, what: string, timeoutMs: number) {
+  sayWait(what);
   return new Promise<void>((resolve, reject) => {
     const check = () => {
       try {
@@ -1141,6 +1146,7 @@ function pressKey(element: HTMLElement, key: string, shiftKey = false) {
 }
 
 function focusEnters(selector: string, what: string) {
+  sayWait(what);
   return new Promise<void>((resolve, reject) => {
     const entered = () => document.activeElement?.closest(selector) != null;
     const onFocus = () => {
@@ -1473,6 +1479,7 @@ function instanceBadge() {
 }
 
 export async function checkShell(channel: SmokeChannel, packaged = false, clientVersion?: string) {
+  sayWait = (what) => channel.waitFor(what);
   await until(
     () => shellRendered(document, clientVersion !== undefined),
     "the shell and its window controls to render",

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import type { ProcessEnd } from "../apps/desktop/src/smoke-timing.ts";
 
 export interface CheckDisplay {
   virtual: boolean;
@@ -27,7 +28,7 @@ export function onDisplay(
   return ["xvfb-run", ["-a", "-s", "-screen 0 1280x1024x24", program, ...args]];
 }
 
-export async function runElectron(
+export async function endOfElectron(
   args: string[],
   options: {
     executable?: string;
@@ -36,7 +37,7 @@ export async function runElectron(
     timeoutMs?: number;
     env?: NodeJS.ProcessEnv;
   } = {},
-): Promise<number> {
+): Promise<ProcessEnd> {
   const desktop = new URL("../apps/desktop/", import.meta.url);
   const electron: unknown =
     options.executable ?? createRequire(new URL("package.json", desktop))("electron");
@@ -51,6 +52,7 @@ export async function runElectron(
   delete env.ELECTRON_RUN_AS_NODE;
   const [command, commandArgs] = onDisplay(electron, electronArgs, options.display);
   const child = spawn(command, commandArgs, { stdio: "inherit", detached: group, env });
+  let stopped: string | undefined;
   function stop() {
     if (!child.pid) return;
     try {
@@ -65,19 +67,28 @@ export async function runElectron(
       ? undefined
       : setTimeout(() => {
           console.error("Desktop smoke check timed out");
+          stopped = `no end after ${options.timeoutMs} ms`;
           stop();
         }, options.timeoutMs);
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
+  const onSignal = (signal: NodeJS.Signals) => {
+    stopped = `it got ${signal}`;
+    stop();
+  };
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
   try {
-    return await new Promise<number>((resolve, reject) => {
+    return await new Promise<ProcessEnd>((resolve, reject) => {
       child.once("error", reject);
-      child.once("exit", (code) => resolve(code ?? 1));
+      child.once("exit", (code, signal) => resolve({ code, signal, stopped }));
     });
   } finally {
     clearTimeout(timeout);
-    process.off("SIGINT", stop);
-    process.off("SIGTERM", stop);
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
     if (group) stop();
   }
+}
+
+export async function runElectron(args: string[]): Promise<number> {
+  return (await endOfElectron(args)).code ?? 1;
 }
