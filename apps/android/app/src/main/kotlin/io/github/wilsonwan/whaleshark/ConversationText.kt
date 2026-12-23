@@ -164,15 +164,11 @@ private fun rememberParsedBlocks(
         remember(cache, source.id) {
             mutableStateOf(initial.orEmpty(), referentialEqualityPolicy())
         }
-    LaunchedEffect(cache, source.id) {
-        snapshotFlow { latest }
-            .collect {
-                val next = cache.read(it)
-                if (next !== blocks) {
-                    blocks = next
-                    afterParsing()
-                }
-            }
+    val first = remember(cache, source.id) { blocks }
+    LaunchedEffect(cache, source.id) { snapshotFlow { latest }.collect { blocks = cache.read(it) } }
+    DisposableEffect(blocks) {
+        if (blocks !== first) afterParsing()
+        onDispose {}
     }
     return blocks
 }

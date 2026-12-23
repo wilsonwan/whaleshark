@@ -3,8 +3,10 @@ package io.github.wilsonwan.whaleshark
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.ScrollAxisRange
 import androidx.compose.ui.semantics.SemanticsActions
@@ -121,6 +123,31 @@ abstract class ConversationFixture {
 }
 
 class ConversationHistoryTest : ConversationFixture() {
+    private fun layOutBeforeTheNextFrame() {
+        val root = compose.onRoot().fetchSemanticsNode().root as ViewRootForTest
+        compose.runOnUiThread {
+            Snapshot.sendApplyNotifications()
+            root.measureAndLayoutForTest()
+        }
+    }
+
+    @Test
+    fun textFormattedBetweenTwoFramesLeavesTheConversationAtItsEnd() = runTest {
+        val steps = List(20) { "- **Step $it**" }.joinToString("\n")
+        compose.mainClock.autoAdvance = false
+        open(30, { if (it == 30) reply(it, steps) else row(it) })
+        repeat(60) {
+            compose.mainClock.scheduler.runCurrent()
+            testScheduler.runCurrent()
+            layOutBeforeTheNextFrame()
+            compose.mainClock.advanceTimeByFrame()
+        }
+        compose.mainClock.autoAdvance = true
+        settle()
+        compose.onNodeWithTag("item-a30").assertExists()
+        compose.onNodeWithTag("jump-latest").assertDoesNotExist()
+    }
+
     @Test
     fun noticesAndTheTopBarUseTheCurrentAgentName() = runTest {
         val machine =
