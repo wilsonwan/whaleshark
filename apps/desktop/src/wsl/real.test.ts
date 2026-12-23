@@ -1,7 +1,5 @@
-import { execFile } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { killRunningSsh } from "../ssh/carrier";
 import { temporaryFolder } from "../ssh/test-support";
@@ -15,22 +13,15 @@ import {
   run,
   running,
   startApp,
+  stillRunning,
   user,
+  windowsPrograms,
 } from "./real-support";
 
-/**
- * Asked of Windows, because a command in Linux would itself keep Linux running. The `wsl.exe` of
- * Windows starts a second one with the same words, which is not another holder.
- */
+/** The `wsl.exe` of Windows starts a second one with the same words, which is not another holder. */
 const holders = async () => {
-  const query = `$all = @(Get-CimInstance Win32_Process -Filter "Name='wsl.exe'" | Where-Object { $_.CommandLine -like '* hold*' }); @($all | Where-Object { $all.ProcessId -notcontains $_.ParentProcessId }).Count`;
-  const { stdout } = await promisify(execFile)("powershell.exe", [
-    "-NoProfile",
-    "-NonInteractive",
-    "-Command",
-    query,
-  ]);
-  return Number(stdout);
+  const all = (await windowsPrograms()).filter(({ words }) => words.includes(" hold"));
+  return all.filter(({ parent }) => !all.some(({ id }) => id === parent)).length;
 };
 
 describe.skipIf(!name)(
@@ -124,7 +115,12 @@ describe.skipIf(!name)(
       app.close();
       await vi.waitFor(async () => expect(await holders()).toBe(0), slow);
       expect(await running()).toBe(true);
-      await vi.waitFor(async () => expect(await running()).toBe(false), slow);
+      await vi
+        .waitFor(async () => expect(await running()).toBe(false), slow)
+        .catch(async (error: unknown) => {
+          console.log(await stillRunning());
+          throw error;
+        });
     });
 
     test("starts Linux and the server when the app opens, and uninstalls", async () => {

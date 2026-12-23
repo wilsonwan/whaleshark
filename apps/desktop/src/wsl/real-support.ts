@@ -51,6 +51,29 @@ export const run = async (args: string[]) =>
 export const running = async () => (await run(["--list", "--running", "--quiet"])).includes(name);
 export const inLinux = (script: string, root = false) => run(wslArguments(name, script, root));
 
+/** Each `wsl.exe`. Asked of Windows, because a command in Linux would itself keep Linux running. */
+export async function windowsPrograms() {
+  const query = `ConvertTo-Json -Compress @(Get-CimInstance Win32_Process -Filter "Name='wsl.exe'" | ForEach-Object { @{ id = $_.ProcessId; parent = $_.ParentProcessId; words = "$($_.CommandLine)" } })`;
+  const { stdout } = await promisify(execFile)("powershell.exe", [
+    "-NoProfile",
+    "-NonInteractive",
+    "-Command",
+    query,
+  ]);
+  return JSON.parse(stdout) as { id: number; parent: number; words: string }[];
+}
+
+/** What may keep Linux running. Reading it starts a program in Linux, so ask Windows first. */
+export async function stillRunning(): Promise<string> {
+  const programs = await windowsPrograms();
+  return [
+    "Each wsl.exe in Windows:",
+    ...programs.map(({ id, parent, words }) => `${id}, started by ${parent}: ${words}`),
+    "The processes in Linux:",
+    await inLinux("ps -eo pid,ppid,stat,etime,args", true),
+  ].join("\n");
+}
+
 /** The parts of the app that reach, set up and use the server in the system of the check. */
 export async function startApp(folder: string, release: ServerRelease) {
   const platform = platformFor("win32");
