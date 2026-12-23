@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,6 +14,8 @@ import io.github.wilsonwan.whaleshark.protocol.GitStatus
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 internal data class LineCounts(val added: Long, val removed: Long)
 
@@ -66,6 +69,11 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
     var openFailure by mutableStateOf<String?>(null)
         private set
 
+    /** How many times the status was read. The counts belong to the last one. */
+    var reads by mutableIntStateOf(0)
+        private set
+
+    private val counting = Semaphore(COUNTED_AT_ONCE)
     private var task: Job? = null
     private var diffTask: Job? = null
     private var source: Connected? = null
@@ -94,27 +102,28 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
                     is SessionResult.Success -> {
                         status = result.value
                         counts.clear()
-                        count(connection, result.value.repository?.entries.orEmpty())
+                        reads++
                     }
                 }
             }
     }
 
-    private suspend fun count(connection: Connected, entries: List<GitEntry>) {
-        for (entry in entries.take(MAX_COUNTED)) {
-            val sides = entry.sides
-            if (sides.isEmpty()) continue
-            val diffs = sides.map { diff(connection, entry, it) }
-            if (machine.connection !== connection) return
-            if (diffs.any { it == null }) continue
-            counts[entry.path] =
-                diffs.fold<ForgeDiff?, LineCounts?>(LineCounts(0, 0)) { total, read ->
-                    val added = read?.added
-                    val removed = read?.removed
-                    if (total == null || added == null || removed == null) null
-                    else LineCounts(total.added + added, total.removed + removed)
-                }
-        }
+    /** Counts the lines of [entry] for its row. Cancelling gives up its turn. */
+    suspend fun count(entry: GitEntry) {
+        val connection = source ?: return
+        val sides = entry.sides
+        if (sides.isEmpty() || entry.path in counts) return
+        val reading = reads
+        val diffs = counting.withPermit { sides.map { diff(connection, entry, it) } }
+        if (reading != reads || machine.connection !== connection) return
+        if (diffs.any { it == null }) return
+        counts[entry.path] =
+            diffs.fold<ForgeDiff?, LineCounts?>(LineCounts(0, 0)) { total, read ->
+                val added = read?.added
+                val removed = read?.removed
+                if (total == null || added == null || removed == null) null
+                else LineCounts(total.added + added, total.removed + removed)
+            }
     }
 
     private suspend fun diff(connection: Connected, entry: GitEntry, side: GitSide): ForgeDiff? {
@@ -195,7 +204,6 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
     }
 
     private companion object {
-        /** The most files whose lines are counted, one diff for each side of each. */
-        const val MAX_COUNTED = 100
+        const val COUNTED_AT_ONCE = 4
     }
 }
