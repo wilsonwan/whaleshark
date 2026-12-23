@@ -8,7 +8,7 @@ import { renderApp } from "../test/app";
 import { session, project } from "../test/sessions";
 import { createMockForgeSource } from "./mock-source";
 import type { Reply } from "./source";
-import { showEverythingInForge, actionButton } from "../test/forge";
+import { showEverythingInForge, actionButton, forgeColumn } from "../test/forge";
 import { forgeActions } from "./navigation";
 import { extendLog } from "./log-range";
 import { restoreRealTimers } from "../test/timers";
@@ -41,7 +41,7 @@ describe("item detail", () => {
     act(async () => {
       showView({ kind: "forge", project: "p1", machine: "local", tab, item });
     });
-  const region = () => screen.getByRole("region", { name: "Forge" });
+  const region = () => forgeColumn();
   const content = () => region().textContent!;
   const click = async (el: HTMLElement) =>
     act(async () => {
@@ -496,6 +496,27 @@ describe("item detail", () => {
     expect(status.textContent).toContain("Checks failed. Changes asked for");
     expect(status.textContent).not.toContain("Ready to merge");
   });
+  test("a pull request GitHub would merge is not called ready while your review is asked for", async () => {
+    const { forge } = setup();
+    const read = forge.pullRequest.bind(forge);
+    forge.pullRequest = async (params) => {
+      const result = await read(params);
+      if (!result.ok) return result;
+      const { value: found } = result;
+      const pullRequest = {
+        ...found.pullRequest,
+        mergeable: "clean" as const,
+        review: null,
+        checks: { ...found.pullRequest.checks, summary: "passed" as const },
+        requestedReviewers: [{ login: "ada" }],
+      };
+      return { ...result, value: { ...found, pullRequest } };
+    };
+    await open("101");
+    const status = within(region()).getByRole("group", { name: "Status" });
+    expect(status.textContent).toContain("Can be mergedYour review is asked for");
+    expect(status.textContent).not.toContain("Ready to merge");
+  });
   test("a merged pull request offers no Review, lists no waiting reviewers and counts one check in words", async () => {
     setup();
     await open("104");
@@ -532,7 +553,7 @@ describe("run log", () => {
     act(async () => {
       showView({ kind: "forge", project: "p1", machine: "local", tab: "runs", item: "1001" });
     });
-  const region = () => screen.getByRole("region", { name: "Forge" });
+  const region = () => forgeColumn();
   const content = () => region().textContent!;
   const click = async (name: string) =>
     act(async () => {

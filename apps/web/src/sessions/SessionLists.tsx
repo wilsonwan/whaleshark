@@ -18,6 +18,7 @@ import { cut } from "../ui/cut";
 import { limited, matching, ShownOnly, useShowOnly } from "../sidebar-filter";
 import { ConnectionIcon } from "../machines";
 import { NextRequest } from "../requests/NextRequest";
+import { useHoverCard } from "../ui/hover-card";
 import { AnchoredMenu } from "../ui/Menu";
 import { ScrollArea } from "../ui/ScrollArea";
 import { useSessionActions } from "../worktrees/SessionWorktree";
@@ -42,7 +43,6 @@ import {
   workingGroup,
   type ListEntry,
 } from "./arrangement";
-import { useHoverCard } from "./hover-card";
 import { useMinuteClock } from "./minute-clock";
 import { SessionCard } from "./SessionCard";
 import { useSessionFacts } from "./session-facts";

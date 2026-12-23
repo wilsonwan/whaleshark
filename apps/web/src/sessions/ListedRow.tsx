@@ -115,6 +115,7 @@ export const ListedRow = memo(function ListedRow({
     <li
       style={{ paddingInlineStart: depth * levelIndent }}
       data-session={session.id}
+      data-card={session.id}
       className="session-item relative flex min-w-0 items-center"
       data-row-item=""
       onFocus={(event) => handlers.focus(session, event.target)}

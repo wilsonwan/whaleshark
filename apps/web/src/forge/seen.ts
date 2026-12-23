@@ -1,6 +1,9 @@
+import { useSyncExternalStore } from "react";
 import type { ForgePullRequestSummary } from "@whaleshark/protocol";
 
 const seenHere = new Map<string, number>();
+const watchers = new Set<() => void>();
+let changes = 0;
 const key = (row: Pick<ForgePullRequestSummary, "url" | "number">, project: string) =>
   row.url ?? project + "#" + row.number;
 
@@ -11,7 +14,21 @@ export function rememberSeen(
   updatedAt: number,
 ) {
   const id = key(row, project);
-  seenHere.set(id, Math.max(seenHere.get(id) ?? 0, updatedAt));
+  if ((seenHere.get(id) ?? 0) >= updatedAt) return;
+  seenHere.set(id, updatedAt);
+  changes++;
+  for (const watcher of watchers) watcher();
+}
+
+/** Renders again when a pull request is seen in this window, for what asks `isUnread`. */
+export function useSeen() {
+  return useSyncExternalStore(
+    (watcher) => {
+      watchers.add(watcher);
+      return () => watchers.delete(watcher);
+    },
+    () => changes,
+  );
 }
 
 /** Whether the pull request changed since it was last seen, by the server or in this window. */

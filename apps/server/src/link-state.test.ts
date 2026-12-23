@@ -62,6 +62,19 @@ test("the summary has the most urgent state, null without pull requests, and not
   expect(linksSummary([...pulls, place(4, { checks: "failed" })], 0)?.state).toBe("failed");
 });
 
+test("the summary is ready when a pull request can be merged and none needs something first", () => {
+  const ready = place(1, { checks: "passed", details: { mergeable: "clean" } });
+  const summary = (...others: PullPlace[]) => linksSummary([ready, ...others], 0);
+  expect(summary()).toEqual({ pulls: 1, issues: 0, state: "attention", ready: true });
+  expect(summary(place(2, { checks: "pending" }), place(3, { state: "merged" }))?.ready).toBe(true);
+  expect(summary(place(2, { checks: "failed" }))).not.toHaveProperty("ready");
+  for (const details of [{ review: "changes-requested" }, { reviewRequested: true }] as const) {
+    expect(summary(place(2, { details }))).not.toHaveProperty("ready");
+    expect(summary(place(2, { state: "merged", details }))?.ready).toBe(true);
+  }
+  expect(linksSummary([place(1, { checks: "passed" })], 0)).not.toHaveProperty("ready");
+});
+
 test("the main pull request is the open one of the branch, then the newest open one, then the newest", () => {
   const merged = place(9, { state: "merged", head: "topic" });
   const own = place(1, { head: "topic" });

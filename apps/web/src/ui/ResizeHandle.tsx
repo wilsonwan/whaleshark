@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent } from "react";
-import { clamp, handleStep } from "../layout/layout";
-import { cx } from "../ui/classes";
+import { cx } from "./classes";
+import { clamp, handleStep } from "./size";
 
 export interface ResizeHandleProps {
   label: string;

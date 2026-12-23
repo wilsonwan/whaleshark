@@ -552,6 +552,7 @@ export const commands: readonly Command[] = [
   ...Object.entries(tabs).map(([tab, label]) => ({
     id: "forge." + tab,
     title: "Forge: " + label,
+    ...(tab === "pullRequests" && { words: ["pull requests"] }),
     available: always,
     run: () => openForge(tab as Tab),
     focusAfter: forgeFocus,
@@ -582,14 +583,16 @@ export const commands: readonly Command[] = [
     title: "Forge: New issue",
     available: () => !!writeActions()?.newIssue,
     run: () => writeActions()?.newIssue?.(),
-    focusAfter: () => document.querySelector<HTMLElement>("[data-forge-form] input"),
+    focusAfter: () =>
+      document.querySelector<HTMLElement>('[data-column="list"] [data-forge-form] input'),
   },
   {
     id: "forge.comment",
     title: "Forge: Comment",
     available: () => !!writeActions()?.comment,
     run: () => writeActions()?.comment?.(),
-    focusAfter: () => document.querySelector<HTMLElement>("[data-forge-form] textarea"),
+    focusAfter: () =>
+      document.querySelector<HTMLElement>('[data-column="detail"] [data-forge-form] textarea'),
   },
   {
     id: "forge.review",
@@ -598,7 +601,7 @@ export const commands: readonly Command[] = [
     run: () => writeActions()?.review?.(),
     focusAfter: () =>
       document.querySelector<HTMLElement>(
-        "[data-forge-form] textarea, [data-forge-form] [role=combobox]",
+        '[data-column="detail"] [data-forge-form] :is(textarea, [role=combobox])',
       ),
   },
   {
@@ -608,7 +611,7 @@ export const commands: readonly Command[] = [
     run: () => writeActions()?.merge?.(),
     focusAfter: () =>
       document.querySelector<HTMLElement>(
-        "[data-forge-form] textarea, [data-forge-form] [role=combobox]",
+        '[data-column="detail"] [data-forge-form] :is(textarea, [role=combobox])',
       ),
   },
   {

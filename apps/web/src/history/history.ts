@@ -1,4 +1,4 @@
-import type { ForgeView } from "../forge/navigation";
+import type { ForgeView } from "../forge";
 import type { ComingSoonFeature } from "../shell/coming-soon";
 import { useSyncExternalStore } from "react";
 

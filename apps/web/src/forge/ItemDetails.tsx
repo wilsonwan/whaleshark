@@ -16,6 +16,7 @@ import { useForge } from "./reads";
 import { Revealed } from "../ui/Revealed";
 import { DetailSection, ItemEdits, type EditField } from "./ItemFrame";
 import type { Row } from "./navigation";
+import { asksYou } from "./row-words";
 import { RowIcon } from "./Rows";
 
 const stateNames: Record<string, string> = {
@@ -37,7 +38,9 @@ const stateNames: Record<string, string> = {
   "needs-action": "Needs action",
   neutral: "Neutral",
 };
-export function StateChip({ row }: { row: Row }) {
+export function StateChip({ row }: { row: Row | ForgePullRequest }) {
+  const { login } = useContext(ItemEdits);
+  const asked = "requestedReviewers" in row && asksYou(row, login);
   const state =
     "status" in row
       ? (row.result ?? row.status)
@@ -46,7 +49,7 @@ export function StateChip({ row }: { row: Row }) {
         : row.state;
   return (
     <span className="inline-flex items-center gap-1 rounded-full bg-fill-strong py-0.5 pr-2 pl-1.5 font-medium">
-      <RowIcon row={row} className="size-3.5" />
+      <RowIcon row={row} asked={asked} className="size-3.5" />
       {stateNames[state] ?? state}
     </span>
   );

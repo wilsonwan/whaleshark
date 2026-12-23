@@ -90,7 +90,7 @@ describe("command palette", () => {
       "Go to file",
       "Clean up worktrees…",
       "Forge: Open",
-      "Forge: Pull requests",
+      "Forge: PRs",
       "Forge: Issues",
       "Forge: Runs",
       "Colour mode…",

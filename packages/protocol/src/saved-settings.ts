@@ -131,6 +131,7 @@ export const savedSettings = {
   "sidebar.width": onDevice(pixels(220, 296)),
   "tools.width": onDevice(pixels(320, 680)),
   "bottom.height": onDevice(pixels(120, 240)),
+  "forge.width": onDevice(pixels(280, 400)),
 
   /** Whether the summary of a session shows beside its conversation, where there is room. */
   "session.summary": everywhere(yesNo(true)),

@@ -10,8 +10,8 @@ export const attentionColor = "text-appr-badge-fg";
 const states: Readonly<Record<string, { words: string; color: string }>> = {
   failed: { words: "failed checks or conflicts", color: linkColors.closed },
   attention: { words: "needs attention", color: attentionColor },
-  running: { words: "checks running", color: linkColors.open },
-  open: { words: "open", color: linkColors.open },
+  running: { words: "checks running", color: linkColors.draft },
+  open: { words: "open", color: linkColors.draft },
   done: { words: "merged or closed", color: linkColors.merged },
 };
 
@@ -24,9 +24,9 @@ export function counted(count: number, noun: string) {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-export function linksDescription({ pulls, state }: LinkCounts) {
-  const known = linkState(state);
-  return counted(pulls, "pull request") + (known ? `, ${known.words}` : "");
+export function linksDescription({ pulls, state, ready }: LinkCounts) {
+  const words = ready ? "ready to merge" : linkState(state)?.words;
+  return counted(pulls, "pull request") + (words ? `, ${words}` : "");
 }
 
 export function repositoryName({ owner, name }: LinkItem["repository"]) {
@@ -85,7 +85,7 @@ export function pullFacts(pull: SessionPullLink): Fact[] {
       },
       checks.summary === "passed" && { text: "Checks passed", tone: "passed" },
       review === "approved" && { text: "Approved", tone: "passed" },
-      ready && { text: "Ready to merge", tone: "attention" },
+      ready && !reviewRequested && { text: "Ready to merge", tone: "passed" },
     );
   }
   const watched = watch && Object.hasOwn(watchWords, watch.state) && watchWords[watch.state];

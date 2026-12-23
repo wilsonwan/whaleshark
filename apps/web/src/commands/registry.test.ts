@@ -62,7 +62,7 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Git: Open pull request on GitHub", undefined],
   ["Clean up worktrees…", undefined],
   ["Forge: Open", undefined],
-  ["Forge: Pull requests", undefined],
+  ["Forge: PRs", undefined],
   ["Forge: Issues", undefined],
   ["Forge: Runs", undefined],
   ["Forge: Search", "Ctrl+F"],

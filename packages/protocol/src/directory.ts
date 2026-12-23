@@ -102,6 +102,11 @@ export const linksSummarySchema = z.object({
    * that order. Null without pull requests.
    */
   state: linkWordSchema.nullable(),
+  /**
+   * Present when a pull request is ready to merge and none has failed, waits for changes or waits
+   * for a review by the person signed in to the forge.
+   */
+  ready: z.literal(true).optional(),
 });
 export type LinksSummary = z.output<typeof linksSummarySchema>;
 
