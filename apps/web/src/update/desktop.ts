@@ -1,4 +1,5 @@
-import { parseVersion, compareVersions } from "@whaleshark/protocol";
+import { compareVersions, parseVersion } from "@whaleshark/protocol";
+import { isReleaseVersion, releaseKind } from "../../../../scripts/release-manifest";
 
 export type Activity = "dictation" | "upload";
 export interface DesktopUpdate {
@@ -45,16 +46,13 @@ export interface UpdateState {
   problem?: "storage" | "interrupted";
 }
 
-function version(value: unknown) {
-  if (typeof value !== "string" || value.length > 11 || value === "0.0.0") return;
-  const parsed = parseVersion(value);
-  if (
-    parsed &&
-    parsed.build === undefined &&
-    !parsed.prerelease.length &&
-    [parsed.major, parsed.minor, parsed.patch].every((part) => part.length <= 3)
-  )
-    return parsed;
+function newer(offered: unknown, running: string) {
+  return (
+    typeof offered === "string" &&
+    isReleaseVersion(offered) &&
+    releaseKind(offered) === releaseKind(running) &&
+    compareVersions(parseVersion(offered)!, parseVersion(running)!) > 0
+  );
 }
 
 function nonnegative(n: unknown): n is number {
@@ -77,11 +75,7 @@ const fields = new Set([
   "problem",
 ]);
 
-function valid(
-  value: unknown,
-  linux: boolean,
-  running: NonNullable<ReturnType<typeof version>>,
-): value is UpdateState {
+function valid(value: unknown, linux: boolean, running: string): value is UpdateState {
   if (
     !value ||
     typeof value !== "object" ||
@@ -131,9 +125,7 @@ function valid(
       return false;
   } else if (received !== undefined || total !== undefined) return false;
   if (result === "available") {
-    const offered = version(name);
-    if (!offered || compareVersions(offered, running) <= 0 || !nonnegative(offerId) || !offerId)
-      return false;
+    if (!newer(name, running) || !nonnegative(offerId) || !offerId) return false;
     if (kind === "available") return true;
     if (!canDownload) return false;
     if (kind === "failed")
@@ -155,9 +147,9 @@ export function readUpdate(
   platform?: string,
   app?: string,
 ): DesktopUpdate | undefined {
-  const running = version(app);
   if (
-    !running ||
+    app === undefined ||
+    !isReleaseVersion(app) ||
     (platform !== "windows" && platform !== "linux") ||
     !value ||
     typeof value !== "object"
@@ -175,8 +167,7 @@ export function readUpdate(
     "busy",
   ] as const)
     if (typeof raw[key] !== "function") return;
-  const read = (state: unknown) =>
-    valid(state, platform === "linux", running) ? state : undefined;
+  const read = (state: unknown) => (valid(state, platform === "linux", app) ? state : undefined);
   async function invoke(action: () => unknown) {
     try {
       await action();

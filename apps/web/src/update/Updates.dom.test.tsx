@@ -23,7 +23,7 @@ const available: UpdateState = {
 };
 const button = (name: string) => screen.getByRole("button", { name });
 const releases = "https://github.com/wilsonwan/whaleshark/releases";
-function api(linux = true, canDownload = true) {
+function api(linux = true, canDownload = true, running = "1.0.0") {
   let send!: (state: UpdateState) => void;
   const initial = { ...available, canDownload };
   let revision = 1;
@@ -49,7 +49,7 @@ function api(linux = true, canDownload = true) {
   };
   const desktop = readDesktop({
     platform: linux ? "linux" : "windows",
-    app: { version: "1.0.0" },
+    app: { version: running },
     update: raw,
   });
   return {
@@ -176,6 +176,31 @@ test("An unrecognised Windows install can only check and open the release", asyn
   expect(screen.getByText(/last update was interrupted/)).toBeTruthy();
 });
 
+test.each([
+  ["Linux", true],
+  ["Windows", false],
+])("a nightly on %s is offered a later nightly and never a stable release", async (_, linux) => {
+  const nightly = "0.0.1-nightly.20261223.";
+  const { desktop, emit, raw } = api(linux, true, nightly + "9");
+  const { user } = renderApp({ desktop });
+  await waitFor(() => expect(raw.state).toHaveBeenCalled());
+  for (const version of [nightly + "8", nightly + "9", nightly + "100", "0.0.2"]) {
+    emit({ version });
+    expect(screen.queryByLabelText("Update")).toBeNull();
+  }
+  emit({ version: nightly + "10", offerId: 2 });
+  await screen.findByText(`Version ${nightly}10 is available.`);
+  await user.click(button("Download and restart"));
+  expect(raw.download).toHaveBeenCalledExactlyOnceWith(nightly + "10", 2);
+});
+
+test.each(["0.0.1+abc", "0.0.1-rc.1", "0.0.1-nightly.20261332.1"])(
+  "a copy with the version %s, which no release has, is not updated by itself",
+  (version) => {
+    expect(api(true, true, version).desktop.update).toBeUndefined();
+  },
+);
+
 test("the plain browser offers only the public releases page", async () => {
   const open = vi.spyOn(window, "open").mockReturnValue(null);
   const { user } = renderApp();
@@ -211,6 +236,7 @@ test("the reader drops malformed, stale and retired events and a late initial re
     { version: "1.0.01" },
     { version: "2.0.0+" },
     { version: "1000.0.1" },
+    { version: "1.0.1-nightly.20261223.1" },
     { version: "1.2.3/other" },
     { kind: "other" },
     { kind: "idle" },
