@@ -40,6 +40,8 @@ export interface MachineSummary {
   connectAtStart?: boolean;
   /** It came from the list of the person's computers, and accepts only the host keys it is pinned to. */
   listed?: true;
+  /** The person is still adding it, so the server is to be installed there once. */
+  adding?: true;
 }
 
 export interface MachineEntryInput {
@@ -187,6 +189,7 @@ function readSummary(value: unknown): MachineSummary | undefined {
   if (isText(summary.identityFile)) read.identityFile = summary.identityFile;
   if (typeof summary.connectAtStart === "boolean") read.connectAtStart = summary.connectAtStart;
   if (summary.listed === true) read.listed = true;
+  if (summary.adding === true) read.adding = true;
   return read;
 }
 

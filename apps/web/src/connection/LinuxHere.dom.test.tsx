@@ -86,6 +86,7 @@ function setup(
     install: vi.fn(done),
     update: vi.fn(done),
     cancelUpdate: vi.fn(done),
+    cancelInstall: vi.fn(done),
     rollbackPreview: vi.fn(done),
     rollback: vi.fn(done),
     enableLinger: vi.fn(done),

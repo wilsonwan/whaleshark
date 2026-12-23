@@ -49,6 +49,8 @@ export function stateSummary(state: ServerState): Summary {
   }
 }
 
+export const installingSummary: Summary = { text: "Installing the server", tone: "trying" };
+
 export function machineSummary(machine: MachineSummary): Summary {
   return machine.active ? stateSummary(machine.state) : { text: "Not connected", tone: "off" };
 }

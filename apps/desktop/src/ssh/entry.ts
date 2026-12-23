@@ -37,6 +37,8 @@ export interface MachineEntry {
    * computer that shows another key is refused.
    */
   expected?: ExpectedComputer;
+  /** The person is still adding it: no server was found there and no install there has ended. */
+  adding?: true;
 }
 
 export const maxEntries = 32;
@@ -119,6 +121,7 @@ export function checkEntry(
     hostKeys,
     ownKey,
     expected,
+    adding,
   } = given;
   if (typeof host !== "string" || host === "") {
     return { ok: false, field: "host", message: messages.hostEmpty };
@@ -193,6 +196,7 @@ export function checkEntry(
   if (pins) entry.hostKeys = pins.data;
   if (ownKey) entry.ownKey = true;
   if (listed) entry.expected = listed.data;
+  if (adding === true) entry.adding = true;
   return { ok: true, entry };
 }
 

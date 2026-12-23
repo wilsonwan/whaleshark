@@ -17,6 +17,8 @@ export interface SetupReport {
     free: number;
     fetch: "curl" | "wget" | "none";
     tools: string[];
+    /** A server is set up there as a service, also one that the app did not install. */
+    service?: boolean;
   };
 }
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -62,6 +64,7 @@ export function validReport(value: unknown): value is SetupReport {
     textField(system.arch, 256) &&
     textField(system.libc, 256) &&
     typeof system.systemd === "boolean" &&
+    (system.service === undefined || typeof system.service === "boolean") &&
     (system.linger === "yes" || system.linger === "no" || system.linger === "unknown") &&
     (system.fetch === "curl" || system.fetch === "wget" || system.fetch === "none") &&
     Array.isArray(system.tools) &&

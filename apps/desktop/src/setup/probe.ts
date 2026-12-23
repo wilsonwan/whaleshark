@@ -27,6 +27,8 @@ export interface Facts extends Versions {
   packages: PackageManager | "none";
   tools: string[];
   free: number;
+  /** Something there runs the server as a service, or did. */
+  service: boolean;
 }
 export interface Report extends Versions {
   previous?: string;
@@ -156,6 +158,7 @@ export function parseProbe({ output, code }: Result): Facts {
     current: current === "none" ? null : current,
     versions,
     free: Number(free),
+    service: service === "yes",
   };
 }
 

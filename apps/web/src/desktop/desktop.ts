@@ -306,6 +306,7 @@ export interface RollbackPreview {
   to: string;
   restoresBackupFrom: string | null;
 }
+/** The message of a reply that is `ok` is a warning, or asks to look at the preview again. */
 export type SetupReply = ({ ok: true; message?: string } | { ok: false; message: string }) & {
   report?: SetupReport;
   preview?: RollbackPreview;
@@ -325,14 +326,26 @@ export const stepNames = {
   enableSystemd: "Turning on systemd",
   tools: "Installing what is missing",
 };
-export type Progress = { machine: string; step: keyof typeof stepNames; waiting?: boolean };
+export type Progress = {
+  machine: string;
+  step: keyof typeof stepNames;
+  waiting?: boolean;
+  /** Set for each step of an install on another computer. */
+  installing?: boolean;
+  /** The install has not begun to change that computer. */
+  cancellable?: boolean;
+  /** What the check before an install found. */
+  report?: SetupReport;
+};
 export interface DesktopSetup {
   jobs(): Promise<Progress[]>;
   resume(machine: string): Promise<SetupReply>;
   probe(machine: string, automatic?: "background"): Promise<SetupReply>;
-  install(machine: string): Promise<SetupReply>;
+  /** On another computer, a service that is there already is left alone without `replace`. */
+  install(machine: string, replace?: "replace"): Promise<SetupReply>;
   update(machine: string, when: "now" | "idle", confirmedAnyway?: boolean): Promise<SetupReply>;
   cancelUpdate(machine: string): Promise<SetupReply>;
+  cancelInstall(machine: string): Promise<SetupReply>;
   rollbackPreview(machine: string): Promise<SetupReply>;
   rollback(machine: string): Promise<SetupReply>;
   enableLinger(machine: string): Promise<SetupReply>;
@@ -359,7 +372,10 @@ function validProgress(value: unknown): value is Progress {
     /^(local|[a-f0-9]{12})$/.test(event.machine) &&
     typeof event.step === "string" &&
     Object.hasOwn(stepNames, event.step) &&
-    (event.waiting === undefined || typeof event.waiting === "boolean")
+    [event.waiting, event.installing, event.cancellable].every(
+      (flag) => flag === undefined || typeof flag === "boolean",
+    ) &&
+    (event.report === undefined || validReport(event.report))
   );
 }
 
@@ -374,6 +390,7 @@ function readSetup(value: unknown): DesktopSetup | undefined {
       "install",
       "update",
       "cancelUpdate",
+      "cancelInstall",
       "rollbackPreview",
       "rollback",
       "enableLinger",
@@ -418,6 +435,7 @@ function readSetup(value: unknown): DesktopSetup | undefined {
     install: (...args) => call("install", args),
     update: (...args) => call("update", args),
     cancelUpdate: (...args) => call("cancelUpdate", args),
+    cancelInstall: (...args) => call("cancelInstall", args),
     rollbackPreview: (...args) => call("rollbackPreview", args),
     rollback: (...args) => call("rollback", args),
     enableLinger: (...args) => call("enableLinger", args),
