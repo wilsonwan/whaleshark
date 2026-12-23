@@ -22,7 +22,7 @@ import {
   PanelRight,
   Search,
   Settings,
-  SquarePen,
+  Plus,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { commandById, runCommand } from "../commands/registry";
@@ -61,7 +61,7 @@ import {
   type SessionSource,
   useSourceState,
 } from "../sessions";
-import { TitleText } from "../sessions/SessionRow";
+import { TitleText } from "../sessions";
 import { SessionLists } from "../sessions/SessionLists";
 import { SessionMenu } from "../sessions/SessionMenu";
 import { cx } from "../ui/classes";
@@ -321,23 +321,19 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         <div className="min-w-0 flex-1" />
         <HistoryButtons />
       </TopBar>
-      <div className="mx-(--sidebar-inset) mb-0.5 flex shrink-0 items-center gap-1">
+      <div className="mx-(--sidebar-inset) mb-1.5 flex shrink-0 items-center gap-1">
         <Button
-          ref={search}
-          aria-label="Search"
-          aria-haspopup="dialog"
-          onClick={() => runCommand(palette)}
+          aria-label={newSession.title}
+          onClick={() => runCommand(newSession)}
           className={cx(
-            "group flex h-(--sidebar-row) min-w-0 flex-1 items-center gap-(--sidebar-gap) rounded-(--sidebar-radius) px-(--sidebar-pad)",
-            "text-left text-small text-primary transition-colors hover:bg-hover",
+            "flex h-9 min-w-0 flex-1 items-center gap-2 rounded-full border border-line bg-control px-3",
+            "text-left text-ui font-medium text-primary transition-colors hover:bg-control-hover",
             "[&_svg]:size-(--sidebar-icon) [&_svg]:shrink-0",
           )}
         >
-          <Search />
-          <span className="min-w-0 truncate">Search</span>
-          <KeyHint className="ml-auto opacity-0 transition-opacity group-hover:opacity-100">
-            {palette.shortcut}
-          </KeyHint>
+          <Plus />
+          <span className="min-w-0 truncate">{newSession.title}</span>
+          <KeyHint className="ml-auto bg-transparent">{newSession.shortcut}</KeyHint>
         </Button>
         <IconButton
           label="Add project"
@@ -345,10 +341,12 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
           onClick={() => runCommand(addProject)}
         />
         <IconButton
-          label={newSession.title}
-          icon={<SquarePen />}
-          shortcut={newSession.shortcut}
-          onClick={() => runCommand(newSession)}
+          ref={search}
+          label="Search"
+          aria-haspopup="dialog"
+          icon={<Search />}
+          shortcut={palette.shortcut}
+          onClick={() => runCommand(palette)}
         />
       </div>
       <SidebarNavigation />

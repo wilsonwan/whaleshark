@@ -34,7 +34,7 @@ import {
   type SessionMatch,
 } from "../sessions";
 import { openedSession } from "../sessions/current";
-import { newSessionTitle, TitleText } from "../sessions/SessionRow";
+import { newSessionTitle, TitleText } from "../sessions";
 import { closePalette, focusAfterClose, useOverlays } from "../shell/overlays";
 import { Badge } from "../ui/Badge";
 import { cx } from "../ui/classes";

@@ -825,6 +825,7 @@ The machine's default settings are one entity of the kind `settings`, with the i
 - A setting with `perComputer` has a value for each computer, such as the speech engine used there. The value of a setting whose `kind` is `computer` names one. Both name it by [the server's id](#the-servers-id), and by the app's own id of the connection for a server that has none.
 - A value this version does not allow reads as the default. An app leaves it stored until the person changes that setting, because a newer version may know it.
 - The web app stores each setting on its own, under `whaleshark.setting.<name>`, or `whaleshark.setting.<name>/<computer>` with `perComputer`, as `{"value": ...}`. A field beside `value` is allowed and ignored, which leaves room for the time of the last change.
+- The Android app still keeps its choices in its own form. Its `SavedSettingsTest` compares them with this list, and fails when a setting, a value or a default differs in a way it does not name.
 - Drafts, caches, histories, the state of one session and the panes a window has open are not settings.
 
 A new setting is one entry in the list and one row on a page:

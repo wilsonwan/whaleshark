@@ -177,7 +177,9 @@ function ranCount(root: ParentNode, command: string): number {
 }
 
 export function sessionRowCount(root: ParentNode): number {
-  return root.querySelectorAll('aside[aria-label="Sidebar"] ul[aria-label="Sessions"] li').length;
+  return root.querySelectorAll(
+    'aside[aria-label="Sidebar"] ul[aria-label="Sessions"] [data-row-id]',
+  ).length;
 }
 
 function smokeSessionRow(

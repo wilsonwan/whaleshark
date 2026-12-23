@@ -4,6 +4,7 @@ import type {
   SessionEntity,
   PullRequestSummary,
   SessionHold,
+  SessionLine,
   WorktreeState,
 } from "@whaleshark/protocol";
 import type { ProjectTrust } from "../permissions";
@@ -24,7 +25,13 @@ export interface Project {
   env?: readonly AgentVariable[];
 }
 
-export { requestKinds, type RequestKind, type RequestSummary } from "../requests/model";
+export {
+  requestKinds,
+  requestLabels,
+  type RequestKind,
+  type RequestSummary,
+  type SummaryKind,
+} from "../requests/model";
 
 export interface QueueSummary {
   count: number;
@@ -83,6 +90,10 @@ interface SessionFields {
   /** The prompt the agent predicts the user sends next. Absent while there is none. */
   suggestion?: string;
   hold: SessionHold | null;
+  /** What it does, asks or said last. Absent while there is nothing to say, and from older servers. */
+  line?: SessionLine;
+  /** The agents that ran it before, the latest first. Absent while there are none. */
+  earlierAgents?: readonly { id: string; name: string }[];
   worktree: { branch: string; state: WorktreeState } | null;
   pullRequest: PullRequestSummary | null;
   /** Absent when its server keeps only one pull request for a session. */

@@ -18,12 +18,15 @@ import {
   type PermissionMode,
   type PlanStep,
   type SessionContext,
+  type SessionEntity,
   type SessionState,
   type WorktreeBase,
   type WorktreeState,
 } from "@whaleshark/protocol";
 
 import { LinkStore, linkColumns, pullSummaries } from "./link-store.ts";
+
+export type EarlierAgent = NonNullable<SessionEntity["data"]["earlierAgents"]>[number];
 
 export interface SessionRecord {
   schedule?: string;
@@ -33,6 +36,8 @@ export interface SessionRecord {
   id: string;
   project: string;
   agent: string;
+  /** Latest first, each once and without `agent`. Absent when there are none. */
+  earlierAgents?: readonly EarlierAgent[];
   title: string;
   state: SessionState;
   created: number;
@@ -184,7 +189,14 @@ const sessionColumns =
 
 const sessionAndWorktreeColumns = `${sessionColumns
   .split(", ")
-  .concat("started_by", "parent_id", "archive_group", "pending_handover", "schedule_id")
+  .concat(
+    "earlier_agents",
+    "started_by",
+    "parent_id",
+    "archive_group",
+    "pending_handover",
+    "schedule_id",
+  )
   .map((column) => `s.${column}`)
   .join(", ")}, CASE WHEN s.state = 'error' THEN
     (SELECT json_extract(body, '$.limit') FROM timeline_items WHERE session_id = s.id
@@ -223,6 +235,9 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
     id: String(row.id),
     project: String(row.project_id),
     agent: String(row.agent),
+    ...(typeof row.earlier_agents === "string" && {
+      earlierAgents: JSON.parse(row.earlier_agents) as EarlierAgent[],
+    }),
     parent: typeof row.parent_id === "string" ? row.parent_id : null,
     archiveGroup: typeof row.archive_group === "string" ? row.archive_group : null,
     ...(typeof row.schedule_id === "string" && { schedule: row.schedule_id }),
@@ -849,13 +864,19 @@ export class SessionStore {
     };
   }
 
-  switchAgent(session: string, agent: string, mode: PermissionMode, seq: number) {
+  switchAgent(
+    session: string,
+    agent: string,
+    earlier: readonly EarlierAgent[],
+    mode: PermissionMode,
+    seq: number,
+  ) {
     this.db
-      .prepare(`UPDATE sessions SET agent = ?, mode = ?, pending_handover = ?, seq = ?,
+      .prepare(`UPDATE sessions SET agent = ?, earlier_agents = ?, mode = ?, pending_handover = ?, seq = ?,
       agent_reference = NULL, model = NULL, thinking_level = NULL, context_used = NULL,
       context_limit = NULL, plan = NULL, usage_so_far = NULL, continue_at = NULL, continue_count = 0
       WHERE id = ?`)
-      .run(agent, mode, seq, seq, session);
+      .run(agent, JSON.stringify(earlier), mode, seq, seq, session);
   }
 
   consumeHandover(session: string, seq: number) {

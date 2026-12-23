@@ -11,12 +11,12 @@ import {
 } from "react";
 import { currentView, useHistory } from "../history/history";
 import { toggleDrawer, useLayout, type Drawer } from "../layout/layout";
-import { ProjectBranch } from "./ProjectBranch";
 import { ready } from "./merged-source";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { cut } from "../ui/cut";
 import { FilterNotice } from "../machines/filter";
+import { ConnectionIcon } from "../machines";
 import { NextRequest } from "../requests/NextRequest";
 import { AnchoredMenu } from "../ui/Menu";
 import { ScrollArea } from "../ui/ScrollArea";
@@ -32,27 +32,28 @@ import {
   type ArchivedList,
   type SessionSource,
 } from "./data";
-import { arrange, orders, folderOwner, sectionOf, type Section, type Session } from "./model";
+import {
+  arrangeList,
+  needsYouGroup,
+  recentGroup,
+  waitingBelow,
+  type ListEntry,
+} from "./arrangement";
+import { useHoverCard } from "./hover-card";
+import { useMinuteClock } from "./minute-clock";
+import { SessionCard } from "./SessionCard";
+import { useSessionFacts } from "./session-facts";
+import { arrange, folderOwner, orders, sectionOf, type Section, type Session } from "./model";
 import { openSession } from "./open";
 import { RowMenuItems } from "./RowMenu";
-import { ProjectGroupHeading } from "./ProjectGroupHeading";
+import { GroupHeading, ProjectGroupHeading } from "./ProjectGroupHeading";
 import { applicable, countSessions, rowsBetween, type SelectionAction } from "./selection";
 import { SelectionBar, SelectionMenuItems } from "./SelectionActions";
 import { forwarding, levelIndent, ListedRow, type RowHandlers, type RowList } from "./ListedRow";
 import { asksFirst } from "../settings/confirmations";
 import { provideOpenSessionActions } from "./open-actions";
 import { useSavedSetting } from "../saved-settings/store";
-
-const minute = 60_000;
-
-export function useMinuteClock() {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), minute);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-}
+import { directorySummary } from "../connection";
 
 type Anchor = Element | { getBoundingClientRect: () => DOMRect };
 
@@ -82,6 +83,27 @@ function pointAnchor(x: number, y: number): Anchor {
   return { getBoundingClientRect: () => new DOMRect(x, y, 0, 0) };
 }
 
+const foldLook = cx(
+  "flex h-(--sidebar-row) w-full items-center gap-2 rounded-(--sidebar-radius) px-(--sidebar-pad) text-small text-muted",
+  "transition-colors select-none hover:bg-hover hover:text-primary",
+);
+
+function FoldFace({ label, count, open }: { label: string; count: number | null; open: boolean }) {
+  return (
+    <>
+      <span className="min-w-0 flex-1 truncate text-left">{label}</span>
+      {count !== null && <span className="text-meta">{count}</span>}
+      <ChevronRight
+        aria-hidden
+        className={cx(
+          "size-3.5 shrink-0 transition-transform duration-(--motion-panel)",
+          open && "rotate-90",
+        )}
+      />
+    </>
+  );
+}
+
 function DrawerPart({
   drawer,
   count,
@@ -106,38 +128,23 @@ function DrawerPart({
         if (next) onOpen?.();
       }}
     >
-      <Collapsible.Trigger
-        className={cx(
-          "flex h-(--sidebar-row) w-full items-center gap-2 rounded-(--sidebar-radius) px-(--sidebar-pad) text-ui text-muted",
-          "transition-colors select-none hover:bg-hover hover:text-primary",
-        )}
-      >
-        <span className="min-w-0 flex-1 truncate text-left">{label}</span>
-        {count !== null ? <span className="text-meta text-subtle">{count}</span> : null}
-        <ChevronRight
-          aria-hidden
-          className={cx(
-            "size-(--sidebar-icon) shrink-0 transition-transform duration-(--motion-panel)",
-            open && "rotate-90",
-          )}
-        />
+      <Collapsible.Trigger className={foldLook}>
+        <FoldFace label={label} count={count} open={open} />
       </Collapsible.Trigger>
       <Collapsible.Panel
         className={cx(
-          "h-(--collapsible-panel-height) overflow-hidden",
+          "h-(--collapsible-panel-height) overflow-clip",
           "transition-[height] duration-(--motion-panel) ease-out",
           "data-ending-style:h-0 data-starting-style:h-0",
         )}
       >
-        <ScrollArea className="-mx-(--sidebar-inset) max-h-[50cqh]">
-          <ul
-            ref={listRef}
-            aria-label={label}
-            className="flex flex-col gap-0.5 px-(--sidebar-inset) py-0.5 [contain:inline-size]"
-          >
-            {children}
-          </ul>
-        </ScrollArea>
+        <ul
+          ref={listRef}
+          aria-label={label}
+          className="-mx-(--sidebar-inset) flex flex-col gap-0.5 px-(--sidebar-inset) py-0.5"
+        >
+          {children}
+        </ul>
       </Collapsible.Panel>
     </Collapsible.Root>
   );
@@ -283,50 +290,24 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     () => [...arranged.sessions, ...arranged["needs-you"]].sort(orders.sessions),
     [arranged],
   );
-  const lines = useMemo(() => {
-    const build = (rows: readonly Session[]) => treeLines(rows, tree, expanded, openId);
-    const main = build(listed);
-    const groups = new Map<string, typeof main>();
-    let current = "";
-    for (const line of main) {
-      if (line.depth === 0) {
-        const row = line.row;
-        current =
-          grouping === "none" || !row ? "" : row.pinnedAt !== null ? "pinned" : row[grouping];
-      }
-      const group = groups.get(current) ?? [];
-      group.push(line);
-      groups.set(current, group);
-    }
-    const grouped = Array.from(groups, ([key, rows]) => {
-      if (!key) return rows;
-      const label =
-        key === "pinned"
-          ? "Pinned"
-          : grouping === "project"
-            ? projects.get(key)
-            : state?.machines.find((m) => m.id === key)?.name;
-      return [
-        {
-          key: "group:" + key,
-          label: label ?? key,
-          depth: 0,
-          expanded: false,
-          expandable: false,
-          elsewhere: false,
-        },
-        ...rows,
-      ];
-    }).flat();
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
+  const entries = useMemo(() => {
+    const build = (rows: readonly Session[], group: string): ListEntry[] =>
+      treeLines(rows, tree, expanded, openId).map((line) => ({ kind: "row", line, group }));
     return {
-      sessions: grouped,
-      snoozed: build(arranged.snoozed),
-      archived: build(archivedRows),
+      sessions: arrangeList(treeLines(listed, tree, expanded, openId), tree, {
+        grouping,
+        now,
+        openId,
+        unfolded,
+      }),
+      snoozed: build(arranged.snoozed, "snoozed"),
+      archived: build(archivedRows, "archived"),
     };
-  }, [listed, grouping, projects, state, arranged, archivedRows, tree, expanded, openId]);
-  const visible = [...lines.sessions, ...(shownDrawer ? lines[shownDrawer] : [])].flatMap((line) =>
-    line.row ? [line.row.id] : [],
-  );
+  }, [listed, grouping, now, unfolded, arranged, archivedRows, tree, expanded, openId]);
+  const idsOf = (list: readonly ListEntry[]) =>
+    list.flatMap((entry) => (entry.kind === "row" && entry.line.row ? [entry.line.row.id] : []));
+  const visible = [...idsOf(entries.sessions), ...(shownDrawer ? idsOf(entries[shownDrawer]) : [])];
   const references = new Map<string, SessionSource>();
   for (const row of [
     ...arranged.sessions,
@@ -360,7 +341,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     archived,
     shownDrawer === "archived",
     archivedList,
-    lines.archived.at(-1)?.key,
+    archivedRows.at(-1)?.id,
   );
 
   const { notice, busy, run, dismiss } = useSessionActions().rows;
@@ -627,12 +608,6 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     if (target !== undefined) rowElement(target)?.focus();
   };
 
-  const [branches, setBranches] = useState(new Map<string, string | undefined>());
-  const report = useCallback(
-    (project: string, branch: string | undefined) =>
-      setBranches((old) => (old.get(project) === branch ? old : new Map(old).set(project, branch))),
-    [],
-  );
   rowHandlers.current = {
     focus: (session, element) => {
       focused.current = {
@@ -673,6 +648,11 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         return after;
       });
     },
+    pin: (session) => {
+      const { source: owner, id } = actionTarget(session, sectionOf(session, now));
+      if (session.pinnedAt === null) void run(session, "pin", () => owner.pin(id));
+      else void run(session, "unpin", () => owner.unpin(id));
+    },
     snooze: (session, section, until) => perform(actionTarget(session, section), until),
     archive: (session, section) => archiveSession(actionTarget(session, section)),
     open: (session) => {
@@ -692,8 +672,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       selectTo(session.id, next);
       rowElement(next)?.focus();
     },
-    selectAll: (list) =>
-      setSelection(new Set(lines[list].flatMap((line) => (line.row ? [line.row.id] : [])))),
+    selectAll: (list) => setSelection(new Set(idsOf(entries[list]))),
     clearSelection: () => {
       if (!chosen.length) return false;
       clearSelection();
@@ -702,19 +681,79 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     saveRename: (session, section, text) => saveRename(session.id, section, text),
     cancelRename: (session) => cancelRename(session.id),
   };
-  const projectRuns = new Map<string, boolean>();
   const projectRows = new Map((state?.projects ?? []).map((project) => [project.id, project]));
+  const machineRows = new Map((state?.machines ?? []).map((machine) => [machine.id, machine]));
+  const worktreeOf = (session: Session) => folderOwner(session, state?.sessions).worktree;
+  const heading = (group: string) => {
+    if (group === needsYouGroup)
+      return (
+        <GroupHeading
+          key={group}
+          end={layout.sidebar && <NextRequest onOpen={clearSelection} onEmpty={focusList} />}
+        >
+          Needs you
+        </GroupHeading>
+      );
+    if (group === recentGroup) return <GroupHeading key={group}>Recent</GroupHeading>;
+    const project = grouping === "project" ? projectRows.get(group) : undefined;
+    if (project) {
+      const shared = state?.projects.some(
+        (other) => other.name === project.name && other.id !== project.id,
+      );
+      return (
+        <ProjectGroupHeading
+          key={group}
+          project={project}
+          machine={shared ? machineRows.get(project.machine)?.name : undefined}
+        />
+      );
+    }
+    const machine = machineRows.get(group);
+    if (!machine)
+      return (
+        <GroupHeading key={group}>
+          {grouping === "project" ? "Unknown project" : <bdi>{group}</bdi>}
+        </GroupHeading>
+      );
+    const summary = directorySummary(machine);
+    return (
+      <GroupHeading
+        key={group}
+        icon={<ConnectionIcon machine={machine.id} className="size-3.5" />}
+        end={summary.tone !== "connected" && <span className="pe-1.5">{summary.text}</span>}
+      >
+        <bdi>{machine.name}</bdi>
+      </GroupHeading>
+    );
+  };
+  const fold = ({ group, count, open }: Extract<ListEntry, { kind: "fold" }>) => (
+    <li key={`earlier:${group}`}>
+      <button
+        type="button"
+        aria-expanded={open}
+        className={foldLook}
+        onClick={() =>
+          setUnfolded((before) => {
+            const after = new Set(before);
+            if (!after.delete(group)) after.add(group);
+            return after;
+          })
+        }
+      >
+        <FoldFace label="Earlier" count={count} open={open} />
+      </button>
+    </li>
+  );
   const rows = (list: RowList) =>
-    lines[list].map((line) => {
-      const { row: session, label, depth, key, expandable, expanded: open, elsewhere } = line;
-      const grouped = !session && grouping === "project" ? projectRows.get(key.slice(6)) : null;
-      if (grouped)
-        return <ProjectGroupHeading key={key} project={grouped} indent={depth * levelIndent} />;
+    entries[list].map((entry) => {
+      if (entry.kind === "heading") return heading(entry.group);
+      if (entry.kind === "fold") return fold(entry);
+      const { row: session, label, depth, key, expandable, expanded: open, elsewhere } = entry.line;
       if (!session)
         return (
           <li
             key={key}
-            style={{ paddingInlineStart: depth * levelIndent }}
+            style={{ paddingInlineStart: `calc(var(--sidebar-pad) + ${depth * levelIndent}px)` }}
             className="truncate text-small text-muted"
           >
             <bdi>{label}</bdi>
@@ -722,15 +761,10 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         );
       const section = sectionOf(session, now);
       const running = runningBelow(tree, session.id);
-      const machine = state?.machines.find((m) => m.id === session.machine);
+      const machine = machineRows.get(session.machine);
       const target = source.forMachine?.(session.machine) ?? source;
       const online = ready(machine?.connection ?? target.getConnection());
-      const worktree = folderOwner(session, state?.sessions).worktree;
-      if (!worktree && online && projects.has(session.project))
-        projectRuns.set(
-          session.project,
-          !!projectRuns.get(session.project) || session.state === "working",
-        );
+      const listed = section === "sessions" || section === "needs-you";
       return (
         <ListedRow
           key={key}
@@ -742,19 +776,20 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           open={open}
           elsewhere={elsewhere}
           running={running.length}
-          waiting={
-            running.filter((child) => child.request).sort(orders["needs-you"])[0]?.request?.kind
-          }
+          below={tree.descendants.get(session.id)?.length ?? 0}
+          waiting={waitingBelow(running)}
           section={section}
           project={projects.get(session.project) ?? "Unknown project"}
           machine={machine}
-          branch={worktree?.branch ?? branches.get(session.project)}
+          facts={facts.get(session.id)}
+          worktree={worktreeOf(session)}
+          grouped={grouping === "project" && entry.group === session.project}
           now={now}
           current={session.id === openId}
           selected={selection.has(session.id)}
           tabbable={session.id === tabbable}
           renaming={rename?.id === session.id && listOf(rename.section) === listOf(section)}
-          actions={online && section === "sessions" && rename?.id !== session.id && !chosen.length}
+          actions={online && listed && rename?.id !== session.id && !chosen.length}
           busy={busy.has(session.id)}
           canArchive={session.state !== "working" && !session.hold && !running.length}
           handlers={handlers}
@@ -762,10 +797,10 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       );
     });
 
-  const focusList = () => {
+  function focusList() {
     const { tabbable: row } = latest.current;
     ((row !== undefined ? rowElement(row) : null) ?? fallbackFocus())?.focus();
-  };
+  }
   const dismissNotice = () => {
     dismiss();
     focusList();
@@ -775,6 +810,18 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     const session = live?.directory.get(target.id);
     return live && session ? [{ target, live, session }] : [];
   });
+  const { shown: card, stay, leave } = useHoverCard(root);
+  const { facts, look: lookUp } = useSessionFacts();
+  const cardSession = card
+    ? (sessions.get(card.id) ?? archivedRows.find((row) => row.id === card.id))
+    : undefined;
+  const latestCard = useRef(cardSession);
+  latestCard.current = cardSession;
+  const cardId = card?.id;
+  useEffect(() => {
+    const session = latestCard.current;
+    if (cardId && session) lookUp(source.forMachine?.(session.machine) ?? source, session);
+  }, [cardId, source, lookUp]);
   const menuSession = menu ? (sessions.get(menu.id) ?? menu.session) : null;
 
   return (
@@ -783,7 +830,6 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         <ParentReference key={id} id={id} source={target} />
       ))}
       <FilterNotice onEnd={() => fallbackFocus()?.focus()} />
-      {layout.sidebar && <NextRequest onOpen={clearSelection} onEmpty={focusList} />}
       <ScrollArea className="min-h-0 flex-1">
         {/* The scroll content is as wide as its widest child. Containment keeps a long title
             from widening it, so the title is cut instead. */}
@@ -792,6 +838,41 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
             <ul aria-label="Sessions" className="flex flex-col gap-0.5 px-(--sidebar-inset) pb-2">
               {rows("sessions")}
             </ul>
+          ) : null}
+          {drawers.length > 0 ? (
+            <div className="flex flex-col gap-0.5 px-(--sidebar-inset) pb-2">
+              {drawers.map((drawer) =>
+                drawer === "archived" ? (
+                  <DrawerPart
+                    key={drawer}
+                    drawer={drawer}
+                    count={archivedCount}
+                    open={shownDrawer === drawer}
+                    onOpen={() => {
+                      if (!archived.loaded) loadArchived();
+                    }}
+                    listRef={archivedList}
+                  >
+                    {rows(drawer)}
+                    {!!archived.incomplete?.length && (
+                      <li className="px-2 text-muted">
+                        Partial results. Incomplete on {archived.incomplete.join(", ")}.
+                      </li>
+                    )}
+                    <ArchivedEnd archived={archived} onRetry={() => source.loadArchived(true)} />
+                  </DrawerPart>
+                ) : (
+                  <DrawerPart
+                    key={drawer}
+                    drawer={drawer}
+                    count={arranged.snoozed.length}
+                    open={shownDrawer === drawer}
+                  >
+                    {rows(drawer)}
+                  </DrawerPart>
+                ),
+              )}
+            </div>
           ) : null}
         </div>
       </ScrollArea>
@@ -814,44 +895,6 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         </div>
       )}
       <ActionNotice notice={notice} onTimeout={dismiss} onDismiss={dismissNotice} />
-      {drawers.length > 0 ? (
-        <div className="flex shrink-0 flex-col px-(--sidebar-inset) py-1.5">
-          {drawers.map((drawer) =>
-            drawer === "archived" ? (
-              <DrawerPart
-                key={drawer}
-                drawer={drawer}
-                count={archivedCount}
-                open={shownDrawer === drawer}
-                onOpen={() => {
-                  if (!archived.loaded) loadArchived();
-                }}
-                listRef={archivedList}
-              >
-                {rows(drawer)}
-                {!!archived.incomplete?.length && (
-                  <li className="px-2 text-muted">
-                    Partial results. Incomplete on {archived.incomplete.join(", ")}.
-                  </li>
-                )}
-                <ArchivedEnd archived={archived} onRetry={() => source.loadArchived(true)} />
-              </DrawerPart>
-            ) : (
-              <DrawerPart
-                key={drawer}
-                drawer={drawer}
-                count={arranged.snoozed.length}
-                open={shownDrawer === drawer}
-              >
-                {rows(drawer)}
-              </DrawerPart>
-            ),
-          )}
-        </div>
-      ) : null}
-      {Array.from(projectRuns, ([project, running]) => (
-        <ProjectBranch key={project} project={project} running={running} report={report} />
-      ))}
       {archive && confirming && confirming.length > 0 && (
         <Dialog
           open
@@ -876,6 +919,20 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
               </Button>
             </>
           }
+        />
+      )}
+      {card && cardSession && !rename && (
+        <SessionCard
+          shown={card}
+          onStay={stay}
+          onLeave={leave}
+          session={cardSession}
+          project={projects.get(cardSession.project) ?? "Unknown project"}
+          machine={machineRows.get(cardSession.machine)}
+          facts={facts.get(cardSession.id)}
+          worktree={worktreeOf(cardSession)}
+          subagents={tree.descendants.get(cardSession.id)?.length ?? 0}
+          waiting={waitingBelow(runningBelow(tree, cardSession.id))}
         />
       )}
       {menu && menuSession ? (

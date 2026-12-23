@@ -1,5 +1,4 @@
 import { writeSavedSetting } from "../saved-settings/store";
-import claude from "@lobehub/icons-static-svg/icons/claude-color.svg";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { getLayout, layoutStorageKey } from "../layout/layout";
@@ -9,7 +8,6 @@ import { connectedState } from "../test/server";
 import { day, hour, minute, needing, project, session, T0, useFakeClock } from "../test/sessions";
 import { noticeTime } from "./ActionNotice";
 import type { RowAction, SessionSource, SourceMachine, SourceState } from "./data";
-import { linkIssue, rememberIssue } from "./issue-link";
 import { createMockSource, mockArchivedPageSize, type MockOptions } from "./mock";
 import type { Session } from "./model";
 import type { Failure } from "./project-actions";
@@ -41,6 +39,20 @@ function row(title: string) {
   return screen.getByRole("button", { name: new RegExp(`^${title},`) });
 }
 
+const sentence = (title: string) => row(title).querySelector<HTMLElement>("[data-sentence]")!;
+
+function mark(title: string) {
+  const shown = row(title).querySelector<HTMLElement>("[data-mark]");
+  return shown ? [shown.dataset.mark, shown.title] : undefined;
+}
+
+const headings = () =>
+  within(sidebar())
+    .getAllByRole("heading")
+    .map((heading) => heading.textContent);
+
+const earlier = () => within(sidebar()).getByRole("button", { name: /^Earlier/ });
+
 function sidebar() {
   return screen.getByRole("complementary", { name: "Sidebar" });
 }
@@ -57,8 +69,8 @@ describe("rows", () => {
     const fix = row("Fix the build");
     expect(fix.textContent).toContain("Fix the build");
     expect(fix.textContent).toContain("5m");
-    expect(fix.textContent).toContain("api-gateway");
-    expect(fix.textContent).toContain("Idle");
+    expect(sentence("Fix the build").textContent).toBe("Idle");
+    expect(fix.querySelector('[data-project-icon="tile"]')).toBeTruthy();
     expect(fix.getAttribute("aria-label")).toBe("Fix the build, api-gateway, Sample agent, Idle");
     expect(row("Both").getAttribute("aria-label")).toBe(
       "Both, whaleshark, Sample agent, Idle, unread, pinned",
@@ -69,10 +81,12 @@ describe("rows", () => {
     expect(row("New session").getAttribute("aria-label")).toBe(
       "New session, whaleshark, Sample agent, Done",
     );
-    expect(row("Lost").textContent).toContain("Unknown project");
+    expect(row("Lost").getAttribute("aria-label")).toBe(
+      "Lost, Unknown project, Sample agent, Idle",
+    );
   });
 
-  test("the pull request badge and its watch mark describe changes without changing the row name", () => {
+  test("one icon stands for the pull requests and describes them without changing the row name", () => {
     const { source } = start([session("a", { title: "Fix", unread: true, pinnedAt: T0 })]);
     const name = "Fix, whaleshark, Sample agent, Idle, unread, pinned";
     for (const [state, checks, failed, pending, words] of [
@@ -84,9 +98,9 @@ describe("rows", () => {
       const description = `pull request 12, ${state}, ${words}`;
       const button = screen.getByRole("button", { name, description });
       expect(button.getAttribute("aria-describedby")).toBeTruthy();
-      const badge = within(button).getByText("#12");
-      expect(badge.querySelector(`[data-icon="${state}"]`)).toBeTruthy();
-      expect(badge.title).toBe(description);
+      expect(button.querySelector(`[data-icon="${state}"]`)!.parentElement!.title).toBe(
+        description,
+      );
     }
     for (const [state, suffix] of [
       ["on", ", watched"],
@@ -103,13 +117,12 @@ describe("rows", () => {
         }),
       );
       const description = "pull request 12, open, no checks" + suffix;
-      const button = screen.getByRole("button", { name, description });
-      expect(within(button).getByText("#12").title).toBe(description);
+      expect(screen.getByRole("button", { name, description })).toBeTruthy();
     }
     act(() => source.setPullRequest("a", null));
     const plain = screen.getByRole("button", { name });
     expect(plain.getAttribute("aria-describedby")).toBeNull();
-    expect(within(plain).queryByText("#12")).toBeNull();
+    expect(plain.querySelector("[data-icon]")).toBeNull();
   });
 
   test("a title with U+202E is drawn as it is inside an isolate, apart from the rest of the row, and a very long one is bounded", () => {
@@ -121,9 +134,8 @@ describe("rows", () => {
     const element = screen.getByRole("button", { name: /evil title/ });
     const isolate = element.querySelector("bdi")!;
     expect(isolate.textContent).toBe(title);
-    for (const text of ["api-gateway", "5m", "Idle"]) {
-      expect(within(element).getByText(text).closest("bdi")).toBeNull();
-    }
+    for (const text of ["5m", "Idle"])
+      expect(isolate.contains(within(element).getByText(text))).toBe(false);
     const long = screen.getByRole("button", { name: /^y+,/ }).querySelector("bdi")!;
     expect(long.textContent).toBe(`${"y".repeat(200)}…`);
   });
@@ -152,20 +164,75 @@ describe("rows", () => {
       ["N4", "Trust"],
       ["N5", "Request"],
     ] as const) {
-      expect(within(row(title)).getByText(kind).title).toBe(`Needs you: ${kind}`);
+      expect(mark(title)).toEqual(["asks", `Needs you: ${kind}`]);
+      expect(sentence(title).textContent).toBe(`Needs you: ${kind}`);
       expect(row(title).getAttribute("aria-label")).toContain(`Needs you: ${kind}`);
-      expect(row(title).querySelector('[data-icon="needs-you"]')).toBeTruthy();
     }
-    for (const [title, text, icon] of [
-      ["W", "Running", "working"],
-      ["E", "Error", "error"],
-      ["D", "Done", "done"],
-      ["S", "Stopped", "stopped"],
-      ["I", "Idle", "idle"],
+    for (const [title, text, shown] of [
+      ["W", "Working", "working"],
+      ["E", "Error", undefined],
+      ["D", "Done", undefined],
+      ["S", "Stopped", undefined],
+      ["I", "Idle", undefined],
     ] as const) {
-      expect(row(title).textContent).toContain(text);
-      expect(row(title).querySelector(`[data-icon="${icon}"]`)).toBeTruthy();
+      expect(sentence(title).textContent).toBe(text);
+      expect(mark(title)?.[0]).toBe(shown);
     }
+  });
+
+  test("the sentence is the server's line: amber for a request, red for a failure, else quiet", () => {
+    start([
+      {
+        ...needing("n", "approval", T0, { title: "N" }),
+        line: { kind: "request", text: "Wants to push" },
+      },
+      {
+        ...needing("o", "approval", T0, { title: "O" }),
+        line: { kind: "step", text: "An old step" },
+      },
+      session("e", {
+        title: "E",
+        state: "error",
+        line: { kind: "answer", text: "Three tests failed" },
+      }),
+      session("w", { title: "W", state: "working", line: { kind: "step", text: "Reading" } }),
+      session("h", {
+        title: "H",
+        state: "working",
+        hold: { reason: "Waiting for the builds", until: T0 + hour },
+      }),
+    ]);
+    for (const [title, text, tone] of [
+      ["N", "Wants to push", "text-appr-badge-fg"],
+      ["O", "Needs you: Approval", "text-appr-badge-fg"],
+      ["E", "Three tests failed", "text-error"],
+      ["W", "Reading", "text-muted"],
+      ["H", "Waiting for the builds", "text-muted"],
+    ] as const) {
+      expect(sentence(title).textContent).toBe(text);
+      expect(sentence(title).classList.contains(tone)).toBe(true);
+    }
+  });
+
+  test("only a new session and one that needs the person is bold, and the agents before stand behind", () => {
+    start([
+      session("a", { title: "Read" }),
+      session("b", { title: "New", unread: true }),
+      needing("c", "trust", T0, { title: "Asking" }),
+      session("d", {
+        title: "Handed",
+        agent: "claudecode",
+        earlierAgents: ["codex", "opencode", "grok", "pi"].map((id) => ({ id, name: id })),
+      }),
+    ]);
+    const bold = (title: string) =>
+      row(title).querySelector("bdi")!.parentElement!.classList.contains("font-semibold");
+    expect(["Read", "New", "Asking"].map(bold)).toEqual([false, true, true]);
+    expect(mark("New")).toEqual(["unread", "New"]);
+    const agents = [
+      ...row("Handed").querySelectorAll<HTMLElement>("[data-earlier-agent],[data-agent]"),
+    ].map(({ dataset }) => dataset.earlierAgent ?? dataset.agent);
+    expect(agents).toEqual(["grok", "opencode", "codex", "claudecode"]);
   });
 
   test("show the time since last activity, which updates every minute", () => {
@@ -177,6 +244,7 @@ describe("rows", () => {
     ]);
     expect(row("Fresh").textContent).toContain("now");
     expect(row("Hours").textContent).toContain("3h");
+    fireEvent.click(earlier());
     expect(row("Days").textContent).toContain("2d");
     expect(row("Old").textContent).toContain("8 Mar");
     act(() => {
@@ -200,14 +268,15 @@ describe("rows", () => {
 });
 
 describe("sidebar", () => {
-  test("a session that needs the user stays among the others, and loses its mark once answered", () => {
+  test("a session that needs the user comes first, and goes back among the others once answered", () => {
     const { source } = start([
       session("c", { title: "Calm", lastActivity: T0 }),
       needing("a", "question", T0 - minute, { title: "Asking", lastActivity: T0 - minute }),
       session("b", { title: "Older", lastActivity: T0 - hour }),
     ]);
-    expect(titles("Sessions")).toEqual(["Calm", "Asking", "Older"]);
-    expect(within(sidebar()).getByText("Question")).toBeTruthy();
+    expect(titles("Sessions")).toEqual(["Asking", "Calm", "Older"]);
+    expect(headings()).toEqual(["Needs you", "Recent"]);
+    expect(mark("Asking")).toEqual(["asks", "Needs you: Question"]);
     expect(
       within(sidebar()).getByRole("button", {
         name: "Next request",
@@ -218,7 +287,8 @@ describe("sidebar", () => {
       source.put({ sessions: [session("a", { title: "Asking", lastActivity: T0 - minute })] }),
     );
     expect(titles("Sessions")).toEqual(["Calm", "Asking", "Older"]);
-    expect(within(sidebar()).queryByText("Question")).toBeNull();
+    expect(headings()).toEqual(["Recent"]);
+    expect(mark("Asking")).toBeUndefined();
     expect(within(sidebar()).queryByRole("button", { name: "Next request" })).toBeNull();
   });
 
@@ -277,7 +347,7 @@ describe("live changes", () => {
       }),
     );
     expect(titles("Sessions")).toEqual(["One", "Two"]);
-    expect(row("Two").textContent).toContain("Running");
+    expect(sentence("Two").textContent).toBe("Working");
     act(() =>
       source.put({ sessions: [session("a", { title: "After", lastActivity: T0 - minute })] }),
     );
@@ -301,7 +371,7 @@ describe("live changes", () => {
     start([
       session("a", { title: "Asleep", snoozedUntil: T0 + 2 * minute, lastActivity: T0 - hour }),
       session("b", { title: "Newer", lastActivity: T0 - minute }),
-      session("c", { title: "Older", lastActivity: T0 - day }),
+      session("c", { title: "Older", lastActivity: T0 - 2 * hour }),
       session("d", { title: "Napping", snoozedUntil: T0 + minute, pinnedAt: T0 - hour }),
       session("e", { title: "Pinned", pinnedAt: T0 - day, lastActivity: T0 - 2 * day }),
     ]);
@@ -464,9 +534,12 @@ describe("session cards", () => {
     archivedCount: 0,
   };
 
-  function startCards() {
+  function startCards(machine = studio, projects = ["whaleshark", "pilotfish"]) {
     const source = createMockSource({
-      projects: [project("p1", "whaleshark"), project("p2", "pilotfish")],
+      projects: projects.map((name, index) => ({
+        ...project(`p${index + 1}`, name),
+        machine: machine.id,
+      })),
       sessions: [
         session("pinned", {
           title: "Pinned work",
@@ -478,56 +551,43 @@ describe("session cards", () => {
           worktree: { branch: "ui/cards", state: "ready" },
           pullRequest: { number: 184, state: "merged", checks: "passed", failed: 0, pending: 0 },
         }),
-        session("plain", { title: "Restore", state: "idle", lastActivity: 20 }),
+        session("plain", { title: "Restore", state: "idle", lastActivity: Date.now() - 20 }),
         needing("waiting", "approval", 10, { title: "Review", project: "p2", lastActivity: 10 }),
       ],
     });
     const list = source.getState;
-    let last = { ...list()!, machines: [studio] };
+    let last = { ...list()!, machines: [machine] };
     source.getState = () => {
       const { sessions } = list()!;
-      if (sessions !== last.sessions) last = { ...list()!, machines: [studio] };
+      if (sessions !== last.sessions) last = { ...list()!, machines: [machine] };
       return last;
     };
     return { ...renderApp({ source }), source };
   }
   const card = row;
-  test("session cards keep pinned rows first, show project, branch, machine and optional links, and the setting puts the project's or the agent's icon in front of each row, and only one", async () => {
+  test("the groups follow the setting, and a row leaves out the project its heading names", () => {
     startCards();
-    const list = screen.getByRole("list", { name: "Sessions" });
-    expect(titles("Sessions")).toEqual(["Pinned work", "Restore", "Review"]);
-    const pinned = card("Pinned work");
-    expect(pinned.querySelector("[data-pinned]")).toBeTruthy();
-    expect(pinned.querySelector("[data-project-icon]")).toBeTruthy();
-    expect(pinned.textContent).toContain("whalesharkstudio");
-    expect(pinned.textContent).toContain("ui/cards");
-    expect(pinned.querySelector('[data-icon="merged"]')).toBeTruthy();
-    expect(card("Review").textContent).toContain("Approval");
-    expect(await within(card("Restore")).findByText("main")).toBeTruthy();
-    expect(card("Restore").textContent).not.toContain("#");
-    act(() => {
-      rememberIssue("p1", { number: 97, state: "open", stateReason: null });
-      linkIssue("p1", "plain", 97);
-    });
-    expect(within(card("Restore")).getByTitle("Issue #97 · open")).toBeTruthy();
-    act(() => writeSavedSetting("sidebar.grouping", "project"));
-    expect(within(list).getByText("Pinned")).toBeTruthy();
-    act(() => writeSavedSetting("sidebar.grouping", "none"));
-    const icons = () => {
-      const row = card("Pinned work");
-      return [row.querySelector("[data-project-icon]"), row.querySelector("[data-agent]")];
-    };
-    const named = card("Pinned work").getAttribute("aria-label");
-    expect(icons().map(Boolean)).toEqual([true, false]);
-    act(() => writeSavedSetting("sidebar.icon", "agent"));
-    expect(icons().map(Boolean)).toEqual([false, true]);
-    expect(icons()[1]?.querySelector("img")?.getAttribute("src")).toBe(claude);
-    expect(card("Pinned work").textContent).toContain("whaleshark");
+    expect(headings()).toEqual(["Needs you", "Recent"]);
+    expect(titles("Sessions")).toEqual(["Review", "Pinned work", "Restore"]);
+    const icon = (title: string) => card(title).querySelector("[data-project-icon]");
     expect(card("Pinned work").querySelector("[data-pinned]")).toBeTruthy();
-    expect(card("Pinned work").getAttribute("aria-label")).toBe(named);
-    act(() => writeSavedSetting("sidebar.icon", "project"));
-    expect(icons().map(Boolean)).toEqual([true, false]);
+    expect(card("Pinned work").querySelector('[data-icon="merged"]')).toBeTruthy();
+    expect(icon("Pinned work")).toBeTruthy();
+    act(() => writeSavedSetting("sidebar.grouping", "project"));
+    expect(headings()).toEqual(["Needs you", "whaleshark"]);
+    expect(icon("Pinned work")).toBeNull();
+    expect(icon("Review")).toBeTruthy();
+    act(() => writeSavedSetting("sidebar.grouping", "machine"));
+    expect(headings()).toEqual(["Needs you", "studio"]);
+    expect(icon("Pinned work")).toBeTruthy();
   });
+
+  test("the heading of a project names its computer when another project has the same name", () => {
+    startCards(studio, ["whaleshark", "whaleshark"]);
+    act(() => writeSavedSetting("sidebar.grouping", "project"));
+    expect(headings()).toEqual(["Needs you", "whaleshark on studio"]);
+  });
+
   test("session card actions snooze and archive without opening the session", async () => {
     const { source, user } = startCards();
     const snooze = vi.spyOn(source, "snooze");
@@ -545,6 +605,33 @@ describe("session cards", () => {
     await user.click(within(pinned.parentElement!).getByRole("button", { name: "Archive" }));
     await waitFor(() => expect(archive).toHaveBeenCalledWith("pinned"));
     expect(screen.queryByRole("button", { name: /^Pinned work,/ })).toBeNull();
+  });
+
+  test("a row that needs the person can be pinned from the row, and not put away", async () => {
+    const { source, user } = startCards();
+    const pin = vi.spyOn(source, "pin");
+    const row = card("Review");
+    await user.hover(row);
+    const actions = within(row.parentElement!);
+    expect(actions.queryByRole("button", { name: "Archive" })).toBeNull();
+    await user.click(actions.getByRole("button", { name: "Pin" }));
+    expect(pin).toHaveBeenCalledExactlyOnceWith("waiting");
+    expect(
+      await within(card("Review").parentElement!).findByRole("button", { name: "Unpin" }),
+    ).toBeTruthy();
+  });
+
+  test("a session whose computer is not connected has its own mark and says so to a screen reader", () => {
+    startCards({ ...studio, active: false });
+    const away = card("Restore");
+    expect(mark("Restore")).toEqual(["offline", "Not connected"]);
+    const description = document.getElementById(away.getAttribute("aria-describedby")!)!;
+    expect(description.textContent).toContain("On studio, not connected (last known state)");
+  });
+
+  test("a computer that syncs after it connected keeps the marks of its sessions", () => {
+    startCards({ ...studio, connection: { ...studio.connection, live: false } as never });
+    expect(mark("Review")).toEqual(["asks", "Needs you: Approval"]);
   });
 });
 

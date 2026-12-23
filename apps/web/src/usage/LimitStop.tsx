@@ -1,5 +1,5 @@
 import type { Session } from "../sessions";
-import { useMinuteClock } from "../sessions/SessionLists";
+import { useMinuteClock } from "../sessions";
 import { messageTime } from "../timeline/time";
 
 export function duration(ms: number) {

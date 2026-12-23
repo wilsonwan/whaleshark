@@ -31,11 +31,11 @@ test("a value of a newer version is still stored after another setting is saved"
 });
 
 test("a component follows its setting, and only the settings watched are announced", () => {
-  const { result } = renderHook(() => useSavedSetting("sidebar.icon"));
+  const { result } = renderHook(() => useSavedSetting("sidebar.grouping"));
   const other = vi.fn();
   const stop = watchSavedSettings(["theme"], other);
-  act(() => result.current[1]("agent"));
-  expect(result.current[0]).toBe("agent");
+  act(() => result.current[1]("machine"));
+  expect(result.current[0]).toBe("machine");
   expect(other).not.toHaveBeenCalled();
   stop();
 });

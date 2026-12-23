@@ -7,7 +7,7 @@ import {
   SquareTerminal,
 } from "lucide-react";
 import { ProjectIcon } from "../projects/ProjectIcon";
-import { states } from "../sessions/SessionRow";
+import { states } from "../sessions";
 import { type Project, useSessionReference, openSession, agoText, displayTitle } from "../sessions";
 import { useState, type KeyboardEvent, type Ref } from "react";
 import type { ForgeIssueSummary, ForgePullRequestSummary } from "@whaleshark/protocol";

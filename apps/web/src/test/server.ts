@@ -50,7 +50,7 @@ export function sessionEntity(id: string, seq: number, data: object = {}): Sessi
       title: `Title ${id}`,
       state: "idle",
       created: 1,
-      lastActivity: 1,
+      lastActivity: Date.now(),
       ...data,
     },
   } as SessionEntity;

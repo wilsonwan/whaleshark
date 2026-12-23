@@ -23,8 +23,8 @@ import {
   useSourceState,
   agoText,
 } from "../sessions";
-import { useMinuteClock } from "../sessions/SessionLists";
-import { states } from "../sessions/SessionRow";
+import { useMinuteClock } from "../sessions";
+import { states } from "../sessions";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem } from "../ui/Menu";
 import { Revealed } from "../ui/Revealed";

@@ -27,11 +27,6 @@ const groupingItems = [
   { value: "machine", label: "Connection" },
 ] as const;
 
-const rowIconItems = [
-  { value: "project", label: "Project" },
-  { value: "agent", label: "Agent" },
-] as const;
-
 const modeIcons = { system: <Monitor />, light: <Sun />, dark: <Moon /> };
 const modeOptions = modes.map((mode) => ({
   value: mode,
@@ -61,7 +56,6 @@ export function GeneralPage() {
   const [codeSize, setCodeSize] = useSavedSetting("codeTextSize");
   const [codeFont, setCodeFont] = useSavedSetting("codeFont");
   const [grouping, setGrouping] = useSavedSetting("sidebar.grouping");
-  const [rowIcon, setRowIcon] = useSavedSetting("sidebar.icon");
   return (
     <SettingsPageBody>
       <SettingsGroup title="Appearance">
@@ -154,18 +148,6 @@ export function GeneralPage() {
               items={groupingItems}
               value={grouping}
               onValueChange={setGrouping}
-            />
-          )}
-        />
-        <SettingsRow
-          name="Icon in session lists"
-          description="The icon in front of each session: its project's or its agent's."
-          control={(id) => (
-            <SegmentedControl
-              aria-labelledby={id}
-              options={rowIconItems}
-              value={rowIcon}
-              onValueChange={setRowIcon}
             />
           )}
         />

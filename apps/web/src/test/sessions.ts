@@ -37,7 +37,7 @@ export function session(
     pinnedAt: null,
     snoozedUntil: null,
     archivedAt: null,
-    lastActivity: T0 - minute,
+    lastActivity: Date.now() - minute,
     queue: { count: 0, version: 0 },
     model: null,
     thinkingLevel: null,

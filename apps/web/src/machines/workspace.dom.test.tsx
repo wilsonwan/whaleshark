@@ -438,7 +438,7 @@ describe("leaving a machine", () => {
         title: `Title of ${id}`,
         state: "idle",
         created: 1,
-        lastActivity: 1,
+        lastActivity: Date.now(),
       },
     }) as Entity;
 

@@ -59,7 +59,7 @@ interface Branch {
   label: string;
   children: Map<string, Branch>;
 }
-interface TreeLine {
+export interface TreeLine {
   row?: Session;
   label: string;
   depth: number;

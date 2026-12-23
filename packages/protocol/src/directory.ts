@@ -1,6 +1,6 @@
 import { mcpDirectorySchema } from "./mcp.ts";
 import { agentVariablesSchema } from "./agent-variables.ts";
-import { agentIdSchema } from "./agent-identity.ts";
+import { agentIdSchema, agentText } from "./agent-identity.ts";
 import { z } from "zod";
 import { titleApiSchema } from "./title-api.ts";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
@@ -338,6 +338,9 @@ export const sessionHoldSchema = z.object({
 
 export type SessionHold = z.output<typeof sessionHoldSchema>;
 
+/** The most agents a session's `earlierAgents` names. */
+export const maxEarlierAgents = 3;
+
 /** The longest text of a session's `line`, in characters. */
 export const maxSessionLineLength = 160;
 
@@ -486,6 +489,14 @@ export const entityKinds = {
         suggestion: promptSuggestionSchema.optional(),
         /** Null while there is nothing to say. Absent from older servers: read as null. */
         line: sessionLineReadSchema.optional(),
+        /**
+         * The agents that ran it before its present one, the latest first, each once and without the
+         * present one. Absent while there are none, and from older servers.
+         */
+        earlierAgents: z
+          .array(z.object({ id: agentIdSchema, name: agentText }))
+          .max(maxEarlierAgents)
+          .optional(),
         /** Absent from older servers. */
         queue: sessionQueueSchema.optional(),
         /**

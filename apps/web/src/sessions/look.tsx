@@ -1,0 +1,64 @@
+import { Check, Circle, CircleAlert, CirclePlay, Square } from "lucide-react";
+import { requestLabels, type Session, type SummaryKind } from "./model";
+import { displayTitle } from "./title";
+
+const stateLabels = {
+  working: "Working",
+  error: "Error",
+  done: "Done",
+  stopped: "Stopped",
+  idle: "Idle",
+} as const;
+
+/** The isolate keeps a bidirectional control in a title from reordering the rest of its line. */
+export function TitleText({ title }: { title: string }) {
+  return <bdi>{displayTitle(title)}</bdi>;
+}
+
+/** The state as words, with the request kind for a session that needs the user. */
+export function stateText(session: Session): string {
+  return session.state === "needs-you"
+    ? `Needs you: ${requestLabels[session.request.kind]}`
+    : stateLabels[session.state];
+}
+
+function DecisionIcon(props: React.ComponentProps<"svg">) {
+  return (
+    <svg
+      {...props}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinejoin="round"
+      strokeLinecap="round"
+    >
+      <path d="M12 2 22 12 12 22 2 12zM12 8v5m0 3v.2" />
+    </svg>
+  );
+}
+
+export const states = {
+  working: [CirclePlay, "Running", "text-working"],
+  "needs-you": [DecisionIcon, "Needs you", "text-appr-badge-fg"],
+  done: [Check, "Done", "text-done"],
+  stopped: [Square, "Stopped", "text-muted"],
+  idle: [Circle, "Idle", "text-muted"],
+  error: [CircleAlert, "Error", "text-error"],
+} as const;
+
+export interface Sentence {
+  text: string;
+  tone: "asks" | "failed" | "quiet";
+}
+
+/** What a session says for itself in one line. `waiting` is the request of a subagent of it. */
+export function sentenceOf(session: Session, waiting?: SummaryKind): Sentence {
+  const { line } = session;
+  if (session.state === "needs-you")
+    return { text: line?.kind === "request" ? line.text : stateText(session), tone: "asks" };
+  if (waiting) return { text: `A subagent needs you: ${requestLabels[waiting]}`, tone: "asks" };
+  const said = line && line.kind !== "request" ? line.text : "";
+  if (session.state === "error") return { text: said || stateText(session), tone: "failed" };
+  return { text: said || session.hold?.reason || stateText(session), tone: "quiet" };
+}
